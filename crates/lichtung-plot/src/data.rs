@@ -3,6 +3,9 @@
 pub use crate::input::AxisValues;
 pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
+pub use binding::{
+    BindingSelector, BindingSelectorKind, BindingSlice, DataSourceInfo, DataSourceRef,
+};
 pub use integer::{ExactInteger, IntegerValues};
 pub use key::{
     IntervalClosed, IntervalKey, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues,
@@ -12,6 +15,7 @@ pub use temporal::{Date, Duration, LocalTimestamp, TimeZone, Timestamp};
 
 use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 
+pub(crate) mod binding;
 pub(crate) mod category;
 mod integer;
 mod key;
@@ -21,6 +25,49 @@ mod temporal;
 #[cfg(test)]
 mod values_tests {
     use super::*;
+
+    #[test]
+    fn original_source_selection_survives_projection_and_alpha_materialization() {
+        let reference = DataSourceRef::capture();
+        let next = reference.recapture();
+        assert_ne!(reference, next);
+        assert!(reference.same_source(&next));
+        assert!(!reference.same_source(&DataSourceRef::capture()));
+        let key = RawKey::Tuple(vec![
+            RawKey::from("measurement"),
+            RawKey::Integer(17.into()),
+        ]);
+        let source = DataSourceInfo::selected(
+            reference.clone(),
+            BindingSelector::Key(key.clone()),
+            Some(vec![key.clone()]),
+            vec![4],
+            vec![3, 7],
+            vec![3],
+        );
+        let values = NumericValues::new("internal", [-0., -0., 0.5, 0.5, 1., 1.])
+            .with_field_key(key.clone(), "measurement")
+            .with_repeated_source(source, 2);
+        let mapped = crate::scales::AlphaValues::linear(values, (0., 1.), (0., 1.)).unwrap();
+        let selected = mapped.select([3, 0, 5, 0]).unwrap();
+        let raw = selected.get_numeric_source().unwrap();
+        assert_eq!(raw.name(), "measurement");
+        assert_eq!(raw.field_key(), Some(&key));
+        assert_eq!(raw.get_source().reference(), &reference);
+        assert_eq!(raw.get_source().selected_indices(), Some(&[4][..]));
+        assert_eq!(raw.get_source().source_shape(), &[3, 7]);
+        assert_eq!(raw.get_source().selected_shape(), &[3]);
+        assert_eq!(
+            (0..raw.len())
+                .map(|index| raw.source_slot(index))
+                .collect::<Vec<_>>(),
+            [Some(1), Some(0), Some(2), Some(0)]
+        );
+        assert_eq!(
+            raw.get(1).flatten().unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+    }
 
     #[test]
     fn original_values_distinguish_validity_from_finiteness_and_identity() {

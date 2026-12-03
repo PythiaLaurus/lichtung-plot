@@ -324,7 +324,11 @@ impl<'py> Lookup<'py> {
                 LookupSource::Main,
                 InputRoots {
                     source: roots.source.as_ref().map(|source| source.clone_ref(py)),
-                    keys: None,
+                    source_ref: roots
+                        .source_ref
+                        .as_ref()
+                        .map(lichtung_plot::data::DataSourceRef::recapture),
+                    ..InputRoots::default()
                 },
                 None,
             ),

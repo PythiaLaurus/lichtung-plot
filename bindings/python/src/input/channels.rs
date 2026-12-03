@@ -484,9 +484,13 @@ pub(crate) fn estimate_status_boolean<K: kind::EstimateStatus>(
         Origin::Nd(metadata) => {
             // A scalar selector has no grid shape; its dtype is still Boolean.
             let scalar = Scalar {
+                source: std::sync::Arc::new(core::data::DataSourceInfo::direct(vec![
+                    values.values.shape().0,
+                ])),
                 values: values.values,
                 name: values.name,
                 named: true,
+                field: None,
             };
             scalar.with_nd(|projection| {
                 let adapter = nd::PlotAdapter::from_parts_with_data(

@@ -560,12 +560,12 @@ fn alpha_section(
         }
     }
     let identity = AlphaSectionIdentity {
-        field: RawField::new(values.name())?,
+        field: RawField::new(values.raw_name())?,
         semantics: values.semantics(),
         target: source.target,
         unit: source.unit,
     };
-    let title = title(labels, values.name(), source.target, source.unit)?;
+    let title = title(labels, values.raw_name(), source.target, source.unit)?;
     Ok(PreparedGuideSection {
         identity: GuideSectionIdentity::Alpha(identity),
         display_title: crate::data::source::source_arc(crate::Text::from(title))?,

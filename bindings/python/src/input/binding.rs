@@ -2,7 +2,10 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lichtung_plot::{data::SourceRows, kind, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{
+    data::{BindingSelector, SourceRows},
+    kind, CategoryValues, NumericValues, Plot,
+};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use ndarray::Array2;
@@ -25,6 +28,7 @@ static NEXT_KEY: AtomicU64 = AtomicU64::new(0);
 pub(super) struct Selected {
     pub(super) indices: Vec<usize>,
     pub(super) collection: bool,
+    pub(super) selector: BindingSelector,
     discovered: Vec<(usize, DataType)>,
 }
 
@@ -109,10 +113,13 @@ impl<'py> Source<'py> {
         Ok(())
     }
 
-    fn position(&self, key: &Bound<'_, PyAny>) -> PyResult<usize> {
-        match self {
-            Self::Numpy { shape, .. } => selectors::position(key, shape.1),
-            Self::Pandas(table) => table.require(key),
+    fn selected_field(&self, key: &Bound<'_, PyAny>) -> PyResult<(usize, BindingSelector)> {
+        if let Self::Numpy { shape, .. } = self {
+            let (index, signed) = selectors::position(key, shape.1)?;
+            return Ok((index, BindingSelector::Index(signed)));
+        }
+        let index = match self {
+            Self::Pandas(table) => table.require(key)?,
             Self::Polars { names, .. } => {
                 let name = key
                     .extract::<String>()
@@ -120,9 +127,14 @@ impl<'py> Source<'py> {
                 names
                     .iter()
                     .position(|candidate| *candidate == name)
-                    .ok_or_else(|| PyKeyError::new_err(name))
+                    .ok_or_else(|| PyKeyError::new_err(name))?
             }
-        }
+            Self::Numpy { .. } => unreachable!("positional source was handled above"),
+        };
+        Ok((
+            index,
+            BindingSelector::Key(crate::values::data::capture_key(key)?),
+        ))
     }
 
     pub(super) fn resolve(&self, value: &Bound<'_, PyAny>) -> PyResult<Option<Selected>> {
@@ -141,16 +153,43 @@ impl<'py> Source<'py> {
             return Ok(None);
         };
         let py = value.py();
-        let (indices, collection) = match description {
-            Selection::One(key) => (vec![self.position(key.bind(py))?], false),
-            Selection::Keys(keys) => (
-                keys.iter()
-                    .map(|key| self.position(key.bind(py)))
-                    .collect::<PyResult<Vec<_>>>()?,
-                true,
-            ),
+        let (indices, collection, selector) = match description {
+            Selection::One(key) => {
+                let (index, selector) = self.selected_field(key.bind(py))?;
+                (vec![index], false, selector)
+            }
+            Selection::Keys(keys) => {
+                let fields = keys
+                    .iter()
+                    .map(|key| self.selected_field(key.bind(py)))
+                    .collect::<PyResult<Vec<_>>>()?;
+                let (indices, selections): (Vec<_>, Vec<_>) = fields.into_iter().unzip();
+                let selector = if matches!(self, Self::Numpy { .. }) {
+                    BindingSelector::Indices(
+                        selections
+                            .into_iter()
+                            .map(|selector| {
+                                selector.get_index().expect("array selectors are positions")
+                            })
+                            .collect(),
+                    )
+                } else {
+                    BindingSelector::Keys(
+                        selections
+                            .into_iter()
+                            .map(|selector| {
+                                selector
+                                    .get_key()
+                                    .expect("named selectors are keys")
+                                    .clone()
+                            })
+                            .collect(),
+                    )
+                };
+                (indices, true, selector)
+            }
             Selection::Slice(slice) => {
-                let indices = selectors::slice(slice.bind(py), self.shape().1)?;
+                let (indices, selector) = selectors::slice(slice.bind(py), self.shape().1)?;
                 if let Self::Pandas(table) = self {
                     for &index in &indices {
                         if table.require(&table.keys[index])? != index {
@@ -160,7 +199,7 @@ impl<'py> Source<'py> {
                         }
                     }
                 }
-                (indices, true)
+                (indices, true, BindingSelector::Slice(selector))
             }
         };
         selectors::nonempty_unique(&indices)?;
@@ -168,6 +207,7 @@ impl<'py> Source<'py> {
         Ok(Some(Selected {
             indices,
             collection,
+            selector,
             discovered: Vec::new(),
         }))
     }
@@ -242,6 +282,7 @@ impl<'py> Source<'py> {
         Ok(Selected {
             indices,
             collection: true,
+            selector: BindingSelector::NumericOnly,
             discovered,
         })
     }
@@ -514,8 +555,13 @@ pub(super) fn registered_key(
         .map_err(|_| crate::DataError::new_err("Python key identity space exhausted"))?;
     let raw = format!("__lichtung_python_key_{id}");
     let display = key.str()?.extract::<String>()?;
+    let original = crate::values::data::capture_key(key)?;
     verify()?;
     registry.set_item(&raw, key)?;
+    roots.field_keys.insert(
+        raw.clone(),
+        std::sync::Arc::new((original, display.clone())),
+    );
     aliases.push((raw.clone(), display));
     Ok(raw)
 }
@@ -1051,68 +1097,15 @@ fn prepare_x(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<NumericValues> {
-    if let Some(selected) = source
-        .map(|source| source.resolve(value))
-        .transpose()?
-        .flatten()
-    {
-        if selected.collection {
-            return Err(PyTypeError::new_err(
-                "x requires one variable, not a collection",
-            ));
-        }
-        let source = source.expect("a selection was resolved against data");
-        if matches!(source, Source::Polars { .. }) {
-            let column = source.polars_column(selected.indices[0], Role::Numeric)?;
-            return pl::binding::NumericInput::bind_numeric_repeated(&column, None, "x", copies)
-                .map_err(super::pl_error);
-        }
-        let columns = NdColumns::prepare(source, &selected.indices, Role::Numeric, roots, aliases)?;
-        return columns.with_projection(|projection| {
-            nd::binding::NumericInput::bind_numeric_repeated(
-                selected.indices[0],
-                Some(&projection),
-                "x",
-                copies,
-            )
-            .map_err(super::nd_error)
-        });
-    }
-    let mut direct = Direct::new(value, Role::Numeric, "x")?;
-    if direct.rank != 1 {
-        return Err(PyTypeError::new_err(
-            "x requires a one-dimensional variable",
-        ));
-    }
-    direct.bind_name(value.py(), roots, aliases)?;
+    let values =
+        super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?;
     if polars {
-        let columns = direct.columns();
-        pl::binding::NumericInput::bind_numeric_repeated(&columns[0], None, "x", copies)
-            .map_err(super::pl_error)
+        let column = values.column();
+        let bound = pl::binding::NumericInput::bind_numeric_repeated(&column, None, "x", copies)
+            .map_err(super::pl_error)?;
+        Ok(values.retain_numeric(bound, copies))
     } else {
-        if direct.pandas_name.is_some() {
-            let values = direct.numeric()?;
-            return with_nd_identity(&values.view(), &direct.names[0], |projection| {
-                nd::binding::NumericInput::bind_numeric_repeated(
-                    0usize,
-                    Some(&projection),
-                    "x",
-                    copies,
-                )
-                .map_err(super::nd_error)
-            });
-        }
-        if direct.names[0] != "x" {
-            aliases.push(("x".to_owned(), direct.names[0].clone()));
-        }
-        let values = direct.numeric()?;
-        nd::binding::NumericInput::bind_numeric_repeated(
-            array::column_values(&values),
-            None,
-            "x",
-            copies,
-        )
-        .map_err(super::nd_error)
+        values.numeric_repeated("x", copies)
     }
 }
 
@@ -1199,7 +1192,8 @@ pub(crate) fn scatter(
     let source = data.map(Source::new).transpose()?;
     let mut roots = InputRoots {
         source: data.map(|data| data.clone().unbind()),
-        keys: None,
+        source_ref: data.map(|_| lichtung_plot::data::DataSourceRef::capture()),
+        ..InputRoots::default()
     };
     // This uses real container types only, never x key/dtype/value processing.
     let polars = matches!(source, Some(Source::Polars { .. }))

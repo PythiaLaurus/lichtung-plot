@@ -181,6 +181,16 @@ aligns with the original points-domain rows, not summary length/display order.
 Summary-keyed alpha, Histogram bin alpha and Single have their own native units
 and are not constrained to points or one global geometry-row count.
 
+An owned numeric or categorical variable can retain its original source
+capture and field identity independently of its renderer's matching name.
+The original selection and its resolved field positions/keys are separate:
+an authored negative positional index is retained as such, and a named key
+is not replaced by a display alias. A capture of one table has one logical
+source identity and a specific capture batch; a later binding can observe
+the same logical source without modifying the earlier snapshot. Selecting or
+repeating already captured numeric values preserves the source-row relation,
+including duplicate selections. Source metadata owns no external table.
+
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source
 without retaining it. Neither changes samples, bins, stat or main lookup context.

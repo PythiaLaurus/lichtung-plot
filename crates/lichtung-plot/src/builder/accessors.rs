@@ -1022,7 +1022,7 @@ impl PlotDescription {
         } else if let Some(values) = self.color_values() {
             policy
                 .unwrap_or(&self.payload.labels)
-                .resolve(values.name())
+                .resolve(values.raw_name())
                 .map(crate::Text::from)
         } else {
             Ok(crate::Text::new(String::new()))
@@ -1030,7 +1030,7 @@ impl PlotDescription {
     }
 
     pub(crate) fn color_dimension_key(&self) -> Option<&str> {
-        self.color_values().map(crate::NumericValues::name)
+        self.color_values().map(crate::NumericValues::raw_name)
     }
 
     pub(crate) fn legend_title_key(&self) -> &str {

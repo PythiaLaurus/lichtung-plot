@@ -668,7 +668,7 @@ impl PlotDescription {
         }
         let mut seen = HashSet::new();
         for variable in variables {
-            let variable = variable.name();
+            let variable = variable.raw_name();
             if variable.trim().is_empty() {
                 return Err(Error::Data(
                     "matrix: variable names must be nonempty".into(),

@@ -6,7 +6,7 @@ use super::{
     AlphaMembers, AlphaValues,
 };
 use crate::data::source::{collect_source, copy_source_string, reserve_source, sort_source_by};
-use crate::data::{KeyValues, RawKey};
+use crate::data::RawKey;
 use crate::numeric::{mapping::normalized_fraction, set::guide_presentation};
 use crate::{CategoryValues, Error, NumericValues, Result};
 
@@ -115,7 +115,7 @@ pub(super) fn builtin(
 ) -> Result<AlphaValues> {
     let domain = domain(raw_domain)?;
     let range = (validated_alpha(range.0)?, validated_alpha(range.1)?);
-    let name = validated_name(copy_source_string(source.name())?)?;
+    let name = validated_name(copy_source_string(source.raw_name())?)?;
     let coordinates = if logarithmic {
         if domain.0 <= 0.0 {
             return Err(Error::Data(
@@ -189,7 +189,7 @@ pub(super) fn continuous(
     mut f: impl FnMut(f64) -> f64,
 ) -> Result<AlphaValues> {
     let domain = domain(raw_domain)?;
-    let name = validated_name(copy_source_string(source.name())?)?;
+    let name = validated_name(copy_source_string(source.raw_name())?)?;
     let members = numeric_members(source, false)?;
     let representatives = representatives(domain)?;
     let examples = guide_presentation(&representatives, None)?;
@@ -273,7 +273,7 @@ pub(super) fn categorical(
     AlphaValues::from_parts(
         name,
         values,
-        AlphaMembers::Categorical(KeyValues::Strings(source.clone()), members),
+        AlphaMembers::Categorical(source.key_values(), members),
         AlphaDeclaration {
             mapping: AlphaMapping::Categorical(entries),
             examples: Vec::new(),
@@ -287,7 +287,7 @@ pub(super) fn threshold(
     boundaries: impl IntoIterator<Item = f64>,
     alphas: impl IntoIterator<Item = f64>,
 ) -> Result<AlphaValues> {
-    let name = validated_name(copy_source_string(source.name())?)?;
+    let name = validated_name(copy_source_string(source.raw_name())?)?;
     let boundaries = collect_input(boundaries)?;
     if boundaries.iter().any(|value| !value.is_finite())
         || boundaries.windows(2).any(|pair| pair[0] >= pair[1])

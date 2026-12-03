@@ -133,6 +133,13 @@ impl AxisValues {
     pub fn name(&self) -> &str {
         match self {
             Self::Numeric(values) => values.name(),
+            Self::Category(values) => values.original_name(),
+        }
+    }
+
+    pub(crate) fn raw_name(&self) -> &str {
+        match self {
+            Self::Numeric(values) => values.raw_name(),
             Self::Category(values) => values.name(),
         }
     }
@@ -292,16 +299,16 @@ impl PlotInput {
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
             Self::Scatter { x, .. } | Self::Regression { x, .. } | Self::Marginal { x, .. } => {
-                Some(x.name())
+                Some(x.raw_name())
             }
-            Self::Histogram { input } => input.samples_input().map(NumericValues::name),
-            Self::Density { values } | Self::Qq { values } => Some(values.name()),
+            Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
+            Self::Density { values } | Self::Qq { values } => Some(values.raw_name()),
             Self::PointInterval { estimate, .. } | Self::Forest { estimate, .. } => {
-                Some(estimate.name())
+                Some(estimate.raw_name())
             }
-            Self::Coefficient { input, .. } => Some(input.values().name()),
-            Self::Line { x, .. } | Self::Trajectory { x, .. } => Some(x.name()),
-            Self::LinePath { x, .. } => Some(x.name()),
+            Self::Coefficient { input, .. } => Some(input.values().raw_name()),
+            Self::Line { x, .. } | Self::Trajectory { x, .. } => Some(x.raw_name()),
+            Self::LinePath { x, .. } => Some(x.raw_name()),
             Self::Interaction { condition, .. }
             | Self::Dumbbell {
                 category: condition,
@@ -336,7 +343,7 @@ impl PlotInput {
                 labels: condition, ..
             } => Some(condition.name()),
             Self::Raincloud { input } => input.samples_input().map(|(category, _)| category.name()),
-            Self::Beeswarm { value, .. } => Some(value.name()),
+            Self::Beeswarm { value, .. } => Some(value.raw_name()),
             Self::Matrix { .. } => None,
         }
     }
@@ -348,7 +355,7 @@ impl PlotInput {
             | Self::Trajectory { y, .. }
             | Self::LinePath { y, .. }
             | Self::Regression { y, .. }
-            | Self::Marginal { y, .. } => Some(y.name()),
+            | Self::Marginal { y, .. } => Some(y.raw_name()),
             Self::PointInterval { category, .. }
             | Self::Coefficient { term: category, .. }
             | Self::Forest { term: category, .. }
@@ -369,10 +376,10 @@ impl PlotInput {
             }
             | Self::Waterfall {
                 deltas: estimate, ..
-            } => Some(estimate.name()),
-            Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.name()),
+            } => Some(estimate.raw_name()),
+            Self::Raincloud { input } => input.samples_input().map(|(_, values)| values.raw_name()),
             Self::Bar { input, .. } | Self::HorizontalBar { input, .. } => {
-                Some(input.values().name())
+                Some(input.values().raw_name())
             }
             Self::Heatmap { y, .. } => Some(y.name()),
             Self::Histogram { .. }

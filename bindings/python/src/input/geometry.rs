@@ -128,8 +128,8 @@ pub(crate) fn histogram(
     )?;
     let mut aliases = Vec::new();
     macro_rules! numeric {
-        ($source:expr, $roots:expr, $field:ident, $role:expr) => {{
-            let values = Scalar::prepare(
+        ($source:expr, $roots:expr, $field:ident, $role:expr) => {
+            Scalar::prepare(
                 $source,
                 args.$field,
                 Role::Numeric,
@@ -137,18 +137,8 @@ pub(crate) fn histogram(
                 $roots,
                 &mut aliases,
             )?
-            .numeric(stringify!($field))?;
-            // Scientific names come from the original binding, including
-            // pandas fields whose lookup used a private identity.
-            if let Some((_, name)) = aliases
-                .iter()
-                .find(|(identity, _)| identity == values.name())
-            {
-                values.with_field_name(name)
-            } else {
-                values
-            }
-        }};
+            .numeric(stringify!($field))?
+        };
     }
     let bin_lower = numeric!(source.as_ref(), &mut roots, bin_lower, "bin_lower");
     let bin_upper = numeric!(source.as_ref(), &mut roots, bin_upper, "bin_upper");

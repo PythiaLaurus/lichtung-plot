@@ -53,7 +53,11 @@ pub(crate) use significance::{
 };
 pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
 
-use lichtung_plot::{coordinates::AxisTick, CategoryValues, NumericValues};
+use lichtung_plot::{
+    coordinates::AxisTick,
+    data::{DataSourceRef, RawKey},
+    CategoryValues, NumericValues,
+};
 use lichtung_plot::{formatting::Labels, kind, Plot};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
@@ -119,6 +123,8 @@ impl<K: kind::Marker> Config<K> {
 pub(crate) struct InputRoots {
     source: Option<Py<PyAny>>,
     keys: Option<Py<PyDict>>,
+    source_ref: Option<DataSourceRef>,
+    field_keys: std::collections::BTreeMap<String, std::sync::Arc<(RawKey, String)>>,
 }
 
 impl InputRoots {
@@ -126,7 +132,15 @@ impl InputRoots {
         Self {
             source: self.source.as_ref().map(|source| source.clone_ref(py)),
             keys: self.keys.as_ref().map(|keys| keys.clone_ref(py)),
+            source_ref: self.source_ref.clone(),
+            field_keys: self.field_keys.clone(),
         }
+    }
+
+    fn capture_source(&mut self) -> DataSourceRef {
+        self.source_ref
+            .get_or_insert_with(DataSourceRef::capture)
+            .clone()
     }
 
     pub(crate) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
@@ -149,6 +163,8 @@ impl InputRoots {
                 .as_ref()
                 .map(|keys| keys.bind(py).copy().map(Bound::unbind))
                 .transpose()?,
+            source_ref: self.source_ref.as_ref().map(DataSourceRef::recapture),
+            field_keys: self.field_keys.clone(),
         })
     }
 }

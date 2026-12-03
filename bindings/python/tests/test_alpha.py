@@ -279,6 +279,8 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
     assert tuple(keys.columns[0].values) == (a, b)
     assert keys.columns[0].values.levels == (a, b)
     assert values.values == (0.25, 0.75)
+    assert values.name == values.get_numeric_source().name == "quality"
+    assert values.select([1, 0]).get_numeric_source().name == "quality"
     assert values.get_mapping().get_continuous() == (
         (0., 1.), tuple((value, value) for value in (0., 0.25, 0.5, 0.75, 1.))
     )
@@ -374,3 +376,26 @@ def test_named_alpha_keys_preserve_exact_temporal_and_interval_identities():
     assert isinstance(raw[3], IntervalKey)
     assert (raw[3].left, raw[3].right, raw[3].closed) == (1, 3, "left")
     assert raw[4] == date(2024, 4, 3)
+
+
+def test_mapped_alpha_reads_original_bound_field_before_and_after_selection(tmp_path):
+    pd = pytest.importorskip("pandas")
+    key = ("quality", 2**120 + 1)
+    table = pd.DataFrame({"x": [0., 1., 2.], "y": [1., 2., 3.],
+                          key: [-0., 0.5, 1.], "grade": ["A", "B", "A"]})
+    plot = lp.scatter(table, x="x", y="y").legend("hidden")
+    plot.point_alpha(lp.col[key], linear=((0., 1.), (0.25, 1.)))
+    values = plot.get_point_alpha().get_observations()
+    assert values.name == str(key)
+    raw = values.get_numeric_source()
+    assert raw.name == str(key)
+    assert values.select([2, 0]).get_numeric_source().name == str(key)
+    table[key] = [0.1, 0.2, 0.3]
+    assert tuple(raw) == (-0., 0.5, 1.)
+    assert math.copysign(1., raw[0]) == -1.
+    plot.svg(tmp_path / "original-quality", preserve_text=True)
+    assert alphas(tmp_path / "original-quality", "fill", "circle") == [0.25, 0.625, 1.]
+    plot.point_alpha("grade", categories=lambda level: 0.25 if level == "A" else 0.75)
+    category = plot.get_point_alpha().get_observations().get_category_source()
+    assert category.name == "grade"
+    assert tuple(category) == ("A", "B", "A")

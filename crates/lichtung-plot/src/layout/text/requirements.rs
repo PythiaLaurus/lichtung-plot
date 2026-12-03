@@ -1095,7 +1095,7 @@ fn push_deferred_plot_requirements(
             .matrix_variables()
             .unwrap_or_default()
             .iter()
-            .map(crate::NumericValues::name)
+            .map(crate::NumericValues::raw_name)
         {
             for role in 0..2 {
                 let address = body_address.clone();

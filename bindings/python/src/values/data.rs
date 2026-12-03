@@ -483,7 +483,7 @@ pub(super) fn key_object(py: Python<'_>, key: &RawKey) -> PyResult<Py<PyAny>> {
     })
 }
 
-fn exact_integer(value: &Bound<'_, PyAny>) -> PyResult<ExactInteger> {
+pub(crate) fn exact_integer(value: &Bound<'_, PyAny>) -> PyResult<ExactInteger> {
     // Normalize admitted integer scalars to an exact Python int before
     // using its arbitrary-precision integer protocol.
     let value = value.py().get_type::<PyInt>().call1((value,))?;

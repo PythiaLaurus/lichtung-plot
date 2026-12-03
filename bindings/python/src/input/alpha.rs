@@ -529,23 +529,21 @@ impl<'py> Variable<'py> {
     }
 
     fn numeric_source(&self, bound: NumericValues) -> NumericValues {
-        if bound.name() == self.values.name.as_str() {
+        let bound = if bound.name() == self.values.name.as_str() {
             bound
         } else {
-            // Direct ND vectors have a protocol role name. When the original
-            // columns namespace must remain installed, preserve the imported
-            // variable's physical identity inside the factory, not by adding a
-            // synthetic field to that namespace or reading opaque native values.
             NumericValues::nullable(&self.values.name, self.numbers().iter().copied())
-        }
+        };
+        self.values.retain_numeric(bound, 1)
     }
 
     fn category_source(&self, bound: CategoryValues) -> core::Result<CategoryValues> {
-        if bound.name() == self.values.name.as_str() {
-            Ok(bound)
+        let bound = if bound.name() == self.values.name.as_str() {
+            bound
         } else {
-            CategoryValues::nullable(&self.values.name, self.categories().iter().cloned())
-        }
+            CategoryValues::nullable(&self.values.name, self.categories().iter().cloned())?
+        };
+        Ok(self.values.retain_category(bound, 1))
     }
 
     fn raw(&self) -> PyResult<AlphaValues> {
@@ -1388,25 +1386,29 @@ macro_rules! alpha_target {
                     (Scope::Row, Mapping::Raw) => adapter.$base(0usize),
                     (Scope::Cells, Mapping::Raw) => adapter.$cells(0usize),
                     (Scope::Single, Mapping::Raw) => adapter.$single(0usize),
-                    (Scope::Row, Mapping::Numeric(factory)) => {
-                        adapter.$map(0usize, |values| factory.apply(values, failure))
-                    }
-                    (Scope::Cells, Mapping::Numeric(factory)) => {
-                        adapter.$cells_map(0usize, |values| factory.apply(values, failure))
-                    }
-                    (Scope::Single, Mapping::Numeric(factory)) => {
-                        adapter.$single_map(0usize, |values| factory.apply(values, failure))
-                    }
+                    (Scope::Row, Mapping::Numeric(factory)) => adapter.$map(0usize, |values| {
+                        factory.apply(variable.numeric_source(values), failure)
+                    }),
+                    (Scope::Cells, Mapping::Numeric(factory)) => adapter
+                        .$cells_map(0usize, |values| {
+                            factory.apply(variable.numeric_source(values), failure)
+                        }),
+                    (Scope::Single, Mapping::Numeric(factory)) => adapter
+                        .$single_map(0usize, |values| {
+                            factory.apply(variable.numeric_source(values), failure)
+                        }),
 
                     (Scope::Row, Mapping::Categories(mapper)) => adapter
-                        .$categories(0usize, |values| map_categories(mapper, values, failure)),
+                        .$categories(0usize, |values| {
+                            map_categories(mapper, variable.category_source(values)?, failure)
+                        }),
                     (Scope::Cells, Mapping::Categories(mapper)) => adapter
                         .$cells_categories(0usize, |values| {
-                            map_categories(mapper, values, failure)
+                            map_categories(mapper, variable.category_source(values)?, failure)
                         }),
                     (Scope::Single, Mapping::Categories(mapper)) => adapter
                         .$single_categories(0usize, |values| {
-                            map_categories(mapper, values, failure)
+                            map_categories(mapper, variable.category_source(values)?, failure)
                         }),
                     _ => unreachable!("the closed request admits only these target scopes"),
                 }
@@ -1499,23 +1501,29 @@ macro_rules! alpha_target {
                 (Scope::Row, Mapping::Raw) => adapter.$base(&input),
                 (Scope::Cells, Mapping::Raw) => adapter.$cells(&input),
                 (Scope::Single, Mapping::Raw) => adapter.$single(&input),
-                (Scope::Row, Mapping::Numeric(factory)) => {
-                    adapter.$map(&input, |values| factory.apply(values, failure))
-                }
-                (Scope::Cells, Mapping::Numeric(factory)) => {
-                    adapter.$cells_map(&input, |values| factory.apply(values, failure))
-                }
-                (Scope::Single, Mapping::Numeric(factory)) => {
-                    adapter.$single_map(&input, |values| factory.apply(values, failure))
-                }
+                (Scope::Row, Mapping::Numeric(factory)) => adapter.$map(&input, |values| {
+                    factory.apply(variable.numeric_source(values), failure)
+                }),
+                (Scope::Cells, Mapping::Numeric(factory)) => adapter.$cells_map(&input, |values| {
+                    factory.apply(variable.numeric_source(values), failure)
+                }),
+                (Scope::Single, Mapping::Numeric(factory)) => adapter
+                    .$single_map(&input, |values| {
+                        factory.apply(variable.numeric_source(values), failure)
+                    }),
 
-                (Scope::Row, Mapping::Categories(mapper)) => {
-                    adapter.$categories(&input, |values| map_categories(mapper, values, failure))
-                }
+                (Scope::Row, Mapping::Categories(mapper)) => adapter
+                    .$categories(&input, |values| {
+                        map_categories(mapper, variable.category_source(values)?, failure)
+                    }),
                 (Scope::Cells, Mapping::Categories(mapper)) => adapter
-                    .$cells_categories(&input, |values| map_categories(mapper, values, failure)),
+                    .$cells_categories(&input, |values| {
+                        map_categories(mapper, variable.category_source(values)?, failure)
+                    }),
                 (Scope::Single, Mapping::Categories(mapper)) => adapter
-                    .$single_categories(&input, |values| map_categories(mapper, values, failure)),
+                    .$single_categories(&input, |values| {
+                        map_categories(mapper, variable.category_source(values)?, failure)
+                    }),
                 _ => unreachable!("the closed request admits only these target scopes"),
             }
             .map_err(super::pl_error)?;
@@ -1546,7 +1554,7 @@ macro_rules! alpha_target {
                 }
                 (Mapping::Numeric(factory), false) => {
                     adapter.$columns_map(&key, other_keys.pl(&columns), &input, |values| {
-                        factory.apply(values, failure)
+                        factory.apply(variable.numeric_source(values), failure)
                     })
                 }
                 (Mapping::Numeric(factory), true) => adapter.$columns_map_data(
@@ -1554,11 +1562,11 @@ macro_rules! alpha_target {
                     &key,
                     other_keys.pl(&columns),
                     &input,
-                    |values| factory.apply(values, failure),
+                    |values| factory.apply(variable.numeric_source(values), failure),
                 ),
                 (Mapping::Categories(mapper), false) => {
                     adapter.$columns_categories(&key, other_keys.pl(&columns), &input, |values| {
-                        map_categories(mapper, values, failure)
+                        map_categories(mapper, variable.category_source(values)?, failure)
                     })
                 }
                 (Mapping::Categories(mapper), true) => adapter.$columns_categories_data(
@@ -1566,7 +1574,7 @@ macro_rules! alpha_target {
                     &key,
                     other_keys.pl(&columns),
                     &input,
-                    |values| map_categories(mapper, values, failure),
+                    |values| map_categories(mapper, variable.category_source(values)?, failure),
                 ),
             }
             .map_err(super::pl_error)?;

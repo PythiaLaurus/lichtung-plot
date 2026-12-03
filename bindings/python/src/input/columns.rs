@@ -1,6 +1,11 @@
 //! Scalar snapshots and small call-local projection helpers, not retained inputs.
 
-use lichtung_plot::{data::AxisValues, CategoryValues, NumericValues};
+use std::sync::Arc;
+
+use lichtung_plot::{
+    data::{AxisValues, BindingSelector, DataSourceInfo, RawKey},
+    CategoryValues, NumericValues,
+};
 use lichtung_plot_ndarray as nd;
 use polars_core::prelude::{Column, DataType};
 use pyo3::exceptions::PyTypeError;
@@ -15,6 +20,8 @@ pub(super) struct Scalar {
     pub(super) values: Scratch,
     pub(super) name: String,
     pub(super) named: bool,
+    pub(super) field: Option<Arc<(RawKey, String)>>,
+    pub(super) source: Arc<DataSourceInfo>,
 }
 
 impl Scalar {
@@ -46,15 +53,25 @@ impl Scalar {
         direct.bind_name(value.py(), roots, aliases)?;
         let named = direct.pandas_name.is_some() || matches!(&direct.data, Data::Polars(_));
         let name = direct.names[0].clone();
+        let field = if direct.pandas_name.is_some() {
+            roots.field_keys.get(&name).cloned()
+        } else if named {
+            Some(Arc::new((RawKey::from(name.as_str()), name.clone())))
+        } else {
+            None
+        };
         let values = match direct.data {
             Data::Nd(values) => values,
             Data::Polars(columns) => array::from_polars(&columns[0], role)?,
             Data::NdColumns(_) => unreachable!("scalar direct input has rank one"),
         };
+        let source = Arc::new(DataSourceInfo::direct(vec![values.shape().0]));
         Ok(Self {
             values,
             name,
             named,
+            field,
+            source,
         })
     }
 
@@ -71,17 +88,49 @@ impl Scalar {
                 "{name} requires one variable, not a collection"
             )));
         }
+        let values = source.numpy_column(selected.indices[0], role)?;
+        Self::selected_values(source, selected, values, roots, aliases)
+    }
+
+    fn selected_values(
+        source: &Source<'_>,
+        selected: &Selected,
+        values: Scratch,
+        roots: &mut InputRoots,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
         let index = selected.indices[0];
-        let values = source.numpy_column(index, role)?;
         let name = match source {
             Source::Numpy { .. } => format!("Column {}", index + 1),
             Source::Pandas(table) => binding::key_identity(table, index, roots, aliases)?,
             Source::Polars { names, .. } => names[index].clone(),
         };
+        let field = match source {
+            Source::Numpy { .. } => None,
+            Source::Pandas(_) => roots.field_keys.get(&name).cloned(),
+            Source::Polars { .. } => Some(Arc::new((RawKey::from(name.as_str()), name.clone()))),
+        };
+        let mut selector = selected.selector.clone();
+        if matches!(selector.get_key(), Some(RawKey::Unavailable(_))) {
+            if let Some((key @ RawKey::Unavailable(_), _)) = field.as_deref() {
+                selector = BindingSelector::Key(key.clone());
+            }
+        }
+        let shape = source.shape();
+        let captured = DataSourceInfo::selected(
+            roots.capture_source(),
+            selector,
+            field.as_deref().map(|(key, _)| vec![key.clone()]),
+            vec![index],
+            vec![shape.0, shape.1],
+            vec![shape.0],
+        );
         Ok(Self {
             values,
             name,
             named: true,
+            field,
+            source: Arc::new(captured),
         })
     }
 
@@ -120,11 +169,26 @@ impl Scalar {
         }
     }
 
+    pub(super) fn retain_numeric(&self, values: NumericValues, copies: usize) -> NumericValues {
+        let values = values.with_repeated_source(self.source.as_ref().clone(), copies);
+        if let Some((key, name)) = self.field.as_deref() {
+            values.with_field_key(key.clone(), name.clone())
+        } else {
+            values
+        }
+    }
+
+    pub(super) fn retain_category(&self, values: CategoryValues, copies: usize) -> CategoryValues {
+        let values = values.with_repeated_source(self.source.as_ref().clone(), copies);
+        if let Some((key, name)) = self.field.as_deref() {
+            values.with_field_key(key.clone(), name.clone())
+        } else {
+            values
+        }
+    }
+
     pub(super) fn numeric(&self, role: &'static str) -> PyResult<NumericValues> {
-        self.with_nd(|projection| {
-            nd::binding::NumericInput::bind_numeric(0usize, Some(&projection), role)
-                .map_err(super::nd_error)
-        })
+        self.numeric_repeated(role, 1)
     }
 
     pub(super) fn category(&self, role: &'static str) -> PyResult<CategoryValues> {
@@ -136,7 +200,7 @@ impl Scalar {
         role: &'static str,
         copies: usize,
     ) -> PyResult<CategoryValues> {
-        self.with_nd(|projection| {
+        let values = self.with_nd(|projection| {
             nd::binding::CategoryInput::bind_category_repeated(
                 0usize,
                 Some(&projection),
@@ -144,7 +208,8 @@ impl Scalar {
                 copies,
             )
             .map_err(super::nd_error)
-        })
+        })?;
+        Ok(self.retain_category(values, copies))
     }
 
     pub(super) fn numeric_repeated(
@@ -152,7 +217,7 @@ impl Scalar {
         role: &'static str,
         copies: usize,
     ) -> PyResult<NumericValues> {
-        self.with_nd(|projection| {
+        let values = self.with_nd(|projection| {
             nd::binding::NumericInput::bind_numeric_repeated(
                 0usize,
                 Some(&projection),
@@ -160,7 +225,8 @@ impl Scalar {
                 copies,
             )
             .map_err(super::nd_error)
-        })
+        })?;
+        Ok(self.retain_numeric(values, copies))
     }
 }
 
@@ -219,11 +285,13 @@ pub(super) fn axis(
                     "untyped Null x is ambiguous; provide a typed variable",
                 ));
             }
-            let values = Scalar {
-                name: column.name().to_string(),
-                values: array::from_polars(&column, Role::Category)?,
-                named: true,
-            };
+            let values = Scalar::selected_values(
+                source,
+                selected,
+                array::from_polars(&column, Role::Category)?,
+                roots,
+                aliases,
+            )?;
             return axis_values(&values, false);
         }
         let values = Scalar::selected(
@@ -267,6 +335,11 @@ pub(super) fn axis(
             name: column.name().to_string(),
             values: array::from_polars(&column, Role::Category)?,
             named: true,
+            field: Some(Arc::new((
+                RawKey::from(column.name().as_str()),
+                column.name().to_string(),
+            ))),
+            source: Arc::new(DataSourceInfo::direct(vec![column.len()])),
         };
         return axis_values(&values, false);
     }
@@ -314,8 +387,12 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
             "empty or all-missing object x is ambiguous; provide a typed variable",
         ));
     }
-    values.with_nd(|projection| {
+    let axis = values.with_nd(|projection| {
         nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
+    })?;
+    Ok(match axis {
+        AxisValues::Numeric(column) => AxisValues::Numeric(values.retain_numeric(column, 1)),
+        AxisValues::Category(column) => AxisValues::Category(values.retain_category(column, 1)),
     })
 }
 

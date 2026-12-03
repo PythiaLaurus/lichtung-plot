@@ -279,6 +279,16 @@ impl AlphaValues {
     /// Raw source identity used for automatic titles and diagnostics.
     #[must_use]
     pub fn name(&self) -> &str {
+        if let Some(values) = self.get_numeric_source() {
+            values.name()
+        } else if let Some(KeyValues::Strings(values)) = self.get_category_source() {
+            values.original_name()
+        } else {
+            &self.name
+        }
+    }
+
+    pub(crate) fn raw_name(&self) -> &str {
         &self.name
     }
 
@@ -376,10 +386,10 @@ impl TryFrom<NumericValues> for AlphaValues {
     type Error = Error;
 
     fn try_from(source: NumericValues) -> Result<Self> {
-        let name = if source.name().is_empty() {
+        let name = if source.raw_name().is_empty() {
             "Alpha"
         } else {
-            source.name()
+            source.raw_name()
         };
         let name = validated_name(crate::data::source::copy_source_string(name)?)?;
         let values = collect_source((0..source.len()).map(|index| {
@@ -400,29 +410,11 @@ impl TryFrom<NumericValues> for AlphaValues {
 }
 
 fn select_numeric(source: &NumericValues, indices: &[usize]) -> NumericValues {
-    NumericValues::nullable(
-        source.name(),
-        indices
-            .iter()
-            .map(|&i| source.get(i).expect("validated alpha selection")),
-    )
+    source.select(indices)
 }
 
 fn select_categories(source: &KeyValues, indices: &[usize]) -> Result<KeyValues> {
-    Ok(match source {
-        KeyValues::Strings(values) => KeyValues::Strings(CategoryValues::nullable(
-            values.name(),
-            indices
-                .iter()
-                .map(|&i| values.get(i).expect("validated alpha selection")),
-        )?),
-        KeyValues::Raw(values) => KeyValues::Raw(crate::data::RawKeyValues::nullable(
-            values.name(),
-            indices
-                .iter()
-                .map(|&i| values.get(i).expect("validated alpha selection").cloned()),
-        )?),
-    })
+    source.select(indices)
 }
 
 fn validated_name(name: String) -> Result<String> {

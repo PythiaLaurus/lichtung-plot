@@ -265,6 +265,21 @@ pub enum KeyValues {
     Raw(RawKeyValues),
 }
 impl KeyValues {
+    pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
+        Ok(match self {
+            Self::Strings(values) => Self::Strings(values.select(indices)?),
+            Self::Raw(values) => Self::Raw(RawKeyValues::nullable(
+                values.name(),
+                indices.iter().map(|&index| {
+                    values
+                        .get(index)
+                        .expect("validated raw key selection")
+                        .cloned()
+                }),
+            )?),
+        })
+    }
+
     /// Read an actual string category column.
     pub const fn get_strings(&self) -> Option<&CategoryValues> {
         if let Self::Strings(values) = self {

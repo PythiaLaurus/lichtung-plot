@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::data::{binding::VectorSource, DataSourceInfo, RawKey};
 use crate::Error;
 
 /// Original source-row identities attached once to a plot's aligned values.
@@ -88,6 +89,8 @@ pub struct NumericValues {
     name: Arc<str>,
     values: Arc<[f64]>,
     validity: Validity,
+    field_key: Option<Arc<(RawKey, Arc<str>)>>,
+    source: VectorSource,
 }
 
 impl NumericValues {
@@ -97,8 +100,10 @@ impl NumericValues {
         let values = values.into_iter().collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
+            source: VectorSource::direct(values.len()),
             values: values.into(),
             validity: Validity::All,
+            field_key: None,
         }
     }
 
@@ -117,25 +122,77 @@ impl NumericValues {
             .collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
+            source: VectorSource::direct(values.len()),
             values: values.into(),
             validity,
+            field_key: None,
         }
     }
 
     /// Semantic value name used for inferred labels and diagnostics.
     #[must_use]
     pub fn name(&self) -> &str {
+        self.field_key
+            .as_deref()
+            .map_or(&self.name, |(_, name)| name)
+    }
+
+    pub(crate) fn raw_name(&self) -> &str {
         &self.name
     }
 
-    /// Retain a bound numeric field's scientific name without copying its slots.
+    /// Attach the actual original field identity, independently of its renderer key.
     #[doc(hidden)]
     #[must_use]
-    pub fn with_field_name(mut self, name: &str) -> Self {
-        if self.name() != name {
-            self.name = Arc::from(name);
-        }
+    pub fn with_field_key(mut self, key: RawKey, name: impl Into<String>) -> Self {
+        self.field_key = Some(Arc::new((key, Arc::from(name.into()))));
         self
+    }
+
+    /// Original field key, if this variable has one.
+    #[doc(hidden)]
+    pub fn field_key(&self) -> Option<&RawKey> {
+        self.field_key.as_deref().map(|(key, _)| key)
+    }
+
+    /// Attach the actual source selection at the binding boundary.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
+        self.source = VectorSource::new(source);
+        self
+    }
+
+    /// Retain the original row relation for a row-major repeated binding.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_repeated_source(mut self, source: DataSourceInfo, copies: usize) -> Self {
+        self.source = VectorSource::repeated(source, copies);
+        self
+    }
+
+    /// Borrow the original source selection.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &DataSourceInfo {
+        self.source.info()
+    }
+
+    /// Original source-row relation for an actual logical slot.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then(|| self.source.slot(index))
+    }
+
+    pub(crate) fn select(&self, indices: &[usize]) -> Self {
+        let mut values = Self::nullable(
+            self.raw_name(),
+            indices
+                .iter()
+                .map(|&index| self.get(index).expect("validated numeric selection")),
+        );
+        values.field_key.clone_from(&self.field_key);
+        values.source = self.source.select(indices);
+        values
     }
 
     /// Number of values, including nulls.
@@ -174,6 +231,7 @@ impl NumericValues {
 impl PartialEq for NumericValues {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
+            && self.field_key == other.field_key
             && self.len() == other.len()
             && self
                 .iter()
@@ -185,14 +243,15 @@ impl PartialEq for NumericValues {
 impl Eq for NumericValues {}
 
 /// Named nullable categorical values stored with stable dictionary encoding.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct CategoryValues {
     name: Arc<str>,
     levels: Arc<[String]>,
     codes: Arc<[u32]>,
     validity: Validity,
     original_keys: Option<Arc<crate::data::KeyValues>>,
-    field_key: Option<(crate::data::RawKey, Arc<str>)>,
+    field_key: Option<Arc<(RawKey, Arc<str>)>>,
+    source: VectorSource,
 }
 
 impl CategoryValues {
@@ -257,6 +316,7 @@ impl CategoryValues {
         Ok(Self {
             name: Arc::from(name),
             levels: levels.into(),
+            source: VectorSource::direct(codes.len()),
             codes: codes.into(),
             validity: Validity::from_flags(&valid),
             original_keys: None,
@@ -335,12 +395,71 @@ impl CategoryValues {
     #[doc(hidden)]
     #[must_use]
     pub fn with_field_key(mut self, key: crate::data::RawKey, name: impl Into<String>) -> Self {
-        self.field_key = Some((key, Arc::from(name.into())));
+        self.field_key = Some(Arc::new((key, Arc::from(name.into()))));
         self
     }
 
+    /// Borrow the original human-authored field name.
+    #[doc(hidden)]
+    pub fn original_name(&self) -> &str {
+        self.field_key
+            .as_deref()
+            .map_or(&self.name, |(_, name)| name)
+    }
+
+    /// Original field key, if this variable has one.
+    #[doc(hidden)]
+    pub fn field_key(&self) -> Option<&RawKey> {
+        self.field_key.as_deref().map(|(key, _)| key)
+    }
+
+    /// Attach the actual source selection at binding.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
+        self.source = VectorSource::new(source);
+        self
+    }
+
+    /// Retain the original row relation for a row-major repeated binding.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_repeated_source(mut self, source: DataSourceInfo, copies: usize) -> Self {
+        self.source = VectorSource::repeated(source, copies);
+        self
+    }
+
+    /// Borrow the originally captured source selection.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &DataSourceInfo {
+        self.source.info()
+    }
+
+    /// Original source row for a logical slot.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then(|| self.source.slot(index))
+    }
+
+    pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
+        let mut values = Self::nullable(
+            self.name(),
+            indices
+                .iter()
+                .map(|&index| self.get(index).expect("validated category selection")),
+        )?;
+        values.field_key.clone_from(&self.field_key);
+        values.source = self.source.select(indices);
+        values.original_keys = self
+            .original_keys
+            .as_ref()
+            .map(|keys| keys.select(indices).map(Arc::new))
+            .transpose()?;
+        Ok(values)
+    }
+
     pub(crate) fn original_field(&self) -> crate::data::RawKey {
-        self.field_key.as_ref().map_or_else(
+        self.field_key.as_deref().map_or_else(
             || crate::data::RawKey::from(self.name()),
             |(key, _)| key.clone(),
         )
@@ -365,7 +484,7 @@ impl CategoryValues {
             return keys.as_ref().clone();
         }
         let mut values = self.clone();
-        if let Some((_, name)) = &values.field_key {
+        if let Some((_, name)) = values.field_key.as_deref() {
             values.name = Arc::clone(name);
         }
         crate::data::KeyValues::Strings(values)
@@ -376,12 +495,26 @@ impl CategoryValues {
     }
 }
 
+impl PartialEq for CategoryValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.levels == other.levels
+            && self.codes == other.codes
+            && self.validity == other.validity
+            && self.original_keys == other.original_keys
+            && self.field_key == other.field_key
+    }
+}
+
+impl Eq for CategoryValues {}
+
 /// Named nullable Boolean values.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct BooleanValues {
     name: Arc<str>,
     values: Arc<[bool]>,
     validity: Validity,
+    source: VectorSource,
 }
 
 impl BooleanValues {
@@ -391,6 +524,7 @@ impl BooleanValues {
         let values = values.into_iter().collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
+            source: VectorSource::direct(values.len()),
             values: values.into(),
             validity: Validity::All,
         }
@@ -411,6 +545,7 @@ impl BooleanValues {
             .collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
+            source: VectorSource::direct(values.len()),
             values: values.into(),
             validity,
         }
@@ -420,6 +555,34 @@ impl BooleanValues {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Attach the actual source selection at binding.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
+        self.source = VectorSource::new(source);
+        self
+    }
+
+    /// Retain the original row relation for a row-major repeated binding.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_repeated_source(mut self, source: DataSourceInfo, copies: usize) -> Self {
+        self.source = VectorSource::repeated(source, copies);
+        self
+    }
+
+    /// Borrow the originally captured source selection.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &DataSourceInfo {
+        self.source.info()
+    }
+
+    /// Original source row for a logical slot.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then(|| self.source.slot(index))
     }
 
     /// Number of values, including nulls.
@@ -453,3 +616,11 @@ impl BooleanValues {
         (row < self.len()).then(|| self.validity.is_valid(row))
     }
 }
+
+impl PartialEq for BooleanValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.values == other.values && self.validity == other.validity
+    }
+}
+
+impl Eq for BooleanValues {}

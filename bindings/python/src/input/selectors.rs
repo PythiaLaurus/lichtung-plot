@@ -152,29 +152,40 @@ fn integer<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         .call1((value,))
 }
 
-pub(super) fn position(value: &Bound<'_, PyAny>, columns: usize) -> PyResult<usize> {
+pub(super) fn position(value: &Bound<'_, PyAny>, columns: usize) -> PyResult<(usize, isize)> {
     let value = integer(value)?;
     let n = i128::try_from(columns).map_err(|_| PyIndexError::new_err("too many columns"))?;
     let mut index = value
         .extract::<i128>()
         .map_err(|_| PyIndexError::new_err("column index is out of bounds"))?;
+    let original = index;
     if index < 0 {
         index += n;
     }
     if !(0..n).contains(&index) {
         return Err(PyIndexError::new_err("column index is out of bounds"));
     }
-    usize::try_from(index).map_err(|_| PyIndexError::new_err("column index is out of bounds"))
+    let index = usize::try_from(index)
+        .map_err(|_| PyIndexError::new_err("column index is out of bounds"))?;
+    let original = isize::try_from(original)
+        .map_err(|_| PyIndexError::new_err("original column index is out of bounds"))?;
+    Ok((index, original))
 }
 
-fn endpoint(value: &Bound<'_, PyAny>, n: i128, reverse: bool, default: i128) -> PyResult<i128> {
+fn endpoint(
+    value: &Bound<'_, PyAny>,
+    n: i128,
+    reverse: bool,
+    default: i128,
+) -> PyResult<(i128, Option<isize>)> {
     if value.is_none() {
-        return Ok(default);
+        return Ok((default, None));
     }
     let value = integer(value)?;
     let mut index = value
         .extract::<i128>()
         .map_err(|_| PyIndexError::new_err("slice endpoint is out of bounds"))?;
+    let original = index;
     if index < 0 {
         index += n;
     }
@@ -188,37 +199,44 @@ fn endpoint(value: &Bound<'_, PyAny>, n: i128, reverse: bool, default: i128) -> 
             "slice endpoint is out of bounds; selectors do not clip",
         ));
     }
-    Ok(index)
+    let original = isize::try_from(original)
+        .map_err(|_| PyIndexError::new_err("original slice endpoint is out of bounds"))?;
+    Ok((index, Some(original)))
 }
 
-pub(super) fn slice(value: &Bound<'_, PyAny>, columns: usize) -> PyResult<Vec<usize>> {
+pub(super) fn slice(
+    value: &Bound<'_, PyAny>,
+    columns: usize,
+) -> PyResult<(Vec<usize>, lichtung_plot::data::BindingSlice)> {
     let n = i128::try_from(columns).map_err(|_| PyIndexError::new_err("too many columns"))?;
     let step = value.getattr("step")?;
-    let step = if step.is_none() {
-        1
+    let (step, authored_stride) = if step.is_none() {
+        (1, lichtung_plot::data::ExactInteger::from(1))
     } else {
         let step = integer(&step)?;
         // Comparing exact PyInts handles arbitrary magnitudes. The equivalent
         // bounded step cannot skip a second reachable position in this table.
+        let original = crate::values::data::exact_integer(&step)?;
         if step.eq(0)? {
             return Err(PyValueError::new_err("a column slice step cannot be zero"));
         }
-        if step.gt(n + 1)? {
+        let bounded = if step.gt(n + 1)? {
             n + 1
         } else if step.lt(-n - 1)? {
             -n - 1
         } else {
             step.extract::<i128>()?
-        }
+        };
+        (bounded, original)
     };
     let reverse = step < 0;
-    let start = endpoint(
+    let (start, original_start) = endpoint(
         &value.getattr("start")?,
         n,
         reverse,
         if reverse { n - 1 } else { 0 },
     )?;
-    let boundary = endpoint(
+    let (boundary, original_end) = endpoint(
         &value.getattr("stop")?,
         n,
         reverse,
@@ -238,7 +256,10 @@ pub(super) fn slice(value: &Bound<'_, PyAny>, columns: usize) -> PyResult<Vec<us
         index += step;
     }
     nonempty_unique(&result)?;
-    Ok(result)
+    let selector =
+        lichtung_plot::data::BindingSlice::new(original_start, original_end, authored_stride)
+            .map_err(crate::native_error)?;
+    Ok((result, selector))
 }
 
 pub(super) fn nonempty_unique(indices: &[usize]) -> PyResult<()> {

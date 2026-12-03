@@ -188,7 +188,8 @@ pub(super) fn context<'py>(
         source,
         InputRoots {
             source: data.map(|data| data.clone().unbind()),
-            keys: None,
+            source_ref: data.map(|_| lichtung_plot::data::DataSourceRef::capture()),
+            ..InputRoots::default()
         },
     ))
 }
