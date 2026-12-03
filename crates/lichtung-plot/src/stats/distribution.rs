@@ -57,6 +57,14 @@ pub(crate) fn kde_in_operation(
     samples: &[f64],
     grid_points: &[f64],
 ) -> Result<Vec<f64>, crate::Error> {
+    Ok(kde_with_bandwidth(samples, grid_points)?.0)
+}
+
+/// Retain the exact bandwidth used by the same evaluation pass.
+pub(crate) fn kde_with_bandwidth(
+    samples: &[f64],
+    grid_points: &[f64],
+) -> Result<(Vec<f64>, f64), crate::Error> {
     use crate::Error;
     if samples.is_empty() {
         return Err(Error::Data(
@@ -105,7 +113,7 @@ pub(crate) fn kde_in_operation(
     // doesn't blow up to a Dirac delta.
     let h = (n_f.powf(-0.2) * std).max(1e-6);
 
-    gaussian_kde(samples, grid_points, h)
+    Ok((gaussian_kde(samples, grid_points, h)?, h))
 }
 
 #[cfg(test)]

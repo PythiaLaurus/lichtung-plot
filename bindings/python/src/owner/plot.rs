@@ -2007,6 +2007,8 @@ owner_api! {
                 NativePlot::StackedHorizontalBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Interaction(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Waterfall(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
+                NativePlot::Violin(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),
                 _ => Err(core::Error::Data("this exact plot family does not produce the selected scientific result".into())),
             }
         })?;

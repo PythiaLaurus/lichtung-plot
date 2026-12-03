@@ -418,6 +418,8 @@ stat_result!(StackedBar, crate::stats::StatResult);
 stat_result!(StackedHorizontalBar, crate::stats::StatResult);
 stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
+stat_result!(Boxplot, crate::plots::BoxSummary);
+stat_result!(Violin, crate::plots::DensityProfiles);
 
 impl PlotAdapter<'_, kind::Density> {
     /// Prepare the actual selected original group of a density panel.

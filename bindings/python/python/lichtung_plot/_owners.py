@@ -30,6 +30,8 @@ from ._native import (
     ConfidenceInterval,
     ContinuousColorScale,
     HistogramGeometry,
+    BoxSummary,
+    DensityProfiles,
     HistogramResult,
     DensityResult,
     ProbabilityPlotResult,
@@ -1619,6 +1621,10 @@ class Boxplot(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> BoxSummary:
+        """Prepare the actual scientific result without rendering."""
+        return cast(BoxSummary, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+
 
 class Violin(
     _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
@@ -1627,6 +1633,10 @@ class Violin(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> DensityProfiles:
+        """Prepare the actual scientific result without rendering."""
+        return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
 
 
 class Raincloud(

@@ -40,6 +40,10 @@ fn primary(source: RootSource<'_>, panel: &PanelPath) -> Result<ElementRef> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "actual prepared family dispatch retains each producer result"
+)]
 pub(crate) fn collect(
     source: RootSource<'_>,
     plots: &[PlotRegistration<'_>],
@@ -137,6 +141,22 @@ pub(crate) fn collect(
                 let layer = primary(source, &panel)?;
                 let value = marks.scientific_result(registered.source, &layer)?;
                 push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
+            }
+            PreparedFamily::Distribution {
+                marks: crate::plots::categorical_distribution::PreparedDistribution::Boxplot(marks),
+                ..
+            } => {
+                let layer = primary(source, &panel)?;
+                let value = marks.scientific_result(registered.source, &layer)?;
+                push_result(&mut results, layer, None, ScientificResult::Box(value))?;
+            }
+            PreparedFamily::Distribution {
+                marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
+                ..
+            } if registered.source.kind() == crate::plots::PlotKind::Violin => {
+                let layer = primary(source, &panel)?;
+                let value = marks.scientific_result(registered.source, &layer)?;
+                push_result(&mut results, layer, None, ScientificResult::Profiles(value))?;
             }
             _ => {}
         }

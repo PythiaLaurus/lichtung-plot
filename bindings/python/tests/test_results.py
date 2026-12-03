@@ -630,3 +630,64 @@ def test_interaction_and_waterfall_results_have_real_domains():
     assert [m.row_id for m in starts[2].entries[0].members] == [50, 60]
     assert [m.row_id for m in ends[2].entries[0].members] == [50, 60, 70]
     assert len(result.members(W.DELTA)[2].entries) == 2
+
+
+def test_categorical_distribution_results_preserve_group_members_and_kde_before_display(tmp_path):
+    from lichtung_plot.data import GroupKey, GroupKeys
+
+    category = ["A"] * 5 + ["B"] * 3
+    samples = [0., 1., 2., 3., 20., 4., 6., 8.]
+    ids = [10, 11, 12, 13, 14, 21, 22, 23]
+    plot = lp.boxplot(category=category, value=samples).source_rows(ids)
+    box = plot.stat_result()
+    assert isinstance(box, lp.plots.BoxSummary)
+    assert box.groups.keys == (GroupKey.single("A"), GroupKey.single("B"))
+    assert list(box.q1) == [1., 5.]
+    assert list(box.median) == [2., 6.]
+    assert list(box.q3) == [3., 7.]
+    assert list(box.low) == [0., 4.]
+    assert list(box.high) == [3., 8.]
+    fences = box.get_fences()
+    assert list(fences.lower) == [-2., 2.]
+    assert list(fences.upper) == [6., 10.]
+    outliers = box.get_outliers()
+    assert outliers.source_rows == (14,)
+    assert list(outliers.values) == [20.]
+    assert outliers.groups[0] == GroupKey.single("A")
+    assert [m.row_id for e in outliers.members(0).entries for m in e.members] == [14]
+    assert box.domains()[0].shape == (2,)
+    assert box.domains()[1].shape == (1,)
+    assert box.groups.keys == GroupKeys(box.groups.dimensions, box.groups.columns).keys
+    assert list(plot.render_with_results().results[0].value.median) == list(box.median)
+
+    violin = lp.violin(category=category, value=samples).source_rows(ids)
+    result = violin.stat_result()
+    assert isinstance(result, lp.plots.DensityProfiles)
+    assert len(result.coordinate) == 128
+    assert all(d > 0. for d in (result.density[0], result.density[63]))
+    assert result.normalized_width[0] == result.normalized_width[63] == 0.
+    assert max(list(result.normalized_width)[:64]) == 1.
+    for i in range(1, 63):
+        assert result.normalized_width[i] == result.density[i] / result.display_maximum[i]
+    count = result.get_counts()
+    assert list(count.counts) == [5, 3]
+    assert result.get_observations().source_rows == tuple(ids)
+    assert list(result.get_summaries().median) == list(box.median)
+    assert result.get_summaries().get_outliers() is None
+    assert result.domains()[0].shape == (128,)
+    curve_member = result.members(0, domain=result.domains()[0].reference)
+    assert [m.row_id for e in curve_member.entries for m in e.members] == ids[:5]
+    assert list(violin.render_with_results().results[0].value.density) == list(result.density)
+    lp.line(x=result.coordinate, y=result.density, group=result.groups.columns[0]).render().svg(tmp_path / "profile.svg")
+    assert (tmp_path / "profile.svg").stat().st_size > 0
+
+
+def test_distribution_result_group_keys_are_original_wide_keys():
+    import pandas as pd
+    first, second = 2**80 + 1, ("group", 2)
+    table = pd.DataFrame({"category": ["A", "A", "A"], first: [1., 2., 4.], second: [2., 3., 7.]})
+    plot = lp.violin(table, category="category", value=lp.cols[first, second])
+    result = plot.stat_result()
+    assert result.get_counts().groups.dimensions == ("category", lp.data.GroupDimension.SERIES)
+    assert [key.keys for key in result.get_counts().groups.keys] == [("A", first), ("A", second)]
+    assert isinstance(result.groups.columns[1].value, lp.data.RawKeyValues)

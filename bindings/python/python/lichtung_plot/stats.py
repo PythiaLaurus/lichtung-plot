@@ -15,6 +15,8 @@ from ._native import (
     StatFieldInfo,
     StatResult,
     HistogramResult as _HistogramResult,
+    BoxSummary as _BoxSummary,
+    DensityProfiles as _DensityProfiles,
     DensityResult as _DensityResult,
     ProbabilityPlotResult as _ProbabilityPlotResult,
     NumericValues as _NumericValues,
@@ -78,7 +80,7 @@ class Kernel(_Enum):
 
 StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult
+ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles
 
 
 __all__ = [

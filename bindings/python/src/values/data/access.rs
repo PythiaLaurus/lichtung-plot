@@ -132,6 +132,117 @@ record!(
     NamedNumericValues
 );
 
+record!(
+    PyGroupKeys,
+    "GroupKeys",
+    "lichtung_plot.data",
+    data::GroupKeys
+);
+
+#[pymethods]
+impl PyGroupKeys {
+    #[new]
+    fn new(dimensions: &Bound<'_, PyAny>, columns: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let role_class = PyModule::import(dimensions.py(), DATA)?.getattr("GroupDimension")?;
+        let dimensions = dimensions
+            .try_iter()?
+            .map(|value| {
+                let value = value?;
+                if value.is_instance(&role_class)? {
+                    let role = match enum_value(&value, DATA, "GroupDimension")?.as_str() {
+                        "facet_row" => data::GroupDimension::FacetRow,
+                        "facet_column" => data::GroupDimension::FacetColumn,
+                        "group" => data::GroupDimension::Group,
+                        "hue" => data::GroupDimension::Hue,
+                        "series" => data::GroupDimension::Series,
+                        _ => return Err(PyTypeError::new_err("unknown group dimension")),
+                    };
+                    Ok(data::GroupDimensionRef::Role(role))
+                } else {
+                    Ok(data::GroupDimensionRef::Named(capture_key(&value)?))
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let columns = columns
+            .try_iter()?
+            .map(|value| {
+                let value = value?;
+                if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+                    Ok(values.native.clone())
+                } else if let Ok(values) = value.extract::<PyRef<'_, PyNumericValues>>() {
+                    Ok(AxisValues::Numeric(values.native.clone()))
+                } else if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+                    Ok(AxisValues::Category(values.native.clone()))
+                } else if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+                    Ok(AxisValues::Keys(values.native.clone()))
+                } else {
+                    Err(PyTypeError::new_err(
+                        "expected an owned native axis or key column",
+                    ))
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(Self {
+            native: data::GroupKeys::new(dimensions, columns).map_err(crate::native_error)?,
+        })
+    }
+
+    #[getter]
+    fn dimensions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .dimensions()
+                .iter()
+                .map(|dimension| match dimension {
+                    data::GroupDimensionRef::Role(role) => {
+                        enum_member(py, DATA, "GroupDimension", role.name())
+                    }
+                    data::GroupDimensionRef::Named(key) => key_object(py, key),
+                })
+                .collect::<PyResult<Vec<_>>>()?,
+        )
+    }
+
+    #[getter]
+    fn columns<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .columns()
+                .iter()
+                .cloned()
+                .map(|native| PyAxisValues { native }),
+        )
+    }
+
+    #[getter]
+    fn keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .keys()
+                .iter()
+                .cloned()
+                .map(|native| PyGroupKey { native }),
+        )
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.len()
+    }
+
+    fn __getitem__(&self, at: &Bound<'_, PyAny>) -> PyResult<PyGroupKey> {
+        Ok(PyGroupKey {
+            native: self
+                .native
+                .get(index(at, self.native.len())?)
+                .expect("validated slot")
+                .clone(),
+        })
+    }
+}
+
 #[pymethods]
 impl PyGroupKey {
     #[staticmethod]
@@ -1151,6 +1262,7 @@ impl PyDataValue {
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupKey>()?;
+    module.add_class::<PyGroupKeys>()?;
     module.add_class::<PyFacetCell>()?;
     module.add_class::<PyPanelPath>()?;
     module.add_class::<PyElementRef>()?;

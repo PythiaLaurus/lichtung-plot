@@ -336,6 +336,15 @@ impl DataComponentInfo {
     }
 
     pub(crate) fn scientific(name: &str, value: &DataPayload) -> Result<Self> {
+        Self::scientific_at(
+            vec![ComponentPathPart::Field(super::source::copy_source_string(
+                name,
+            )?)],
+            value,
+        )
+    }
+
+    pub(crate) fn scientific_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
         let (semantic, length, has_nulls) = match value {
             DataPayload::Numeric(values) => (values.name(), values.len(), values.has_nulls()),
             DataPayload::Integer(values) => (
@@ -350,12 +359,15 @@ impl DataComponentInfo {
                 values.iter().any(|v| v.is_none()),
             ),
             DataPayload::Boolean(values) => (values.name(), values.len(), values.has_nulls()),
+            DataPayload::Axis(values) => (
+                values.name(),
+                values.len(),
+                (0..values.len()).any(|slot| values.is_valid(slot) != Some(true)),
+            ),
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
         Ok(Self {
-            path: Arc::from([ComponentPathPart::Field(super::source::copy_source_string(
-                name,
-            )?)]),
+            path: path.into(),
             name: Some(super::source::copy_source_string(semantic)?),
             value_type: value.value_type(),
             shape: Arc::from([length]),

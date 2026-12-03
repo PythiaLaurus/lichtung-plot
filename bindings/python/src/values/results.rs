@@ -11,7 +11,9 @@ use lichtung_plot::{
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
-use super::data::{access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyNumericValues};
+use super::data::{
+    access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyIntegerValues, PyNumericValues,
+};
 use super::{
     data::{
         access::{
@@ -65,6 +67,121 @@ record!(
     "HistogramResult",
     "lichtung_plot.plots",
     HistogramResult
+);
+
+record!(
+    PyBoxSummary,
+    "BoxSummary",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::BoxSummary
+);
+record!(
+    PyDensityProfiles,
+    "DensityProfiles",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::DensityProfiles
+);
+record!(
+    PyProfileCounts,
+    "ProfileCounts",
+    "lichtung_plot.plots",
+    lichtung_plot::plots::ProfileCounts
+);
+record!(
+    PyGroupedObservations,
+    "GroupedObservations",
+    "lichtung_plot.data",
+    lichtung_plot::data::GroupedObservations
+);
+
+macro_rules! grouped_result {
+    ($class:ident, $($method:ident => $type:ident),*; $($other:item)*) => {
+        #[pymethods]
+        impl $class {
+            #[getter]
+            fn groups(&self) -> super::data::access::PyGroupKeys {
+                super::data::access::PyGroupKeys { native: self.native.groups().clone() }
+            }
+            $(
+                #[getter]
+                fn $method(&self) -> $type {
+                    $type { native: self.native.$method().clone() }
+                }
+            )*
+            $($other)*
+
+            fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+                domains_object(py, self.native.domains())
+            }
+
+            #[pyo3(signature = (at, *, domain=None))]
+            fn members(&self, at: &Bound<'_, PyAny>, domain: Option<&PyDataDomainRef>) -> PyResult<Option<PySourceMembers>> {
+                let address = member_address(at)?;
+                let members = match domain {
+                    Some(domain) => self.native.members_in(&domain.native, address),
+                    None => self.native.members(address),
+                };
+                Ok(members.map_err(native_error)?.map(|native| PySourceMembers { native }))
+            }
+        }
+    };
+}
+
+grouped_result!(PyBoxSummary,
+    category => PyAxisValues,
+    q1 => PyNumericValues, median => PyNumericValues, q3 => PyNumericValues,
+    low => PyNumericValues, high => PyNumericValues;
+    fn get_fences(&self) -> Option<PyBounds> {
+        self.native
+            .get_fences()
+            .cloned()
+            .map(|native| PyBounds { native })
+    }
+
+    fn get_outliers(&self) -> Option<PyGroupedObservations> {
+        self.native
+            .get_outliers()
+            .cloned()
+            .map(|native| PyGroupedObservations { native })
+    }
+);
+
+grouped_result!(PyDensityProfiles,
+    coordinate => PyNumericValues, density => PyNumericValues,
+    normalized_width => PyNumericValues, bandwidth => PyNumericValues, display_maximum => PyNumericValues;
+    fn get_summaries(&self) -> Option<PyBoxSummary> {
+        self.native
+            .get_summaries()
+            .cloned()
+            .map(|native| PyBoxSummary { native })
+    }
+
+    fn get_observations(&self) -> Option<PyGroupedObservations> {
+        self.native
+            .get_observations()
+            .cloned()
+            .map(|native| PyGroupedObservations { native })
+    }
+
+    fn get_counts(&self) -> Option<PyProfileCounts> {
+        self.native
+            .get_counts()
+            .cloned()
+            .map(|native| PyProfileCounts { native })
+    }
+);
+
+grouped_result!(PyProfileCounts, counts => PyIntegerValues;
+);
+
+grouped_result!(PyGroupedObservations, values => PyNumericValues;
+    #[getter]
+    fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .source_rows()
+            .map(|rows| PyTuple::new(py, rows.iter()))
+            .transpose()
+    }
 );
 
 fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
@@ -136,6 +253,20 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Stat(native) => Ok(Py::new(
             py,
             PyStatResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Box(native) => Ok(Py::new(
+            py,
+            PyBoxSummary {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Profiles(native) => Ok(Py::new(
+            py,
+            PyDensityProfiles {
                 native: native.clone(),
             },
         )?
@@ -757,6 +888,10 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRenderWithResults>()?;
     module.add_class::<PyScientificResultEntry>()?;
     module.add_class::<PyStatResult>()?;
+    module.add_class::<PyBoxSummary>()?;
+    module.add_class::<PyDensityProfiles>()?;
+    module.add_class::<PyProfileCounts>()?;
+    module.add_class::<PyGroupedObservations>()?;
     module.add_class::<PyStatFieldInfo>()?;
     module.add_class::<PyHistogramResult>()?;
     module.add_class::<PyDensityResult>()?;

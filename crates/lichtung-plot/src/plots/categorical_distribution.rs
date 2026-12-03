@@ -1,5 +1,7 @@
 //! Root-owned categorical distribution semantics and selected display operands.
 
+pub(crate) mod result;
+
 use crate::data::PlotData;
 use crate::decorations::legend::source::{FillRole, LineRole, PointRole};
 use crate::decorations::legend::GuideSourceKey;

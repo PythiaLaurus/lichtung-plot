@@ -35,7 +35,9 @@ use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::plots::categorical_distribution::{self, DistributionPayload, PreparedDistribution};
 use crate::render::backend::Point2D;
 use crate::spec::PlotMeasureContext;
-use crate::stats::distribution::{kde_in_operation, kde_support_range};
+use crate::stats::distribution::{kde_support_range, kde_with_bandwidth};
+
+pub(crate) mod result;
 
 #[derive(Debug, PartialEq)]
 struct ViolinSummary {
@@ -44,6 +46,8 @@ struct ViolinSummary {
     q3: f64,
     lo_whisker: f64,
     hi_whisker: f64,
+    lo_fence: f64,
+    hi_fence: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +61,19 @@ struct ViolinDensity {
     summary: ViolinSummary,
     densities: Vec<f64>,
     maximum: f64,
+    bandwidth: f64,
+}
+
+impl ViolinDensity {
+    fn display_values(&self) -> impl DoubleEndedIterator<Item = f64> + ExactSizeIterator + '_ {
+        self.densities.iter().enumerate().map(|(index, &density)| {
+            if index == 0 || index == self.densities.len() - 1 {
+                0.
+            } else {
+                density
+            }
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -418,14 +435,16 @@ pub(crate) fn prepare(
     }))?;
     let densities = crate::data::source::collect_source(extent_groups.iter().map(|values| {
         let summary = violin_summary_with_source(values)?;
-        let mut densities = kde_in_operation(values, &grid)?;
-        densities[0] = 0.0;
-        densities[63] = 0.0;
-
-        let maximum = densities.iter().copied().fold(0.0_f64, f64::max);
+        let (densities, bandwidth) = kde_with_bandwidth(values, &grid)?;
+        // Closure at the support boundary is a paint rule; retain the actual KDE.
+        let maximum = densities[1..densities.len() - 1]
+            .iter()
+            .copied()
+            .fold(0.0_f64, f64::max);
         Ok(ViolinDensity {
             summary,
             densities,
+            bandwidth,
             maximum: if maximum <= 0.0 { 1.0 } else { maximum },
         })
     }))?;
@@ -534,7 +553,6 @@ pub(crate) fn measure_marks(
         let density = &prepared.densities[i];
         let summary = &density.summary;
         let grid = &prepared.grid;
-        let densities = &density.densities;
         let max_d = density.maximum;
 
         let center_x_data = crate::plots::distribution_sample::center(group, group_levels.len());
@@ -558,8 +576,8 @@ pub(crate) fn measure_marks(
                 // Violin shape
                 let mut pts = Vec::new();
                 crate::data::source::reserve_source(&mut pts, 2 * n_grid + 1)?;
-                for (gy, d) in grid.iter().zip(densities.iter()) {
-                    let x_off = (*d / max_d) * (violin_w_data / 2.0);
+                for (gy, d) in grid.iter().zip(density.display_values()) {
+                    let x_off = (d / max_d) * (violin_w_data / 2.0);
                     let (px, py) = proj.project(center_x_data + x_off, *gy);
                     pts.push(Point2D::new(px, py));
                 }
@@ -570,8 +588,8 @@ pub(crate) fn measure_marks(
                     support_low < support_high,
                     "violin polygon support",
                 )?;
-                for (gy, d) in grid.iter().zip(densities.iter()).rev() {
-                    let x_off = (*d / max_d) * (violin_w_data / 2.0);
+                for (gy, d) in grid.iter().zip(density.display_values()).rev() {
+                    let x_off = (d / max_d) * (violin_w_data / 2.0);
                     let (px, py) = proj.project(center_x_data - x_off, *gy);
                     pts.push(Point2D::new(px, py));
                 }
@@ -676,8 +694,8 @@ pub(crate) fn measure_marks(
                 let baseline = center_x_data - violin_w_data * 0.10;
                 let mut cloud = Vec::new();
                 crate::data::source::reserve_source(&mut cloud, n_grid + 2)?;
-                for (gy, density) in grid.iter().zip(densities) {
-                    let offset = (*density / max_d) * violin_w_data * 0.40;
+                for (gy, density) in grid.iter().zip(density.display_values()) {
+                    let offset = (density / max_d) * violin_w_data * 0.40;
                     let (x, y) = proj.project(baseline - offset, *gy);
                     cloud.push(Point2D::new(x, y));
                 }
@@ -862,16 +880,18 @@ fn violin_summary_with_source(values: &[f64]) -> Result<ViolinSummary, Error> {
     let q3 = crate::stats::distribution::sorted_quantile(&sorted, 0.75);
 
     let iqr = q3 - q1;
+    let lo_fence = q1 - 1.5 * iqr;
+    let hi_fence = q3 + 1.5 * iqr;
     let lo_whisker = values
         .iter()
         .copied()
-        .filter(|value| *value >= q1 - 1.5 * iqr)
+        .filter(|value| *value >= lo_fence)
         .fold(f64::INFINITY, f64::min)
         .min(q1);
     let hi_whisker = values
         .iter()
         .copied()
-        .filter(|value| *value <= q3 + 1.5 * iqr)
+        .filter(|value| *value <= hi_fence)
         .fold(f64::NEG_INFINITY, f64::max)
         .max(q3);
     Ok(ViolinSummary {
@@ -880,5 +900,7 @@ fn violin_summary_with_source(values: &[f64]) -> Result<ViolinSummary, Error> {
         q3,
         lo_whisker,
         hi_whisker,
+        lo_fence,
+        hi_fence,
     })
 }

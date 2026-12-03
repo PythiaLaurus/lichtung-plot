@@ -94,3 +94,167 @@ pub(crate) fn key_column(
         )?))
     }
 }
+
+/// Fixed semantic grouping dimensions, independent of author-supplied names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GroupDimension {
+    /// Actual row-facet dimension.
+    FacetRow,
+    /// Actual column-facet dimension.
+    FacetColumn,
+    /// Actual color grouping dimension.
+    Hue,
+    /// Actual graphical grouping dimension.
+    Group,
+    /// Actual positioned series dimension.
+    Series,
+}
+
+impl GroupDimension {
+    /// Canonical binding spelling.
+    #[doc(hidden)]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FacetRow => "facet_row",
+            Self::FacetColumn => "facet_column",
+            Self::Hue => "hue",
+            Self::Group => "group",
+            Self::Series => "series",
+        }
+    }
+}
+
+/// One actual grouping role or complete original variable key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum GroupDimensionRef {
+    /// A fixed group role.
+    Role(GroupDimension),
+    /// An original named grouping variable.
+    Named(RawKey),
+}
+
+impl From<GroupDimension> for GroupDimensionRef {
+    fn from(value: GroupDimension) -> Self {
+        Self::Role(value)
+    }
+}
+
+/// Original ordered key columns and complete group keys in one actual domain.
+#[derive(Debug, Clone)]
+pub struct GroupKeys {
+    dimensions: Arc<[GroupDimensionRef]>,
+    columns: Arc<[super::AxisValues]>,
+    keys: Arc<[GroupKey]>,
+}
+
+impl GroupKeys {
+    /// Capture actual aligned group dimensions and their native columns.
+    pub fn new(
+        dimensions: Vec<GroupDimensionRef>,
+        columns: Vec<super::AxisValues>,
+    ) -> crate::Result<Self> {
+        use super::{AxisValues, KeyValues};
+        if dimensions.len() != columns.len() || columns.is_empty() {
+            return Err(crate::Error::Data(
+                "group keys require one actual column per dimension".into(),
+            ));
+        }
+        if dimensions
+            .iter()
+            .enumerate()
+            .any(|(index, dimension)| dimensions[..index].contains(dimension))
+        {
+            return Err(crate::Error::Data(
+                "group dimensions must be distinct".into(),
+            ));
+        }
+        let columns = super::source::collect_source(columns.into_iter().map(|column| {
+            Ok(match column {
+                AxisValues::Category(values) => match values.key_values() {
+                    KeyValues::Strings(values) => AxisValues::Category(values),
+                    KeyValues::Raw(values) => AxisValues::Keys(values),
+                },
+                column => column,
+            })
+        }))?;
+        let length = columns[0].len();
+        if columns.iter().any(|column| column.len() != length) {
+            return Err(crate::Error::Data(
+                "group key columns must have equal lengths".into(),
+            ));
+        }
+        let keys = super::source::collect_source((0..length).map(|row| {
+            let fields = super::source::collect_source(columns.iter().map(|column| {
+                match column {
+                    AxisValues::Numeric(values) => values.get(row).flatten().map(RawKey::Float),
+                    AxisValues::Category(values) => values.get(row).flatten().map(RawKey::from),
+                    AxisValues::Keys(values) => values.get(row).flatten().cloned(),
+                }
+                .ok_or_else(|| {
+                    crate::Error::Data(
+                        format!(
+                            "group key column {:?} is missing at row {row}",
+                            column.name()
+                        )
+                        .into(),
+                    )
+                })
+            }))?;
+            Ok(GroupKey::tuple(fields))
+        }))?;
+        Ok(Self {
+            dimensions: dimensions.into(),
+            columns: columns.into(),
+            keys: keys.into(),
+        })
+    }
+
+    /// Actual ordered grouping dimensions.
+    pub fn dimensions(&self) -> &[GroupDimensionRef] {
+        &self.dimensions
+    }
+    /// Original key columns in dimension order.
+    pub fn columns(&self) -> &[super::AxisValues] {
+        &self.columns
+    }
+    /// Complete group keys in the actual domain order.
+    pub fn keys(&self) -> &[GroupKey] {
+        &self.keys
+    }
+    /// Number of actual group rows.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+    /// Whether the domain has no rows.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+    /// Read a complete group key by its original logical slot.
+    pub fn get(&self, index: usize) -> Option<&GroupKey> {
+        self.keys.get(index)
+    }
+
+    pub(crate) fn components(&self) -> crate::Result<Vec<super::DataComponentInfo>> {
+        super::source::collect_source(self.columns.iter().enumerate().map(|(index, column)| {
+            super::DataComponentInfo::scientific_at(
+                vec![
+                    "groups".into(),
+                    "columns".into(),
+                    super::ComponentPathPart::Index(index),
+                ],
+                &super::DataPayload::Axis(column.clone()),
+            )
+        }))
+    }
+
+    pub(crate) fn member_keys(&self) -> crate::Result<super::RawKeyValues> {
+        super::RawKeyValues::new(
+            "group",
+            self.keys.iter().map(|key| match key.keys() {
+                [key] => key.clone(),
+                keys => RawKey::Tuple(keys.to_vec()),
+            }),
+        )
+    }
+}

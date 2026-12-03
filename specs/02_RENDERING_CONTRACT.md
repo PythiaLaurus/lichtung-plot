@@ -625,6 +625,14 @@ have distinct scientific member domains: starts depend on preceding
 contributions, ends include the current contribution. Their ordered prefix
 relations share the original immutable member storage.
 
+Boxplot results retain the actual quartiles, whisker endpoints, theoretical
+fences and independently identified outlier observations. Violin profiles
+retain the evaluated Gaussian density and bandwidth, including the unmodified
+support endpoints. Closing the painted profile at zero and normalizing by the
+actual display maximum do not change scientific density values. Group counts,
+summaries and observations retain their own member domains and complete original
+category, series and applicable facet keys.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.

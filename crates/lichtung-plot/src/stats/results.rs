@@ -426,6 +426,10 @@ pub enum ScientificResult {
     Fit(crate::stats::FitResult),
     /// Actual owning statistical fields.
     Stat(StatResult),
+    /// Actual box summaries and outlier relations.
+    Box(crate::plots::BoxSummary),
+    /// Actual categorical density profiles and auxiliary domains.
+    Profiles(crate::plots::DensityProfiles),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

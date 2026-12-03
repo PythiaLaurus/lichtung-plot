@@ -25,8 +25,12 @@ use crate::plots::RawOverlay;
 use crate::render::backend::Point2D;
 use crate::spec::PlotMeasureContext;
 
+mod result;
+
 #[derive(Debug, PartialEq)]
-struct BoxSummary {
+struct BoxStatistics {
+    lo_fence: f64,
+    hi_fence: f64,
     lo_whisker: f64,
     q1: f64,
     median: f64,
@@ -36,6 +40,8 @@ struct BoxSummary {
 
 #[derive(Debug)]
 struct BoxStats {
+    lo_fence: f64,
+    hi_fence: f64,
     x_index: usize,
     group_index: usize,
     lo_whisker: f64,
@@ -215,6 +221,8 @@ pub(crate) fn prepare(
                     .then_with(|| a.alpha.slot.cmp(&b.alpha.slot))
             })?;
             Ok(BoxStats {
+                lo_fence: summary.lo_fence,
+                hi_fence: summary.hi_fence,
                 x_index: group.x_index,
                 group_index: group.group_index,
                 lo_whisker: summary.lo_whisker,
@@ -552,7 +560,7 @@ pub(crate) fn measure_marks(
     Ok(result)
 }
 
-fn box_summary_with_source(values: &mut [f64]) -> Result<BoxSummary, Error> {
+fn box_summary_with_source(values: &mut [f64]) -> Result<BoxStatistics, Error> {
     if values.is_empty() || values.iter().any(|v| !v.is_finite()) {
         return Err(Error::Data(
             "boxplot: samples must be finite and nonempty".into(),
@@ -577,7 +585,9 @@ fn box_summary_with_source(values: &mut [f64]) -> Result<BoxSummary, Error> {
         .copied()
         .find(|value| *value <= hi_fence)
         .unwrap_or(q3);
-    Ok(BoxSummary {
+    Ok(BoxStatistics {
+        lo_fence,
+        hi_fence,
         lo_whisker,
         q1,
         median,

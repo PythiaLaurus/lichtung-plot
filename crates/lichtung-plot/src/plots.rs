@@ -5,6 +5,8 @@ pub(crate) mod bar_data;
 pub(crate) mod beeswarm;
 pub(crate) mod boxplot;
 pub(crate) mod categorical_distribution;
+pub use categorical_distribution::result::BoxSummary;
+pub use violin::result::{DensityProfiles, ProfileCounts};
 pub(crate) mod density;
 pub use density::DensityResult;
 pub(crate) mod distribution_sample;

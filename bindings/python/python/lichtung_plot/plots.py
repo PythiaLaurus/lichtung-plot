@@ -4,6 +4,9 @@ from enum import Enum as _Enum
 
 from ._native import (
     RaincloudGeometry,
+    BoxSummary,
+    DensityProfiles,
+    ProfileCounts,
     HistogramBinsData,
     HistogramResult,
     DensityResult,
@@ -72,6 +75,9 @@ class PlotKind(_Enum):
 __all__ = [
     "PlotKind",
     "RaincloudGeometry",
+    "BoxSummary",
+    "DensityProfiles",
+    "ProfileCounts",
     "Bar",
     "Beeswarm",
     "Boxplot",

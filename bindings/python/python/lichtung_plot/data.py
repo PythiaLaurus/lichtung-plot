@@ -11,6 +11,8 @@ from ._native import (
     NumericValues,
     DataRoleRef,
     GroupKey,
+    GroupKeys,
+    GroupedObservations,
     DataDomainRef,
     DataRoleInfo,
     DataDomainInfo,
@@ -50,6 +52,14 @@ from ._native import (
     ColumnSelector,
     ColumnsSelector,
 )
+
+class GroupDimension(_Enum):
+    FACET_ROW = "facet_row"
+    FACET_COLUMN = "facet_column"
+    HUE = "hue"
+    GROUP = "group"
+    SERIES = "series"
+
 
 class DataRole(_Enum):
     X = "x"
@@ -411,6 +421,9 @@ __all__ = [
     "NumericValues",
     "DataRoleRef",
     "GroupKey",
+    "GroupDimension",
+    "GroupKeys",
+    "GroupedObservations",
     "DataDomainRef",
     "DataRoleInfo",
     "DataDomainInfo",

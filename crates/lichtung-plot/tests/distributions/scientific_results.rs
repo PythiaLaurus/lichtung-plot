@@ -307,3 +307,44 @@ fn bar_result_keeps_scientific_sum_and_waterfall_prefixes_share_original_members
         3
     );
 }
+
+#[test]
+fn box_and_violin_results_retain_fences_actual_densities_and_members() {
+    let categories =
+        CategoryValues::new("group", ["A", "A", "A", "A", "A", "B", "B", "B"]).unwrap();
+    let samples = NumericValues::new("sample", [0., 1., 2., 3., 20., 4., 6., 8.]);
+    let boxplot = Plot::boxplot(categories.clone(), samples.clone());
+    let summary = boxplot.stat_result().unwrap();
+    assert_eq!(summary.q1().get(0), Some(Some(1.)));
+    assert_eq!(summary.high().get(0), Some(Some(3.)));
+    assert_eq!(summary.get_fences().unwrap().upper().get(0), Some(Some(6.)));
+    let outliers = summary.get_outliers().unwrap();
+    assert_eq!(outliers.values().get(0), Some(Some(20.)));
+    assert_eq!(outliers.values().len(), 1);
+    let violin = Plot::violin(categories, samples);
+    let result = violin.stat_result().unwrap();
+    assert!(result.density().get(0).unwrap().unwrap() > 0.);
+    assert_eq!(result.normalized_width().get(0), Some(Some(0.)));
+    let counts = result.get_counts().unwrap();
+    assert_eq!(counts.counts().len(), 2);
+    let curve = &result.domains()[0];
+    assert_eq!(curve.shape(), &[128]);
+    let first = result.members_in(curve.reference(), 0).unwrap().unwrap();
+    let last = result.members_in(curve.reference(), 63).unwrap().unwrap();
+    assert_eq!(
+        first.entries()[0].members().unwrap().as_ptr(),
+        last.entries()[0].members().unwrap().as_ptr()
+    );
+    let ordinary = violin.render().unwrap();
+    let run = violin.render_with_results().unwrap();
+    let lichtung_plot::stats::ScientificResult::Profiles(actual) = run.results()[0].value() else {
+        panic!("actual density profiles")
+    };
+    assert_eq!(actual.density(), result.density());
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("ordinary.svg");
+    let b = dir.path().join("results.svg");
+    ordinary.svg(&a).unwrap();
+    run.output().svg(&b).unwrap();
+    assert_eq!(std::fs::read(a).unwrap(), std::fs::read(b).unwrap());
+}
