@@ -841,3 +841,73 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     coefficient = lp.coefficient(term=["effect"], estimate=[3.])
     with pytest.raises(lp.DataError):
         coefficient.stat_result().values(F.LOWER)
+
+
+def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
+    pd = pytest.importorskip("pandas")
+    from lichtung_plot.data import DataRole as R
+    from lichtung_plot.stats import SummaryField as F
+
+    field = ("subject", 2**80 + 1)
+    facet = ("phase", 2**80 + 2)
+    table = pd.DataFrame({"category": ["A"]*7, "samples": [1., 2., 3., 7., 9., 10., 20.],
+                          facet: ["one"]*7})
+    units = pd.DataFrame({field: ["u", "u", "v", "v", "w", "w", "w"]})
+    interval = lp.stats.ConfidenceInterval(level=.9, bootstrap=lp.stats.Bootstrap(
+        resamples=41, seed=11, units=lp.col[field], data=units))
+    ids = [101, 103, 105, 107, 109, 111, 113]
+
+    def make():
+        return lp.bar(table, category="category", samples="samples",
+                      error_bar=interval).source_rows(ids)
+
+    def limits(result):
+        return tuple(tuple(result.values(f)) for f in (F.ESTIMATE, F.LOWER, F.UPPER))
+
+    ordinary = make()
+    # The existing all-string seed/ordering contract remains intact.
+    assert [values[0] for values in limits(ordinary.stat_result())] == pytest.approx(
+        [7.428571428571429, 3., 14.333333333333334], abs=1e-12
+    )
+    unit_values = ordinary.data(R.SAMPLING_UNITS)
+    assert list(unit_values.category()) == ["u", "u", "v", "v", "w", "w", "w"]
+    assert unit_values.info.source != ordinary.data(R.SAMPLES).info.source
+    panel = lp.layout.PanelPath.root().facet("one")
+    expected = None
+    for _ in range(3):
+        plot = make().facet_row(lp.col[facet])
+        standalone = plot.stat_result(panel=panel)
+        simultaneous, = plot.render_with_results().results
+        assert simultaneous.panel == panel
+        result = simultaneous.value
+        assert limits(standalone) == limits(result)
+        if expected is None:
+            expected = limits(result)
+        assert limits(result) == expected
+        assert list(result.values(F.N)) == [7]
+        unit_entry, = [entry for entry in result.members(F.ESTIMATE)[0].entries
+                       if entry.field_key == field]
+        assert unit_entry.source.reference == unit_values.info.source
+        assert [member.address.value for member in unit_entry.members] == list(range(7))
+        assert [member.row_id for member in unit_entry.members] == ids
+
+    # A generated raw-key unit column is grouped by its original keys, even
+    # though each independent capture allocates different renderer tokens.
+    first, second, third = 2**80 + 1, ("subject", 2), 3
+    data = pd.DataFrame({"x": [0., 1.], first: [1., 2.], second: [3., 4.], third: [5., 6.]})
+    expected = None
+    for _ in range(3):
+        wide = lp.line(data, x="x", y=lp.cols[first, second, third])
+        keys = wide.data(R.GROUP).value
+        config = lp.stats.ConfidenceInterval(bootstrap=lp.stats.Bootstrap(
+            resamples=41, seed=11, units=keys))
+        result = lp.bar(category=["A"]*6, samples=[1., 4., 20., 2., 5., 30.],
+                        error_bar=config).stat_result()
+        if expected is None:
+            expected = limits(result)
+        assert limits(result) == expected
+
+    single_unit = lp.stats.ConfidenceInterval(bootstrap=lp.stats.Bootstrap(
+        resamples=41, units=["one"]*2))
+    result = lp.bar(category=["A", "A"], samples=[1., 3.], error_bar=single_unit).stat_result()
+    assert list(result.values(F.N)) == [2] and tuple(result.values(F.LOWER)) == (None,)

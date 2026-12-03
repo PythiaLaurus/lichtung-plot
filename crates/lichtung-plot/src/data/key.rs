@@ -182,6 +182,10 @@ impl UnavailableKey {
             reason: Arc::from(reason.into()),
         })
     }
+    pub(crate) fn identity(&self) -> u64 {
+        self.identity
+    }
+
     /// Why this actual key cannot be transferred.
     pub fn reason(&self) -> &str {
         &self.reason

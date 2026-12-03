@@ -9,7 +9,7 @@ use crate::alpha::{
 use crate::data::{
     category::CategoryKey,
     source::{sort_numeric_source, sort_source_by},
-    PlotData,
+    PlotData, RawKey,
 };
 use crate::Error;
 
@@ -299,6 +299,7 @@ pub(crate) fn intrinsic_body_minimum(
 
 /// A prepared bar or stacked-bar segment in data coordinates.
 mod result;
+mod seed;
 
 #[derive(Debug, Clone)]
 struct BarScientific {
@@ -893,28 +894,30 @@ pub(crate) fn validate_attached_text(
 #[derive(Clone, Copy)]
 struct BarSummaryInput<'a> {
     capture: bool,
-    units: Option<&'a [String]>,
+    units: Option<&'a [Vec<u8>]>,
     input: &'a BarInput,
     facet_identity: &'a FacetIdentity,
+    category: &'a crate::CategoryValues,
+    series: Option<&'a crate::CategoryValues>,
 }
 
-struct FacetIdentity(Vec<(String, String)>);
+struct FacetIdentity(Vec<(RawKey, RawKey)>);
 
-struct SingleBarCell {
+struct SingleBarCell<'a> {
     slots: Vec<usize>,
     category_index: usize,
     hue_key: Option<CategoryKey>,
     values: Vec<f64>,
-    units: Vec<String>,
+    units: Vec<&'a [u8]>,
 }
 
-struct GroupedBarCell {
+struct GroupedBarCell<'a> {
     slots: Vec<usize>,
     category_index: usize,
     series_index: usize,
     hue_key: Option<CategoryKey>,
     values: Vec<f64>,
-    units: Vec<String>,
+    units: Vec<&'a [u8]>,
 }
 
 /// Build prepared bar data from category, value, and optional series channels.
@@ -1044,8 +1047,13 @@ fn prepare_core(
     let hues = chart.legend_hue_values().zip(channels.hues.as_deref());
     let units = chart
         .bar_units_col()
-        .map(|column| crate::data::strict_strings(data, column, "bar sampling units"))
+        .map(|column| sampling_unit_keys(data, column))
         .transpose()?;
+    let crate::data::DataColumn::Category(category) = data.column(x_col)? else {
+        return Err(Error::Data(
+            "bar: category column is not categorical".into(),
+        ));
+    };
     let facet_identity = facet_identity(chart, data)?;
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
@@ -1055,6 +1063,8 @@ fn prepare_core(
                 .bar_input()
                 .ok_or_else(|| Error::Data("ordinary bar input is not configured".into()))?,
             facet_identity: &facet_identity,
+            category,
+            series: chart.legend_group_values(),
         })
     };
     let (mut prepared, mut categories, series, hues) = match mode {
@@ -1101,6 +1111,20 @@ fn prepare_core(
     Ok((prepared, categories, series, hues))
 }
 
+fn sampling_unit_keys(data: PlotData<'_, '_>, column: &str) -> Result<Vec<Vec<u8>>, Error> {
+    // Use the existing row validation and diagnostic contract.
+    crate::data::strict_strings(data, column, "bar sampling units")?;
+    let crate::data::DataColumn::Category(values) = data.column(column)? else {
+        return Err(Error::Data("bar sampling units must be categorical".into()));
+    };
+    crate::data::source::collect_source((0..data.height()).map(|row| {
+        let key = values
+            .key_at(data.row_index(row))
+            .ok_or_else(|| Error::Data("bar sampling unit has no original key".into()))?;
+        seed::key_bytes(&key)
+    }))
+}
+
 fn facet_identity(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -1118,12 +1142,14 @@ fn facet_identity(
                 "bar facet preparation mixed multiple levels in one panel".into(),
             ));
         }
-        let name = data.column(facet_column)?.name();
+        let crate::data::DataColumn::Category(source) = data.column(facet_column)? else {
+            return Err(Error::Data("bar facet column is not categorical".into()));
+        };
+        let key = source
+            .key_for_level(level)
+            .ok_or_else(|| Error::Data("bar facet level has no original key".into()))?;
         crate::data::source::reserve_source(&mut identity, 1)?;
-        identity.push((
-            crate::data::source::copy_source_string(name)?,
-            crate::data::source::copy_source_string(level)?,
-        ));
+        identity.push((source.original_field(), key));
     }
     Ok(FacetIdentity(identity))
 }
@@ -1687,7 +1713,7 @@ fn prepare_single(
     summary: BarSummaryInput<'_>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
     let mut category_levels = Vec::new();
-    let mut groups: Vec<SingleBarCell> = Vec::new();
+    let mut groups: Vec<SingleBarCell<'_>> = Vec::new();
     for (row, (category, value)) in categories.into_iter().zip(values).enumerate() {
         let category_index = level_index(&mut category_levels, category)?;
         let hue_key = prepare_hue_key(
@@ -1705,8 +1731,7 @@ fn prepare_single(
             retain_scientific_slot(&mut cell.slots, summary.capture, row)?;
             if let Some(units) = summary.units {
                 crate::data::source::reserve_source(&mut cell.units, 1)?;
-                cell.units
-                    .push(crate::data::source::copy_source_string(&units[row])?);
+                cell.units.push(units[row].as_slice());
             }
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
@@ -1718,9 +1743,9 @@ fn prepare_single(
                 units: summary
                     .units
                     .map(|units| {
-                        crate::data::source::collect_source(std::iter::once_with(|| {
-                            crate::data::source::copy_source_string(&units[row])
-                        }))
+                        crate::data::source::collect_source(std::iter::once(Ok(
+                            units[row].as_slice()
+                        )))
                     })
                     .transpose()?
                     .unwrap_or_default(),
@@ -1779,10 +1804,6 @@ fn prepare_single(
     clippy::type_complexity,
     reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one grouped reduction retains actual values and optional original slot indices"
-)]
 fn prepare_grouped(
     categories: Vec<String>,
     series: Vec<String>,
@@ -1800,7 +1821,7 @@ fn prepare_grouped(
     let mut category_levels = Vec::new();
     let mut series_levels = series_order;
     let mut hue_levels = hue_order;
-    let mut groups: Vec<GroupedBarCell> = Vec::new();
+    let mut groups: Vec<GroupedBarCell<'_>> = Vec::new();
 
     for (row, ((category, series_label), value)) in
         categories.into_iter().zip(series).zip(values).enumerate()
@@ -1822,8 +1843,7 @@ fn prepare_grouped(
             retain_scientific_slot(&mut cell.slots, summary.capture, row)?;
             if let Some(units) = summary.units {
                 crate::data::source::reserve_source(&mut cell.units, 1)?;
-                cell.units
-                    .push(crate::data::source::copy_source_string(&units[row])?);
+                cell.units.push(units[row].as_slice());
             }
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
@@ -1836,9 +1856,9 @@ fn prepare_grouped(
                 units: summary
                     .units
                     .map(|units| {
-                        crate::data::source::collect_source(std::iter::once_with(|| {
-                            crate::data::source::copy_source_string(&units[row])
-                        }))
+                        crate::data::source::collect_source(std::iter::once(Ok(
+                            units[row].as_slice()
+                        )))
                     })
                     .transpose()?
                     .unwrap_or_default(),
@@ -1924,7 +1944,7 @@ fn prepare_stacked(
     let mut category_levels = Vec::new();
     let mut series_levels = series_order;
     let mut hue_levels = hue_order;
-    let mut groups: Vec<GroupedBarCell> = Vec::new();
+    let mut groups: Vec<GroupedBarCell<'_>> = Vec::new();
 
     for (row, ((category, series_label), value)) in
         categories.into_iter().zip(series).zip(values).enumerate()
@@ -2102,7 +2122,7 @@ fn level_index(levels: &mut Vec<String>, label: String) -> Result<usize, Error> 
 
 fn summarize(
     values: &[f64],
-    units: Option<&[String]>,
+    units: Option<&[&[u8]]>,
     context: impl Fn() -> String,
     category: &str,
     series: Option<&str>,
@@ -2120,7 +2140,7 @@ fn summarize(
                 units,
                 mean,
                 error_bar.kind(),
-                summary.facet_identity,
+                summary,
                 category,
                 series,
             )
@@ -2143,10 +2163,10 @@ fn summarize(
 
 fn generated_interval(
     values: &[f64],
-    units: Option<&[String]>,
+    units: Option<&[&[u8]]>,
     mean: f64,
     error_bar: &ErrorBarKind,
-    facet_identity: &FacetIdentity,
+    summary: BarSummaryInput<'_>,
     category: &str,
     series: Option<&str>,
 ) -> Result<Option<(f64, f64)>, Error> {
@@ -2176,9 +2196,24 @@ fn generated_interval(
                         return Ok(None);
                     }
                 }
-                // Charge the actual fields hashed into the deterministic cell stream.
-
-                let seed = stable_cell_seed(bootstrap.seed, facet_identity, category, series);
+                let category = summary
+                    .category
+                    .key_for_level(category)
+                    .ok_or_else(|| Error::Data("bar category has no original key".into()))?;
+                let series = series
+                    .map(|level| {
+                        summary
+                            .series
+                            .and_then(|values| values.key_for_level(level))
+                            .ok_or_else(|| Error::Data("bar series has no original key".into()))
+                    })
+                    .transpose()?;
+                let seed = stable_cell_seed(
+                    bootstrap.seed,
+                    summary.facet_identity,
+                    &category,
+                    series.as_ref(),
+                )?;
                 percentile_bootstrap(values, units, interval.level, bootstrap.resamples, seed)
                     .map(Some)
             }
@@ -2271,7 +2306,7 @@ fn central_quantiles(values: &[f64], level: f64) -> Result<(f64, f64), Error> {
 
 fn percentile_bootstrap(
     values: &[f64],
-    units: Option<&[String]>,
+    units: Option<&[&[u8]]>,
     level: f64,
     resamples: usize,
     seed: u64,
@@ -2316,12 +2351,14 @@ fn percentile_bootstrap(
     central_quantiles(&means, level)
 }
 
+type UnitObservations<'a> = (&'a [u8], Vec<f64>);
+
 fn grouped_unit_values<'a>(
     values: &[f64],
-    units: &'a [String],
-) -> Result<Vec<(&'a str, Vec<f64>)>, Error> {
-    let mut grouped: Vec<(&str, Vec<f64>)> = Vec::new();
-    for (value, unit) in values.iter().copied().zip(units) {
+    units: &[&'a [u8]],
+) -> Result<Vec<UnitObservations<'a>>, Error> {
+    let mut grouped: Vec<UnitObservations<'_>> = Vec::new();
+    for (value, unit) in values.iter().copied().zip(units.iter().copied()) {
         if let Some((_, observations)) = grouped.iter_mut().find(|(label, _)| *label == unit) {
             crate::data::source::reserve_source(observations, 1)?;
             observations.push(value);
@@ -2343,42 +2380,30 @@ fn grouped_unit_values<'a>(
 fn stable_cell_seed(
     seed: u64,
     facets: &FacetIdentity,
-    category: &str,
-    series: Option<&str>,
-) -> u64 {
+    category: &RawKey,
+    series: Option<&RawKey>,
+) -> Result<u64, Error> {
+    use seed::{hash_bytes, hash_key};
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    hash_bytes(&mut hash, &seed.to_le_bytes());
+    hash_bytes(&mut hash, &seed.to_le_bytes())?;
     hash_bytes(
         &mut hash,
         &u64::try_from(facets.0.len())
-            .unwrap_or(u64::MAX)
+            .expect("facet count")
             .to_le_bytes(),
-    );
+    )?;
     for (name, level) in &facets.0 {
-        hash_field(&mut hash, name);
-        hash_field(&mut hash, level);
+        hash_key(&mut hash, name)?;
+        hash_key(&mut hash, level)?;
     }
-    hash_field(&mut hash, category);
+    hash_key(&mut hash, category)?;
     if let Some(series) = series {
-        hash_bytes(&mut hash, &[1]);
-        hash_field(&mut hash, series);
+        hash_bytes(&mut hash, &[1])?;
+        hash_key(&mut hash, series)?;
     } else {
-        hash_bytes(&mut hash, &[0]);
+        hash_bytes(&mut hash, &[0])?;
     }
-    splitmix64(hash)
-}
-
-fn hash_field(hash: &mut u64, field: &str) {
-    let length = u64::try_from(field.len()).unwrap_or(u64::MAX);
-    hash_bytes(hash, &length.to_le_bytes());
-    hash_bytes(hash, field.as_bytes());
-}
-
-fn hash_bytes(hash: &mut u64, bytes: &[u8]) {
-    for byte in bytes {
-        *hash ^= u64::from(*byte);
-        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
+    Ok(splitmix64(hash))
 }
 
 fn splitmix64(mut value: u64) -> u64 {

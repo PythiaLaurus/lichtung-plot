@@ -83,8 +83,12 @@ Ordinary bars consume one BarInput: samples, one estimate per cell, or estimates
 with drawable Bounds. Samples render arithmetic cell means; the default error
 bar is deterministic two-sided 95% percentile bootstrap with 1,000 resamples and
 seed zero. Sampling units select multilevel resampling within category/group/facet
-cells. A singleton observation/unit renders its mean without error bar. Stacked
-bars retain separate sum semantics.
+cells. The deterministic cell stream uses original complete facet field and
+level keys, category keys and series keys. Sampling-unit grouping and ordering
+also use the original keys. Display aliases, private renderer projections and
+independent captures of the same portable key do not change the scientific
+resampling. A singleton observation/unit renders its mean without error bar.
+Stacked bars retain separate sum semantics.
 
 Bounds is the sole caller lower/upper representation; it carries no inferred
 classification, level, scale or statistical provenance. PointInterval and
