@@ -1,4 +1,4 @@
-//! Immutable byte-channel paint values shared by theme resolution and rendering.
+//! Immutable RGB samples and opacity coefficients shared by theme resolution and rendering.
 
 use crate::{Error, Result};
 
@@ -43,36 +43,44 @@ impl OpaqueColor {
     }
 }
 
-/// Complete RGBA paint with one opaque RGB identity and one byte alpha.
+/// Complete RGBA paint with one opaque RGB identity and one opacity coefficient.
 ///
-/// Channels are exact bytes, including fully transparent and opaque alpha.
+/// RGB channels are exact bytes; alpha is finite and within [0, 1].
 /// Use [`Color::alpha`] to replace alpha without multiplying it.
 ///
 /// ```
 /// use lichtung_plot::Color;
 /// let paint = Color::hex("#12345680")?;
-/// assert_eq!(paint.get_alpha(), 128);
-/// assert_eq!(paint.alpha(255), Color::rgb(18, 52, 86));
+/// assert_eq!(paint.get_alpha(), 128.0 / 255.0);
+/// assert_eq!(paint.alpha(1.0)?, Color::rgb(18, 52, 86));
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
     rgb: OpaqueColor,
-    alpha: u8,
+    alpha: f64,
 }
 
+// Alpha is finite, validated and normalized at every construction boundary.
+impl Eq for Color {}
+
 impl Color {
+    pub(crate) const TRANSPARENT: Self = Self {
+        rgb: OpaqueColor::rgb(0, 0, 0),
+        alpha: 0.0,
+    };
+
     /// Construct an opaque paint from exact RGB channels.
     pub const fn rgb(red: u8, green: u8, blue: u8) -> Self {
-        Self::rgba(red, green, blue, 255)
-    }
-
-    /// Construct a paint from exact RGB and alpha channels.
-    pub const fn rgba(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
         Self {
             rgb: OpaqueColor::rgb(red, green, blue),
-            alpha,
+            alpha: 1.0,
         }
+    }
+
+    /// Construct a paint with exact RGB and a finite alpha coefficient in [0, 1].
+    pub fn rgba(red: u8, green: u8, blue: u8, alpha: f64) -> Result<Self> {
+        Self::rgb(red, green, blue).alpha(alpha)
     }
 
     /// Parse exactly `#RRGGBB` or `#RRGGBBAA`, accepting either ASCII hex case.
@@ -81,7 +89,7 @@ impl Color {
     /// colors and other CSS syntax are rejected.
     pub fn hex(value: &str) -> Result<Self> {
         let [red, green, blue, alpha] = hex_channels(value, true)?;
-        Ok(Self::rgba(red, green, blue, alpha))
+        Self::rgba(red, green, blue, f64::from(alpha) / 255.0)
     }
 
     /// Inspect the red channel.
@@ -99,21 +107,28 @@ impl Color {
         self.rgb.blue()
     }
 
-    /// Inspect alpha: zero is transparent and 255 is opaque.
-    pub const fn get_alpha(&self) -> u8 {
+    /// Inspect alpha: zero is transparent and one is opaque.
+    pub const fn get_alpha(&self) -> f64 {
         self.alpha
     }
 
     /// Replace alpha, retaining all RGB channels exactly.
-    #[must_use]
-    pub const fn alpha(self, alpha: u8) -> Self {
-        Self { alpha, ..self }
+    pub fn alpha(self, alpha: f64) -> Result<Self> {
+        Ok(Self {
+            alpha: crate::alpha::validated_alpha(alpha)?,
+            ..self
+        })
+    }
+
+    /// Replace opacity with an already validated role or mapping coefficient.
+    pub(crate) fn with_alpha(self, alpha: f64) -> Self {
+        self.alpha(alpha).expect("validated opacity coefficient")
     }
 }
 
 impl From<OpaqueColor> for Color {
     fn from(rgb: OpaqueColor) -> Self {
-        Self { rgb, alpha: 255 }
+        Self { rgb, alpha: 1.0 }
     }
 }
 
@@ -152,19 +167,33 @@ fn hex_digit(byte: u8) -> u8 {
 mod tests {
     use super::*;
 
-    fn channels(color: Color) -> [u8; 4] {
-        [color.red(), color.green(), color.blue(), color.get_alpha()]
+    #[test]
+    fn literal_coefficients_retain_full_precision_and_validate_before_painting() {
+        let paint = Color::rgba(18, 52, 86, 0.5).unwrap();
+        assert_ne!(paint, Color::hex("#12345680").unwrap());
+        assert_eq!(paint.get_alpha().to_bits(), 0.5_f64.to_bits());
+        assert_eq!(paint.alpha(-0.0).unwrap().get_alpha().to_bits(), 0);
+        for invalid in [-0.1, 1.01, 195.0, f64::NAN, f64::INFINITY] {
+            assert!(paint.alpha(invalid).is_err());
+            assert!(Color::rgba(18, 52, 86, invalid).is_err());
+        }
+    }
+    fn channels(color: Color) -> ([u8; 3], f64) {
+        (
+            [color.red(), color.green(), color.blue()],
+            color.get_alpha(),
+        )
     }
 
     #[test]
     fn encoded_hex_vectors_preserve_channels_and_reject_nonliteral_syntax() {
         for (encoded, expected) in [
-            ("#000000", [0, 0, 0, 255]),
-            ("#FFFFFF", [255, 255, 255, 255]),
-            ("#01aBfE", [1, 171, 254, 255]),
-            ("#12aBcD00", [18, 171, 205, 0]),
-            ("#Ff8001ff", [255, 128, 1, 255]),
-            ("#23456789", [35, 69, 103, 137]),
+            ("#000000", ([0, 0, 0], 1.0)),
+            ("#FFFFFF", ([255, 255, 255], 1.0)),
+            ("#01aBfE", ([1, 171, 254], 1.0)),
+            ("#12aBcD00", ([18, 171, 205], 0.0)),
+            ("#Ff8001ff", ([255, 128, 1], 1.0)),
+            ("#23456789", ([35, 69, 103], 137.0 / 255.0)),
         ] {
             assert_eq!(
                 channels(Color::hex(encoded).unwrap()),

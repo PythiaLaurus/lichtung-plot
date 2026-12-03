@@ -301,9 +301,10 @@ impl LegendTheme {
             .into_iter()
             .flatten()
             {
-                for byte in [color.red(), color.green(), color.blue(), color.get_alpha()] {
+                for byte in [color.red(), color.green(), color.blue()] {
                     round.observe_count(usize::from(byte))?;
                 }
+                round.observe_number(color.get_alpha())?;
             }
             round.observe_count(usize::from(frame.get_outline().is_some()))?;
             if let Some(outline) = frame.get_outline() {

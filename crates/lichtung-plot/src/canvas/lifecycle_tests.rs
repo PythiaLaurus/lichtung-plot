@@ -17,7 +17,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
         .with_alpha(
             crate::alpha::AlphaTarget::Point,
             crate::alpha::AlphaEncoding::observations(
-                crate::alpha::AlphaValues::new("confidence", [64, 255]).unwrap(),
+                crate::alpha::AlphaValues::new("confidence", [64.0 / 255.0, 1.0]).unwrap(),
             ),
         )
     };

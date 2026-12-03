@@ -97,8 +97,6 @@ pub trait ArrayElement: sealed::Sealed + std::fmt::Debug {
     #[doc(hidden)]
     const ID: bool = false;
     #[doc(hidden)]
-    const BYTE: bool = false;
-    #[doc(hidden)]
     fn numeric(&self) -> Option<f64> {
         None
     }
@@ -114,10 +112,6 @@ pub trait ArrayElement: sealed::Sealed + std::fmt::Debug {
     fn id(&self) -> Option<usize> {
         None
     }
-    #[doc(hidden)]
-    fn byte(&self) -> Option<u8> {
-        None
-    }
 }
 
 macro_rules! source_numeric {
@@ -130,21 +124,7 @@ macro_rules! source_numeric {
         }
     )+};
 }
-source_numeric!(i8, i16, i32, i64, i128, isize, u16, u32, u64, u128, usize);
-impl ArrayElement for u8 {
-    const NUMERIC: bool = true;
-    const ID: bool = true;
-    const BYTE: bool = true;
-    fn numeric(&self) -> Option<f64> {
-        self.to_f64()
-    }
-    fn id(&self) -> Option<usize> {
-        self.to_usize()
-    }
-    fn byte(&self) -> Option<u8> {
-        Some(*self)
-    }
-}
+source_numeric!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
 macro_rules! source_float {
     ($($ty:ty),+) => {$ (
         impl ArrayElement for $ty {
@@ -180,7 +160,6 @@ where
     const CATEGORY: bool = T::CATEGORY;
     const BOOLEAN: bool = T::BOOLEAN;
     const ID: bool = T::ID;
-    const BYTE: bool = T::BYTE;
     fn numeric(&self) -> Option<f64> {
         self.as_ref().and_then(ArrayElement::numeric)
     }
@@ -192,8 +171,5 @@ where
     }
     fn id(&self) -> Option<usize> {
         self.as_ref().and_then(ArrayElement::id)
-    }
-    fn byte(&self) -> Option<u8> {
-        self.as_ref().and_then(ArrayElement::byte)
     }
 }

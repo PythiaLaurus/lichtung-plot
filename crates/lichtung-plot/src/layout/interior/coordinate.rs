@@ -40,7 +40,7 @@ impl Intrinsics {
         if value.get().is_none() {
             let summary = Self::analyze(axes, input)?;
 
-            let _ = value.set(summary);
+            let _ = value.set(Box::new(summary));
         }
         let summary = value.get().expect("initialized panel intrinsics");
         if input.y_visible && !summary.y_labels_analyzed {

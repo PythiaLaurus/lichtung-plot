@@ -1,3 +1,8 @@
+#![allow(
+    clippy::float_cmp,
+    reason = "validate exact retained finite opacity coefficients"
+)]
+
 use super::*;
 use crate::alpha::{AlphaEncoding, AlphaValues};
 use crate::{plots::BarInput, CategoryValues, NumericValues};
@@ -38,7 +43,17 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
                     CategoryValues::new("category", ["A", "A", "B", "B", "\u{10ffff}"]).unwrap(),
                     CategoryValues::new("cohort", ["v", "v", "u", "u", "unused"]).unwrap(),
                 ],
-                AlphaValues::new("uncertainty confidence", [230, 64, 0, 128, 99]).unwrap(),
+                AlphaValues::new(
+                    "uncertainty confidence",
+                    [
+                        230.0 / 255.0,
+                        64.0 / 255.0,
+                        0.0,
+                        128.0 / 255.0,
+                        99.0 / 255.0,
+                    ],
+                )
+                .unwrap(),
             )
             .unwrap(),
         )
@@ -50,7 +65,11 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
                     CategoryValues::new("cohort", ["v", "v", "u", "u", "unused"]).unwrap(),
                     CategoryValues::new("panel", ["R", "L", "R", "L", "unused"]).unwrap(),
                 ],
-                AlphaValues::new("body confidence", [0, 230, 64, 0, 99]).unwrap(),
+                AlphaValues::new(
+                    "body confidence",
+                    [0.0, 230.0 / 255.0, 64.0 / 255.0, 0.0, 99.0 / 255.0],
+                )
+                .unwrap(),
             )
             .unwrap(),
         );
@@ -62,7 +81,7 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
             .get_summaries()
             .get_uncertainty()
             .clone()
-            .color(crate::Color::rgba(17, 41, 67, 0))
+            .color(crate::Color::rgba(17, 41, 67, 0.0).unwrap())
             .unwrap()
             .width(40.0)
             .unwrap();
@@ -86,10 +105,10 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
             .get_bodies()
             .get_bar_body()
             .clone()
-            .fill_alpha(0)
+            .fill_alpha(0.0)
             .unwrap()
             .outline(Some(
-                crate::theme::DataOutlineTheme::mapped(2.375, 61).unwrap(),
+                crate::theme::DataOutlineTheme::mapped(2.375, 61.0 / 255.0).unwrap(),
             ))
             .unwrap();
         let bodies = theme
@@ -111,8 +130,12 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
                 let panels = &inputs.plots;
                 assert_eq!(panels.len(), 2);
                 for (registered, (expected, ends, fills)) in panels.iter().zip([
-                    ([128, 64], [2.0_f64, 3.0], [0, 230]),
-                    ([0, 230], [6.0, 7.0], [64, 0]),
+                    (
+                        [128.0 / 255.0, 64.0 / 255.0],
+                        [2.0_f64, 3.0],
+                        [0.0, 230.0 / 255.0],
+                    ),
+                    ([0.0, 230.0 / 255.0], [6.0, 7.0], [64.0 / 255.0, 0.0]),
                 ]) {
                     let crate::orchestrator::registration::PreparedFamily::Bars {
                         marks: prepared,
@@ -182,7 +205,7 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
                             .iter()
                             .map(|bar| bar.interval_style.color)
                             .collect::<Vec<_>>(),
-                        expected.map(|alpha| crate::Color::rgba(17, 41, 67, alpha))
+                        expected.map(|alpha| crate::Color::rgba(17, 41, 67, alpha).unwrap())
                     );
                     assert_eq!(
                         payload
@@ -195,7 +218,7 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
                     assert!(payload
                         .bars
                         .iter()
-                        .all(|bar| bar.fill.stroke.get_alpha() == 61));
+                        .all(|bar| bar.fill.stroke.get_alpha() == 61.0 / 255.0));
                 }
                 let calls = crate::font::canonical::FONT_DISCOVERY_CALLS.with(std::cell::Cell::get);
                 let incomplete = source.clone().with_alpha(
@@ -206,7 +229,7 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
                             CategoryValues::new("cohort", ["u"]).unwrap(),
                             CategoryValues::new("panel", ["L"]).unwrap(),
                         ],
-                        AlphaValues::new("uncertainty confidence", [0]).unwrap(),
+                        AlphaValues::new("uncertainty confidence", [0.0]).unwrap(),
                     )
                     .unwrap(),
                 );
@@ -248,7 +271,7 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
     assert!(prepared.bars[0].line_alpha.is_none());
     let invalid = source.with_alpha(
         AlphaTarget::Line,
-        AlphaEncoding::observations(AlphaValues::new("uncertainty confidence", [0]).unwrap()),
+        AlphaEncoding::observations(AlphaValues::new("uncertainty confidence", [0.0]).unwrap()),
     );
     assert!(matches!(
         crate::data::with_source_data_for_test(
@@ -263,6 +286,10 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verify original stack membership and complete retained paint in the same prepared operation"
+)]
 fn stacked_body_alpha_preserves_signed_accumulation_zero_segments_and_independent_outlines() {
     for horizontal in [false, true] {
         let category = CategoryValues::new("category", ["B", "A", "B", "A", "B", "A"]).unwrap();
@@ -280,7 +307,17 @@ fn stacked_body_alpha_preserves_signed_accumulation_zero_segments_and_independen
                     CategoryValues::new("cohort", ["w", "v", "v", "u", "u"]).unwrap(),
                     CategoryValues::new("category", ["A", "A", "B", "A", "B"]).unwrap(),
                 ],
-                AlphaValues::new("body confidence", [17, 64, 0, 230, 128]).unwrap(),
+                AlphaValues::new(
+                    "body confidence",
+                    [
+                        17.0 / 255.0,
+                        64.0 / 255.0,
+                        0.0,
+                        230.0 / 255.0,
+                        128.0 / 255.0,
+                    ],
+                )
+                .unwrap(),
             )
             .unwrap(),
         );
@@ -335,7 +372,13 @@ fn stacked_body_alpha_preserves_signed_accumulation_zero_segments_and_independen
                         .iter()
                         .map(|bar| bar.fill.color.get_alpha())
                         .collect::<Vec<_>>(),
-                    [128, 230, 0, 64, 17]
+                    [
+                        128.0 / 255.0,
+                        230.0 / 255.0,
+                        0.0,
+                        64.0 / 255.0,
+                        17.0 / 255.0
+                    ]
                 );
                 assert!(payload.bars.iter().all(|bar| bar.interval.is_none()));
                 assert!(payload.bars.iter().all(|bar| bar.fill.stroke.get_alpha()

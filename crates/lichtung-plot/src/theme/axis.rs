@@ -373,10 +373,10 @@ impl AxisTheme {
                     stroke.get_color().red(),
                     stroke.get_color().green(),
                     stroke.get_color().blue(),
-                    stroke.get_color().get_alpha(),
                 ] {
                     round.observe_count(usize::from(channel))?;
                 }
+                round.observe_number(stroke.get_color().get_alpha())?;
             }
         }
         for frame in [self.get_frame(), self.get_cell_frame()]

@@ -17,6 +17,9 @@ macro_rules! record_input {
     (value $child:ident, $value:expr) => {
         $value.native
     };
+    (alpha, $value:expr) => {
+        crate::input::alpha_number($value)?
+    };
     (scalar, $value:expr) => {
         $value
     };
@@ -39,6 +42,9 @@ macro_rules! record_read {
     };
     (value $child:ident, $value:expr) => {
         $child { native: $value }
+    };
+    (alpha, $value:expr) => {
+        $value
     };
     (scalar, $value:expr) => {
         $value
@@ -72,6 +78,9 @@ macro_rules! record_extract {
     };
     (value $child:ident, $value:expr) => {
         $value.extract::<PyRef<'_, $child>>()?.native
+    };
+    (alpha, $value:expr) => {
+        crate::input::alpha_number($value)?
     };
     (scalar, $value:expr) => {
         $value.extract()?
@@ -172,11 +181,16 @@ pub(crate) struct PyColor {
 #[pymethods]
 impl PyColor {
     #[new]
-    #[pyo3(signature = (red, green, blue, *, alpha = 255))]
-    fn new(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
-        Self {
-            native: core::Color::rgba(red, green, blue, alpha),
-        }
+    #[pyo3(signature = (red, green, blue, *, alpha = 1.0))]
+    fn new(
+        red: u8,
+        green: u8,
+        blue: u8,
+        #[pyo3(from_py_with = crate::input::alpha_number)] alpha: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: core::Color::rgba(red, green, blue, alpha).map_err(native_error)?,
+        })
     }
 
     #[staticmethod]
@@ -202,7 +216,7 @@ impl PyColor {
     }
 
     #[getter]
-    fn alpha(&self) -> u8 {
+    fn alpha(&self) -> f64 {
         self.native.get_alpha()
     }
 
@@ -220,7 +234,7 @@ impl PyColor {
         let green = &green.into_bound(py);
         let blue = &blue.into_bound(py);
         let alpha = &alpha.into_bound(py);
-        Ok(Self::new(
+        Self::new(
             if is_omitted(red) {
                 self.native.red()
             } else {
@@ -239,9 +253,9 @@ impl PyColor {
             if is_omitted(alpha) {
                 self.native.get_alpha()
             } else {
-                alpha.extract()?
+                crate::input::alpha_number(alpha)?
             },
-        ))
+        )
     }
 }
 

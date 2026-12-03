@@ -19,8 +19,8 @@ fn main() -> lichtung_plot::Result<()> {
     .point_alpha(AlphaEncoding::observations(AlphaValues::linear(
         NumericValues::new("confidence", [0.0, 0.25, 0.5, 0.75, 1.0]),
         (0.0, 1.0),
-        (0, 255),
-    )?))
+        (0.0, 1.0),
+    )?))?
     .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
     .title("Original observation alpha");
     let paths = Plot::line(
@@ -37,9 +37,15 @@ fn main() -> lichtung_plot::Result<()> {
         [CategoryValues::new("series", ["control", "treated"])?],
         AlphaValues::categorical(
             CategoryValues::new("reliability", ["limited", "strong"])?,
-            |value| if value == "limited" { 96 } else { 230 },
+            |value| {
+                if value == "limited" {
+                    96.0 / 255.0
+                } else {
+                    230.0 / 255.0
+                }
+            },
         )?,
-    )?)
+    )?)?
     .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
     .title("Explicit series alpha");
     let destination = directory.join("data_alpha");

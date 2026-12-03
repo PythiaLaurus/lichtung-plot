@@ -150,7 +150,7 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .point_alpha_map_categories(batches.view(), |values| {
             crate::scales::AlphaValues::categorical(values, |_| {
                 calls.set(calls.get() + 1);
-                180
+                180.0 / 255.0
             })
         })
         .unwrap()
@@ -177,12 +177,13 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
     .point_alpha(crate::scales::AlphaEncoding::observations(
         crate::scales::AlphaValues::categorical(
             crate::CategoryValues::new("alpha map", ["A", "A", "B"]).unwrap(),
-            |_| 180,
+            |_| 180.0 / 255.0,
         )
         .unwrap()
         .select([0, 0, 1, 1, 2, 2])
         .unwrap(),
     ))
+    .unwrap()
     .labels(crate::formatting::Labels::default().aliases([("Column 3", "B"), ("Column 2", "A")]));
     let expected = render(&native, "wide-native");
     assert_eq!(render(&adapted.into(), "wide"), expected);
@@ -192,7 +193,7 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .band(lower.view(), upper.view())
         .unwrap()
         .point_alpha_map_categories(batches.view(), |values| {
-            crate::scales::AlphaValues::categorical(values, |_| 180)
+            crate::scales::AlphaValues::categorical(values, |_| 180.0 / 255.0)
         })
         .unwrap()
         .column_labels(["B", "A"])

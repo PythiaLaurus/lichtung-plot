@@ -46,23 +46,23 @@ macro_rules! alpha_target {
         $keyed:ident, $keyed_data:ident, $keyed_map:ident, $keyed_map_data:ident, $keyed_categories:ident, $keyed_categories_data:ident,
         $columns:ident, $columns_data:ident, $columns_map:ident, $columns_map_data:ident, $columns_categories:ident, $columns_categories_data:ident) => {
         impl<K: kind::$cap> PlotAdapter<'_, K> {
-            /// Bind observation bytes or forward an existing native encoding without reinterpreting it.
+            /// Bind observation coefficients or forward an existing native encoding without reinterpreting it.
             pub fn $base(
                 mut self,
                 input: impl AlphaInput,
             ) -> std::result::Result<Self, AdapterError> {
                 let encoding =
                     input.bind_alpha(self.source, self.alpha_len(), self.row_copies())?;
-                self.plot = self.plot.$base(encoding);
+                self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
-            /// Bind already-expanded observation bytes, never repeating source rows.
+            /// Bind already-expanded observation coefficients, never repeating source rows.
             pub fn $cells(
                 mut self,
                 input: impl AlphaInput,
             ) -> std::result::Result<Self, AdapterError> {
                 let encoding = input.bind_alpha(self.source, self.alpha_len(), 1)?;
-                self.plot = self.plot.$base(encoding);
+                self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
             /// Apply the native linear declaration to a numeric observation variable.
@@ -70,7 +70,7 @@ macro_rules! alpha_target {
                 self,
                 input: impl NumericInput,
                 domain: (f64, f64),
-                range: (u8, u8),
+                range: (f64, f64),
             ) -> std::result::Result<Self, AdapterError> {
                 self.$map(input, |values| AlphaValues::linear(values, domain, range))
             }
@@ -82,7 +82,7 @@ macro_rules! alpha_target {
             ) -> std::result::Result<Self, AdapterError> {
                 let values =
                     self.mapped_numeric(input, mapper, self.row_copies(), self.alpha_len())?;
-                self.plot = self.plot.$base(AlphaEncoding::observations(values));
+                self.plot = self.plot.$base(AlphaEncoding::observations(values))?;
                 Ok(self)
             }
             /// Materialize a native categorical map once before row expansion.
@@ -93,7 +93,7 @@ macro_rules! alpha_target {
             ) -> std::result::Result<Self, AdapterError> {
                 let values =
                     self.mapped_categories(input, mapper, self.row_copies(), self.alpha_len())?;
-                self.plot = self.plot.$base(AlphaEncoding::observations(values));
+                self.plot = self.plot.$base(AlphaEncoding::observations(values))?;
                 Ok(self)
             }
             /// Map explicitly expanded numeric slots with the native factory.
@@ -103,7 +103,7 @@ macro_rules! alpha_target {
                 mapper: impl FnOnce(NumericValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
                 let values = self.mapped_numeric(input, mapper, 1, self.alpha_len())?;
-                self.plot = self.plot.$base(AlphaEncoding::observations(values));
+                self.plot = self.plot.$base(AlphaEncoding::observations(values))?;
                 Ok(self)
             }
             /// Map explicitly expanded categorical slots with the native factory.
@@ -113,17 +113,17 @@ macro_rules! alpha_target {
                 mapper: impl FnOnce(CategoryValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
                 let values = self.mapped_categories(input, mapper, 1, self.alpha_len())?;
-                self.plot = self.plot.$base(AlphaEncoding::observations(values));
+                self.plot = self.plot.$base(AlphaEncoding::observations(values))?;
                 Ok(self)
             }
-            /// Explicitly broadcast one exact byte or one bound native alpha value.
+            /// Explicitly broadcast one bound native alpha value.
             pub fn $single(
                 mut self,
                 input: impl AlphaValuesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 self.plot = self.plot.$base(AlphaEncoding::single(
                     input.bind_alpha_values(self.source)?,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Map exactly one numeric source member and broadcast its native declaration.
@@ -133,7 +133,7 @@ macro_rules! alpha_target {
                 mapper: impl FnOnce(NumericValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
                 let values = self.mapped_numeric(input, mapper, 1, Some(1))?;
-                self.plot = self.plot.$base(AlphaEncoding::single(values)?);
+                self.plot = self.plot.$base(AlphaEncoding::single(values)?)?;
                 Ok(self)
             }
             /// Map exactly one categorical source member and broadcast its declaration.
@@ -143,7 +143,7 @@ macro_rules! alpha_target {
                 mapper: impl FnOnce(CategoryValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
                 let values = self.mapped_categories(input, mapper, 1, Some(1))?;
-                self.plot = self.plot.$base(AlphaEncoding::single(values)?);
+                self.plot = self.plot.$base(AlphaEncoding::single(values)?)?;
                 Ok(self)
             }
             /// Bind exact series/aggregate selectors in the plot's source; never reduce observations.
@@ -161,7 +161,7 @@ macro_rules! alpha_target {
                     crate::alpha::keys(self.source, keys)?,
                     input.bind_alpha_values(self.source)?,
                 )?;
-                self.plot = self.plot.$base(encoding);
+                self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
             /// Bind an independent selector table eagerly, retaining no borrow of that table.
@@ -180,7 +180,7 @@ macro_rules! alpha_target {
                     crate::alpha::keys(Some(source), keys)?,
                     input.bind_alpha_values(Some(source))?,
                 )?;
-                self.plot = self.plot.$base(encoding);
+                self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
             /// Bind numeric mapped alpha to exact actual series/aggregate keys.
@@ -199,7 +199,7 @@ macro_rules! alpha_target {
                 self.plot = self.plot.$base(AlphaEncoding::keyed(
                     crate::alpha::keys(self.source, keys)?,
                     values,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Map numeric alpha in an independent selector source, without retaining it.
@@ -222,7 +222,7 @@ macro_rules! alpha_target {
                 self.plot = self.plot.$base(AlphaEncoding::keyed(
                     crate::alpha::keys(Some(source), keys)?,
                     values,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Bind categorical mapped alpha to exact series/aggregate keys.
@@ -241,7 +241,7 @@ macro_rules! alpha_target {
                 self.plot = self.plot.$base(AlphaEncoding::keyed(
                     crate::alpha::keys(self.source, keys)?,
                     values,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Materialize categorical alpha in an independent selector source.
@@ -264,7 +264,7 @@ macro_rules! alpha_target {
                 self.plot = self.plot.$base(AlphaEncoding::keyed(
                     crate::alpha::keys(Some(source), keys)?,
                     values,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Key alpha to the generated variable dimension and any actual additional keys.
@@ -288,7 +288,7 @@ macro_rules! alpha_target {
                 self.plot = self.plot.$base(AlphaEncoding::keyed(
                     keys,
                     values.bind_alpha_values(self.source)?,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Resolve generated-variable alpha from an independent table at this call.
@@ -313,7 +313,7 @@ macro_rules! alpha_target {
                 self.plot = self.plot.$base(AlphaEncoding::keyed(
                     keys,
                     values.bind_alpha_values(Some(source))?,
-                )?);
+                )?)?;
                 Ok(self)
             }
             /// Materialize numeric alpha for generated-column selectors.
@@ -468,7 +468,7 @@ alpha_target!(
 );
 
 impl PlotAdapter<'_, kind::Histogram> {
-    /// Bind exact bin bounds, optional facet keys and u8 alpha without sample reduction.
+    /// Bind exact bin bounds, optional facet keys and valid opacity coefficients without sample reduction.
     pub fn fill_alpha_bins<I, S, B>(
         mut self,
         lower: impl NumericInput,
@@ -489,7 +489,7 @@ impl PlotAdapter<'_, kind::Histogram> {
             bounds,
             crate::alpha::keys(self.source, facets)?,
             values.bind_alpha_values(self.source)?,
-        )?);
+        )?)?;
         Ok(self)
     }
     /// Bind exact bin alpha from an independent result table, retaining no foreign table.
@@ -514,7 +514,7 @@ impl PlotAdapter<'_, kind::Histogram> {
             bounds,
             crate::alpha::keys(Some(source), facets)?,
             values.bind_alpha_values(Some(source))?,
-        )?);
+        )?)?;
         Ok(self)
     }
 }

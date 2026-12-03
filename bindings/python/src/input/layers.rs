@@ -84,7 +84,7 @@ pub(crate) fn horizontal_bar_point_layer<'py>(
 struct LineOptions {
     color: Option<core::Color>,
     radius: Option<u32>,
-    alpha: Option<u8>,
+    alpha: Option<f64>,
     legend: Option<TextIntent>,
     label_layout: Option<core::text::TextLayout>,
 }
@@ -110,10 +110,7 @@ impl LineOptions {
                 .then(|| radius(args.radius))
                 .transpose()?,
             alpha: (!args.alpha.is_none())
-                .then(|| {
-                    integer(args.alpha, "alpha")?;
-                    args.alpha.extract::<u8>()
-                })
+                .then(|| super::alpha_number(args.alpha))
                 .transpose()?,
             legend: (!args.legend_label.is_none())
                 .then(|| {
@@ -143,7 +140,7 @@ impl LineOptions {
             layer = layer.radius(radius).map_err(crate::native_error)?;
         }
         if let Some(alpha) = self.alpha {
-            layer = layer.alpha(alpha);
+            layer = layer.alpha(alpha).map_err(crate::native_error)?;
         }
         if let Some(legend) = self.legend {
             layer = layer.legend_label(legend.native);

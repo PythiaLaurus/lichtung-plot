@@ -71,7 +71,7 @@ after owner selection. No delayed error strings or sentinel defaults are stored.
 Font sizes are positive finite f64 CSS pixels, including fractional sizes;
 radii and tick lengths are positive integral CSS pixels. Present
 stroke widths are finite positive f32 CSS pixels; zero is not absence. Optional
-frames/outlines/grid/ticks use structural None. Alpha is an inclusive u8 byte.
+frames/outlines/grid/ticks use structural None. Alpha is a finite binary64 coefficient in the inclusive range [0, 1].
 Normalize signed zero in nonnegative floating quantities/domains/offsets; reject
 nonfinite inputs.
 
@@ -133,13 +133,14 @@ replaces that default independently of Theme appearance.
 
 ## Colors, Paints And Typography
 
-`OpaqueColor` is Copy/Eq RGB bytes; `Color` is Copy/Eq RGBA bytes. `rgb` is
-infallible, with Color alpha 255; `rgba` supplies all four channels. Color's const
-`alpha(byte)` replaces alpha and its paired const `get_alpha()` inspects it.
+`OpaqueColor` is Copy/Eq RGB bytes; `Color` retains the same exact RGB channels
+and a validated f64 opacity coefficient, also Copy/Eq. `rgb` is infallible and
+opaque (alpha 1). `rgba(r,g,b,alpha)` and `alpha(alpha)` validate finite [0, 1]
+coefficients and return Result. `get_alpha()` returns the retained coefficient.
 Read-only RGB queries remain `red()`, `green()` and `blue()`. Strict hex accepts
 exactly ASCII `#RRGGBB` for OpaqueColor and `#RRGGBB`/`#RRGGBBAA` for Color, with
 case-insensitive hex digits, no trimming,
-shorthand, CSS expression or floating channel. OpaqueColor-to-Color sets 255;
+shorthand, CSS expression or floating channel. Hex AA decodes to AA/255; OpaqueColor-to-Color sets 1.0;
 there is no conversion silently dropping Color alpha into a data scale.
 
 Mapped palettes/maps/gradients use OpaqueColor. Role or exact paints supply one
@@ -325,11 +326,12 @@ without FMA or replacing b by high-low. Positive ink with zero available room
 misses; zero ink does not evaluate 0/0. All consuming edges/intrinsics/connectors
 use that same prepared breadth.
 
-Built-in primary points use alpha 209/Circle/white outline ratio `new(0.1)`.
+Built-in primary points use alpha 209/255, Circle/white outline ratio `new(0.1)`.
 Independent raw/mandatory-strip roles both start at radius 2 with that appearance;
-supplemental is radius 4/alpha 204. Radii in the table's order are
-3,3,4,3,3,3,2,4,4,4,3,2. Body alpha is 255 for bars/boxes/Waterfall, 178 for violins,
-209 for Histogram; bands 46/64 and density areas 56/115/102 in their listed order.
+supplemental is radius 4/alpha 0.8. Radii in the table's order are
+3,3,4,3,3,3,2,4,4,4,3,2. Body alpha is 1 for bars/boxes/Waterfall, 178/255 for violins,
+209/255 for Histogram; band coefficients are 46/255 and 64/255 and density areas
+56/255, 115/255 and 102/255 in their listed order.
 Inner summary is opaque white. Present neutral/fixed strokes and cell/missing
 paints are constructed explicitly in `crates/lichtung-plot/src/theme/resolved.rs`, not inferred late
 from another equal-valued component. Point/fill/stroke data-alpha attachments and

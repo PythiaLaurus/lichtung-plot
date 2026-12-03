@@ -12,9 +12,9 @@ use crate::{CategoryValues, Color, NumericValues};
 ///
 /// ```
 /// use lichtung_plot::{Color, elements::GuideStyle, style::LinePattern};
-/// let guide = GuideStyle::new(Color::rgba(20, 80, 140, 128), 1.5, LinePattern::Solid)?
+/// let guide = GuideStyle::new(Color::rgba(20, 80, 140, 128.0 / 255.0)?, 1.5, LinePattern::Solid)?
 ///     .pattern(LinePattern::Dashed)?;
-/// assert_eq!(guide.get_color().get_alpha(), 128);
+/// assert_eq!(guide.get_color().get_alpha(), 128.0 / 255.0);
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///
@@ -165,13 +165,13 @@ impl GuideSpec {
 /// ).alignment(TextAlignment::End);
 /// let layer = PointLayer::new(
 ///     NumericValues::new("x", [1.0]), NumericValues::new("y", [2.0]),
-/// ).alpha(128).color(Color::rgb(20, 80, 140)).radius(5)?.legend_label(label);
-/// assert_eq!(layer.get_alpha(), Some(128));
+/// ).alpha(0.5)?.color(Color::rgb(20, 80, 140)).radius(5)?.legend_label(label);
+/// assert_eq!(layer.get_alpha(), Some(0.5));
 /// assert_eq!(layer.get_color(), Some(Color::rgb(20, 80, 140)));
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///
-/// Alpha instructions are exact bytes rather than floating opacity:
+/// There is one explicit alpha setter; no second opacity alias:
 /// ```compile_fail
 /// use lichtung_plot::{NumericValues, elements::PointLayer};
 /// let _ = PointLayer::new(
@@ -187,7 +187,7 @@ pub struct PointLayer {
     legend_label: crate::Text,
     color: Option<Color>,
     radius: Option<u32>,
-    alpha: Option<u8>,
+    alpha: Option<f64>,
 }
 
 /// A complete strict point layer positioned at prepared ordinary-bar centers.
@@ -200,9 +200,9 @@ pub struct PointLayer {
 /// use lichtung_plot::{CategoryValues, Color, NumericValues, elements::BarPointLayer};
 /// let layer = BarPointLayer::new(
 ///     CategoryValues::new("category", ["A"])?, None,
-///     NumericValues::new("value", [2.0]), Color::rgba(20, 80, 140, 0), 4,
+///     NumericValues::new("value", [2.0]), Color::rgba(20, 80, 140, 0.0)?, 4,
 /// )?;
-/// assert_eq!(layer.color().get_alpha(), 0);
+/// assert_eq!(layer.color().get_alpha(), 0.0);
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///
@@ -296,7 +296,7 @@ impl PointLayer {
     /// The x/y values may describe raw observations or any other supplemental
     /// coordinates and need not align with the primary line input. They default
     /// to the next theme-coordinated color and the theme's supplemental radius
-    /// and alpha (built-ins use radius 4 and alpha 204). Nonempty,
+    /// and alpha (built-ins use radius 4 and alpha 0.8). Nonempty,
     /// aligned, finite values are validated during chart preflight.
     #[must_use]
     pub fn new(x: NumericValues, y: NumericValues) -> Self {
@@ -335,10 +335,9 @@ impl PointLayer {
     ///
     /// This replaces alpha after resolving color, regardless of edit order.
     /// Without an exact color, label RGB stays owned by its theme text role.
-    #[must_use]
-    pub const fn alpha(mut self, alpha: u8) -> Self {
-        self.alpha = Some(alpha);
-        self
+    pub fn alpha(mut self, alpha: f64) -> Result<Self, Error> {
+        self.alpha = Some(crate::alpha::validated_alpha(alpha)?);
+        Ok(self)
     }
 
     /// Inspect the optional caller paint instruction, before theme resolution.
@@ -347,7 +346,7 @@ impl PointLayer {
     }
 
     /// Inspect the optional caller alpha instruction, before theme resolution.
-    pub const fn get_alpha(&self) -> Option<u8> {
+    pub const fn get_alpha(&self) -> Option<f64> {
         self.alpha
     }
 
@@ -416,10 +415,10 @@ impl PointLayer {
         defaults: &crate::theme::mark::SupplementalPointTheme,
     ) -> crate::render::backend::PointStyle {
         let color = self.color.unwrap_or_else(|| {
-            crate::theme::color_from_rgb(automatic_color).alpha(defaults.get_fill_alpha())
+            crate::theme::color_from_rgb(automatic_color).with_alpha(defaults.get_fill_alpha())
         });
         crate::render::backend::PointStyle {
-            color: self.alpha.map_or(color, |alpha| color.alpha(alpha)),
+            color: self.alpha.map_or(color, |alpha| color.with_alpha(alpha)),
             radius: self.radius.unwrap_or(defaults.get_radius()),
             outline: None,
             shape: crate::style::PointShape::Circle,
@@ -432,7 +431,7 @@ impl PointLayer {
     ) -> Result<crate::theme::TextTheme, Error> {
         let paint = self.color.unwrap_or(role.get_color());
         role.try_copy()?
-            .color(self.alpha.map_or(paint, |alpha| paint.alpha(alpha)))
+            .color(self.alpha.map_or(paint, |alpha| paint.with_alpha(alpha)))
     }
 }
 

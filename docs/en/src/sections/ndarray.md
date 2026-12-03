@@ -72,8 +72,8 @@ Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct columns;
 Neither changes samples, bins, stat or main source; select Density explicitly.
 
 `estimate_status_boolean` and `estimate_status_categorical` explicitly choose
-availability. Alpha accepts exact non-null u8 variables, explicit Single values
-(`64u8`, distinct from selector `0usize`), native mappings and keyed/bin units.
+availability. Alpha accepts finite non-null numeric coefficients in [0,1], explicit Single values, fixed coefficients
+(`0.5_f64`, distinct from selector `0usize`), native mappings and keyed/bin units.
 Numeric/category `_map` callbacks receive native values prepared by the adapter;
 row mappings materialize once before expansion and preserve their declaration.
 Generated-column alpha keys are zero-based source indices (local ordinals for a

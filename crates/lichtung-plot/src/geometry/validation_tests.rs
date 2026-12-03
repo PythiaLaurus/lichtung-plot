@@ -54,7 +54,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                     crate::alpha::AlphaValues::linear(
                         NumericValues::new("confidence", [0.0, 230.0]),
                         (0.0, 255.0),
-                        (0, 255),
+                        (0.0, 1.0),
                     )
                     .unwrap(),
                 ),
@@ -69,7 +69,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                     crate::alpha::AlphaValues::linear(
                         NumericValues::new("summary confidence", [64.0, 128.0]),
                         (0.0, 255.0),
-                        (0, 255),
+                        (0.0, 1.0),
                     )
                     .unwrap(),
                 )
@@ -85,7 +85,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                     crate::alpha::AlphaValues::linear(
                         NumericValues::new("body confidence", [0.0, 191.0]),
                         (0.0, 255.0),
-                        (0, 255),
+                        (0.0, 1.0),
                     )
                     .unwrap(),
                 )
@@ -131,7 +131,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                 })
                 .collect::<Vec<_>>();
             // Summary order is a/b; original point rows are b/a. Alpha follows point rows.
-            assert_eq!(alphas, [(1, 230), (1, 0)]);
+            assert_eq!(alphas, [(1, 230.0 / 255.0), (1, 0.0)]);
             let inner_alpha = theme
                 .marks
                 .get_fills()
@@ -150,7 +150,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                         _ => None,
                     })
                     .collect::<Vec<_>>(),
-                [191, inner_alpha, 0, inner_alpha]
+                [191.0 / 255.0, inner_alpha, 0.0, inner_alpha]
             );
             assert_eq!(
                 payload
@@ -162,7 +162,7 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
                         _ => None,
                     })
                     .collect::<Vec<_>>(),
-                [128, 64]
+                [128.0 / 255.0, 64.0 / 255.0]
             );
             let sections = selected
                 .discrete_guide

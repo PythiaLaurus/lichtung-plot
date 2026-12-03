@@ -14,7 +14,7 @@ use ndarray::Array2;
 use polars_core::prelude::{Column, DataFrame, DataType, IntoColumn, Series};
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyFloat, PyInt, PyString};
+use pyo3::types::{PyFloat, PyString};
 
 use super::array::{self, Role, Scratch};
 use super::binding::{self, Data, Direct, Source};
@@ -141,9 +141,9 @@ pub(crate) fn fill_alpha_bins<'py>(
 }
 
 enum NumericFactory<'py> {
-    Linear((f64, f64), (u8, u8)),
-    Log10((f64, f64), (u8, u8)),
-    Threshold(Vec<f64>, Vec<u8>),
+    Linear((f64, f64), (f64, f64)),
+    Log10((f64, f64), (f64, f64)),
+    Threshold(Vec<f64>, Vec<f64>),
     Continuous((f64, f64), Bound<'py, PyAny>),
 }
 
@@ -153,13 +153,8 @@ enum Mapping<'py> {
     Categories(Bound<'py, PyAny>),
 }
 
-fn byte(value: &Bound<'_, PyAny>) -> PyResult<u8> {
-    if value.is_instance_of::<PyBool>() || !value.is_instance_of::<PyInt>() {
-        return Err(PyTypeError::new_err(
-            "alpha bytes must be integers, not bool or float",
-        ));
-    }
-    value.extract()
+pub(crate) fn alpha_number(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    columns::literal(value, "alpha coefficient")
 }
 
 fn pair<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<[Bound<'py, PyAny>; 2]> {
@@ -177,9 +172,9 @@ fn domain(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
     ))
 }
 
-fn byte_range(value: &Bound<'_, PyAny>) -> PyResult<(u8, u8)> {
-    let [lower, upper] = pair(value, "alpha byte range")?;
-    Ok((byte(&lower)?, byte(&upper)?))
+fn alpha_range(value: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+    let [lower, upper] = pair(value, "alpha coefficient range")?;
+    Ok((alpha_number(&lower)?, alpha_number(&upper)?))
 }
 
 fn callable<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -199,19 +194,19 @@ impl<'py> NumericFactory<'py> {
         }
         if !args.linear.is(args.unset) {
             let [limits, range] = pair(args.linear, "linear alpha mapping")?;
-            Ok(Self::Linear(domain(&limits)?, byte_range(&range)?))
+            Ok(Self::Linear(domain(&limits)?, alpha_range(&range)?))
         } else if !args.log10.is(args.unset) {
             let [limits, range] = pair(args.log10, "log10 alpha mapping")?;
-            Ok(Self::Log10(domain(&limits)?, byte_range(&range)?))
+            Ok(Self::Log10(domain(&limits)?, alpha_range(&range)?))
         } else if !args.threshold.is(args.unset) {
             let [boundaries, alphas] = pair(args.threshold, "threshold alpha mapping")?;
             let boundaries = super::entries(&boundaries, "alpha thresholds")?
                 .iter()
                 .map(|value| columns::literal(value, "alpha threshold"))
                 .collect::<PyResult<Vec<_>>>()?;
-            let alphas = super::entries(&alphas, "threshold alpha bytes")?
+            let alphas = super::entries(&alphas, "threshold alpha coefficients")?
                 .iter()
-                .map(byte)
+                .map(alpha_number)
                 .collect::<PyResult<Vec<_>>>()?;
             Ok(Self::Threshold(boundaries, alphas))
         } else {
@@ -233,20 +228,20 @@ impl<'py> NumericFactory<'py> {
             }
             Self::Continuous(domain, mapper) => AlphaValues::continuous(values, *domain, |value| {
                 if failure.is_some() {
-                    return 0;
+                    return 0.0;
                 }
-                callback_byte(mapper.call1((value,)), failure)
+                callback_alpha(mapper.call1((value,)), failure)
             }),
         }
     }
 }
 
-fn callback_byte(result: PyResult<Bound<'_, PyAny>>, failure: &mut Option<PyErr>) -> u8 {
-    match result.and_then(|value| byte(&value)) {
+fn callback_alpha(result: PyResult<Bound<'_, PyAny>>, failure: &mut Option<PyErr>) -> f64 {
+    match result.and_then(|value| alpha_number(&value)) {
         Ok(value) => value,
         Err(error) => {
             *failure = Some(error);
-            0
+            0.0
         }
     }
 }
@@ -258,9 +253,9 @@ fn map_categories(
 ) -> core::Result<AlphaValues> {
     AlphaValues::categorical(values, |value| {
         if failure.is_some() {
-            return 0;
+            return 0.0;
         }
-        callback_byte(mapper.call1((value,)), failure)
+        callback_alpha(mapper.call1((value,)), failure)
     })
 }
 
@@ -349,7 +344,7 @@ enum ScopeArgs<'a, 'py> {
     Cells,
     Linear,
     Single,
-    Literal(u8),
+    Literal(f64),
     Keyed(FieldArgs<'py>),
     Columns {
         column_key: Input<'a, 'py>,
@@ -385,7 +380,7 @@ impl<'a, 'py> Request<'a, 'py> {
                         value: input,
                         mapping: Mapping::Numeric(NumericFactory::Linear(
                             domain(limits)?,
-                            byte_range(range)?,
+                            alpha_range(range)?,
                         )),
                     }),
                     scope: ScopeArgs::Linear,
@@ -457,7 +452,7 @@ impl<'a, 'py> Request<'a, 'py> {
             Ok(Self {
                 source: AlphaSourceArgs::Main,
                 input: None,
-                scope: ScopeArgs::Literal(byte(value)?),
+                scope: ScopeArgs::Literal(alpha_number(value)?),
             })
         } else {
             Self::main(AlphaInputArgs::Raw(input), ScopeArgs::Single)
@@ -523,37 +518,6 @@ fn scalar(
     }
 }
 
-fn raw_scalar(
-    source: Option<&Source<'_>>,
-    value: &Bound<'_, PyAny>,
-    roots: &mut InputRoots,
-    aliases: &mut Vec<(String, String)>,
-) -> PyResult<(Scalar, Option<usize>)> {
-    if super::native_sequence(value) {
-        let cells = super::entries(value, "alpha bytes")?
-            .iter()
-            .map(|value| byte(value).map(Some))
-            .collect::<PyResult<Vec<_>>>()?;
-        return Ok((
-            Scalar {
-                values: Scratch::U8(shaped(cells.len(), cells)?),
-                name: "Alpha".to_owned(),
-                named: false,
-            },
-            None,
-        ));
-    }
-    // Numeric is used only for the dtype-preserving foreign transport. No numeric
-    // role extraction, normalization or cast is allowed on this exact-byte path.
-    let (values, selected) = scalar(source, value, Role::Numeric, "Alpha", roots, aliases)?;
-    if !matches!(&values.values, Scratch::U8(_)) {
-        return Err(PyTypeError::new_err(
-            "foreign alpha bytes require the original u8/UInt8 logical dtype",
-        ));
-    }
-    Ok((values, selected))
-}
-
 fn numeric_scalar(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -591,7 +555,7 @@ impl<'py> Variable<'py> {
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
         let (values, selected) = match &args.mapping {
-            Mapping::Raw => raw_scalar(source, args.value, roots, aliases)?,
+            Mapping::Raw => numeric_scalar(source, args.value, "Alpha", roots, aliases)?,
             Mapping::Numeric(_) => numeric_scalar(source, args.value, "alpha map", roots, aliases)?,
             Mapping::Categories(_) => {
                 category_scalar(source, args.value, "alpha map", roots, aliases)?
@@ -602,13 +566,6 @@ impl<'py> Variable<'py> {
             selected,
             mapping: args.mapping,
         })
-    }
-
-    fn bytes(&self) -> ndarray::ArrayView1<'_, Option<u8>> {
-        let Scratch::U8(values) = &self.values.values else {
-            unreachable!("raw alpha preparation retains exact bytes")
-        };
-        values.column(0)
     }
 
     fn numbers(&self) -> ndarray::ArrayView1<'_, Option<f64>> {
@@ -877,7 +834,7 @@ enum Scope {
     Cells,
     Linear,
     Single,
-    Literal(u8),
+    Literal(f64),
     Keyed(Keys),
     Columns {
         column_key: ColumnKey,
@@ -1127,10 +1084,7 @@ fn no_generated_dimension() -> PyErr {
 
 fn core_encoding(call: &Call<'_>, failure: &mut Option<PyErr>) -> PyResult<AlphaEncoding> {
     match &call.scope {
-        Scope::Literal(value) => {
-            AlphaEncoding::single(AlphaValues::new("Alpha", [*value]).map_err(crate::native_error)?)
-                .map_err(crate::native_error)
-        }
+        Scope::Literal(value) => AlphaEncoding::fixed(*value).map_err(crate::native_error),
         Scope::Row | Scope::Cells | Scope::Linear => Ok(AlphaEncoding::observations(
             call.variable().mapped(failure)?,
         )),
@@ -1286,8 +1240,13 @@ macro_rules! alpha_target {
         ) -> PyResult<Prepared<K>> {
             let mut failure = None;
             let candidate = match &config.origin {
-                Origin::Core => core_encoding(&call, &mut failure)
-                    .map(|encoding| config.clone().map_native(|native| native.$base(encoding))),
+                Origin::Core => core_encoding(&call, &mut failure).map(|encoding| {
+                    config.clone().map_native(|native| {
+                        native
+                            .$base(encoding)
+                            .expect("validated native alpha encoding")
+                    })
+                }),
                 Origin::Nd(_) => $nd(config, &call, &mut failure),
                 Origin::Polars(_) => $pl(config, &call, &mut failure),
             };
@@ -1311,7 +1270,7 @@ macro_rules! alpha_target {
                 Scope::Literal(value) => {
                     return Ok(from_nd(
                         nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                            .$single(*value)
+                            .$base(*value)
                             .map_err(super::nd_error)?,
                     ));
                 }
@@ -1407,7 +1366,7 @@ macro_rules! alpha_target {
             call.with_column_namespace(|source| {
                 nd_column_key!(column_key, |key| {
                     match &variable.mapping {
-                        Mapping::Raw => nd_column_value!(variable, bytes, |input| {
+                        Mapping::Raw => nd_column_value!(variable, numbers, |input| {
                             nd_columns_call!(
                                 config,
                                 call,
@@ -1467,7 +1426,7 @@ macro_rules! alpha_target {
             let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
             match &call.scope {
                 Scope::Literal(value) => {
-                    return Ok(from_pl(adapter.$single(*value).map_err(super::pl_error)?));
+                    return Ok(from_pl(adapter.$base(*value).map_err(super::pl_error)?));
                 }
                 Scope::Keyed(_) => return $pl_keyed(adapter, call, failure),
                 Scope::Columns { .. } => return $pl_columns(adapter, call, failure),
@@ -1702,9 +1661,11 @@ fn apply_bins(
     let mut failure = None;
     let candidate = match &config.origin {
         Origin::Core => core_encoding(&call, &mut failure).map(|encoding| {
-            config
-                .clone()
-                .map_native(|native| native.fill_alpha(encoding))
+            config.clone().map_native(|native| {
+                native
+                    .fill_alpha(encoding)
+                    .expect("validated native alpha encoding")
+            })
         }),
         Origin::Nd(_) => bins_nd(config, &call, &mut failure),
         Origin::Polars(_) => bins_pl(config, &call, &mut failure),

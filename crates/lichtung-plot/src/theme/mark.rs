@@ -46,7 +46,7 @@ impl SizedPointTheme {
 
 validated_component!(SupplementalPointTheme {
     copy radius: u32 => get_radius,
-    copy fill_alpha: u8 => get_fill_alpha,
+    alpha fill_alpha: f64 => get_fill_alpha,
 } validate |value| { positive_radius(value.get_radius())?; });
 
 validated_component!(PointRadii {
@@ -197,7 +197,7 @@ validated_component!(StrokeRoles {
 });
 
 validated_component!(CellMarkRoles {
-    copy fill_alpha: u8 => get_fill_alpha,
+    alpha fill_alpha: f64 => get_fill_alpha,
     optional cell_outline: OutlineTheme => get_cell_outline,
     copy missing_fill: Color => get_missing_fill,
     optional missing_row_outline: OutlineTheme => get_missing_row_outline,
@@ -302,7 +302,7 @@ impl MarkTheme {
         };
         let point_appearance = || {
             PointTheme::new(
-                209,
+                209.0 / 255.0,
                 PointShape::Circle,
                 Some(PointOutlineTheme::publication()?),
             )
@@ -315,33 +315,36 @@ impl MarkTheme {
                 SizedPointTheme::new(point_appearance()?, 2)?,
                 SizedPointTheme::new(point_appearance()?, 2)?,
                 PointRadii::new(3, 3, 4, 3, 3, 3, 2, 4, 4, 4, 3, 2)?,
-                SupplementalPointTheme::new(4, 204)?,
+                SupplementalPointTheme::new(4, 204.0 / 255.0)?,
             )?,
             FillRoles::new(
                 BodyFillRoles::new(
-                    filled(255, 1.0)?,
-                    filled(255, 1.0)?,
-                    filled(178, 1.0)?,
+                    filled(1.0, 1.0)?,
+                    filled(1.0, 1.0)?,
+                    filled(178.0 / 255.0, 1.0)?,
                     FixedFillTheme::new(
                         Color::rgb(255, 255, 255),
                         Some(OutlineTheme::new(paint, 1.0)?),
                     )?,
-                    filled(209, 0.8)?,
-                    filled(255, 0.8)?,
+                    filled(209.0 / 255.0, 0.8)?,
+                    filled(1.0, 0.8)?,
                 )?,
-                BandFillRoles::new(DataFillTheme::new(46, None)?, DataFillTheme::new(64, None)?)?,
+                BandFillRoles::new(
+                    DataFillTheme::new(46.0 / 255.0, None)?,
+                    DataFillTheme::new(64.0 / 255.0, None)?,
+                )?,
                 DensityFillRoles::new(
-                    DataFillTheme::new(56, None)?,
-                    DataFillTheme::new(115, Some(DataOutlineTheme::mapped(1.0, 255)?))?,
-                    DataFillTheme::new(102, Some(DataOutlineTheme::mapped(1.0, 255)?))?,
+                    DataFillTheme::new(56.0 / 255.0, None)?,
+                    DataFillTheme::new(115.0 / 255.0, Some(DataOutlineTheme::mapped(1.0, 1.0)?))?,
+                    DataFillTheme::new(102.0 / 255.0, Some(DataOutlineTheme::mapped(1.0, 1.0)?))?,
                 )?,
             )?,
             DataLineRoles::new(
-                DataLineTheme::new(1.8, 255, LinePattern::Solid)?,
-                DataLineTheme::new(1.4, 255, LinePattern::Solid)?,
-                DataLineTheme::new(1.6, 255, LinePattern::Solid)?,
-                DataLineTheme::new(1.2, 255, LinePattern::Solid)?,
-                DataLineTheme::new(1.8, 255, LinePattern::Solid)?,
+                DataLineTheme::new(1.8, 1.0, LinePattern::Solid)?,
+                DataLineTheme::new(1.4, 1.0, LinePattern::Solid)?,
+                DataLineTheme::new(1.6, 1.0, LinePattern::Solid)?,
+                DataLineTheme::new(1.2, 1.0, LinePattern::Solid)?,
+                DataLineTheme::new(1.8, 1.0, LinePattern::Solid)?,
             )?,
             NeutralPaintRoles::new(foreground, foreground)?,
             StrokeRoles::new(
@@ -370,7 +373,7 @@ impl MarkTheme {
                 )?,
             )?,
             CellMarkRoles::new(
-                255,
+                1.0,
                 None,
                 Color::rgb(224, 224, 224),
                 None,

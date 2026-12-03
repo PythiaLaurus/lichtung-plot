@@ -115,18 +115,18 @@ if TYPE_CHECKING:
         | ColumnsSelector
     )
     _AlphaInput: TypeAlias = (
-        list[int] | tuple[int, ...] | _Array | _Series | _SingleColumn
+        list[int] | list[float] | tuple[float, ...] | _Array | _Series | _SingleColumn
     )
     _IdInput: TypeAlias = (
         list[int] | tuple[int, ...] | _Array | _Series | _SingleColumn
     )
     _K = TypeVar("_K", bound=tuple[str | ColumnSelector, _CategoryInput])
     _AlphaKeys: TypeAlias = list[_K] | tuple[_K, ...]
-    _AlphaLinear: TypeAlias = tuple[tuple[float, float], tuple[int, int]]
+    _AlphaLinear: TypeAlias = tuple[tuple[float, float], tuple[float, float]]
     _AlphaThreshold: TypeAlias = tuple[
-        list[int] | list[float] | tuple[float, ...], list[int] | tuple[int, ...]
+        list[int] | list[float] | tuple[float, ...], list[int] | list[float] | tuple[float, ...]
     ]
-    _AlphaContinuous: TypeAlias = tuple[tuple[float, float], Callable[[float], int]]
+    _AlphaContinuous: TypeAlias = tuple[tuple[float, float], Callable[[float], float]]
     _ResultTarget: TypeAlias = str | tuple[str, str]
     _ResultMark: TypeAlias = float | Literal["ns", "*", "**", "***", "****"]
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
@@ -800,7 +800,7 @@ class _PointAlpha(_Handle):
 
     def point_alpha_linear(
         self: _H, input: _NumericInput,
-        domain: tuple[float, float], range: tuple[int, int],
+        domain: tuple[float, float], range: tuple[float, float],
     ) -> _H:
         self._owner.point_alpha_linear(input, domain, range)
         return self
@@ -836,7 +836,7 @@ class _PointAlpha(_Handle):
         return self
 
     def point_alpha_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_map_categories(input, mapper)
         return self
@@ -874,19 +874,19 @@ class _PointAlpha(_Handle):
         return self
 
     def point_alpha_cells_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_cells_map_categories(input, mapper)
         return self
 
     @overload
-    def point_alpha_single(self: _H, *, value: int) -> _H: ...
+    def point_alpha_single(self: _H, *, value: float) -> _H: ...
 
     @overload
     def point_alpha_single(self: _H, *, input: _AlphaInput) -> _H: ...
 
     def point_alpha_single(
-        self: _H, *, value: int = cast(int, _UNSET),
+        self: _H, *, value: float = cast(int, _UNSET),
         input: _AlphaInput = cast("_AlphaInput", _UNSET),
     ) -> _H:
         self._owner.point_alpha_single(value, input, _UNSET)
@@ -925,7 +925,7 @@ class _PointAlpha(_Handle):
         return self
 
     def point_alpha_single_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_single_map_categories(input, mapper)
         return self
@@ -974,7 +974,7 @@ class _PointAlpha(_Handle):
 
     def point_alpha_keyed_map_categories(
         self: _H, input: _CategoryInput, *,
-        keys: _AlphaKeys[_K], mapper: Callable[[str], int],
+        keys: _AlphaKeys[_K], mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_keyed_map_categories(input, keys, mapper)
         return self
@@ -1025,7 +1025,7 @@ class _PointAlpha(_Handle):
 
     def point_alpha_keyed_map_categories_from_data(
         self: _H, data: _DataSource | None = None, *,
-        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], int],
+        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_keyed_map_categories_from_data(data, input, keys, mapper)
         return self
@@ -1081,7 +1081,7 @@ class _PointAlpha(_Handle):
     def point_alpha_columns_map_categories(
         self: _H, input: _CategoryInput, *,
         column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_columns_map_categories(
             input, column_key, other_keys, mapper
@@ -1140,7 +1140,7 @@ class _PointAlpha(_Handle):
     def point_alpha_columns_map_categories_from_data(
         self: _H, data: _DataSource | None = None, *, input: _CategoryInput,
         column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> _H:
         self._owner.point_alpha_columns_map_categories_from_data(
             data, input, column_key, other_keys, mapper
@@ -1165,7 +1165,7 @@ class _LineAlpha(_Handle):
 
     def line_alpha_linear(
         self: _H, input: _NumericInput,
-        domain: tuple[float, float], range: tuple[int, int],
+        domain: tuple[float, float], range: tuple[float, float],
     ) -> _H:
         self._owner.line_alpha_linear(input, domain, range)
         return self
@@ -1201,7 +1201,7 @@ class _LineAlpha(_Handle):
         return self
 
     def line_alpha_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_map_categories(input, mapper)
         return self
@@ -1239,19 +1239,19 @@ class _LineAlpha(_Handle):
         return self
 
     def line_alpha_cells_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_cells_map_categories(input, mapper)
         return self
 
     @overload
-    def line_alpha_single(self: _H, *, value: int) -> _H: ...
+    def line_alpha_single(self: _H, *, value: float) -> _H: ...
 
     @overload
     def line_alpha_single(self: _H, *, input: _AlphaInput) -> _H: ...
 
     def line_alpha_single(
-        self: _H, *, value: int = cast(int, _UNSET),
+        self: _H, *, value: float = cast(int, _UNSET),
         input: _AlphaInput = cast("_AlphaInput", _UNSET),
     ) -> _H:
         self._owner.line_alpha_single(value, input, _UNSET)
@@ -1290,7 +1290,7 @@ class _LineAlpha(_Handle):
         return self
 
     def line_alpha_single_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_single_map_categories(input, mapper)
         return self
@@ -1339,7 +1339,7 @@ class _LineAlpha(_Handle):
 
     def line_alpha_keyed_map_categories(
         self: _H, input: _CategoryInput, *,
-        keys: _AlphaKeys[_K], mapper: Callable[[str], int],
+        keys: _AlphaKeys[_K], mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_keyed_map_categories(input, keys, mapper)
         return self
@@ -1390,7 +1390,7 @@ class _LineAlpha(_Handle):
 
     def line_alpha_keyed_map_categories_from_data(
         self: _H, data: _DataSource | None = None, *,
-        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], int],
+        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_keyed_map_categories_from_data(data, input, keys, mapper)
         return self
@@ -1446,7 +1446,7 @@ class _LineAlpha(_Handle):
     def line_alpha_columns_map_categories(
         self: _H, input: _CategoryInput, *,
         column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_columns_map_categories(
             input, column_key, other_keys, mapper
@@ -1505,7 +1505,7 @@ class _LineAlpha(_Handle):
     def line_alpha_columns_map_categories_from_data(
         self: _H, data: _DataSource | None = None, *, input: _CategoryInput,
         column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> _H:
         self._owner.line_alpha_columns_map_categories_from_data(
             data, input, column_key, other_keys, mapper
@@ -1530,7 +1530,7 @@ class _FillAlpha(_Handle):
 
     def fill_alpha_linear(
         self: _H, input: _NumericInput,
-        domain: tuple[float, float], range: tuple[int, int],
+        domain: tuple[float, float], range: tuple[float, float],
     ) -> _H:
         self._owner.fill_alpha_linear(input, domain, range)
         return self
@@ -1566,7 +1566,7 @@ class _FillAlpha(_Handle):
         return self
 
     def fill_alpha_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_map_categories(input, mapper)
         return self
@@ -1604,19 +1604,19 @@ class _FillAlpha(_Handle):
         return self
 
     def fill_alpha_cells_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_cells_map_categories(input, mapper)
         return self
 
     @overload
-    def fill_alpha_single(self: _H, *, value: int) -> _H: ...
+    def fill_alpha_single(self: _H, *, value: float) -> _H: ...
 
     @overload
     def fill_alpha_single(self: _H, *, input: _AlphaInput) -> _H: ...
 
     def fill_alpha_single(
-        self: _H, *, value: int = cast(int, _UNSET),
+        self: _H, *, value: float = cast(int, _UNSET),
         input: _AlphaInput = cast("_AlphaInput", _UNSET),
     ) -> _H:
         self._owner.fill_alpha_single(value, input, _UNSET)
@@ -1655,7 +1655,7 @@ class _FillAlpha(_Handle):
         return self
 
     def fill_alpha_single_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], int],
+        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_single_map_categories(input, mapper)
         return self
@@ -1704,7 +1704,7 @@ class _FillAlpha(_Handle):
 
     def fill_alpha_keyed_map_categories(
         self: _H, input: _CategoryInput, *,
-        keys: _AlphaKeys[_K], mapper: Callable[[str], int],
+        keys: _AlphaKeys[_K], mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_keyed_map_categories(input, keys, mapper)
         return self
@@ -1755,7 +1755,7 @@ class _FillAlpha(_Handle):
 
     def fill_alpha_keyed_map_categories_from_data(
         self: _H, data: _DataSource | None = None, *,
-        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], int],
+        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_keyed_map_categories_from_data(data, input, keys, mapper)
         return self
@@ -1811,7 +1811,7 @@ class _FillAlpha(_Handle):
     def fill_alpha_columns_map_categories(
         self: _H, input: _CategoryInput, *,
         column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_columns_map_categories(
             input, column_key, other_keys, mapper
@@ -1870,7 +1870,7 @@ class _FillAlpha(_Handle):
     def fill_alpha_columns_map_categories_from_data(
         self: _H, data: _DataSource | None = None, *, input: _CategoryInput,
         column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> _H:
         self._owner.fill_alpha_columns_map_categories_from_data(
             data, input, column_key, other_keys, mapper
@@ -3523,7 +3523,7 @@ class Histogram(
 
     def fill_alpha_bins_map_categories(
         self, input: _CategoryInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (), mapper: Callable[[str], int],
+        facets: _AlphaKeys[_K] = (), mapper: Callable[[str], float],
     ) -> Histogram:
         self._owner.fill_alpha_bins_map_categories(input, lower, upper, facets, mapper)
         return self
@@ -3580,7 +3580,7 @@ class Histogram(
     def fill_alpha_bins_map_categories_from_data(
         self, data: _DataSource | None = None, *, input: _CategoryInput,
         lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], int],
+        mapper: Callable[[str], float],
     ) -> Histogram:
         self._owner.fill_alpha_bins_map_categories_from_data(
             data, input, lower, upper, facets, mapper
@@ -3635,7 +3635,7 @@ class Line(
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
         labels: _CategoryInput | None = None, color: Color | None = None,
-        radius: int | None = None, alpha: int | None = None,
+        radius: int | None = None, alpha: float | None = None,
         legend_label: None = None, label_text_layout: TextLayout | None = None,
     ) -> Line: ...
 
@@ -3643,7 +3643,7 @@ class Line(
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
         labels: _CategoryInput | None = None, color: Color | None = None,
-        radius: int | None = None, alpha: int | None = None,
+        radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput,
         legend_label_style: TextTheme | None = ...,
         legend_label_layout: TextLayout | None = ...,
@@ -3653,7 +3653,7 @@ class Line(
     def point_layer(
         self, data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
         labels: _CategoryInput | None = None, color: Color | None = None,
-        radius: int | None = None, alpha: int | None = None,
+        radius: int | None = None, alpha: float | None = None,
         legend_label: TextInput | None = None,
         legend_label_style: TextTheme | None = cast(TextTheme | None, _UNSET),
         legend_label_layout: TextLayout | None = cast(TextLayout | None, _UNSET),

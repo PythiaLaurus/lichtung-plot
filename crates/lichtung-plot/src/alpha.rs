@@ -1,4 +1,4 @@
-//! Owned byte alpha and explicit, eagerly materialized explanatory semantics.
+//! Owned opacity coefficients and explicit, eagerly materialized explanatory semantics.
 
 use std::sync::Arc;
 
@@ -13,6 +13,13 @@ mod materialize;
 
 pub use encoding::AlphaEncoding;
 pub(crate) use encoding::{AlphaUnitKind, PreparedAlpha, ResolvedAlpha};
+
+pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
+    if !(0.0..=1.0).contains(&value) {
+        return Err(Error::Data("alpha must be finite and within [0, 1]".into()));
+    }
+    Ok(if value == 0.0 { 0.0 } else { value })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AlphaTarget {
@@ -46,11 +53,11 @@ impl AlphaInputs {
 
 /// Explicit explanatory semantics carried by immutable [`AlphaValues`].
 ///
-/// Semantics are declared by construction, never inferred from byte cardinality
+/// Semantics are declared by construction, never inferred from value cardinality
 /// or a custom function's outputs. Only declared mappings produce alpha sections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AlphaSemantics {
-    /// Caller-computed bytes with no automatic alpha explanation.
+    /// Caller-computed coefficients with no automatic alpha explanation.
     Undeclared,
     /// A declared continuous source/domain illustrated by numeric symbols.
     Continuous,
@@ -60,7 +67,7 @@ pub enum AlphaSemantics {
     Threshold,
 }
 
-/// Owned byte alpha values and their complete immutable mapping declaration.
+/// Owned opacity coefficients and their complete immutable mapping declaration.
 ///
 /// Construction eagerly materializes custom functions; no callback survives in a
 /// Plot, Canvas or output. Alpha zero preserves scientific membership. Attach with
@@ -70,11 +77,11 @@ pub enum AlphaSemantics {
 /// use lichtung_plot::{NumericValues, scales::{AlphaSemantics, AlphaValues}};
 /// let alpha = AlphaValues::linear(
 ///     NumericValues::new("confidence", [0.0, 0.25, 0.5, 0.75, 1.0]),
-///     (0.0, 1.0), (0, 255),
+///     (0.0, 1.0), (0.0, 1.0),
 /// )?;
 /// assert_eq!(alpha.semantics(), AlphaSemantics::Continuous);
 /// assert_eq!((0..alpha.len()).map(|i| alpha.get(i).unwrap()).collect::<Vec<_>>(),
-///     [0, 64, 128, 191, 255]);
+///     [0.0, 0.25, 0.5, 0.75, 1.0]);
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///
@@ -90,9 +97,9 @@ pub struct AlphaValues {
     declaration: Arc<AlphaDeclaration>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 struct AlphaData {
-    values: Vec<u8>,
+    values: Vec<f64>,
     members: AlphaMembers,
 }
 
@@ -105,47 +112,56 @@ enum AlphaMembers {
 }
 
 /// Recipes retain the complete declaration independently of selected occurrences.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum AlphaDeclaration {
     Undeclared,
     Continuous {
         domain: [u64; 2],
         rule: ContinuousRule,
         examples: FormattedSet,
-        alphas: Vec<u8>,
+        alphas: Vec<f64>,
     },
-    Categorical(Vec<(String, u8)>),
+    Categorical(Vec<(String, f64)>),
     Threshold {
         boundaries: FormattedSet,
-        alphas: Vec<u8>,
+        alphas: Vec<f64>,
         labels: Vec<String>,
     },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum ContinuousRule {
-    Linear((u8, u8)),
+    Linear((f64, f64)),
     Log10 {
-        range: (u8, u8),
+        range: (f64, f64),
         coordinates: [u64; 2],
     },
-    Custom(Vec<(u64, u8)>),
+    Custom(Vec<(u64, f64)>),
 }
+
+// All stored coefficients are validated finite and have a canonical zero.
+impl Eq for AlphaData {}
+impl Eq for AlphaDeclaration {}
+impl Eq for ContinuousRule {}
 
 #[expect(
     clippy::needless_pass_by_value,
     reason = "public consuming factories materialize and release one complete immutable source input"
 )]
 impl AlphaValues {
-    /// Own arbitrary caller-computed bytes without declaring guide semantics.
+    /// Own caller-computed coefficients in [0, 1] without guide semantics.
     ///
     /// Names must be nonempty, already trimmed and control-free. Empty values
     /// are valid; attachment checks the actual unit alignment before fonts.
-    pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = u8>) -> Result<Self> {
+    pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Result<Self> {
         let name = validated_name(name.into())?;
         Self::from_parts(
             name,
-            collect_input(values)?,
+            collect_source(values.into_iter().enumerate().map(|(index, value)| {
+                validated_alpha(value).map_err(|error| {
+                    Error::Data(format!("alpha coefficient at index {index}: {error}"))
+                })
+            }))?,
             AlphaMembers::Undeclared,
             AlphaDeclaration::Undeclared,
         )
@@ -153,10 +169,10 @@ impl AlphaValues {
 
     /// Map finite source values linearly over an explicit increasing domain.
     ///
-    /// Clamp out-of-domain values. Ascending, descending and constant byte ranges
-    /// are valid; quantization is nearest/ties-to-even. Missing/nonfinite sources
+    /// Clamp out-of-domain values. Ascending, descending and constant coefficient
+    /// ranges are valid. Missing/nonfinite sources
     /// and nonfinite/nonincreasing domains reject during construction.
-    pub fn linear(source: NumericValues, domain: (f64, f64), range: (u8, u8)) -> Result<Self> {
+    pub fn linear(source: NumericValues, domain: (f64, f64), range: (f64, f64)) -> Result<Self> {
         materialize::builtin(&source, domain, range, false)
     }
 
@@ -164,8 +180,8 @@ impl AlphaValues {
     ///
     /// Endpoints must be strictly increasing and remain distinguishable after
     /// binary64 log10. Nonpositive sources reject rather than clamping. Other
-    /// clamping/quantization rules match [`Self::linear`].
-    pub fn log10(source: NumericValues, domain: (f64, f64), range: (u8, u8)) -> Result<Self> {
+    /// clamping rules match [`Self::linear`].
+    pub fn log10(source: NumericValues, domain: (f64, f64), range: (f64, f64)) -> Result<Self> {
         materialize::builtin(&source, domain, range, true)
     }
 
@@ -179,7 +195,7 @@ impl AlphaValues {
     pub fn continuous(
         source: NumericValues,
         domain: (f64, f64),
-        f: impl FnMut(f64) -> u8,
+        f: impl FnMut(f64) -> f64,
     ) -> Result<Self> {
         materialize::continuous(&source, domain, f)
     }
@@ -188,19 +204,19 @@ impl AlphaValues {
     ///
     /// Null sources reject. Complete table order survives [`Self::select`]; only
     /// actual consumed categories appear in automatic explanations, including zero.
-    pub fn categorical(source: CategoryValues, f: impl FnMut(&str) -> u8) -> Result<Self> {
+    pub fn categorical(source: CategoryValues, f: impl FnMut(&str) -> f64) -> Result<Self> {
         materialize::categorical(&source, f)
     }
 
-    /// Declare increasing finite boundaries and exactly one more alpha byte.
+    /// Declare increasing finite boundaries and exactly one more alpha coefficient.
     ///
     /// Intervals are `< b0`, `[b0,b1)`, ..., `>= blast`; equality belongs to the
-    /// right. No boundaries plus one byte declares `all values`. Sources must be
+    /// right. No boundaries plus one coefficient declares `all values`. Sources must be
     /// finite and nonmissing. Labels come from the actual bounds, not caller text.
     pub fn threshold(
         source: NumericValues,
         boundaries: impl IntoIterator<Item = f64>,
-        alphas: impl IntoIterator<Item = u8>,
+        alphas: impl IntoIterator<Item = f64>,
     ) -> Result<Self> {
         materialize::threshold(&source, boundaries, alphas)
     }
@@ -257,13 +273,19 @@ impl AlphaValues {
         self.data.values.is_empty()
     }
 
-    /// One occurrence's final byte, or None outside the retained input.
+    /// One occurrence's final coefficient, or None outside the retained input.
     #[must_use]
-    pub fn get(&self, index: usize) -> Option<u8> {
+    pub fn get(&self, index: usize) -> Option<f64> {
         self.data.values.get(index).copied()
     }
 
-    /// Explicit explanatory classification, independent of selected byte values.
+    /// Borrow all materialized opacity coefficients in their retained order.
+    #[must_use]
+    pub fn values(&self) -> &[f64] {
+        &self.data.values
+    }
+
+    /// Explicit explanatory classification, independent of selected coefficients.
     #[must_use]
     pub fn semantics(&self) -> AlphaSemantics {
         match self.declaration.as_ref() {
@@ -276,7 +298,7 @@ impl AlphaValues {
 
     fn from_parts(
         name: String,
-        values: Vec<u8>,
+        values: Vec<f64>,
         members: AlphaMembers,
         declaration: AlphaDeclaration,
     ) -> Result<Self> {
@@ -285,6 +307,33 @@ impl AlphaValues {
             data: source_arc(AlphaData { values, members })?,
             declaration: source_arc(declaration)?,
         })
+    }
+}
+
+impl TryFrom<NumericValues> for AlphaValues {
+    type Error = Error;
+
+    fn try_from(source: NumericValues) -> Result<Self> {
+        let name = if source.name().is_empty() {
+            "Alpha"
+        } else {
+            source.name()
+        };
+        let name = validated_name(crate::data::source::copy_source_string(name)?)?;
+        let values = collect_source((0..source.len()).map(|index| {
+            let value = source.get(index).flatten().ok_or_else(|| {
+                Error::Data(format!("alpha source {name:?} is missing at index {index}"))
+            })?;
+            validated_alpha(value).map_err(|error| {
+                Error::Data(format!("alpha source {name:?} at index {index}: {error}"))
+            })
+        }))?;
+        Self::from_parts(
+            name,
+            values,
+            AlphaMembers::Undeclared,
+            AlphaDeclaration::Undeclared,
+        )
     }
 }
 

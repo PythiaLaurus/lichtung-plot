@@ -16,8 +16,8 @@ mod significance;
 mod wide;
 
 pub(crate) use alpha::{
-    fill_alpha, fill_alpha_bins, line_alpha, point_alpha, AlphaBinsArgs, AlphaInputArgs,
-    AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
+    alpha_number, fill_alpha, fill_alpha_bins, line_alpha, point_alpha, AlphaBinsArgs,
+    AlphaInputArgs, AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
 };
 pub(crate) use binding::{hue, scatter, source_rows, source_rows_cells};
 pub(crate) use channels::{

@@ -15,7 +15,7 @@ def main(directory: Path) -> None:
         .point_layer(
             x=[0.1, 0.6, 1.1, 1.8, 2.3, 2.9],
             y=[0.7, 0.9, 1.4, 1.5, 1.9, 2.1],
-            color=Color(25, 130, 100), radius=4, alpha=195,
+            color=Color(25, 130, 100), radius=4, alpha=195 / 255,
             legend_label="Supplied observations",
         )
         .title("Supplied trend and independent observations")
@@ -30,7 +30,7 @@ def main(directory: Path) -> None:
         .point_layer(
             category=["Control", "Control", "Low", "Low", "High", "High"],
             value=[0.9, 1.1, 1.4, 1.8, 1.9, 2.3],
-            color=Color(35, 35, 35, alpha=165), radius=4,
+            color=Color(35, 35, 35, alpha=165 / 255), radius=4,
         )
         .significance_pairwise(
             left_value="Control", right=["Low", "High"], marks=[0.04, 0.004],

@@ -44,25 +44,27 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
     drop(points);
     let alpha = array![0., 230., 128.];
     let adapted = adapted
-        .point_alpha_linear(alpha.view(), (0., 255.), (0, 255))
+        .point_alpha_linear(alpha.view(), (0., 255.), (0.0, 1.0))
         .unwrap();
     assert!(matches!(
-        adapted.clone().point_alpha_linear(array![1., 2.].view(), (0., 255.), (0, 255)),
+        adapted.clone().point_alpha_linear(array![1., 2.].view(), (0., 255.), (0.0, 1.0)),
         Err(AdapterError::Binding { role: "alpha", detail }) if detail.contains("expected 3 slots, got 2")
     ));
     // The primary string table must not silently become the numeric points source.
     assert!(matches!(
-        adapted.clone().point_alpha_linear(0, (0., 255.), (0, 255)),
+        adapted
+            .clone()
+            .point_alpha_linear(0, (0., 255.), (0.0, 1.0)),
         Err(AdapterError::UnsupportedElement { .. })
     ));
     let adapted = adapted
         .line_alpha_keyed_map(
             [("category", 0), ("cohort", 1)],
             NumericValues::new("quality", [0.25, 0.75]),
-            |values| AlphaValues::linear(values, (0., 1.), (80, 240)),
+            |values| AlphaValues::linear(values, (0., 1.), (80.0 / 255.0, 240.0 / 255.0)),
         )
         .unwrap()
-        .fill_alpha_single(180u8)
+        .fill_alpha(180.0 / 255.0)
         .unwrap();
     assert_hue_title_forwarding(&adapted);
     let native: Plot<kind::Raincloud> = adapted.labels(crate::formatting::Labels::raw()).into();

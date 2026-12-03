@@ -26,8 +26,6 @@ pub trait ArraySource: sealed::Sealed {
     #[doc(hidden)]
     fn id_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<usize>>;
     #[doc(hidden)]
-    fn byte_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<u8>>;
-    #[doc(hidden)]
     fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues>;
 }
 
@@ -174,18 +172,6 @@ macro_rules! array_source {
                     }
                     other => other,
                 })
-            }
-            fn byte_column(&self, index: usize, role: &'static str) -> BindingResult<Vec<u8>> {
-                let (values, present) = self.parts();
-                check(values, present, index, role)?;
-                if !T::BYTE {
-                    return Err(unsupported_column::<T>(role, index));
-                }
-                crate::input::bytes(
-                    values.index_axis(Axis(1), index),
-                    present.as_ref().map(|mask| mask.index_axis(Axis(1), index)),
-                    role,
-                )
             }
             fn axis_column(&self, index: usize, role: &'static str) -> BindingResult<AxisValues> {
                 if T::NUMERIC {

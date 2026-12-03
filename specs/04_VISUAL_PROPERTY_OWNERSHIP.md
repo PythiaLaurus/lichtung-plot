@@ -20,7 +20,7 @@ inspection retains its bare name.
 | Non-data appearance | Complete Theme components | No family-local theme, global state or sparse runtime merge |
 | Raw category/numeric-to-RGB mapping | Plot scale over Theme ColorScales | Display aliases are not keys; mapped colors are opaque |
 | One element's exact paint/geometry | Its typed exact style | Override only the properties that style actually owns |
-| Scientific component alpha | Plot-local AlphaEncoding for that target | Replace one final byte, independently of outlines/text/layers |
+| Scientific component alpha | Plot-local AlphaEncoding for that target | Replace one final coefficient, independently of outlines/text/layers |
 | Numeric spelling | NumericFormat and consumer default profile | Separate from data transformation, typography and tick generation |
 | Category-label eligibility | Plot-local x/y CategoryLabelSelection | Applied to final full category order; never edits marks, ticks, raw keys or independent annotations |
 | Numeric common factor/unit content | NumericFormat unit/explanation and the complete semantic set | Required measured owner slot; ordinary numeric-role Text appearance, not a data conversion or literal-affix inference |
@@ -202,7 +202,7 @@ does not cycle.
 
 PointLayer consumes `color(value)`, `alpha(value)` and `radius(value)` edits.
 Its const readers `get_color()`, `get_alpha()` and `get_radius()` preserve optional
-request presence. Radius validates immediately; color and byte-alpha edits remain
+request presence. Radius and alpha coefficients validate immediately; color/alpha edits remain
 infallible, with alpha editing retaining its const-call capability.
 
 PointLayer labels retain the position policy from `crates/lichtung-plot/src/plots/line.rs`: add final
@@ -244,14 +244,13 @@ unavailable, numeric and significance sources retain separate membership.
 ## Data-Alpha Values And Construction
 
 `AlphaValues`, `AlphaEncoding` and closed
-`AlphaSemantics::{Undeclared,Continuous,Categorical,Threshold}` are crate-root
-values. Fields/tables/targets/preparation stay private. Values compare by complete
+`AlphaSemantics::{Undeclared,Continuous,Categorical,Threshold}` are public scales-module values. Fields/tables/targets/preparation stay private. Values compare by complete
 normalized content, not allocation identity. No application closure survives
 construction into Plot/Canvas, layout, capture or Output.
 
 | AlphaValues constructor | Required meaning |
 | --- | --- |
-| `new(name, bytes)` | Eager immutable u8 array, Undeclared; no inferred explanation |
+| `new(name, values)` | Eager immutable finite [0, 1] coefficients, Undeclared; no inferred explanation |
 | `linear(source, domain, range)` | Explicit continuous linear mapping |
 | `log10(source, domain, range)` | Explicit continuous mapping in renderer log10 coordinates |
 | `continuous(source, domain, f)` | Declared continuous custom rule, eagerly evaluated |
@@ -260,9 +259,9 @@ construction into Plot/Canvas, layout, capture or Output.
 | `select(indices)` | Selected occurrences with the unchanged complete declaration; repeated valid indices allowed |
 
 These factories and `select` return Result. Numeric sources are NumericValues,
-categorical sources CategoryValues, domains `(f64,f64)`, ranges `(u8,u8)` and
-threshold boundaries/bytes finite iterators. Readonly name, len, is_empty, get and
-semantics expose content without mutable tables or renderer state.
+categorical sources CategoryValues, domains `(f64,f64)`, ranges `(f64,f64)` and
+threshold boundaries/coefficients finite iterators. Readonly name, len, is_empty, get,
+values and semantics expose content without mutable tables or renderer state.
 
 Names are nonempty, already trimmed and control-free. Empty value arrays are
 constructible; attachment preparation checks actual alignment/completeness.
@@ -278,30 +277,34 @@ outside a domain clamp; nonpositive Log values reject rather than clamp.
 for alpha and continuous colors. Log mapping uses `crates/lichtung-plot/src/numeric.rs::log10`, not
 the mathematical power-display primitive.
 
-Calculate binary64 `a0 + t * (a1-a0)` in that order, then quantize once nearest/
-ties-to-even to u8. Ascending, descending, constant and zero-containing ranges
-are valid. Quarters on [0,1] to [0,255] yield `[0,64,128,191,255]`; midpoint [0,1]
-yields 0 and midpoint [1,2] yields 2. No floating opacity reaches drawing.
+Evaluate the binary64 interpolation `(1-t)*a0 + t*a1`, retaining exact
+endpoints and constant ranges. Ascending, descending, constant and zero-containing
+ranges are valid within [0,1]. Quarters on [0,1] to [0,1] yield
+`[0,0.25,0.5,0.75,1]`. No byte quantization occurs in scientific preparation.
+All constructors, callbacks and direct inputs reject invalid coefficients.
+Frozen vector paints retain the actual ratio, distinguishing 0.5 from 128/255;
+byte-valued samples belong to the output device.
 
 Custom continuous construction evaluates each distinct clamped source/required
 representative coordinate once, in numeric order. Categorical construction
 evaluates each raw category once, in first-observed order. Retain the whole finite
-table, including unused evaluated coordinates. Equal current bytes/examples do
+table, including unused evaluated coordinates. Equal current coefficients/examples do
 not establish rule equality. Pooled construction followed by `select` preserves
 the same declaration for multiple Plots.
 
 Continuous representatives are original-domain endpoints, their `f64::midpoint`
 and the two recursive quarter midpoints, deduplicated by normalized numeric
 identity: at most five examples, not an inverse or inferred smooth ramp.
-Thresholds have m finite strictly increasing boundaries and m+1 bytes, with
+Thresholds have m finite strictly increasing boundaries and m+1 coefficients, with
 `<b0`, `[b0,b1)`, ..., `>=last`; equality belongs to the right. Empty boundaries
-and one byte mean `all values`. Numeric example/bound labels use the common
+and one coefficient mean `all values`. Numeric example/bound labels use the common
 whole-set uniqueness engine before fonts; no fit-driven precision/entry dropping.
 
 ## Explicit Units And Actual Consumers
 
 `point_alpha`, `line_alpha` and `fill_alpha` each replace one complete target
-encoding. Default is Theme; `AlphaEncoding::theme()` resets only that target.
+encoding, and return Result for checked input conversion. A fixed f64 may be
+passed directly. Default is Theme; `AlphaEncoding::theme()` resets only that target.
 The targets affect point fill, the admitted scientific stroke, or the admitted
 area/body/cell fill after normal paint resolution. They do not affect independent
 outlines, text, unlisted reference/chrome roles, PointLayer or BarPointLayer.
@@ -309,16 +312,17 @@ outlines, text, unlisted reference/chrome roles, PointLayer or BarPointLayer.
 | Encoding | Binding contract |
 | --- | --- |
 | Theme | Use the owning complete role, with no mapped input or explanation |
+| Fixed | One finite [0, 1] coefficient, without bound data or guide members |
 | Observations | Full original input slots, including filtered/unavailable rows; not SourceRows diagnostic IDs |
 | Single | Exactly one value, explicitly broadcast to actual units |
 | Keyed | Actual series/aggregate selectors, optionally actual facet fields; no implicit row reduction |
 | Bins | Exact Histogram lower/upper pairs and optional facet tuples |
 
 `theme()` and `observations(AlphaValues)` are infallible value selections.
-`single(AlphaValues)`, `keyed(CategoryValues columns, AlphaValues)` and
+`fixed(f64)`, `single(AlphaValues)`, `keyed(CategoryValues columns, AlphaValues)` and
 `bins(Bounds, CategoryValues facet columns, AlphaValues)` validate construction
-and return Result. `is_theme()` and `values()` inspect the private choice;
-values is absent only for Theme. Actual scientific binding is checked during
+and return Result. `is_theme()`, `get_fixed()` and `values()` inspect the private
+choice; values are absent for Theme and Fixed. Actual scientific binding is checked during
 preparation, not guessed by these constructors.
 
 Keyed inputs require a nonempty set of uniquely named nonnull category columns,
@@ -342,7 +346,7 @@ follow original points-domain row indices and actual point count through groupin
 not summary display order or synthetic Plot rows.
 
 In the table, R means original observations/records, K keyed actual series or
-aggregates, B exact bins, S Single only. Every admitted target also accepts Theme
+aggregates, B exact bins, S Single only. Every admitted target also accepts Theme, Fixed
 and Single. A dash means no setter capability; it does not synthesize a component.
 
 | Family | Point alpha | Line alpha | Fill alpha |
@@ -380,9 +384,9 @@ mean/first/last alpha and repeated-row equality as collective input are forbidde
 
 ## Explanation And Retained Identity
 
-Undeclared bytes never acquire an explanation from names, cardinality, numeric
-origin or the 256 byte values. Declared Continuous retains all required numeric
-examples even when bytes are equal or zero; Categorical/Threshold explains actual
+Undeclared coefficients never acquire an explanation from names, cardinality or
+numeric origin. Declared Continuous retains all required numeric
+examples even when coefficients are equal or zero; Categorical/Threshold explains actual
 consumed members in declaration order, including zero. Empty actual components
 contribute no section. [Guide rules](08_GUIDE_SYSTEM.md) own projection, title,
 member order, Shared compatibility and one-frame measurement.
@@ -392,6 +396,6 @@ input containing full configured encodings, declarations and actual target/role/
 unit members, independently of explanatory visibility. Hidden/Undeclared removes
 guide text, not this identity or scientific validation. Child, content-height and
 feedback keys compare complete normalized values, source slots and diagnostic IDs,
-including unused custom evaluation coordinates. Equal output bytes, extents,
+including unused custom evaluation coordinates. Equal output coefficients, extents,
 hashes or Arc pointers alone are insufficient. Frozen drawing consumes final
 per-unit paints and guide/text operands without rereading alpha sources.

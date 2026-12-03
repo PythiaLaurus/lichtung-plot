@@ -23,13 +23,17 @@ fn point_interval_alpha_keeps_original_slots_through_category_order_and_unavaila
     .with_alpha(
         AlphaTarget::Point,
         crate::alpha::AlphaEncoding::observations(
-            crate::alpha::AlphaValues::new("confidence", [0, 127, 255]).unwrap(),
+            crate::alpha::AlphaValues::new("confidence", [0.0, 127.0 / 255.0, 1.0]).unwrap(),
         ),
     )
     .with_alpha(
         AlphaTarget::Line,
         crate::alpha::AlphaEncoding::observations(
-            crate::alpha::AlphaValues::new("interval confidence", [230, 99, 0]).unwrap(),
+            crate::alpha::AlphaValues::new(
+                "interval confidence",
+                [230.0 / 255.0, 99.0 / 255.0, 0.0],
+            )
+            .unwrap(),
         ),
     )
     .x_limits(0.0, 4.0)
@@ -84,7 +88,7 @@ fn point_interval_alpha_keeps_original_slots_through_category_order_and_unavaila
         .get_summaries()
         .get_estimate_interval()
         .clone()
-        .color(crate::Color::rgba(17, 41, 67, 0))
+        .color(crate::Color::rgba(17, 41, 67, 0.0).unwrap())
         .unwrap()
         .width(40.0)
         .unwrap();
@@ -135,17 +139,23 @@ fn point_interval_alpha_keeps_original_slots_through_category_order_and_unavaila
             };
             assert!(payload.rows[0].point.is_none());
             assert!(payload.rows[0].text.is_some());
-            assert_eq!(payload.rows[1].point_style.color.get_alpha(), 255);
-            assert_eq!(payload.rows[2].point_style.color.get_alpha(), 0);
+            assert_eq!(
+                payload.rows[1].point_style.color.get_alpha().to_bits(),
+                1.0_f64.to_bits()
+            );
+            assert_eq!(
+                payload.rows[2].point_style.color.get_alpha().to_bits(),
+                0.0_f64.to_bits()
+            );
             assert!(payload.rows[1].interval.is_some());
             assert!(payload.rows[2].interval.is_some());
             assert_eq!(
                 payload.rows[1].interval_style.color,
-                crate::Color::rgba(17, 41, 67, 0)
+                crate::Color::rgba(17, 41, 67, 0.0).unwrap()
             );
             assert_eq!(
                 payload.rows[2].interval_style.color,
-                crate::Color::rgba(17, 41, 67, 230)
+                crate::Color::rgba(17, 41, 67, 230.0 / 255.0).unwrap()
             );
             assert!(payload.rows[1].caps.iter().all(Option::is_some));
             assert!(payload.rows[2].caps.iter().all(Option::is_some));

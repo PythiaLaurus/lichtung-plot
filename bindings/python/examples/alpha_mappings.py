@@ -9,8 +9,8 @@ from lichtung_plot.formatting import NumericPrecision
 from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
 
-def coverage_alpha(raw: str) -> int:
-    return {"Complete": 240, "Partial": 150, "Sparse": 85}[raw]
+def coverage_alpha(raw: str) -> float:
+    return {"Complete": 240 / 255, "Partial": 150 / 255, "Sparse": 85 / 255}[raw]
 
 
 def main(directory: Path) -> None:
@@ -37,7 +37,7 @@ def main(directory: Path) -> None:
         .annotations(NumericFormat(precision=NumericPrecision.fractional(1)))
         .fill_alpha_cells_map(
             [1.0, 0.8, 0.4, 0.6, 0.9, 1.0],
-            linear=((0.0, 1.0), (85, 255)),
+            linear=((0.0, 1.0), (1 / 3, 1.0)),
         )
         .title("Cell signals with supplied coverage fractions")
         .x_label("Time point")

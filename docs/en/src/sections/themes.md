@@ -45,7 +45,7 @@ rows omit their ordinary outlines. To restore the 0.1.0 appearance explicitly:
 use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
 let base = Theme::publication();
 let frame = LegendFrameTheme::new(
-    Color::rgba(255, 255, 255, 204),
+    Color::rgba(255, 255, 255, 0.8)?,
     Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
     RelativeSpacing::ratio(2, 11)?,
 )?;
@@ -75,36 +75,36 @@ neutral. Built-in sequential gradients use `#F7FBFF → #08306B`.
 
 Exact element styles override only their own fields. PointLayer color, radius and
 alpha remain independent; a separately set alpha replaces the complete color's
-alpha byte in either setter order. Supplemental layers, outlines and text do not
+alpha coefficient in either setter order. Supplemental layers, outlines and text do not
 inherit a scientific data-alpha instruction.
 
 ### Data alpha and explanations
 
-`point_alpha`, `line_alpha` and `fill_alpha` attach complete AlphaEncoding values
-on supported exact families. Original observation slots remain aligned, including
+`point_alpha`, `line_alpha` and `fill_alpha` accept a fixed coefficient or complete AlphaEncoding
+value on supported exact families, returning Result. Original observation slots remain aligned, including
 unavailable/filtered rows. SourceRows IDs are diagnostic, not indices. Supplied
 Raincloud points follow original group/point order. `single` explicitly broadcasts
 one value. Collective series/aggregates require complete unique raw keyed tuples;
 Histogram bins use exact finite lower<upper intervals, optionally owning facet keys.
 No mean/first/last reduction or repeated-row agreement is inferred.
 
-AlphaValues::new owns arbitrary bytes without an explanation. Linear/Log10 declare
-finite increasing domains; constant data and ascending/descending/constant byte
+AlphaValues::new owns finite coefficients in [0,1] without an explanation. Linear/Log10 declare
+finite increasing domains; constant data and ascending/descending/constant coefficient
 ranges are valid. Outside finite values clamp, invalid/null/nonfinite inputs fail
 with source index; Log10 additionally needs positive distinguishable transformed
-endpoints. Quantization is nearest/ties-to-even once: quarters over 0..255 give
-[0,64,128,191,255]. Continuous functions evaluate distinct required source/examples
+endpoints. Quarters over [0,1] retain [0,0.25,0.5,0.75,1] without early
+quantization. Continuous functions evaluate distinct required source/examples
 once in numeric order; categorical functions use first-observed keys. No callback
 is retained. Threshold equality belongs to the right interval; select preserves a
 complete pooled declaration for compatible Shared guides.
 
 Zero alpha retains scientific membership, geometry and statistics. Data alpha
-replaces, rather than multiplies, the resolved byte. Repeated setters replace the
+replaces, rather than multiplies, the resolved coefficient. Repeated setters replace the
 complete instruction; `AlphaEncoding::theme()` resets it. Declared Point/Line/Fill
 sections follow existing guide content. Continuous alpha uses at most five explicit
 domain examples, not an inferred inverse ramp. Context keys neutralize data-bound
-alpha to 255; undeclared bytes do not invent an explanation. Shared compatibility
-requires complete recipes, not merely matching bytes; Hidden does not skip binding validation.
+alpha to 1; undeclared coefficients do not invent an explanation. Shared compatibility
+requires complete recipes, not merely matching coefficients; Hidden does not skip binding validation.
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/08_data_alpha.rs:example}}

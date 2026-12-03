@@ -123,7 +123,7 @@ impl AccentPalette {
 /// Data scale colors do not silently discard element alpha:
 /// ```compile_fail
 /// use lichtung_plot::{Color, scales::QualitativePalette};
-/// let _ = QualitativePalette::fixed([Color::rgba(17, 53, 89, 128)]);
+/// let _ = QualitativePalette::fixed([Color::rgba(17, 53, 89, 0.5).unwrap()]);
 /// ```
 /// ```compile_fail
 /// use lichtung_plot::CategoricalColors;

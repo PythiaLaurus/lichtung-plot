@@ -171,7 +171,7 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
         .point_alpha_map_categories("batch", |values| {
             AlphaValues::categorical(values, |_| {
                 calls.set(calls.get() + 1);
-                160
+                160.0 / 255.0
             })
         })
         .unwrap()
@@ -180,7 +180,7 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
             "variable",
             [] as [(&str, &str); 0],
             "quality",
-            |values| AlphaValues::linear(values, (0., 1.), (80, 240)),
+            |values| AlphaValues::linear(values, (0., 1.), (80.0 / 255.0, 240.0 / 255.0)),
         )
         .unwrap()
         .facet_scales(crate::layout::FacetScales::FreeY)
@@ -192,7 +192,7 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     let categories = CategoryValues::new("Variable", ["b", "a", "b", "a", "b", "a"]).unwrap();
     let alpha = AlphaValues::categorical(
         CategoryValues::new("batch", ["one", "one", "two"]).unwrap(),
-        |_| 160,
+        |_| 160.0 / 255.0,
     )
     .unwrap()
     .select([0, 0, 1, 1, 2, 2])
@@ -208,18 +208,20 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
         NumericValues::new("upper", [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]),
     ))
     .point_alpha(AlphaEncoding::observations(alpha))
+    .unwrap()
     .line_alpha(
         AlphaEncoding::keyed(
             vec![CategoryValues::new("Variable", ["b", "a"]).unwrap()],
             AlphaValues::linear(
                 NumericValues::new("quality", [0.25, 0.75]),
                 (0., 1.),
-                (80, 240),
+                (80.0 / 255.0, 240.0 / 255.0),
             )
             .unwrap(),
         )
         .unwrap(),
     )
+    .unwrap()
     .facet(
         crate::layout::FacetSpec::wrap(
             CategoryValues::new("batch", ["one", "one", "one", "one", "two", "two"]).unwrap(),

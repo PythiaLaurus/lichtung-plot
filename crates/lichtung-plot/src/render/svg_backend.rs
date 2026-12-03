@@ -711,8 +711,8 @@ impl fmt::Display for PaintAttributes<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { paint, property } = self;
         write!(formatter, "{property}=\"{paint}\"")?;
-        if paint.0.get_alpha() != 255 {
-            let opacity = f64::from(paint.0.get_alpha()) / 255.0;
+        if paint.0.get_alpha() < 1.0 {
+            let opacity = paint.0.get_alpha();
             write!(formatter, " {property}-opacity=\"{opacity}\"")?;
         }
         Ok(())
@@ -1075,13 +1075,15 @@ pub(crate) fn rasterize_svg_bytes_to_png(
             "rendered SVG scene dimensions do not match its canonical CSS dimensions".into(),
         ));
     }
-    let mut pixmap =
-        resvg::tiny_skia::Pixmap::new(plan.target_size.width(), plan.target_size.height())
-            .ok_or_else(|| Error::Render("allocate png pixmap".into()))?;
     let transform = png_transform(source_size, plan.target_size);
 
-    resvg::render(&tree, transform, &mut pixmap.as_mut());
-    encode_png(pixmap, png_options.compression, plan.dpi)
+    let samples = super::raster::render(&tree, transform, plan.target_size)?;
+    encode_png(
+        &samples,
+        plan.target_size,
+        png_options.compression,
+        plan.dpi,
+    )
 }
 
 fn contains_svg_text(svg_data: &[u8]) -> bool {
@@ -1181,13 +1183,14 @@ impl std::io::Write for PngBuffer {
 }
 
 fn encode_png(
-    pixmap: resvg::tiny_skia::Pixmap,
+    samples: &[u8],
+    size: resvg::tiny_skia::IntSize,
     compression: PngCompression,
     dpi: Option<u32>,
 ) -> Result<Vec<u8>, Error> {
     let mut bytes = PngBuffer(Vec::new());
     {
-        let mut encoder = png::Encoder::new(&mut bytes, pixmap.width(), pixmap.height());
+        let mut encoder = png::Encoder::new(&mut bytes, size.width(), size.height());
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(map_png_compression(compression));
@@ -1203,7 +1206,7 @@ fn encode_png(
             .write_header()
             .map_err(|e| Error::Render(format!("write png header: {e}")))?;
         writer
-            .write_image_data(&pixmap.take_demultiplied())
+            .write_image_data(samples)
             .map_err(|e| Error::Render(format!("write png data: {e}")))?;
         writer
             .finish()

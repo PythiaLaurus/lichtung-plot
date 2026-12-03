@@ -494,7 +494,12 @@ fonts but loses selectable/searchable/editable text. `svg_preserve_text` keeps
 canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
-PNG rasterizes the outlined scene through resvg/tiny-skia. `png` uses 300 DPI and
+PNG normalizes the outlined native scene with usvg and samples geometric
+coverage with tiny-skia. Tile-local premultiplied binary64 source-over
+compositing applies the device's opacity operands before final straight RGBA8
+sampling; no per-mark byte alpha is introduced. Isolated groups composite
+their children first, then apply group opacity and clipping once. Final
+channels use nearest/ties-to-even rounding. `png` uses 300 DPI and
 Balanced compression; `png_preview` uses source sampling, Balanced and
 no physical-density metadata; `png_with_options` uses its call's exact sizing/
 compression. Output width/height remain canonical, not the raster target.

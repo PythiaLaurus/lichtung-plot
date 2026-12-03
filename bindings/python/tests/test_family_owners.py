@@ -63,7 +63,7 @@ def test_builtin_frame_and_cell_defaults_can_be_restored():
     base = lp.Theme.publication()
     outline = lp.theme.OutlineTheme(color=lp.Color(255, 255, 255), width=0.5)
     frame = lp.theme.LegendFrameTheme(
-        fill=lp.Color(255, 255, 255, alpha=204),
+        fill=lp.Color(255, 255, 255, alpha=0.8),
         outline=lp.theme.OutlineTheme(color=lp.Color(200, 200, 200), width=1.0),
         radius=lp.layout.RelativeSpacing.ratio(2, 11),
     )

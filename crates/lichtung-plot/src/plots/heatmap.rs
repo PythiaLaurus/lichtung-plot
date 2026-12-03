@@ -74,7 +74,7 @@ impl HeatmapData {
                 theme.marks.get_cells().get_cell_outline().cloned()
             };
             let fill = crate::theme::FixedFillTheme::new(
-                crate::Color::rgba(0, 0, 0, theme.marks.get_cells().get_fill_alpha()),
+                crate::Color::rgb(0, 0, 0).with_alpha(theme.marks.get_cells().get_fill_alpha()),
                 outline,
             )?
             .backend_style();
@@ -94,11 +94,12 @@ impl HeatmapData {
         Ok(())
     }
 
-    fn resolved_cell_fill(&self, index: usize, role_alpha: u8) -> Option<crate::Color> {
+    fn resolved_cell_fill(&self, index: usize, role_alpha: f64) -> Option<crate::Color> {
         self.fills[index].map(|fill| {
             let member = self.fill_alphas[index]
                 .expect("finite Heatmap cell retains original alpha membership");
-            crate::Color::from(fill).alpha(member.value.map_or(role_alpha, |value| value.alpha))
+            crate::Color::from(fill)
+                .with_alpha(member.value.map_or(role_alpha, |value| value.alpha))
         })
     }
 
@@ -1148,7 +1149,7 @@ pub(crate) fn heatmap_minima(
             input.registered,
             theme,
         )?;
-        let _ = value.set(cache);
+        let _ = value.set(Box::new(cache));
     }
     Ok((minimum, without_y_labels))
 }
@@ -1163,7 +1164,7 @@ impl HeatmapData {
 
     pub(crate) fn annotation_labels(
         &self,
-        alpha: u8,
+        alpha: f64,
     ) -> impl Iterator<Item = (usize, &str, crate::theme::Color)> {
         self.value_labels
             .iter()

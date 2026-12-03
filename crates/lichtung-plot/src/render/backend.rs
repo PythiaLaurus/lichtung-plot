@@ -66,7 +66,7 @@ impl PointStyle {
     #[must_use]
     pub(crate) fn new(color: (u8, u8, u8), radius: u32) -> Self {
         Self {
-            color: color_from_rgb(color).alpha(209),
+            color: color_from_rgb(color).with_alpha(209.0 / 255.0),
             radius,
             outline: Some(PointOutline::publication().unwrap()),
             shape: PointShape::Circle,
@@ -154,7 +154,7 @@ impl FillStyle {
         if stroke_width == 0.0 {
             return Self {
                 color,
-                stroke: Color::rgba(0, 0, 0, 0),
+                stroke: Color::TRANSPARENT,
                 stroke_width: 0.0,
             };
         }

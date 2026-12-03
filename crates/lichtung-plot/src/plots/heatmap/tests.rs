@@ -58,7 +58,7 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
     let mapped = original_source.clone().with_alpha(
         AlphaTarget::Fill,
         crate::alpha::AlphaEncoding::observations(
-            crate::alpha::AlphaValues::new("cell confidence", [0]).unwrap(),
+            crate::alpha::AlphaValues::new("cell confidence", [0.0]).unwrap(),
         ),
     );
     crate::orchestrator::with_prepared_plot_for_test(
@@ -78,7 +78,7 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
             let transparent =
                 crate::layout::interior::measure_for_test(&factory, panel, round).unwrap();
             let cell = &payload(&transparent).cells[0];
-            assert_eq!(cell.fill.color.get_alpha(), 0);
+            assert_eq!(cell.fill.color.get_alpha().to_bits(), 0.0_f64.to_bits());
             let plan = &cell.text.as_ref().unwrap().plan;
             assert_eq!(plan.style.font_size.to_bits(), 11.0_f64.to_bits());
             let (marks, levels) = retained_in(inputs.plots.first()).unwrap();
@@ -101,7 +101,7 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
             let same_paint = source(policy.clone()).with_alpha(
                 AlphaTarget::Fill,
                 crate::alpha::AlphaEncoding::single(
-                    crate::alpha::AlphaValues::new("cell confidence", [0]).unwrap(),
+                    crate::alpha::AlphaValues::new("cell confidence", [0.0]).unwrap(),
                 )
                 .unwrap(),
             );
@@ -130,7 +130,7 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
             .with_alpha(
                 AlphaTarget::Fill,
                 crate::alpha::AlphaEncoding::observations(
-                    crate::alpha::AlphaValues::new("cell confidence", [0]).unwrap(),
+                    crate::alpha::AlphaValues::new("cell confidence", [0.0]).unwrap(),
                 ),
             );
             let (changed_inputs, _) = crate::plots::shared_x::prepare_plot(
@@ -233,10 +233,10 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
                 )
                 .unwrap(),
                 |value| match value {
-                    "zero" => 0,
-                    "high" => 230,
-                    "mid" => 64,
-                    _ => 17,
+                    "zero" => 0.0,
+                    "high" => 230.0 / 255.0,
+                    "mid" => 64.0 / 255.0,
+                    _ => 17.0 / 255.0,
                 },
             )
             .unwrap(),
@@ -288,9 +288,9 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
             .collect::<Vec<_>>(),
         [
             None,
-            Some((2, 300, 230)),
-            Some((3, 400, 64)),
-            Some((0, 100, 0))
+            Some((2, 300, 230.0 / 255.0)),
+            Some((3, 400, 64.0 / 255.0)),
+            Some((0, 100, 0.0))
         ]
     );
     assert_eq!(
@@ -379,9 +379,9 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
             .collect::<Vec<_>>(),
         [
             theme.marks.get_cells().get_missing_fill().get_alpha(),
-            230,
-            64,
-            0
+            230.0 / 255.0,
+            64.0 / 255.0,
+            0.0
         ]
     );
     assert!(cells[0].cross.is_some());

@@ -1,12 +1,11 @@
 //! Alpha bindings materialize native declarations exactly once at the binding call.
 use crate::error::{binding, BindingResult};
 use crate::input::sealed;
-use crate::input::sealed::Sealed as _;
 use crate::{
-    binding::ColumnInput,
+    binding::{ColumnInput, NumericInput},
     scales::{AlphaEncoding, AlphaValues},
 };
-use polars_core::prelude::{DataFrame, DataType};
+use polars_core::prelude::DataFrame;
 
 impl sealed::Sealed for AlphaEncoding {
     fn native_slots(&self) -> bool {
@@ -18,9 +17,9 @@ impl sealed::Sealed for AlphaValues {
         true
     }
 }
-impl sealed::Sealed for u8 {}
+impl sealed::Sealed for f64 {}
 
-/// Exact non-null alpha bytes, or already-materialized native mapping values.
+/// Numeric opacity variables or already-materialized native mapping values.
 pub trait AlphaValuesInput: sealed::Sealed {
     #[doc(hidden)]
     fn bind_alpha_values(self, source: Option<&DataFrame>) -> BindingResult<AlphaValues>;
@@ -30,33 +29,13 @@ impl AlphaValuesInput for AlphaValues {
         Ok(self)
     }
 }
-impl AlphaValuesInput for u8 {
-    fn bind_alpha_values(self, _: Option<&DataFrame>) -> BindingResult<AlphaValues> {
-        Ok(AlphaValues::new("Alpha", [self])?)
+impl<T: NumericInput> AlphaValuesInput for T {
+    fn bind_alpha_values(self, source: Option<&DataFrame>) -> BindingResult<AlphaValues> {
+        let values = self.bind_numeric(source, "Alpha")?;
+        Ok(AlphaValues::try_from(values)?)
     }
 }
-macro_rules! bytes_input {
-    ($($ty:ty),+) => {$ (
-        impl AlphaValuesInput for $ty {
-            fn bind_alpha_values(self, source: Option<&DataFrame>) -> BindingResult<AlphaValues> {
-                let column = self.bind_column(source, "alpha bytes")?;
-                if column.dtype() != &DataType::UInt8 { return Err(crate::error::unsupported(&column, "exact u8 alpha")); }
-                let bytes = crate::snapshot::collect(&column, "alpha bytes", column.as_materialized_series().u8().map_err(|source| crate::error::polars(&column, source))?.iter())?;
-                let bytes = bytes.into_iter().enumerate().map(|(slot, byte)| byte.ok_or_else(|| binding("alpha bytes", format!("missing byte at slot {slot}")))).collect::<BindingResult<Vec<_>>>()?;
-                let name = if column.name().is_empty() { "Alpha" } else { column.name().as_str() };
-                Ok(AlphaValues::new(name, bytes)?)
-            }
-        }
-    )+};
-}
-bytes_input!(
-    &str,
-    &String,
-    &polars_core::prelude::Column,
-    &polars_core::prelude::Series
-);
-
-/// Observation bytes or an already-native alpha encoding, with native unit validation retained.
+/// Observation coefficients or fixed opacity or an already-native alpha encoding, with native unit validation retained.
 pub trait AlphaInput: sealed::Sealed {
     #[doc(hidden)]
     fn bind_alpha(
@@ -76,30 +55,37 @@ impl AlphaInput for AlphaEncoding {
         Ok(self)
     }
 }
-macro_rules! observations {
-    ($($ty:ty),+) => {$ (
-        impl AlphaInput for $ty {
-            fn bind_alpha(self, source: Option<&DataFrame>, expected: Option<usize>, copies: usize) -> BindingResult<AlphaEncoding> {
-                let copies = if self.native_slots() { 1 } else { copies };
-                let values = expand(self.bind_alpha_values(source)?, expected, copies)?;
-                Ok(AlphaEncoding::observations(values))
-            }
-        }
-    )+};
+impl AlphaInput for f64 {
+    fn bind_alpha(
+        self,
+        _: Option<&DataFrame>,
+        _: Option<usize>,
+        _: usize,
+    ) -> BindingResult<AlphaEncoding> {
+        Ok(AlphaEncoding::fixed(self)?)
+    }
 }
-observations!(
-    &str,
-    &String,
-    &polars_core::prelude::Column,
-    &polars_core::prelude::Series,
-    AlphaValues
-);
+impl<T: AlphaValuesInput> AlphaInput for T {
+    fn bind_alpha(
+        self,
+        source: Option<&DataFrame>,
+        expected: Option<usize>,
+        copies: usize,
+    ) -> BindingResult<AlphaEncoding> {
+        let copies = if self.native_slots() { 1 } else { copies };
+        let values = expand(self.bind_alpha_values(source)?, expected, copies)?;
+        Ok(AlphaEncoding::observations(values))
+    }
+}
 
 pub(crate) fn expand(
     values: AlphaValues,
     expected: Option<usize>,
     copies: usize,
 ) -> BindingResult<AlphaValues> {
+    if copies == 0 {
+        return Err(binding("alpha", "no generated columns"));
+    }
     if let Some(expected) = expected {
         crate::error::length("alpha", values.name(), expected / copies, values.len())?;
     }

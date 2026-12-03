@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{collect_input, numeric_key, validated_name, AlphaValues};
+use super::{collect_input, numeric_key, validated_alpha, validated_name, AlphaValues};
 use crate::data::source::{collect_source, copy_source_string, sort_source_by, source_arc};
 use crate::{data::Bounds, CategoryValues, Error, Result};
 
@@ -17,10 +17,10 @@ use crate::{data::Bounds, CategoryValues, Error, Result};
 /// use lichtung_plot::{CategoryValues, scales::{AlphaEncoding, AlphaValues}};
 /// let strokes = AlphaEncoding::keyed(
 ///     [CategoryValues::new("series", ["control", "treated"])?],
-///     AlphaValues::new("reliability", [128, 230])?,
+///     AlphaValues::new("reliability", [0.5, 0.9])?,
 /// )?;
 /// assert!(!strokes.is_theme());
-/// assert_eq!(strokes.values().unwrap().get(1), Some(230));
+/// assert_eq!(strokes.values().unwrap().get(1), Some(0.9));
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///
@@ -33,15 +33,18 @@ pub struct AlphaEncoding {
     binding: Binding,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 enum Binding {
     #[default]
     Theme,
+    Fixed(f64),
     Observations(AlphaValues),
     Single(AlphaValues),
     Keyed(Arc<SelectorTable>, AlphaValues),
     Bins(Arc<BinTable>, AlphaValues),
 }
+
+impl Eq for Binding {}
 
 #[derive(Debug, PartialEq, Eq)]
 struct SelectorTable {
@@ -74,11 +77,21 @@ pub(crate) struct PreparedAlpha {
     original_len: usize,
 }
 
-/// Retain the selected declaration member independently of its possibly zero byte.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Retain the selected declaration member, if any, independently of its coefficient.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ResolvedAlpha {
-    pub(crate) index: usize,
-    pub(crate) alpha: u8,
+    pub(crate) index: Option<usize>,
+    pub(crate) alpha: f64,
+}
+
+impl Eq for ResolvedAlpha {}
+
+impl TryFrom<f64> for AlphaEncoding {
+    type Error = Error;
+
+    fn try_from(value: f64) -> Result<Self> {
+        Self::fixed(value)
+    }
 }
 
 impl AlphaEncoding {
@@ -90,7 +103,23 @@ impl AlphaEncoding {
         }
     }
 
-    /// Bind bytes to every original observation/record slot, including filtered rows.
+    /// Replace the target's opacity with one fixed, validated coefficient.
+    pub fn fixed(alpha: f64) -> Result<Self> {
+        Ok(Self {
+            binding: Binding::Fixed(validated_alpha(alpha)?),
+        })
+    }
+
+    /// Inspect a fixed coefficient, independently of any bound data.
+    #[must_use]
+    pub const fn get_fixed(&self) -> Option<f64> {
+        match self.binding {
+            Binding::Fixed(alpha) => Some(alpha),
+            _ => None,
+        }
+    }
+
+    /// Bind coefficients to every original observation/record slot, including filtered rows.
     #[must_use]
     pub fn observations(values: AlphaValues) -> Self {
         Self {
@@ -205,11 +234,11 @@ impl AlphaEncoding {
         matches!(self.binding, Binding::Theme)
     }
 
-    /// Complete owned values, or None for Theme.
+    /// Complete owned values, or None for Theme or Fixed.
     #[must_use]
     pub const fn values(&self) -> Option<&AlphaValues> {
         match &self.binding {
-            Binding::Theme => None,
+            Binding::Theme | Binding::Fixed(_) => None,
             Binding::Observations(values)
             | Binding::Single(values)
             | Binding::Keyed(_, values)
@@ -227,7 +256,7 @@ impl AlphaEncoding {
         facet_fields: &[&str],
     ) -> Result<PreparedAlpha> {
         match &self.binding {
-            Binding::Theme | Binding::Single(_) => {}
+            Binding::Theme | Binding::Fixed(_) | Binding::Single(_) => {}
             Binding::Observations(values) if unit == AlphaUnitKind::Observation => {
                 if values.len() != original_len {
                     return Err(Error::Data(format!(
@@ -351,17 +380,25 @@ impl PreparedAlpha {
         match &self.encoding.binding {
             Binding::Keyed(table, _) => &table.fields,
             Binding::Bins(table, _) => &table.facets.fields,
-            Binding::Theme | Binding::Observations(_) | Binding::Single(_) => &[],
+            Binding::Theme | Binding::Fixed(_) | Binding::Observations(_) | Binding::Single(_) => {
+                &[]
+            }
         }
     }
 
     fn resolved(&self, index: usize) -> Result<Option<ResolvedAlpha>> {
+        if let Some(alpha) = self.encoding.get_fixed() {
+            return Ok(Some(ResolvedAlpha { index: None, alpha }));
+        }
         self.encoding
             .values()
             .map(|values| {
                 values
                     .get(index)
-                    .map(|alpha| ResolvedAlpha { index, alpha })
+                    .map(|alpha| ResolvedAlpha {
+                        index: Some(index),
+                        alpha,
+                    })
                     .ok_or_else(|| {
                         Error::Data(format!(
                             "alpha source {:?} has no original slot {index}",
@@ -375,7 +412,7 @@ impl PreparedAlpha {
     fn constant(&self) -> Option<Result<Option<ResolvedAlpha>>> {
         match &self.encoding.binding {
             Binding::Theme => Some(Ok(None)),
-            Binding::Single(_) => Some(self.resolved(0)),
+            Binding::Fixed(_) | Binding::Single(_) => Some(self.resolved(0)),
             _ => None,
         }
     }

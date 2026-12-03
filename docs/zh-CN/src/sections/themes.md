@@ -39,7 +39,7 @@ Shared 图例外框使用 Canvas，来源图元外观仍由 Plot 拥有。
 use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
 let base = Theme::publication();
 let frame = LegendFrameTheme::new(
-    Color::rgba(255, 255, 255, 204),
+    Color::rgba(255, 255, 255, 0.8)?,
     Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
     RelativeSpacing::ratio(2, 11)?,
 )?;
@@ -66,29 +66,28 @@ ContinuousColorScale::sequential/diverging，可带匹配的梯度及精确 Colo
 内置顺序梯度使用 `#F7FBFF → #08306B`。
 
 精确元素样式只覆盖自己拥有的字段。PointLayer 的颜色、半径和 alpha 独立；单独设置
-的 alpha 在任意 setter 顺序下都替换完整颜色的 alpha 字节。补充图层、轮廓和文字不
+的 alpha 在任意 setter 顺序下都替换完整颜色的 alpha 系数。补充图层、轮廓和文字不
 继承科学数据的 alpha 指令。
 
 ### 数据 alpha 与解释
 
-`point_alpha`、`line_alpha`、`fill_alpha` 在支持的精确图族上附着完整 AlphaEncoding。
+`point_alpha`、`line_alpha`、`fill_alpha` 在支持的精确图族上接受固定比例或完整 AlphaEncoding，返回 Result。
 观测按完整原始槽位对齐，包括不可用或过滤的行；SourceRows ID 不是下标。给定 Raincloud
 点使用原始组／点顺序。`single` 显式广播一个值。集合式系列／聚合必须提供完整且唯一
 的原始键元组；Histogram 分箱使用精确的有限 lower<upper 区间，可附带所属分面键。
 不会推断 mean／first／last 缩减或逐行相等规则。
 
-AlphaValues::new 拥有任意字节但不提供解释。Linear／Log10 显式声明有限递增域；
-常数数据以及递增、递减、常数字节范围都合法。域外有限值截断到边界，非法、null 或
-非有限输入按来源下标报错；Log10 还要求正值及可区分的变换端点。只进行一次
-nearest/ties-to-even 量化：0..255 上的四分位点得到 [0,64,128,191,255]。
+AlphaValues::new 拥有有限的 [0,1] 比例但不提供解释。Linear／Log10 显式声明有限递增域；
+常数数据以及递增、递减、常数比例范围都合法。域外有限值截断到边界，非法、null 或
+非有限输入按来源下标报错；Log10 还要求正值及可区分的变换端点。四分位点在 [0,1] 上直接保留 [0,0.25,0.5,0.75,1]，不提前量化。
 连续函数按数值顺序对不同必需来源／示例各计算一次；分类函数按首次观察顺序计算。
 回调不保留。Threshold 等于边界时归右区间，select 保留完整合并声明以供 Shared 兼容。
 
-零 alpha 不删除科学成员、几何或统计。数据 alpha 替换而非乘以已解析字节。
+零 alpha 不删除科学成员、几何或统计。数据 alpha 替换而非乘以已解析比例。
 重复 setter 替换完整指令，`AlphaEncoding::theme()` 重置指令。声明的 Point／Line／Fill
 解释段位于已有图例内容之后。连续 alpha 使用至多五个显式原始域示例，不推断逆向色带。
-上下文键将数据 alpha 中和为 255；未声明字节不会凭空产生解释。Shared 兼容要求完整
-配方一致，而不只是字节一致；Hidden 不跳过绑定验证。
+上下文键将数据 alpha 中和为 1；未声明比例不会凭空产生解释。Shared 兼容要求完整
+配方一致，而不只是比例一致；Hidden 不跳过绑定验证。
 
 ```rust
 {{#include ../../../../crates/lichtung-plot/examples/08_data_alpha.rs:example}}

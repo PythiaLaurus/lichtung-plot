@@ -328,9 +328,9 @@ impl CachedTextQuery {
             input.paint.red(),
             input.paint.green(),
             input.paint.blue(),
-            input.paint.get_alpha(),
             u8::from(input.exact_override),
         ]);
+        hash.update(input.paint.get_alpha().to_bits().to_le_bytes());
         hash.update([u8::from(preferred_lines.is_some())]);
         if let Some(lines) = preferred_lines {
             hash.update((lines as u64).to_le_bytes());

@@ -156,9 +156,9 @@ fn packing_radius(
 ) -> Result<i64, Error> {
     let mut style = point_style(chart, theme, (0, 0, 0));
     // A data-alpha binding retains every observation's full glyph in the
-    // scientific packing input, independent of which bytes are transparent.
+    // scientific packing input, independent of which coefficients are zero.
     if !chart.alpha_inputs().get(AlphaTarget::Point).is_theme() {
-        style.color = style.color.alpha(255);
+        style.color = style.color.with_alpha(1.0);
     }
     packing::radius(&style)
 }

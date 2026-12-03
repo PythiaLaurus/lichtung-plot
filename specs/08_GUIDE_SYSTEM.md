@@ -85,7 +85,7 @@ from aliases. Section identity owns title compatibility; entry identity owns
 deduplication. Symbols retain typed category(field,value), observed
 pair(group-field/value,hue-field/value), Bar sign, Dumbbell endpoint, Regression
 observation/fit or supplemental-layer-label identity. Never encode a pair/domain
-by joining strings. Alpha member identity is declaration ordinal, not alpha byte
+by joining strings. Alpha member identity is declaration ordinal, not alpha coefficient
 or displayed label.
 
 Section identities distinguish Combined(primary title), GroupStyle(field),
@@ -168,7 +168,7 @@ point or one symbol per row.
 
 GroupStyle projection changes only hue-mapped RGB to the source Plot's complete
 legend-label role RGB, ignoring text alpha. Preserve role/exact alpha, fixed paint,
-presence, outline and geometry. Data-bound context alpha is independently set255
+presence, outline and geometry. Data-bound context alpha is independently set to 1
 first. A mapped outline receives neutral RGB with its own alpha; a fixed outline
 does not change even if it equals mapped RGB. Do not use Mark neutral roles,
 axis/annotation foreground or Canvas text RGB as this authority.
@@ -270,7 +270,7 @@ classes. Within class use first source contribution. Identity is raw source,
 declared semantics, target and actual unit. Title is
 `{resolved source} ({unit} {target} alpha)` with unit
 observation/series/aggregate/bin/single. Member ordinals preserve declaration
-identity, including equal/zero bytes. Complete recipes come from the property
+identity, including equal/zero coefficients. Complete recipes come from the property
 contract, not inference from observed alphas.
 
 Retain every active actual role glyph/unit member. Canonical role order is
@@ -280,15 +280,15 @@ a representative row alpha. Complete projected glyph set still controls Shared
 compatibility and cache identity. Explained-target RGB uses source legend-label
 RGB without its alpha, mapped group shape/pattern becomes Circle/Solid, fixed
 geometry/independent outlines remain actual. Existing context keys neutralize
-every data-bound target alpha to 255, including Undeclared inputs; role/exact alpha
-without data binding remains unchanged.
+every data-bound target alpha to 1, including Undeclared inputs; role/exact alpha
+without data binding, including Fixed coefficients, remains unchanged.
 
 Continuous alpha retains every stored numeric example if an actual component
-consumes the mapping, even when output bytes coincide. Categorical/Threshold
+consumes the mapping, even when output coefficients coincide. Categorical/Threshold
 retains only consumed declaration members in declaration order, including0.
 Shared requires equal **complete declaration** including unused custom coordinates/
 category order/table/threshold bounds, compatible titles and projected glyphs,
-then unions actual members. Equal bytes, examples or extents are insufficient.
+then unions actual members. Equal coefficients, examples or extents are insufficient.
 Reject alias/member-label conflict before fonts. Undeclared/Hidden skips only
 explanatory work; complete prepared scientific three-target inputs, role glyphs
 and unit membership remain in child/height/feedback identity.

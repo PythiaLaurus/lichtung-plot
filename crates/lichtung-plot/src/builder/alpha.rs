@@ -62,15 +62,15 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Outlines and supplemental layers remain independently owned. Repeated
     /// calls replace the complete target; [`AlphaEncoding::theme`] resets it.
     /// Resolve normal RGB/role/exact paint first, then replace alpha, never multiply.
-    /// Declared mappings add a common-guide section; arbitrary bytes do not.
+    /// Declared mappings add a common-guide section; fixed or undeclared coefficients do not.
     ///
     /// ```
     /// use lichtung_plot::{NumericValues, Plot, scales::{AlphaEncoding, AlphaValues}};
     /// let plot = Plot::scatter(NumericValues::new("x", [0.0, 1.0]),
     ///     NumericValues::new("y", [1.0, 0.0]))
     ///     .point_alpha(AlphaEncoding::observations(AlphaValues::linear(
-    ///         NumericValues::new("confidence", [0.2, 0.8]), (0.0, 1.0), (0, 255),
-    ///     )?));
+    ///         NumericValues::new("confidence", [0.2, 0.8]), (0.0, 1.0), (0.0, 1.0),
+    ///     )?))?;
     /// # let _ = plot;
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
@@ -95,12 +95,14 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Waterfall>, alpha: AlphaEncoding) { let _ = plot.point_alpha(alpha); }
     /// ```
-    #[must_use]
-    pub fn point_alpha(self, alpha: AlphaEncoding) -> Self
+    pub fn point_alpha(
+        self,
+        alpha: impl TryInto<AlphaEncoding, Error: Into<crate::Error>>,
+    ) -> crate::Result<Self>
     where
         K: crate::kind::PointAlpha,
     {
-        self.with_alpha(AlphaTarget::Point, alpha)
+        Ok(self.with_alpha(AlphaTarget::Point, alpha.try_into().map_err(Into::into)?))
     }
 
     /// Replace admitted scientific-stroke alpha using explicit actual-unit values.
@@ -127,12 +129,14 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Marginal>, alpha: AlphaEncoding) { let _ = plot.line_alpha(alpha); }
     /// ```
-    #[must_use]
-    pub fn line_alpha(self, alpha: AlphaEncoding) -> Self
+    pub fn line_alpha(
+        self,
+        alpha: impl TryInto<AlphaEncoding, Error: Into<crate::Error>>,
+    ) -> crate::Result<Self>
     where
         K: crate::kind::LineAlpha,
     {
-        self.with_alpha(AlphaTarget::Line, alpha)
+        Ok(self.with_alpha(AlphaTarget::Line, alpha.try_into().map_err(Into::into)?))
     }
 
     /// Replace admitted scientific area/body/cell fill alpha, independently of outlines.
@@ -163,12 +167,14 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Beeswarm>, alpha: AlphaEncoding) { let _ = plot.fill_alpha(alpha); }
     /// ```
-    #[must_use]
-    pub fn fill_alpha(self, alpha: AlphaEncoding) -> Self
+    pub fn fill_alpha(
+        self,
+        alpha: impl TryInto<AlphaEncoding, Error: Into<crate::Error>>,
+    ) -> crate::Result<Self>
     where
         K: crate::kind::FillAlpha,
     {
-        self.with_alpha(AlphaTarget::Fill, alpha)
+        Ok(self.with_alpha(AlphaTarget::Fill, alpha.try_into().map_err(Into::into)?))
     }
 
     pub(crate) fn with_alpha(mut self, target: AlphaTarget, encoding: AlphaEncoding) -> Self {

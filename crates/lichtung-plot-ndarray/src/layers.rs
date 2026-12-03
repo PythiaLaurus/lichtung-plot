@@ -64,11 +64,10 @@ impl<'source> PointLayerAdapter<'source> {
         self.layer = self.layer.radius(radius)?;
         Ok(self)
     }
-    /// Override point/label alpha with an exact byte.
-    #[must_use]
-    pub fn alpha(mut self, alpha: u8) -> Self {
-        self.layer = self.layer.alpha(alpha);
-        self
+    /// Override point/label alpha with a finite opacity coefficient.
+    pub fn alpha(mut self, alpha: f64) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.alpha(alpha)?;
+        Ok(self)
     }
     /// Supply a complete-layer legend identity, independently of point labels.
     #[must_use]
@@ -103,7 +102,7 @@ impl<'source> PointLayerAdapter<'source> {
         self.layer.get_radius()
     }
     /// Inspect the native alpha override.
-    pub fn get_alpha(&self) -> Option<u8> {
+    pub fn get_alpha(&self) -> Option<f64> {
         self.layer.get_alpha()
     }
 }

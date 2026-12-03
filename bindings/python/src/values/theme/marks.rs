@@ -18,7 +18,7 @@ theme_record!(PySizedPointTheme, "SizedPointTheme", core::theme::SizedPointTheme
 
 theme_record!(PySupplementalPointTheme, "SupplementalPointTheme", core::theme::SupplementalPointTheme, "lichtung_plot.theme", {
     radius: u32 => get_radius (u32) [scalar],
-    fill_alpha: u8 => get_fill_alpha (u8) [scalar],
+    fill_alpha: &Bound<'_, PyAny> => get_fill_alpha (f64) [alpha],
 });
 
 theme_record!(PyPointRadii, "PointRadii", core::theme::PointRadii, "lichtung_plot.theme", {
@@ -118,7 +118,7 @@ theme_record!(PyStrokeRoles, "StrokeRoles", core::theme::StrokeRoles, "lichtung_
 });
 
 theme_record!(PyCellMarkRoles, "CellMarkRoles", core::theme::CellMarkRoles, "lichtung_plot.theme", {
-    fill_alpha: u8 => get_fill_alpha (u8) [scalar],
+    fill_alpha: &Bound<'_, PyAny> => get_fill_alpha (f64) [alpha],
     cell_outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_cell_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
     missing_fill: PyRef<'_, PyColor> => get_missing_fill (PyColor) [value PyColor],
     missing_row_outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_missing_row_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],

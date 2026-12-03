@@ -7,7 +7,7 @@ use crate::{Error, Result};
 pub(crate) struct AlphaExample<'a> {
     pub(crate) ordinal: usize,
     pub(crate) label: &'a str,
-    pub(crate) alpha: u8,
+    pub(crate) alpha: f64,
 }
 
 impl AlphaValues {
@@ -30,15 +30,18 @@ impl AlphaValues {
         members.resize(count, false);
         let mut present = false;
         for member in consumed {
-            if self.get(member.index) != Some(member.alpha) {
+            let index = member
+                .index
+                .ok_or_else(|| Error::Render("fixed alpha has no declaration member".into()))?;
+            if self.get(index) != Some(member.alpha) {
                 return Err(Error::Render(
                     "retained alpha member differs from its complete input".into(),
                 ));
             }
             present = true;
             let ordinal = match &self.data.members {
-                AlphaMembers::Categorical(values) => Some(values[member.index]),
-                AlphaMembers::Threshold(values) => Some(values[member.index].1),
+                AlphaMembers::Categorical(values) => Some(values[index]),
+                AlphaMembers::Threshold(values) => Some(values[index].1),
                 AlphaMembers::Numeric(_) | AlphaMembers::Undeclared => None,
             };
             if let Some(ordinal) = ordinal {

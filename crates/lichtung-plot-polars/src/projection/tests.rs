@@ -28,7 +28,7 @@ fn direct_namespace_keeps_local_ordinals_and_cell_authorities() {
     ];
     let alpha = AlphaEncoding::keyed(
         [CategoryValues::new("Variable__", keys).unwrap()],
-        AlphaValues::new("opacity", [80, 160, 240]).unwrap(),
+        AlphaValues::new("opacity", [80.0 / 255.0, 160.0 / 255.0, 240.0 / 255.0]).unwrap(),
     )
     .unwrap();
     let x = Series::new("time".into(), [0., 1.]);

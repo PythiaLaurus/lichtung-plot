@@ -196,7 +196,7 @@ pub struct DataOutlineTheme {
 #[derive(Debug, Clone, PartialEq)]
 enum DataOutline {
     Fixed(OutlineTheme),
-    Mapped { width: f32, alpha: u8 },
+    Mapped { width: f32, alpha: f64 },
 }
 
 impl DataOutlineTheme {
@@ -207,11 +207,14 @@ impl DataOutlineTheme {
         }
     }
 
-    /// Select mapped RGB with positive CSS width and an independent byte alpha.
-    pub fn mapped(width: f32, alpha: u8) -> Result<Self> {
+    /// Select mapped RGB with positive CSS width and an independent alpha coefficient.
+    pub fn mapped(width: f32, alpha: f64) -> Result<Self> {
         validate_width(width)?;
         Ok(Self {
-            choice: DataOutline::Mapped { width, alpha },
+            choice: DataOutline::Mapped {
+                width,
+                alpha: crate::alpha::validated_alpha(alpha)?,
+            },
         })
     }
 
@@ -230,7 +233,7 @@ impl DataOutlineTheme {
         }
     }
     /// Inspect mapped alpha, or None for a fixed outline.
-    pub fn mapped_alpha(&self) -> Option<u8> {
+    pub fn mapped_alpha(&self) -> Option<f64> {
         match self.choice {
             DataOutline::Fixed(_) => None,
             DataOutline::Mapped { alpha, .. } => Some(alpha),
@@ -249,7 +252,7 @@ impl DataOutlineTheme {
             (stroke.get_color(), stroke.get_width())
         } else {
             (
-                mapped.alpha(self.mapped_alpha().expect("validated mapped outline")),
+                mapped.with_alpha(self.mapped_alpha().expect("validated mapped outline")),
                 self.mapped_width().expect("validated mapped outline"),
             )
         }
@@ -259,7 +262,7 @@ impl DataOutlineTheme {
 /// Mapped fill alpha and a structural optional outline.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataFillTheme {
-    pub(crate) fill_alpha: u8,
+    pub(crate) fill_alpha: f64,
     pub(crate) outline: Option<DataOutlineTheme>,
 }
 
@@ -271,16 +274,16 @@ impl DataFillTheme {
         Ok(())
     }
     /// Construct mapped fill alpha and its independently owned optional outline.
-    pub fn new(fill_alpha: u8, outline: Option<DataOutlineTheme>) -> Result<Self> {
+    pub fn new(fill_alpha: f64, outline: Option<DataOutlineTheme>) -> Result<Self> {
         let value = Self {
-            fill_alpha,
+            fill_alpha: crate::alpha::validated_alpha(fill_alpha)?,
             outline,
         };
         value.validate()?;
         Ok(value)
     }
     /// Inspect fill alpha, including transparent and opaque endpoints.
-    pub fn get_fill_alpha(&self) -> u8 {
+    pub fn get_fill_alpha(&self) -> f64 {
         self.fill_alpha
     }
     /// Borrow the optional independent outline.
@@ -288,7 +291,7 @@ impl DataFillTheme {
         self.outline.as_ref()
     }
     /// Replace only fill alpha.
-    pub fn fill_alpha(self, fill_alpha: u8) -> Result<Self> {
+    pub fn fill_alpha(self, fill_alpha: f64) -> Result<Self> {
         Self::new(fill_alpha, self.outline)
     }
     /// Replace the complete optional outline without changing fill alpha.
@@ -299,10 +302,8 @@ impl DataFillTheme {
         let color = color_from_rgb(rgb);
         let (stroke, width) = self
             .get_outline()
-            .map_or((Color::rgba(0, 0, 0, 0), 0.0), |outline| {
-                outline.operands(color)
-            });
-        FillStyle::new(color.alpha(self.get_fill_alpha()), stroke, width)
+            .map_or((Color::TRANSPARENT, 0.0), |outline| outline.operands(color));
+        FillStyle::new(color.with_alpha(self.get_fill_alpha()), stroke, width)
     }
 }
 
@@ -347,7 +348,7 @@ impl FixedFillTheme {
     }
     pub(crate) fn backend_style(&self) -> FillStyle {
         self.get_outline().map_or_else(
-            || FillStyle::new(self.get_color(), Color::rgba(0, 0, 0, 0), 0.0),
+            || FillStyle::new(self.get_color(), Color::TRANSPARENT, 0.0),
             |outline| outline.backend_style(self.get_color()),
         )
     }
@@ -362,7 +363,7 @@ impl OutlineTheme {
 /// Shared point appearance before selecting its final integral radius.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PointTheme {
-    pub(crate) fill_alpha: u8,
+    pub(crate) fill_alpha: f64,
     pub(crate) shape: PointShape,
     pub(crate) outline: Option<PointOutlineTheme>,
 }
@@ -376,12 +377,12 @@ impl PointTheme {
     }
     /// Construct mapped fill alpha, closed shape and an independent optional outline.
     pub fn new(
-        fill_alpha: u8,
+        fill_alpha: f64,
         shape: PointShape,
         outline: Option<PointOutlineTheme>,
     ) -> Result<Self> {
         let value = Self {
-            fill_alpha,
+            fill_alpha: crate::alpha::validated_alpha(fill_alpha)?,
             shape,
             outline,
         };
@@ -389,7 +390,7 @@ impl PointTheme {
         Ok(value)
     }
     /// Inspect the mapped point fill alpha.
-    pub fn get_fill_alpha(&self) -> u8 {
+    pub fn get_fill_alpha(&self) -> f64 {
         self.fill_alpha
     }
     /// Inspect the closed point shape.
@@ -401,7 +402,7 @@ impl PointTheme {
         self.outline.as_ref()
     }
     /// Replace only mapped fill alpha.
-    pub fn fill_alpha(self, fill_alpha: u8) -> Result<Self> {
+    pub fn fill_alpha(self, fill_alpha: f64) -> Result<Self> {
         Self::new(fill_alpha, self.shape, self.outline)
     }
     /// Replace only the closed point shape.
@@ -419,7 +420,7 @@ impl PointTheme {
         outline_visible: bool,
     ) -> PointStyle {
         PointStyle {
-            color: color_from_rgb(rgb).alpha(self.get_fill_alpha()),
+            color: color_from_rgb(rgb).with_alpha(self.get_fill_alpha()),
             radius,
             shape: self.get_shape(),
             outline: self
@@ -434,7 +435,7 @@ impl PointTheme {
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataLineTheme {
     pub(crate) width: f32,
-    pub(crate) alpha: u8,
+    pub(crate) alpha: f64,
     pub(crate) pattern: LinePattern,
 }
 
@@ -442,11 +443,11 @@ impl DataLineTheme {
     pub(crate) fn validate(&self) -> Result<()> {
         validate_width(self.get_width())
     }
-    /// Construct positive finite CSS width, mapped byte alpha and a closed pattern.
-    pub fn new(width: f32, alpha: u8, pattern: LinePattern) -> Result<Self> {
+    /// Construct positive finite CSS width, mapped alpha coefficient and a closed pattern.
+    pub fn new(width: f32, alpha: f64, pattern: LinePattern) -> Result<Self> {
         let value = Self {
             width,
-            alpha,
+            alpha: crate::alpha::validated_alpha(alpha)?,
             pattern,
         };
         value.validate()?;
@@ -457,7 +458,7 @@ impl DataLineTheme {
         self.width
     }
     /// Inspect mapped stroke alpha.
-    pub fn get_alpha(&self) -> u8 {
+    pub fn get_alpha(&self) -> f64 {
         self.alpha
     }
     /// Inspect the closed stroke pattern.
@@ -469,7 +470,7 @@ impl DataLineTheme {
         Self::new(width, self.alpha, self.pattern)
     }
     /// Replace only mapped stroke alpha.
-    pub fn alpha(self, alpha: u8) -> Result<Self> {
+    pub fn alpha(self, alpha: f64) -> Result<Self> {
         Self::new(self.width, alpha, self.pattern)
     }
     /// Replace only the closed stroke pattern.
@@ -478,7 +479,7 @@ impl DataLineTheme {
     }
     pub(crate) fn backend_style(&self, rgb: (u8, u8, u8)) -> LineStyle {
         LineStyle {
-            color: color_from_rgb(rgb).alpha(self.get_alpha()),
+            color: color_from_rgb(rgb).with_alpha(self.get_alpha()),
             width: self.get_width(),
             pattern: self.get_pattern(),
         }

@@ -242,7 +242,7 @@ all required values have been snapshotted separately; it does not import an
 unrelated column or turn direct vectors into source columns. The shape remains
 the actual current source shape, not an inferred selector-table shape.
 `new(..., &[])` still rejects. An explicit empty identity table never falls back
-to positional names, and every value/axis/ID/byte lookup of an unprojected column
+to positional names, and every value/axis/ID lookup of an unprojected column
 still fails. No descriptor or borrowed namespace enters Plot/BindingMetadata.
 
 Polars `ColumnProjection::new(rows, source_names, columns)` borrows the complete
@@ -322,7 +322,7 @@ flattened length; strides may differ. True means present, unlike NumPy's
 true-means-hidden mask convention. Option absence and false validity both retain
 null slots. Composite roles nest each masked variable intact, for example a
 category/series target `((category, present), series)`; masks are never guessed as
-a second categorical variable. IDs and alpha bytes still require present values.
+a second categorical variable. IDs and alpha coefficients still require present values.
 
 The workspace pins ndarray 0.17.2 with defaults disabled and only std; no BLAS,
 Rayon, serde or matrixmultiply threading feature is requested.
@@ -340,7 +340,7 @@ dtypes, including empty inputs, before materialization or physical interpretatio
 | Boolean | True/false/null, not numeric 0/1. |
 | Numeric/category/Boolean Null | Explicit role chooses an all-null snapshot with the original logical length. Ambiguous trajectory x requires new_numeric_x/new_categorical_x or source-bound counterparts. |
 | IDs | Exact checked integer values, rejecting absent, negative, oversized and noninteger values by logical slot. |
-| Alpha bytes | Exact non-null UInt8, not floating opacity or other integer widths. |
+| Alpha | Present numeric coefficient in [0,1]; any admitted numeric dtype, never Boolean. |
 | Temporal, Decimal, binary, nested, object, extension or unknown dtype | Unsupported implicit interpretation, including empty columns; project/choose units upstream. |
 
 Typed iterators span chunks and sliced validity without rechunking or editing
@@ -436,11 +436,13 @@ Native Plot setters keep their original exact native arguments and family bounds
 
 ## Alpha And Independent Selector Tables
 
-`point_alpha`, `line_alpha`, `fill_alpha` accept exact observation bytes or an
-unchanged native AlphaEncoding on the corresponding native target capability.
-Ordinary foreign values use row origins; `_cells` selects expanded slots.
-`_single` explicitly broadcasts one u8/exactly one bound value; ndarray distinguishes
-literal `64u8` from selector `0usize`. Constant columns are not inferred Single.
+`point_alpha`, `line_alpha`, `fill_alpha` accept a fixed f64 coefficient,
+actual numeric observation values, or an unchanged native AlphaEncoding on
+the corresponding native target capability. Ordinary foreign values use row
+origins; `_cells` selects expanded slots. `_single` explicitly broadcasts
+exactly one bound value; ndarray distinguishes fixed `0.5_f64` from selector
+`0usize`. Constant columns are not inferred Single. All raw coefficients
+must be present, finite and within [0,1].
 Native target/unit/schema applicability remains preflight-owned: e.g. Line stroke
 alpha is series-scoped, not observation-scoped. No row-to-series reduction occurs.
 

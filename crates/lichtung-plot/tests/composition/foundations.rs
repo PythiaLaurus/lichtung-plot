@@ -1,6 +1,53 @@
 use super::*;
 use lichtung_plot::text::{FontFamily, FontStack};
 
+#[test]
+fn fixed_and_mapped_alpha_guide_identity_preserves_distinct_coefficients() {
+    use lichtung_plot::{
+        guides::CanvasLegendPolicy,
+        scales::{AlphaEncoding, AlphaValues},
+    };
+
+    let make_plot = || {
+        context_plot()
+            .hue(CategoryValues::new("cohort", ["Control"; 2]).unwrap())
+            .size(700, 500)
+    };
+    let first = make_plot().point_alpha(0.5).unwrap();
+    let second = make_plot().point_alpha(128.0 / 255.0).unwrap();
+    let svg = render_svg(&first, "alpha-fixed-guide").unwrap();
+    // Both the two actual point fills and their single symbol keep the coefficient.
+    assert_eq!(svg.matches("fill-opacity=\"0.5\"").count(), 3);
+
+    let shared = |first, second| {
+        Canvas::grid(1, 2)
+            .unwrap()
+            .panel(0, 0, first)
+            .unwrap()
+            .panel(0, 1, second)
+            .unwrap()
+            .legend_policy(CanvasLegendPolicy::Shared)
+            .size(1500, 550)
+    };
+    assert!(shared(first.clone(), second).preflight().is_err());
+    let compatible = render_canvas(shared(first.clone(), first), "equal-fixed-alpha").unwrap();
+    assert_eq!(compatible.matches(">Control</text>").count(), 1);
+
+    let mapped = |coefficient| {
+        make_plot()
+            .point_alpha(AlphaEncoding::observations(
+                AlphaValues::categorical(CategoryValues::new("Quality", ["A"; 2]).unwrap(), |_| {
+                    coefficient
+                })
+                .unwrap(),
+            ))
+            .unwrap()
+    };
+    assert!(shared(mapped(0.5), mapped(128.0 / 255.0))
+        .preflight()
+        .is_err());
+}
+
 fn themed_surface(root: lichtung_plot::Color, panel: lichtung_plot::Color) -> Theme {
     Theme::publication()
         .customize()

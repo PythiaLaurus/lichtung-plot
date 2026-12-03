@@ -89,13 +89,13 @@ may invoke callbacks again, while frozen Output publication does not.
 
 ### Alpha, independent observations and supplied results
 
-Alpha is an exact byte in `0..255`, not floating opacity. Native list/tuple members
-and literal values reject bools and floats; foreign byte variables require u8/UInt8.
+Alpha is a finite opacity coefficient in `[0,1]`. Native list/tuple members and
+foreign numeric variables use that same range, rejecting booleans and missing values.
 Ordinary length-one variables do not broadcast. Choose an explicit `_single(...)`
 form for that scope and `_theme()` for reset, not `None`.
 Numeric mapped forms select one native `linear`, `log10`, `threshold` or
 `continuous` factory; categorical forms use a scalar `mapper`. These factories
-retain native guide declarations and representatives, not just final bytes.
+retain native guide declarations and representatives, not just final coefficients.
 Semantic keys use raw identities, never display aliases.
 
 Alpha mappers run at binding time after foreign loans end; they are not stored as
@@ -103,7 +103,7 @@ a ninth persistent callback. Alpha does not filter observations, alter values or
 change scientific membership. See the [coverage example](#python-alpha).
 
 Line `point_layer(data=None, *, x, y, ...)` binds independent points, with optional
-labels, Color, radius, byte alpha and complete-layer legend Text instructions.
+labels, Color, radius, opacity coefficients and complete-layer legend Text instructions.
 Optional `None` is absent, except explicit legend style/layout `None` clears that
 instruction; an instruction without a legend label is incomplete.
 Bar/HorizontalBar instead require category/value and complete Color/u32 radius,
@@ -188,7 +188,7 @@ All four panels use synthetic values and label their quantities.
 
 ![Python categorical observation alpha and numeric Heatmap cell alpha](gallery/python-alpha/alpha-mappings.svg)
 
-The Scatter mapper converts supplied coverage classes into byte alpha; the Heatmap
+The Scatter mapper converts supplied coverage classes into opacity coefficients; the Heatmap
 uses a native linear map of supplied coverage fractions. Signal values and color
 remain separate from coverage. Neither representation claims statistical
 confidence, removes an observation or changes its value.

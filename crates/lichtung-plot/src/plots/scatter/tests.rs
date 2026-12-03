@@ -15,9 +15,9 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
                 crate::CategoryValues::new("confidence", ["low", "\u{10ffff}", "mid", "low"])
                     .unwrap(),
                 |level| match level {
-                    "low" => 0,
-                    "mid" => 128,
-                    _ => 42,
+                    "low" => 0.0,
+                    "mid" => 128.0 / 255.0,
+                    _ => 42.0 / 255.0,
                 },
             )
             .unwrap(),
@@ -101,7 +101,7 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
                     .iter()
                     .map(|(points, style)| (points.len(), style.color.get_alpha()))
                     .collect::<Vec<_>>(),
-                [(1, 0), (1, 128), (1, 0)]
+                [(1, 0.0), (1, 128.0 / 255.0), (1, 0.0)]
             );
             let outline = chart
                 .point_style(
@@ -150,7 +150,7 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
                     .iter()
                     .map(|member| member.value.alpha)
                     .collect::<Vec<_>>(),
-                [0, 128, 0]
+                [0.0, 128.0 / 255.0, 0.0]
             );
             assert_eq!(alpha.sources[0].input.values().unwrap().len(), 4);
             assert_eq!(hidden_alpha.sources[0].glyphs, alpha.sources[0].glyphs);
@@ -160,7 +160,7 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
                 .clone()
                 .with_alpha(
                     AlphaTarget::Point,
-                    AlphaEncoding::observations(AlphaValues::new("confidence", [0; 3]).unwrap()),
+                    AlphaEncoding::observations(AlphaValues::new("confidence", [0.0; 3]).unwrap()),
                 )
                 .preflight()
                 .unwrap_err();

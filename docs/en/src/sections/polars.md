@@ -102,7 +102,7 @@ collections. Display label calls preserve one another; `.labels(...)` replaces t
 complete native policy without resurrecting old aliases later.
 
 Status methods explicitly map Boolean or categorical availability; missing estimates
-never infer it. Alpha uses exact non-null u8 variables, explicit Single values,
+never infer it. Alpha uses finite non-null numeric coefficients in [0,1], explicit Single values,
 native numeric/category mappings and actual keyed/bin units, not arbitrary
 observation reduction. `_map` callbacks receive native values prepared by the
 adapter, materialize once and preserve their declaration when row-expanded.

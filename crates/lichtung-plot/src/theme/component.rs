@@ -18,11 +18,23 @@ macro_rules! field_getter {
             self.$field
         }
     };
+    (alpha $field:ident: $ty:ty => $get:ident) => {
+        super::component::field_getter!(copy $field: $ty => $get);
+    };
     (optional $field:ident: $ty:ty => $get:ident) => {
         #[doc = concat!("Borrow the optional `", stringify!($field), "` value; absence is structural.")]
         pub fn $get(&self) -> Option<&$ty> {
             self.$field.as_ref()
         }
+    };
+}
+
+macro_rules! field_value {
+    (alpha $value:ident) => {
+        $crate::alpha::validated_alpha($value)?
+    };
+    ($kind:ident $value:ident) => {
+        $value
     };
 }
 
@@ -39,7 +51,7 @@ macro_rules! validated_component {
             #[allow(clippy::too_many_arguments, reason = "the complete constructor follows the approved typed role schema")]
             /// Construct a complete component, validating all fields and sibling constraints.
             pub fn new($($field: super::component::field_type!($kind $ty)),+) -> $crate::Result<Self> {
-                let value = Self { $($field),+ };
+                let value = Self { $($field: super::component::field_value!($kind $field)),+ };
                 value.validate()?;
                 Ok(value)
             }
@@ -56,7 +68,7 @@ macro_rules! validated_component {
 
                 #[doc = concat!("Replace only `", stringify!($field), "`, validating the complete resulting component.")]
                 pub fn $field(mut self, value: super::component::field_type!($kind $ty)) -> $crate::Result<Self> {
-                    self.$field = value;
+                    self.$field = super::component::field_value!($kind value);
                     self.validate()?;
                     Ok(self)
                 }
@@ -65,4 +77,4 @@ macro_rules! validated_component {
     };
 }
 
-pub(super) use {field_getter, field_type, validated_component};
+pub(super) use {field_getter, field_type, field_value, validated_component};

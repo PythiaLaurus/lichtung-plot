@@ -92,7 +92,7 @@ text_group! {
         dark: TextTheme => get_dark,
     }
     validate |value| {
-        if value.light.get_color().get_alpha() != 255 || value.dark.get_color().get_alpha() != 255 {
+        if value.light.get_color().get_alpha() < 1.0 || value.dark.get_color().get_alpha() < 1.0 {
             return Err(Error::Data("contrast text candidates must be opaque".into()));
         }
     }

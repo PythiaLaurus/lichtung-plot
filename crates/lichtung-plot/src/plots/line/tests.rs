@@ -15,7 +15,11 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
     .with_alpha(
         crate::alpha::AlphaTarget::Point,
         crate::alpha::AlphaEncoding::observations(
-            crate::alpha::AlphaValues::new("confidence", [11, 23, 37, 41]).unwrap(),
+            crate::alpha::AlphaValues::new(
+                "confidence",
+                [11.0 / 255.0, 23.0 / 255.0, 37.0 / 255.0, 41.0 / 255.0],
+            )
+            .unwrap(),
         ),
     )
     .erase();
@@ -114,7 +118,7 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
     let palette = theme.color_scales.get_qualitative().colors();
     let first = palette[0].as_rgb();
     let second = palette[1].as_rgb();
-    let paint = |rgb: (u8, u8, u8), alpha| crate::Color::rgba(rgb.0, rgb.1, rgb.2, alpha);
+    let paint = |rgb: (u8, u8, u8), alpha| crate::Color::rgba(rgb.0, rgb.1, rgb.2, alpha).unwrap();
     assert_eq!(
         payload
             .marks
@@ -125,10 +129,10 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
             })
             .collect::<Vec<_>>(),
         [
-            paint(second, 41),
-            paint(first, 23),
-            paint(first, 37),
-            paint(second, 11)
+            paint(second, 41.0 / 255.0),
+            paint(first, 23.0 / 255.0),
+            paint(first, 37.0 / 255.0),
+            paint(second, 11.0 / 255.0)
         ]
     );
 }

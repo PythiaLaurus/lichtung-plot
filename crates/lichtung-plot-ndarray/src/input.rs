@@ -315,22 +315,6 @@ pub(crate) fn ids<T: ArrayElement, D: Dimension>(
     }
     Ok(result)
 }
-pub(crate) fn bytes<T: ArrayElement, D: Dimension>(
-    values: ArrayView<'_, T, D>,
-    present: Option<ArrayView<'_, bool, D>>,
-    role: &'static str,
-) -> BindingResult<Vec<u8>> {
-    if !T::BYTE {
-        return Err(unsupported::<T>(role));
-    }
-    crate::snapshot::values(values, present, ArrayElement::byte, role)?
-        .into_iter()
-        .enumerate()
-        .map(|(slot, value)| {
-            value.ok_or_else(|| binding(role, format!("missing byte at logical slot {slot}")))
-        })
-        .collect()
-}
 macro_rules! source_ids {
     ($dim:ty) => {
         impl<T: ArrayElement> SourceRowsInput for ArrayView<'_, T, $dim> {

@@ -1,12 +1,11 @@
-//! Exact bytes and native mapping declarations, snapshotted at each binding.
+//! Opacity coefficients and native mapping declarations, snapshotted at each binding.
 use crate::error::{binding, BindingResult};
 use crate::input::sealed;
 use crate::{
-    binding::{ArrayElement, ArraySource, CategoryInput},
+    binding::{ArraySource, CategoryInput, NumericInput},
     scales::{AlphaEncoding, AlphaValues},
     CategoryValues,
 };
-use ndarray::ArrayView1;
 
 impl sealed::Sealed for AlphaEncoding {
     fn native_slots(&self) -> bool {
@@ -18,8 +17,8 @@ impl sealed::Sealed for AlphaValues {
         true
     }
 }
-impl sealed::Sealed for u8 {}
-/// Exact non-null u8 variables or already-materialized native alpha values.
+impl sealed::Sealed for f64 {}
+/// Numeric opacity variables or already-materialized native alpha values.
 pub trait AlphaValuesInput: sealed::Sealed {
     #[doc(hidden)]
     fn bind_alpha_values(self, source: Option<&dyn ArraySource>) -> BindingResult<AlphaValues>;
@@ -29,38 +28,13 @@ impl AlphaValuesInput for AlphaValues {
         Ok(self)
     }
 }
-impl AlphaValuesInput for u8 {
-    fn bind_alpha_values(self, _: Option<&dyn ArraySource>) -> BindingResult<AlphaValues> {
-        Ok(AlphaValues::new("Alpha", [self])?)
-    }
-}
-impl AlphaValuesInput for usize {
+impl<T: NumericInput> AlphaValuesInput for T {
     fn bind_alpha_values(self, source: Option<&dyn ArraySource>) -> BindingResult<AlphaValues> {
-        let source = crate::source::lookup(source, self, "alpha bytes")?;
-        let values = source.byte_column(self, "alpha bytes")?;
-        Ok(AlphaValues::new(
-            crate::source::identity(Some(source), self, "alpha bytes")?,
-            values,
-        )?)
+        let values = self.bind_numeric(source, "Alpha")?;
+        Ok(AlphaValues::try_from(values)?)
     }
 }
-impl<T: ArrayElement> AlphaValuesInput for ArrayView1<'_, T> {
-    fn bind_alpha_values(self, _: Option<&dyn ArraySource>) -> BindingResult<AlphaValues> {
-        Ok(AlphaValues::new(
-            "Alpha",
-            crate::input::bytes(self, None, "alpha bytes")?,
-        )?)
-    }
-}
-impl<T: ArrayElement> AlphaValuesInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
-    fn bind_alpha_values(self, _: Option<&dyn ArraySource>) -> BindingResult<AlphaValues> {
-        Ok(AlphaValues::new(
-            "Alpha",
-            crate::input::bytes(self.0, Some(self.1), "alpha bytes")?,
-        )?)
-    }
-}
-/// Observation bytes or an unchanged native encoding; units remain native contracts.
+/// Observation coefficients or fixed opacity or an unchanged native encoding; units remain native contracts.
 pub trait AlphaInput: sealed::Sealed {
     #[doc(hidden)]
     fn bind_alpha(
@@ -80,57 +54,26 @@ impl AlphaInput for AlphaEncoding {
         Ok(self)
     }
 }
-fn observations(
-    input: impl AlphaValuesInput,
-    source: Option<&dyn ArraySource>,
-    expected: Option<usize>,
-    copies: usize,
-) -> BindingResult<AlphaEncoding> {
-    let copies = if input.native_slots() { 1 } else { copies };
-    Ok(AlphaEncoding::observations(expand(
-        input.bind_alpha_values(source)?,
-        expected,
-        copies,
-    )?))
-}
-impl AlphaInput for AlphaValues {
+impl AlphaInput for f64 {
     fn bind_alpha(
         self,
-        source: Option<&dyn ArraySource>,
-        expected: Option<usize>,
-        copies: usize,
+        _: Option<&dyn ArraySource>,
+        _: Option<usize>,
+        _: usize,
     ) -> BindingResult<AlphaEncoding> {
-        observations(self, source, expected, copies)
+        Ok(AlphaEncoding::fixed(self)?)
     }
 }
-impl AlphaInput for usize {
+impl<T: AlphaValuesInput> AlphaInput for T {
     fn bind_alpha(
         self,
         source: Option<&dyn ArraySource>,
         expected: Option<usize>,
         copies: usize,
     ) -> BindingResult<AlphaEncoding> {
-        observations(self, source, expected, copies)
-    }
-}
-impl<T: ArrayElement> AlphaInput for ArrayView1<'_, T> {
-    fn bind_alpha(
-        self,
-        source: Option<&dyn ArraySource>,
-        expected: Option<usize>,
-        copies: usize,
-    ) -> BindingResult<AlphaEncoding> {
-        observations(self, source, expected, copies)
-    }
-}
-impl<T: ArrayElement> AlphaInput for (ArrayView1<'_, T>, ArrayView1<'_, bool>) {
-    fn bind_alpha(
-        self,
-        source: Option<&dyn ArraySource>,
-        expected: Option<usize>,
-        copies: usize,
-    ) -> BindingResult<AlphaEncoding> {
-        observations(self, source, expected, copies)
+        let copies = if self.native_slots() { 1 } else { copies };
+        let values = expand(self.bind_alpha_values(source)?, expected, copies)?;
+        Ok(AlphaEncoding::observations(values))
     }
 }
 

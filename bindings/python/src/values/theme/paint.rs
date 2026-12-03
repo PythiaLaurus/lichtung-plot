@@ -53,7 +53,10 @@ impl PyDataOutlineTheme {
     }
 
     #[staticmethod]
-    fn mapped(width: f32, alpha: u8) -> PyResult<Self> {
+    fn mapped(
+        width: f32,
+        #[pyo3(from_py_with = crate::input::alpha_number)] alpha: f64,
+    ) -> PyResult<Self> {
         Ok(Self {
             native: core::theme::DataOutlineTheme::mapped(width, alpha).map_err(native_error)?,
         })
@@ -82,7 +85,7 @@ impl PyDataOutlineTheme {
     }
 
     #[getter]
-    fn mapped_alpha(&self) -> Option<u8> {
+    fn mapped_alpha(&self) -> Option<f64> {
         self.native.mapped_alpha()
     }
 
@@ -125,7 +128,7 @@ impl PyDataOutlineTheme {
             let alpha = if is_omitted(mapped_alpha) {
                 self.native.mapped_alpha().expect("mapped branch")
             } else {
-                mapped_alpha.extract()?
+                crate::input::alpha_number(mapped_alpha)?
             };
             Self::mapped(width, alpha)
         }
@@ -133,7 +136,7 @@ impl PyDataOutlineTheme {
 }
 
 theme_record!(PyDataFillTheme, "DataFillTheme", core::theme::DataFillTheme, "lichtung_plot.theme", {
-    fill_alpha: u8 => get_fill_alpha (u8) [scalar],
+    fill_alpha: &Bound<'_, PyAny> => get_fill_alpha (f64) [alpha],
     outline: Option<PyRef<'_, PyDataOutlineTheme>> = None => get_outline (Option<PyDataOutlineTheme>) [optional PyDataOutlineTheme],
 });
 
@@ -143,14 +146,14 @@ theme_record!(PyFixedFillTheme, "FixedFillTheme", core::theme::FixedFillTheme, "
 });
 
 theme_record!(PyPointTheme, "PointTheme", core::theme::PointTheme, "lichtung_plot.theme", {
-    fill_alpha: u8 => get_fill_alpha (u8) [scalar],
+    fill_alpha: &Bound<'_, PyAny> => get_fill_alpha (f64) [alpha],
     shape: &str => get_shape (PyResult<&'static str>) [choice point_shape point_shape_name],
     outline: Option<PyRef<'_, PyPointOutlineTheme>> = None => get_outline (Option<PyPointOutlineTheme>) [optional PyPointOutlineTheme],
 });
 
 theme_record!(PyDataLineTheme, "DataLineTheme", core::theme::DataLineTheme, "lichtung_plot.theme", {
     width: f32 => get_width (f32) [scalar],
-    alpha: u8 => get_alpha (u8) [scalar],
+    alpha: &Bound<'_, PyAny> => get_alpha (f64) [alpha],
     pattern: &str => get_pattern (PyResult<&'static str>) [choice line_pattern line_pattern_name],
 });
 

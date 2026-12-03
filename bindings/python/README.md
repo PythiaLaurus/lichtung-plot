@@ -165,7 +165,7 @@ from lichtung_plot.theme import LegendFrameTheme, OutlineTheme
 
 base = Theme.publication()
 frame = LegendFrameTheme(
-    fill=Color(255, 255, 255, alpha=204),
+    fill=Color(255, 255, 255, alpha=0.8),
     outline=OutlineTheme(color=Color(200, 200, 200), width=1.0),
     radius=RelativeSpacing.ratio(2, 11),
 )
@@ -234,8 +234,8 @@ Its synthetic values and supplied bounds are illustrative, not inferential resul
 
 Applicable families expose native observation/cell, explicit Single, keyed and
 generated-column alpha scopes; Histogram also supports bin selectors. Native
-lists/tuples contain checked byte integers, while foreign byte inputs require
-u8/UInt8. A length-one variable does not implicitly broadcast. Use the explicit
+lists/tuples and numeric foreign variables contain checked coefficients in [0,1].
+Booleans, missing/nonfinite data and out-of-range coefficients reject. A length-one variable does not implicitly broadcast. Use the explicit
 `_single(value=...)` or `_single(input=...)` form, and `_theme()` to reset.
 
 Numeric maps select one native linear, log10, threshold or continuous factory;

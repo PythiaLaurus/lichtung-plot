@@ -683,8 +683,8 @@ owner_api! {
             scope: ResultScopeArgs::Grid { facet_row, facet_column, facet_value }, unset,
         });
 
-        // D receives the original values and presence markers, including byte
-        // literals and map settings. Collection fields stay Bound -> Some(field):
+        // D receives the original values and presence markers, including opacity
+        // coefficients and map settings. Collection fields stay Bound -> Some(field):
         // an explicit Python None is not the omitted empty keys/facets case.
         fn point_alpha(input: &Bound<'_, PyAny>): PointAlpha =>
             input::point_alpha(slf.py(), config, roots,
@@ -1303,21 +1303,21 @@ owner_api! {
     fn point_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(PointAlpha, native, plot =>
-                plot.point_alpha(core::scales::AlphaEncoding::theme()))
+                plot.point_alpha(core::scales::AlphaEncoding::theme()).expect("validated theme alpha"))
         })
     }
 
     fn line_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(LineAlpha, native, plot =>
-                plot.line_alpha(core::scales::AlphaEncoding::theme()))
+                plot.line_alpha(core::scales::AlphaEncoding::theme()).expect("validated theme alpha"))
         })
     }
 
     fn fill_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(FillAlpha, native, plot =>
-                plot.fill_alpha(core::scales::AlphaEncoding::theme()))
+                plot.fill_alpha(core::scales::AlphaEncoding::theme()).expect("validated theme alpha"))
         })
     }
 

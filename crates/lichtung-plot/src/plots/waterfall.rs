@@ -136,7 +136,7 @@ mod geometry_tests {
                 else {
                     unreachable!("Waterfall coordinate intrinsic slot")
                 };
-                assert!(std::ptr::eq(value.get().unwrap(), cached));
+                assert!(std::ptr::eq(value.get().unwrap().as_ref(), cached));
                 crate::layout::plan_root(
                     source.description().sizing_request(),
                     |stage| Root::prepare(RootSource::Plot(source.description()), stage),
@@ -189,7 +189,7 @@ mod geometry_tests {
                                 if message == "row source belongs to a different source or operation"
                         ));
                         assert_eq!(ANNOTATION_PLAN_CALLS.with(Cell::get), before + 1);
-                        assert!(std::ptr::eq(value.get().unwrap(), cached));
+                        assert!(std::ptr::eq(value.get().unwrap().as_ref(), cached));
                         witnessed = true;
                         Ok(crate::layout::MeasuredLayout::new(
                             assigned_b.assigned_size()?,

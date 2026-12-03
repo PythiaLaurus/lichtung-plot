@@ -899,7 +899,17 @@ mod tests {
                     ["right", "left", "right", "left", "\u{10ffff}"],
                 )
                 .unwrap()],
-                crate::alpha::AlphaValues::new("bin confidence", [0, 128, 230, 64, 99]).unwrap(),
+                crate::alpha::AlphaValues::new(
+                    "bin confidence",
+                    [
+                        0.0,
+                        128.0 / 255.0,
+                        230.0 / 255.0,
+                        64.0 / 255.0,
+                        99.0 / 255.0,
+                    ],
+                )
+                .unwrap(),
             )
             .unwrap(),
         )
@@ -915,8 +925,8 @@ mod tests {
                 let panels = &inputs.plots;
                 assert_eq!(panels.len(), 2);
                 for (registered, (edges, alphas)) in panels.iter().zip([
-                    ([1.0_f64, 4.5, 8.0], [128, 64]),
-                    ([11.0_f64, 14.5, 18.0], [230, 0]),
+                    ([1.0_f64, 4.5, 8.0], [128.0 / 255.0, 64.0 / 255.0]),
+                    ([11.0_f64, 14.5, 18.0], [230.0 / 255.0, 0.0]),
                 ]) {
                     let crate::orchestrator::registration::PreparedFamily::Histogram(prepared) =
                         &registered.family
@@ -984,7 +994,7 @@ mod tests {
                             crate::NumericValues::new("upper", [4.5]),
                         ),
                         [crate::CategoryValues::new("panel", ["left"]).unwrap()],
-                        crate::alpha::AlphaValues::new("bin confidence", [0]).unwrap(),
+                        crate::alpha::AlphaValues::new("bin confidence", [0.0]).unwrap(),
                     )
                     .unwrap(),
                 );

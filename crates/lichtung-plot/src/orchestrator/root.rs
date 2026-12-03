@@ -244,10 +244,10 @@ pub(crate) enum CanvasAnchor {
 pub(crate) enum PlotIntrinsics {
     None,
     Coordinate {
-        value: std::sync::OnceLock<crate::layout::interior::coordinate::Intrinsics>,
+        value: std::sync::OnceLock<Box<crate::layout::interior::coordinate::Intrinsics>>,
     },
     Heatmap {
-        value: std::sync::OnceLock<crate::plots::heatmap::HeatmapIntrinsicCache>,
+        value: std::sync::OnceLock<Box<crate::plots::heatmap::HeatmapIntrinsicCache>>,
     },
 }
 

@@ -295,10 +295,10 @@ fn validate_heatmap_annotation_label(value: &str, role: &str) -> Result<(), crat
 /// ```
 /// use lichtung_plot::{Color, plots::DumbbellEndpoints};
 /// let endpoints = DumbbellEndpoints::new(
-///     "Before", Color::rgba(20, 80, 140, 128), "After", Color::rgb(180, 60, 40),
+///     "Before", Color::rgba(20, 80, 140, 128.0 / 255.0)?, "After", Color::rgb(180, 60, 40),
 /// )?;
-/// assert_eq!(endpoints.left_color().get_alpha(), 128);
-/// assert_eq!(endpoints.right_color().get_alpha(), 255);
+/// assert_eq!(endpoints.left_color().get_alpha(), 128.0 / 255.0);
+/// assert_eq!(endpoints.right_color().get_alpha(), 1.0);
 /// # Ok::<(), lichtung_plot::Error>(())
 /// ```
 ///

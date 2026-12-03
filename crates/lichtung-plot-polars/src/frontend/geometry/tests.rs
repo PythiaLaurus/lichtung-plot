@@ -74,13 +74,13 @@ fn raincloud_geometry_decodes_independent_keys_and_keeps_original_point_alpha_sc
         .point_alpha_linear(
             &Series::new("confidence".into(), [0., 230., 128.]),
             (0., 255.),
-            (0, 255),
+            (0.0, 1.0),
         )
         .unwrap();
     assert!(matches!(
         adapted
             .clone()
-            .point_alpha_linear("q1", (0., 255.), (0, 255)),
+            .point_alpha_linear("q1", (0., 255.), (0.0, 1.0)),
         Err(AdapterError::Length {
             expected: 3,
             actual: 2,
@@ -90,17 +90,17 @@ fn raincloud_geometry_decodes_independent_keys_and_keeps_original_point_alpha_sc
     assert!(matches!(
         adapted
             .clone()
-            .point_alpha_linear("y", (0., 255.), (0, 255)),
+            .point_alpha_linear("y", (0., 255.), (0.0, 1.0)),
         Err(AdapterError::Lookup { .. })
     ));
     let adapted = adapted
         .line_alpha_keyed_map(
             [("category", "group"), ("cohort", "hue")],
             &Series::new("quality".into(), [0.25, 0.75]),
-            |values| AlphaValues::linear(values, (0., 1.), (80, 240)),
+            |values| AlphaValues::linear(values, (0., 1.), (80.0 / 255.0, 240.0 / 255.0)),
         )
         .unwrap()
-        .fill_alpha_single(180u8)
+        .fill_alpha(180.0 / 255.0)
         .unwrap();
     assert_hue_title_forwarding(&adapted);
     let native: Plot<kind::Raincloud> = adapted.labels(crate::formatting::Labels::raw()).into();

@@ -105,8 +105,9 @@ fn check_output(environment: &PreparedFontEnvironment, measured: &ResolvedTextPl
         })
         .unwrap();
     let actual = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
-    // The same frozen paths, not an independently shaped text scene, must be
-    // exactly what PNG rasterizes.
+    // The same frozen paths, not an independently shaped text scene, must
+    // determine the raster's geometry. The independent 8-bit compositor may
+    // differ by one sample when overlapping glyph coverage rounds separately.
     let tree = resvg::usvg::Tree::from_data(&outlined, &resvg::usvg::Options::default()).unwrap();
     let mut expected = resvg::tiny_skia::Pixmap::new(160, 120).unwrap();
     resvg::render(
@@ -114,9 +115,31 @@ fn check_output(environment: &PreparedFontEnvironment, measured: &ResolvedTextPl
         resvg::tiny_skia::Transform::identity(),
         &mut expected.as_mut(),
     );
+    assert_eq!(
+        (actual.width(), actual.height()),
+        (expected.width(), expected.height())
+    );
+    let largest_sample_difference = actual
+        .data()
+        .iter()
+        .zip(expected.data())
+        .map(|(&actual, &expected)| actual.abs_diff(expected))
+        .max()
+        .unwrap();
     assert!(
-        actual.data() == expected.data(),
-        "PNG pixels must match the frozen outlined scene"
+        largest_sample_difference <= 1,
+        "PNG samples differ beyond device rounding"
+    );
+    assert!(
+        actual
+            .pixels()
+            .iter()
+            .zip(expected.pixels())
+            .all(|(actual, expected)| {
+                (actual.alpha() == 0) == (expected.alpha() == 0)
+                    && (actual.alpha() == 255) == (expected.alpha() == 255)
+            }),
+        "PNG must preserve the frozen outlined scene's painted and fully covered pixels"
     );
     assert_eq!(canonical::planning_counts(), before);
 }

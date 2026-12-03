@@ -1,9 +1,9 @@
 //! Construction is the only application-function boundary. All consumers retain
-//! final bytes, scientific membership, numeric text and complete mapping recipes.
+//! final coefficients, scientific membership, numeric text and complete mapping recipes.
 
 use super::{
-    collect_input, numeric_key, validated_name, AlphaDeclaration, AlphaMembers, AlphaValues,
-    ContinuousRule,
+    collect_input, numeric_key, validated_alpha, validated_name, AlphaDeclaration, AlphaMembers,
+    AlphaValues, ContinuousRule,
 };
 use crate::data::source::{collect_source, copy_source_string, reserve_source, sort_source_by};
 use crate::numeric::{mapping::normalized_fraction, set::guide_presentation};
@@ -69,8 +69,8 @@ fn evaluations(
     members: &[u64],
     representatives: &[f64],
     domain: (f64, f64),
-    mut evaluate: impl FnMut(f64) -> Result<u8>,
-) -> Result<Vec<(u64, u8)>> {
+    mut evaluate: impl FnMut(f64) -> Result<f64>,
+) -> Result<Vec<(u64, f64)>> {
     let mut keys = collect_source(
         members
             .iter()
@@ -88,34 +88,32 @@ fn evaluations(
     )
 }
 
-fn evaluated(table: &[(u64, u8)], key: u64) -> u8 {
+fn evaluated(table: &[(u64, f64)], key: u64) -> f64 {
     let index = table
         .binary_search_by(|(value, _)| f64::from_bits(*value).total_cmp(&f64::from_bits(key)))
         .expect("validated materialized alpha coordinate");
     table[index].1
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the rounded finite integer is checked against the complete byte range before conversion"
-)]
-fn quantize(fraction: f64, range: (u8, u8)) -> Result<u8> {
-    let value = (f64::from(range.0) + fraction * (f64::from(range.1) - f64::from(range.0)))
-        .round_ties_even();
-    if !value.is_finite() || !(0.0..=255.0).contains(&value) {
-        return Err(Error::Data("mapped alpha is outside the byte range".into()));
-    }
-    Ok(value as u8)
+fn interpolate(fraction: f64, range: (f64, f64)) -> Result<f64> {
+    let value = if fraction <= 0.0 || range.0.to_bits() == range.1.to_bits() {
+        range.0
+    } else if fraction >= 1.0 {
+        range.1
+    } else {
+        (1.0 - fraction) * range.0 + fraction * range.1
+    };
+    validated_alpha(value)
 }
 
 pub(super) fn builtin(
     source: &NumericValues,
     raw_domain: (f64, f64),
-    range: (u8, u8),
+    range: (f64, f64),
     logarithmic: bool,
 ) -> Result<AlphaValues> {
     let domain = domain(raw_domain)?;
+    let range = (validated_alpha(range.0)?, validated_alpha(range.1)?);
     let name = validated_name(copy_source_string(source.name())?)?;
     let coordinates = if logarithmic {
         if domain.0 <= 0.0 {
@@ -160,7 +158,7 @@ pub(super) fn builtin(
             };
             normalized_fraction(coordinates, coordinate)?
         };
-        quantize(fraction, range)
+        interpolate(fraction, range)
     })?;
     let rule = if logarithmic {
         ContinuousRule::Log10 {
@@ -176,14 +174,16 @@ pub(super) fn builtin(
 pub(super) fn continuous(
     source: &NumericValues,
     raw_domain: (f64, f64),
-    mut f: impl FnMut(f64) -> u8,
+    mut f: impl FnMut(f64) -> f64,
 ) -> Result<AlphaValues> {
     let domain = domain(raw_domain)?;
     let name = validated_name(copy_source_string(source.name())?)?;
     let members = numeric_members(source, false)?;
     let representatives = representatives(domain)?;
     let examples = guide_presentation(&representatives, None)?;
-    let table = evaluations(&members, &representatives, domain, |value| Ok(f(value)))?;
+    let table = evaluations(&members, &representatives, domain, |value| {
+        validated_alpha(f(value))
+    })?;
     finish_continuous(
         name,
         members,
@@ -198,9 +198,9 @@ fn finish_continuous(
     name: String,
     members: Vec<u64>,
     domain: (f64, f64),
-    rule: impl FnOnce(Vec<(u64, u8)>) -> ContinuousRule,
+    rule: impl FnOnce(Vec<(u64, f64)>) -> ContinuousRule,
     examples: crate::numeric::set::FormattedSet,
-    table: Vec<(u64, u8)>,
+    table: Vec<(u64, f64)>,
 ) -> Result<AlphaValues> {
     let values = collect_source(
         members
@@ -228,7 +228,7 @@ fn finish_continuous(
 
 pub(super) fn categorical(
     source: &CategoryValues,
-    mut f: impl FnMut(&str) -> u8,
+    mut f: impl FnMut(&str) -> f64,
 ) -> Result<AlphaValues> {
     let name = validated_name(copy_source_string(source.name())?)?;
     // Validate the complete source before invoking any application function.
@@ -247,7 +247,7 @@ pub(super) fn categorical(
     let members = collect_source(raw.iter().map(|category| Ok(indices[category])))?;
     let entries = collect_source(source.levels().iter().map(|category| {
         let retained = copy_source_string(category)?;
-        Ok((retained, f(category)))
+        Ok((retained, validated_alpha(f(category))?))
     }))?;
     let values = collect_source(members.iter().map(|&index| Ok(entries[index].1)))?;
     AlphaValues::from_parts(
@@ -261,7 +261,7 @@ pub(super) fn categorical(
 pub(super) fn threshold(
     source: &NumericValues,
     boundaries: impl IntoIterator<Item = f64>,
-    alphas: impl IntoIterator<Item = u8>,
+    alphas: impl IntoIterator<Item = f64>,
 ) -> Result<AlphaValues> {
     let name = validated_name(copy_source_string(source.name())?)?;
     let boundaries = collect_input(boundaries)?;
@@ -272,10 +272,10 @@ pub(super) fn threshold(
             "alpha thresholds must be finite and strictly ascending".into(),
         ));
     }
-    let alphas = collect_input(alphas)?;
+    let alphas = collect_source(alphas.into_iter().map(validated_alpha))?;
     if boundaries.len().checked_add(1) != Some(alphas.len()) {
         return Err(Error::Data(
-            "alpha thresholds require one more byte than boundaries".into(),
+            "alpha thresholds require one more coefficient than boundaries".into(),
         ));
     }
     let source_members = numeric_members(source, false)?;

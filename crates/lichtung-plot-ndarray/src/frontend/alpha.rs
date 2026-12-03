@@ -44,7 +44,7 @@ macro_rules! alpha_target {
         $single:ident,$single_map:ident,$single_categories:ident,$keyed:ident,$keyed_data:ident,$keyed_map:ident,$keyed_map_data:ident,
         $keyed_categories:ident,$keyed_categories_data:ident,$columns:ident,$columns_data:ident,$columns_map:ident,$columns_map_data:ident,$columns_categories:ident,$columns_categories_data:ident) => {
         impl<K: kind::$cap> PlotAdapter<'_, K> {
-            /// Bind observation bytes or pass through a native encoding without reinterpretation.
+            /// Bind observation coefficients or pass through a native encoding without reinterpretation.
             pub fn $base(
                 mut self,
                 input: impl AlphaInput,
@@ -54,16 +54,16 @@ macro_rules! alpha_target {
                     self.alpha_len(),
                     self.row_copies(),
                 )?;
-                self.plot = self.plot.$base(encoding);
+                self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
-            /// Bind already-expanded bytes without repeating source rows.
+            /// Bind already-expanded coefficients without repeating source rows.
             pub fn $cells(
                 mut self,
                 input: impl AlphaInput,
             ) -> std::result::Result<Self, AdapterError> {
                 let encoding = input.bind_alpha(self.source.as_deref(), self.alpha_len(), 1)?;
-                self.plot = self.plot.$base(encoding);
+                self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
             /// Materialize the native linear declaration on the bound numeric variable.
@@ -71,7 +71,7 @@ macro_rules! alpha_target {
                 self,
                 input: impl NumericInput,
                 domain: (f64, f64),
-                range: (u8, u8),
+                range: (f64, f64),
             ) -> std::result::Result<Self, AdapterError> {
                 self.$map(input, |values| AlphaValues::linear(values, domain, range))
             }
@@ -125,7 +125,7 @@ macro_rules! alpha_target {
                     mapped_categories(self.source.as_deref(), input, mapper, 1, self.alpha_len())?;
                 self.$base(AlphaEncoding::observations(values))
             }
-            /// Explicitly broadcast a u8 literal or exactly one bound alpha value.
+            /// Explicitly broadcast exactly one bound alpha value.
             pub fn $single(
                 self,
                 input: impl AlphaValuesInput,

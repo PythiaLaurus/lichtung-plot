@@ -1,39 +1,60 @@
 use super::*;
 
 #[test]
-fn linear_alpha_quantizes_once_with_even_ties_and_preserves_extreme_endpoints() {
+fn all_alpha_factories_check_the_same_coefficient_range() {
+    let values = AlphaValues::new("actual", [0.0, 0.5, 128.0 / 255.0, 1.0]).unwrap();
+    assert_eq!(values.values(), &[0.0, 0.5, 128.0 / 255.0, 1.0]);
+    assert_ne!(values.get(1), values.get(2));
+    let source = NumericValues::new("confidence", [0.0, 0.5, 1.0]);
+    let categories = CategoryValues::new("class", ["A", "B"]).unwrap();
+    for invalid in [-0.1, 1.01, 195.0, f64::NAN, f64::INFINITY] {
+        assert!(AlphaValues::new("invalid", [invalid]).is_err());
+        assert!(AlphaValues::try_from(NumericValues::new("invalid", [invalid])).is_err());
+        assert!(AlphaValues::linear(source.clone(), (0.0, 1.0), (0.0, invalid)).is_err());
+        assert!(AlphaValues::continuous(source.clone(), (0.0, 1.0), |_| invalid).is_err());
+        assert!(AlphaValues::threshold(source.clone(), [], [invalid]).is_err());
+        assert!(AlphaValues::categorical(categories.clone(), |_| invalid).is_err());
+    }
+    assert!(AlphaValues::try_from(NumericValues::nullable("missing", [None])).is_err());
+    assert!(!AlphaValues::categorical(categories.clone(), |_| 0.5)
+        .unwrap()
+        .same_declaration(&AlphaValues::categorical(categories, |_| 128.0 / 255.0).unwrap()));
+}
+
+#[test]
+fn linear_alpha_preserves_coefficients_without_quantization() {
     let source = NumericValues::new("confidence", [-1.0, 0.0, 0.25, 0.5, 0.75, 1.0, 2.0]);
-    let alpha = AlphaValues::linear(source.clone(), (0.0, 1.0), (0, 255)).unwrap();
-    assert_eq!(alpha.data.values, [0, 0, 64, 128, 191, 255, 255]);
+    let alpha = AlphaValues::linear(source.clone(), (0.0, 1.0), (0.0, 1.0)).unwrap();
+    assert_eq!(alpha.data.values, [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
     assert_eq!(alpha.semantics(), AlphaSemantics::Continuous);
     assert_eq!(
-        AlphaValues::linear(source.clone(), (0.0, 1.0), (255, 0))
+        AlphaValues::linear(source.clone(), (0.0, 1.0), (1.0, 0.0))
             .unwrap()
             .data
             .values,
-        [255, 255, 191, 128, 64, 0, 0],
+        [1.0, 1.0, 0.75, 0.5, 0.25, 0.0, 0.0],
     );
     assert_eq!(
-        AlphaValues::linear(source, (0.0, 1.0), (17, 17))
+        AlphaValues::linear(source, (0.0, 1.0), (0.125, 0.125))
             .unwrap()
             .data
             .values,
-        [17; 7],
+        [0.125; 7],
     );
     let middle = NumericValues::new("middle", [0.5; 2]);
     assert_eq!(
-        AlphaValues::linear(middle.clone(), (0.0, 1.0), (0, 1))
+        AlphaValues::linear(middle.clone(), (0.0, 1.0), (0.0, 0.5))
             .unwrap()
             .data
             .values,
-        [0, 0]
+        [0.25, 0.25]
     );
     assert_eq!(
-        AlphaValues::linear(middle, (0.0, 1.0), (1, 2))
+        AlphaValues::linear(middle, (0.0, 1.0), (0.25, 0.75))
             .unwrap()
             .data
             .values,
-        [2, 2]
+        [0.5, 0.5]
     );
     let extreme = AlphaValues::linear(
         NumericValues::new(
@@ -41,25 +62,25 @@ fn linear_alpha_quantizes_once_with_even_ties_and_preserves_extreme_endpoints() 
             [-f64::MAX, -f64::MAX / 2.0, 0.0, f64::MAX / 2.0, f64::MAX],
         ),
         (-f64::MAX, f64::MAX),
-        (0, 255),
+        (0.0, 1.0),
     )
     .unwrap();
-    assert_eq!(extreme.data.values, [0, 64, 128, 191, 255]);
+    assert_eq!(extreme.data.values, [0.0, 0.25, 0.5, 0.75, 1.0]);
     let tiny = f64::from_bits(1);
     let subnormal = AlphaValues::linear(
         NumericValues::new("tiny", [0.0, tiny, f64::from_bits(2)]),
         (0.0, f64::from_bits(2)),
-        (0, 255),
+        (0.0, 1.0),
     )
     .unwrap();
-    assert_eq!(subnormal.data.values, [0, 128, 255]);
+    assert_eq!(subnormal.data.values, [0.0, 0.5, 1.0]);
     let adjacent = AlphaValues::linear(
         NumericValues::new("adjacent", [1.0, 1.0_f64.next_up()]),
         (1.0, 1.0_f64.next_up()),
-        (7, 213),
+        (0.125, 0.875),
     )
     .unwrap();
-    assert_eq!(adjacent.data.values, [7, 213]);
+    assert_eq!(adjacent.data.values, [0.125, 0.875]);
     let AlphaDeclaration::Continuous {
         examples, alphas, ..
     } = adjacent.declaration.as_ref()
@@ -68,7 +89,7 @@ fn linear_alpha_quantizes_once_with_even_ties_and_preserves_extreme_endpoints() 
     };
     assert_eq!(examples.members.len(), 2);
     assert_ne!(examples.labels[0], examples.labels[1]);
-    assert_eq!(alphas, &[7, 213]);
+    assert_eq!(alphas, &[0.125, 0.875]);
     for domain in [
         (1.0, 1.0),
         (2.0, 1.0),
@@ -76,7 +97,7 @@ fn linear_alpha_quantizes_once_with_even_ties_and_preserves_extreme_endpoints() 
         (0.0, f64::INFINITY),
     ] {
         assert!(matches!(
-            AlphaValues::linear(NumericValues::new("invalid", []), domain, (0, 255)),
+            AlphaValues::linear(NumericValues::new("invalid", []), domain, (0.0, 1.0)),
             Err(Error::Data(_))
         ));
     }
@@ -89,7 +110,7 @@ fn linear_alpha_quantizes_once_with_even_ties_and_preserves_extreme_endpoints() 
         let error = AlphaValues::linear(
             NumericValues::nullable("invalid", [Some(0.5), bad]),
             (0.0, 1.0),
-            (0, 255),
+            (0.0, 1.0),
         )
         .unwrap_err();
         assert!(matches!(error, Error::Data(_)));
@@ -112,10 +133,10 @@ fn log_alpha_maps_positive_coordinates_without_broadening_or_losing_clipped_memb
             [0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0, 100_000.0],
         ),
         (1.0, 10000.0),
-        (0, 255),
+        (0.0, 1.0),
     )
     .unwrap();
-    assert_eq!(alpha.data.values, [0, 0, 64, 128, 191, 255, 255]);
+    assert_eq!(alpha.data.values, [0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
     assert_eq!(
         alpha.data.members,
         AlphaMembers::Numeric(
@@ -135,7 +156,7 @@ fn log_alpha_maps_positive_coordinates_without_broadening_or_losing_clipped_memb
     };
     assert_eq!(*domain, [1.0_f64.to_bits(), 10000.0_f64.to_bits()]);
     assert!(
-        matches!(rule, ContinuousRule::Log10 { range: (0, 255), coordinates } if *coordinates == [0, 4.0_f64.to_bits()])
+        matches!(rule, ContinuousRule::Log10 { range: (0.0, 1.0), coordinates } if *coordinates == [0, 4.0_f64.to_bits()])
     );
     // Explanation coordinates are original-domain midpoints, not exponent quarters.
     assert_eq!(
@@ -146,13 +167,13 @@ fn log_alpha_maps_positive_coordinates_without_broadening_or_losing_clipped_memb
     let extreme = AlphaValues::log10(
         NumericValues::new("extreme", [f64::from_bits(1), f64::MAX]),
         (f64::from_bits(1), f64::MAX),
-        (255, 0),
+        (1.0, 0.0),
     )
     .unwrap();
-    assert_eq!(extreme.data.values, [255, 0]);
+    assert_eq!(extreme.data.values, [1.0, 0.0]);
     for domain in [(0.0, 1.0), (-1.0, 10.0), (f64::MAX.next_down(), f64::MAX)] {
         assert!(matches!(
-            AlphaValues::log10(NumericValues::new("bad", []), domain, (0, 255)),
+            AlphaValues::log10(NumericValues::new("bad", []), domain, (0.0, 1.0)),
             Err(Error::Data(_))
         ));
     }
@@ -167,7 +188,7 @@ fn log_alpha_maps_positive_coordinates_without_broadening_or_losing_clipped_memb
         let error = AlphaValues::log10(
             NumericValues::nullable("bad", [Some(10.0), bad]),
             (1.0, 100.0),
-            (0, 255),
+            (0.0, 1.0),
         )
         .unwrap_err();
         assert!(matches!(error, Error::Data(_)));
@@ -184,9 +205,9 @@ fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_ex
         |value| {
             calls.push(value.to_bits());
             if value < 0.5 {
-                0
+                0.0
             } else {
-                230
+                230.0 / 255.0
             }
         },
     )
@@ -195,7 +216,10 @@ fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_ex
         calls,
         [0.0_f64, 0.125, 0.25, 0.5, 0.75, 1.0].map(f64::to_bits)
     );
-    assert_eq!(alpha.data.values, [230, 0, 0, 0, 0, 230, 0]);
+    assert_eq!(
+        alpha.data.values,
+        [230.0 / 255.0, 0.0, 0.0, 0.0, 0.0, 230.0 / 255.0, 0.0]
+    );
     assert_eq!(
         alpha.data.members,
         AlphaMembers::Numeric(
@@ -215,7 +239,10 @@ fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_ex
     };
     assert_eq!(table.iter().map(|&(key, _)| key).collect::<Vec<_>>(), calls);
     assert_eq!(examples.labels, ["0", "0.25", "0.5", "0.75", "1"]);
-    assert_eq!(alphas, &[0, 0, 230, 230, 230]);
+    assert_eq!(
+        alphas,
+        &[0.0, 0.0, 230.0 / 255.0, 230.0 / 255.0, 230.0 / 255.0]
+    );
     let _ = alpha.clone().select([1, 0, 1]).unwrap();
     assert_eq!(calls.len(), 6);
     for source in [
@@ -224,7 +251,7 @@ fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_ex
     ] {
         let error = AlphaValues::continuous(source, (0.0, 1.0), |_| {
             calls.push(99);
-            255
+            1.0
         })
         .unwrap_err();
         assert!(matches!(error, Error::Data(_)));
@@ -233,7 +260,7 @@ fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_ex
     assert!(
         AlphaValues::continuous(NumericValues::new("bad", [0.25]), (1.0, 1.0), |_| {
             calls.push(99);
-            255
+            1.0
         })
         .is_err()
     );
@@ -241,7 +268,7 @@ fn custom_continuous_materializes_each_sorted_clamped_coordinate_and_truthful_ex
     let mut empty_calls = Vec::new();
     let empty = AlphaValues::continuous(NumericValues::new("empty", []), (0.0, 1.0), |x| {
         empty_calls.push(x.to_bits());
-        0
+        0.0
     })
     .unwrap();
     assert!(empty.is_empty());
@@ -259,16 +286,19 @@ fn categorical_alpha_owns_first_observed_raw_categories_and_rejects_nulls_before
     let alpha = AlphaValues::categorical(source, |raw| {
         calls.push(raw.to_owned());
         match raw {
-            "A  B" => 0,
-            "é" => 170,
-            "A B" => 90,
-            _ => 255,
+            "A  B" => 0.0,
+            "é" => 170.0 / 255.0,
+            "A B" => 90.0 / 255.0,
+            _ => 1.0,
         }
     })
     .unwrap();
     assert_eq!(calls, ["A  B", "é", "A B", "e\u{301}"]);
     assert_eq!(alpha.semantics(), AlphaSemantics::Categorical);
-    assert_eq!(alpha.data.values, [0, 170, 90, 255, 0]);
+    assert_eq!(
+        alpha.data.values,
+        [0.0, 170.0 / 255.0, 90.0 / 255.0, 1.0, 0.0]
+    );
     assert_eq!(
         alpha.data.members,
         AlphaMembers::Categorical(vec![0, 1, 2, 3, 0])
@@ -284,7 +314,7 @@ fn categorical_alpha_owns_first_observed_raw_categories_and_rejects_nulls_before
         calls
     );
     let selected = alpha.select([3, 0, 3]).unwrap();
-    assert_eq!(selected.data.values, [255, 0, 255]);
+    assert_eq!(selected.data.values, [1.0, 0.0, 1.0]);
     assert_eq!(
         selected.data.members,
         AlphaMembers::Categorical(vec![3, 0, 3])
@@ -294,7 +324,7 @@ fn categorical_alpha_owns_first_observed_raw_categories_and_rejects_nulls_before
         CategoryValues::nullable("bad", [Some("valid"), None]).unwrap(),
         |raw| {
             calls.push(raw.to_owned());
-            123
+            123.0 / 255.0
         },
     )
     .unwrap_err();
@@ -305,7 +335,7 @@ fn categorical_alpha_owns_first_observed_raw_categories_and_rejects_nulls_before
         CategoryValues::new("empty", std::iter::empty::<&str>()).unwrap(),
         |_| {
             calls.push("unexpected".into());
-            0
+            0.0
         },
     )
     .unwrap();
@@ -319,11 +349,14 @@ fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary
     let alpha = AlphaValues::threshold(
         NumericValues::new("signal", [-1.0, -0.0, 0.0, 0.5, 1.0, 2.0]),
         [0.0, 1.0],
-        [0, 90, 255],
+        [0.0, 90.0 / 255.0, 1.0],
     )
     .unwrap();
     assert_eq!(alpha.semantics(), AlphaSemantics::Threshold);
-    assert_eq!(alpha.data.values, [0, 90, 90, 90, 255, 255]);
+    assert_eq!(
+        alpha.data.values,
+        [0.0, 90.0 / 255.0, 90.0 / 255.0, 90.0 / 255.0, 1.0, 1.0]
+    );
     assert_eq!(
         alpha.data.members,
         AlphaMembers::Threshold(vec![
@@ -347,11 +380,15 @@ fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary
     );
     assert_eq!(labels, &["< 0", "[0, 1)", ">= 1"]);
     let selected = alpha.select([4, 0, 4]).unwrap();
-    assert_eq!(selected.data.values, [255, 0, 255]);
+    assert_eq!(selected.data.values, [1.0, 0.0, 1.0]);
     assert!(Arc::ptr_eq(&selected.declaration, &alpha.declaration));
-    let singleton =
-        AlphaValues::threshold(NumericValues::new("signal", [1.0, -1.0]), [], [17]).unwrap();
-    assert_eq!(singleton.data.values, [17, 17]);
+    let singleton = AlphaValues::threshold(
+        NumericValues::new("signal", [1.0, -1.0]),
+        [],
+        [17.0 / 255.0],
+    )
+    .unwrap();
+    assert_eq!(singleton.data.values, [17.0 / 255.0, 17.0 / 255.0]);
     let AlphaDeclaration::Threshold {
         boundaries, labels, ..
     } = singleton.declaration.as_ref()
@@ -363,7 +400,7 @@ fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary
     let close = AlphaValues::threshold(
         NumericValues::new("signal", []),
         [1.0, 1.0_f64.next_up()],
-        [0, 127, 255],
+        [0.0, 127.0 / 255.0, 1.0],
     )
     .unwrap();
     let AlphaDeclaration::Threshold {
@@ -385,16 +422,16 @@ fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary
         vec![-0.0, 0.0],
     ] {
         assert!(matches!(
-            AlphaValues::threshold(NumericValues::new("bad", []), boundaries, [0, 1, 2]),
+            AlphaValues::threshold(NumericValues::new("bad", []), boundaries, [0.0, 0.5, 1.0]),
             Err(Error::Data(_))
         ));
     }
-    assert!(AlphaValues::threshold(NumericValues::new("bad", []), [0.0], [1]).is_err());
+    assert!(AlphaValues::threshold(NumericValues::new("bad", []), [0.0], [1.0]).is_err());
     assert!(AlphaValues::threshold(NumericValues::new("bad", []), [], []).is_err());
     let error = AlphaValues::threshold(
         NumericValues::nullable("bad", [Some(0.5), None]),
         [0.0],
-        [0, 255],
+        [0.0, 1.0],
     )
     .unwrap_err();
     assert!(matches!(error, Error::Data(_)));

@@ -158,14 +158,10 @@ impl CoordinateLayoutInputs {
             round.observe_number(text.font_size)?;
             round.observe_count(text.weight as usize)?;
             round.observe_number(text.line_height_multiplier)?;
-            for channel in [
-                text.paint.red(),
-                text.paint.green(),
-                text.paint.blue(),
-                text.paint.get_alpha(),
-            ] {
+            for channel in [text.paint.red(), text.paint.green(), text.paint.blue()] {
                 round.observe_count(usize::from(channel))?;
             }
+            round.observe_number(text.paint.get_alpha())?;
         }
         for value in self.preferred_aspect {
             round.observe_count(usize::from(value))?;

@@ -14,5 +14,11 @@ pub enum Error {
     Render(String),
 }
 
+impl From<std::convert::Infallible> for Error {
+    fn from(value: std::convert::Infallible) -> Self {
+        match value {}
+    }
+}
+
 /// Result returned by plotting operations.
 pub type Result<T> = std::result::Result<T, Error>;

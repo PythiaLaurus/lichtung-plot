@@ -581,7 +581,11 @@ mod tests {
             .with_alpha(
                 AlphaTarget::Point,
                 crate::alpha::AlphaEncoding::observations(
-                    crate::alpha::AlphaValues::new("confidence", [230, 17, 90, 128]).unwrap(),
+                    crate::alpha::AlphaValues::new(
+                        "confidence",
+                        [230.0 / 255.0, 17.0 / 255.0, 90.0 / 255.0, 128.0 / 255.0],
+                    )
+                    .unwrap(),
                 ),
             )
             .x_limits(-2.0, 2.0)
@@ -629,7 +633,7 @@ mod tests {
                 .iter()
                 .map(|(_, style)| style.color.get_alpha())
                 .collect::<Vec<_>>(),
-            [17, 90, 128, 230]
+            [17.0 / 255.0, 90.0 / 255.0, 128.0 / 255.0, 230.0 / 255.0]
         );
     }
 }

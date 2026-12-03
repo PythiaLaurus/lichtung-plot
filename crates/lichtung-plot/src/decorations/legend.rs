@@ -167,16 +167,16 @@ impl ResolvedGuideKey {
         // and selected drawing share the same grammar and canonical materializer.
         let mut occupied = self.clone();
         if let Some(fill) = &mut occupied.fill {
-            fill.color = fill.color.alpha(255);
-            fill.stroke = fill.stroke.alpha(255);
+            fill.color = fill.color.with_alpha(1.0);
+            fill.stroke = fill.stroke.with_alpha(1.0);
         }
         if let Some(line) = &mut occupied.line {
-            line.color = line.color.alpha(255);
+            line.color = line.color.with_alpha(1.0);
         }
         if let Some(point) = &mut occupied.point {
-            point.color = point.color.alpha(255);
+            point.color = point.color.with_alpha(1.0);
             if let Some(outline) = &mut point.outline {
-                outline.color = outline.color.alpha(255);
+                outline.color = outline.color.with_alpha(1.0);
             }
         }
         occupied.visit_calls(metrics, Point2D::new(0.0, 0.0), |call| {
@@ -325,7 +325,7 @@ impl LegendFrameMetrics {
     fn style(&self) -> FillStyle {
         let (paint, width) = self
             .outline
-            .unwrap_or((crate::theme::Color::rgba(0, 0, 0, 0), 0.0));
+            .unwrap_or((crate::theme::Color::TRANSPARENT, 0.0));
         FillStyle::new(self.fill, paint, width)
     }
 }
@@ -681,9 +681,10 @@ impl Legend {
                 .into_iter()
                 .flatten()
             {
-                for channel in [paint.red(), paint.green(), paint.blue(), paint.get_alpha()] {
+                for channel in [paint.red(), paint.green(), paint.blue()] {
                     round.observe_count(usize::from(channel))?;
                 }
+                round.observe_number(paint.get_alpha())?;
             }
             round.observe_count(usize::from(frame.outline.is_some()))?;
             if let Some((_, width)) = frame.outline {

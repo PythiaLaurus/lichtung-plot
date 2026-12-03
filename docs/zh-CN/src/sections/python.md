@@ -72,18 +72,18 @@ Coefficient 估计标签、Waterfall 合计及 x／y 刻度生成。
 
 ### Alpha、独立观测与给定结果
 
-Alpha 是 `0..255` 的精确字节，不是浮点不透明度。原生 list／tuple 成员及字面值拒绝
-bool 和 float；外部字节变量要求 u8／UInt8。普通长度为一的变量不广播，
+Alpha 是有限的 `[0,1]` 不透明度系数。原生 list／tuple 和外部数值变量均采用同一尺度，
+拒绝 bool、缺值和非法系数。普通长度为一的变量不广播，
 需要广播时选择显式 `_single(...)` 形式；重置使用 `_theme()`，不是 `None`。
 数值映射在原生 `linear`、`log10`、`threshold`、`continuous` 工厂中选一个；
-分类映射使用标量 `mapper`。这些工厂保留原生图例声明及代表值，不只是最终字节。
+分类映射使用标量 `mapper`。这些工厂保留原生图例声明及代表值，不只是最终比例。
 语义键使用原始身份，不使用展示别名。
 
 Alpha mapper 在绑定时、外部借用结束后执行，不作为第九个持久回调存储。
 Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆盖度示例](#python-alpha)。
 
 Line 的 `point_layer(data=None, *, x, y, ...)` 独立绑定观测点，可附标签、Color、
-半径、字节 alpha 及整层 legend Text 指令。可选 `None` 表示未设置，
+半径、alpha 系数 及整层 legend Text 指令。可选 `None` 表示未设置，
 但显式 legend style／layout `None` 会清除相应指令；无 legend label 却给指令是不完整形式。
 Bar／HorizontalBar 则要求 category／value、完整 Color 和 u32 半径，可选定位系列；
 没有点标签、legend、layout 或独立 alpha 参数。图层的记录数和来源不继承主图。
@@ -159,7 +159,7 @@ Forest 通过显式状态标记不可用估计，不从 null 推断；Heatmap �
 
 ![Python 分类观测 alpha 与数值 Heatmap 单元 alpha](gallery/python-alpha/alpha-mappings.svg)
 
-Scatter mapper 将给定覆盖类别转成字节 alpha；Heatmap 用原生线性映射处理给定覆盖比例。
+Scatter mapper 将给定覆盖类别转成alpha 系数；Heatmap 用原生线性映射处理给定覆盖比例。
 信号数值和颜色仍与覆盖度分开。两种表达都不声称统计置信度，不删除观测，也不改变数值。
 
 ```python
