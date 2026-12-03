@@ -26,15 +26,10 @@ pub(super) fn measure(
     )
 }
 
-pub(super) fn select(
-    guide: &Legend,
-    body: PixelRect,
-    theme: &crate::text::TextRequestContext<'_, '_>,
-) -> Result<LegendDrawPlan, Error> {
+pub(super) fn select(guide: &Legend, body: PixelRect) -> Result<LegendDrawPlan, Error> {
     let bounds = guide.box_at(
-        body.x1 + theme.legend_outside_gap()?,
-        body.y0 + (body.height() - guide.compute_box_height()) / 2.0,
+        body.x1 + guide.metrics.outside_gap,
+        body.y0 + (body.height() - guide.allocation_height()) / 2.0,
     );
-    let (x, y) = bounds.anchor();
-    guide.select(x, y)
+    guide.select(bounds?)
 }

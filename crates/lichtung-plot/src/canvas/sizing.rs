@@ -300,11 +300,11 @@ pub(super) fn measured_preference(
         let panel = plan.panel_box;
         if guide.bounds.bottom >= panel.y1 || guide.bounds.top <= panel.y0 {
             height += crate::layout::kernel::required_length(
-                guide.legend.compute_box_height() + theme.legend_outside_gap()?,
+                guide.legend.allocation_height() + guide.legend.metrics.outside_gap,
             )?;
         } else if guide.bounds.left >= panel.x1 || guide.bounds.right <= panel.x0 {
             height = height.max(crate::layout::kernel::required_length(
-                guide.legend.compute_box_height(),
+                guide.legend.allocation_height(),
             )?);
         }
     }
@@ -656,14 +656,14 @@ pub(super) fn measure(
             gutters[index].2.right = gutters[index].2.right.max(alignment[1]);
         }
     }
-    let mut guide = (0.0, 0.0);
-    if let Some(slot) = &prepared.canvas_topology().shared_guide {
-        guide = crate::decorations::legend::Legend::natural_preference(&slot.descriptor, theme)?;
-    }
-    let guide_gap = if guide.0 > 0.0 {
-        theme.legend_shared_gap()?
+    let (guide, guide_gap) = if let Some(slot) = &prepared.canvas_topology().shared_guide {
+        use crate::decorations::legend::Legend;
+        (
+            Legend::natural_preference(&slot.descriptor, theme)?,
+            Legend::shared_gap(&slot.descriptor, theme)?,
+        )
     } else {
-        0.0
+        ((0.0, 0.0), 0.0)
     };
     let allocate = |width: Option<f64>, gutters: &[(usize, usize, EdgeSpaceRequirements)]| {
         fit::measured(super::tracks::allocate(

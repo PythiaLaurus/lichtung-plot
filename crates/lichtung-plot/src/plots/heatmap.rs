@@ -1469,7 +1469,7 @@ pub(crate) fn measure(
         cells: select_cells(prepared, levels, columns, rows, theme, &annotations)?,
         colorbar: colorbar
             .as_ref()
-            .map(|guide| guide::select(guide, panel, theme))
+            .map(|guide| guide::select(guide, panel))
             .transpose()?,
     };
     payload.validate_annotation_ink(theme, context.fit_scope())?;

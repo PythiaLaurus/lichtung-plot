@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::continuous::ColorContent;
 use super::discrete::{GuideSectionBody, PreparedGuide, PreparedGuideSection};
-use super::{Legend, LegendLayout, LegendMetrics, SectionLayout};
+use super::{GuidePlacement, Legend, LegendLayout, LegendMetrics, SectionLayout};
 use crate::layout::fit::{self, FitKind, FitOutcome, FitScope, PlanError};
 use crate::layout::kernel::{allocate_tracks, LayoutScalar, SpatialRounding, TrackSpec};
 use crate::layout::{AddressRole, ResolvedTextPlan, TextBlock};
@@ -266,17 +266,17 @@ impl Assignment {
         &self,
         content: [&ExactLength; 2],
         metrics: &LegendMetrics,
-        minimum: f64,
+        minimum: (f64, f64),
         scope: &FitScope,
     ) -> Result<(i64, i64), PlanError> {
         // Inner capacity is integral quanta. Preserve its complete requirement
         // before adding exact outer edges, including cancelling fractions.
         let width = metrics
             .outer_width(&length(hard(content[0])?)?)?
-            .max(minimum);
+            .max(minimum.0);
         let height = metrics
-            .outer_height(&length(hard(content[1])?)?, true)?
-            .max(minimum);
+            .outer_height(&length(hard(content[1])?)?)?
+            .max(minimum.1);
         if width > pixels(self.width) || self.height.is_some_and(|limit| height > pixels(limit)) {
             return Err(scope
                 .failure(
@@ -313,7 +313,7 @@ impl Assignment {
                 .into());
         }
         let inner_width = length(width)?
-            .subtract(&metrics.edge_reserve(false))
+            .subtract(&metrics.horizontal_reserve())
             .map(|value| value.round(SpatialRounding::Floor))
             .transpose()?
             .map_or(0, LayoutScalar::quanta);
@@ -321,7 +321,7 @@ impl Assignment {
             .map(|height| {
                 Ok::<_, Error>(
                     length(height)?
-                        .subtract(&metrics.edge_reserve(true))
+                        .subtract(&metrics.vertical_reserve())
                         .map(|value| value.round(SpatialRounding::Floor))
                         .transpose()?
                         .map_or(0, LayoutScalar::quanta),
@@ -580,7 +580,7 @@ fn stack_sections(
     assignment: &Assignment,
     horizontal: bool,
     metrics: &LegendMetrics,
-    frame_minimum: f64,
+    frame_minimum: (f64, f64),
     scope: &FitScope,
 ) -> Result<LegendLayout, PlanError> {
     let capacities = if horizontal {
@@ -723,7 +723,7 @@ fn measure_layout(
     compact: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     metrics: &LegendMetrics,
-    frame_minimum: f64,
+    frame_minimum: (f64, f64),
     compact_changes: &mut bool,
     scope: &FitScope,
 ) -> Result<LegendLayout, PlanError> {
@@ -786,13 +786,17 @@ pub(super) fn natural_preference(
     descriptor: &PreparedGuide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
-    let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme)?;
+    let (metrics, frame_minimum) = Legend::allocation_metrics(
+        descriptor,
+        theme,
+        GuidePlacement::Outside { horizontal: false },
+    )?;
     let intrinsic = guide_intrinsics(descriptor, theme, &metrics)?;
     // The text planner's conservative advance guard is a quantum, not a new
     // layout alternative. Include it once in the complete natural requirement.
     let width = metrics
         .outer_width(&length(hard(&preferred_content_width(&intrinsic)?)?)?)?
-        .max(frame_minimum);
+        .max(frame_minimum.0);
     let scope = FitScope::root();
     let assignment =
         Assignment::new((width, None), &metrics, &scope).map_err(PlanError::into_error)?;
@@ -816,7 +820,11 @@ pub(super) fn width_requirements(
     descriptor: &PreparedGuide,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<super::GuideWidths, Error> {
-    let (metrics, frame_minimum) = Legend::allocation_metrics(descriptor, theme)?;
+    let (metrics, frame_minimum) = Legend::allocation_metrics(
+        descriptor,
+        theme,
+        GuidePlacement::Outside { horizontal: false },
+    )?;
     let intrinsics = guide_intrinsics(descriptor, theme, &metrics)?;
     let mut title = 0;
     let mut minimum = length(0)?;
@@ -833,13 +841,13 @@ pub(super) fn width_requirements(
         }
     }
     Ok(super::GuideWidths {
-        title_minimum: metrics.outer_width(&length(title)?)?.max(frame_minimum),
+        title_minimum: metrics.outer_width(&length(title)?)?.max(frame_minimum.0),
         minimum: metrics
             .outer_width(&length(hard(&minimum)?)?)?
-            .max(frame_minimum),
+            .max(frame_minimum.0),
         preferred: metrics
             .outer_width(&length(hard(&preferred)?)?)?
-            .max(frame_minimum),
+            .max(frame_minimum.0),
         outside_gap: metrics.outside_gap,
     })
 }
@@ -866,7 +874,7 @@ fn preferred_content_width(intrinsics: &[SectionIntrinsics]) -> Result<ExactLeng
 pub(super) fn measure_assigned(
     descriptor: Arc<PreparedGuide>,
     available: (f64, Option<f64>),
-    horizontal: bool,
+    placement: GuidePlacement,
     compact: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     compact_changes: &mut bool,
@@ -875,7 +883,7 @@ pub(super) fn measure_assigned(
     cache::measure_assigned(
         descriptor,
         available,
-        horizontal,
+        placement,
         compact,
         theme,
         compact_changes,
@@ -886,7 +894,7 @@ pub(super) fn measure_assigned(
 fn measure_uncached(
     descriptor: Arc<PreparedGuide>,
     available: (f64, Option<f64>),
-    horizontal: bool,
+    placement: GuidePlacement,
     compact: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     compact_changes: &mut bool,
@@ -895,7 +903,19 @@ fn measure_uncached(
     if !compact {
         *compact_changes = false;
     }
-    let (metrics, frame_minimum) = Legend::allocation_metrics(&descriptor, theme)?;
+    let (metrics, frame_minimum) = Legend::allocation_metrics(&descriptor, theme, placement)?;
+    let available = match (placement, available.1) {
+        (GuidePlacement::Inside, Some(height)) if available.0 > 0.0 && height > 0.0 => {
+            let region = metrics.inside_region(crate::layout::PixelRect::new(
+                0.0,
+                available.0,
+                0.0,
+                height,
+            ))?;
+            (region.width(), Some(region.height()))
+        }
+        _ => available,
+    };
     let assignment = match Assignment::new(available, &metrics, scope) {
         Ok(value) => value,
         Err(PlanError::Fit(failure)) => return Ok(FitOutcome::Miss(failure)),
@@ -906,7 +926,7 @@ fn measure_uncached(
         &descriptor,
         &intrinsic,
         &assignment,
-        horizontal,
+        placement.horizontal(),
         compact,
         theme,
         &metrics,
@@ -925,10 +945,9 @@ fn measure_uncached(
         available_height: assignment.height,
         layout: Arc::new(layout),
     };
-    let bounds = legend.box_at(0.0, 0.0);
+    let bounds = legend.box_at(0.0, 0.0)?;
     let mut ink = crate::render::geometry::GeometrySnapshot::new();
-    let (x, y) = bounds.anchor();
-    legend.visit_calls(x, y, |call| call.geometry(&mut ink))?;
+    legend.visit_calls(bounds, |call| call.geometry(&mut ink))?;
     if ink.bounds().iter().any(|ink| {
         ink.left < bounds.left
             || ink.right > bounds.right

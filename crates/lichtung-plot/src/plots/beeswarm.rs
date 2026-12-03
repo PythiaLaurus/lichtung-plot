@@ -678,7 +678,7 @@ pub(crate) fn measure(
         domain_expansions: [None; 2],
         colorbar: colorbar
             .as_ref()
-            .map(|guide| select_colorbar(guide, panel, theme))
+            .map(|guide| select_colorbar(guide, panel))
             .transpose()?,
     };
     let geometry = payload.geometry()?;
@@ -817,14 +817,12 @@ impl BeeswarmPayload {
 fn select_colorbar(
     guide: &crate::decorations::legend::Legend,
     panel: PixelRect,
-    theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<crate::decorations::legend::LegendDrawPlan, Error> {
     let bounds = guide.box_at(
-        panel.x1 + theme.legend_outside_gap()?,
-        panel.y0 + (panel.height() - guide.compute_box_height()) / 2.0,
+        panel.x1 + guide.metrics.outside_gap,
+        panel.y0 + (panel.height() - guide.allocation_height()) / 2.0,
     );
-    let (x, y) = bounds.anchor();
-    guide.select(x, y)
+    guide.select(bounds?)
 }
 
 mod packing;

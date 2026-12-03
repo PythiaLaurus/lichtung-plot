@@ -4,7 +4,7 @@ use crate::Error;
 
 use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideConsumption};
 use crate::decorations::legend::discrete::GuideSlot;
-use crate::decorations::legend::{Legend, LegendBox};
+use crate::decorations::legend::{GuidePlacement, Legend, LegendBox};
 use crate::layout::fit::{FitFailure, FitScope};
 use crate::layout::interior::{ClearanceAxis, DomainExpansion, InteriorReserveRequest};
 use crate::layout::kernel::{FeedbackKind, FeedbackRound, FitKind, FrameRequirements};
@@ -266,7 +266,7 @@ pub(crate) fn place_outside_legend(
     let frame = AssignedGuideFrame::new(position, minimum_body, legend.metrics.outside_gap);
     let panel_box = match frame.assign_fit(
         cell,
-        Some((legend.compute_box_width(), legend.compute_box_height())),
+        Some((legend.allocation_width(), legend.allocation_height())),
         [0.0; 4],
         scope,
     )? {
@@ -283,7 +283,7 @@ pub(crate) fn place_outside_legend(
         panel_box,
         panel_box,
         &[],
-    );
+    )?;
     Ok(crate::layout::fit::FitOutcome::Measured((
         panel_box,
         ResolvedLegend { legend, bounds },
@@ -469,7 +469,10 @@ pub(crate) fn plan_plot(
             );
             let gutters = round.insets(address, FeedbackKind::AxisGutter);
             let ink = round.insets(address, FeedbackKind::OwnedInk);
-            let gap = request.legend_outside_gap()?;
+            let gap = Legend::outside_gap(
+                &discrete_guide.expect("contributing panel guide").descriptor,
+                &request,
+            )?;
             let frame = AssignedGuideFrame::new(edge, minimum, gap);
             let available = frame.available(
                 entry.frame,
@@ -487,7 +490,7 @@ pub(crate) fn plan_plot(
                     &discrete_guide.expect("contributing panel guide").descriptor,
                 ),
                 (available.0, (!entry.content_height).then_some(available.1)),
-                horizontal,
+                GuidePlacement::Outside { horizontal },
                 compact,
                 &request,
                 &mut compact_changes,
@@ -499,7 +502,7 @@ pub(crate) fn plan_plot(
                     continue;
                 }
             };
-            let size = (guide.compute_box_width(), guide.compute_box_height());
+            let size = (guide.allocation_width(), guide.allocation_height());
             let trial_frame = if entry.content_height {
                 let (panel, preference) = content_frame(
                     factory,
@@ -855,7 +858,7 @@ fn plan_plot_attempt(
         let frame = AssignedGuideFrame::new(position, minimum, guide.metrics.outside_gap);
         match frame.assign_fit(
             cell,
-            Some((guide.compute_box_width(), guide.compute_box_height())),
+            Some((guide.allocation_width(), guide.allocation_height())),
             gutters,
             &scope,
         )? {
@@ -926,10 +929,11 @@ fn plan_plot_attempt(
         );
         #[cfg(test)]
         OUTER_GUIDE_MEASUREMENTS.with(|calls| calls.set(calls.get() + 1));
+        let panel = discovered.layout.projection.panel_box();
         match Legend::measure_assigned(
             std::sync::Arc::clone(&discrete_guide.expect("visible panel guide").descriptor),
-            (discovery_panel.width(), discovery_panel.height()),
-            false,
+            (panel.width(), panel.height()),
+            GuidePlacement::Inside,
             selected.guide.compact,
             &request,
             &mut false,
@@ -955,7 +959,7 @@ fn plan_plot_attempt(
         cell,
         legend
             .as_ref()
-            .map(|guide| (guide.compute_box_width(), guide.compute_box_height())),
+            .map(|guide| (guide.allocation_width(), guide.allocation_height())),
         assigned_gutters,
         &scope,
     )? {
@@ -1086,14 +1090,15 @@ fn plan_plot_attempt(
                         result.layout.projection.panel_box(),
                         geometry.bounds(),
                         legend_default,
-                    );
-                    let candidate = auto_candidate_avoiding_panel_text(&result, &legend, preferred);
+                    )?;
+                    let candidate =
+                        auto_candidate_avoiding_panel_text(&result, &legend, preferred)?;
                     auto_annotation_miss = candidate.is_none();
                     // Keep provisional geometry for the failed preferred attempt;
                     // only a resolving pending assignment can make its miss provisional.
                     let index = candidate.unwrap_or(preferred);
                     auto_candidate_index = Some(index);
-                    legend.inside_candidates(result.layout.projection.pixel_box())[index]
+                    legend.inside_candidates(result.layout.projection.panel_box())?[index]
                 } else {
                     resolve_box(
                         &legend,
@@ -1103,7 +1108,7 @@ fn plan_plot_attempt(
                         result.layout.projection.panel_box(),
                         guide_panel(panel_box, assigned_gutters, position),
                         geometry.bounds(),
-                    )
+                    )?
                 };
                 Ok::<_, crate::layout::fit::PlanError>(ResolvedLegend { legend, bounds })
             })
@@ -1205,7 +1210,7 @@ fn plan_plot_attempt(
                     replacement_bounds = Some(
                         legend
                             .legend
-                            .inside_candidates(result.layout.projection.pixel_box())
+                            .inside_candidates(result.layout.projection.panel_box())?
                             [clearance.candidate_index],
                     );
                     clearance.expansion
@@ -1335,8 +1340,8 @@ fn plan_plot_attempt(
         cell,
         resolved.as_ref().map(|guide| {
             (
-                guide.legend.compute_box_width(),
-                guide.legend.compute_box_height(),
+                guide.legend.allocation_width(),
+                guide.legend.allocation_height(),
             )
         }),
         next_gutters,
@@ -1382,11 +1387,11 @@ fn plan_plot_attempt(
                     FitOutcome::Measured(plans) => plans,
                     FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
                 };
-            let candidates = legend.legend.inside_candidates(next_axes.as_tuple());
+            let candidates = legend.legend.inside_candidates(next_axes)?;
             let preferred = auto_candidate_index.expect("automatic preferred attempt");
             for offset in 0..candidates.len() {
                 let bounds = candidates[(preferred + offset) % candidates.len()];
-                if legend_fits_panel(bounds, next_axes)
+                if legend.legend.fits_inside(bounds, next_axes)?
                     && crate::decorations::panel_text::conflict_resolved_by_assignment(
                         &annotations,
                         next_axes,
@@ -1399,10 +1404,12 @@ fn plan_plot_attempt(
             }
         }
         let next_bounds = if position == LegendPosition::Auto {
-            resolving_auto_bounds.unwrap_or_else(|| {
-                legend.legend.inside_candidates(next_axes.as_tuple())
+            if let Some(bounds) = resolving_auto_bounds {
+                bounds
+            } else {
+                legend.legend.inside_candidates(next_axes)?
                     [auto_candidate_index.expect("automatic legend candidate")]
-            })
+            }
         } else {
             resolve_box(
                 &legend.legend,
@@ -1412,7 +1419,7 @@ fn plan_plot_attempt(
                 next_axes,
                 guide_panel(next_frame, next_gutters, position),
                 geometry.bounds(),
-            )
+            )?
         };
         let allocation_requests = [gutter_request, ink_request];
         if is_outside(position) {
@@ -1475,7 +1482,7 @@ fn plan_plot_attempt(
                     message,
                 )?;
             }
-            let fits = legend_fits_panel(legend.bounds, axes);
+            let fits = legend.legend.fits_inside(legend.bounds, axes)?;
             let overlap = overlap_score_within_panel(
                 legend.bounds,
                 geometry.bounds(),
@@ -1484,7 +1491,7 @@ fn plan_plot_attempt(
             );
             if !fits || overlap > 0.0 {
                 let annotations = &result.panel_text;
-                let allocation_can_help = legend_fits_panel(next_bounds, next_axes)
+                let allocation_can_help = legend.legend.fits_inside(next_bounds, next_axes)?
                     && geometry.overlap_after_assignment(
                         axes,
                         next_axes,
@@ -1525,8 +1532,8 @@ fn plan_plot_attempt(
             }
         } else {
             let fits_track = |panel: PixelRect| {
-                (!frame.vertical() || legend.legend.compute_box_height() <= panel.height())
-                    && (!frame.horizontal() || legend.legend.compute_box_width() <= panel.width())
+                (!frame.vertical() || legend.legend.allocation_height() <= panel.height())
+                    && (!frame.horizontal() || legend.legend.allocation_width() <= panel.width())
             };
             if !fits_track(panel_box) {
                 round.miss(
@@ -1782,7 +1789,7 @@ fn top_right_clearance(
     current_candidate: usize,
 ) -> Result<Option<AutomaticClearance>, crate::layout::fit::PlanError> {
     let margin = legend.metrics.font_size.max(6.0);
-    let candidates = legend.inside_candidates(result.layout.projection.pixel_box());
+    let candidates = legend.inside_candidates(result.layout.projection.panel_box())?;
     for (candidate_index, bounds) in candidates
         .iter()
         .copied()
@@ -1794,7 +1801,7 @@ fn top_right_clearance(
         {
             continue;
         }
-        if !legend_fits_panel(bounds, result.layout.projection.panel_box()) {
+        if !legend.fits_inside(bounds, result.layout.projection.panel_box())? {
             continue;
         }
         if overlap_score_within_panel(
@@ -1846,7 +1853,7 @@ fn lowest_overlap_clearance(
     geometry: &[crate::render::geometry::GeometryBox],
 ) -> Result<Option<AutomaticClearance>, crate::layout::fit::PlanError> {
     let margin = legend.metrics.font_size.max(6.0);
-    let candidates = legend.inside_candidates(result.layout.projection.pixel_box());
+    let candidates = legend.inside_candidates(result.layout.projection.panel_box())?;
     let edges = [
         [ClearanceEdge::Right, ClearanceEdge::Top],
         [ClearanceEdge::Left, ClearanceEdge::Top],
@@ -1856,7 +1863,7 @@ fn lowest_overlap_clearance(
 
     let mut best = None;
     for (candidate_index, bounds) in candidates.into_iter().enumerate() {
-        if !legend_fits_panel(bounds, result.layout.projection.panel_box())
+        if !legend.fits_inside(bounds, result.layout.projection.panel_box())?
             || crate::decorations::panel_text::conflicting_legend_annotation(
                 &result.panel_text,
                 bounds,
@@ -1980,14 +1987,6 @@ fn expansion_ratio(range: (f64, f64), limits: (f64, f64)) -> Result<f64, Error> 
         ));
     }
     Ok(ratio)
-}
-
-fn legend_fits_panel(legend: LegendBox, panel: PixelRect) -> bool {
-    const EPSILON: f64 = 1e-6;
-    legend.left >= panel.x0 - EPSILON
-        && legend.right <= panel.x1 + EPSILON
-        && legend.bottom >= panel.y0 - EPSILON
-        && legend.top <= panel.y1 + EPSILON
 }
 
 fn overlap_score_within_panel(
@@ -2121,9 +2120,9 @@ fn auto_candidate_avoiding_panel_text(
     result: &PlotRenderResult,
     legend: &Legend,
     preferred: usize,
-) -> Option<usize> {
+) -> Result<Option<usize>, Error> {
     let panel = result.layout.projection.panel_box();
-    let candidates = legend.inside_candidates(panel.as_tuple());
+    let candidates = legend.inside_candidates(panel)?;
     for offset in 0..candidates.len() {
         let index = (preferred + offset) % candidates.len();
         if crate::decorations::panel_text::conflict_resolved_by_assignment(
@@ -2131,10 +2130,10 @@ fn auto_candidate_avoiding_panel_text(
             panel,
             candidates[index],
         ) {
-            return Some(index);
+            return Ok(Some(index));
         }
     }
-    None
+    Ok(None)
 }
 
 fn guide_panel(mut panel: PixelRect, gutters: [f64; 4], position: LegendPosition) -> PixelRect {
@@ -2161,14 +2160,13 @@ fn initial_auto_candidate(
     panel: PixelRect,
     geometry: &[crate::render::geometry::GeometryBox],
     default: LegendDefault,
-) -> usize {
-    let pixel_box = panel.as_tuple();
-    match default {
+) -> Result<usize, Error> {
+    Ok(match default {
         LegendDefault::TopRight(_) | LegendDefault::SelfManaged => 0,
         LegendDefault::LowestOverlap => {
             let margin = legend.metrics.font_size.max(6.0);
             legend
-                .inside_candidates(pixel_box)
+                .inside_candidates(panel)?
                 .iter()
                 .enumerate()
                 .min_by(|(_, left), (_, right)| {
@@ -2178,7 +2176,7 @@ fn initial_auto_candidate(
                 })
                 .map_or(0, |(index, _)| index)
         }
-    }
+    })
 }
 
 fn resolve_box(
@@ -2189,27 +2187,26 @@ fn resolve_box(
     axes: PixelRect,
     reserved_panel: PixelRect,
     geometry: &[crate::render::geometry::GeometryBox],
-) -> LegendBox {
-    let pixel_box = axes.as_tuple();
+) -> Result<LegendBox, Error> {
     match position {
-        LegendPosition::Auto => legend.inside_candidates(pixel_box)
-            [initial_auto_candidate(legend, axes, geometry, default)],
+        LegendPosition::Auto => Ok(legend.inside_candidates(axes)?
+            [initial_auto_candidate(legend, axes, geometry, default)?]),
         LegendPosition::InsideTopLeft | LegendPosition::InsideLeftTop => {
-            legend.aligned_inside_box(pixel_box, 0.0, 1.0)
+            legend.aligned_inside_box(axes, 0.0, 1.0)
         }
-        LegendPosition::InsideTop => legend.aligned_inside_box(pixel_box, 0.5, 1.0),
+        LegendPosition::InsideTop => legend.aligned_inside_box(axes, 0.5, 1.0),
         LegendPosition::InsideTopRight | LegendPosition::InsideRightTop => {
-            legend.aligned_inside_box(pixel_box, 1.0, 1.0)
+            legend.aligned_inside_box(axes, 1.0, 1.0)
         }
-        LegendPosition::InsideRight => legend.aligned_inside_box(pixel_box, 1.0, 0.5),
+        LegendPosition::InsideRight => legend.aligned_inside_box(axes, 1.0, 0.5),
         LegendPosition::InsideRightBottom | LegendPosition::InsideBottomRight => {
-            legend.aligned_inside_box(pixel_box, 1.0, 0.0)
+            legend.aligned_inside_box(axes, 1.0, 0.0)
         }
         LegendPosition::InsideBottomLeft | LegendPosition::InsideLeftBottom => {
-            legend.aligned_inside_box(pixel_box, 0.0, 0.0)
+            legend.aligned_inside_box(axes, 0.0, 0.0)
         }
-        LegendPosition::InsideBottom => legend.aligned_inside_box(pixel_box, 0.5, 0.0),
-        LegendPosition::InsideLeft => legend.aligned_inside_box(pixel_box, 0.0, 0.5),
+        LegendPosition::InsideBottom => legend.aligned_inside_box(axes, 0.5, 0.0),
+        LegendPosition::InsideLeft => legend.aligned_inside_box(axes, 0.0, 0.5),
         LegendPosition::OutsideRightTop
         | LegendPosition::OutsideRight
         | LegendPosition::OutsideRightBottom
@@ -2224,7 +2221,7 @@ fn resolve_box(
         | LegendPosition::OutsideBottomRight => {
             let rect = frame.place(
                 reserved_panel,
-                (legend.compute_box_width(), legend.compute_box_height()),
+                (legend.allocation_width(), legend.allocation_height()),
             );
             legend.box_at(rect.x0, rect.y0)
         }

@@ -30,7 +30,7 @@ use crate::alpha::{
 };
 use crate::builder::PlotDescription;
 use crate::decorations::legend::source::{FillRole, PointRole};
-use crate::decorations::legend::{GuideSourceKey, Legend};
+use crate::decorations::legend::{GuidePlacement, GuideSourceKey, Legend};
 use crate::guides::LegendPosition;
 use crate::layout::{self, Layout, PixelRect};
 use crate::orchestrator::registration::{
@@ -575,7 +575,7 @@ pub(crate) fn measure(
 
     let mut outer = context.assignment.local.body;
     let legend_reserve = if let Some(legend) = &legend {
-        legend.compute_box_width() + theme.legend_outside_gap()?
+        legend.allocation_width() + legend.metrics.outside_gap
     } else {
         0.0
     };
@@ -588,7 +588,7 @@ pub(crate) fn measure(
             .max(
                 legend
                     .as_ref()
-                    .map_or(0.0, |legend| legend.compute_box_height()),
+                    .map_or(0.0, |legend| legend.allocation_height()),
             );
         outer.y1 = outer.y0 + height;
     }
@@ -982,9 +982,9 @@ pub(crate) fn measure(
     // --- Legend (when hue is active) ---
     let legend_payload = if let Some(legend) = &legend {
         let right_edge = outer.x1;
-        let top_edge = grid_top - 4.0;
-        let legend_w = legend.compute_box_width();
-        let legend_h = legend.compute_box_height();
+        let top_edge = grid_top;
+        let legend_w = legend.allocation_width();
+        let legend_h = legend.allocation_height();
         let left = right_edge - legend_w;
         let bottom = match chart.legend_position_spec() {
             LegendPosition::OutsideRight => f64::midpoint(grid_bottom, top_edge) - legend_h / 2.0,
@@ -992,8 +992,7 @@ pub(crate) fn measure(
             _ => top_edge - legend_h,
         }
         .max(0.0);
-        let (lx, ly) = legend.box_at(left, bottom).anchor();
-        Some(legend.select(lx, ly)?)
+        Some(legend.select(legend.box_at(left, bottom)?)?)
     } else {
         None
     };
@@ -1110,7 +1109,13 @@ fn matrix_legend(
     };
     let scope = scope.child(crate::layout::AddressRole::InsideGuide, 0)?;
     match Legend::measure_assigned(
-        descriptor, available, false, false, theme, &mut false, &scope,
+        descriptor,
+        available,
+        GuidePlacement::Outside { horizontal: false },
+        false,
+        theme,
+        &mut false,
+        &scope,
     )? {
         FitOutcome::Measured(legend) => Ok(FitOutcome::Measured(Some(legend))),
         FitOutcome::Miss(reason) => Ok(FitOutcome::Miss(reason)),

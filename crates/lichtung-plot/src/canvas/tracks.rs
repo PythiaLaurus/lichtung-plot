@@ -591,7 +591,7 @@ fn measure(
                         width = if guide.horizontal() {
                             width.max(size.0)
                         } else {
-                            width + size.0 + child_theme.legend_outside_gap()?
+                            width + size.0 + guide.gap(child_theme)?
                         };
                     }
                 }

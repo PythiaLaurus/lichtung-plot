@@ -148,16 +148,16 @@ pub(in crate::orchestrator) fn natural_size(
             | crate::guides::LegendPosition::OutsideBottom
             | crate::guides::LegendPosition::OutsideBottomRight
     );
-    let guide_size = if let Some(guide) = topology.parent_guide.as_ref().filter(|_| outside) {
-        crate::decorations::legend::Legend::natural_preference(&guide.descriptor, theme)?
-    } else {
-        (0.0, 0.0)
-    };
-    let guide_gap = if guide_size.0 > 0.0 {
-        theme.legend_outside_gap()?
-    } else {
-        0.0
-    };
+    let (guide_size, guide_gap) =
+        if let Some(guide) = topology.parent_guide.as_ref().filter(|_| outside) {
+            use crate::decorations::legend::Legend;
+            (
+                Legend::natural_preference(&guide.descriptor, theme)?,
+                Legend::outside_gap(&guide.descriptor, theme)?,
+            )
+        } else {
+            ((0.0, 0.0), 0.0)
+        };
     let allocate = |width: Option<f64>, gutters: &[(usize, usize, EdgeSpaceRequirements)]| {
         fit::measured(tracks::allocate(
             PixelRect::new(0.0, width.unwrap_or(0.0), 0.0, 0.0),

@@ -2,7 +2,7 @@
 //! assignment, font environment, or backend measurement.
 
 use crate::decorations::legend::discrete::PreparedGuide;
-use crate::decorations::legend::GuideSourceKey;
+use crate::decorations::legend::{GuidePlacement, GuideSourceKey};
 use crate::orchestrator::registration::{
     CategoricalBinding, FamilyRef as F, GuideContribution, ParentOrders, PlotRegistrationBuild,
     PlotScopePolicy, PreparedAxesOwner, Scope,
@@ -51,14 +51,14 @@ pub(crate) fn native_right(
     let guide = fit::measured(crate::decorations::legend::Legend::measure_assigned(
         descriptor,
         (width, content_plot.is_none().then_some(panel.height())),
-        false,
+        GuidePlacement::Outside { horizontal: false },
         false,
         theme,
         &mut false,
         scope,
     ))?;
     let hard = crate::layout::kernel::ceil_spatial_quanta(minimum)?;
-    let width = crate::layout::kernel::ceil_spatial_quanta(guide.compute_box_width())?;
+    let width = crate::layout::kernel::ceil_spatial_quanta(guide.allocation_width())?;
     let tracks = [
         TrackSpec {
             min: hard,
@@ -123,7 +123,7 @@ pub(crate) fn native_right(
                     preference.1,
                     context.assignment.local.ranges(),
                 )?
-                .max(guide.compute_box_height())
+                .max(guide.allocation_height())
     } else {
         panel.y1
     };

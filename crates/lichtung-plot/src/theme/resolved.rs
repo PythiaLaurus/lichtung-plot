@@ -429,14 +429,6 @@ impl ResolvedTheme {
 }
 
 impl ResolvedTheme {
-    pub(crate) fn legend_outside_gap(&self) -> Result<f64, Error> {
-        self.legend
-            .outside_gap_pixels(self.typography.guides.legend_label.get_font_size())
-    }
-    pub(crate) fn legend_shared_gap(&self) -> Result<f64, Error> {
-        self.legend
-            .shared_gap_pixels(self.typography.guides.legend_label.get_font_size())
-    }
     #[expect(
         clippy::type_complexity,
         clippy::ref_option,

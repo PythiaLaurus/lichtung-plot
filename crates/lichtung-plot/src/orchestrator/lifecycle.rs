@@ -764,8 +764,7 @@ pub(crate) fn complete_single(
         .legend
         .as_ref()
         .map(|resolved| {
-            let (x, y) = resolved.bounds.anchor();
-            let draw = resolved.legend.select(x, y)?;
+            let draw = resolved.legend.select(resolved.bounds)?;
             let mut geometry = crate::render::geometry::GeometrySnapshot::new();
             draw.geometry(&mut geometry)?;
             geometry.observe_feedback(round)?;

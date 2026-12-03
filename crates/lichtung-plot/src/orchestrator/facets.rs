@@ -459,14 +459,17 @@ impl OwnedFacetPlan {
                             | LegendPosition::OutsideBottom
                             | LegendPosition::OutsideBottomRight
                     );
-                    let gap = theme.legend_outside_gap()?;
+                    let gap = crate::decorations::legend::Legend::outside_gap(
+                        discrete_guide.expect("contributing facet guide"),
+                        theme,
+                    )?;
                     let frame =
                         crate::decorations::plan::AssignedGuideFrame::new(edge, minimum, gap);
                     let available = frame.available(canvas_layout.panel_box, [0.0; 4]);
                     let guide = match crate::decorations::legend::Legend::measure_assigned(
                         std::sync::Arc::clone(discrete_guide.expect("contributing facet guide")),
                         (available.0, (!content_sizing).then_some(available.1)),
-                        horizontal,
+                        crate::decorations::legend::GuidePlacement::Outside { horizontal },
                         compact,
                         theme,
                         &mut compact_changes,
@@ -483,7 +486,7 @@ impl OwnedFacetPlan {
                             - if horizontal {
                                 0.0
                             } else {
-                                guide.compute_box_width() + gap
+                                guide.allocation_width() + gap
                             };
                         let height = match sizing::grid_height(
                             root,
@@ -503,9 +506,9 @@ impl OwnedFacetPlan {
                             }
                         };
                         let height = if horizontal {
-                            height + guide.compute_box_height() + gap
+                            height + guide.allocation_height() + gap
                         } else {
-                            height.max(guide.compute_box_height())
+                            height.max(guide.allocation_height())
                         };
                         let height = crate::layout::kernel::root_dimension(
                             canvas_layout.height_for_body(height, theme)?,
@@ -747,10 +750,7 @@ impl OwnedFacetPlan {
                     };
                     legends.push(
                         legend
-                            .map(|legend| {
-                                let (x, y) = legend.bounds.anchor();
-                                legend.legend.select(x, y)
-                            })
+                            .map(|legend| legend.legend.select(legend.bounds))
                             .transpose()?
                             .map(|legend| (legend_layer, legend)),
                     );

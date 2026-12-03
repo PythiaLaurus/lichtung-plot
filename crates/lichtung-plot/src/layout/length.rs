@@ -74,6 +74,11 @@ impl Length {
         Self::Em(RelativeSpacing::ratio(0, 1).expect("zero spacing"))
     }
 
+    pub(crate) fn observe_feedback(&self, round: &mut super::kernel::FeedbackRound) -> Result<()> {
+        round.observe_count(self.unit() as usize)?;
+        self.value().observe_feedback(round)
+    }
+
     pub(crate) fn validate_em_px(&self) -> Result<()> {
         if self.unit() == LengthUnit::ShortSide {
             Err(Error::Data(
@@ -149,6 +154,13 @@ impl Insets {
     }
 
     sides!(left=>get_left, right=>get_right, bottom=>get_bottom, top=>get_top);
+
+    pub(crate) fn observe_feedback(&self, round: &mut super::kernel::FeedbackRound) -> Result<()> {
+        for length in [&self.left, &self.right, &self.bottom, &self.top] {
+            length.observe_feedback(round)?;
+        }
+        Ok(())
+    }
 
     pub(crate) fn validate_em_px(&self) -> Result<()> {
         for length in [&self.left, &self.right, &self.bottom, &self.top] {

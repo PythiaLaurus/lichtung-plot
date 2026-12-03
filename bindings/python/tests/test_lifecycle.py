@@ -536,3 +536,144 @@ def test_directional_content_insets_use_the_measured_region(tmp_path: Path) -> N
     _, (after,) = read(owner, "edge-swapped", swapped_edge)
     assert after[2:] == before[2:]
     assert (after[0] - before[0], after[1] - before[1]) == (18, 20)
+
+
+def test_legend_insets_reserve_and_align_the_actual_frame(tmp_path: Path) -> None:
+    from lichtung_plot import DataError
+    from lichtung_plot.layout import Insets, Length, RelativeSpacing
+    from lichtung_plot.theme import LegendFrameTheme
+
+    base = Theme.publication()
+    spacing = base.legend.spacing
+    assert spacing.inside_inset.top == Length.short_side(0.04)
+    assert spacing.outside_inset == Insets()
+    with pytest.raises(DataError, match="short-side"):
+        spacing.copy_with(outside_inset=Length.short_side(0.04))
+    original = Insets(left=Length.px(11), right=Length.px(29),
+                      top=Length.px(13), bottom=Length.px(33))
+    swapped = Insets(left=original.right, right=original.left,
+                     top=original.bottom, bottom=original.top)
+    frame = LegendFrameTheme(fill=Color.hex("#FAE4B2"), radius=RelativeSpacing.ratio(0, 1))
+    source = scatter(x=[0.1, 0.2, 0.3], y=[0.1, 0.2, 0.3], hue=["aa", "bb", "cc"])
+    source.x_limits(0, 1).y_limits(0, 1).size(900, 620)
+
+    def read(field, padding, name, position):
+        theme = base.copy_with(legend=base.legend.copy_with(
+            spacing=spacing.copy_with(**{field: padding}), frame=frame,
+        ))
+        path = tmp_path / (name + ".svg")
+        source.copy().theme(theme).legend("visible", position=position).svg(path, preserve_text=True)
+        root = ET.parse(path).getroot()
+        def rectangle(rect):
+            return tuple(float(rect.get(key)) for key in ("x", "y", "width", "height"))
+        guide, = (rectangle(rect) for rect in root.iter(f"{SVG}rect")
+                  if rect.get("fill") == "#FAE4B2")
+        panel, = (rectangle(rect) for clip in root.iter(f"{SVG}clipPath")
+                  for rect in clip.iter(f"{SVG}rect"))
+        labels = {"".join(node.itertext()): (float(node.get("x")), float(node.get("y")))
+                  for node in root.iter(f"{SVG}text")}
+        return guide, panel, labels
+
+    for field in ("padding", "outside_inset", "inside_inset"):
+        position = "inside_top_left" if field == "inside_inset" else "outside_right_top"
+        before, panel, labels = read(field, original, field + "-original", position)
+        after, same_panel, new_labels = read(field, swapped, field + "-swapped", position)
+        assert panel == same_panel
+        assert before[2:] == after[2:]
+        expected = (0, 0) if field == "padding" else (18, 20)
+        assert (after[0] - before[0], after[1] - before[1]) == expected
+        for key in ("Hue", "Aa", "Bb", "Cc"):
+            assert tuple(b - a for a, b in zip(labels[key], new_labels[key])) == (18, 20)
+
+    before, panel, _ = read("inside_inset", spacing.inside_inset, "short-side", "inside_top_left")
+    inset = min(panel[2:]) * 0.04
+    # The painted frame begins half a pixel inside its allocated rectangle.
+    assert before[0] - panel[0] == pytest.approx(inset + 0.5, abs=1/1024)
+    assert before[1] - panel[1] == pytest.approx(inset + 0.5, abs=1/1024)
+
+
+def test_continuous_legend_uses_row_gap_in_both_orientations(tmp_path: Path) -> None:
+    import lichtung_plot as lp
+    from lichtung_plot.formatting import NumericExplanation
+    from lichtung_plot.layout import GridGap, Insets, Length, RelativeSpacing
+    from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+
+    base = Theme.publication()
+
+    def heat():
+        return lp.heatmap(grid=[[-1., 0.], [9., None]]).continuous_color_scale(
+            ContinuousColorScale.diverging(0, domain=ColorDomain(-1, 9)),
+        ).color_label_format(lp.NumericFormat(
+            prefix="v=", explanation=NumericExplanation.text("Explanation probe"),
+        ))
+
+    def read(owner, name, theme):
+        path = tmp_path / (name + ".svg")
+        owner.copy().theme(theme).svg(path, preserve_text=True)
+        root = ET.parse(path).getroot()
+        words = {"".join(node.itertext()): (float(node.get("x")), float(node.get("y")))
+                 for node in root.iter(f"{SVG}text")}
+        gradients = [tuple(float(g.get(key)) for key in ("x1", "y1", "x2", "y2"))
+                     for g in root.iter(f"{SVG}linearGradient")]
+        clips = [tuple(float(rect.get(key)) for key in ("x", "y", "width", "height"))
+                 for clip in root.iter(f"{SVG}clipPath") for rect in clip.iter(f"{SVG}rect")]
+        return words, gradients, clips
+
+    def theme(row, column):
+        return base.copy_with(legend=base.legend.copy_with(
+            spacing=base.legend.spacing.copy_with(
+                entry_gap=GridGap(row=Length.px(row), column=Length.px(column))),
+            # Make the close endpoint/center pair determine the scale length.
+            gradient_lengths=base.legend.gradient_lengths.copy_with(
+                preferred=RelativeSpacing.ratio(40, 11)),
+        ))
+
+    figures = {
+        "vertical": heat().size(900, 720),
+        "horizontal": Canvas.grid(1, 2).panel(0, 0, heat()).panel(0, 1, heat())
+        .legend_policy("shared").size(620, 550),
+    }
+    for name, owner in figures.items():
+        zero, (zero_scale,), _ = read(owner, name + "-zero", theme(0, 19))
+        two, (two_scale,), _ = read(owner, name + "-two", theme(2, 19))
+        narrow, (narrow_scale,), _ = read(owner, name + "-narrow-column", theme(2, 2))
+        assert two_scale == narrow_scale
+        for label in ("v=-1.00", "v=0.00", "v=9.00", "Missing", "Explanation probe"):
+            assert two[label] == narrow[label]
+
+        axis = 0 if name == "horizontal" else 1
+        perpendicular = 1 - axis
+        assert two_scale[perpendicular] == two_scale[perpendicular + 2]
+        # Increasing the required endpoint/center gap by 2 grows the scale by
+        # 20 (center fraction 0.1) in both actual placements.
+        length = lambda scale: abs(scale[axis] - scale[axis + 2])
+        assert length(two_scale) - length(zero_scale) == pytest.approx(20, abs=2/1024)
+        distance = lambda labels: abs(labels["v=-1.00"][axis] - labels["v=0.00"][axis])
+        assert distance(two) - distance(zero) == pytest.approx(2, abs=2/1024)
+        explanation_gap = lambda labels: labels["Explanation probe"][1] - labels["Missing"][1]
+        assert explanation_gap(two) - explanation_gap(zero) == pytest.approx(2, abs=2/1024)
+        if name == "horizontal":
+            assert ((two["v=0.00"][1] - two_scale[1])
+                    - (zero["v=0.00"][1] - zero_scale[1])) == pytest.approx(2, abs=2/1024)
+
+    discrete = scatter(x=[.1, .2, .3], y=[.1, .2, .3], hue=["aa", "bb", "cc"]).size(900, 620)
+    discrete.legend("visible", position="outside_top_left")
+    narrow, _, _ = read(discrete, "discrete-narrow", theme(2, 2))
+    wide, _, _ = read(discrete, "discrete-wide", theme(2, 19))
+    for index, label in enumerate(("Aa", "Bb", "Cc")):
+        assert wide[label][0] - narrow[label][0] == pytest.approx(index * 17, abs=1/1024)
+
+    larger_ticks = base.copy_with(typography=base.typography.copy_with(
+        axes=base.typography.axes.copy_with(
+            tick_label=base.typography.axes.tick_label.copy_with(font_size=24),
+        ),
+    ))
+    matrix = lp.matrix(variables=[[0., 1.], [1., 3.], [2., 2.], [3., 4.]]).size(1000, 800)
+    _, _, default = read(matrix, "matrix-default-edge", larger_ticks)
+    _, _, zero = read(matrix, "matrix-zero-edge", larger_ticks.copy_with(
+        composition=larger_ticks.composition.copy_with(panel_edge_clearance=Insets()),
+    ))
+    assert default[0][0] - zero[0][0] == 6
+    assert default[0][1] - zero[0][1] == 6
+    assert (zero[-1][0] + zero[-1][2]) - (default[-1][0] + default[-1][2]) == 6
+    assert (zero[-1][1] + zero[-1][3]) - (default[-1][1] + default[-1][3]) == 6

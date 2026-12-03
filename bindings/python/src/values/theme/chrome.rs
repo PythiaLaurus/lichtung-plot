@@ -44,15 +44,16 @@ theme_record!(PyAxisTheme, "AxisTheme", core::theme::AxisTheme, "lichtung_plot.t
 });
 
 theme_record!(PyLegendSpacing, "LegendSpacing", core::theme::LegendSpacing, "lichtung_plot.theme", {
-    padding: PyRef<'_, PyRelativeSpacing> => get_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    padding: &Bound<'_,PyAny> => get_padding (PyInsets) [coerce PyInsets parse_insets],
     key_width: PyRef<'_, PyRelativeSpacing> => get_key_width (PyRelativeSpacing) [borrow PyRelativeSpacing],
     key_label_gap: PyRef<'_, PyRelativeSpacing> => get_key_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     outside_gap: PyRef<'_, PyRelativeSpacing> => get_outside_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     shared_gap: PyRef<'_, PyRelativeSpacing> => get_shared_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    row_gap: PyRef<'_, PyRelativeSpacing> => get_row_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    column_gap: PyRef<'_, PyRelativeSpacing> => get_column_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    entry_gap: &Bound<'_,PyAny> => get_entry_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
     title_gap: PyRef<'_, PyRelativeSpacing> => get_title_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     glyph_edge_padding: PyRef<'_, PyRelativeSpacing> => get_glyph_edge_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    inside_inset: &Bound<'_,PyAny> => get_inside_inset (PyInsets) [coerce PyInsets parse_insets],
+    outside_inset: &Bound<'_,PyAny> => get_outside_inset (PyInsets) [coerce PyInsets parse_insets],
 });
 
 theme_record!(PyGradientLengths, "GradientLengths", core::theme::GradientLengths, "lichtung_plot.theme", {

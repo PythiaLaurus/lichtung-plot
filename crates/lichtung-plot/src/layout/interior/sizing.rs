@@ -1,7 +1,7 @@
 //! Natural root composition at one chosen width. Public constructors stay exact.
 
 use crate::builder::PlotDescription;
-use crate::decorations::legend::discrete::PreparedGuide;
+use crate::decorations::legend::{discrete::PreparedGuide, Legend};
 use crate::layout::fit::{self, FitScope};
 use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
 use crate::layout::RootSize;
@@ -33,6 +33,10 @@ impl GuidedPreference {
         crate::decorations::legend::Legend::natural_preference(&self.descriptor, theme)
     }
 
+    pub(crate) fn gap(&self, theme: &crate::theme::ResolvedTheme) -> Result<f64, Error> {
+        Legend::outside_gap(&self.descriptor, theme)
+    }
+
     pub(crate) fn at_width(
         &self,
         width: f64,
@@ -42,14 +46,16 @@ impl GuidedPreference {
         let guide = fit::measured(crate::decorations::legend::Legend::measure_assigned(
             std::sync::Arc::clone(&self.descriptor),
             (width, None),
-            self.horizontal(),
+            crate::decorations::legend::GuidePlacement::Outside {
+                horizontal: self.horizontal(),
+            },
             false,
             theme,
             &mut false,
             scope,
         ))
         .map_err(fit::PlanError::into_error)?;
-        Ok((guide.compute_box_width(), guide.compute_box_height()))
+        Ok((guide.allocation_width(), guide.allocation_height()))
     }
 }
 
@@ -112,6 +118,7 @@ pub(crate) fn guided_body_height(
         );
     };
     let natural = guide.preference(theme)?;
+    let gap = guide.gap(theme)?;
     if guide.horizontal() {
         let measured = guide.at_width(width, theme, scope)?;
         return Ok(plot.natural_body_height(
@@ -123,9 +130,9 @@ pub(crate) fn guided_body_height(
             preference.1,
             ranges,
         )? + measured.1
-            + theme.legend_outside_gap()?);
+            + gap);
     }
-    let available = width - hard.0 - theme.legend_outside_gap()?;
+    let available = width - hard.0 - gap;
     if available <= 0.0
         || (available < natural.0 && !matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm))
     {
@@ -151,7 +158,7 @@ pub(crate) fn guided_body_height(
             intrinsic,
             operation,
             theme,
-            width - measured.0 - theme.legend_outside_gap()?,
+            width - measured.0 - gap,
             preference.1,
             ranges,
         )?
@@ -454,7 +461,11 @@ pub(crate) fn plot_size(
     };
     let guide_width = guide_width
         + if guide_width > 0.0 {
-            theme.legend_outside_gap()?
+            let descriptor = crate::orchestrator::registration::guide_descriptor(registered)?
+                .ok_or_else(|| {
+                    Error::Render("natural guide preference has no descriptor".into())
+                })?;
+            Legend::outside_gap(&descriptor, theme)?
         } else {
             0.0
         };

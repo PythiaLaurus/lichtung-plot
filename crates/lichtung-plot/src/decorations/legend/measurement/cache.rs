@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Legend, PreparedGuide};
+use super::{GuidePlacement, Legend, PreparedGuide};
 use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
 use crate::layout::kernel::{LayoutScalar, SpatialRounding};
 use crate::layout::ComponentAddress;
@@ -22,7 +22,7 @@ struct CachedMeasurement {
     ordinal: u32,
     width: i64,
     height: Option<i64>,
-    horizontal: bool,
+    placement: GuidePlacement,
     compact: bool,
     compact_changes: bool,
     appearance: LegendTheme,
@@ -78,7 +78,7 @@ fn constraints(available: (f64, Option<f64>)) -> Result<(i64, Option<i64>), Erro
 pub(super) fn measure_assigned(
     descriptor: Arc<PreparedGuide>,
     available: (f64, Option<f64>),
-    horizontal: bool,
+    placement: GuidePlacement,
     compact: bool,
     theme: &crate::text::TextRequestContext<'_, '_>,
     compact_changes: &mut bool,
@@ -96,7 +96,7 @@ pub(super) fn measure_assigned(
                 && entry.ordinal == scope.ordinal
                 && entry.width == width
                 && entry.height == height
-                && entry.horizontal == horizontal
+                && entry.placement == placement
                 && (entry.compact == compact
                     || (compact && !entry.compact && !entry.compact_changes))
                 && entry.descriptor.as_ref() == descriptor.as_ref()
@@ -113,7 +113,7 @@ pub(super) fn measure_assigned(
     let outcome = super::measure_uncached(
         Arc::clone(&descriptor),
         available,
-        horizontal,
+        placement,
         compact,
         theme,
         compact_changes,
@@ -126,7 +126,7 @@ pub(super) fn measure_assigned(
         ordinal: scope.ordinal,
         width,
         height,
-        horizontal,
+        placement,
         compact,
         compact_changes: *compact_changes,
         appearance: theme.legend.clone(),

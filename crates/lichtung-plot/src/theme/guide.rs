@@ -2,10 +2,13 @@
 
 use std::cmp::Ordering;
 
-use crate::layout::kernel::{FeedbackRound, SpatialRounding};
+use crate::layout::{
+    kernel::{FeedbackRound, SpatialRounding},
+    GridGap, Insets, Length, ResolvedInsets,
+};
 use crate::{Error, Result};
 
-use super::spacing::ExactLength;
+use super::{component::validated_component, spacing::ExactLength};
 use super::{Color, LocalMetric, OutlineTheme, RelativeSpacing};
 
 fn positive(value: &RelativeSpacing, field: &str) -> Result<()> {
@@ -16,51 +19,83 @@ fn positive(value: &RelativeSpacing, field: &str) -> Result<()> {
     }
 }
 
-macro_rules! legend_spacing {
-    ($($field:ident => $get:ident: $metric:literal),+ $(,)?) => {
-        #[derive(Clone, Debug, PartialEq, Eq)]
-        /// Complete independent exact guide relationships, resolved against selected guide text em.
-        pub struct LegendSpacing { $($field: RelativeSpacing),+ }
-        impl LegendSpacing {
-            #[expect(clippy::too_many_arguments, reason = "the authoritative complete spacing constructor names all nine independent relationships")]
-            /// Construct complete nonnegative relationships with a strictly positive key width.
-            pub fn new($($field: RelativeSpacing),+) -> Result<Self> {
-                let value = Self { $($field),+ }; value.validate()?; Ok(value)
-            }
-            fn validate(&self) -> Result<()> { positive(self.get_key_width(), "key width") }
-            $(
-                #[doc = concat!("Borrow the exact `", stringify!($field), "` relationship.")]
-                pub fn $get(&self) -> &RelativeSpacing { &self.$field }
-                #[doc = concat!("Replace only `", stringify!($field), "`, validating the complete spacing value.")]
-                pub fn $field(mut self, value: RelativeSpacing) -> Result<Self> { self.$field = value; self.validate()?; Ok(self) }
-            )+
-            fn relationships(&self) -> [&RelativeSpacing; 9] { [$(&self.$field),+] }
+validated_component!(LegendSpacing {
+    borrow padding: Insets => get_padding,
+    borrow key_width: RelativeSpacing => get_key_width,
+    borrow key_label_gap: RelativeSpacing => get_key_label_gap,
+    borrow outside_gap: RelativeSpacing => get_outside_gap,
+    borrow shared_gap: RelativeSpacing => get_shared_gap,
+    borrow entry_gap: GridGap => get_entry_gap,
+    borrow title_gap: RelativeSpacing => get_title_gap,
+    borrow glyph_edge_padding: RelativeSpacing => get_glyph_edge_padding,
+    borrow inside_inset: Insets => get_inside_inset,
+    borrow outside_inset: Insets => get_outside_inset,
+} validate |value| {
+    positive(value.get_key_width(), "key width")?;
+    value.get_padding().validate_em_px()?;
+    value.get_entry_gap().validate_em_px()?;
+    value.get_outside_inset().validate_em_px()?;
+});
+impl Eq for LegendSpacing {}
+
+impl LegendSpacing {
+    fn observe_feedback(&self, round: &mut FeedbackRound) -> Result<()> {
+        for value in [
+            &self.key_width,
+            &self.key_label_gap,
+            &self.outside_gap,
+            &self.shared_gap,
+            &self.title_gap,
+            &self.glyph_edge_padding,
+        ] {
+            value.observe_feedback(round)?;
         }
-        #[derive(Debug, Clone)]
-        pub(crate) struct LegendLengths { $(pub(crate) $field: ExactLength),+,
-            pub(crate) minimum: ExactLength, pub(crate) preferred: ExactLength,
-            pub(crate) radius: Option<ExactLength>,
+        for value in [&self.padding, &self.inside_inset, &self.outside_inset] {
+            value.observe_feedback(round)?;
         }
-        impl LegendTheme {
-            pub(crate) fn lengths(&self, label_size: f64, title_size: f64) -> Result<LegendLengths> {
-                let metrics = [LocalMetric::css_pixels(label_size)?, LocalMetric::css_pixels(title_size)?];
-                Ok(LegendLengths {
-                    $($field: self.get_spacing().$get().product(metrics[$metric])),+,
-                    minimum: self.get_gradient_lengths().get_minimum().product(metrics[0]),
-                    preferred: self.get_gradient_lengths().get_preferred().product(metrics[0]),
-                    radius: self.get_frame().map(|frame| frame.get_radius().product(metrics[0])),
-                })
-            }
-        }
-    };
+        self.entry_gap.get_row().observe_feedback(round)?;
+        self.entry_gap.get_column().observe_feedback(round)
+    }
 }
 
-legend_spacing! {
-    padding => get_padding: 0, key_width => get_key_width: 0,
-    key_label_gap => get_key_label_gap: 0, outside_gap => get_outside_gap: 0,
-    shared_gap => get_shared_gap: 0, row_gap => get_row_gap: 0,
-    column_gap => get_column_gap: 0, title_gap => get_title_gap: 1,
-    glyph_edge_padding => get_glyph_edge_padding: 0,
+#[derive(Debug, Clone)]
+pub(crate) struct LegendLengths {
+    pub(crate) padding: ResolvedInsets,
+    pub(crate) key_width: ExactLength,
+    pub(crate) key_label_gap: ExactLength,
+    pub(crate) outside_gap: ExactLength,
+    pub(crate) shared_gap: ExactLength,
+    pub(crate) row_gap: ExactLength,
+    pub(crate) column_gap: ExactLength,
+    pub(crate) title_gap: ExactLength,
+    pub(crate) glyph_edge_padding: ExactLength,
+    pub(crate) outside_inset: ResolvedInsets,
+    pub(crate) minimum: ExactLength,
+    pub(crate) preferred: ExactLength,
+    pub(crate) radius: Option<ExactLength>,
+}
+
+impl LegendTheme {
+    pub(crate) fn lengths(&self, label_size: f64, title_size: f64) -> Result<LegendLengths> {
+        let em = LocalMetric::css_pixels(label_size)?;
+        let title = LocalMetric::css_pixels(title_size)?;
+        let spacing = self.get_spacing();
+        Ok(LegendLengths {
+            padding: spacing.get_padding().resolve(em, None)?,
+            key_width: spacing.get_key_width().product(em),
+            key_label_gap: spacing.get_key_label_gap().product(em),
+            outside_gap: spacing.get_outside_gap().product(em),
+            shared_gap: spacing.get_shared_gap().product(em),
+            row_gap: spacing.get_entry_gap().get_row().resolve(em, None)?,
+            column_gap: spacing.get_entry_gap().get_column().resolve(em, None)?,
+            title_gap: spacing.get_title_gap().product(title),
+            glyph_edge_padding: spacing.get_glyph_edge_padding().product(em),
+            outside_inset: spacing.get_outside_inset().resolve(em, None)?,
+            minimum: self.get_gradient_lengths().get_minimum().product(em),
+            preferred: self.get_gradient_lengths().get_preferred().product(em),
+            radius: self.get_frame().map(|frame| frame.get_radius().product(em)),
+        })
+    }
 }
 
 /// Positive minimum and at-least-minimum preferred continuous-guide lengths.
@@ -171,15 +206,18 @@ pub struct LegendTheme {
 impl LegendTheme {
     pub(crate) fn builtin() -> Result<Self> {
         let spacing = LegendSpacing::new(
-            RelativeSpacing::from_pixels(8.8, 11)?,
+            Insets::all(Length::Em(RelativeSpacing::from_pixels(8.8, 11)?)),
             RelativeSpacing::ratio(1, 1)?,
             RelativeSpacing::from_pixels(8.8, 11)?,
             RelativeSpacing::from_pixels(8.8, 11)?,
             RelativeSpacing::from_pixels(17.6, 11)?,
-            RelativeSpacing::from_pixels(3.3, 11)?,
-            RelativeSpacing::from_pixels(13.2, 11)?,
+            GridGap::zero()
+                .row(Length::Em(RelativeSpacing::from_pixels(3.3, 11)?))
+                .column(Length::Em(RelativeSpacing::from_pixels(13.2, 11)?)),
             RelativeSpacing::from_pixels(7.8, 12)?,
             RelativeSpacing::new(0.2)?,
+            Insets::all(Length::short_side(0.04)?),
+            Insets::zero(),
         )?;
         let lengths = GradientLengths::new(
             RelativeSpacing::ratio(40, 11)?,
@@ -244,49 +282,11 @@ impl LegendTheme {
     }
 
     pub(crate) fn same(&self, other: &Self) -> bool {
-        match (self.get_frame(), other.get_frame()) {
-            (None, None) => {}
-            (Some(left), Some(right))
-                if left.get_fill() == right.get_fill()
-                    && left.get_outline() == right.get_outline() => {}
-            _ => return false,
-        }
-        for (left, right) in self
-            .get_spacing()
-            .relationships()
-            .into_iter()
-            .zip(other.get_spacing().relationships())
-        {
-            if !left.same(right) {
-                return false;
-            }
-        }
-        for (left, right) in [
-            (
-                self.get_gradient_lengths().get_minimum(),
-                other.get_gradient_lengths().get_minimum(),
-            ),
-            (
-                self.get_gradient_lengths().get_preferred(),
-                other.get_gradient_lengths().get_preferred(),
-            ),
-        ] {
-            if !left.same(right) {
-                return false;
-            }
-        }
-        if let (Some(left), Some(right)) = (self.get_frame(), other.get_frame()) {
-            if !left.get_radius().same(right.get_radius()) {
-                return false;
-            }
-        }
-        true
+        self == other
     }
     pub(crate) fn observe_feedback(&self, round: &mut FeedbackRound) -> Result<()> {
         round.observe_count(usize::from(self.get_frame().is_some()))?;
-        for value in self.get_spacing().relationships() {
-            value.observe_feedback(round)?;
-        }
+        self.get_spacing().observe_feedback(round)?;
         self.get_gradient_lengths()
             .get_minimum()
             .observe_feedback(round)?;

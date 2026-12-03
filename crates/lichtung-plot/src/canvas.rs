@@ -9,7 +9,7 @@ use crate::Error;
 use crate::decorations::legend::discrete::scoped::{
     GuideAllocation, GuideConsumption, SUPPRESSED_GUIDES,
 };
-use crate::decorations::legend::Legend;
+use crate::decorations::legend::{GuidePlacement, Legend};
 use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
@@ -2308,7 +2308,7 @@ impl Canvas {
                 crate::guides::LegendPosition::OutsideTop
                     | crate::guides::LegendPosition::OutsideBottom
             );
-            let gap = request.legend_shared_gap()?;
+            let gap = Legend::shared_gap(descriptor, request)?;
             let minimum = match tracks::minimum(&self.placements, root, round, request, &scope)? {
                 FitOutcome::Measured(minimum) => minimum,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
@@ -2318,7 +2318,7 @@ impl Canvas {
             let measured = match Legend::measure_assigned(
                 Arc::clone(descriptor),
                 (available.0, (!content_sizing).then_some(available.1)),
-                horizontal,
+                GuidePlacement::Outside { horizontal },
                 compact,
                 request,
                 compact_changes,
@@ -2327,7 +2327,7 @@ impl Canvas {
                 FitOutcome::Measured(legend) => legend,
                 FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
             };
-            let (w, h) = (measured.compute_box_width(), measured.compute_box_height());
+            let (w, h) = (measured.allocation_width(), measured.allocation_height());
             if content_sizing {
                 let grid_width = full_outer.width() - if horizontal { 0.0 } else { w + gap };
                 let height = match natural_grid_height(grid_width, true, round)? {
@@ -2350,7 +2350,7 @@ impl Canvas {
             let placed = frame.place(outer, (w, h));
             let (left, bottom) = (placed.x0, placed.y0);
             Some(crate::decorations::plan::ResolvedLegend {
-                bounds: measured.box_at(left, bottom),
+                bounds: measured.box_at(left, bottom)?,
                 legend: measured,
             })
         } else {
@@ -2866,10 +2866,7 @@ impl Canvas {
             let legend = panel_plan
                 .legend
                 .as_ref()
-                .map(|guide| {
-                    let (x, y) = guide.bounds.anchor();
-                    guide.legend.select(x, y)
-                })
+                .map(|guide| guide.legend.select(guide.bounds))
                 .transpose()?
                 .map(|draw| (legend, draw));
             panels.push(OwnedCanvasPlot {
@@ -2890,10 +2887,7 @@ impl Canvas {
             text_panels,
             shared_guide: shared_legend
                 .as_ref()
-                .map(|legend| {
-                    let (x, y) = legend.bounds.anchor();
-                    legend.legend.select(x, y)
-                })
+                .map(|legend| legend.legend.select(legend.bounds))
                 .transpose()?,
         };
         let plan = MeasuredOwnedPlan {

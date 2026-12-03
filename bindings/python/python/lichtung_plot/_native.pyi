@@ -1353,18 +1353,19 @@ class LegendSpacing:
     def __new__(
         cls,
         *,
-        padding: RelativeSpacing,
+        padding: Insets | _LengthInput,
         key_width: RelativeSpacing,
         key_label_gap: RelativeSpacing,
         outside_gap: RelativeSpacing,
         shared_gap: RelativeSpacing,
-        row_gap: RelativeSpacing,
-        column_gap: RelativeSpacing,
+        entry_gap: GridGap | _LengthInput,
         title_gap: RelativeSpacing,
         glyph_edge_padding: RelativeSpacing,
+        inside_inset: Insets | _LengthInput,
+        outside_inset: Insets | _LengthInput,
     ) -> LegendSpacing: ...
     @property
-    def padding(self) -> RelativeSpacing: ...
+    def padding(self) -> Insets: ...
     @property
     def key_width(self) -> RelativeSpacing: ...
     @property
@@ -1374,25 +1375,28 @@ class LegendSpacing:
     @property
     def shared_gap(self) -> RelativeSpacing: ...
     @property
-    def row_gap(self) -> RelativeSpacing: ...
-    @property
-    def column_gap(self) -> RelativeSpacing: ...
+    def entry_gap(self) -> GridGap: ...
     @property
     def title_gap(self) -> RelativeSpacing: ...
     @property
     def glyph_edge_padding(self) -> RelativeSpacing: ...
+    @property
+    def inside_inset(self) -> Insets: ...
+    @property
+    def outside_inset(self) -> Insets: ...
     def copy_with(
         self,
         *,
-        padding: RelativeSpacing = ...,
+        padding: Insets | _LengthInput = ...,
         key_width: RelativeSpacing = ...,
         key_label_gap: RelativeSpacing = ...,
         outside_gap: RelativeSpacing = ...,
         shared_gap: RelativeSpacing = ...,
-        row_gap: RelativeSpacing = ...,
-        column_gap: RelativeSpacing = ...,
+        entry_gap: GridGap | _LengthInput = ...,
         title_gap: RelativeSpacing = ...,
         glyph_edge_padding: RelativeSpacing = ...,
+        inside_inset: Insets | _LengthInput = ...,
+        outside_inset: Insets | _LengthInput = ...,
     ) -> LegendSpacing: ...
 
 @final

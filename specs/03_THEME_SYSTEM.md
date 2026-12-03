@@ -390,10 +390,13 @@ Let P(p,m) denote exact represented binary64 p divided exactly by integer m.
 
 | LegendSpacing field | Metric | Built-in ratio |
 | --- | --- | --- |
-| padding / key_label_gap / outside_gap | legend_label em | each P(8.8,11) |
+| padding | four edges, legend_label em or px | each P(8.8,11) |
+| key_label_gap / outside_gap | legend_label em | each P(8.8,11) |
 | key_width | legend_label em | 1 |
 | shared_gap | Canvas legend_label em | P(17.6,11) |
-| row_gap / column_gap | legend_label em | P(3.3,11); P(13.2,11) |
+| entry_gap.row / entry_gap.column | independent em or px | P(3.3,11); P(13.2,11) |
+| inside_inset | local data rectangle; em, px or short_side | each short_side(0.04) |
+| outside_inset | assigned external guide track; em or px | zero each |
 | title_gap | legend_title em | P(7.8,12) |
 | glyph_edge_padding | legend_label em | represented 0.2 |
 | GradientLengths minimum / preferred | legend_label em | 40/11 hard; 160/11 preference |
@@ -402,10 +405,15 @@ Let P(p,m) denote exact represented binary64 p divided exactly by integer m.
 The four built-in LegendThemes have no container frame or fill. Their measured
 padding and key/label relationships remain active for local and shared guides.
 Explicit LegendFrameTheme values retain complete independent fill and outline.
-Horizontal edge inset is padding; vertical inset is padding+glyph_edge_padding
-once per outer edge, never per section. Exact represented 8.8 plus represented 0.2
+Each horizontal edge uses its authored padding; each vertical edge adds the
+independent glyph_edge_padding once, never per section. Outside insets reserve
+space in the actual guide track and position the frame within it; they are not
+frame padding or the gap from the data area. They admit em and px because the
+track's size depends on the guide itself. Only inside placement may resolve a
+short-side fraction against the already assigned data rectangle. Manual and
+automatic inside placements share the same region. Exact represented 8.8 plus represented 0.2
 times 11 has placement 11264 and hard 11265 quanta. Do not round its composite via
-binary64 first. Section gap is exact title_gap+row_gap under their own metrics.
+binary64 first. Section gap is exact title_gap+entry_gap.row under their own metrics.
 Actual key glyph ink can exceed key_width and remains a hard requirement.
 
 Continuous-guide maximum is derived from assigned capacity minus actual title,
@@ -414,7 +422,10 @@ hard requirement R, preferred P and finite maximum M, miss when M<R; otherwise
 normal chooses `max(R,min(P,M))`, compact R. Unbounded natural height uses
 `max(P,R)` as preference. Missing presence, exact swatch/label ink and one row gap
 come from the descriptor; no family-local fixed title/gradient/missing reserve
-reconstructs the accepted common plan.
+reconstructs the accepted common plan. Along-scale label clearance and the gap
+between a continuous scale and its labels, missing key or explanation use
+entry_gap.row in both orientations. Only discrete column flow uses
+entry_gap.column.
 
 CompositionTheme owns concrete root_title_alignment, optional
 root_subtitle_alignment, concrete root_caption_alignment, RootTitleSpacing,

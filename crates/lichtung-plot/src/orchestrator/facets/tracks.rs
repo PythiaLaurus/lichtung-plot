@@ -246,7 +246,7 @@ fn measure(
                 if guide.horizontal() {
                     preference.0.max(size.0)
                 } else {
-                    preference.0 + size.0 + theme.legend_outside_gap()?
+                    preference.0 + size.0 + guide.gap(theme)?
                 }
             } else {
                 preference.0

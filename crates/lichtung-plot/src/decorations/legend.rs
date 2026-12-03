@@ -16,10 +16,11 @@
     clippy::cast_precision_loss
 )]
 
-use crate::layout::TextBlock;
+use crate::layout::{PixelRect, ResolvedInsets, TextBlock};
 use crate::render::backend::{
     Backend, FillStyle, LineStyle, PlannedTextPlacement, Point2D, PointStyle, TextAnchor,
 };
+use crate::theme::spacing::{ExactLength, LocalMetric};
 use crate::Error;
 
 pub(crate) mod alpha;
@@ -290,13 +291,25 @@ fn optional_fill_style_eq(left: Option<&FillStyle>, right: Option<&FillStyle>) -
 
 // ─── Local glyph metrics ──────────────────────────────────────────────────────
 
+/// The allocation to which a guide belongs. Outside guides reserve their
+/// authored exterior insets; inside guides use the actual data rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GuidePlacement {
+    Inside,
+    Outside { horizontal: bool },
+}
+
+impl GuidePlacement {
+    const fn horizontal(self) -> bool {
+        matches!(self, Self::Outside { horizontal: true })
+    }
+}
+
 /// Resolved role-local metrics for legend layout and frozen drawing.
 #[derive(Debug, Clone)]
 pub(crate) struct LegendMetrics {
     /// Effective font size (px).
     pub font_size: f64,
-    /// Border padding (px).
-    pub pad: f64,
     /// Handle (marker) width (px).
     pub handle_w: f64,
     /// Handle-to-text gap (px).
@@ -307,7 +320,6 @@ pub(crate) struct LegendMetrics {
     pub row_gap: f64,
     pub minimum: f64,
     pub preferred: f64,
-    pub edge_pad: f64,
     pub frame: Option<LegendFrameMetrics>,
     exact: crate::theme::guide::LegendLengths,
     source: crate::theme::LegendTheme,
@@ -335,16 +347,19 @@ impl LegendMetrics {
     pub(crate) fn from_theme(
         theme: &crate::theme::ResolvedTheme,
         label_size: f64,
+        placement: GuidePlacement,
     ) -> Result<Self, Error> {
         use crate::layout::kernel::SpatialRounding::{Ceil, NearestEven};
 
-        let exact = theme.legend.lengths(
+        let mut exact = theme.legend.lengths(
             label_size,
             theme.typography.guides.legend_title.get_font_size(),
         )?;
-        let s = |value: &crate::theme::spacing::ExactLength| value.pixels_rounded(NearestEven);
+        if placement == GuidePlacement::Inside {
+            exact.outside_inset = ResolvedInsets::zero()?;
+        }
+        let s = |value: &ExactLength| value.pixels_rounded(NearestEven);
         let font_size = label_size;
-        let pad = s(&exact.padding)?;
         let handle_w = s(&exact.key_width)?;
         if handle_w <= 0.0 {
             return Err(Error::Render(
@@ -381,10 +396,8 @@ impl LegendMetrics {
                 })
             })
             .transpose()?;
-        let edge_pad = s(&exact.padding.add_length(&exact.glyph_edge_padding))?;
         Ok(Self {
             font_size,
-            pad,
             handle_w,
             handle_text,
             outside_gap: s(&exact.outside_gap)?,
@@ -393,7 +406,6 @@ impl LegendMetrics {
             row_gap: s(&exact.row_gap)?,
             minimum: exact.minimum.pixels_rounded(Ceil)?,
             preferred: s(&exact.preferred)?,
-            edge_pad,
             frame,
             exact,
             source: theme.legend.clone(),
@@ -406,25 +418,46 @@ impl LegendMetrics {
     fn position(value: &crate::theme::spacing::ExactLength) -> Result<f64, Error> {
         value.pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)
     }
-    fn allocation_insets(&mut self, minimum: f64) -> Result<f64, Error> {
+    fn allocation_insets(&mut self, minimum: f64) -> Result<(f64, f64), Error> {
         let frame_inset = self.frame.as_ref().map_or(0.0, |frame| frame.inset);
-        let inset = crate::theme::spacing::ExactLength::pixels(minimum.max(frame_inset))?;
-        if self.exact.padding.compare(&inset) == std::cmp::Ordering::Less {
-            self.exact.padding = inset;
+        let inset = ExactLength::pixels(minimum.max(frame_inset))?;
+        let padding = &mut self.exact.padding;
+        for edge in [
+            &mut padding.left,
+            &mut padding.right,
+            &mut padding.bottom,
+            &mut padding.top,
+        ] {
+            if edge.compare(&inset).is_lt() {
+                *edge = inset.clone();
+            }
         }
-        self.pad = Self::position(&self.exact.padding)?;
-        self.edge_pad = Self::position(
-            &self
-                .exact
-                .padding
-                .add_length(&self.exact.glyph_edge_padding),
-        )?;
-        if let Some(radius) = &self.exact.radius {
-            Self::hard(&radius.add_pixels(frame_inset)?.times(2))
+        let minimum = if let Some(radius) = &self.exact.radius {
+            radius.add_pixels(frame_inset)?.times(2)
         } else {
-            Ok(0.0)
-        }
+            ExactLength::pixels(0.0)?
+        };
+        Ok((
+            Self::hard(&minimum.add_length(&self.exact.outside_inset.horizontal()))?,
+            Self::hard(&minimum.add_length(&self.exact.outside_inset.vertical()))?,
+        ))
     }
+
+    fn inside_region(&self, panel: PixelRect) -> Result<PixelRect, Error> {
+        let short_side = panel.width().min(panel.height());
+        if short_side <= 0.0 {
+            return Ok(panel);
+        }
+        self.source
+            .get_spacing()
+            .get_inside_inset()
+            .resolve(
+                LocalMetric::css_pixels(self.font_size)?,
+                Some(LocalMetric::css_pixels(short_side)?),
+            )?
+            .inset(panel)
+    }
+
     fn ensure_key_gap(&mut self, minimum: f64) -> Result<(), Error> {
         let required = crate::theme::spacing::ExactLength::pixels(minimum)?;
         if self.exact.key_label_gap.compare(&required) == std::cmp::Ordering::Less {
@@ -433,33 +466,29 @@ impl LegendMetrics {
         self.handle_text = Self::position(&self.exact.key_label_gap)?;
         Ok(())
     }
-    fn outer_width(&self, content: &crate::theme::spacing::ExactLength) -> Result<f64, Error> {
-        Self::hard(&self.exact.padding.times(2).add_length(content))
+    fn outer_width(&self, content: &ExactLength) -> Result<f64, Error> {
+        Self::hard(&self.horizontal_reserve().add_length(content))
     }
-    fn outer_height(
-        &self,
-        content: &crate::theme::spacing::ExactLength,
-        comfort: bool,
-    ) -> Result<f64, Error> {
-        let edge = if comfort {
-            self.exact
-                .padding
-                .add_length(&self.exact.glyph_edge_padding)
-        } else {
-            self.exact.padding.times(1)
-        };
-        Self::hard(&edge.times(2).add_length(content))
+
+    fn outer_height(&self, content: &ExactLength) -> Result<f64, Error> {
+        Self::hard(&self.vertical_reserve().add_length(content))
     }
-    fn edge_reserve(&self, comfort: bool) -> crate::theme::spacing::ExactLength {
-        let edge = if comfort {
-            self.exact
-                .padding
-                .add_length(&self.exact.glyph_edge_padding)
-        } else {
-            self.exact.padding.times(1)
-        };
-        edge.times(2)
+
+    fn horizontal_reserve(&self) -> ExactLength {
+        self.exact
+            .padding
+            .horizontal()
+            .add_length(&self.exact.outside_inset.horizontal())
     }
+
+    fn vertical_reserve(&self) -> ExactLength {
+        self.exact
+            .padding
+            .vertical()
+            .add_length(&self.exact.glyph_edge_padding.times(2))
+            .add_length(&self.exact.outside_inset.vertical())
+    }
+
     fn background(
         &self,
         left: f64,
@@ -567,11 +596,8 @@ impl LegendBox {
 }
 
 impl Legend {
-    fn allocation_metrics(
-        descriptor: &PreparedGuide,
-        theme: &crate::text::TextRequestContext<'_, '_>,
-    ) -> Result<(LegendMetrics, f64), Error> {
-        let label_size = descriptor
+    fn label_size(descriptor: &PreparedGuide, theme: &crate::theme::ResolvedTheme) -> f64 {
+        descriptor
             .sections
             .iter()
             .flat_map(|section| {
@@ -589,8 +615,34 @@ impl Legend {
                     .map(|_| theme.typography.guides.legend_label.get_font_size()),
             )
             .reduce(f64::max)
-            .unwrap_or(theme.typography.guides.legend_label.get_font_size());
-        let mut metrics = LegendMetrics::from_theme(theme, label_size)?;
+            .unwrap_or(theme.typography.guides.legend_label.get_font_size())
+    }
+
+    pub(crate) fn outside_gap(
+        descriptor: &PreparedGuide,
+        theme: &crate::theme::ResolvedTheme,
+    ) -> Result<f64, Error> {
+        theme
+            .legend
+            .outside_gap_pixels(Self::label_size(descriptor, theme))
+    }
+
+    pub(crate) fn shared_gap(
+        descriptor: &PreparedGuide,
+        theme: &crate::theme::ResolvedTheme,
+    ) -> Result<f64, Error> {
+        theme
+            .legend
+            .shared_gap_pixels(Self::label_size(descriptor, theme))
+    }
+
+    fn allocation_metrics(
+        descriptor: &PreparedGuide,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        placement: GuidePlacement,
+    ) -> Result<(LegendMetrics, (f64, f64)), Error> {
+        let label_size = Self::label_size(descriptor, theme);
+        let mut metrics = LegendMetrics::from_theme(theme, label_size, placement)?;
         let inset = descriptor
             .continuous()
             .and_then(|color| color.missing.as_ref())
@@ -618,7 +670,7 @@ impl Legend {
     pub(crate) fn measure_assigned(
         descriptor: std::sync::Arc<PreparedGuide>,
         available: (f64, impl Into<Option<f64>>),
-        horizontal: bool,
+        placement: GuidePlacement,
         compact: bool,
         theme: &crate::text::TextRequestContext<'_, '_>,
         compact_changes: &mut bool,
@@ -627,7 +679,7 @@ impl Legend {
         measurement::measure_assigned(
             descriptor,
             (available.0, available.1.into()),
-            horizontal,
+            placement,
             compact,
             theme,
             compact_changes,
@@ -647,8 +699,8 @@ impl Legend {
     ) -> Result<(), Error> {
         round.observe_guide(&self.descriptor)?;
         self.metrics.source.observe_feedback(round)?;
-        round.observe_number(self.compute_box_width())?;
-        round.observe_number(self.compute_box_height())?;
+        round.observe_number(self.allocation_width())?;
+        round.observe_number(self.allocation_height())?;
         round.observe_count(self.layout.sections.len())?;
         round.observe_count(usize::from(self.available_height.is_some()))?;
         round.observe_number(measurement::pixels(available_width))?;
@@ -657,22 +709,23 @@ impl Legend {
         }
         for metric in [
             self.metrics.font_size,
-            self.metrics.pad,
             self.metrics.handle_w,
             self.metrics.handle_text,
             self.metrics.outside_gap,
             self.metrics.shared_gap,
             self.metrics.column_gap,
             self.metrics.row_gap,
-            self.metrics.edge_pad,
         ] {
             round.observe_number(metric)?;
         }
 
-        for spacing in [&self.metrics.exact.padding, &self.metrics.exact.row_gap] {
-            round.observe_number(
-                spacing.pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?,
-            )?;
+        for inset in [
+            &self.metrics.exact.padding,
+            &self.metrics.exact.outside_inset,
+        ] {
+            for edge in [&inset.left, &inset.right, &inset.bottom, &inset.top] {
+                round.observe_number(LegendMetrics::position(edge)?)?;
+            }
         }
         round.observe_count(usize::from(self.metrics.frame.is_some()))?;
         if let Some(frame) = &self.metrics.frame {
@@ -730,79 +783,88 @@ impl Legend {
         }
         Ok(())
     }
-    /// Compute the total bounding box width based on entry labels.
-    pub fn compute_box_width(&self) -> f64 {
+    /// Width of the entire assigned guide including placement margins.
+    pub(crate) fn allocation_width(&self) -> f64 {
         measurement::pixels(self.layout.width)
     }
 
-    /// Compute the total bounding box height.
-    pub fn compute_box_height(&self) -> f64 {
+    /// Height of the entire assigned guide including placement margins.
+    pub(crate) fn allocation_height(&self) -> f64 {
         measurement::pixels(self.layout.height)
     }
 
-    /// Pick an inside-axes legend box by normalized x/y alignment.
-    #[must_use]
-    pub fn aligned_inside_box(
+    fn aligned_box(&self, region: PixelRect, x: f64, y: f64) -> Result<LegendBox, Error> {
+        let width = self.allocation_width();
+        let height = self.allocation_height();
+        self.box_at(
+            region.x0 + (region.width() - width).max(0.0) * x,
+            region.y0 + (region.height() - height).max(0.0) * y,
+        )
+    }
+
+    /// Both authored and automatic inside alignment use the same local frame.
+    pub(crate) fn aligned_inside_box(
         &self,
-        pixel_box: (f64, f64, f64, f64),
-        x_align: f64,
-        y_align: f64,
-    ) -> LegendBox {
-        let (x0, x1, y0, y1) = pixel_box;
-        let plot_short = (x1 - x0).min(y1 - y0);
-        let inset = plot_short * 0.04;
-        let width = self.compute_box_width();
-        let height = self.compute_box_height();
-        let available_w = (x1 - x0 - inset * 2.0 - width).max(0.0);
-        let available_h = (y1 - y0 - inset * 2.0 - height).max(0.0);
-        self.box_from_rect(
-            x0 + inset + available_w * x_align.clamp(0.0, 1.0),
-            y0 + inset + available_h * y_align.clamp(0.0, 1.0),
-            width,
-            height,
-        )
+        panel: PixelRect,
+        x: f64,
+        y: f64,
+    ) -> Result<LegendBox, Error> {
+        self.aligned_box(self.metrics.inside_region(panel)?, x, y)
     }
 
-    /// Build a legend box from its lower-left corner and total size.
-    #[must_use]
-    pub fn box_at(&self, left: f64, bottom: f64) -> LegendBox {
-        self.box_from_rect(
+    pub(crate) fn fits_inside(&self, bounds: LegendBox, panel: PixelRect) -> Result<bool, Error> {
+        const EPSILON: f64 = 1e-6;
+        let region = self.metrics.inside_region(panel)?;
+        Ok(bounds.left >= region.x0 - EPSILON
+            && bounds.right <= region.x1 + EPSILON
+            && bounds.bottom >= region.y0 - EPSILON
+            && bounds.top <= region.y1 + EPSILON)
+    }
+
+    /// Place the guide within its already reserved rectangular allocation.
+    pub(crate) fn box_at(&self, left: f64, bottom: f64) -> Result<LegendBox, Error> {
+        self.box_from_rect(PixelRect::new(
             left,
+            left + self.allocation_width(),
             bottom,
-            self.compute_box_width(),
-            self.compute_box_height(),
-        )
+            bottom + self.allocation_height(),
+        ))
     }
 
-    pub(crate) fn inside_candidates(&self, pixel_box: (f64, f64, f64, f64)) -> [LegendBox; 4] {
-        let (x0, x1, y0, y1) = pixel_box;
-        let plot_short = (x1 - x0).min(y1 - y0);
-        let inset = plot_short * 0.04;
-        let width = self.compute_box_width();
-        let height = self.compute_box_height();
+    pub(crate) fn inside_candidates(&self, panel: PixelRect) -> Result<[LegendBox; 4], Error> {
+        let region = self.metrics.inside_region(panel)?;
         // Tie-breaker order favors top placements when overlap scores are equal.
-        [
-            self.box_from_rect(x1 - inset - width, y1 - inset - height, width, height),
-            self.box_from_rect(x0 + inset, y1 - inset - height, width, height),
-            self.box_from_rect(x1 - inset - width, y0 + inset, width, height),
-            self.box_from_rect(x0 + inset, y0 + inset, width, height),
-        ]
+        Ok([
+            self.aligned_box(region, 1.0, 1.0)?,
+            self.aligned_box(region, 0.0, 1.0)?,
+            self.aligned_box(region, 1.0, 0.0)?,
+            self.aligned_box(region, 0.0, 0.0)?,
+        ])
     }
 
-    fn box_from_rect(&self, left: f64, bottom: f64, width: f64, height: f64) -> LegendBox {
-        let left = left.max(0.0);
-        let bottom = bottom.max(0.0);
-        LegendBox {
-            left,
-            right: left + width,
-            bottom,
-            top: bottom + height,
-            anchor_x: left + self.metrics.pad,
-            anchor_y: bottom + height - self.metrics.edge_pad,
-        }
+    fn box_from_rect(&self, allocation: PixelRect) -> Result<LegendBox, Error> {
+        let exact = &self.metrics.exact;
+        let frame = exact.outside_inset.inset(allocation)?;
+        Ok(LegendBox {
+            left: frame.x0,
+            right: frame.x1,
+            bottom: frame.y0,
+            top: frame.y1,
+            anchor_x: exact
+                .outside_inset
+                .left
+                .add_length(&exact.padding.left)
+                .after_pixels(allocation.x0)?,
+            anchor_y: exact
+                .outside_inset
+                .top
+                .add_length(&exact.padding.top)
+                .add_length(&exact.glyph_edge_padding)
+                .before_pixels(allocation.y1)?,
+        })
     }
 
-    pub(crate) fn select(&self, x: f64, y: f64) -> Result<LegendDrawPlan, Error> {
+    pub(crate) fn select(&self, bounds: LegendBox) -> Result<LegendDrawPlan, Error> {
         let color_calls = self.descriptor.continuous().map_or(Ok(0), |color| {
             color
                 .numeric
@@ -827,7 +889,7 @@ impl Legend {
         .ok_or_else(|| Error::Render("legend call count overflow".into()))?;
         let mut calls = Vec::new();
         crate::data::source::reserve_source(&mut calls, count)?;
-        self.visit_calls(x, y, |call| {
+        self.visit_calls(bounds, |call| {
             calls.push(call);
             Ok(())
         })?;
@@ -836,21 +898,17 @@ impl Legend {
 
     fn visit_calls(
         &self,
-        x: f64,
-        y: f64,
+        bounds: LegendBox,
         mut emit: impl FnMut(LegendCall) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let m = &self.metrics;
-
-        let box_w = self.compute_box_width();
-        let box_h = self.compute_box_height();
-
-        // ─── Background box ───
-        // In math coords: top-left content is (x, y), box extends pad outward.
-        let rx = x - m.pad;
-        let ry_bot = y + m.edge_pad - box_h;
-
-        if let Some((frame, style)) = m.background(rx, ry_bot, box_w, box_h) {
+        let (x, y) = bounds.anchor();
+        if let Some((frame, style)) = m.background(
+            bounds.left,
+            bounds.bottom,
+            bounds.right - bounds.left,
+            bounds.top - bounds.bottom,
+        ) {
             emit(LegendCall::Background(frame, style))?;
         }
 
