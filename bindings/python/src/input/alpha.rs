@@ -904,8 +904,16 @@ impl<'py> Call<'py> {
         // All Source/Table objects, borrowed NumPy views, imported C-data handles
         // and capsules are gone before the caller can enter any Python mapper.
         drop(source);
+        let roots = if let Some(mut retained) = retained_roots {
+            // Keep the actual native display projection of the independent
+            // binding without retaining its foreign table or key registry.
+            retained.field_keys = roots.field_keys;
+            retained
+        } else {
+            roots
+        };
         Ok(Self {
-            roots: retained_roots.unwrap_or(roots),
+            roots,
             aliases,
             variable,
             scope,

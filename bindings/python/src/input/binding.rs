@@ -789,7 +789,6 @@ pub(super) enum Y {
     NdDirect {
         values: Array2<Option<f64>>,
         rank: usize,
-        names: Vec<String>,
         identity: Option<String>,
         origin: DataSourceInfo,
     },
@@ -1079,6 +1078,11 @@ pub(super) fn prepare_series(
 ) -> PyResult<Y> {
     if !discovery {
         if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
+            roots.retain_field_label(
+                values.native.raw_name(),
+                values.native.field_key(),
+                values.native.name(),
+            );
             return Ok(Y::Native {
                 values: values.native.clone(),
                 polars,
@@ -1087,6 +1091,7 @@ pub(super) fn prepare_series(
         if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::access::PyAxisValues>>()
         {
             if let Some(values) = values.native.get_numeric() {
+                roots.retain_field_label(values.raw_name(), values.field_key(), values.name());
                 return Ok(Y::Native {
                     values: values.clone(),
                     polars,
@@ -1140,7 +1145,6 @@ pub(super) fn prepare_series(
             values: direct.numeric()?,
             rank: direct.rank,
             identity: direct.pandas_name.as_ref().map(|_| direct.names[0].clone()),
-            names: direct.names,
             origin,
         })
     }
@@ -1225,19 +1229,24 @@ fn prepare_x(
 
 pub(super) fn defaults<K: kind::Marker>(
     config: Config<K>,
+    roots: &InputRoots,
     aliases: Vec<(String, String)>,
 ) -> Config<K> {
-    if aliases.is_empty() {
+    if aliases.is_empty() && roots.field_keys.is_empty() {
         return config;
     }
     let mut labels = config.native.get_labels().clone();
     for (raw, display) in aliases {
-        let authored = labels
-            .get_aliases()
-            .is_some_and(|mut aliases| aliases.any(|(key, _)| key == raw));
-        if !authored {
-            labels = labels.alias(raw, display);
-        }
+        let key = roots
+            .field_keys
+            .get(&raw)
+            .map(|original| original.0.clone());
+        labels = labels.capture_alias(raw, key, display);
+    }
+    // A later exact binding may reuse a token while retaining a newly captured
+    // original key or display name. The older native snapshot keeps its own map.
+    for (raw, original) in &roots.field_keys {
+        labels = labels.capture_alias(raw, Some(original.0.clone()), &original.1);
     }
     config.labels(labels)
 }
@@ -1290,10 +1299,10 @@ pub(crate) fn scatter(
     }
     if data.is_none() && !by_row_position && flat_native(x)? && flat_native(y)? {
         // P1's exact extraction order and delayed alignment remain unchanged.
-        let x = super::numeric(x, "x")?;
-        let y = super::numeric(y, "y")?;
         let mut roots = InputRoots::default();
         let mut aliases = Vec::new();
+        let x = core_numeric(x, "x", &mut roots, &mut aliases)?;
+        let y = core_numeric(y, "y", &mut roots, &mut aliases)?;
         let hue = hue
             .filter(|hue| !hue.is_none())
             .map(|value| core_category(value, &mut roots, &mut aliases))
@@ -1308,6 +1317,7 @@ pub(crate) fn scatter(
                     native,
                     origin: Origin::Core,
                 },
+                &roots,
                 aliases,
             ),
             roots,
@@ -1360,13 +1370,25 @@ pub(crate) fn scatter(
         source.verify()?;
     }
     let mut prepared = Prepared {
-        config: defaults(config, aliases),
+        config: defaults(config, &roots, aliases),
         roots,
     };
     if let Some(value) = hue.filter(|value| !value.is_none()) {
         prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
     }
     Ok(prepared)
+}
+
+fn core_numeric(
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<NumericValues> {
+    if super::native_sequence(value) {
+        return super::numeric(value, role);
+    }
+    super::columns::Scalar::prepare(None, value, Role::Numeric, role, roots, aliases)?.numeric(role)
 }
 
 fn core_category(
@@ -1544,7 +1566,7 @@ fn rows<K: kind::SourceRows>(
         ),
     };
     Ok(Prepared {
-        config: defaults(config, aliases),
+        config: defaults(config, &roots, aliases),
         roots,
     })
 }

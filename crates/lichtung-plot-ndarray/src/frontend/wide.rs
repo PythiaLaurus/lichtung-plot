@@ -50,10 +50,11 @@ impl Expansion {
             })
             .collect::<BindingResult<Vec<_>>>()?;
         let aliases = if local {
-            keys.iter()
-                .cloned()
-                .zip(indices.iter().copied().map(crate::source::name))
-                .collect()
+            let displays = origin.selected_names().map_or_else(
+                || indices.iter().copied().map(crate::source::name).collect(),
+                <[String]>::to_vec,
+            );
+            keys.iter().cloned().zip(displays).collect()
         } else {
             Vec::new()
         };
@@ -368,11 +369,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     fn install_expansion(&mut self, expansion: Option<Expansion>) {
         if let Some(expansion) = &expansion {
             if !expansion.aliases.is_empty() {
-                self.bindings.labels = self
-                    .bindings
-                    .labels
-                    .clone()
-                    .aliases(expansion.aliases.clone());
+                let mut labels = self.bindings.labels.clone();
+                for (raw, display) in &expansion.aliases {
+                    labels = labels.capture_alias(raw, None, display);
+                }
+                self.bindings.labels = labels;
                 self.plot = self.plot.clone().labels(self.bindings.labels.clone());
             }
         }

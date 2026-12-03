@@ -53,24 +53,17 @@ macro_rules! wide_config {
                     .map_err(super::nd_error)?;
                     Ok(families::from_nd(adapter))
                 }),
-                Y::NdDirect {
-                    values,
-                    names,
-                    origin,
-                    ..
-                } => binding::with_direct_projection(values, origin, |projection| {
-                    let adapter = if let Some(first) = first {
-                        nd::$kind::new(first, &projection)
-                    } else {
-                        nd::$kind::$indexed(&projection)
-                    }
-                    .map_err(super::nd_error)?;
-                    Ok(families::from_nd(
-                        adapter
-                            .column_labels(names.clone())
-                            .map_err(super::nd_error)?,
-                    ))
-                }),
+                Y::NdDirect { values, origin, .. } => {
+                    binding::with_direct_projection(values, origin, |projection| {
+                        let adapter = if let Some(first) = first {
+                            nd::$kind::new(first, &projection)
+                        } else {
+                            nd::$kind::$indexed(&projection)
+                        }
+                        .map_err(super::nd_error)?;
+                        Ok(families::from_nd(adapter))
+                    })
+                }
                 Y::PlSelected {
                     columns,
                     rows,
@@ -382,8 +375,8 @@ pub(super) fn raincloud_samples(
 }
 
 macro_rules! collection_config {
-    ($function:ident, $kind:ident, $labels:ident) => {
-        fn $function(series: &Y, aliases: &[(String, String)]) -> PyResult<Config<kind::$kind>> {
+    ($function:ident, $kind:ident) => {
+        fn $function(series: &Y) -> PyResult<Config<kind::$kind>> {
             match series {
                 Y::Native { .. } => Err(PyTypeError::new_err(
                     "this mode requires a column collection",
@@ -391,32 +384,14 @@ macro_rules! collection_config {
                 Y::NdSelected { selected, columns } => columns.with_projection(|projection| {
                     let adapter = nd::$kind::from_data(projection, selected.indices.as_slice())
                         .map_err(super::nd_error)?;
-                    let names = columns
-                        .names(&selected.indices)
-                        .into_iter()
-                        .map(|name| {
-                            aliases
-                                .iter()
-                                .find(|(raw, _)| *raw == name)
-                                .map_or(name.clone(), |(_, display)| display.clone())
-                        })
-                        .collect::<Vec<_>>();
-                    Ok(families::from_nd(
-                        adapter.$labels(names).map_err(super::nd_error)?,
-                    ))
-                }),
-                Y::NdDirect {
-                    values,
-                    names,
-                    origin,
-                    ..
-                } => binding::with_direct_projection(values, origin, |projection| {
-                    let adapter = nd::$kind::new(&projection)
-                        .map_err(super::nd_error)?
-                        .$labels(names.clone())
-                        .map_err(super::nd_error)?;
                     Ok(families::from_nd(adapter))
                 }),
+                Y::NdDirect { values, origin, .. } => {
+                    binding::with_direct_projection(values, origin, |projection| {
+                        let adapter = nd::$kind::new(&projection).map_err(super::nd_error)?;
+                        Ok(families::from_nd(adapter))
+                    })
+                }
                 Y::PlSelected {
                     columns,
                     rows,
@@ -453,8 +428,8 @@ macro_rules! collection_config {
         }
     };
 }
-collection_config!(heatmap_grid, Heatmap, x_labels);
-collection_config!(matrix_config, Matrix, column_labels);
+collection_config!(heatmap_grid, Heatmap);
+collection_config!(matrix_config, Matrix);
 
 pub(crate) fn heatmap(
     data: Option<&Bound<'_, PyAny>>,
@@ -496,7 +471,7 @@ pub(crate) fn heatmap(
                 "grid requires a rectangle or ordered column collection",
             ));
         }
-        heatmap_grid(&values, &aliases)?
+        heatmap_grid(&values)?
     } else {
         let x = Scalar::prepare(
             source.as_ref(),
@@ -578,7 +553,7 @@ pub(crate) fn matrix(
             "matrix requires a rectangle or ordered column collection",
         ));
     }
-    let config = matrix_config(&values, &aliases)?;
+    let config = matrix_config(&values)?;
     if let Some(source) = &source {
         source.verify()?;
     }

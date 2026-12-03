@@ -385,11 +385,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     fn install_expansion(&mut self, expansion: Option<Expansion>) {
         if let Some(expansion) = &expansion {
             if !expansion.aliases.is_empty() {
-                self.bindings.labels = self
-                    .bindings
-                    .labels
-                    .clone()
-                    .aliases(expansion.aliases.clone());
+                let mut labels = self.bindings.labels.clone();
+                for (raw, display) in &expansion.aliases {
+                    labels = labels.capture_alias(raw, None, display);
+                }
+                self.bindings.labels = labels;
                 self.plot = self.plot.clone().labels(self.bindings.labels.clone());
             }
         }

@@ -200,7 +200,7 @@ pub(super) fn finish<K: kind::Marker>(
     aliases: Vec<(String, String)>,
 ) -> Prepared<K> {
     Prepared {
-        config: binding::defaults(config, aliases),
+        config: binding::defaults(config, &roots, aliases),
         roots,
     }
 }

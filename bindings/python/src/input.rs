@@ -136,28 +136,15 @@ pub(crate) struct InputRoots {
 }
 
 impl InputRoots {
-    /// Keep actual captured field names when replacing display policy. Private
-    /// renderer tokens are never a fallback display name for imported keys.
-    pub(crate) fn project_labels(&self, authored: &Labels) -> Labels {
-        let mut labels = authored.clone();
-        for (token, original) in &self.field_keys {
-            let (key, display) = original.as_ref();
-            if authored
-                .get_aliases()
-                .is_some_and(|mut aliases| aliases.any(|(raw, _)| raw == token))
-            {
-                continue;
+    fn retain_field_label(&mut self, raw: &str, key: Option<&RawKey>, display: &str) {
+        if raw != display {
+            if let Some(key) = key {
+                self.field_keys.insert(
+                    raw.to_owned(),
+                    std::sync::Arc::new((key.clone(), display.to_owned())),
+                );
             }
-            let alias = match key {
-                RawKey::String(key) => authored
-                    .get_aliases()
-                    .and_then(|mut aliases| aliases.find(|(raw, _)| *raw == key.as_str()))
-                    .map(|(_, display)| display),
-                _ => None,
-            };
-            labels = labels.alias(token, alias.unwrap_or(display));
         }
-        labels
     }
 
     pub(crate) fn clone_ref(&self, py: Python<'_>) -> Self {

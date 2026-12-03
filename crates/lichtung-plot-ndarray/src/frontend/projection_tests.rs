@@ -121,16 +121,23 @@ fn grid_positions_and_per_cell_ids_keep_original_origins_and_two_dimensional_sha
         .unwrap();
     let a = Heatmap::from_data(source, [7, 2, 4]).unwrap();
     assert_eq!(a.bindings.grid.as_ref().unwrap().columns(), 3);
-    assert_eq!(
-        a.bindings.labels,
-        Labels::default().aliases([
-            ("__lichtung_grid_x_0", "Column 8"),
-            ("__lichtung_grid_x_1", "Column 3"),
-            ("__lichtung_grid_x_2", "Column 5"),
-            ("__lichtung_grid_y_0", "Row 1"),
-            ("__lichtung_grid_y_1", "Row 2"),
-        ])
-    );
+    for (key, display) in [
+        ("__lichtung_grid_x_0", "Column 8"),
+        ("__lichtung_grid_x_1", "Column 3"),
+        ("__lichtung_grid_x_2", "Column 5"),
+        ("__lichtung_grid_y_0", "Row 1"),
+        ("__lichtung_grid_y_1", "Row 2"),
+    ] {
+        assert_eq!(a.bindings.labels.resolve(key).unwrap(), display);
+        assert_eq!(
+            a.clone()
+                .labels(Labels::raw())
+                .get_labels()
+                .resolve(key)
+                .unwrap(),
+            display
+        );
+    }
     assert_eq!(
         [9, 8, 6]
             .raw_source_rows(a.source.as_deref(), "cell IDs")

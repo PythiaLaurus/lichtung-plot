@@ -164,7 +164,9 @@ impl NumericValues {
             .map_or(&self.name, |(_, name)| name)
     }
 
-    pub(crate) fn raw_name(&self) -> &str {
+    /// Renderer field name retained by the native binding.
+    #[doc(hidden)]
+    pub fn raw_name(&self) -> &str {
         &self.name
     }
 

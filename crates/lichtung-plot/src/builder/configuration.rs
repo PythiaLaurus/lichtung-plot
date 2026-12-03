@@ -248,6 +248,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Set presentation rules for every label inferred from data identities.
     #[must_use]
     pub fn labels(mut self, labels: Labels) -> Self {
+        let labels = labels.with_captured_aliases_from(self.description.get_labels());
         self.description.payload_mut().labels = labels;
         self
     }

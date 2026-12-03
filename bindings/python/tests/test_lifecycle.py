@@ -779,3 +779,74 @@ def test_shared_guides_use_original_keys_across_independent_captures(tmp_path: P
     words, colors, _, _ = shared("alpha", alpha_plot(), alpha_plot())
     assert words == ["quality (observation point alpha)", "0", "0.25", "0.5", "0.75", "1"]
     assert len(colors) == 5
+
+def test_canvas_label_policy_retains_actual_captured_field_projections(tmp_path: Path) -> None:
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.formatting import Labels
+    pd = pytest.importorskip("pandas")
+    large, pair = 2**80 + 1, ("measurement", 2)
+    frame = pd.DataFrame({"time_stamp": [0., 1.], large: [1., 2.], pair: [3., 4.]})
+    plot = lp.line(frame, x="time_stamp", y=lp.cols[large, pair])
+    plot.labels(Labels(mode="raw", aliases=[("time_stamp", "Old author title")]))
+    policy = Labels(mode="raw", aliases=[("time_stamp", "Recorded time")])
+
+    def words(output, name):
+        path = tmp_path / (name + ".svg")
+        output.svg(path, preserve_text=True)
+        return ["".join(node.itertext()) for node in ET.parse(path).getroot().iter(f"{SVG}text")]
+
+    canvas = Canvas.grid(1, 2).labels(policy).panel(0, 0, plot).panel(0, 1, plot.copy())
+    canvas.legend_policy("shared")
+    frozen = canvas.render()
+    original = words(frozen, "captured-shared")
+    assert original.count("Recorded time") == 2
+    assert original.count(str(large)) == original.count(str(pair)) == 1
+    assert not any("__lichtung" in text or "Old author title" in text for text in original)
+
+    # Independent binding and label policy changes after placement must leave
+    # the actual captured child and previous frozen output intact.
+    replacement = lp.line(pd.DataFrame({"time_stamp": [0., 1.], "replacement": [8., 9.]}),
+                          x="time_stamp", y="replacement")
+    branch = canvas.copy()
+    with pytest.raises(lp.DataError, match="overlaps"):
+        branch.panel(0, 1, replacement)
+    assert words(branch.render(), "failed-placement") == original
+    branch.legend_policy("per_plot").panel(0, 1, replacement, overwrite=True)
+    branch.labels(Labels(mode="raw", aliases=[("time_stamp", "New time")]))
+    plot.labels(Labels(mode="raw", aliases=[("time_stamp", "Later author edit")]))
+    updated = words(branch.render(), "replacement-per-plot")
+    assert updated.count("New time") == 2
+    assert str(large) in updated and str(pair) in updated and "replacement" in updated
+    assert not any("__lichtung" in text for text in updated)
+    assert words(canvas.render(), "original-canvas") == original
+    assert words(frozen, "old-frozen") == original
+    assert (tmp_path / "old-frozen.svg").read_bytes() == (tmp_path / "captured-shared.svg").read_bytes()
+
+    # Generated grid captions supplied by a host table are structural
+    # display projections; the parent's policy may replace author aliases.
+    grid = lp.heatmap(frame, grid=lp.cols[large, pair]).x_labels(["Old A", "Old B"])
+    grid_canvas = Canvas.grid(1, 1).panel(0, 0, grid).labels(Labels(mode="raw")).size(1200, 600)
+    actual = words(grid_canvas.render(), "grid-labels")
+    assert str(large) in actual and str(pair) in actual
+    assert "Old A" not in actual and "Old B" not in actual
+    assert not any("__lichtung" in text for text in actual)
+
+    source = lp.scatter(frame, x="time_stamp", y=lp.col[large]).data(DataRole.Y)
+    again = lp.scatter(x=[0., 1.], y=source.numeric())
+    view = again.data(DataRole.Y)
+    assert view.info.source == source.info.source
+    assert view.members(0).entries[0].field_key == large
+    actual = words(Canvas.grid(1, 1).panel(0, 0, again).labels(policy).render(), "owned")
+    assert str(large) in actual and not any("__lichtung" in text for text in actual)
+
+    from lichtung_plot.scales import Alpha
+    alpha = plot.copy().line_alpha(
+        Alpha.columns("quality", column_key=[large, pair],
+                      data=pd.DataFrame({"quality": [0., 1.]})),
+        linear=((0., 1.), (.2, .8)),
+    )
+    alpha_canvas = Canvas.grid(1, 1).panel(0, 0, alpha).labels(
+        Labels(mode="raw", aliases=[("quality", "Confidence")])
+    )
+    assert "Confidence (series line alpha)" in words(alpha_canvas.render(), "independent-alpha")

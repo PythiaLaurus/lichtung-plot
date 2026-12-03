@@ -1417,7 +1417,7 @@ impl Canvas {
             )?;
             let panel = &mut registry.panels[id.slot];
             if let Some(labels) = &self.labels {
-                panel.policy.labels.clone_from(labels);
+                panel.policy.labels = labels.for_captured_source(&panel.policy.labels);
             }
             let guide_use = match self.legend_policy {
                 CanvasLegendPolicy::Hidden => {

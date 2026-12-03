@@ -242,11 +242,11 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         (self.plot, self.bindings)
     }
 
-    /// Replace the complete native label policy, including earlier grid aliases.
+    /// Replace the authored label policy, retaining captured variable identities.
     #[must_use]
     pub fn labels(mut self, labels: Labels) -> Self {
-        self.bindings.labels = labels.clone();
         self.plot = self.plot.labels(labels);
+        self.bindings.labels = self.plot.get_labels().clone();
         self
     }
 

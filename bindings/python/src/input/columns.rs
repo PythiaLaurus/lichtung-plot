@@ -84,15 +84,22 @@ fn owned_scalar(
             ))
         }
     };
-    let (name, source, field) = match &values {
-        ScalarValues::Numeric(values) => (values.name(), values.get_source(), values.field_key()),
+    let (name, source, field, raw) = match &values {
+        ScalarValues::Numeric(values) => (
+            values.name(),
+            values.get_source(),
+            values.field_key(),
+            values.raw_name(),
+        ),
         ScalarValues::Category(values) => (
             values.original_name(),
             values.get_source(),
             values.field_key(),
+            values.name(),
         ),
         ScalarValues::Imported(_) => unreachable!("owned variable"),
     };
+    roots.retain_field_label(raw, field, name);
     Ok(Some(Scalar {
         name: name.to_owned(),
         named: true,

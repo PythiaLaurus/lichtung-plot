@@ -359,6 +359,12 @@ impl DataSourceInfo {
         Ok(self)
     }
 
+    /// Exact display names retained by a captured host selection.
+    #[doc(hidden)]
+    pub fn selected_names(&self) -> Option<&[String]> {
+        self.0.selected_names.as_deref()
+    }
+
     /// Original field identity and its author-visible name.
     #[doc(hidden)]
     pub fn field(&self, position: usize) -> Option<(RawKey, String)> {

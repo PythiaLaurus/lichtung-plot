@@ -278,15 +278,36 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         }
         let mut adapter = Self::bound(Plot::matrix(values), source, Some(len), capture.reference());
         adapter.bindings.matrix_keys = Some(keys);
-        if !local {
-            return Ok(adapter);
-        }
-        adapter.column_labels(columns.iter().enumerate().map(|(index, column)| {
-            if column.name().is_empty() {
-                format!("Column {}", index + 1)
-            } else {
-                column.name().to_string()
+        if local {
+            let labels = origin.selected_names().map_or_else(
+                || {
+                    columns
+                        .iter()
+                        .enumerate()
+                        .map(|(index, column)| {
+                            if column.name().is_empty() {
+                                format!("Column {}", index + 1)
+                            } else {
+                                column.name().to_string()
+                            }
+                        })
+                        .collect()
+                },
+                <[String]>::to_vec,
+            );
+            let mut policy = adapter.bindings.labels.clone();
+            for (raw, display) in adapter
+                .bindings
+                .matrix_keys
+                .as_ref()
+                .expect("actual Matrix keys")
+                .iter()
+                .zip(labels)
+            {
+                policy = policy.capture_alias(raw, None, display);
             }
-        }))
+            adapter = adapter.labels(policy);
+        }
+        Ok(adapter)
     }
 }

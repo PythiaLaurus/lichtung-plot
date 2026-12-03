@@ -342,10 +342,13 @@ empty names receive the existing `Column N` display fallback.
 
 The native label policy is readable through borrowed `Plot<K>::get_labels()`;
 `Labels::is_humanized()` and `Labels::get_aliases()` expose mode and stored aliases
-without resolving display text. A key codec adds default aliases only for new
-identities, starting from this current policy rather than a second label store.
-Complete policy replacement must not resurrect prior defaults from key
-bookkeeping. Label/facet edits on a split Plot/metadata pair restore the matching
+without validating display text. Native label configuration retains binding-time
+projections of original names independently of authored aliases. Replacing an
+authored policy clears its old aliases while retaining captured field and
+generated-position names; exact aliases of original string keys apply to their
+local renderer projections. A Canvas applies its authored policy to each actual
+captured panel independently. No foreign key registry or table is needed at
+render time. Label/facet edits on a split Plot/metadata pair restore the matching
 adapter before splitting again so its policy caches stay synchronized.
 
 ### Common Value Semantics
@@ -477,9 +480,11 @@ Grid `x_labels`, `y_labels` and Rust field/view-bound `row_labels` change displa
 only, without merging positions or becoming provenance. Python uses one
 `y_labels` setter for both literal and bound row metadata. `column_labels` assigns labels
 to selected/generated wide or Matrix variables without changing identity. Counts
-must match. Adapter aliases share one current native Labels policy; successive
-calls preserve each other, `.labels(...)` replaces it completely, and subsequent
-adapter calls do not resurrect replaced aliases. Native collision behavior remains.
+must match. Adapter label edits share the current native Labels policy; successive
+calls preserve each other. `.labels(...)` replaces the authored aliases and
+fallback mode, with original captured position and variable names retained as
+the defaults. Subsequent adapter calls do not resurrect replaced authored
+aliases. Native collision behavior remains.
 
 ## Facets, Status And Independent Layers
 

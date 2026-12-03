@@ -251,11 +251,11 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     pub fn kind(&self) -> PlotKind {
         self.plot.kind()
     }
-    /// Replace the entire native label policy, including generated aliases.
+    /// Replace the authored label policy, retaining captured variable identities.
     #[must_use]
     pub fn labels(mut self, labels: Labels) -> Self {
-        self.bindings.labels = labels.clone();
         self.plot = self.plot.labels(labels);
+        self.bindings.labels = self.plot.get_labels().clone();
         self
     }
     /// Bind unique exact IDs, never repeating row IDs across expanded cells.

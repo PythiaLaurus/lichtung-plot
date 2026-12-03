@@ -115,6 +115,22 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
                 (0..rows).flat_map(|row| std::iter::repeat_n(RawKey::Integer(row.into()), width)),
             )?))?
             .with_repeated_source(origin.clone().generated_grid_axis(0, rows), width)?;
+        let xlabels = origin.selected_names().map_or_else(
+            || {
+                columns
+                    .iter()
+                    .enumerate()
+                    .map(|(index, column)| {
+                        if column.name().is_empty() {
+                            format!("Column {}", index + 1)
+                        } else {
+                            column.name().to_string()
+                        }
+                    })
+                    .collect()
+            },
+            <[String]>::to_vec,
+        );
         let plot = Plot::heatmap(
             x,
             y,
@@ -130,15 +146,14 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
                 .map(|column| column.name().to_string())
                 .collect(),
         });
-        let xlabels = columns.iter().enumerate().map(|(index, column)| {
-            if column.name().is_empty() {
-                format!("Column {}", index + 1)
-            } else {
-                column.name().to_string()
-            }
-        });
         let ylabels = (0..rows).map(|index| format!("Row {}", index + 1));
-        adapter.x_labels(xlabels)?.y_labels(ylabels)
+        let grid = adapter.bindings.grid.as_ref().expect("actual grid");
+        let mut labels = adapter.bindings.labels.clone();
+        for (raw, display) in grid.x.iter().zip(xlabels).chain(grid.y.iter().zip(ylabels)) {
+            labels = labels.capture_alias(raw, None, display);
+        }
+        adapter = adapter.labels(labels);
+        Ok(adapter)
     }
 
     fn axis_labels<I, S>(mut self, axis: &'static str, values: I) -> BindingResult<Self>

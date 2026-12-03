@@ -192,10 +192,15 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
                 }
             })
             .collect::<BindingResult<Vec<_>>>()?;
-        let labels = columns
-            .iter()
-            .map(|(index, _)| crate::source::name(*index))
-            .collect::<Vec<_>>();
+        let labels = origin.selected_names().map_or_else(
+            || {
+                columns
+                    .iter()
+                    .map(|(index, _)| crate::source::name(*index))
+                    .collect()
+            },
+            <[String]>::to_vec,
+        );
         let width = columns.len();
         let values = columns
             .into_iter()
@@ -224,9 +229,19 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
         let mut adapter = Self::bound(Plot::matrix(values), source, Some(rows), reference);
         adapter.bindings.matrix_keys = Some(keys);
         if local {
-            adapter.column_labels(labels)
-        } else {
-            Ok(adapter)
+            let mut policy = adapter.bindings.labels.clone();
+            for (raw, display) in adapter
+                .bindings
+                .matrix_keys
+                .as_ref()
+                .expect("actual Matrix keys")
+                .iter()
+                .zip(labels)
+            {
+                policy = policy.capture_alias(raw, None, display);
+            }
+            adapter = adapter.labels(policy);
         }
+        Ok(adapter)
     }
 }

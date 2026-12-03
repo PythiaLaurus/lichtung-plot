@@ -20,6 +20,13 @@ enum LabelMode {
 pub struct Labels {
     mode: LabelMode,
     aliases: Option<Arc<BTreeMap<String, String>>>,
+    captured: Option<Arc<BTreeMap<String, CapturedLabel>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CapturedLabel {
+    key: Option<crate::data::RawKey>,
+    display: String,
 }
 
 impl Default for Labels {
@@ -35,6 +42,7 @@ impl Labels {
         Self {
             mode: LabelMode::Humanized,
             aliases: None,
+            captured: None,
         }
     }
 
@@ -44,6 +52,7 @@ impl Labels {
         Self {
             mode: LabelMode::Raw,
             aliases: None,
+            captured: None,
         }
     }
 
@@ -53,16 +62,24 @@ impl Labels {
         matches!(self.mode, LabelMode::Humanized)
     }
 
-    /// Authored aliases in raw-key order, without resolving or validating text.
+    /// Configured alias projections in raw-key order, before text validation.
     ///
     /// `None` preserves the absence of an aliases collection. Reading this view
     /// neither normalizes display text nor checks a complete label domain.
     pub fn get_aliases(&self) -> Option<impl ExactSizeIterator<Item = (&str, &str)> + '_> {
-        self.aliases.as_ref().map(|aliases| {
-            aliases
-                .iter()
-                .map(|(raw, display)| (raw.as_str(), display.as_str()))
-        })
+        if self.aliases.is_none() && self.captured.is_none() {
+            return None;
+        }
+        let keys = self
+            .aliases
+            .iter()
+            .flat_map(|aliases| aliases.keys())
+            .chain(self.captured.iter().flat_map(|captured| captured.keys()))
+            .collect::<std::collections::BTreeSet<_>>();
+        Some(
+            keys.into_iter()
+                .map(|raw| (raw.as_str(), self.alias_display(raw).expect("actual alias"))),
+        )
     }
 
     /// Add one exact raw-identity to display-label mapping.
@@ -90,6 +107,72 @@ impl Labels {
         self
     }
 
+    /// Preserve the actual binding-time projection independently of authored aliases.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn capture_alias(
+        mut self,
+        raw: impl Into<String>,
+        key: Option<crate::data::RawKey>,
+        display: impl Into<String>,
+    ) -> Self {
+        Arc::make_mut(
+            self.captured
+                .get_or_insert_with(|| Arc::new(BTreeMap::new())),
+        )
+        .insert(
+            raw.into(),
+            CapturedLabel {
+                key,
+                display: display.into(),
+            },
+        );
+        self
+    }
+
+    /// Retain captured identities when replacing an authored label policy.
+    pub(crate) fn with_captured_aliases_from(mut self, source: &Self) -> Self {
+        if let Some(captured) = &mut self.captured {
+            if let Some(source) = &source.captured {
+                if !Arc::ptr_eq(captured, source) {
+                    let captured = Arc::make_mut(captured);
+                    for (raw, entry) in source.iter() {
+                        captured.entry(raw.clone()).or_insert_with(|| entry.clone());
+                    }
+                }
+            }
+        } else {
+            self.captured.clone_from(&source.captured);
+        }
+        self
+    }
+
+    /// Apply this authored parent policy to one actual captured child.
+    pub(crate) fn for_captured_source(&self, source: &Self) -> Self {
+        Self {
+            mode: self.mode,
+            aliases: self.aliases.clone(),
+            captured: source.captured.clone(),
+        }
+    }
+
+    fn alias_display(&self, raw: &str) -> Option<&str> {
+        if let Some(display) = self.aliases.as_ref().and_then(|aliases| aliases.get(raw)) {
+            return Some(display);
+        }
+        let capture = self.captured.as_ref()?.get(raw)?;
+        if let Some(crate::data::RawKey::String(original)) = &capture.key {
+            if let Some(alias) = self
+                .aliases
+                .as_ref()
+                .and_then(|aliases| aliases.get(original))
+            {
+                return Some(alias);
+            }
+        }
+        Some(&capture.display)
+    }
+
     /// Resolve one raw name with alias precedence and the selected fallback.
     ///
     /// The result uses the shared display-text syntax, preserving explicit alias
@@ -106,14 +189,13 @@ impl Labels {
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
     pub fn resolve(&self, raw: &str) -> Result<String, Error> {
-        let display =
-            if let Some(alias) = self.aliases.as_ref().and_then(|aliases| aliases.get(raw)) {
-                copy_label(alias)
-            } else if self.mode == LabelMode::Humanized {
-                humanize(raw)
-            } else {
-                copy_label(raw)
-            }?;
+        let display = if let Some(alias) = self.alias_display(raw) {
+            copy_label(alias)
+        } else if self.mode == LabelMode::Humanized {
+            humanize(raw)
+        } else {
+            copy_label(raw)
+        }?;
         crate::text::validate_for(&display, "label")?;
         Ok(display)
     }
