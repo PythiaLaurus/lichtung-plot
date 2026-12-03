@@ -251,20 +251,8 @@ pub(crate) fn validate_categorical_scale(
     let palette = if let Some(scale) = chart.categorical_color_scale_spec() {
         let Some(palette) = scale.palette() else {
             if !chart.colors_by_sign() {
-                for key in global_hues
-                    .into_iter()
-                    .flat_map(crate::data::category::CategoryDomain::values)
-                {
-                    if scale
-                        .map()
-                        .expect("validated map selection")
-                        .color(key)
-                        .is_none()
-                    {
-                        return Err(Error::Data(format!(
-                            "categorical color map has no color for used raw key {key:?}"
-                        )));
-                    }
+                for key in global_hues.into_iter().flat_map(|domain| &domain.ordered) {
+                    key.mapped_color(scale.map().expect("validated map selection"))?;
                 }
             }
             return Ok(());
@@ -609,7 +597,7 @@ pub(crate) fn continuous_source(
     Option<std::sync::Arc<crate::decorations::legend::descriptor::ContinuousDescriptor>>,
     Error,
 > {
-    let Some(field) = chart.color_dimension_key() else {
+    let Some(field) = chart.color_guide_field() else {
         return Ok(None);
     };
     let descriptor = match chart.kind() {
@@ -721,7 +709,6 @@ fn parent_guide_order(
     facet_cells: bool,
 ) -> Result<Vec<crate::decorations::legend::GuideEntryIdentity>, Error> {
     use crate::decorations::legend::discrete::GuideSectionIdentity;
-    use crate::decorations::legend::GuideEntryIdentity;
     use crate::guides::LegendComposition;
     let mut order = Vec::new();
     if composition == LegendComposition::Separate {
@@ -755,7 +742,7 @@ fn parent_guide_order(
                     }
                     crate::data::source::reserve_source(&mut order, levels.len())?;
                     for value in levels.values() {
-                        let identity = GuideEntryIdentity::category(field, value)?;
+                        let identity = chart.guide_category_identity(field, value)?;
                         if !order.contains(&identity) {
                             order.push(identity);
                         }
@@ -773,8 +760,12 @@ fn parent_guide_order(
         }
     } else if let Some(hues) = hues {
         crate::data::source::reserve_source(&mut order, hues.ordered.len())?;
-        for hue in hues.values() {
-            order.push(chart.point_legend_identity(hue)?);
+        for key in &hues.ordered {
+            let (field, value) = key.parts();
+            order.push(crate::decorations::legend::GuideEntryIdentity::category(
+                field.clone(),
+                value.clone(),
+            ));
         }
     }
     Ok(order)

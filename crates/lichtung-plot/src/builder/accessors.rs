@@ -796,9 +796,29 @@ impl PlotDescription {
         self.payload.categorical_color_scale.as_ref()
     }
 
-    pub(crate) fn categorical_map_spec(&self) -> Option<&crate::scales::CategoricalColorMap> {
-        self.categorical_color_scale_spec()
+    pub(crate) fn validate_categorical_colors<'a>(
+        &self,
+        levels: impl IntoIterator<Item = &'a str>,
+    ) -> Result<(), Error> {
+        let Some(map) = self
+            .categorical_color_scale_spec()
             .and_then(crate::scales::CategoricalColorScale::map)
+            .filter(|_| !self.colors_by_sign())
+        else {
+            return Ok(());
+        };
+        for level in levels {
+            let values = self
+                .color_category_values()
+                .ok_or_else(|| Error::Render("categorical map has no original source".into()))?;
+            let key = crate::data::category::CategoryKey::from_raw(
+                self.categorical_field()
+                    .expect("prepared categorical field"),
+                values.raw_category(level)?,
+            );
+            key.mapped_color(map)?;
+        }
+        Ok(())
     }
 
     /// Caller-owned panel-corner text annotations.
@@ -1046,67 +1066,112 @@ impl PlotDescription {
         self.color_values().map(crate::NumericValues::raw_name)
     }
 
-    pub(crate) fn legend_title_key(&self) -> &str {
-        self.payload
-            .interaction_styles
-            .as_ref()
-            .and(self.group_values())
-            .map(crate::CategoryValues::name)
-            .or_else(|| self.hue_dimension_key())
-            .unwrap_or("series")
+    pub(crate) fn legend_group_values(&self) -> Option<&crate::CategoryValues> {
+        if self.kind.uses_unified_series() {
+            self.series_values()
+        } else {
+            self.group_values()
+        }
+    }
+
+    pub(crate) fn legend_hue_values(&self) -> Option<&crate::CategoryValues> {
+        if let Some(input) = self.raincloud_geometry_input() {
+            return input.hue.as_ref();
+        }
+        if self.kind.uses_unified_series() {
+            self.series_values()
+        } else {
+            self.payload.hue.as_ref()
+        }
+    }
+
+    pub(crate) fn same_group_hue_field(&self) -> bool {
+        self.legend_group_values()
+            .zip(self.legend_hue_values())
+            .is_some_and(|(group, hue)| group.original_field() == hue.original_field())
     }
 
     pub(crate) fn collective_legend_identity(
         &self,
         pair: &crate::data::CollectivePair,
     ) -> Result<crate::decorations::legend::GuideEntryIdentity, Error> {
-        match (
-            self.group_name(),
-            pair.group.as_deref(),
-            self.hue_name(),
-            pair.hue.as_deref(),
-        ) {
-            (Some(group_field), Some(group_value), Some(hue_field), Some(hue_value))
-                if group_field == hue_field =>
-            {
-                if group_value != hue_value {
-                    return Err(Error::Render(
-                        "same-field collective legend identity contains different values".into(),
-                    ));
+        use crate::decorations::legend::GuideEntryIdentity;
+        let group = self.legend_group_values().zip(pair.group.as_deref());
+        let hue = self.legend_hue_values().zip(pair.hue.as_deref());
+        Ok(match (group, hue) {
+            (Some((group, group_value)), Some((hue, hue_value))) => {
+                let group_field = group.raw_field();
+                let hue_field = hue.raw_field();
+                let group_value = group.raw_category(group_value)?;
+                let hue_value = hue.raw_category(hue_value)?;
+                if group_field == hue_field {
+                    if group_value != hue_value {
+                        return Err(Error::Render(
+                            "same-field collective legend identity contains different original values".into(),
+                        ));
+                    }
+                    GuideEntryIdentity::category(group_field, group_value)
+                } else {
+                    GuideEntryIdentity::pair(group_field, group_value, hue_field, hue_value)
                 }
-                crate::decorations::legend::GuideEntryIdentity::category(group_field, group_value)
             }
-            (Some(group_field), Some(group_value), Some(hue_field), Some(hue_value)) => {
-                crate::decorations::legend::GuideEntryIdentity::pair(
-                    group_field,
-                    group_value,
-                    hue_field,
-                    hue_value,
-                )
+            (Some((field, value)), None) | (None, Some((field, value))) => {
+                GuideEntryIdentity::category(field.raw_field(), field.raw_category(value)?)
             }
-            (Some(group_field), Some(group_value), _, None) => {
-                crate::decorations::legend::GuideEntryIdentity::category(group_field, group_value)
+            _ => {
+                return Err(Error::Render(
+                    "collective legend identity has no resolved group or hue value".into(),
+                ))
             }
-            (_, None, Some(hue_field), Some(hue_value)) => {
-                crate::decorations::legend::GuideEntryIdentity::category(hue_field, hue_value)
-            }
-            _ => Err(Error::Render(
-                "collective legend identity has no resolved group or hue value".into(),
-            )),
-        }
+        })
     }
 
-    /// Payload identities own both strings under the projection's gate.
+    /// Resolve the actual field and category behind a prepared renderer level.
+    pub(crate) fn guide_category_identity(
+        &self,
+        field: &str,
+        label: &str,
+    ) -> Result<crate::decorations::legend::GuideEntryIdentity, Error> {
+        use crate::{data::category::RawField, decorations::legend::GuideEntryIdentity};
+        if let Some(input) = self.raincloud_geometry_input() {
+            if input.hue_dimension.as_deref() == Some(field) {
+                let values = input
+                    .hue
+                    .as_ref()
+                    .ok_or_else(|| Error::Render("supplied hue dimension has no values".into()))?;
+                return Ok(GuideEntryIdentity::category(
+                    RawField::new(field)?,
+                    values.raw_category(label)?,
+                ));
+            }
+        }
+        let values = [self.legend_group_values(), self.legend_hue_values()]
+            .into_iter()
+            .flatten()
+            .find(|values| values.name() == field)
+            .ok_or_else(|| Error::Render("categorical guide entry has no prepared field".into()))?;
+        Ok(GuideEntryIdentity::category(
+            values.raw_field(),
+            values.raw_category(label)?,
+        ))
+    }
+
     pub(crate) fn point_legend_identity(
         &self,
         label: &str,
     ) -> Result<crate::decorations::legend::GuideEntryIdentity, Error> {
-        if self.payload.interaction_styles.is_none() && self.hue_dimension_key().is_none() {
-            return Err(Error::Render(
-                "categorical guide entry has no prepared field".into(),
-            ));
-        }
-        crate::decorations::legend::GuideEntryIdentity::category(self.legend_title_key(), label)
+        let field = self
+            .payload
+            .interaction_styles
+            .as_ref()
+            .and(self.group_name())
+            .or_else(|| self.hue_dimension_key())
+            .ok_or_else(|| Error::Render("categorical guide entry has no prepared field".into()))?;
+        self.guide_category_identity(field, label)
+    }
+
+    pub(crate) fn color_guide_field(&self) -> Option<crate::data::category::RawField> {
+        self.color_values().map(crate::NumericValues::raw_field)
     }
 
     pub(crate) fn hue_dimension_key(&self) -> Option<&str> {
@@ -1116,15 +1181,39 @@ impl PlotDescription {
         })
     }
 
-    pub(crate) fn categorical_color_field(&self) -> Option<&str> {
+    pub(crate) fn categorical_color_field(&self) -> Option<crate::data::category::RawField> {
         if self.colors_by_sign() {
-            None
+            return None;
+        }
+        if self.hue_dimension_key().is_some()
+            || (self.kind() == crate::plots::PlotKind::Interaction && self.group_name().is_some())
+        {
+            self.categorical_field()
         } else {
-            self.hue_dimension_key().or_else(|| {
-                (self.kind() == crate::plots::PlotKind::Interaction)
-                    .then(|| self.group_name())
-                    .flatten()
-            })
+            None
+        }
+    }
+
+    pub(crate) fn color_category_values(&self) -> Option<&crate::CategoryValues> {
+        if let Some(hue) = self.legend_hue_values() {
+            return Some(hue);
+        }
+        match self.kind() {
+            crate::plots::PlotKind::Interaction => self.legend_group_values(),
+            crate::plots::PlotKind::Bar
+            | crate::plots::PlotKind::HorizontalBar
+            | crate::plots::PlotKind::StackedBar
+            | crate::plots::PlotKind::StackedHorizontalBar
+            | crate::plots::PlotKind::Boxplot
+            | crate::plots::PlotKind::Violin
+            | crate::plots::PlotKind::Raincloud => self
+                .x_data_column()
+                .and_then(|column| match column {
+                    DataColumn::Category(values) => Some(values),
+                    _ => None,
+                })
+                .or_else(|| self.raincloud_geometry_input().map(|input| &input.category)),
+            _ => None,
         }
     }
 

@@ -31,6 +31,7 @@ pub(crate) struct GuideKeySource {
     producer: crate::plots::PlotKind,
     contributor_address: ComponentAddress,
     source_ordinal: u32,
+    layer_slot: crate::elements::LayerSlot,
     mapping: SourceMapping,
     projection: Projection,
     group_neutral_rgb: Option<crate::theme::OpaqueColor>,
@@ -277,12 +278,6 @@ fn merge_entry(
             existing.sources = shared_slice(sources)?;
             return Ok(());
         }
-        if existing.display_label.as_str() == entry.display_label.as_str() {
-            return Err(Error::Render(format!(
-                "{context} has distinct raw identities resolving to display label {:?}",
-                entry.display_label.as_str()
-            )));
-        }
     }
     crate::data::source::reserve_source(entries, 1)?;
     entries.push(entry);
@@ -304,4 +299,33 @@ impl PreparedGuide {
             .iter()
             .any(|section| !section.entries().is_empty())
     }
+}
+
+#[test]
+fn supplemental_entry_retains_the_actual_added_layer_slot() {
+    use crate::elements::{LayerSlot, PointLayer};
+    let values = || {
+        (
+            crate::NumericValues::new("x", [1., 2.]),
+            crate::NumericValues::new("y", [3., 4.]),
+        )
+    };
+    let (x, y) = values();
+    let (unlabeled_x, unlabeled_y) = values();
+    let (labeled_x, labeled_y) = values();
+    let plot = crate::Plot::line(x, y)
+        .point_layer(PointLayer::new(unlabeled_x, unlabeled_y))
+        .point_layer(PointLayer::new(labeled_x, labeled_y).legend_label("Measured"))
+        .erase();
+    let appearance = crate::Theme::publication().resolve().unwrap();
+    let service = crate::text::TextService::default();
+    let theme = crate::text::TextRequestContext::new(&appearance, &service);
+    let descriptor = PreparedGuide::prepare_for_test(&plot, &theme, LegendComposition::Combined)
+        .unwrap()
+        .unwrap();
+    let entries = descriptor.sections[0].entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].display_label.as_str(), "Measured");
+    assert_eq!(entries[0].sources.len(), 1);
+    assert_eq!(entries[0].sources[0].layer_slot, LayerSlot::Added(1));
 }

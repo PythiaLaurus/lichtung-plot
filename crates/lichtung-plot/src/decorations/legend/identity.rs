@@ -42,6 +42,19 @@ impl PrimaryTitleIdentity {
     }
 }
 
+/// Original member identity is independent of its position in the declaration.
+#[derive(Debug, Clone)]
+pub(crate) struct AlphaGuideMember {
+    pub(crate) key: crate::alpha::AlphaExampleKey,
+    pub(crate) ordinal: u32,
+}
+impl PartialEq for AlphaGuideMember {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+impl Eq for AlphaGuideMember {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuideEntryIdentity {
     Category {
@@ -67,31 +80,26 @@ pub(crate) enum GuideEntryIdentity {
     SupplementalLayer {
         label: RawLayerLabel,
     },
-    AlphaMember {
-        ordinal: u32,
-    },
+    AlphaMember(AlphaGuideMember),
 }
 
 impl GuideEntryIdentity {
-    pub(crate) fn category(field: &str, value: &str) -> Result<Self> {
-        Ok(Self::Category {
-            field: RawField::new(field)?,
-            value: RawCategory::new(value)?,
-        })
+    pub(crate) fn category(field: RawField, value: RawCategory) -> Self {
+        Self::Category { field, value }
     }
 
     pub(crate) fn pair(
-        group_field: &str,
-        group_value: &str,
-        hue_field: &str,
-        hue_value: &str,
-    ) -> Result<Self> {
-        Ok(Self::Pair {
-            group_field: RawField::new(group_field)?,
-            group_value: RawCategory::new(group_value)?,
-            hue_field: RawField::new(hue_field)?,
-            hue_value: RawCategory::new(hue_value)?,
-        })
+        group_field: RawField,
+        group_value: RawCategory,
+        hue_field: RawField,
+        hue_value: RawCategory,
+    ) -> Self {
+        Self::Pair {
+            group_field,
+            group_value,
+            hue_field,
+            hue_value,
+        }
     }
 
     pub(crate) const fn bar_sign(decreasing: bool) -> Self {
@@ -125,7 +133,7 @@ impl GuideEntryIdentity {
             Self::DumbbellEndpoint { .. }
             | Self::RegressionObservation
             | Self::RegressionFit { .. } => PrimaryTitleIdentity::Series,
-            Self::SupplementalLayer { .. } | Self::AlphaMember { .. } => return None,
+            Self::SupplementalLayer { .. } | Self::AlphaMember(_) => return None,
         })
     }
 
@@ -163,7 +171,7 @@ impl GuideEntryIdentity {
                     "supplemental guide requires its source label context".into(),
                 )),
             },
-            Self::AlphaMember { .. } => Err(Error::Render(
+            Self::AlphaMember(_) => Err(Error::Render(
                 "alpha labels belong to their declared section".into(),
             )),
         }
@@ -179,4 +187,63 @@ fn join(mut first: String, separator: &str, second: &str) -> Result<String> {
     first.push_str(separator);
     first.push_str(second);
     Ok(first)
+}
+
+#[test]
+fn categorical_guide_entries_preserve_original_fields_and_keys() {
+    use super::discrete::{GuideSectionIdentity, PreparedGuide};
+    use crate::data::{KeyValues, RawKey, RawKeyValues};
+    use crate::Plot;
+    let field = RawKey::Tuple(vec![RawKey::from("cohort"), RawKey::Integer(7.into())]);
+    let first = RawKey::Integer(crate::data::ExactInteger::from(1_i64));
+    let second = RawKey::from("1");
+    let values = crate::CategoryValues::new("private_field", ["private_a", "private_b"])
+        .unwrap()
+        .with_field_key(field.clone(), "cohort")
+        .with_key_values(KeyValues::Raw(
+            RawKeyValues::new("cohort", [first.clone(), second.clone()]).unwrap(),
+        ))
+        .unwrap();
+    let plot = Plot::scatter(
+        crate::NumericValues::new("x", [1.0, 2.0]),
+        crate::NumericValues::new("y", [3.0, 4.0]),
+    )
+    .hue(values)
+    .labels(
+        crate::formatting::Labels::raw()
+            .alias("private_field", "cohort")
+            .alias("private_a", "same")
+            .alias("private_b", "same"),
+    )
+    .erase();
+    let appearance = crate::Theme::publication().resolve().unwrap();
+    let service = crate::text::TextService::default();
+    let theme = crate::text::TextRequestContext::new(&appearance, &service);
+    let descriptor =
+        PreparedGuide::prepare_for_test(&plot, &theme, crate::guides::LegendComposition::Combined)
+            .unwrap()
+            .unwrap();
+    let section = &descriptor.sections[0];
+    let GuideSectionIdentity::Combined(PrimaryTitleIdentity::Field(actual)) = &section.identity
+    else {
+        panic!("actual single categorical field");
+    };
+    assert_eq!(actual.key(), &field);
+    let keys = section
+        .entries()
+        .iter()
+        .map(|entry| {
+            assert_eq!(entry.display_label.as_str(), "same");
+            let GuideEntryIdentity::Category {
+                field: actual,
+                value,
+            } = &entry.identity
+            else {
+                panic!("actual categorical entry");
+            };
+            assert_eq!(actual.key(), &field);
+            value.key().clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(keys, [first, second]);
 }

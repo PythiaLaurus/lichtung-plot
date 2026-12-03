@@ -220,17 +220,9 @@ impl PreparedScatter {
                 }))?,
             });
         }
-        if let Some(exact) = chart.categorical_map_spec() {
-            for group in &groups {
-                if let Some(label) = &group.label {
-                    if exact.color_in(label).is_none() {
-                        return Err(Error::Data(format!(
-                            "scatter: category {label:?} has no caller-owned color"
-                        )));
-                    }
-                }
-            }
-        }
+        chart.validate_categorical_colors(
+            groups.iter().filter_map(|group| group.label.as_deref()),
+        )?;
         Ok((Self { groups }, ranges))
     }
 

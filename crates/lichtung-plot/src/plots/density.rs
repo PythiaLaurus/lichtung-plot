@@ -280,15 +280,7 @@ impl PreparedDensity {
             curve.line_alpha = alpha.collective(chart, &curve.identity)?;
             curve.fill_alpha = fill_alpha.collective(chart, &curve.identity)?;
         }
-        if let Some(exact) = chart.categorical_map_spec() {
-            for hue in prepared.hue_levels() {
-                if exact.color_in(hue).is_none() {
-                    return Err(Error::Data(format!(
-                        "density: category {hue:?} has no caller-owned color"
-                    )));
-                }
-            }
-        }
+        chart.validate_categorical_colors(prepared.hue_levels())?;
         Ok(prepared)
     }
 
@@ -498,13 +490,9 @@ fn prepare_density(
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
     group_col: Option<&str>,
-    group_name: Option<&str>,
     hue_col: Option<&str>,
-    hue_name: Option<&str>,
 ) -> Result<PreparedDensity, Error> {
-    prepare_density_ordered(
-        data, value_col, group_col, group_name, hue_col, hue_name, None,
-    )
+    prepare_density_ordered(data, value_col, group_col, hue_col, None)
 }
 
 fn density_support(
@@ -542,9 +530,7 @@ fn prepare_density_for_chart(
         data,
         value_col,
         chart.group_col(),
-        chart.group_name(),
         chart.hue_col(),
-        chart.hue_name(),
         collectives,
     )
 }
@@ -553,15 +539,11 @@ fn prepare_density_ordered(
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
     group_col: Option<&str>,
-    group_name: Option<&str>,
     hue_col: Option<&str>,
-    hue_name: Option<&str>,
     identity_order: Option<&[crate::data::CollectivePair]>,
 ) -> Result<PreparedDensity, Error> {
     let values = crate::data::strict_finite_f64(data, value_col, "density")?;
-    let channels = crate::data::observed_collectives(
-        data, group_col, group_name, hue_col, hue_name, None, "density",
-    )?;
+    let channels = crate::data::observed_collectives(data, group_col, hue_col, None, "density")?;
     if channels.rows.len() != values.len() {
         return Err(Error::Data(
             "density: value, graphical group, and hue columns must have equal lengths".into(),
@@ -879,9 +861,7 @@ mod tests {
                     data,
                     crate::data::X,
                     grouped.then_some(crate::data::GROUP),
-                    grouped.then_some("group"),
                     hued.then_some(crate::data::HUE),
-                    hued.then_some("group"),
                 )
             },
         )?

@@ -1465,7 +1465,7 @@ owner_api! {
     }
 
     fn labels(slf: &Bound<'_, Self>, labels: PyRef<'_, PyLabels>) -> PyResult<()> {
-        let labels_native = labels.native.clone();
+        let labels_native = slf.try_borrow()?.inputs.project_labels(&labels.native);
         drop(labels);
         Self::update(slf, |native| {
             Ok(all_families!(map_configs, native, config => config.labels(labels_native)))

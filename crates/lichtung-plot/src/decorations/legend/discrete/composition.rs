@@ -171,6 +171,7 @@ impl PreparedGuide {
                 producer: plot.kind(),
                 contributor_address: owner.clone(),
                 source_ordinal: count(ordinal)?,
+                layer_slot: source.layer_slot,
                 mapping: source.mapping,
                 projection: Projection::Complete,
                 group_neutral_rgb: None,
@@ -342,31 +343,14 @@ fn insert_source(
     source: GuideKeySource,
     authored: Option<crate::Text>,
 ) -> Result<()> {
-    let existing = sections.iter().find(|current| current.identity == section);
-    let title = existing.map_or_else(
-        || section.title(plot, labels),
-        |current| Ok(Arc::clone(&current.title)),
-    )?;
-    let label = if let Some(text) = authored {
-        let resolved = identity.resolved_label(labels, source.mapping.layer_label_context)?;
-        crate::data::source::source_arc(text.try_copy_with_source(resolved)?)?
+    let title = section.title(plot, labels)?;
+    let resolved = identity.resolved_label(labels, source.mapping.layer_label_context)?;
+    let text = if let Some(text) = authored {
+        text.try_copy_with_source(resolved)?
     } else {
-        existing
-            .and_then(|current| {
-                current
-                    .entries
-                    .iter()
-                    .find(|entry| entry.identity == identity)
-            })
-            .map_or_else(
-                || {
-                    crate::data::source::source_arc(crate::Text::from(
-                        identity.resolved_label(labels, source.mapping.layer_label_context)?,
-                    ))
-                },
-                |entry| Ok(Arc::clone(&entry.display_label)),
-            )?
+        crate::Text::from(resolved)
     };
+    let label = crate::data::source::source_arc(text)?;
     let entry = PreparedGuideEntry {
         identity,
         display_label: label,
@@ -393,16 +377,6 @@ fn insert(
             return Err(incompatible(context));
         }
         return merge_entry(&mut section.entries, entry, context);
-    }
-    if !title.as_str().is_empty()
-        && sections
-            .iter()
-            .any(|section| section.title.as_str() == title.as_str())
-    {
-        return Err(Error::Render(format!(
-            "{context}: distinct section identities resolve to title {:?}",
-            title.as_str()
-        )));
     }
     let mut entries = Vec::new();
     crate::data::source::reserve_source(&mut entries, 1)?;
@@ -512,20 +486,8 @@ fn finish(
     }
     if let Some(color) = continuous {
         let display_title = Arc::clone(&color.title);
-        if !display_title.as_str().is_empty()
-            && retained
-                .iter()
-                .any(|section| section.display_title.as_str() == display_title.as_str())
-        {
-            return Err(Error::Render(format!(
-                "prepared guide: distinct section identities resolve to title {:?}",
-                display_title.as_str()
-            )));
-        }
         retained.push(PreparedGuideSection {
-            identity: GuideSectionIdentity::ContinuousColor(crate::data::category::RawField::new(
-                &color.field,
-            )?),
+            identity: GuideSectionIdentity::ContinuousColor(color.field.clone()),
             display_title,
             body: GuideSectionBody::ContinuousColor(color),
         });
@@ -563,15 +525,6 @@ fn retain_alpha_sections(
             return Err(Error::Render(
                 "alpha section has no declared members".into(),
             ));
-        }
-        if retained
-            .iter()
-            .any(|existing| existing.display_title.as_str() == section.display_title.as_str())
-        {
-            return Err(Error::Render(format!(
-                "prepared guide: distinct section identities resolve to title {:?}",
-                section.display_title.as_str()
-            )));
         }
         add(&mut counts.entries, count(section.entries().len())?)?;
         for entry in section.entries() {

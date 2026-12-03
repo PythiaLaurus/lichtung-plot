@@ -83,18 +83,26 @@ fn resolved_palette_edits_do_not_change_accents_and_heatmap_reads_its_actual_own
     assert_eq!(theme.marks.get_accents(), original.marks.get_accents());
     let keys = ["one", "two"];
     let field = crate::data::category::RawField::new("category").unwrap();
-    let mapped = super::super::CategoryColors::resolve(
+    let domain = crate::data::category::CategoryDomain::from_values(
         Some(&field),
-        keys.into_iter(),
+        keys.map(str::to_owned).to_vec(),
+    )
+    .unwrap();
+    let mapped = super::super::CategoryColors::resolve_domain(
+        &domain,
         theme.color_scales.get_qualitative(),
         None,
         &resources,
     )
     .unwrap();
     assert_eq!(mapped.colors(), palette.colors());
-    assert!(super::super::CategoryColors::resolve(
+    let domain = crate::data::category::CategoryDomain::from_values(
         Some(&field),
-        ["one", "two", "three"].into_iter(),
+        ["one", "two", "three"].map(str::to_owned).to_vec(),
+    )
+    .unwrap();
+    assert!(super::super::CategoryColors::resolve_domain(
+        &domain,
         theme.color_scales.get_qualitative(),
         None,
         &resources

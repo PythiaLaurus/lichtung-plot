@@ -677,3 +677,105 @@ def test_continuous_legend_uses_row_gap_in_both_orientations(tmp_path: Path) -> 
     assert default[0][1] - zero[0][1] == 6
     assert (zero[-1][0] + zero[-1][2]) - (default[-1][0] + default[-1][2]) == 6
     assert (zero[-1][1] + zero[-1][3]) - (default[-1][1] + default[-1][3]) == 6
+
+
+def test_shared_guides_use_original_keys_across_independent_captures(tmp_path: Path) -> None:
+    import lichtung_plot as lp
+    from lichtung_plot.formatting import Labels
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+
+    def shared(name, first, second):
+        canvas = Canvas.grid(1, 2).panel(0, 0, first).panel(0, 1, second)
+        path = tmp_path / (name + ".svg")
+        canvas.legend_policy("shared").size(1200, 600).svg(path, preserve_text=True)
+        root = ET.parse(path).getroot()
+        guide, = (group for group in root.iter(f"{SVG}g")
+                  if group.get("id") == "canvas-shared-legend")
+        labels = ["".join(node.itertext()) for node in guide.iter(f"{SVG}text")]
+        points = [node.get("fill") for node in guide.iter(f"{SVG}circle")]
+        panels = [list(group.iter(f"{SVG}circle")) for group in root.iter(f"{SVG}g")
+                  if group.get("clip-path") is not None]
+        return labels, points, panels, list(root.iter(f"{SVG}linearGradient"))
+
+    labels = Labels(mode="raw", aliases=[("cohort", "Cohort"), ("a", "same"), ("b", "same")])
+    for carrier in (pd.DataFrame, pl.DataFrame):
+        first = scatter(pd.DataFrame({"x": [0., 1.], "y": [1., 2.], "cohort": ["a", "b"]}),
+                        x="x", y="y", hue="cohort").labels(labels)
+        second = scatter(carrier({"x": [0., 1.], "y": [2., 3.], "cohort": ["b", "a"]}),
+                         x="x", y="y", hue="cohort").labels(labels)
+        words, colors, panels, _ = shared(carrier.__module__, first, second)
+        assert words == ["Cohort", "same", "same"]
+        assert len(colors) == 2 and len(set(colors)) == 2
+        for index, panel in enumerate(panels):
+            ordered = sorted(panel, key=lambda node: float(node.get("cx")))
+            assert [node.get("fill") for node in ordered] == (
+                colors if index == 0 else colors[::-1]
+            )
+
+    for index, (first_key, second_key) in enumerate(((2**80 + 1, ("sample", 2)), (1, "1"))):
+        first = lp.line(pd.DataFrame({"x": [0., 1.], first_key: [1., 2.], second_key: [3., 4.]}),
+                        x="x", y=lp.cols[first_key, second_key])
+        second = lp.line(pd.DataFrame({"x": [0., 1.], second_key: [2., 3.], first_key: [4., 5.]}),
+                         x="x", y=lp.cols[second_key, first_key])
+        first.labels(Labels(mode="raw"))
+        second.labels(Labels(mode="raw"))
+        words, colors, panels, _ = shared(f"wide-{index}", first, second)
+        assert words == ["Variable", str(first_key), str(second_key)]
+        assert len(colors) == 2 and len(set(colors)) == 2
+        for slot, panel in enumerate(panels):
+            # The lower-valued series is first in the first input and second
+            # in the other key order. Compare actual point paints by projection.
+            ordered = sorted(panel, key=lambda node: -float(node.get("cy")))
+            assert [node.get("fill") for node in ordered] == [
+                color for color in (colors if slot == 0 else colors[::-1]) for _ in range(2)
+            ]
+
+    # An invisible guide contributor still contributes its used palette domain.
+    def hidden_scatter(hue):
+        return scatter(pd.DataFrame({"x": [0., 1.], "y": [1., 2.], "cohort": [hue, hue]}),
+                       x="x", y="y", hue="cohort").labels(labels)
+
+    words, colors, panels, _ = shared(
+        "hidden", hidden_scatter("a").legend("hidden"), hidden_scatter("b")
+    )
+    assert words == ["Cohort", "same"]
+    assert len(colors) == 1
+    assert {node.get("fill") for node in panels[1]} == set(colors)
+    assert {node.get("fill") for node in panels[0]}.isdisjoint(colors)
+
+    # A string-keyed exact map addresses the captured columns, not the
+    # renderer's private tokens or their display aliases.
+    from lichtung_plot.scales import CategoricalColorMap, CategoricalColorScale
+    from lichtung_plot.style import OpaqueColor
+    exact = CategoricalColorScale.from_map(CategoricalColorMap([
+        ("first", OpaqueColor.hex("#123456")), ("second", OpaqueColor.hex("#AABBCC")),
+    ]))
+
+    def mapped_line(keys):
+        table = pd.DataFrame({"x": [0., 1.], "first": [1., 2.], "second": [3., 4.]})
+        return lp.line(table, x="x", y=lp.cols[tuple(keys)]).labels(Labels(mode="raw")).categorical_color_scale(exact)
+
+    one = mapped_line(["first", "second"])
+    one.size(900, 500).svg(tmp_path / "exact-single.svg", preserve_text=True)
+    words, colors, panels, _ = shared("exact-shared", one, mapped_line(["second", "first"]))
+    assert words == ["Variable", "first", "second"]
+    assert colors == ["#123456", "#AABBCC"]
+    assert all({node.get("fill") for node in panel} == set(colors) for panel in panels)
+
+    def color_plot(start):
+        return lp.beeswarm(pd.DataFrame({"category": ["A", "A"],
+                                        "value": [1., 2.], "color": [start, start + 1]}),
+                           category="category", value="value", color="color")
+
+    words, _, _, gradients = shared("continuous", color_plot(0.), color_plot(2.))
+    assert words == ["color", "0", "3"]
+    assert len(gradients) == 1
+
+    def alpha_plot():
+        return scatter(pd.DataFrame({"x": [0., 1.], "y": [1., 2.], "quality": [0., 1.]}),
+                       x="x", y="y").point_alpha("quality", linear=((0., 1.), (.5, .5)))
+
+    words, colors, _, _ = shared("alpha", alpha_plot(), alpha_plot())
+    assert words == ["quality (observation point alpha)", "0", "0.25", "0.5", "0.75", "1"]
+    assert len(colors) == 5

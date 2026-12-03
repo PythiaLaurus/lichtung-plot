@@ -22,7 +22,7 @@ use super::source::{
     AlphaExplanation, AlphaExplanationMask, GuideExplanation, GuideExplanationMask, RgbExplanation,
     StyleExplanation,
 };
-use super::{GuideEntryIdentity, ResolvedGuideKey};
+use super::{identity::AlphaGuideMember, GuideEntryIdentity, ResolvedGuideKey};
 use crate::data::category::{shared_text, RawField};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,12 +202,6 @@ impl PreparedAlphaSection {
                     return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha member labels and glyphs must match")));
                 }
             } else {
-                if entries
-                    .iter()
-                    .any(|existing| existing.display_label.as_str() == entry.display_label.as_str())
-                {
-                    return Err(Error::Render(format!("{context} has distinct declared alpha members resolving to display label {:?}", entry.display_label.as_str())));
-                }
                 reserve_source(&mut entries, 1)?;
                 entries.push(entry.clone());
             }
@@ -227,10 +221,10 @@ impl PreparedAlphaSection {
 }
 
 fn ordinal(entry: &PreparedGuideEntry) -> u32 {
-    let GuideEntryIdentity::AlphaMember { ordinal } = entry.identity else {
+    let GuideEntryIdentity::AlphaMember(member) = &entry.identity else {
         unreachable!("alpha section retains alpha entry identities")
     };
-    ordinal
+    member.ordinal
 }
 
 fn compatible_glyphs(left: &PreparedAlphaSection, right: &PreparedAlphaSection) -> bool {
@@ -539,28 +533,18 @@ fn alpha_section(
             copy_source_string(example.label)?
         };
         Ok(PreparedGuideEntry {
-            identity: GuideEntryIdentity::AlphaMember {
+            identity: GuideEntryIdentity::AlphaMember(AlphaGuideMember {
+                key: example.key,
                 ordinal: u32::try_from(example.ordinal)
                     .map_err(|_| Error::Render("alpha guide ordinal overflow".into()))?,
-            },
+            }),
             display_label: source_arc(crate::Text::from(label))?,
             key: sample_key(prototype, source.target, example.alpha),
             sources: shared_slice(Vec::new())?,
         })
     }))?;
-    for (index, entry) in entries.iter().enumerate() {
-        if entries[..index]
-            .iter()
-            .any(|other| other.display_label.as_str() == entry.display_label.as_str())
-        {
-            return Err(Error::Render(format!(
-                "alpha guide has distinct declared members resolving to display label {:?}",
-                entry.display_label.as_str()
-            )));
-        }
-    }
     let identity = AlphaSectionIdentity {
-        field: RawField::new(values.raw_name())?,
+        field: values.guide_field()?,
         semantics: values.semantics(),
         target: source.target,
         unit: source.unit,

@@ -335,9 +335,7 @@ pub(crate) fn prepare(
     let channels = crate::data::observed_collectives(
         data,
         chart.group_col(),
-        chart.group_name(),
         chart.hue_col(),
-        chart.hue_name(),
         None,
         "interaction",
     )?;
@@ -434,21 +432,13 @@ pub(crate) fn prepare(
             line_alpha: line_alpha.collective(chart, identity)?,
         });
     }
-    if let Some(exact) = chart.categorical_map_spec() {
-        for trace in &traces {
-            let key = trace
-                .identity
-                .hue
-                .as_deref()
-                .or(trace.identity.group.as_deref())
-                .ok_or_else(|| Error::Render("Interaction color identity is missing".into()))?;
-            if exact.color_in(key).is_none() {
-                return Err(Error::Data(format!(
-                    "interaction: category {key:?} has no caller-owned color"
-                )));
-            }
-        }
-    }
+    chart.validate_categorical_colors(traces.iter().filter_map(|trace| {
+        trace
+            .identity
+            .hue
+            .as_deref()
+            .or(trace.identity.group.as_deref())
+    }))?;
 
     Ok((
         PreparedInteraction {

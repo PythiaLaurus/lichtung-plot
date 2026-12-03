@@ -222,16 +222,8 @@ impl PreparedDistribution {
                 "categorical distribution preparation requires its family".into(),
             )),
         }?;
-        if let Some(exact) = chart.categorical_map_spec() {
-            let keys = if hues.is_empty() { &categories } else { &hues };
-            for key in keys {
-                if exact.color_in(key).is_none() {
-                    return Err(Error::Data(format!(
-                        "distribution: category {key:?} has no caller-owned color"
-                    )));
-                }
-            }
-        }
+        let keys = if hues.is_empty() { &categories } else { &hues };
+        chart.validate_categorical_colors(keys.iter().map(String::as_str))?;
         Ok((prepared, categories, hues))
     }
 

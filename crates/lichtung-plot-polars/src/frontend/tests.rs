@@ -243,12 +243,10 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     drop(first);
     drop(second);
     let direct = crate::Line::from_parts(plot, metadata);
-    // Distinct local identities survive binding; native display-collision validation is not bypassed.
-    let path = std::env::temp_dir().join(format!(
-        "lichtung-polars-{}-collision.svg",
-        std::process::id()
-    ));
-    assert!(direct.clone().svg(&path).is_err());
+    // Distinct original local keys remain separate even when their
+    // author-visible labels are identical.
+    let text = render(&direct.clone().into(), "duplicate");
+    assert_eq!(text.matches(">duplicate</text>").count(), 2);
     let renamed = direct.column_labels(["First", "Second"]).unwrap();
     let text = render(&renamed.into(), "renamed");
     assert!(text.contains("First") && text.contains("Second"));

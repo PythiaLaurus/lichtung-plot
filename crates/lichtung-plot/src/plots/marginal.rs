@@ -1007,15 +1007,7 @@ pub(crate) fn prepare(
     for group in &mut groups {
         group.fill_alpha = fill_alpha.collective(chart, &group.identity)?;
     }
-    if let Some(exact) = chart.categorical_map_spec() {
-        for hue in &hues {
-            if exact.color_in(hue).is_none() {
-                return Err(Error::Data(format!(
-                    "marginal: category {hue:?} has no caller-owned color"
-                )));
-            }
-        }
-    }
+    chart.validate_categorical_colors(hues.iter().map(String::as_str))?;
     let ranges = ranges_from_groups(chart, &groups)?;
     let axis_source = |slot, range, range_policy, base_provenance, label| PreparedAxisSource {
         witness: AxisSourceWitness {
@@ -1230,9 +1222,7 @@ fn build_groups(
     let channels = crate::data::observed_collectives(
         data,
         chart.group_col(),
-        chart.group_name(),
         chart.hue_col(),
-        chart.hue_name(),
         Some(&retained_rows),
         "marginal",
     )?;

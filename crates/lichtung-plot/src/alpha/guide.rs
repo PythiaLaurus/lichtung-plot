@@ -2,18 +2,53 @@
 
 use super::{collect_input, AlphaMapping, AlphaMembers, AlphaValues, ResolvedAlpha};
 use crate::data::source::{collect_source, reserve_source};
-use crate::data::RawKey;
+use crate::data::{
+    category::{shared_text, RawField},
+    KeyValues, RawKey,
+};
 use crate::{Error, Result};
+
+/// Exact original sample or category, or the original half-open threshold interval.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AlphaExampleKey {
+    Sample(RawKey),
+    Category(RawKey),
+    Interval {
+        lower: Option<RawKey>,
+        upper: Option<RawKey>,
+    },
+}
 
 pub(crate) struct AlphaExample<'a> {
     pub(crate) ordinal: usize,
+    pub(crate) key: AlphaExampleKey,
     pub(crate) label: &'a str,
     pub(crate) alpha: f64,
 }
 
 impl AlphaValues {
     pub(crate) fn same_declaration(&self, other: &Self) -> bool {
-        self.name == other.name && self.declaration == other.declaration
+        self.original_field() == other.original_field() && self.declaration == other.declaration
+    }
+
+    fn original_field(&self) -> RawKey {
+        if let Some(key) = self
+            .get_numeric_source()
+            .and_then(crate::NumericValues::field_key)
+        {
+            key.clone()
+        } else if let Some(KeyValues::Strings(values)) = self.get_category_source() {
+            values.original_field()
+        } else {
+            RawKey::from(self.raw_name())
+        }
+    }
+
+    pub(crate) fn guide_field(&self) -> Result<RawField> {
+        Ok(RawField::from_key(
+            shared_text(self.raw_name())?,
+            self.original_field(),
+        ))
     }
 
     pub(crate) fn guide_examples(
@@ -67,9 +102,10 @@ impl AlphaValues {
                     .iter()
                     .zip(self.examples())
                     .enumerate()
-                    .map(|(ordinal, (label, &(_, alpha)))| {
+                    .map(|(ordinal, (label, &(raw, alpha)))| {
                         Ok(AlphaExample {
                             ordinal,
+                            key: AlphaExampleKey::Sample(RawKey::Float(raw)),
                             label,
                             alpha,
                         })
@@ -86,12 +122,13 @@ impl AlphaValues {
                         };
                         AlphaExample {
                             ordinal,
+                            key: AlphaExampleKey::Category(key.clone()),
                             label,
                             alpha: *alpha,
                         }
                     }),
             ),
-            AlphaMapping::Threshold { alphas, .. } => collect_input(
+            AlphaMapping::Threshold { boundaries, alphas } => collect_input(
                 self.declaration
                     .labels
                     .iter()
@@ -100,6 +137,14 @@ impl AlphaValues {
                     .filter(|(ordinal, _)| members[*ordinal])
                     .map(|(ordinal, (label, &alpha))| AlphaExample {
                         ordinal,
+                        key: AlphaExampleKey::Interval {
+                            lower: ordinal
+                                .checked_sub(1)
+                                .and_then(|index| boundaries.get(index))
+                                .copied()
+                                .map(RawKey::Float),
+                            upper: boundaries.get(ordinal).copied().map(RawKey::Float),
+                        },
                         label,
                         alpha,
                     }),

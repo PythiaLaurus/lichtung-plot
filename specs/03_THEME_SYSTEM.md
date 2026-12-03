@@ -524,8 +524,11 @@ non-data colors; exact maps have no anonymous slots.
 
 Map keys are nonempty already-trimmed control-free unique raw UTF-8 identities.
 Preserve input inspection order and exact lookup. Do not trim, casefold,
-Unicode-normalize or resolve display aliases to create keys. Every used key is
-required; unused entries are valid. `CategoricalColorScale::from_palette/from_map`
+Unicode-normalize or resolve display aliases to create keys. A projected
+string-valued category uses its original string, including generated column
+keys. Non-string original identities have no string-map entry; their palette
+slots use their exact original identity. Every used key is required; unused
+entries are valid. `CategoricalColorScale::from_palette/from_map`
 selects one complete source, attached only to the fifteen CategoricalScale families
 in `crates/lichtung-plot/src/kind.rs`. Facets coordinate parent domain before slicing; Shared Canvas
 coordinates raw fields in row-major order including visible marks with Hidden

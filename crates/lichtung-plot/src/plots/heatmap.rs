@@ -180,7 +180,7 @@ impl HeatmapData {
 
     pub(crate) fn guide_descriptor(
         &self,
-        field: &str,
+        field: crate::data::category::RawField,
         theme: &crate::theme::ResolvedTheme,
     ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
         let Some(values) = &self.colorbar_values else {
@@ -189,7 +189,7 @@ impl HeatmapData {
         let semantics = self.guide_semantics(theme)?;
         Ok(Some(
             crate::decorations::legend::descriptor::ContinuousDescriptor {
-                field: crate::data::source::copy_source_string(field)?,
+                field,
                 title: crate::data::source::source_arc(self.color_label.try_copy()?)?,
                 stops: crate::data::source::collect_source(
                     self.colorbar_stops.iter().copied().map(Ok),

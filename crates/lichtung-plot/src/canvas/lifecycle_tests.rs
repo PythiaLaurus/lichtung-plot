@@ -95,20 +95,12 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
                     Some(if slot == 0 { "panel-0" } else { "panel-5" })
                 );
             }
-            let domains = canvas.prepare_color_domains(&registry, slots)?;
-            for panel in &registry.panels {
-                crate::layout::interior::guide::validate_categorical_scale(
-                    panel.source,
-                    std::slice::from_ref(panel),
-                    &panel.appearance,
-                    Some(&domains[0].1),
-                )?;
-            }
+            canvas.prepare_color_domains(&mut registry, slots)?;
             assert!(canvas
                 .prepare_continuous_shared_guide(&registry, slots, &operation)?
                 .is_none());
             let shared = canvas
-                .prepare_discrete_guides(&mut registry, slots, &domains, &operation)?
+                .prepare_discrete_guides(&mut registry, slots, &operation)?
                 .unwrap();
             for id in &ids {
                 assert_eq!(registry.data(id, &operation)?.plot_id(), id);

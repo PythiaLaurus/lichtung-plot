@@ -7,7 +7,7 @@ use crate::alpha::{
     AlphaTarget, AlphaUnitKind, ResolvedAlpha,
 };
 use crate::data::{
-    category::{CategoryKey, RawField},
+    category::CategoryKey,
     source::{sort_numeric_source, sort_source_by},
     PlotData,
 };
@@ -965,19 +965,8 @@ pub(crate) fn prepare_scoped<'a>(
         prepared.value_range.0 = prepared.value_range.0.min(point.value);
         prepared.value_range.1 = prepared.value_range.1.max(point.value);
     }
-    if let Some(exact) = chart
-        .categorical_map_spec()
-        .filter(|_| !chart.colors_by_sign())
-    {
-        let keys = if hues.is_empty() { &categories } else { &hues };
-        for key in keys {
-            if exact.color_in(key).is_none() {
-                return Err(Error::Data(format!(
-                    "bar: category {key:?} has no caller-owned color"
-                )));
-            }
-        }
-    }
+    let keys = if hues.is_empty() { &categories } else { &hues };
+    chart.validate_categorical_colors(keys.iter().map(String::as_str))?;
     prepared.series = series;
     Ok((prepared, categories, hues))
 }
@@ -1024,8 +1013,7 @@ fn prepare_core(
             .iter()
             .map(|s| crate::data::source::copy_source_string(s)),
     )?;
-    let hue_field = chart.hue_field();
-    let hues = hue_field.as_ref().zip(channels.hues.as_deref());
+    let hues = chart.legend_hue_values().zip(channels.hues.as_deref());
     let units = chart
         .bar_units_col()
         .map(|column| crate::data::strict_strings(data, column, "bar sampling units"))
@@ -1635,7 +1623,7 @@ pub(crate) fn guide_sources(
 )]
 fn prepare_single(
     categories: Vec<String>,
-    hues: Option<(&RawField, &[String])>,
+    hues: Option<(&crate::CategoryValues, &[String])>,
     values: Vec<f64>,
     mut hue_levels: Vec<String>,
     summary: BarSummaryInput<'_>,
@@ -1730,7 +1718,7 @@ fn prepare_single(
 fn prepare_grouped(
     categories: Vec<String>,
     series: Vec<String>,
-    hues: Option<(&RawField, &[String])>,
+    hues: Option<(&crate::CategoryValues, &[String])>,
     values: Vec<f64>,
     series_order: Vec<String>,
     hue_order: Vec<String>,
@@ -1848,7 +1836,7 @@ fn prepare_grouped(
 fn prepare_stacked(
     categories: Vec<String>,
     series: Vec<String>,
-    hues: Option<(&RawField, &[String])>,
+    hues: Option<(&crate::CategoryValues, &[String])>,
     values: Vec<f64>,
     series_order: Vec<String>,
     hue_order: Vec<String>,
@@ -1975,18 +1963,22 @@ fn prepare_stacked(
 }
 
 fn prepare_hue_key<'a>(
-    hues: Option<(&RawField, &[String])>,
+    hues: Option<(&crate::CategoryValues, &[String])>,
     row: usize,
     levels: &mut Vec<String>,
     mut existing: impl Iterator<Item = &'a CategoryKey>,
 ) -> Result<Option<CategoryKey>, Error> {
-    hues.map(|(field, hues)| {
+    hues.map(|(source, hues)| {
         let index = level_index(levels, crate::data::source::copy_source_string(&hues[row])?)?;
         let value = levels[index].as_str();
-        Ok(existing
-            .find(|key| key.as_ref().value == value)
-            .cloned()
-            .unwrap_or_else(|| CategoryKey::new(field.clone(), value)))
+        if let Some(key) = existing.find(|key| key.as_ref().value == value) {
+            Ok(key.clone())
+        } else {
+            Ok(CategoryKey::from_raw(
+                source.raw_field(),
+                source.raw_category(value)?,
+            ))
+        }
     })
     .transpose()
 }

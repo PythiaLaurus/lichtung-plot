@@ -13,6 +13,7 @@ mod materialize;
 
 pub use encoding::AlphaEncoding;
 pub(crate) use encoding::{AlphaUnitKind, PreparedAlpha, ResolvedAlpha};
+pub(crate) use guide::AlphaExampleKey;
 
 pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
     if !(0.0..=1.0).contains(&value) {
@@ -113,7 +114,7 @@ enum AlphaMembers {
 
 /// The exact authored opacity mapping, materialized once at binding time.
 /// Coefficients are finite values in [0, 1] in an owned AlphaValues declaration.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub enum AlphaMapping {
     /// Direct coefficients have no additional mapping.
@@ -149,6 +150,59 @@ pub enum AlphaMapping {
         /// One coefficient per interval, including the two outer intervals.
         alphas: Vec<f64>,
     },
+}
+
+impl PartialEq for AlphaMapping {
+    fn eq(&self, other: &Self) -> bool {
+        fn numbers(left: &[f64], right: &[f64]) -> bool {
+            left.iter()
+                .map(|value| value.to_bits())
+                .eq(right.iter().map(|value| value.to_bits()))
+        }
+        fn pairs(left: &[(f64, f64)], right: &[(f64, f64)]) -> bool {
+            left.iter()
+                .map(|(raw, alpha)| (raw.to_bits(), alpha.to_bits()))
+                .eq(right
+                    .iter()
+                    .map(|(raw, alpha)| (raw.to_bits(), alpha.to_bits())))
+        }
+        match (self, other) {
+            (Self::Undeclared, Self::Undeclared) => true,
+            (
+                Self::Linear { domain, range },
+                Self::Linear {
+                    domain: other_domain,
+                    range: other_range,
+                },
+            )
+            | (
+                Self::Log10 { domain, range },
+                Self::Log10 {
+                    domain: other_domain,
+                    range: other_range,
+                },
+            ) => numbers(domain, other_domain) && numbers(range, other_range),
+            (
+                Self::Continuous { domain, evaluated },
+                Self::Continuous {
+                    domain: other_domain,
+                    evaluated: other_evaluated,
+                },
+            ) => numbers(domain, other_domain) && pairs(evaluated, other_evaluated),
+            (
+                Self::Threshold { boundaries, alphas },
+                Self::Threshold {
+                    boundaries: other_boundaries,
+                    alphas: other_alphas,
+                },
+            ) => numbers(boundaries, other_boundaries) && numbers(alphas, other_alphas),
+            (Self::Categorical(left), Self::Categorical(right)) => left
+                .iter()
+                .map(|(key, alpha)| (key, alpha.to_bits()))
+                .eq(right.iter().map(|(key, alpha)| (key, alpha.to_bits()))),
+            _ => false,
+        }
+    }
 }
 
 /// The mapping and its already-computed whole-set guide presentation.

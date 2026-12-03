@@ -717,9 +717,7 @@ pub(crate) struct ObservedCollectives {
 pub(crate) fn observed_collectives(
     data: PlotData<'_, '_>,
     group_column: Option<&str>,
-    group_name: Option<&str>,
     hue_column: Option<&str>,
-    hue_name: Option<&str>,
     retained_rows: Option<&[usize]>,
     plot: &str,
 ) -> Result<ObservedCollectives, Error> {
@@ -741,9 +739,8 @@ pub(crate) fn observed_collectives(
         .transpose()?;
     finish_observed_collectives(
         groups,
-        group_name,
         hues,
-        hue_name,
+        data.source,
         row_indices.len(),
         |index| data.source_row(row_indices[index]),
         plot,
@@ -754,19 +751,18 @@ pub(crate) fn observed_collectives(
     clippy::needless_pass_by_value,
     reason = "the decoded source arrays belong to this reduction and are not retained by its callers"
 )]
-pub(crate) fn finish_observed_collectives(
+fn finish_observed_collectives(
     groups: Option<Vec<String>>,
-    group_name: Option<&str>,
     hues: Option<Vec<String>>,
-    hue_name: Option<&str>,
+    source: &crate::builder::PlotDescription,
     row_count: usize,
     diagnostic_row: impl Fn(usize) -> usize,
     plot: &str,
 ) -> Result<ObservedCollectives, Error> {
-    let collapsed = group_name
-        .zip(hue_name)
-        .is_some_and(|(group, hue)| group == hue);
+    let collapsed = source.same_group_hue_field();
     if collapsed {
+        let group = source.legend_group_values().expect("actual group field");
+        let hue = source.legend_hue_values().expect("actual hue field");
         let (Some(groups), Some(hues)) = (groups.as_ref(), hues.as_ref()) else {
             return Err(Error::Data(format!(
                 "{plot}: equal graphical group and hue names require both categorical channels"
@@ -775,11 +771,11 @@ pub(crate) fn finish_observed_collectives(
         if let Some(index) = groups
             .iter()
             .zip(hues)
-            .position(|(group, hue)| group != hue)
+            .position(|(group_level, hue_level)| !group.same_level_key(group_level, hue, hue_level))
         {
             return Err(Error::Data(format!(
                 "{plot}: graphical group and hue share semantic name {:?} but differ at source row {}",
-                group_name.unwrap_or_default(),
+                group.original_name(),
                 diagnostic_row(index)
             )));
         }
@@ -993,9 +989,8 @@ pub(crate) fn observed_source_collectives(
     let hues = source.hue_col().map(strings).transpose()?;
     finish_observed_collectives(
         groups,
-        source.group_name(),
         hues,
-        source.hue_name(),
+        source,
         row_indices.len(),
         |slot| {
             let slot = row_indices[slot];

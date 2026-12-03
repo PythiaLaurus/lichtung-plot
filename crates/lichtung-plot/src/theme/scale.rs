@@ -151,28 +151,23 @@ pub(crate) struct CategoryColors {
 }
 
 impl CategoryColors {
-    pub(crate) fn resolve<'a>(
-        field: Option<&crate::data::category::RawField>,
-        identities: impl Iterator<Item = &'a str> + Clone,
+    pub(crate) fn resolve_domain(
+        domain: &crate::data::category::CategoryDomain,
         palette: &QualitativePalette,
         exact: Option<&CategoricalColorScale>,
         resources: &OperationContext,
     ) -> Result<Self, Error> {
-        // Selection retains the current immutable map/palette, never another key table.
-
-        let count = identities.clone().count();
+        let identities =
+            crate::data::source::collect_source(domain.ordered.iter().cloned().map(Ok))?;
+        let count = identities.len();
         let selected = exact
             .cloned()
             .unwrap_or_else(|| CategoricalColorScale::from_palette(palette.clone()));
         let colors = if let Some(exact) = selected.map() {
             let mut colors = Vec::new();
             reserve(&mut colors, count)?;
-            for identity in identities.clone() {
-                colors.push(exact.color_in(identity).ok_or_else(|| {
-                    Error::Data(format!(
-                        "categorical color map has no color for used raw key {identity:?}"
-                    ))
-                })?);
+            for identity in &identities {
+                colors.push(identity.mapped_color(exact)?);
             }
             colors
         } else {
@@ -191,27 +186,7 @@ impl CategoryColors {
                 }
             }
         };
-        let mut retained = Vec::new();
-        reserve(&mut retained, count)?;
-        for identity in identities {
-            if retained
-                .iter()
-                .any(|seen: &crate::data::category::CategoryKey| seen.as_ref().value == identity)
-            {
-                return Err(Error::Data(format!(
-                    "resolved categorical domain repeats raw key {identity:?}"
-                )));
-            }
-
-            retained.push(crate::data::category::CategoryKey::new(
-                field.expect("prepared categorical field").clone(),
-                identity.to_owned(),
-            ));
-        }
-        Ok(Self {
-            identities: retained,
-            colors,
-        })
+        Ok(Self { identities, colors })
     }
 
     pub(crate) fn color(&self, raw_identity: &str) -> Result<Rgb, Error> {

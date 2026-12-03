@@ -452,3 +452,61 @@ fn thresholds_assign_equality_to_the_right_and_store_distinct_whole_set_boundary
     assert!(matches!(error, Error::Data(_)));
     assert!(error.to_string().contains("index 1"), "{error}");
 }
+
+#[test]
+fn alpha_guide_members_identify_declared_raw_samples_and_intervals() {
+    let samples = AlphaValues::linear(
+        NumericValues::new("quality", [0.0, 1.0, 2.0]),
+        (0.0, 2.0),
+        (0.5, 0.5),
+    )
+    .unwrap();
+    let examples = samples
+        .guide_examples([ResolvedAlpha {
+            index: Some(0),
+            alpha: 0.5,
+        }])
+        .unwrap();
+    assert_eq!(
+        examples
+            .iter()
+            .map(|example| example.key.clone())
+            .collect::<Vec<_>>(),
+        [0., 0.5, 1., 1.5, 2.].map(|raw| AlphaExampleKey::Sample(RawKey::Float(raw)))
+    );
+    assert!(examples
+        .iter()
+        .all(|example| example.alpha.to_bits() == 0.5_f64.to_bits()));
+
+    let source = NumericValues::new("quality", [-1.0, 0.0, 1.0]);
+    let alpha = AlphaValues::threshold(source.clone(), [-0.0, 1.0], [0.5; 3]).unwrap();
+    let other = AlphaValues::threshold(source, [0.0, 1.0], [0.5; 3]).unwrap();
+    assert!(!alpha.same_declaration(&other));
+    let examples = alpha
+        .guide_examples((0..3).map(|index| ResolvedAlpha {
+            index: Some(index),
+            alpha: 0.5,
+        }))
+        .unwrap();
+    assert_eq!(
+        examples[0].key,
+        AlphaExampleKey::Interval {
+            lower: None,
+            upper: Some(RawKey::Float(-0.0)),
+        }
+    );
+    assert_eq!(
+        examples[1].key,
+        AlphaExampleKey::Interval {
+            lower: Some(RawKey::Float(-0.0)),
+            upper: Some(RawKey::Float(1.0)),
+        }
+    );
+    assert_eq!(
+        examples[2].key,
+        AlphaExampleKey::Interval {
+            lower: Some(RawKey::Float(1.0)),
+            upper: None,
+        }
+    );
+}

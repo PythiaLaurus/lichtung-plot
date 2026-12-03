@@ -458,15 +458,7 @@ pub(crate) fn prepare_axes(
     for group in &mut groups {
         group.fill_alpha = fill_alpha.collective(chart, &group.identity)?;
     }
-    if let Some(exact) = chart.categorical_map_spec() {
-        for hue in &hues {
-            if exact.color_in(hue).is_none() {
-                return Err(Error::Data(format!(
-                    "matrix: category {hue:?} has no caller-owned color"
-                )));
-            }
-        }
-    }
+    chart.validate_categorical_colors(hues.iter().map(String::as_str))?;
     let mut ranges = Vec::new();
     crate::data::source::reserve_source(&mut ranges, cols.len())?;
     for (index, column) in cols.iter().enumerate() {
@@ -1309,9 +1301,7 @@ fn build_groups(
     let channels = crate::data::observed_collectives(
         data,
         chart.group_col(),
-        chart.group_name(),
         chart.hue_col(),
-        chart.hue_name(),
         None,
         "matrix",
     )?;

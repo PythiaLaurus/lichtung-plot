@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{Error, Result};
+use crate::{data::RawKey, Error, Result};
 
 pub(crate) fn shared_text(source: &str) -> Result<Arc<str>> {
     let bytes = std::alloc::Layout::array::<u8>(source.len())
@@ -15,29 +15,49 @@ pub(crate) fn shared_text(source: &str) -> Result<Arc<str>> {
 
 macro_rules! raw_identity {
     ($name:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq)]
-        pub(crate) struct $name(Arc<str>);
+        #[derive(Debug, Clone)]
+        pub(crate) struct $name {
+            token: Arc<str>,
+            key: Arc<RawKey>,
+        }
 
         impl $name {
             pub(crate) fn new(value: &str) -> Result<Self> {
-                shared_text(value).map(Self)
+                Ok(Self::from_shared(shared_text(value)?))
+            }
+
+            pub(crate) fn from_shared(token: Arc<str>) -> Self {
+                let key = RawKey::from(token.as_ref());
+                Self::from_key(token, key)
+            }
+
+            pub(crate) fn from_key(token: Arc<str>, key: RawKey) -> Self {
+                Self {
+                    token,
+                    key: Arc::new(key),
+                }
             }
 
             pub(crate) fn as_str(&self) -> &str {
-                &self.0
+                &self.token
+            }
+
+            pub(crate) fn key(&self) -> &RawKey {
+                &self.key
             }
         }
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.key() == other.key()
+            }
+        }
+        impl Eq for $name {}
     };
 }
 
 raw_identity!(RawField);
 raw_identity!(RawCategory);
-
-impl RawField {
-    pub(crate) fn from_shared(value: Arc<str>) -> Self {
-        Self(value)
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CategoryKey {
@@ -53,11 +73,37 @@ pub(crate) struct CategoryRef<'a> {
 
 impl CategoryKey {
     /// Share an already-read source value without introducing guide validation.
+    #[cfg(test)]
     pub(crate) fn new(field: RawField, value: impl Into<Arc<str>>) -> Self {
         Self {
             field,
-            value: RawCategory(value.into()),
+            value: RawCategory::from_shared(value.into()),
         }
+    }
+
+    pub(crate) fn from_raw(field: RawField, value: RawCategory) -> Self {
+        Self { field, value }
+    }
+
+    pub(crate) fn parts(&self) -> (&RawField, &RawCategory) {
+        (&self.field, &self.value)
+    }
+
+    /// String maps accept only the exact original UTF-8 identities.
+    pub(crate) fn mapped_color(
+        &self,
+        map: &crate::scales::CategoricalColorMap,
+    ) -> Result<crate::style::OpaqueColor> {
+        let color = match self.value.key() {
+            RawKey::String(value) => map.color_in(value),
+            _ => None,
+        };
+        color.ok_or_else(|| {
+            Error::Data(format!(
+                "categorical color map has no color for used raw key {:?}",
+                self.value.key()
+            ))
+        })
     }
 
     pub(crate) fn as_ref(&self) -> CategoryRef<'_> {
@@ -74,6 +120,7 @@ pub(crate) struct CategoryDomain {
 }
 
 impl CategoryDomain {
+    #[cfg(test)]
     pub(crate) fn from_values(field: Option<&RawField>, values: Vec<String>) -> Result<Self> {
         Ok(Self {
             ordered: super::source::collect_source(values.into_iter().map(|value| {
@@ -83,6 +130,67 @@ impl CategoryDomain {
                 ))
             }))?,
         })
+    }
+
+    pub(crate) fn from_source(
+        field: &RawField,
+        levels: impl IntoIterator<Item = impl AsRef<str>>,
+        values: &crate::CategoryValues,
+    ) -> Result<Self> {
+        let mut ordered = Vec::new();
+        for level in levels {
+            let key = CategoryKey::from_raw(field.clone(), values.raw_category(level.as_ref())?);
+            if ordered.contains(&key) {
+                return Err(Error::Data(format!(
+                    "resolved categorical domain repeats raw key {:?}",
+                    key.value.key()
+                )));
+            }
+            super::source::reserve_source(&mut ordered, 1)?;
+            ordered.push(key);
+        }
+        Ok(Self { ordered })
+    }
+
+    /// Keep the parent's actual ordered categories and use the local owner's
+    /// captured renderer tokens for those categories that it owns.
+    pub(crate) fn project_for(
+        &self,
+        field: &RawField,
+        values: &crate::CategoryValues,
+    ) -> Result<Self> {
+        let local = super::source::collect_source(
+            values
+                .levels()
+                .iter()
+                .map(|level| values.raw_category(level)),
+        )?;
+        let mut ordered: Vec<CategoryKey> = Vec::new();
+        super::source::reserve_source(&mut ordered, self.ordered.len())?;
+        for (index, key) in self.ordered.iter().enumerate() {
+            let value = if let Some(value) = local.iter().find(|value| **value == key.value) {
+                value.clone()
+            } else {
+                // An absent category still occupies its parent's palette slot.
+                // Its private token cannot alias any of this plot's actual levels.
+                let mut value = key.value.clone();
+                let occupied = |token: &str| {
+                    local.iter().any(|other| other.as_str() == token)
+                        || ordered.iter().any(|entry| entry.value.as_str() == token)
+                };
+                if occupied(value.as_str()) {
+                    let mut token = format!("__lichtung_unused_color_{index}");
+                    while occupied(&token) {
+                        super::source::reserve_source_string(&mut token, 1)?;
+                        token.push('_');
+                    }
+                    value.token = shared_text(&token)?;
+                }
+                value
+            };
+            ordered.push(CategoryKey::from_raw(field.clone(), value));
+        }
+        Ok(Self { ordered })
     }
 
     pub(crate) fn values(&self) -> impl ExactSizeIterator<Item = &str> + Clone {
@@ -123,7 +231,10 @@ mod tests {
         let field = || RawField::from_shared(Arc::from("cohort"));
         let first = CategoryKey::new(field(), String::from(" first "));
         let separately_owned = CategoryKey::new(field(), String::from(" first "));
-        assert!(!Arc::ptr_eq(&first.value.0, &separately_owned.value.0));
+        assert!(!Arc::ptr_eq(
+            &first.value.token,
+            &separately_owned.value.token
+        ));
         assert_eq!(first, separately_owned);
         assert_ne!(first, CategoryKey::new(field(), "first"));
         assert_ne!(

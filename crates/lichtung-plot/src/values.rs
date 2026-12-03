@@ -168,6 +168,14 @@ impl NumericValues {
         &self.name
     }
 
+    pub(crate) fn raw_field(&self) -> crate::data::category::RawField {
+        let key = self
+            .field_key()
+            .cloned()
+            .unwrap_or_else(|| RawKey::from(self.raw_name()));
+        crate::data::category::RawField::from_key(Arc::clone(&self.name), key)
+    }
+
     /// Attach the actual original field identity, independently of its renderer key.
     #[doc(hidden)]
     #[must_use]
@@ -433,6 +441,29 @@ impl CategoryValues {
                 "raw keys must align with their category projection".into(),
             ));
         }
+        let key_count = match &keys {
+            crate::data::KeyValues::Strings(values) => values.levels().len(),
+            crate::data::KeyValues::Raw(values) => values.levels().len(),
+        };
+        let mut first_slots = vec![None; self.levels.len()];
+        // Each projected level denotes exactly one original identity, and
+        // distinct levels must denote distinct identities.
+        let aligned = key_count == self.levels.len()
+            && self.codes.iter().enumerate().all(|(row, &code)| {
+                if !self.validity.is_valid(row) {
+                    return true;
+                }
+                let first = *first_slots[code as usize].get_or_insert(row);
+                match &keys {
+                    crate::data::KeyValues::Strings(values) => values.get(first) == values.get(row),
+                    crate::data::KeyValues::Raw(values) => values.get(first) == values.get(row),
+                }
+            });
+        if !aligned {
+            return Err(Error::Data(
+                "category projection must preserve the distinct original keys".into(),
+            ));
+        }
         self.original_keys = Some(Arc::new(keys));
         Ok(self)
     }
@@ -591,7 +622,30 @@ impl CategoryValues {
     }
 
     pub(crate) fn raw_field(&self) -> crate::data::category::RawField {
-        crate::data::category::RawField::from_shared(Arc::clone(&self.name))
+        crate::data::category::RawField::from_key(Arc::clone(&self.name), self.original_field())
+    }
+
+    pub(crate) fn same_level_key(&self, level: &str, other: &Self, other_level: &str) -> bool {
+        if self.original_keys.is_none() && other.original_keys.is_none() {
+            level == other_level
+        } else {
+            self.key_for_level(level) == other.key_for_level(other_level)
+        }
+    }
+
+    pub(crate) fn raw_category(
+        &self,
+        level: &str,
+    ) -> crate::Result<crate::data::category::RawCategory> {
+        use crate::data::category::{shared_text, RawCategory};
+        let key = self.key_for_level(level).ok_or_else(|| {
+            Error::Render(format!("guide level {level:?} has no original category"))
+        })?;
+        if matches!(&key, RawKey::String(value) if value == level) {
+            RawCategory::new(level)
+        } else {
+            Ok(RawCategory::from_key(shared_text(level)?, key))
+        }
     }
 }
 

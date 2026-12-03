@@ -407,7 +407,8 @@ impl PreparedLine {
                     accent.color(self.primary_accent_slots + index)?,
                     theme.marks.get_points().get_supplemental(),
                 );
-                let key = GuideSourceKey::supplemental(label, LayerLabelContext::for_plot(chart))?;
+                let key =
+                    GuideSourceKey::supplemental(label, LayerLabelContext::for_plot(chart), index)?;
                 entries.push(if source.get_color().is_some() {
                     key.with_exact_point(style, PointRole::Supplemental)
                 } else {
@@ -503,31 +504,18 @@ impl PreparedLine {
         let channels = crate::data::observed_collectives(
             data,
             chart.group_col(),
-            chart.group_name(),
             chart.hue_col(),
-            chart.hue_name(),
             None,
             family,
         )?;
-        // Membership retains raw identity independently of the later palette order.
-        let hue_field = chart.hue_field();
         let hues = crate::data::source::collect_source(channels.hue_levels.iter().map(|label| {
-            let value = crate::data::source::copy_source_string(label)?;
-            Ok(CategoryKey::new(
-                hue_field.as_ref().expect("prepared hue field").clone(),
-                value,
+            let source = chart.legend_hue_values().expect("prepared hue source");
+            Ok(CategoryKey::from_raw(
+                source.raw_field(),
+                source.raw_category(label)?,
             ))
         }))?;
-        if let Some(exact) = chart.categorical_map_spec() {
-            for hue in &hues {
-                let hue = hue.as_ref().value;
-                if exact.color_in(hue).is_none() {
-                    return Err(Error::Data(format!(
-                        "line: category {hue:?} has no caller-owned color"
-                    )));
-                }
-            }
-        }
+        chart.validate_categorical_colors(channels.hue_levels.iter().map(String::as_str))?;
         let y = crate::data::strict_finite_f64(data, y_col, family)?;
         let (x, conditions) = if data.column(x_col)?.is_numeric() {
             (crate::data::strict_finite_f64(data, x_col, family)?, None)

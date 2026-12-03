@@ -80,13 +80,16 @@ capability is inferred from the common guide representation.
 
 ## Typed Identities And Provenance
 
-Raw field/category/layer identities retain their validated source bytes separately
-from aliases. Section identity owns title compatibility; entry identity owns
-deduplication. Symbols retain typed category(field,value), observed
+Raw field/category identities retain the complete original RawKey independently
+of a projected renderer token and display alias. Authored literal-layer labels
+retain their original bytes. Section identity owns title compatibility; entry
+identity owns deduplication. Symbols retain typed category(field,value), observed
 pair(group-field/value,hue-field/value), Bar sign, Dumbbell endpoint, Regression
 observation/fit or supplemental-layer-label identity. Never encode a pair/domain
-by joining strings. Alpha member identity is declaration ordinal, not alpha coefficient
-or displayed label.
+by joining strings. Alpha member identity is the original sample coordinate,
+original category, or original half-open interval with optional endpoints.
+Declaration ordinal only orders members; neither mapped opacity nor displayed
+label identifies one.
 
 Section identities distinguish Combined(primary title), GroupStyle(field),
 Joint(field), HueColor(field), Literal(domain), SupplementalSeries,
@@ -96,9 +99,9 @@ DumbbellEndpoints and RegressionReference. Distinct domain types cannot alias
 because their current title happens to be series.
 
 Each nonempty symbol entry retains resolved label, complete key and all actual
-source occurrence records: producer, structural contributor address, source ordinal,
-mapping, projection and selected neutral RGB. Scientific observed-pair domains may
-remain for marks, but no parallel flat semantic guide is retained. Authoritative
+source occurrence records: producer, structural contributor address, actual
+layer slot, source ordinal, mapping, projection and selected neutral RGB.
+Scientific observed-pair domains may remain for marks, but no parallel flat semantic guide is retained. Authoritative
 prepared None is absence, not permission to probe a body or reconstruct late keys.
 
 The closed key grammar has at most one fill handle, one line and one point,
@@ -199,11 +202,12 @@ field title uses its resolved name. Literal titles are Change for sign and serie
 for endpoints/Regression/supplemental-only. Signs are Nondecreasing/Decreasing
 only when observed; endpoint labels and Regression literals retain their owners.
 
-Within a section, same entry identity merges only with exact label/full-key
-equality; distinct identities with equal display labels reject. Across sections
-equal labels are valid if titles differ. Distinct section identities with equal
-**nonempty** title reject. Explicit empty titles and entry labels retain their
-empty-line metrics and normal spacing, with no painted glyphs; entry key/identity
+Within a section, the same entry identity merges only with exact label/full-key
+equality. Distinct original identities retain separate entries even if their
+display labels match. Distinct section identities likewise retain separate
+groups if their displayed titles match. An explicit distinct-ellipsis text
+policy still controls rejection or reduction of ambiguous rendered text.
+Explicit empty titles and entry labels retain their empty-line metrics and normal spacing, with no painted glyphs; entry key/identity
 remain present. All guide display text uses the shared Unicode control and
 mandatory-break validator, preserving aliases verbatim. Strict text fit remains.
 Labels aliases are global raw-string mappings, not field-scoped entries.
@@ -226,8 +230,12 @@ keys under primary title, or Series if no primary exists. Separate appends a
 SupplementalSeries section. Layers do not add hues to coordinated color domains;
 unlabeled layers have no key. Their exact override still consumes accent position.
 
-Parent color-domain coordination uses actual raw color fields, not explanation
-presence or hue attachment spelling. Interaction without hue can color by group;
+Parent color-domain coordination uses actual raw color fields and ordered
+original category keys, not explanation presence or hue attachment spelling.
+Independent source captures of a portable key share its palette slot. Each
+contributor consumes the same ordered domain through its own local renderer
+tokens; absent categories retain their positions without becoming local guide
+contributions. Interaction without hue can color by group;
 positioned series keep their own raw color field. Hidden-entry visible marks
 still coordinate palette indices but cannot leak absent keys/font requirements
 through another panel's global color list. Filter actual member contributions,
@@ -269,8 +277,10 @@ Alpha sections follow all Symbols, then ContinuousColor, then Point/Line/Fill
 classes. Within class use first source contribution. Identity is raw source,
 declared semantics, target and actual unit. Title is
 `{resolved source} ({unit} {target} alpha)` with unit
-observation/series/aggregate/bin/single. Member ordinals preserve declaration
-identity, including equal/zero coefficients. Complete recipes come from the property
+observation/series/aggregate/bin/single. Original sample coordinates, category
+keys and exact threshold boundaries preserve member identities, including
+equal/zero coefficients and signed zero.
+Ordinals preserve declaration order. Complete recipes come from the property
 contract, not inference from observed alphas.
 
 Retain every active actual role glyph/unit member. Canonical role order is
@@ -289,16 +299,19 @@ retains only consumed declaration members in declaration order, including0.
 Shared requires equal **complete declaration** including unused custom coordinates/
 category order/table/threshold bounds, compatible titles and projected glyphs,
 then unions actual members. Equal coefficients, examples or extents are insufficient.
-Reject alias/member-label conflict before fonts. Undeclared/Hidden skips only
-explanatory work; complete prepared scientific three-target inputs, role glyphs
+Reject conflicting presentations of the same declared member before fonts.
+Undeclared/Hidden skips only explanatory work; complete prepared scientific three-target inputs, role glyphs
 and unit membership remain in child/height/feedback identity.
 
 ## One Measured Frame And Bounded Flow
 
 Geometry uses exact rational local lengths and canonical i64 quanta. Hard sums
-round upward once, positions/preferences nearest-even, ink outward. One outer
-horizontal padding applies per edge, vertical padding+glyph_edge_padding per edge,
-with independent frame stroke/radius ink. No per-section comfort duplication.
+round upward once, positions/preferences nearest-even, ink outward. Each
+physical edge has its own exact padding. Vertical edges independently add
+glyph_edge_padding; outside placement reserves its own Insets around the frame.
+Inside placement resolves the local data rectangle before measurement and uses
+the same content rectangle for authored and automatic anchors. Frame
+stroke/radius ink remains independent. No per-section comfort duplication.
 Frame absence removes chrome, not content/padding/structural key occupancy.
 Shared label-relative metrics use the maximum actual selected entry/number size.
 Individual text plans use their own complete styles and leading. Inherited labels
@@ -308,7 +321,10 @@ Assigned inner width W subtracts complete hard horizontal insets; optional inner
 height H subtracts one outer vertical reserve. Negative/unusable space misses.
 All sections stack vertically in both orientations and get full W. Exact section
 gap before section s is its selected title_gap[s]+row_gap under their separate
-role metrics. Titles measure at W, retaining empty-line metrics and their gap.
+role metrics. All continuous along-scale and explanatory gaps use the row
+relationship, including horizontal colorbars. The column relationship only
+separates discrete columns. Titles measure at W, retaining empty-line metrics
+and their gap.
 No per-section position/variant/search.
 
 Key measurement visits the same complete frozen-call grammar as drawing. Fill

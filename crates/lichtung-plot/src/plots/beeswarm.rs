@@ -358,7 +358,7 @@ impl PreparedBeeswarm {
 
     pub(crate) fn guide_descriptor(
         &self,
-        field: &str,
+        field: crate::data::category::RawField,
     ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
         let Some(mapped) = &self.mapped else {
             return Ok(None);
@@ -368,7 +368,7 @@ impl PreparedBeeswarm {
         };
         Ok(Some(
             crate::decorations::legend::descriptor::ContinuousDescriptor {
-                field: crate::data::source::copy_source_string(field)?,
+                field,
                 title: crate::data::source::source_arc(mapped.color_label.try_copy()?)?,
                 stops: crate::data::source::collect_source(
                     mapped.colorbar_stops.iter().copied().map(Ok),

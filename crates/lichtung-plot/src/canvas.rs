@@ -1083,35 +1083,46 @@ impl Canvas {
 
     /// Coordinate scientific categorical color identities before fonts,
     /// independently of guide visibility and section contribution.
-    fn prepare_color_domains(
+    fn shared_color_domains(
         &self,
         registry: &crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-    ) -> Result<Vec<(String, Arc<crate::data::category::CategoryDomain>)>, Error> {
+    ) -> Result<
+        Vec<(
+            crate::data::category::RawField,
+            crate::data::category::CategoryDomain,
+        )>,
+        Error,
+    > {
+        use crate::data::category::{CategoryDomain, CategoryKey};
         if self.legend_policy != CanvasLegendPolicy::Shared {
             return Ok(Vec::new());
         }
-        let mut groups = Vec::new();
+        let mut groups: Vec<(_, CategoryDomain)> = Vec::new();
         crate::data::source::reserve_source(&mut groups, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
-            let Some(dimension) = plot.categorical_color_field() else {
+            let Some(field) = plot.categorical_color_field() else {
                 continue;
             };
-
+            let values = plot
+                .color_category_values()
+                .ok_or_else(|| Error::Render("Canvas color field has no original values".into()))?;
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
                 return Err(Error::Render(
                     "Canvas color domain is missing prepared semantics".into(),
                 ));
             };
             let group_index =
-                crate::data::source::source_position(&groups, |(field, _)| field == dimension);
-            let levels = if let Some(group_index) = group_index {
+                crate::data::source::source_position(&groups, |(other, _)| *other == field);
+            let domain = if let Some(group_index) = group_index {
                 &mut groups[group_index].1
             } else {
                 groups.push((
-                    crate::data::source::copy_source_string(dimension)?,
-                    Vec::new(),
+                    field.clone(),
+                    CategoryDomain {
+                        ordered: Vec::new(),
+                    },
                 ));
                 &mut groups.last_mut().expect("new guide field").1
             };
@@ -1119,21 +1130,49 @@ impl Canvas {
                 plot,
                 std::slice::from_ref(&registry.panels[id.slot]),
             )? {
-                if crate::data::source::source_position(levels, |existing| existing == &level)
-                    .is_none()
-                {
-                    crate::data::source::reserve_source(levels, 1)?;
-                    levels.push(level);
+                let key = CategoryKey::from_raw(field.clone(), values.raw_category(&level)?);
+                if !domain.ordered.contains(&key) {
+                    crate::data::source::reserve_source(&mut domain.ordered, 1)?;
+                    domain.ordered.push(key);
                 }
             }
         }
-        crate::data::source::collect_source(groups.into_iter().map(|(field, values)| {
-            let domain = crate::data::category::CategoryDomain::from_values(
-                Some(&crate::data::category::RawField::new(&field)?),
-                values,
-            )?;
-            Ok((field, crate::data::source::source_arc(domain)?))
-        }))
+        Ok(groups)
+    }
+
+    fn prepare_color_domains(
+        &self,
+        registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
+        slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
+    ) -> Result<(), Error> {
+        let color_domains = self.shared_color_domains(registry, slots)?;
+        for (index, plot) in self.placements.plots().enumerate() {
+            if let (Some(plot), Some(CanvasAnchor::Plot(id))) = (plot, slots[index].as_ref()) {
+                let panel = &mut registry.panels[id.slot];
+                if let Some(field) = plot.categorical_color_field() {
+                    if let Some((_, domain)) =
+                        color_domains.iter().find(|(other, _)| *other == field)
+                    {
+                        let values = plot.color_category_values().ok_or_else(|| {
+                            Error::Render("Canvas color field has no original values".into())
+                        })?;
+                        let projected = domain.project_for(&field, values)?;
+                        panel.set_parent_colors(crate::data::source::source_arc(projected)?);
+                    }
+                }
+                let global_hues = panel
+                    .categorical
+                    .as_ref()
+                    .and_then(|binding| binding.parent.as_deref());
+                crate::layout::interior::guide::validate_categorical_scale(
+                    plot,
+                    std::slice::from_ref(panel),
+                    &panel.appearance,
+                    global_hues,
+                )?;
+            }
+        }
+        Ok(())
     }
 
     /// Prepare every local contribution or explicit absence, then retain the
@@ -1142,7 +1181,6 @@ impl Canvas {
         &self,
         registry: &mut crate::orchestrator::registration::PlotRegistryBuilder<'_>,
         slots: &[Option<crate::orchestrator::root::CanvasAnchor>],
-        hue_groups: &[(String, Arc<crate::data::category::CategoryDomain>)],
         resources: &crate::font::canonical::OperationContext,
     ) -> Result<Option<Arc<PreparedGuide>>, Error> {
         let mut contributions = Vec::new();
@@ -1157,12 +1195,6 @@ impl Canvas {
                 ));
             };
             let registered = &mut registry.panels[id.slot];
-            if let Some((_, domain)) = hue_groups
-                .iter()
-                .find(|(field, _)| Some(field.as_str()) == source.categorical_color_field())
-            {
-                registered.set_parent_colors(Arc::clone(domain));
-            }
             let root_guide = crate::layout::interior::guide::prepare_discrete_guides(
                 source,
                 std::slice::from_mut(registered),
@@ -1483,10 +1515,6 @@ impl Canvas {
         self.root_size
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one ordered semantic, font, intrinsic, allocation, and capture lifecycle"
-    )]
     pub(crate) fn prepare_root<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
@@ -1501,29 +1529,13 @@ impl Canvas {
         let bands = self.validate_structure()?;
         let (mut registry, mut topology) = self.prepare_interiors(stage, appearances)?;
         let slots = &topology.slots;
-        let color_domains = self.prepare_color_domains(&registry, slots)?;
-        for (index, plot) in self.placements.plots().enumerate() {
-            if let (Some(plot), Some(CanvasAnchor::Plot(id))) = (plot, slots[index].as_ref()) {
-                let panel = &registry.panels[id.slot];
-                let global_hues = color_domains
-                    .iter()
-                    .find(|(field, _)| Some(field.as_str()) == plot.categorical_color_field())
-                    .map(|(_, domain)| domain.as_ref());
-                crate::layout::interior::guide::validate_categorical_scale(
-                    plot,
-                    std::slice::from_ref(panel),
-                    &panel.appearance,
-                    global_hues,
-                )?;
-            }
-        }
+        self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
         let continuous = self.prepare_continuous_shared_guide(&registry, slots, &operation)?;
         if let Some(descriptor) = &continuous {
             self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
         }
-        let shared_guide =
-            self.prepare_discrete_guides(&mut registry, slots, &color_domains, &operation)?;
+        let shared_guide = self.prepare_discrete_guides(&mut registry, slots, &operation)?;
         let plots = registry.finish()?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
             Ok((

@@ -234,6 +234,7 @@ pub(crate) struct GuideSourceKey {
     pub(crate) key: ResolvedGuideKey,
     pub(super) mapping: SourceMapping,
     pub(super) authored_label: Option<crate::Text>,
+    pub(super) layer_slot: crate::elements::LayerSlot,
 }
 
 impl GuideSourceKey {
@@ -242,6 +243,7 @@ impl GuideSourceKey {
             identity,
             key: ResolvedGuideKey::default(),
             authored_label: None,
+            layer_slot: crate::elements::LayerSlot::Primary,
             mapping: SourceMapping {
                 encoding,
                 paint_bindings: PaintBindings::default(),
@@ -292,11 +294,7 @@ impl GuideSourceKey {
                 }
             }
             GuideEntryIdentity::Category { field, .. } => {
-                if plot
-                    .group_name()
-                    .is_some_and(|group| Some(group) == plot.hue_name())
-                    || (group_styles && plot.hue_name().is_none())
-                {
+                if plot.same_group_hue_field() || (group_styles && plot.hue_name().is_none()) {
                     GuideEncoding::Joint {
                         field: field.clone(),
                     }
@@ -319,12 +317,17 @@ impl GuideSourceKey {
         Self::new(identity, GuideEncoding::Literal(domain))
     }
 
-    pub(crate) fn supplemental(text: &crate::Text, context: LayerLabelContext) -> Result<Self> {
+    pub(crate) fn supplemental(
+        text: &crate::Text,
+        context: LayerLabelContext,
+        source_index: usize,
+    ) -> Result<Self> {
         let mut key = Self::new(
             GuideEntryIdentity::supplemental(text.as_str())?,
             GuideEncoding::SupplementalLayer,
         );
         key.authored_label = Some(text.try_copy()?);
+        key.layer_slot = crate::elements::LayerSlot::Added(source_index);
         key.mapping.layer_label_context = Some(context);
         Ok(key)
     }

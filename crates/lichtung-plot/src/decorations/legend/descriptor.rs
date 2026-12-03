@@ -1,6 +1,7 @@
 //! Font-independent shared continuous guide semantics. The containing frame
 //! measures one assigned guide only after semantic compatibility is established.
 
+use crate::data::category::RawField;
 use crate::numeric::{format::NumericFormat, set::FormattedSet};
 use crate::render::backend::GradientStop;
 use crate::theme::{Color, ColorStop, ContinuousColorScale};
@@ -24,7 +25,7 @@ pub(crate) struct ContinuousSemantics {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ContinuousContributor<'v> {
-    pub field: String,
+    pub field: RawField,
     pub title: crate::Text,
     pub selection: ContinuousColorScale,
     pub samples: Vec<f64>,
@@ -62,7 +63,7 @@ impl PartialEq for ContinuousContributor<'_> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContinuousDescriptor {
-    pub field: String,
+    pub field: RawField,
     pub title: Arc<crate::Text>,
     /// Complete final-domain gradient, retained before guide measurement.
     pub stops: Vec<GradientStop>,
@@ -85,10 +86,9 @@ impl<'v> ContinuousContributor<'v> {
         numeric: crate::numeric::source::NumericBinding<'v>,
     ) -> Result<Option<Self>, Error> {
         let plot = input.source;
-        let Some(field) = plot.color_dimension_key() else {
+        let Some(field) = plot.color_guide_field() else {
             return Ok(None);
         };
-        let field = crate::data::source::copy_source_string(field)?;
         let (title, semantics, samples) = match plot.kind() {
             crate::plots::PlotKind::Heatmap => {
                 let marks = input
@@ -187,7 +187,7 @@ pub(crate) fn merge_continuous<'v>(
                 (Some(a), Some(b)) => a.to_bits() == b.to_bits(),
                 _ => false,
             };
-            if !same_text(&existing.field, &contributor.field)
+            if existing.field != contributor.field
                 || existing.title.as_ref() != &contributor.title
                 || existing.selection.kind() != contributor.selection.kind()
                 || !same_stops(existing.selection.stops()?, contributor.selection.stops()?)
@@ -288,11 +288,11 @@ fn finish_shared(
     let prefix = "shared continuous ";
     let length = prefix
         .len()
-        .checked_add(existing.field.len())
+        .checked_add(existing.field.as_str().len())
         .ok_or_else(|| Error::Render("shared numeric owner length overflow".into()))?;
     crate::data::source::reserve_source_string(&mut scope, length)?;
     scope.push_str(prefix);
-    scope.push_str(&existing.field);
+    scope.push_str(existing.field.as_str());
     owner.scope = Some(scope);
     let numeric = crate::numeric::source::NumericBinding::shared(root, operation, owner)?;
     existing.numeric = domain_presentation(
@@ -323,18 +323,6 @@ fn same_stops(left: &[ColorStop], right: &[ColorStop]) -> bool {
 
 pub(crate) fn same_value(left: f64, right: f64) -> bool {
     left.total_cmp(&right).is_eq() || (left.abs().to_bits() == 0 && right.abs().to_bits() == 0)
-}
-
-fn same_text(left: &str, right: &str) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    for (left, right) in left.bytes().zip(right.bytes()) {
-        if left != right {
-            return false;
-        }
-    }
-    true
 }
 
 pub(crate) fn domain_presentation(

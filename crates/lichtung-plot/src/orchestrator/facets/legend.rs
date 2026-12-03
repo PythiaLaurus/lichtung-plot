@@ -59,9 +59,13 @@ pub(super) fn prepare_discrete_guide(
         }
     }
     let hues = hues
-        .map(|values| {
-            crate::data::source::source_arc(crate::data::category::CategoryDomain::from_values(
-                source.hue_field().as_ref(),
+        .map(|levels| {
+            let values = source
+                .legend_hue_values()
+                .ok_or_else(|| Error::Render("facet hue has no original values".into()))?;
+            crate::data::source::source_arc(crate::data::category::CategoryDomain::from_source(
+                &values.raw_field(),
+                levels,
                 values,
             )?)
         })
@@ -69,14 +73,18 @@ pub(super) fn prepare_discrete_guide(
     let group_colors = if kind == PlotKind::Interaction && source.hue_col().is_none() {
         groups
             .as_deref()
-            .map(|values| {
-                let values = crate::data::source::collect_source(
-                    values
+            .map(|levels| {
+                let values = source
+                    .color_category_values()
+                    .ok_or_else(|| Error::Render("facet group has no original values".into()))?;
+                let levels = crate::data::source::collect_source(
+                    levels
                         .iter()
                         .map(|value| crate::data::source::copy_source_string(value)),
                 )?;
-                crate::data::source::source_arc(crate::data::category::CategoryDomain::from_values(
-                    source.categorical_field().as_ref(),
+                crate::data::source::source_arc(crate::data::category::CategoryDomain::from_source(
+                    &values.raw_field(),
+                    levels,
                     values,
                 )?)
             })

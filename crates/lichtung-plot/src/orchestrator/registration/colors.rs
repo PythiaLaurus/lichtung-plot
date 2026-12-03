@@ -25,6 +25,7 @@ pub(crate) struct CategoricalBinding {
     pub(crate) local: CategoricalDomainSource,
     pub(crate) parent: Option<Arc<CategoryDomain>>,
     field: Option<RawField>,
+    source: Option<crate::CategoryValues>,
     selection: CategoricalColorSource,
 }
 
@@ -93,6 +94,7 @@ impl CategoricalBinding {
             local,
             parent: None,
             field: source.categorical_field(),
+            source: source.color_category_values().cloned(),
             selection,
         })
     }
@@ -100,10 +102,28 @@ impl CategoricalBinding {
     pub(crate) fn set_local_hues(&mut self, hues: Vec<String>) -> Result<(), Error> {
         if !hues.is_empty() || matches!(self.local, CategoricalDomainSource::Observed) {
             self.local = CategoricalDomainSource::Prepared(crate::data::source::source_arc(
-                CategoryDomain::from_values(self.field.as_ref(), hues)?,
+                self.domain(hues)?,
             )?);
         }
         Ok(())
+    }
+
+    fn domain(
+        &self,
+        levels: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<CategoryDomain, Error> {
+        let mut levels = levels.into_iter().peekable();
+        if levels.peek().is_none() {
+            return Ok(CategoryDomain {
+                ordered: Vec::new(),
+            });
+        }
+        let (field, source) = self
+            .field
+            .as_ref()
+            .zip(self.source.as_ref())
+            .ok_or_else(|| Error::Render("categorical domain has no original source".into()))?;
+        CategoryDomain::from_source(field, levels, source)
     }
 
     pub(crate) fn set_local_keys(
@@ -161,15 +181,20 @@ impl CategoricalBinding {
         theme: &crate::theme::ResolvedTheme,
         operation: &crate::font::canonical::OperationContext,
     ) -> Result<crate::theme::CategoryColors, Error> {
-        crate::theme::CategoryColors::resolve(
-            self.field.as_ref(),
-            values,
-            theme.color_scales.get_qualitative(),
-            match &self.selection {
-                CategoricalColorSource::Explicit(selection) => Some(selection),
-                CategoricalColorSource::Theme => None,
-            },
-            operation,
-        )
+        let palette = theme.color_scales.get_qualitative();
+        let selection = match &self.selection {
+            CategoricalColorSource::Explicit(selection) => Some(selection),
+            CategoricalColorSource::Theme => None,
+        };
+        if let Some(domain) = &self.parent {
+            crate::theme::CategoryColors::resolve_domain(domain, palette, selection, operation)
+        } else {
+            crate::theme::CategoryColors::resolve_domain(
+                &self.domain(values)?,
+                palette,
+                selection,
+                operation,
+            )
+        }
     }
 }
