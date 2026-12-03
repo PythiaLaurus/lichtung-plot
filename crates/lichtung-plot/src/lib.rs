@@ -59,7 +59,8 @@ mod input;
 pub mod kind;
 mod labels;
 mod layers;
-mod layout;
+/// Layout and absolute publication-size configuration.
+pub mod layout;
 mod numeric;
 mod orchestrator;
 mod output;
@@ -83,7 +84,7 @@ pub use geometry::{HistogramGeometry, RaincloudGeometry};
 pub use input::{AxisValues, HistogramInput, RaincloudInput};
 pub use labels::Labels;
 pub use layers::{BarPointLayer, GuideSpec, GuideStyle, PointLayer};
-pub use layout::AxisTick;
+pub use layout::panel::AxisTick;
 pub use numeric::context::{
     CoordinateAxis, NumericDomain, NumericFactors, NumericIdentity, NumericLabels, NumericOperand,
     NumericOwner, NumericPurpose, NumericRangeOrigin, NumericRole, NumericSetContext, NumericValue,

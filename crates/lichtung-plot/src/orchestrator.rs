@@ -47,7 +47,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[cfg(test)]
     pub(crate) fn render_with_backend(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         let frozen = plan_scene(root::RootSource::Plot(self.description()))?;
-        let (width, height) = frozen.dimensions();
+        let (width, height) = frozen.size().layout_dimensions()?;
         FINAL_PLOT_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
         frozen
             .plan()
@@ -196,7 +196,7 @@ fn finish_selected_interior(
             .dimensions
             .figure_size()
             .dimensions()?;
-        crate::layout::PixelRect::new(0.0, f64::from(width), 0.0, f64::from(height))
+        crate::layout::PixelRect::new(0.0, width, 0.0, height)
     } else {
         result.layout.projection.panel_box()
     };

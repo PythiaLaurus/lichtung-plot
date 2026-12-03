@@ -76,8 +76,8 @@ impl TextReplayPlan {
 
     pub(crate) fn replay(
         &self,
-        width: u32,
-        height: u32,
+        width: f64,
+        height: f64,
         backend: &mut dyn Backend,
         scope: &str,
     ) -> Result<(), Error> {
@@ -232,7 +232,7 @@ struct PlannedBracketCall {
 }
 
 pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
-    height: u32,
+    height: f64,
     verifier: &'v SealedTextVerifier<'env>,
     calls: Vec<PlannedCall>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
@@ -242,7 +242,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
     fn new(
         verifier: &'v SealedTextVerifier<'env>,
         final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
-        height: u32,
+        height: f64,
     ) -> Self {
         Self {
             height,
@@ -252,7 +252,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         }
     }
 
-    fn into_plan(self, width: u32, height: u32) -> Result<TextReplayPlan, Error> {
+    fn into_plan(self, size: crate::layout::RootSize) -> Result<TextReplayPlan, Error> {
         let calls = self.calls;
         let mut depth = 0_usize;
         let mut scopes = 0_usize;
@@ -278,8 +278,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             return Err(Error::Render("prepared scene has unclosed scopes".into()));
         }
         let svg = crate::render::svg_backend::SvgStorage::prepare(
-            width,
-            height,
+            size,
             self.verifier
                 .retain_fonts()
                 .map_err(|error| Error::Render(error.to_string()))?,
@@ -342,17 +341,17 @@ pub(crate) fn capture_calls(
 ) -> Result<TextReplayPlan, Error> {
     #[cfg(test)]
     let _call = super::measurements::StageCall::new(2);
-    let (width, height) = size
-        .dimensions()
+    let (_, height) = size
+        .layout_dimensions()
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
     let mut backend = TextPlanningBackend::new(verifier, final_stage, height);
     draw(&mut backend)?;
-    backend.into_plan(width, height)
+    backend.into_plan(size)
 }
 
 impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
-    fn begin(&mut self, width: u32, height: u32) -> Result<(), Error> {
-        if width == 0 || height == 0 {
+    fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err(Error::Render(
                 "prepared scene dimensions must be positive".into(),
             ));
@@ -547,7 +546,7 @@ pub(super) struct NullBackend {
 
 #[derive(Default)]
 struct ValidationRecorder {
-    height: u32,
+    height: f64,
     state: NullCanvasState,
     scopes: Vec<NullScope>,
     fixed: bool,
@@ -592,8 +591,8 @@ impl ValidationRecorder {
 }
 
 pub(crate) fn validate_text_replay_plan(
-    width: u32,
-    height: u32,
+    width: f64,
+    height: f64,
     plan: &TextReplayPlan,
     scope: &str,
 ) -> Result<(), Error> {
@@ -643,13 +642,13 @@ impl Backend for ValidationRecorder {
     fn draw_canonical_gradient(&mut self, _gradient: &CanonicalGradientFill) -> Result<(), Error> {
         self.ensure_open("draw_linear_gradient")
     }
-    fn begin(&mut self, width: u32, height: u32) -> Result<(), Error> {
+    fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
         if self.state == NullCanvasState::Open {
             return Err(Error::Render(
                 "null backend begin called while a canvas is already open".into(),
             ));
         }
-        if width == 0 || height == 0 {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err(Error::Render(
                 "null backend canvas dimensions must be positive".into(),
             ));
@@ -842,7 +841,7 @@ impl Backend for ValidationRecorder {
 macro_rules! null_backend_methods {
     ($(fn $name:ident($($arg:ident: $ty:ty),*);)*) => {
         impl Backend for NullBackend {
-            fn begin(&mut self, width: u32, height: u32) -> Result<(), Error> {
+            fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
                 #[cfg(test)]
                 NULL_BEGIN_CALLS.with(|calls| calls.set(calls.get() + 1));
                 self.recorder.begin(width, height)

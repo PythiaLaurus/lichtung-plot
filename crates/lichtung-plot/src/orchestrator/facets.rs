@@ -759,12 +759,10 @@ impl OwnedFacetPlan {
                     write!(layer, "facet-strip-{}", slot.0).expect("reserved index");
                     strip_layers.push(layer);
                 }
-                let dimensions = (
-                    measurement.measurement_size.dimensions()?.0,
-                    crate::layout::kernel::root_dimension(
-                        canvas_layout.panel_box.y1 + canvas_layout.insets.top,
-                    )?,
-                );
+                let size = measurement.measurement_size.finish_height(
+                    canvas_layout.panel_box.y1 + canvas_layout.insets.top,
+                    content_sizing,
+                )?;
                 let shared_axis_text = rendering::plan_shared_facet_axis_labels(
                     horizontal_axis_label.as_ref(),
                     vertical_axis_label.as_ref(),
@@ -802,7 +800,7 @@ impl OwnedFacetPlan {
                 )?;
                 return Ok(MeasuredOwnedPlan {
                     measurement,
-                    size: crate::layout::RootSize::new(dimensions.0, dimensions.1),
+                    size,
                     frame: canvas_layout.into_shared(),
                     root_paint: theme.surfaces.canvas_root,
                     content: MeasuredRootContent::Facets(plan),

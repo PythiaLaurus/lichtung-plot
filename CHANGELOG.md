@@ -18,6 +18,11 @@
   `png(path, dpi=..., width=..., height=..., scale=..., compression=...)`
   keywords (one sizing argument at a time). Source sizing uses `scale=1`
   or `png_preview(path)`. The Rust output options remain available.
+- Exact physical page requests use Rust `size_with_unit(w,h,layout::SizeUnit)`
+  or Python `size(w,h,unit="mm")`. Output width/height now return `f64`
+  (Python float) CSS dimensions; use `physical_size` to read the original
+  request. Existing integer sizing setters retain their semantics.
+  Raster sampling uses the exact original size and aspect ratio before rounding.
 
 ## 0.1.0 — Unreleased
 

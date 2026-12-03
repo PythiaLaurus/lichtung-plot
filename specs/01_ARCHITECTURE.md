@@ -71,9 +71,10 @@ dependency or another rendering implementation.
 
 ## Public And Private Boundaries
 
-`crates/lichtung-plot/src/lib.rs` defines crate-root exports. Only `kind` and
-display-only `stats` are public modules. Backend, scene, layout, resolved-theme, prepared-source and font
-operation types stay private. Implementation modules use `foo.rs` with `foo/`
+`crates/lichtung-plot/src/lib.rs` defines crate-root exports. Public modules
+include `kind`, display-only `stats`, and `layout` for absolute publication
+size values. Backend, scene, layout implementation, resolved-theme,
+prepared-source and font operation types stay private. Implementation modules use `foo.rs` with `foo/`
 siblings. There is one API and representation for each project-owned concern;
 replacement migrates callers and removes the old implementation without aliases,
 version selectors, fallback chains or deprecations.
@@ -140,7 +141,8 @@ fallback expands them.
 - One resolved complete appearance, final scales and semantic domains feed text
   census, intrinsics, constrained measurement, collision planning and capture.
   Backends receive concrete frozen operands, not public configuration to resolve.
-- `Output` owns an opaque immutable scene. Its dimensions are canonical CSS pixels;
+- `Output` owns an opaque immutable scene. Its dimensions are canonical CSS pixels
+  in binary64, with the original absolute size request retained when present;
   SVG form and PNG options belong only to each publication call. Reuse does not
   perform scientific preparation, font discovery, formatting or layout again.
 

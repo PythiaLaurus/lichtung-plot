@@ -324,7 +324,7 @@ pub(crate) struct RootLayoutCaches {
 
 pub(crate) struct CachedRootFrame {
     pub(crate) prose: [crate::Text; 3],
-    pub(crate) dimensions: (u32, u32),
+    pub(crate) dimensions: (f64, f64),
     pub(crate) minimum: [u64; 2],
     pub(crate) frame: std::sync::Arc<crate::layout::RootFramePlan>,
 }

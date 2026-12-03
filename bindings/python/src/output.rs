@@ -69,6 +69,42 @@ impl Terminal {
     }
 }
 
+#[pyclass(
+    frozen,
+    eq,
+    name = "PhysicalSize",
+    module = "lichtung_plot.layout",
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+struct PyPhysicalSize {
+    native: lichtung_plot::layout::PhysicalSize,
+}
+
+#[pymethods]
+impl PyPhysicalSize {
+    #[getter]
+    fn width(&self) -> f64 {
+        self.native.width()
+    }
+
+    #[getter]
+    fn height(&self) -> f64 {
+        self.native.height()
+    }
+
+    #[getter]
+    fn unit(&self) -> &'static str {
+        use lichtung_plot::layout::SizeUnit;
+        match self.native.unit() {
+            SizeUnit::Inch => "in",
+            SizeUnit::Centimeter => "cm",
+            SizeUnit::Millimeter => "mm",
+            SizeUnit::Point => "pt",
+        }
+    }
+}
+
 #[pyclass(frozen, name = "Output", module = "lichtung_plot._native")]
 pub(crate) struct PyOutput {
     native: Output,
@@ -97,13 +133,20 @@ impl PyOutput {
 #[pymethods]
 impl PyOutput {
     #[getter]
-    fn width(&self) -> u32 {
+    fn width(&self) -> f64 {
         self.native.width()
     }
 
     #[getter]
-    fn height(&self) -> u32 {
+    fn height(&self) -> f64 {
         self.native.height()
+    }
+
+    #[getter]
+    fn physical_size(&self) -> Option<PyPhysicalSize> {
+        self.native
+            .physical_size()
+            .map(|native| PyPhysicalSize { native })
     }
 
     fn copy(&self) -> Self {
@@ -138,5 +181,6 @@ impl PyOutput {
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyPhysicalSize>()?;
     module.add_class::<PyOutput>()
 }

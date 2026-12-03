@@ -23,7 +23,18 @@ fn native_queries_preserve_source_lookup() {
         adapted.clone().hue("missing"),
         Err(crate::AdapterError::Lookup { .. })
     ));
-    adapted.hue("group").unwrap().preflight().unwrap();
+    let adapted = adapted
+        .size_with_unit(8.0, 6.0, crate::layout::SizeUnit::Inch)
+        .unwrap()
+        .hue("group")
+        .unwrap();
+    adapted.preflight().unwrap();
+    let output = adapted.render().unwrap();
+    assert_eq!((output.width(), output.height()), (768.0, 576.0));
+    assert_eq!(
+        output.physical_size().unwrap().unit(),
+        crate::layout::SizeUnit::Inch
+    );
 }
 
 fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {

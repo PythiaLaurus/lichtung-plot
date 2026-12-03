@@ -374,7 +374,7 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
     let counters = capture_counters();
     let mut backend = root.plan().take_svg_backend().unwrap();
     Canvas::render_preflighted(&root, &mut backend).unwrap();
-    let scene = RenderedScene::new(1800, 650, backend.into_output()).unwrap();
+    let scene = RenderedScene::new(root.size(), backend.into_output()).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let output = crate::Output::new(scene)
         .svg_preserve_text(directory.path().join("selectable"))
@@ -383,7 +383,7 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
         .unwrap()
         .png_preview(directory.path().join("preview"))
         .unwrap();
-    assert_eq!((output.width(), output.height()), (1800, 650));
+    assert_eq!((output.width(), output.height()), (1800.0, 650.0));
     assert_eq!(capture_counters(), counters);
     assert_eq!(guide_calls.load(Ordering::SeqCst), 1);
     let suppressed = NumericFormat::default()
@@ -476,7 +476,7 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
         let mut backend = root.plan().take_svg_backend().unwrap();
         Canvas::render_preflighted(&root, &mut backend).unwrap();
         let output =
-            crate::Output::new(RenderedScene::new(1600, 600, backend.into_output()).unwrap())
+            crate::Output::new(RenderedScene::new(root.size(), backend.into_output()).unwrap())
                 .svg_preserve_text(directory.path().join("text"))
                 .unwrap();
         let svg = std::fs::read(directory.path().join("text.svg")).unwrap();

@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 
+use super::RootSize;
 use crate::Error;
 
 const QUANTA_PER_CSS_PIXEL: i64 = 1024;
@@ -35,13 +36,6 @@ pub(crate) enum SpatialRounding {
 }
 
 impl LayoutScalar {
-    pub(crate) fn exact_css_pixels(value: u32) -> Result<Self, Error> {
-        i64::from(value)
-            .checked_mul(QUANTA_PER_CSS_PIXEL)
-            .map(Self)
-            .ok_or_else(|| Error::Render("exact layout dimension overflowed layout quanta".into()))
-    }
-
     pub(crate) const fn from_quanta(value: i64) -> Self {
         Self(value)
     }
@@ -129,87 +123,6 @@ impl LayoutScalar {
                 .map(Self)
                 .map_err(|_| Error::Render("layout quantum conversion overflowed".into()))
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct LengthConstraint {
-    minimum: LayoutScalar,
-    maximum: Option<LayoutScalar>,
-}
-
-impl LengthConstraint {
-    fn new(minimum: LayoutScalar, maximum: Option<LayoutScalar>) -> Result<Self, Error> {
-        if !minimum.is_nonnegative() {
-            return Err(Error::Render(
-                "layout constraint minimum must be nonnegative".into(),
-            ));
-        }
-        if maximum.is_some_and(|maximum| maximum < minimum) {
-            return Err(Error::Render(
-                "layout constraint maximum must be at least its minimum".into(),
-            ));
-        }
-        Ok(Self { minimum, maximum })
-    }
-
-    fn exact_css_pixels(value: u32) -> Result<Self, Error> {
-        let value = LayoutScalar::exact_css_pixels(value)?;
-        Self::new(value, Some(value))
-    }
-
-    fn contains(self, value: LayoutScalar) -> bool {
-        value >= self.minimum && self.maximum.is_none_or(|maximum| value <= maximum)
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct LayoutConstraints {
-    width: LengthConstraint,
-    height: LengthConstraint,
-}
-
-impl LayoutConstraints {
-    fn exact_css_pixels(width: u32, height: u32) -> Result<Self, Error> {
-        Ok(Self {
-            width: LengthConstraint::exact_css_pixels(width)?,
-            height: LengthConstraint::exact_css_pixels(height)?,
-        })
-    }
-
-    fn contains(self, size: LayoutSize) -> bool {
-        self.width.contains(size.width) && self.height.contains(size.height)
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct LayoutSize {
-    width: LayoutScalar,
-    height: LayoutScalar,
-}
-
-impl LayoutSize {
-    fn exact_css_pixels(width: u32, height: u32) -> Result<Self, Error> {
-        Self::new(
-            LayoutScalar::exact_css_pixels(width)?,
-            LayoutScalar::exact_css_pixels(height)?,
-        )
-    }
-
-    fn new(width: LayoutScalar, height: LayoutScalar) -> Result<Self, Error> {
-        if !(width.is_nonnegative() && height.is_nonnegative()) {
-            return Err(Error::Render(
-                "layout size dimensions must be nonnegative".into(),
-            ));
-        }
-        Ok(Self { width, height })
-    }
-
-    fn canonical_dimensions(self) -> Option<(u32, u32)> {
-        Some((
-            self.width.canonical_dimension()?,
-            self.height.canonical_dimension()?,
-        ))
     }
 }
 
@@ -579,6 +492,7 @@ pub(crate) enum RootRequest {
     ExactWidth(u32),
     MaxWidth(u32),
     ExactSize { width: u32, height: u32 },
+    Physical(RootSize),
 }
 
 impl RootRequest {
@@ -599,88 +513,68 @@ impl RootRequest {
     }
     pub(crate) const fn exact_width(self) -> Option<u32> {
         match self {
-            Self::Natural | Self::MaxWidth(_) => None,
+            Self::Natural | Self::MaxWidth(_) | Self::Physical(_) => None,
             Self::ExactWidth(width) | Self::ExactSize { width, .. } => Some(width),
         }
     }
-    pub(crate) const fn exact_height(self) -> Option<u32> {
+    pub(crate) fn exact_size(self) -> Option<RootSize> {
         match self {
-            Self::ExactSize { height, .. } => Some(height),
+            Self::ExactSize { width, height } => Some(RootSize::new(width, height)),
+            Self::Physical(size) => Some(size),
             _ => None,
         }
     }
+
     pub(crate) const fn automatic_height(self) -> bool {
-        !matches!(self, Self::ExactSize { .. })
+        !matches!(self, Self::ExactSize { .. } | Self::Physical(_))
     }
+
     #[cfg(test)]
     pub(crate) fn assigned_size(self) -> Result<RootSize, Error> {
-        match self {
-            Self::ExactSize { width, height } => {
-                let size = RootSize::new(width, height);
-                size.dimensions()?;
-                Ok(size)
-            }
-            _ => Err(Error::Render(
-                "root content measurement must provide both finite dimensions".into(),
-            )),
-        }
+        let size = self.exact_size().ok_or_else(|| {
+            Error::Render("root content measurement must provide both finite dimensions".into())
+        })?;
+        size.dimensions()?;
+        Ok(size)
     }
+
     #[cfg(test)]
-    pub(crate) fn dimensions(self) -> Result<(u32, u32), Error> {
+    pub(crate) fn dimensions(self) -> Result<(f64, f64), Error> {
         self.assigned_size()?.dimensions()
     }
+
     fn validate(self) -> Result<(), Error> {
-        if self.exact_width() == Some(0)
-            || self.exact_height() == Some(0)
-            || matches!(self, Self::MaxWidth(0))
-        {
+        if let Some(size) = self.exact_size() {
+            size.dimensions()?;
+        } else if self.exact_width() == Some(0) || matches!(self, Self::MaxWidth(0)) {
             return Err(Error::Render(
                 "layout root dimensions must be finite and positive".into(),
             ));
         }
         Ok(())
     }
+
     fn validate_size(self, size: RootSize) -> Result<(), Error> {
         let (width, height) = size.dimensions()?;
-        if matches!(self,Self::MaxWidth(maximum) if width>maximum) {
+        if matches!(self, Self::MaxWidth(maximum) if width > f64::from(maximum)) {
             return Err(Error::Render(
                 "measured root width exceeds its maximum-width sizing request".into(),
             ));
         }
-        if self.exact_width().is_some_and(|exact| exact != width)
-            || self.exact_height().is_some_and(|exact| exact != height)
+        if let Some(exact) = self.exact_size() {
+            if size != exact {
+                return Err(Error::Render(
+                    "measured root dimensions do not match the exact assignment".into(),
+                ));
+            }
+        } else if width.fract() != 0.0
+            || height.fract() != 0.0
+            || self
+                .exact_width()
+                .is_some_and(|exact| width.to_bits() != f64::from(exact).to_bits())
         {
             return Err(Error::Render(
                 "measured root dimensions do not match the sizing request".into(),
-            ));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RootSize {
-    width: u32,
-    height: u32,
-}
-
-impl RootSize {
-    pub(crate) const fn new(width: u32, height: u32) -> Self {
-        Self { width, height }
-    }
-    pub(crate) fn dimensions(self) -> Result<(u32, u32), Error> {
-        if self.width == 0 || self.height == 0 {
-            return Err(Error::Render(
-                "layout root dimensions must be finite and positive".into(),
-            ));
-        }
-        Ok((self.width, self.height))
-    }
-
-    pub(crate) fn validate_dimensions(self, width: u32, height: u32) -> Result<(), Error> {
-        if self.dimensions()? != (width, height) {
-            return Err(Error::Render(
-                "measured root dimensions do not match the exact assignment".into(),
             ));
         }
         Ok(())
@@ -710,15 +604,12 @@ pub(crate) struct FrozenRoot<Plan> {
 }
 
 impl<Plan> FrozenRoot<Plan> {
-    pub(crate) fn dimensions(&self) -> (u32, u32) {
+    pub(crate) fn size(&self) -> RootSize {
         self.allocation[0]
             .request
             .validate_size(self.allocation[0].size)
             .expect("frozen root satisfies its original sizing request");
-        self.allocation[0]
-            .size
-            .dimensions()
-            .expect("frozen roots have validated finite dimensions")
+        self.allocation[0].size
     }
     pub(crate) fn plan(&self) -> &Plan {
         &self.allocation[0].plan
@@ -761,10 +652,6 @@ pub(crate) fn root_dimension(value: f64) -> Result<u32, Error> {
 }
 
 /// Prepare once, coordinate at most eight complete rounds, then freeze once.
-#[expect(
-    clippy::too_many_lines,
-    reason = "preparation, bounded feedback, convergence, and finalization stay ordered"
-)]
 pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     request: RootRequest,
     prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
@@ -776,27 +663,7 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     finalize: impl FnOnce(&Prepared, RootSize, Plan, &mut FinalStage<'_>) -> Result<FinalPlan, Error>,
 ) -> Result<FrozenRoot<FinalPlan>, Error> {
     request.validate()?;
-    let width = request.exact_width();
-    let height = request.exact_height();
     let mut assigned = request;
-    let dimension = |value: Option<u32>| -> Result<LengthConstraint, Error> {
-        let exact = value.map(LayoutScalar::exact_css_pixels).transpose()?;
-        LengthConstraint::new(exact.unwrap_or(LayoutScalar(0)), exact)
-    };
-    let constraints = match (width, height) {
-        (Some(width), Some(height)) => LayoutConstraints::exact_css_pixels(width, height)?,
-        _ => LayoutConstraints {
-            width: if let RootRequest::MaxWidth(maximum) = request {
-                LengthConstraint::new(
-                    LayoutScalar(0),
-                    Some(LayoutScalar::exact_css_pixels(maximum)?),
-                )?
-            } else {
-                dimension(width)?
-            },
-            height: dimension(height)?,
-        },
-    };
     let mut resources = crate::font::canonical::OperationContext::new();
     let mut reservations = ReservationDriver::new();
     let mut prepared_stage = PreparedStage {
@@ -817,37 +684,19 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     let measured = loop {
         let mut round = FeedbackRound::new(history.last(), history.len())?;
         round.observe_root_request(request)?;
-        if let Some(width) = assigned.exact_width() {
+        if let Some(size) = assigned.exact_size() {
+            let (width, height) = size.dimensions()?;
+            round.observe_number(width)?;
+            round.observe_number(height)?;
+        } else if let Some(width) = assigned.exact_width() {
             round.observe_number(f64::from(width))?;
         }
-        if let Some(height) = height {
-            round.observe_number(f64::from(height))?;
-        }
         let result = measure(&prepared, assigned, &mut round)?;
-        let (measured_width, measured_height) = result.size.dimensions()?;
-        if assigned
-            .exact_width()
-            .is_some_and(|width| width != measured_width)
-            || height.is_some_and(|height| height != measured_height)
-        {
-            return Err(Error::Render(
-                if height.is_some() {
-                    "measured root dimensions do not match the exact assignment"
-                } else {
-                    "measured root dimensions do not match the sizing request"
-                }
-                .into(),
-            ));
-        }
+        assigned.validate_size(result.size)?;
         request.validate_size(result.size)?;
-        if measured_width == 0 || measured_height == 0 {
-            return Err(Error::Render(
-                "layout root dimensions must be finite and positive".into(),
-            ));
-        }
         // Automatic width is chosen by initial bottom-up composition exactly once.
         if assigned.automatic_height() {
-            assigned = RootRequest::ExactWidth(measured_width);
+            assigned = RootRequest::ExactWidth(root_dimension(result.size.dimensions()?.0)?);
         }
         let state = round.finish();
         if let Some(error) = state.terminal_error() {
@@ -877,25 +726,7 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
         )?;
         history.push(state);
     };
-    let (width, height) = measured.size.dimensions()?;
-    let size = LayoutSize::exact_css_pixels(width, height)?;
-    if !constraints.contains(size) {
-        return Err(Error::Render(
-            "measured root dimensions do not match the sizing request".into(),
-        ));
-    }
-    if size.width.0 == 0 || size.height.0 == 0 {
-        return Err(Error::Render(
-            "layout root dimensions must be finite and positive".into(),
-        ));
-    }
-    let dimensions = size.canonical_dimensions().ok_or_else(|| {
-        Error::Render("measured root dimensions are not canonically representable".into())
-    })?;
-    measured
-        .size
-        .validate_dimensions(dimensions.0, dimensions.1)?;
-    let assigned = RootSize::new(width, height);
+    let assigned = measured.size;
 
     resources
         .seal_fonts()

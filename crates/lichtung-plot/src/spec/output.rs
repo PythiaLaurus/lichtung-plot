@@ -1,8 +1,5 @@
 //! Call-local PNG publication options.
 
-/// CSS pixel density used by SVG renderers.
-pub(crate) const SVG_CSS_DPI: f32 = 96.0;
-
 /// PNG export options for rasterizing the canonical SVG scene.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PngOptions {

@@ -120,10 +120,14 @@ origin; off-center/jittered observations retain continuous positions.
 | Omitted | Choose natural preferred outer width once, measure at it, derive height |
 | width(w) | Exact positive integral CSS width, measured automatic height |
 | max_width(m) | Natural preferred outer width capped by positive integral CSS m, measured automatic height |
-| size(w,h) | Exact positive pair, fit or fail without changing either |
+| size(w,h) | Exact positive integral CSS pair, fit or fail without changing either |
+| size_with_unit(w,h,unit) / Python size(w,h,unit=...) | Exact positive physical pair; retain author inputs and mathematical unit ratio |
 
 Latest sizing call replaces the entire request; width or max_width clears earlier
-exact height.
+exact height and physical provenance. An absolute root resolves once to binary64
+CSS dimensions, retaining the represented original unit pair. The inward
+1/1024 CSS-pixel layout budget never exceeds the exact mathematical physical
+length; the remaining subquantum strip is root space.
 Zero rejects at preflight. Canvas ignores embedded standalone requests, including
 zero; they are not cell preferences. The owning Plot request also controls its
 facets. No public generic bounds, exact-height/auto-width, maximum-height or minimum-
@@ -957,12 +961,16 @@ from immutable commands, reserve canonical output and scratch before Null.
 Count-only work opens no backend and publishes nothing. Final draw does not
 measure/shape/format/read sources/choose policy or allocate new planning work.
 
-Canonical dimension is positive u32 `ceil_div(logical_quanta,1024)`. Exact pair and
-exact width reproduce requested dimensions; no clamping/retry. SVG root dimensions/
-viewBox are integral, internal geometry remains quantized. For signed quantum q,
+Natural and integer CSS requests keep positive integral dimensions
+`ceil_div(logical_quanta,1024)`. Exact pairs and exact widths reproduce their
+requested dimensions; no clamping/retry. The frozen viewport and Output queries
+are binary64 CSS dimensions. SVG physical roots keep their original unit lengths
+and nonintegral CSS viewBox; all internal layout and drawing use an inward
+quantum-aligned budget. The full root surface covers the true viewport.
+For signed quantum q,
 serialize magnitude whole `/1024` and remainder `%1024`; nonzero remainder times
 9765625 gives ten zero-padded fractional digits, trim trailing zeros. Minus only
-for nonzero, no exponent/locale. Bottom-up adapters transform checked root_height-y
+for nonzero, no exponent/locale. Bottom-up adapters transform checked allocated_height-y
 exactly once. Null/concrete share coordinates. Counter and serializer share exact
 token/escaping rules; emitted canonical bytes equal actual count.
 
@@ -970,6 +978,7 @@ Later outlined/PNG conversion may extract paths deterministically from frozen gl
 IDs/positions/transforms and immutable retained face bytes, with checked fallible
 format buffers. It may not rediscover fonts, reshape, wrap, change bounds or
 relayout. SVG has no PNG-derived dimension/pixel/parser-byte gate; PNG checks actual
-outlined payload and its own target as specified in rendering. At300DPI, dimension
-d becomes checked `((25*d)+4)/8`. A format failure does not mutate the scene or
+outlined payload and its own target as specified in rendering. At 300 DPI, an
+integer CSS dimension d becomes checked `((25*d)+4)/8`; physical pages use
+the exact authored mathematical ratio before rounding. A format failure does not mutate the scene or
 choose another representation/layout. Output dimensions stay canonical CSS pixels.

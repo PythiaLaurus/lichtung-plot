@@ -23,7 +23,18 @@ fn native_queries_preserve_source_lookup() {
         adapted.clone().hue(2usize),
         Err(AdapterError::Column { index: 2, .. })
     ));
-    adapted.hue(1usize).unwrap().preflight().unwrap();
+    let adapted = adapted
+        .size_with_unit(8.0, 6.0, crate::layout::SizeUnit::Inch)
+        .unwrap()
+        .hue(1usize)
+        .unwrap();
+    adapted.preflight().unwrap();
+    let output = adapted.render().unwrap();
+    assert_eq!((output.width(), output.height()), (768.0, 576.0));
+    assert_eq!(
+        output.physical_size().unwrap().unit(),
+        crate::layout::SizeUnit::Inch
+    );
 }
 
 #[test]

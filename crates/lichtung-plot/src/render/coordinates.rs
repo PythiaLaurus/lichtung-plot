@@ -232,8 +232,13 @@ impl CanonicalCoordinate {
         }
     }
 
-    pub(crate) fn inverted(self, canvas_height: u32) -> Result<Self, Error> {
-        let height_units = i128::from(canvas_height) * i128::from(self.precision.scale());
+    pub(crate) fn inverted(self, canvas_height: f64) -> Result<Self, Error> {
+        let height_units = if self.precision == CoordinatePrecision::CssQuantum {
+            crate::layout::kernel::nearest_spatial_quanta(canvas_height)?
+        } else {
+            Self::from_f64(canvas_height, self.precision, "inversion height")?.units
+        };
+        let height_units = i128::from(height_units);
         let units = i64::try_from(height_units - i128::from(self.units))
             .map_err(|_| Error::Render("inverted coordinate exceeds signed range".into()))?;
         Self::from_derived_units(units, self.precision, "inverted coordinate")
@@ -305,7 +310,7 @@ pub(crate) struct CanonicalPoint {
 }
 
 impl CanonicalPoint {
-    pub(crate) fn inverted(self, height: u32) -> Result<Self, Error> {
+    pub(crate) fn inverted(self, height: f64) -> Result<Self, Error> {
         Ok(Self {
             x: self.x,
             y: self.y.inverted(height)?,
@@ -554,7 +559,7 @@ pub(crate) struct CanonicalBox {
 }
 
 impl CanonicalBox {
-    pub(crate) fn from_bottom_up(rect: CanonicalRect, height: u32) -> Result<Self, Error> {
+    pub(crate) fn from_bottom_up(rect: CanonicalRect, height: f64) -> Result<Self, Error> {
         rect.bottom.inverted(height)?;
         Ok(Self {
             x: rect.left,
@@ -578,7 +583,7 @@ impl CanonicalRoundedBox {
     pub(crate) fn from_bottom_up(
         rounded: CanonicalRoundedRect,
         style: &crate::render::backend::FillStyle,
-        height: u32,
+        height: f64,
     ) -> Result<Self, Error> {
         Ok(Self {
             bounds: CanonicalBox::from_bottom_up(rounded.rect, height)?,
@@ -1027,7 +1032,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(minimum.units(), i64::MIN);
-        assert!(minimum.inverted(1).is_err());
+        assert!(minimum.inverted(1.0).is_err());
         assert!(CanonicalCoordinate::from_f64(
             9_007_199_254_740_992.0,
             CoordinatePrecision::CssQuantum,
@@ -1035,7 +1040,7 @@ mod tests {
         )
         .is_err());
         let rect = canonical_clip(PixelRect::new(-0.25, 1.25, -2.5, 3.125)).unwrap();
-        let native = CanonicalBox::from_bottom_up(rect, 100).unwrap();
+        let native = CanonicalBox::from_bottom_up(rect, 100.0).unwrap();
         assert_eq!(native.x.to_string(), "-0.25");
         assert_eq!(native.y.to_string(), "96.875");
         assert_eq!(native.width.to_string(), "1.5");

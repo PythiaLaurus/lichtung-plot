@@ -143,6 +143,17 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.get_labels()
     }
 
+    /// Request an exact physical size, retaining the native source lookup.
+    pub fn size_with_unit(
+        mut self,
+        width: f64,
+        height: f64,
+        unit: crate::layout::SizeUnit,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.size_with_unit(width, height, unit)?;
+        Ok(self)
+    }
+
     /// Validate the chart without publishing or releasing source lookup.
     pub fn preflight(&self) -> crate::Result<()> {
         self.plot.preflight()

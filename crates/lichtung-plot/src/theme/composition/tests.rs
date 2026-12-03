@@ -15,7 +15,7 @@ fn root_padding_keeps_fractional_edges_until_the_complete_hard_boundary() {
     let theme = crate::text::TextRequestContext::new(&theme, &text);
     let measure = |hard| {
         RootFramePlan::measure(
-            (1, 1),
+            (1.0, 1.0),
             &theme,
             [None; 3],
             crate::decorations::title_block::plan::RootAlignments::resolve(

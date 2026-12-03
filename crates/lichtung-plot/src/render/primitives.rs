@@ -48,7 +48,7 @@ impl CanonicalPlannedText {
     pub(crate) fn new(
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
-        height: u32,
+        height: f64,
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
         let canonical = backend::validate_planned_text(placement, plan)?;
@@ -63,7 +63,7 @@ impl CanonicalPlannedText {
         canonical: coordinates::CanonicalText,
         placement: PlannedTextPlacement,
         plan: &ResolvedTextPlan,
-        height: u32,
+        height: f64,
         mut stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
         let half = |value| {
@@ -215,7 +215,7 @@ pub(crate) struct CanonicalPlannedBracket {
 impl CanonicalPlannedBracket {
     pub(crate) fn new(
         call: PlannedSignificanceCall<'_>,
-        height: u32,
+        height: f64,
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
         let canonical = backend::validate_bracket(call.bracket, call.style)?;
@@ -225,7 +225,7 @@ impl CanonicalPlannedBracket {
     pub(crate) fn from_geometry(
         canonical: coordinates::CanonicalBracket,
         call: PlannedSignificanceCall<'_>,
-        height: u32,
+        height: f64,
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
         backend::validate_bracket_label(canonical, call)?;
@@ -326,7 +326,7 @@ pub(crate) enum PathKind {
 pub(crate) fn path(
     raw: &[Point2D],
     kind: PathKind,
-    height: u32,
+    height: f64,
     mut stage: Option<&mut FinalStage<'_>>,
 ) -> Result<Vec<CanonicalPoint>, Error> {
     let (name, payload) = match kind {
@@ -374,7 +374,7 @@ impl CanonicalScatter {
     pub(crate) fn new(
         raw: &[Point2D],
         style: &PointStyle,
-        height: u32,
+        height: f64,
 
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
@@ -433,7 +433,7 @@ impl CanonicalGradientFill {
         start: Point2D,
         end: Point2D,
         raw: &[GradientStop],
-        height: u32,
+        height: f64,
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
         let mut stops = storage(raw.len(), stage, "prepared gradient stops")?;

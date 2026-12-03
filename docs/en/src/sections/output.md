@@ -42,6 +42,14 @@ the complete previous request, so size(...).max_width(...) clears explicit heigh
 Zero refuses during preflight; requested bounds do not enable unrequested text
 shrinking or truncation. Embedded dimensions belong to Canvas.
 
+For absolute publication sizes, Rust uses
+`size_with_unit(210., 297., SizeUnit::Millimeter)?` (import `layout::SizeUnit`);
+Python uses `size(210, 297, unit="mm")`. Inches, centimeters, millimeters and
+CSS/PDF points are supported. The original request is available through
+`Output::physical_size()` or Python `output.physical_size`. Logical dimensions
+are binary64 CSS pixels, so an A4 page keeps its fractional viewport and exports
+2480 × 3508 pixels at 300 DPI.
+
 SVG calls append `.svg`, PNG calls append `.png`, unless the final native filename
 already ends in the complete suffix under ASCII case-insensitive comparison.
 Existing text is not replaced: `plot.v1` becomes `plot.v1.svg`, `plot.png` passed to

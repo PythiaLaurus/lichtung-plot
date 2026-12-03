@@ -157,3 +157,16 @@ pub(super) fn category_labels(
         .map_err(crate::native_error)?
         .endpoints(self::endpoints(endpoints)?))
 }
+
+pub(super) fn size_unit(value: &str) -> PyResult<core::layout::SizeUnit> {
+    use core::layout::SizeUnit;
+    match value {
+        "in" => Ok(SizeUnit::Inch),
+        "cm" => Ok(SizeUnit::Centimeter),
+        "mm" => Ok(SizeUnit::Millimeter),
+        "pt" => Ok(SizeUnit::Point),
+        _ => Err(pyo3::exceptions::PyValueError::new_err(
+            "physical size unit must be 'in', 'cm', 'mm' or 'pt'",
+        )),
+    }
+}

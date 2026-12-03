@@ -507,9 +507,12 @@ mod tests {
         assert!(plan.title.height() + plan.body.height() <= 20.0);
         assert!(plan.body.plan().style.font_size < 10.0);
         environment.operation().unwrap().seal_fonts().unwrap();
-        let mut backend =
-            crate::render::svg_backend::SvgBackend::in_memory_with_fonts(160, 120, &environment);
-        backend.begin(160, 120).unwrap();
+        let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_fonts(
+            160.0,
+            120.0,
+            &environment,
+        );
+        backend.begin(160.0, 120.0).unwrap();
         backend
             .draw_planned_text(plan.title_placement, plan.title.plan())
             .unwrap();
@@ -517,7 +520,11 @@ mod tests {
             .draw_planned_text(plan.body_placement, plan.body.plan())
             .unwrap();
         backend.end().unwrap();
-        let scene = crate::scene::RenderedScene::new(160, 120, backend.into_output()).unwrap();
+        let scene = crate::scene::RenderedScene::new(
+            crate::layout::RootSize::new(160, 120),
+            backend.into_output(),
+        )
+        .unwrap();
         assert!(scene
             .svg_with_text_as_paths()
             .unwrap()

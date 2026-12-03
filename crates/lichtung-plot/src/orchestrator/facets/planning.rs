@@ -29,7 +29,7 @@ pub(super) fn canvas_layout(
     round: &mut FeedbackRound,
 ) -> Result<RootFramePlan, crate::layout::fit::PlanError> {
     let mut canvas = RootFramePlan::measure(
-        size.dimensions()?,
+        size.layout_dimensions()?,
         theme,
         plot.prose(),
         crate::decorations::title_block::plan::RootAlignments::resolve(

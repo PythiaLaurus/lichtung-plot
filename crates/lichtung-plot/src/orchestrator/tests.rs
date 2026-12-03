@@ -32,7 +32,7 @@ enum BackendFailure {
 #[derive(Default)]
 struct RecordingBackend {
     begins: usize,
-    begin_sizes: Vec<(u32, u32)>,
+    begin_sizes: Vec<(f64, f64)>,
     ends: usize,
     clips: Vec<PixelRect>,
     clip_ends: usize,
@@ -62,11 +62,11 @@ impl RecordingBackend {
     fn observed_point(&self, point: CanonicalPoint) -> Point2D {
         Point2D::new(
             point.x.value(),
-            f64::from(self.begin_sizes.last().expect("begun recorder").1) - point.y.value(),
+            self.begin_sizes.last().expect("begun recorder").1 - point.y.value(),
         )
     }
     fn observed_panel(&self, bounds: CanonicalBox) -> PixelRect {
-        let height = f64::from(self.begin_sizes.last().expect("begun recorder").1);
+        let height = self.begin_sizes.last().expect("begun recorder").1;
         let top = height - bounds.y.value();
         PixelRect::new(
             bounds.x.value(),
@@ -249,7 +249,7 @@ impl Backend for RecordingBackend {
         }
     }
 
-    fn begin(&mut self, width: u32, height: u32) -> Result<(), Error> {
+    fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
         self.begins += 1;
         self.begin_sizes.push((width, height));
         if self.should_fail(BackendFailure::Begin) {

@@ -1276,7 +1276,7 @@ fn plan_plot_attempt(
         payload.observe_sources(round)?;
     }
     if let Some(chrome) = &chrome {
-        let (width, height) = selected.dimensions.canvas_size().dimensions()?;
+        let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
         let mut overflow = [0.0_f64; 4];
         for bounds in chrome.bounds() {
             round.observe_box(PixelRect::new(
@@ -1286,9 +1286,9 @@ fn plan_plot_attempt(
                 bounds.top,
             ))?;
             overflow[0] = overflow[0].max(-bounds.left);
-            overflow[1] = overflow[1].max(bounds.right - f64::from(width));
+            overflow[1] = overflow[1].max(bounds.right - width);
             overflow[2] = overflow[2].max(-bounds.bottom);
-            overflow[3] = overflow[3].max(bounds.top - f64::from(height));
+            overflow[3] = overflow[3].max(bounds.top - height);
         }
         // Measured composition axes are reserved by their parent grid, including
         // overflow from its provisional cell. A child reserve would count it twice.
@@ -1549,7 +1549,7 @@ fn plan_plot_attempt(
         }
     }
     round.observe_count(geometry.bounds().len())?;
-    let (width, height) = selected.dimensions.canvas_size().dimensions()?;
+    let (width, height) = selected.dimensions.canvas_size().layout_dimensions()?;
     for bounds in geometry.bounds() {
         round.observe_box(PixelRect::new(
             bounds.left,
@@ -1559,9 +1559,9 @@ fn plan_plot_attempt(
         ))?;
         round.observe_number(bounds.weight)?;
         if bounds.left < 0.0
-            || bounds.right > f64::from(width)
+            || bounds.right > width
             || bounds.bottom < 0.0
-            || (!selected.content_height && bounds.top > f64::from(height))
+            || (!selected.content_height && bounds.top > height)
         {
             if result.grid_axis_gutters.is_some()
                 && chrome
@@ -1590,7 +1590,7 @@ fn plan_plot_attempt(
                 );
             let resolved_by_projection = geometry.text_overflow_resolved(
                 *bounds,
-                PixelRect::new(0.0, f64::from(width), 0.0, f64::from(height)),
+                PixelRect::new(0.0, width, 0.0, height),
                 &result.layout.projection,
                 &next_projection,
                 declared,

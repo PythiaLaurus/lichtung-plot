@@ -1400,7 +1400,7 @@ fn polygon_stroke_bounds(
 
 #[cfg(test)]
 impl Backend for GeometryBackend {
-    fn begin(&mut self, width: u32, height: u32) -> Result<(), Error> {
+    fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
         #[cfg(test)]
         GEOMETRY_BACKEND_BEGINS.with(|calls| calls.set(calls.get() + 1));
         if self.state == GeometryCanvasState::Open {
@@ -1408,7 +1408,7 @@ impl Backend for GeometryBackend {
                 "geometry backend begin called while a canvas is already open".into(),
             ));
         }
-        if width == 0 || height == 0 {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err(Error::Render(
                 "geometry backend canvas dimensions must be positive".into(),
             ));
@@ -1808,7 +1808,7 @@ mod tests {
 
     fn begun_backend() -> GeometryBackend {
         let mut backend = GeometryBackend::with_environment(PreparedFontEnvironment::synthetic());
-        backend.begin(100, 100).unwrap();
+        backend.begin(100.0, 100.0).unwrap();
         backend
     }
 

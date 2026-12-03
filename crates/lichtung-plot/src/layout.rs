@@ -4,18 +4,19 @@ pub(crate) mod canvas;
 pub(crate) mod fit;
 pub(crate) mod interior;
 pub(crate) mod kernel;
-mod panel;
+pub(crate) mod panel;
+mod root_geometry;
 pub(crate) mod text;
 mod unicode16;
 
 pub(crate) use canvas::{PixelRect, RootFramePlan};
-pub(crate) use kernel::{plan_root, FrozenRoot, MeasuredLayout, RootRequest, RootSize};
+pub(crate) use kernel::{plan_root, FrozenRoot, MeasuredLayout, RootRequest};
 pub(crate) use kernel::{AddressRole, ComponentAddress};
 pub(crate) use panel::category_label_span;
 pub(crate) use panel::fixed_interval_is_empty;
 pub(crate) use panel::format_guide_label;
 pub(crate) use panel::layout_axis_ticks;
-pub use panel::AxisTick;
+pub(crate) use panel::AxisTick;
 pub(crate) use panel::NumericTickPlan;
 pub(crate) use panel::TickSource;
 pub(crate) use panel::LABEL_CLEARANCE;
@@ -26,6 +27,8 @@ pub(crate) use panel::{
 pub(crate) use panel::{
     AuthoredAxisSpec, Axis, AxisSide, AxisSystemPlan, Layout, Projection, RawWindow,
 };
+pub(crate) use root_geometry::RootSize;
+pub use root_geometry::{PhysicalSize, SizeUnit};
 #[allow(unused_imports)]
 pub(crate) use text::{
     foundational_plot_requirements, maximum_width_quanta, DeferredAnnotationTextPlan,

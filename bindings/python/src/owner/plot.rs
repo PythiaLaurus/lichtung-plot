@@ -1509,6 +1509,23 @@ owner_api! {
         })
     }
 
+    fn size_with_unit(
+        slf: &Bound<'_, Self>,
+        width: f64,
+        height: f64,
+        unit: &str,
+    ) -> PyResult<()> {
+        let unit = policy::size_unit(unit)?;
+        Self::update(slf, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = config.native.size_with_unit(width, height, unit)
+                    .map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
     fn hue(slf: &Bound<'_, Self>, values: &Bound<'_, PyAny>) -> PyResult<()> {
         let legacy_native =
             if values.is_instance_of::<PyList>() || values.is_instance_of::<PyTuple>() {

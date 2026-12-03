@@ -157,7 +157,7 @@ impl RootFramePlan {
         std::sync::Arc::new(self)
     }
     pub(crate) fn measure(
-        canvas_size: (u32, u32),
+        canvas_size: (f64, f64),
         theme: &crate::text::TextRequestContext<'_, '_>,
         text: [Option<&crate::Text>; 3],
         alignments: crate::decorations::title_block::plan::RootAlignments,
@@ -165,19 +165,19 @@ impl RootFramePlan {
     ) -> Result<Self, crate::layout::fit::PlanError> {
         let (canvas_width, canvas_height) = canvas_size;
 
-        let outer = PixelRect::new(0.0, f64::from(canvas_width), 0.0, f64::from(canvas_height));
+        let outer = PixelRect::new(0.0, canvas_width, 0.0, canvas_height);
         let padding = theme.root_padding_lengths()?;
         let plan = crate::decorations::title_block::plan::RootTitleBlockPlan::measure(
             theme,
             text,
             outer,
             &padding,
-            theme.root_inner_width(f64::from(canvas_width))?,
+            theme.root_inner_width(canvas_width)?,
             alignments,
             minimum_body.1,
             &crate::layout::fit::FitScope::root(),
         )?;
-        if theme.root_outer_width(minimum_body.0)? > f64::from(canvas_width) {
+        if theme.root_outer_width(minimum_body.0)? > canvas_width {
             return Err(crate::layout::fit::FitScope::root()
                 .failure(
                     crate::layout::kernel::FitKind::TrackOrResidual,
@@ -259,7 +259,7 @@ mod tests {
             &theme, [None; 3], [None; 2],
         );
         let layout = RootFramePlan::measure(
-            (360, 240),
+            (360.0, 240.0),
             &theme,
             [None, None, Some(&crate::Text::new(caption))],
             alignments,
@@ -276,7 +276,7 @@ mod tests {
                 > theme.typography.root.caption.line_pitch_pixels()
         );
         assert!(RootFramePlan::measure(
-            (160, 120),
+            (160.0, 120.0),
             &theme,
             [None, None, Some(&crate::Text::new(caption.repeat(8)))],
             alignments,

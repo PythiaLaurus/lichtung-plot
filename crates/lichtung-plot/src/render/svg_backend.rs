@@ -23,7 +23,7 @@ use crate::font::canonical::{FrozenFontRegistry, ShapingDirection};
 #[cfg(test)]
 use crate::font::canonical::{PreparedFontEnvironment, SealedTextVerifier};
 use crate::layout::{PixelRect, ResolvedTextPlan};
-use crate::spec::{PngCompression, PngOptions, PngSizing, SVG_CSS_DPI};
+use crate::spec::{PngCompression, PngOptions, PngSizing};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -91,9 +91,10 @@ pub(crate) fn reserve_storage<T>(
 
 impl SvgBackend {
     #[cfg(test)]
-    pub(crate) fn in_memory(width: u32, height: u32) -> Self {
+    pub(crate) fn in_memory(width: f64, height: f64) -> Self {
         Self {
             output: None,
+            size: crate::layout::RootSize::new(width, height),
             width,
             height,
             body: WriteBuffer::default(),
@@ -117,8 +118,8 @@ impl SvgBackend {
 
     #[cfg(test)]
     pub(crate) fn in_memory_with_fonts(
-        width: u32,
-        height: u32,
+        width: f64,
+        height: f64,
         font_environment: &PreparedFontEnvironment,
     ) -> Self {
         let mut backend = Self::in_memory(width, height);
@@ -464,22 +465,16 @@ impl<S: SvgSink> SvgSerializer<S> {
 }
 
 pub(crate) struct FinalizedSvgOutput {
-    width_css_px: u32,
-    height_css_px: u32,
+    size: crate::layout::RootSize,
     bytes: Vec<u8>,
     outline_plan: SvgOutlinePlan,
 }
 
-type FinalizedSvgParts = (u32, u32, Vec<u8>, SvgOutlinePlan);
+type FinalizedSvgParts = (crate::layout::RootSize, Vec<u8>, SvgOutlinePlan);
 
 impl FinalizedSvgOutput {
     pub(crate) fn into_parts(self) -> FinalizedSvgParts {
-        (
-            self.width_css_px,
-            self.height_css_px,
-            self.bytes,
-            self.outline_plan,
-        )
+        (self.size, self.bytes, self.outline_plan)
     }
 }
 
@@ -490,35 +485,33 @@ pub(crate) enum SvgOutlinePlan {
 }
 
 impl SvgOutlinePlan {
-    pub(crate) fn count_bytes(&self, width: u32, height: u32) -> Result<usize, String> {
+    pub(crate) fn count_bytes(&self, size: crate::layout::RootSize) -> Result<usize, String> {
         let mut count = CountBuffer::default();
-        self.emit(&mut count, width, height)?;
+        self.emit(&mut count, size)?;
         Ok(count.len())
     }
 
     pub(crate) fn count_parser_bytes(
         &self,
-        width: u32,
-        height: u32,
+        size: crate::layout::RootSize,
         limit: usize,
     ) -> Result<usize, String> {
         let mut count = CountBuffer {
             limit: Some(limit),
             ..CountBuffer::default()
         };
-        self.emit(&mut count, width, height)?;
+        self.emit(&mut count, size)?;
         Ok(count.len())
     }
 
-    pub(crate) fn derive(&self, width_css_px: u32, height_css_px: u32) -> Result<Vec<u8>, String> {
-        let count = self.count_bytes(width_css_px, height_css_px)?;
-        self.derive_counted(width_css_px, height_css_px, count)
+    pub(crate) fn derive(&self, size: crate::layout::RootSize) -> Result<Vec<u8>, String> {
+        let count = self.count_bytes(size)?;
+        self.derive_counted(size, count)
     }
 
     pub(crate) fn derive_counted(
         &self,
-        width_css_px: u32,
-        height_css_px: u32,
+        size: crate::layout::RootSize,
         count: usize,
     ) -> Result<Vec<u8>, String> {
         let mut output = WriteBuffer::default();
@@ -527,7 +520,7 @@ impl SvgOutlinePlan {
             .try_reserve_exact(count)
             .map_err(|error| format!("outlined SVG reservation: {error}"))?;
         output.fixed = true;
-        self.emit(&mut output, width_css_px, height_css_px)?;
+        self.emit(&mut output, size)?;
         if output.len() != count {
             return Err("outlined SVG differs from counted tokens".into());
         }
@@ -537,13 +530,17 @@ impl SvgOutlinePlan {
         Ok(output.text.into_bytes())
     }
 
-    fn emit<S: SvgSink>(&self, output: &mut S, width: u32, height: u32) -> Result<(), String> {
+    fn emit<S: SvgSink>(
+        &self,
+        output: &mut S,
+        size: crate::layout::RootSize,
+    ) -> Result<(), String> {
         let source = match self {
             Self::Ready(source) => source,
             #[cfg(test)]
             Self::Failed(error) => return Err(error.clone()),
         };
-        emit_svg_header(output, width, height)
+        emit_svg_header(output, size)
             .map_err(|_| "outlined SVG header emission failed".to_owned())?;
         if !source.gradient_defs.is_empty() || !source.clip_defs.is_empty() {
             let _ = output.write_str("<defs>\n");
@@ -951,14 +948,12 @@ impl SvgSink for CountBuffer {
 
 fn emit_svg_parts<S: SvgSink>(
     out: &mut S,
-    width: u32,
-    height: u32,
+    size: crate::layout::RootSize,
     gradients: &S,
     clips: &S,
     content: &[&S],
 ) -> Result<(), Error> {
-    emit_svg_header(out, width, height)
-        .map_err(|_| Error::Render("SVG header emission failed".into()))?;
+    emit_svg_header(out, size).map_err(|_| Error::Render("SVG header emission failed".into()))?;
     if gradients.len() != 0 || clips.len() != 0 {
         let _ = out.write_str("<defs>\n");
         out.append(gradients);
@@ -1011,7 +1006,7 @@ svg_backend_methods! {
     fn begin_canonical_clip(region: coordinates::CanonicalBox);
     fn draw_canonical_surface(bounds: coordinates::CanonicalBox, paint: Color, role: SurfaceRole);
     fn draw_canonical_rounded_rect(rounded: coordinates::CanonicalRoundedBox);
-    fn begin(width: u32, height: u32);
+    fn begin(width: f64, height: f64);
     fn end();
     fn begin_layer(name: &str);
     fn begin_layer_with_role(name: &str, role: LayerRole);
@@ -1066,8 +1061,16 @@ pub(crate) fn rasterize_svg_bytes_to_png(
     }
     let tree = resvg::usvg::Tree::from_data(svg_data, &resvg::usvg::Options::default())
         .map_err(|e| Error::Render(format!("parse svg for png rasterization: {e}")))?;
-    let source_size = tree.size().to_int_size();
-    if source_size != plan.source_size {
+    let source_size = tree.size();
+    let (width, height) = plan.source.dimensions()?;
+    // The SVG reader stores lengths in binary32 and converts physical units
+    // there. Check against the canonical viewport at its native precision;
+    // raster rounding itself was already resolved from the original ratio.
+    let compatible = |read: f32, expected: f64| {
+        let read = f64::from(read);
+        (read - expected).abs() <= expected * f64::from(f32::EPSILON) * 4.0
+    };
+    if !compatible(source_size.width(), width) || !compatible(source_size.height(), height) {
         return Err(Error::Render(
             "rendered SVG scene dimensions do not match its canonical CSS dimensions".into(),
         ));
@@ -1075,7 +1078,7 @@ pub(crate) fn rasterize_svg_bytes_to_png(
     let mut pixmap =
         resvg::tiny_skia::Pixmap::new(plan.target_size.width(), plan.target_size.height())
             .ok_or_else(|| Error::Render("allocate png pixmap".into()))?;
-    let transform = png_transform(plan.source_size, plan.target_size);
+    let transform = png_transform(source_size, plan.target_size);
 
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     encode_png(pixmap, png_options.compression, plan.dpi)
@@ -1089,37 +1092,29 @@ fn contains_svg_text(svg_data: &[u8]) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct PngTargetPlan {
-    source_size: resvg::tiny_skia::IntSize,
+    source: crate::layout::RootSize,
     target_size: resvg::tiny_skia::IntSize,
     dpi: Option<u32>,
 }
 
 impl PngTargetPlan {
     pub(crate) fn new(
-        source_size: resvg::tiny_skia::IntSize,
+        source: crate::layout::RootSize,
         options: &PngOptions,
     ) -> Result<Self, Error> {
         #[cfg(test)]
         PNG_TARGET_PLAN_CALLS.with(|calls| calls.set(calls.get() + 1));
         validate_png_options(options)?;
-        let target_size = match options.sizing {
-            PngSizing::Source => Some(source_size),
-            PngSizing::Dpi(dpi) => source_size.scale_by(dpi / SVG_CSS_DPI),
-            PngSizing::Scale(scale) => source_size.scale_by(scale),
-            PngSizing::Width(width) => source_size.scale_to_width(width),
-            PngSizing::Height(height) => source_size.scale_to_height(height),
-        }
-        .ok_or_else(|| Error::Render("computed zero-sized png output".into()))?;
-        crate::scene::validate_png_target_dimensions(
-            f64::from(target_size.width()),
-            f64::from(target_size.height()),
-        )?;
+        let (width, height) = source.raster_dimensions(options.sizing)?;
+        crate::scene::validate_png_target_dimensions(f64::from(width), f64::from(height))?;
+        let target_size = resvg::tiny_skia::IntSize::from_wh(width, height)
+            .ok_or_else(|| Error::Render("computed zero-sized png output".into()))?;
         let dpi = match options.sizing {
             PngSizing::Dpi(dpi) => Some(dpi_to_pixels_per_meter(dpi)?),
             _ => None,
         };
         Ok(Self {
-            source_size,
+            source,
             target_size,
             dpi,
         })
@@ -1155,10 +1150,9 @@ fn ensure_positive_dimension(value: u32, label: &str) -> Result<(), Error> {
 }
 
 fn png_transform(
-    source_size: resvg::tiny_skia::IntSize,
+    source: resvg::tiny_skia::Size,
     target_size: resvg::tiny_skia::IntSize,
 ) -> resvg::tiny_skia::Transform {
-    let source = source_size.to_size();
     let target = target_size.to_size();
     resvg::tiny_skia::Transform::from_scale(
         target.width() / source.width(),
@@ -1268,8 +1262,9 @@ fn dpi_to_pixels_per_meter(dpi: f32) -> Result<u32, Error> {
 /// their unique IDs.
 pub struct SvgSerializer<S: SvgSink> {
     output: Option<FinalizedSvgOutput>,
-    width: u32,
-    height: u32,
+    size: crate::layout::RootSize,
+    width: f64,
+    height: f64,
     body: S,
     /// Buffered Canvas root surfaces (emitted before panel surfaces).
     root_surfaces: S,
@@ -1305,13 +1300,13 @@ pub(crate) struct SvgStorageRequirements {
 
 impl SvgStorage {
     pub(crate) fn prepare(
-        width: u32,
-        height: u32,
+        size: crate::layout::RootSize,
         fonts: Arc<FrozenFontRegistry>,
         requirements: SvgStorageRequirements,
         stage: &mut crate::layout::kernel::FinalStage<'_>,
         visit: impl FnOnce(&mut SvgSerializer<CountBuffer>) -> Result<(), Error>,
     ) -> Result<Self, Error> {
+        let (width, height) = size.layout_dimensions()?;
         let mut groups = Vec::new();
         reserve_storage(
             stage,
@@ -1321,6 +1316,7 @@ impl SvgStorage {
         )?;
         let mut count = SvgSerializer {
             output: None,
+            size,
             width,
             height,
             body: CountBuffer::default(),
@@ -1350,8 +1346,7 @@ impl SvgStorage {
         let mut document = CountBuffer::default();
         emit_svg_parts(
             &mut document,
-            width,
-            height,
+            size,
             &count.gradient_defs,
             &count.clip_defs,
             &[
@@ -1373,6 +1368,7 @@ impl SvgStorage {
         Ok(Self {
             writer: SvgSerializer {
                 output: None,
+                size,
                 width,
                 height,
                 body: WriteBuffer::prepare(count.body.len(), stage, "canonical SVG body")?,
@@ -1417,7 +1413,7 @@ impl SvgStorage {
 }
 
 impl SvgBackend {
-    fn begin(&mut self, width: u32, height: u32) -> Result<(), Error> {
+    fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
         #[cfg(test)]
         SVG_BEGIN_CALLS.with(|calls| calls.set(calls.get() + 1));
         self.output = None;
@@ -1431,7 +1427,7 @@ impl SvgBackend {
                 "prepared SVG storage permits only one concrete lifecycle".into(),
             ));
         }
-        if width == 0 || height == 0 {
+        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err(Error::Render(
                 "svg backend canvas dimensions must be positive".into(),
             ));
@@ -1440,6 +1436,9 @@ impl SvgBackend {
             return Err(Error::Render(
                 "SVG dimensions must match prepared storage".into(),
             ));
+        }
+        if !self.fixed {
+            self.size = crate::layout::RootSize::new(width, height);
         }
         self.width = width;
         self.height = height;
@@ -1584,8 +1583,8 @@ impl<S: SvgSink> SvgSerializer<S> {
         if role == SurfaceRole::CanvasRoot
             && bounds.x.units() == 0
             && bounds.y.units() == 0
-            && bounds.width.units() == i64::from(self.width) * 1024
-            && bounds.height.units() == i64::from(self.height) * 1024
+            && bounds.width.value().to_bits() == self.width.to_bits()
+            && bounds.height.value().to_bits() == self.height.to_bits()
         {
             let _ = writeln!(
                 self.root_surfaces,
@@ -2005,8 +2004,7 @@ impl SvgBackend {
         };
         emit_svg_parts(
             &mut svg,
-            self.width,
-            self.height,
+            self.size,
             &self.gradient_defs,
             &self.clip_defs,
             &[
@@ -2035,8 +2033,7 @@ impl SvgBackend {
             replacements: std::mem::take(&mut self.text_replacements),
         });
         self.output = Some(FinalizedSvgOutput {
-            width_css_px: self.width,
-            height_css_px: self.height,
+            size: self.size,
             bytes: svg.text.into_bytes(),
             outline_plan,
         });
@@ -2078,11 +2075,22 @@ fn apply_text_replacements<S: SvgSink>(
     outlined.check().map_err(|error| error.to_string())
 }
 
-fn emit_svg_header(svg: &mut impl fmt::Write, width: u32, height: u32) -> fmt::Result {
-    writeln!(
-        svg,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\">"
-    )?;
+fn emit_svg_header(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> fmt::Result {
+    let (width, height) = size.dimensions().map_err(|_| fmt::Error)?;
+    if let Some(physical) = size.physical_size() {
+        let unit = physical.unit().suffix();
+        writeln!(
+            svg,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}{unit}\" height=\"{}{unit}\" viewBox=\"0 0 {width} {height}\" preserveAspectRatio=\"none\" role=\"img\">",
+            physical.width(),
+            physical.height(),
+        )?;
+    } else {
+        writeln!(
+            svg,
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\">"
+        )?;
+    }
     writeln!(
         svg,
         "<style>line,path,polyline,polygon,circle{{vector-effect:non-scaling-stroke}}</style>"

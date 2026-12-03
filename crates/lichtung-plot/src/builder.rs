@@ -471,7 +471,7 @@ struct CategoryOrders {
     reason = "the original narrow axis snapshots retain only comparison values, not authored or working axis owners"
 )]
 pub(crate) struct ComposedInputs {
-    output_dimensions: Option<(u32, u32)>,
+    output_dimensions: Option<(f64, f64)>,
     text_layouts: crate::text::roles::TextRoles,
     prose: [crate::Text; 3],
     axis_titles: [crate::Text; 2],
@@ -501,7 +501,7 @@ pub(crate) struct ComposedInputs {
     render_scope: Option<String>,
     legend_policy: LegendPolicy,
     suppress_continuous_guide: bool,
-    root_size: crate::layout::RootRequest,
+    root_size: crate::layout::RootSize,
     numeric: crate::numeric::inputs::NumericInputs,
     alpha: crate::alpha::AlphaInputs,
     pub(crate) guides: crate::decorations::legend::discrete::scoped::ScopedGuideInputs,

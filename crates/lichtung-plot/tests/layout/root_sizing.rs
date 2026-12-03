@@ -1,8 +1,9 @@
 use std::path::Path;
 
+use lichtung_plot::layout::SizeUnit;
 use lichtung_plot::{
     kind, Canvas, CanvasLegendPolicy, CategoryValues, Error, NumericFormat, NumericValues, Output,
-    Plot, TextPanel,
+    Plot, PngOptions, PngSizing, TextPanel,
 };
 
 #[path = "../support/visual.rs"]
@@ -11,7 +12,7 @@ mod support;
 use support::unique_dir;
 
 struct Scene {
-    dimensions: (u32, u32),
+    dimensions: (f64, f64),
     svg: String,
 }
 
@@ -26,7 +27,7 @@ fn publish(name: &str, render_scene: impl FnOnce(&Path) -> Result<Output, Error>
     Scene { dimensions, svg }
 }
 
-fn assert_svg_dimensions(svg: &str, dimensions: (u32, u32)) {
+fn assert_svg_dimensions(svg: &str, dimensions: (f64, f64)) {
     let document = roxmltree::Document::parse(svg).unwrap();
     let root = document.root_element();
     assert!(root.has_tag_name("svg"));
@@ -76,6 +77,140 @@ fn scatter() -> Plot<kind::Scatter> {
         NumericValues::new("dose", [0.0, 1.0, 2.0, 3.0]),
         NumericValues::new("response", [1.0, 3.0, 2.0, 4.0]),
     )
+}
+
+fn png_size(path: &Path) -> (u32, u32) {
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
+    let reader = decoder.read_info().unwrap();
+    reader.info().size()
+}
+
+#[test]
+fn physical_pages_keep_exact_viewport_and_raster_rounding() {
+    let directory = unique_dir("exact-physical-page");
+    let output = scatter()
+        .size_with_unit(210.0, 297.0, SizeUnit::Millimeter)
+        .unwrap()
+        .render()
+        .unwrap();
+    let physical = output.physical_size().unwrap();
+    assert_eq!((physical.width(), physical.height()), (210.0, 297.0));
+    assert_eq!(physical.unit(), SizeUnit::Millimeter);
+    assert_eq!(
+        (output.width(), output.height()),
+        (100_800.0 / 127.0, 142_560.0 / 127.0)
+    );
+    for preserve_text in [false, true] {
+        let path = directory.join(if preserve_text {
+            "text.svg"
+        } else {
+            "outlined.svg"
+        });
+        if preserve_text {
+            output.svg_preserve_text(&path).unwrap();
+        } else {
+            output.svg(&path).unwrap();
+        }
+        let svg = std::fs::read_to_string(path).unwrap();
+        let document = roxmltree::Document::parse(&svg).unwrap();
+        let root = document.root_element();
+        assert_eq!(root.attribute("width"), Some("210mm"));
+        assert_eq!(root.attribute("height"), Some("297mm"));
+        assert_eq!(
+            root.attribute("viewBox"),
+            Some(format!("0 0 {} {}", output.width(), output.height()).as_str())
+        );
+    }
+    let publication = directory.join("a4.png");
+    output.png(&publication).unwrap();
+    assert_eq!(png_size(&publication), (2480, 3508));
+
+    let narrow = scatter()
+        .size_with_unit(70.0, 100.0, SizeUnit::Millimeter)
+        .unwrap()
+        .render()
+        .unwrap();
+    let width = directory.join("seventy.png");
+    narrow
+        .png_with_options(
+            &width,
+            PngOptions {
+                sizing: PngSizing::Width(700),
+                ..PngOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(png_size(&width), (700, 1000));
+
+    let points = scatter()
+        .size_with_unit(769.0, 288.0, SizeUnit::Point)
+        .unwrap()
+        .render()
+        .unwrap();
+    let half_pixel = directory.join("half-pixel.png");
+    points
+        .png_with_options(
+            &half_pixel,
+            PngOptions {
+                sizing: PngSizing::Dpi(180.0),
+                ..PngOptions::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(png_size(&half_pixel), (1923, 720));
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn physical_root_is_replaced_by_css_and_canvas_controls_embedded_dimensions() {
+    let child = scatter().size_with_unit(8.0, 6.0, SizeUnit::Inch).unwrap();
+    let original = child.render().unwrap();
+    assert_eq!((original.width(), original.height()), (768.0, 576.0));
+    let replaced = child.clone().size(320, 240).render().unwrap();
+    assert_eq!((replaced.width(), replaced.height()), (320.0, 240.0));
+    assert!(replaced.physical_size().is_none());
+    let canvas = Canvas::grid(1, 1).unwrap().panel(0, 0, child).unwrap();
+    let output = canvas
+        .size_with_unit(20.0, 15.0, SizeUnit::Centimeter)
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(
+        (output.width(), output.height()),
+        (96_000.0 / 127.0, 72_000.0 / 127.0)
+    );
+    assert_eq!(output.physical_size().unwrap().unit(), SizeUnit::Centimeter);
+    assert_eq!(original.physical_size().unwrap().unit(), SizeUnit::Inch);
+
+    let faceted = scatter()
+        .facet(lichtung_plot::FacetSpec::column(
+            CategoryValues::new("group", ["A", "B", "A", "B"]).unwrap(),
+        ))
+        .size_with_unit(210.0, 297.0, SizeUnit::Millimeter)
+        .unwrap()
+        .render()
+        .unwrap();
+    assert_eq!(
+        (faceted.width(), faceted.height()),
+        (100_800.0 / 127.0, 142_560.0 / 127.0)
+    );
+    for invalid in [
+        0.0,
+        -1.0,
+        f64::NAN,
+        f64::INFINITY,
+        f64::MAX,
+        f64::MIN_POSITIVE,
+    ] {
+        assert!(scatter()
+            .size_with_unit(invalid, 8.0, SizeUnit::Inch)
+            .is_err());
+    }
+    assert!(scatter()
+        .size_with_unit(1.0, 1.0, SizeUnit::Millimeter)
+        .unwrap()
+        .preflight()
+        .is_err());
 }
 
 #[test]
@@ -170,7 +305,7 @@ fn mixed_canvas_keeps_complete_content_and_ignores_standalone_child_requests() {
             .max_width(1101)
             .svg_preserve_text(path)
     });
-    assert!(scene.dimensions.0 <= 1101);
+    assert!(scene.dimensions.0 <= 1101.0);
     assert_eq!(replaced.svg, scene.svg);
     for source in [
         "Canvas root title",

@@ -291,8 +291,25 @@ class Plot(_Handle):
         self._owner.max_width(maximum)
         return self
 
-    def size(self: _P, width: int, height: int) -> _P:
-        self._owner.size(width, height)
+    @overload
+    def size(
+        self: _P, width: int, height: int, *, unit: Literal["px"] = "px",
+    ) -> _P: ...
+
+    @overload
+    def size(
+        self: _P, width: float, height: float,
+        *, unit: Literal["in", "cm", "mm", "pt"],
+    ) -> _P: ...
+
+    def size(
+        self: _P, width: float, height: float,
+        *, unit: Literal["px", "in", "cm", "mm", "pt"] = "px",
+    ) -> _P:
+        if unit == "px":
+            self._owner.size(cast(int, width), cast(int, height))
+        else:
+            self._owner.size_with_unit(width, height, unit)
         return self
 
     def title_alignment(self: _P, alignment: _Alignment) -> _P:
@@ -4615,8 +4632,25 @@ class Canvas:
         self._owner.max_width(maximum)
         return self
 
-    def size(self, width: int, height: int) -> Canvas:
-        self._owner.size(width, height)
+    @overload
+    def size(
+        self, width: int, height: int, *, unit: Literal["px"] = "px",
+    ) -> Canvas: ...
+
+    @overload
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["in", "cm", "mm", "pt"],
+    ) -> Canvas: ...
+
+    def size(
+        self, width: float, height: float,
+        *, unit: Literal["px", "in", "cm", "mm", "pt"] = "px",
+    ) -> Canvas:
+        if unit == "px":
+            self._owner.size(cast(int, width), cast(int, height))
+        else:
+            self._owner.size_with_unit(width, height, unit)
         return self
 
     def legend_policy(self, policy: Literal["per_plot", "shared", "hidden"]) -> Canvas:

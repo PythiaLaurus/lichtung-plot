@@ -3,12 +3,12 @@
 use std::fmt;
 use std::sync::OnceLock;
 
+use crate::layout::RootSize;
 use crate::render::svg_backend::{FinalizedSvgOutput, SvgOutlinePlan};
 use crate::{Error, PngOptions};
 
 const MAX_EXPORT_DIMENSION: u32 = 32_768;
-const MAX_EXPORT_PIXELS: u64 = 100_000_000;
-const MAX_EXPORT_PIXELS_F64: f64 = 100_000_000.0;
+const MAX_EXPORT_PIXELS: u32 = 100_000_000;
 const MAX_CONVERSION_SCENE_BYTES: usize = 64 * 1024 * 1024;
 
 #[cfg(test)]
@@ -19,23 +19,17 @@ thread_local! {
 
 /// One internal fully rendered SVG scene shared by terminal outputs.
 pub(crate) struct RenderedScene {
-    size: CanonicalSceneSize,
+    size: RootSize,
     svg: Vec<u8>,
     outline_plan: SvgOutlinePlan,
     outlined_svg: OnceLock<Result<Vec<u8>, String>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct CanonicalSceneSize {
-    dimensions: resvg::tiny_skia::IntSize,
 }
 
 impl fmt::Debug for RenderedScene {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("RenderedScene")
-            .field("width_css_px", &self.size.dimensions.width())
-            .field("height_css_px", &self.size.dimensions.height())
+            .field("size", &self.size)
             .field("svg_bytes", &self.svg.len())
             .field(
                 "outline_replacements",
@@ -47,27 +41,18 @@ impl fmt::Debug for RenderedScene {
 }
 
 impl RenderedScene {
-    pub(crate) fn new(
-        width_css_px: u32,
-        height_css_px: u32,
-        output: Option<FinalizedSvgOutput>,
-    ) -> Result<Self, Error> {
+    pub(crate) fn new(size: RootSize, output: Option<FinalizedSvgOutput>) -> Result<Self, Error> {
         #[cfg(test)]
         SCENE_CONSTRUCTION_CALLS.with(|calls| calls.set(calls.get() + 1));
-        let size = CanonicalSceneSize {
-            dimensions: resvg::tiny_skia::IntSize::from_wh(width_css_px, height_css_px)
-                .ok_or_else(|| {
-                    Error::Render("canonical scene dimensions must be positive".into())
-                })?,
-        };
+        size.dimensions()?;
         let output = output.ok_or_else(|| {
             Error::Render("in-memory SVG backend did not finish rendering".into())
         })?;
-        let (output_width, output_height, svg, outline_plan) = output.into_parts();
-        if (output_width, output_height) != (width_css_px, height_css_px) {
-            return Err(Error::Render(format!(
-                "finalized SVG dimensions {output_width}x{output_height} do not match canonical scene dimensions {width_css_px}x{height_css_px}"
-            )));
+        let (output_size, svg, outline_plan) = output.into_parts();
+        if output_size != size {
+            return Err(Error::Render(
+                "finalized SVG geometry does not match the frozen root".into(),
+            ));
         }
         Ok(Self {
             size,
@@ -77,8 +62,8 @@ impl RenderedScene {
         })
     }
 
-    pub(crate) fn dimensions(&self) -> (u32, u32) {
-        (self.size.dimensions.width(), self.size.dimensions.height())
+    pub(crate) const fn size(&self) -> RootSize {
+        self.size
     }
 
     /// Borrow the exact canonical SVG bytes.
@@ -122,57 +107,32 @@ impl RenderedScene {
         parser_limit: usize,
     ) -> Result<Vec<u8>, Error> {
         self.validate_png_source_limits()?;
-        let target = crate::render::svg_backend::PngTargetPlan::new(self.size.dimensions, options)?;
+        let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options)?;
         let bytes = match self.outlined_svg.get() {
             Some(Ok(bytes)) => bytes.len(),
             Some(Err(error)) => return Err(Error::Render(error.clone())),
             None => self
                 .outline_plan
-                .count_parser_bytes(
-                    self.size.dimensions.width(),
-                    self.size.dimensions.height(),
-                    parser_limit,
-                )
+                .count_parser_bytes(self.size, parser_limit)
                 .map_err(Error::Render)?,
         };
         validate_parser_bytes(bytes, parser_limit)?;
         let outlined = self
             .outlined_svg
-            .get_or_init(|| {
-                self.outline_plan.derive_counted(
-                    self.size.dimensions.width(),
-                    self.size.dimensions.height(),
-                    bytes,
-                )
-            })
+            .get_or_init(|| self.outline_plan.derive_counted(self.size, bytes))
             .as_deref()
             .map_err(|error| Error::Render(error.clone()))?;
         crate::render::svg_backend::rasterize_svg_bytes_to_png(outlined, target, options)
     }
 
     fn validate_png_source_limits(&self) -> Result<(), Error> {
-        let width_css_px = self.size.dimensions.width();
-        let height_css_px = self.size.dimensions.height();
-        if width_css_px > MAX_EXPORT_DIMENSION || height_css_px > MAX_EXPORT_DIMENSION {
-            return Err(Error::Render(format!(
-                "PNG scene dimensions {width_css_px}x{height_css_px} exceed the {MAX_EXPORT_DIMENSION}-pixel conversion limit"
-            )));
-        }
-        let pixels = u64::from(width_css_px) * u64::from(height_css_px);
-        if pixels > MAX_EXPORT_PIXELS {
-            return Err(Error::Render(format!(
-                "PNG scene work of {pixels} CSS pixels exceeds the {MAX_EXPORT_PIXELS}-pixel conversion limit"
-            )));
-        }
-        Ok(())
+        self.size
+            .validate_raster_source(MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS)
     }
 
     fn outlined_svg_bytes(&self) -> Result<&[u8], Error> {
         self.outlined_svg
-            .get_or_init(|| {
-                self.outline_plan
-                    .derive(self.size.dimensions.width(), self.size.dimensions.height())
-            })
+            .get_or_init(|| self.outline_plan.derive(self.size))
             .as_deref()
             .map_err(|error| Error::Render(error.clone()))
     }
@@ -204,7 +164,7 @@ pub(crate) fn validate_png_target_dimensions(width: f64, height: f64) -> Result<
             "computed PNG dimensions {width}x{height} exceed the {MAX_EXPORT_DIMENSION}-pixel conversion limit"
         )));
     }
-    if width * height > MAX_EXPORT_PIXELS_F64 {
+    if width * height > f64::from(MAX_EXPORT_PIXELS) {
         return Err(Error::Render(format!(
             "computed PNG work exceeds the {MAX_EXPORT_PIXELS}-pixel conversion limit"
         )));
@@ -218,9 +178,7 @@ mod tests {
 
     fn direct_scene(width: u32, height: u32, byte_count: usize) -> RenderedScene {
         RenderedScene {
-            size: CanonicalSceneSize {
-                dimensions: resvg::tiny_skia::IntSize::from_wh(width, height).unwrap(),
-            },
+            size: RootSize::new(width, height),
             svg: vec![0; byte_count],
             outline_plan: SvgOutlinePlan::Failed("not used by source-limit tests".into()),
             outlined_svg: OnceLock::new(),

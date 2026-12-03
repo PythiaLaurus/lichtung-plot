@@ -3,7 +3,8 @@
 use crate::builder::PlotDescription;
 use crate::decorations::legend::discrete::PreparedGuide;
 use crate::layout::fit::{self, FitScope};
-use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound, RootSize};
+use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
+use crate::layout::RootSize;
 use crate::layout::{ComponentAddress, PhysicalTextAlignment};
 use crate::{Error, PlotKind};
 
@@ -421,8 +422,8 @@ pub(crate) fn plot_size(
     round: &FeedbackRound,
 ) -> Result<RootSize, Error> {
     let requested_width = requested.exact_width();
-    if let crate::layout::RootRequest::ExactSize { width, height } = requested {
-        return Ok(RootSize::new(width, height));
+    if let Some(size) = requested.exact_size() {
+        return Ok(size);
     }
 
     let plot = occurrence.source;

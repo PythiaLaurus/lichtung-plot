@@ -36,22 +36,36 @@ impl Output {
         }
     }
 
-    /// Frozen canonical scene width in integral CSS pixels.
+    /// Frozen canonical scene width in CSS pixels.
     ///
     /// This is the SVG root width, independent of PNG raster sizing. Inspecting
     /// it does not measure, render, or alter the retained scene.
     #[must_use]
-    pub fn width(&self) -> u32 {
-        self.scene.dimensions().0
+    pub fn width(&self) -> f64 {
+        self.scene
+            .size()
+            .dimensions()
+            .expect("frozen scene geometry")
+            .0
     }
 
-    /// Frozen canonical scene height in integral CSS pixels.
+    /// Frozen canonical scene height in CSS pixels.
     ///
     /// This is the SVG root height, independent of PNG raster sizing. All
     /// chained publications retain the same canonical dimensions.
     #[must_use]
-    pub fn height(&self) -> u32 {
-        self.scene.dimensions().1
+    pub fn height(&self) -> f64 {
+        self.scene
+            .size()
+            .dimensions()
+            .expect("frozen scene geometry")
+            .1
+    }
+
+    /// Original physical size request, if this root was explicitly sized in an
+    /// absolute publication unit.
+    pub fn physical_size(&self) -> Option<crate::layout::PhysicalSize> {
+        self.scene.size().physical_size()
     }
 
     /// Publish a self-contained outlined SVG atomically.

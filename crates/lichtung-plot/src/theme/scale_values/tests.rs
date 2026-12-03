@@ -155,11 +155,11 @@ fn resolved_palette_edits_do_not_change_accents_and_heatmap_reads_its_actual_own
                 panic!("selected owner Heatmap")
             };
             let mut backend = crate::render::svg_backend::SvgBackend::in_memory_with_fonts(
-                700,
-                500,
+                700.0,
+                500.0,
                 theme.text.prepared_font_environment().unwrap(),
             );
-            backend.begin(700, 500).unwrap();
+            backend.begin(700.0, 500.0).unwrap();
             payload.draw(&mut backend).unwrap();
             backend.end().unwrap();
             let svg = String::from_utf8(backend.into_bytes().unwrap()).unwrap();

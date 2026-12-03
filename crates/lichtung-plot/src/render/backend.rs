@@ -507,7 +507,7 @@ pub trait Backend {
 
     /// Begin a chart of the given pixel size. Must be called before
     /// any draw method.
-    fn begin(&mut self, width: u32, height: u32) -> Result<(), Error>;
+    fn begin(&mut self, width: f64, height: f64) -> Result<(), Error>;
 
     /// Begin a named SVG layer (`<g id="...">`). Draw calls between
     /// `begin_layer` and `end_layer` are grouped. Layers control

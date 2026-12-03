@@ -23,7 +23,7 @@ fn main() -> lichtung_plot::Result<()> {
         .row_header(1, 1, "Lower row")?
         .max_width(1200)
         .svg_preserve_text(directory.join("canvas_spans.svg"))?;
-    assert!(output.width() <= 1200);
+    assert!(output.width() <= 1200.0);
     println!(
         "canvas_spans.svg: {}×{} CSS pixels",
         output.width(),

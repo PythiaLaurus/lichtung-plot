@@ -649,8 +649,8 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// .size(600, 1)
     /// .width(600)
     /// .svg_preserve_text("figure")?;
-    /// assert_eq!(output.width(), 600);
-    /// assert!(output.height() > 0);
+    /// assert_eq!(output.width(), 600.0);
+    /// assert!(output.height() > 0.0);
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
     #[must_use]
@@ -686,6 +686,22 @@ impl<K: crate::kind::Marker> Plot<K> {
     pub const fn size(mut self, width: u32, height: u32) -> Self {
         self.description.root_size = crate::layout::RootRequest::ExactSize { width, height };
         self
+    }
+
+    /// Request an exact physical page size, using absolute publication units.
+    ///
+    /// Layout uses the inward spatial budget of this page. Output retains the
+    /// original size and exact CSS viewport, independently of the raster DPI.
+    pub fn size_with_unit(
+        mut self,
+        width: f64,
+        height: f64,
+        unit: crate::layout::SizeUnit,
+    ) -> crate::Result<Self> {
+        self.description.root_size = crate::layout::RootRequest::Physical(
+            crate::layout::RootSize::with_unit(width, height, unit)?,
+        );
+        Ok(self)
     }
 
     /// Set the legend visibility and placement policy.

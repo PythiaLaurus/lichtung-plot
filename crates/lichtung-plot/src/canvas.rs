@@ -737,6 +737,22 @@ impl Canvas {
         self
     }
 
+    /// Request an exact physical page size, using absolute publication units.
+    ///
+    /// Layout uses the inward spatial budget of this page. Output retains the
+    /// original size and exact CSS viewport, independently of the raster DPI.
+    pub fn size_with_unit(
+        mut self,
+        width: f64,
+        height: f64,
+        unit: crate::layout::SizeUnit,
+    ) -> crate::Result<Self> {
+        self.root_size = crate::layout::RootRequest::Physical(crate::layout::RootSize::with_unit(
+            width, height, unit,
+        )?);
+        Ok(self)
+    }
+
     /// Set one canvas-level title.
     ///
     /// A plain string replaces content while retaining earlier local style and
@@ -806,7 +822,7 @@ impl Canvas {
         root: &crate::layout::FrozenRoot<crate::orchestrator::TextReplayPlan>,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        let (width, height) = root.dimensions();
+        let (width, height) = root.size().layout_dimensions()?;
         root.plan()
             .replay(width, height, backend, "prepared canvas scene replay")
     }
@@ -1563,10 +1579,7 @@ impl Canvas {
             round.observe_guide(guide)?;
         }
         root.root_text
-            .check_width(
-                f64::from(assigned.dimensions()?.0) - 32.0,
-                &FitScope::root(),
-            )
+            .check_width(assigned.layout_dimensions()?.0 - 32.0, &FitScope::root())
             .map_err(crate::layout::fit::PlanError::into_error)?;
         #[cfg(test)]
         let backend_begins =
@@ -2043,7 +2056,7 @@ impl Canvas {
         assigned: crate::layout::RootSize,
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<RootFramePlan, Error> {
-        let (width, height) = assigned.dimensions()?;
+        let (width, height) = assigned.layout_dimensions()?;
         let request = &root.request();
 
         let canvas_layout = RootFramePlan::measure(
@@ -2325,11 +2338,12 @@ impl Canvas {
             .as_ref()
             .map(|_| GuideAllocation::width(outer.width()))
             .transpose()?;
-        let current_height = crate::layout::kernel::root_dimension(
+        let canvas_size = assigned.finish_height(
             canvas_layout.panel_box.y1 + canvas_layout.insets.top,
+            content_sizing,
         )?;
         let dimensions = PlotMeasureDimensions {
-            canvas: crate::layout::RootSize::new(assigned.dimensions()?.0, current_height),
+            canvas: canvas_size,
             output_override: Some(assigned),
         };
         let provisional = match tracks::allocate(
@@ -2828,12 +2842,10 @@ impl Canvas {
                 legend,
             });
         }
-        let size = crate::layout::RootSize::new(
-            assigned.dimensions()?.0,
-            crate::layout::kernel::root_dimension(
-                canvas_layout.panel_box.y1 + canvas_layout.insets.top,
-            )?,
-        );
+        let size = assigned.finish_height(
+            canvas_layout.panel_box.y1 + canvas_layout.insets.top,
+            content_sizing,
+        )?;
         let content = OwnedCanvasPlan {
             grid,
             plots: panels,
@@ -2896,12 +2908,12 @@ impl Canvas {
     pub(crate) fn render_planned_canvas(
         &self,
         plan: &MeasuredOwnedPlan,
-        width: u32,
-        height: u32,
+        width: f64,
+        height: f64,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
         backend.draw_surface(
-            PixelRect::new(0.0, f64::from(width), 0.0, f64::from(height)),
+            PixelRect::new(0.0, width, 0.0, height),
             plan.root_paint,
             SurfaceRole::CanvasRoot,
         )?;

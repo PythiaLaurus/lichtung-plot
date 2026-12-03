@@ -22,7 +22,6 @@ pub use estimate::{
     LinePattern, PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
 };
 pub use facet::{FacetScales, FacetSpec};
-pub(crate) use output::SVG_CSS_DPI;
 pub use output::{PngCompression, PngOptions, PngSizing};
 pub use ticks::{
     TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,

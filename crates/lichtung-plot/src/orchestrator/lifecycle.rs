@@ -36,7 +36,7 @@ pub(crate) fn plan_scene(
             super::capture_selected(root, plan, &verifier, stage)
         },
     )?;
-    let (width, height) = frozen.dimensions();
+    let (width, height) = frozen.size().layout_dimensions()?;
     validate_text_replay_plan(
         width,
         height,
@@ -51,7 +51,7 @@ pub(crate) fn plan_scene(
 
 pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::RenderedScene, Error> {
     let frozen = plan_scene(source)?;
-    let (width, height) = frozen.dimensions();
+    let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
     #[cfg(test)]
     if matches!(source, RootSource::Plot(_)) {
@@ -66,7 +66,7 @@ pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::Rende
             RootSource::Canvas(_) => "prepared canvas scene replay",
         },
     )?;
-    crate::scene::RenderedScene::new(width, height, backend.into_output())
+    crate::scene::RenderedScene::new(frozen.size(), backend.into_output())
 }
 
 #[expect(
@@ -80,7 +80,7 @@ pub(crate) fn capture_selected(
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
     capture_calls(plan.size, verifier, stage, |backend| {
-        let (width, height) = plan.size.dimensions()?;
+        let (width, height) = plan.size.layout_dimensions()?;
         match root.source {
             RootSource::Plot(source) => {
                 render_plot_scene(source, source.kind(), width, height, &plan, backend)
@@ -102,8 +102,8 @@ pub(super) fn measure_plot_root(
 ) -> Result<MeasuredOwnedPlan, Error> {
     let request = root.request();
     let route = crate::layout::interior::InteriorRoute::classify(source.kind());
-    let size = if let crate::layout::RootRequest::ExactSize { width, height } = assigned {
-        crate::layout::RootSize::new(width, height)
+    let size = if let Some(size) = assigned.exact_size() {
+        size
     } else {
         route.validate(source)?;
         match &root.composition {
@@ -121,10 +121,10 @@ pub(super) fn measure_plot_root(
             PreparedComposition::Canvas(_) => unreachable!("Plot composition"),
         }
     };
-    let (width, _) = size.dimensions()?;
+    let (width, _) = size.layout_dimensions()?;
     root.root_text
         .check_width(
-            root.root_appearance.root_inner_width(f64::from(width))?,
+            root.root_appearance.root_inner_width(width)?,
             &crate::layout::fit::FitScope::root(),
         )
         .map_err(crate::layout::fit::PlanError::into_error)?;
@@ -362,7 +362,8 @@ pub(crate) fn with_prepared_plot_for_test<T>(
     let mut visit = Some(visit);
     let mut result = None;
     let sizing = match source.description().sizing_request() {
-        exact @ crate::layout::RootRequest::ExactSize { .. } => exact,
+        exact @ (crate::layout::RootRequest::ExactSize { .. }
+        | crate::layout::RootRequest::Physical(_)) => exact,
         _ => crate::layout::RootRequest::ExactSize {
             width: 1,
             height: 1,
@@ -426,7 +427,7 @@ pub(crate) fn cached_root_frame(
     frames: &mut Option<CachedRootFrame>,
 ) -> Result<std::sync::Arc<crate::layout::RootFramePlan>, Error> {
     let source = registered.source;
-    let dimensions = size.dimensions()?;
+    let dimensions = size.layout_dimensions()?;
     #[cfg(test)]
     super::root::FRAME_CACHE_READS.with(|events| events.borrow_mut().push("dimensions"));
     let minimum = crate::layout::interior::intrinsic_body_minimum(
@@ -515,7 +516,11 @@ fn accepted_scene_holds_no_operation_fonts_or_analysis_during_publication() {
     drop(source);
     let mut backend = plan.take_svg_backend().unwrap();
     plan.render(&mut backend).unwrap();
-    let scene = crate::scene::RenderedScene::new(640, 480, backend.into_output()).unwrap();
+    let scene = crate::scene::RenderedScene::new(
+        crate::layout::RootSize::new(640, 480),
+        backend.into_output(),
+    )
+    .unwrap();
     drop(plan);
     let outline = scene.svg_with_text_as_paths().unwrap();
     assert!(!std::str::from_utf8(&outline).unwrap().contains("<text"));
@@ -574,7 +579,7 @@ impl PlotPlan {
                 Ok(replay)
             },
         )?;
-        let (width, height) = root.dimensions();
+        let (width, height) = root.size().layout_dimensions()?;
         validate_text_replay_plan(width, height, root.plan(), "prepared plot Null replay")?;
         Ok(Self { root })
     }
@@ -588,8 +593,11 @@ impl PlotPlan {
             .replay(width, height, backend, "prepared plot scene replay")
     }
 
-    pub(super) fn dimensions(&self) -> (u32, u32) {
-        self.root.dimensions()
+    pub(super) fn dimensions(&self) -> (f64, f64) {
+        self.root
+            .size()
+            .layout_dimensions()
+            .expect("validated root size")
     }
 
     pub(super) fn take_svg_backend(&self) -> Result<crate::render::svg_backend::SvgBackend, Error> {
@@ -600,13 +608,13 @@ impl PlotPlan {
 fn render_plot_scene(
     source: &PlotDescription,
     kind: PlotKind,
-    width: u32,
-    height: u32,
+    width: f64,
+    height: f64,
     layout: &MeasuredOwnedPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     backend.draw_surface(
-        PixelRect::new(0.0, f64::from(width), 0.0, f64::from(height)),
+        PixelRect::new(0.0, width, 0.0, height),
         layout.root_paint,
         SurfaceRole::CanvasRoot,
     )?;
@@ -765,12 +773,9 @@ pub(crate) fn complete_single(
                     crate::decorations::legend::address_role(source.legend_position_spec()),
                     0,
                 )?;
-            let (width, height) = size.dimensions()?;
+            let (width, height) = size.layout_dimensions()?;
             if geometry.bounds().iter().any(|ink| {
-                ink.left < 0.0
-                    || ink.right > f64::from(width)
-                    || ink.bottom < 0.0
-                    || ink.top > f64::from(height)
+                ink.left < 0.0 || ink.right > width || ink.bottom < 0.0 || ink.top > height
             }) {
                 round.record_failure(scope.failure(
                     crate::layout::fit::FitKind::LegendOrGuide,
@@ -931,9 +936,11 @@ mod natural_sizing_tests {
             let before = frozen();
             let mut svg = plan.take_svg_backend().unwrap();
             plan.render(&mut svg).unwrap();
-            let scene =
-                crate::scene::RenderedScene::new(dimensions.0, dimensions.1, svg.into_output())
-                    .unwrap();
+            let scene = crate::scene::RenderedScene::new(
+                crate::layout::RootSize::new(dimensions.0, dimensions.1),
+                svg.into_output(),
+            )
+            .unwrap();
             let preserved = scene.svg_bytes().to_vec();
             let outlined = scene.svg_with_text_as_paths().unwrap();
             assert!(!std::str::from_utf8(&outlined).unwrap().contains("<text"));

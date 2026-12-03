@@ -3,6 +3,7 @@
 from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Output, Scatter, scatter
+from lichtung_plot.layout import PhysicalSize
 
 
 def owner_contract(destination: str) -> None:
@@ -22,6 +23,10 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.render(), Output)
     output = plot.render()
     assert_type(output, Output)
+    assert_type(output.width, float)
+    assert_type(output.height, float)
+    assert_type(output.physical_size, PhysicalSize | None)
+    assert_type(plot.size(8, 6, unit="in"), Scatter)
     assert_type(output.svg(destination, preserve_text=True), Output)
     assert_type(output.png(destination, dpi=192, compression="high"), Output)
 

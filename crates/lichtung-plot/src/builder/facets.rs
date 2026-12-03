@@ -258,15 +258,7 @@ impl ComposedInputs {
                 == self.legend_policy
             && crate::orchestrator::registration::continuous_guide_suppressed(registered)
                 == self.suppress_continuous_guide
-            && context
-                .assignment
-                .local
-                .dimensions
-                .canvas
-                .dimensions()
-                .is_ok_and(|(width, height)| {
-                    self.root_size == crate::layout::RootRequest::ExactSize { width, height }
-                })
+            && context.assignment.local.dimensions.canvas == self.root_size
             && self.numeric.matches(registration, context.canvas)
             && source.payload.alpha == self.alpha
             && source.payload.text_layouts == self.text_layouts
@@ -369,10 +361,6 @@ impl ComposedInputs {
         let [x_axis_spec, y_axis_spec] = axes;
         let [global_hue_levels, global_group_levels, global_line_condition_levels] = levels;
         let dimensions = context.assignment.local.dimensions;
-        let (width, height) = dimensions
-            .canvas
-            .dimensions()
-            .expect("assigned canvas dimensions");
         Ok(Self {
             text_layouts: source.payload.text_layouts.clone(),
             output_dimensions: dimensions
@@ -398,7 +386,7 @@ impl ComposedInputs {
             legend_policy: crate::orchestrator::registration::legend_policy(source, registered),
             suppress_continuous_guide:
                 crate::orchestrator::registration::continuous_guide_suppressed(registered),
-            root_size: crate::layout::RootRequest::ExactSize { width, height },
+            root_size: context.assignment.local.dimensions.canvas,
             numeric: crate::numeric::inputs::NumericInputs::new(registration, context.canvas)?,
             alpha: source.payload.alpha.clone(),
             guides,

@@ -8,7 +8,8 @@ use crate::decorations::title_block::plan::{RootAlignments, RootTitleBlockPlan};
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{self, FitScope};
 use crate::layout::interior::sizing::{body_preference, text_width};
-use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound, RootSize};
+use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
+use crate::layout::RootSize;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration};
 use crate::orchestrator::root::Root;
@@ -562,7 +563,7 @@ pub(super) fn grid_gutters(
 pub(super) fn content_frame(
     source: &Canvas,
     theme: &crate::text::TextRequestContext<'_, '_>,
-    width: u32,
+    width: f64,
     height: f64,
 ) -> Result<crate::layout::RootFramePlan, Error> {
     let sources = source.prose();
@@ -570,14 +571,14 @@ pub(super) fn content_frame(
     let prose = RootTitleBlockPlan::content_reserves(
         theme,
         sources,
-        theme.root_inner_width(f64::from(width))?,
+        theme.root_inner_width(width)?,
         alignments,
         &FitScope::root(),
     )
     .map_err(fit::PlanError::into_error)?;
     let height = root_dimension(theme.root_outer_height(&prose.height_with_body(height)?)?)?;
     crate::layout::RootFramePlan::measure(
-        (width, height),
+        (width, f64::from(height)),
         theme,
         sources,
         alignments,
@@ -601,8 +602,8 @@ pub(super) fn measure(
     measurements: &HeightMeasurements,
 ) -> Result<RootSize, Error> {
     let requested_width = requested.exact_width();
-    if let crate::layout::RootRequest::ExactSize { width, height } = requested {
-        return Ok(RootSize::new(width, height));
+    if let Some(size) = requested.exact_size() {
+        return Ok(size);
     }
     let theme = &prepared.request();
     for (index, panel) in source.placements.plots().enumerate() {

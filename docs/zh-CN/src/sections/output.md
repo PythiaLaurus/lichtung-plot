@@ -34,6 +34,12 @@ Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 
 每次都替换完整的旧请求，因此 size(...).max_width(...) 会清除显式高度。
 零尺寸在预检时拒绝，尺寸约束不启用未请求的文本缩小或省略。嵌入图的尺寸属于 Canvas。
 
+绝对出版画幅可在 Rust 使用
+`size_with_unit(210., 297., SizeUnit::Millimeter)?`（导入 `layout::SizeUnit`），
+Python 使用 `size(210, 297, unit="mm")`。支持英寸、厘米、毫米及 CSS/PDF point；
+通过 `Output::physical_size()` 或 Python `output.physical_size` 读取原请求。
+逻辑尺寸为 binary64 CSS 像素，A4 保留非整数视口，300 DPI 输出 2480 × 3508 像素。
+
 SVG 调用追加 `.svg`，PNG 调用追加 `.png`；只有原生最终文件名已经以完整后缀结尾
 （ASCII 大小写不敏感）时才不追加。已有文字不被替换：`plot.v1` 变为 `plot.v1.svg`，
 传给 svg 的 `plot.png` 变为 `plot.png.svg`，`.plot` 变为 `.plot.svg`。

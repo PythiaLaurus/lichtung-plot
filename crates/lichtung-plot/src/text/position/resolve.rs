@@ -37,8 +37,12 @@ pub(crate) fn resolve(
             Coordinate::Panel(value) => Ok(ReferenceAxis::Panel(value.get())),
             Coordinate::Figure(value) => Ok(ReferenceAxis::Figure(
                 value.get() * {
-                    let (width, height) = reference.dimensions.figure_size().dimensions()?;
-                    f64::from(if side == 0 { width } else { height })
+                    let (width, height) = reference.dimensions.figure_size().layout_dimensions()?;
+                    if side == 0 {
+                        width
+                    } else {
+                        height
+                    }
                 },
             )),
             Coordinate::Data(value) => {

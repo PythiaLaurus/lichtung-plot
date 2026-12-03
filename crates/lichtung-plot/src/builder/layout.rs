@@ -30,7 +30,7 @@ pub(crate) fn measure_root_frame(
     )?;
     let source = registered.source;
     let mut root = RootFramePlan::measure(
-        size.dimensions()?,
+        size.layout_dimensions()?,
         request,
         source.prose(),
         RootAlignments::resolve(request, source.prose_alignments(), [None; 2]),

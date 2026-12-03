@@ -344,6 +344,11 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.size(width, height)))
     }
 
+    fn size_with_unit(slf: &Bound<'_, Self>, width: f64, height: f64, unit: &str) -> PyResult<()> {
+        let unit = policy::size_unit(unit)?;
+        Self::update(slf, |canvas| canvas.size_with_unit(width, height, unit))
+    }
+
     fn legend_policy(slf: &Bound<'_, Self>, policy: &str) -> PyResult<()> {
         let policy = policy::canvas_legend(policy)?;
         Self::update(slf, |canvas| Ok(canvas.legend_policy(policy)))

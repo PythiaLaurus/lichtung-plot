@@ -63,8 +63,8 @@ fn scene(
     environment: &PreparedFontEnvironment,
     plan: &ResolvedTextPlan,
 ) -> crate::scene::RenderedScene {
-    let mut backend = SvgBackend::in_memory_with_fonts(160, 120, environment);
-    backend.begin(160, 120).unwrap();
+    let mut backend = SvgBackend::in_memory_with_fonts(160.0, 120.0, environment);
+    backend.begin(160.0, 120.0).unwrap();
     backend
         .draw_planned_text(
             PlannedTextPlacement::baseline(Point2D::new(20.0, 50.0), TextAnchor::Start, 0.0),
@@ -72,7 +72,11 @@ fn scene(
         )
         .unwrap();
     backend.end().unwrap();
-    crate::scene::RenderedScene::new(160, 120, backend.into_output()).unwrap()
+    crate::scene::RenderedScene::new(
+        crate::layout::RootSize::new(160, 120),
+        backend.into_output(),
+    )
+    .unwrap()
 }
 
 fn alter(bytes: &[u8], mut edit: impl FnMut([u8; 4], &mut Vec<u8>)) -> Vec<u8> {

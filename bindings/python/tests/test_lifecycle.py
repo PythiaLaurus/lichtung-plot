@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import Canvas, Plot, Scatter, Text, Theme, scatter
+from lichtung_plot import Canvas, Plot, RenderError, Scatter, Text, Theme, scatter
 
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -176,7 +176,7 @@ def test_new_terminals_frozen_output_and_io_failure_preserve_handles(
     first.png(tmp_path / "scaled", scale=1, compression="fast")
     first.png(tmp_path / "print", dpi=192)
     first.png(tmp_path / "width", width=1280)
-    first.png(tmp_path / "height", height=first.height * 2)
+    first.png(tmp_path / "height", height=int(first.height * 2))
     def png_size(name):
         return struct.unpack(">II", (tmp_path / f"{name}.png").read_bytes()[16:24])
 
@@ -194,3 +194,46 @@ def test_new_terminals_frozen_output_and_io_failure_preserve_handles(
     assert (tmp_path / "after-failure-replay.svg").read_bytes() == first_bytes
     plot.svg(tmp_path / "after-failure-render", preserve_text=True)
     assert "Second scene" in svg_text(tmp_path / "after-failure-render.svg")
+
+
+def test_physical_root_preserves_original_request_and_exact_sampling(tmp_path):
+    from lichtung_plot.layout import PhysicalSize
+
+    plot = scatter(x=[0., 1., 2.], y=[1., 2., 3.])
+    assert plot.size(210, 297, unit="mm") is plot
+    output = plot.render()
+    assert output.width == 100800 / 127
+    assert output.height == 142560 / 127
+    assert isinstance(output.width, float)
+    physical = output.physical_size
+    assert isinstance(physical, PhysicalSize)
+    assert (physical.width, physical.height, physical.unit) == (210., 297., "mm")
+    output.png(tmp_path / "a4")
+    output.svg(tmp_path / "a4", preserve_text=True)
+    root = ET.parse(tmp_path / "a4.svg").getroot()
+    assert root.attrib["width"] == "210mm"
+    assert root.attrib["height"] == "297mm"
+    assert tuple(map(float, root.attrib["viewBox"].split())) == (
+        0., 0., output.width, output.height,
+    )
+    assert struct.unpack(">II", (tmp_path / "a4.png").read_bytes()[16:24]) == (2480, 3508)
+
+    narrow = plot.size(70, 100, unit="mm").render()
+    narrow.png(tmp_path / "width", width=700)
+    assert struct.unpack(">II", (tmp_path / "width.png").read_bytes()[16:24]) == (700, 1000)
+    plot.size(769, 288, unit="pt").png(tmp_path / "points", dpi=180)
+    assert struct.unpack(">II", (tmp_path / "points.png").read_bytes()[16:24]) == (1923, 720)
+
+    with pytest.raises(TypeError):
+        plot.size(640.5, 480)
+    with pytest.raises(ValueError, match="unit"):
+        plot.size(8, 6, unit="inch")
+    for invalid in [0., -1., float("nan"), float("inf"), 1e-300]:
+        with pytest.raises(RenderError, match="positive|finite|representable|range"):
+            plot.size(invalid, 6, unit="in")
+    canvas = Canvas.grid(1, 1).panel(0, 0, plot).size(8, 6, unit="in")
+    result = canvas.render()
+    assert (result.width, result.height) == (768., 576.)
+    assert result.physical_size.unit == "in"
+    assert plot.size(640, 480, unit="px").render().physical_size is None
+    assert output.physical_size == physical

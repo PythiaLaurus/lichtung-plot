@@ -115,7 +115,7 @@ opaque text-position values are available.
 | `TickGeneration` | `is_automatic`, `target_count`, `maximum_count`, `additive_step`, `decade_step`, `interval_parameters`, `multiplicative_parameters`. |
 | `NumericLabels` / `TickPositions` | `labels`, optional `explanation` / `kind`, `positions`. |
 | `Labels` | `mode` (`humanized`/`raw`), optional ordered string-pair `aliases`. |
-| `Output` | Frozen canonical `width`, `height`. |
+| `Output` | Frozen CSS `width`, `height` (float), optional original `physical_size`. |
 
 Nested values expose typed read-only fields; see the shipped stubs for exact
 constructors and closed factories. Derive a leaf, then replace its complete parent:

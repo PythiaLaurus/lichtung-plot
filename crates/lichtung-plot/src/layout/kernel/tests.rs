@@ -50,7 +50,7 @@ fn exact_root_prepares_measures_and_finalizes_once_with_assigned_dimensions() {
         |prepared, assigned, round| {
             measures.set(measures.get() + 1);
             assert_eq!(*prepared, 23);
-            assert_eq!(assigned.dimensions()?, (317, 211));
+            assert_eq!(assigned.dimensions()?, (317.0, 211.0));
             round.observe_number(f64::from(*payload))?;
             let plan = payload.clone();
             measured_address.set(std::ptr::from_ref(plan.as_ref()));
@@ -59,7 +59,7 @@ fn exact_root_prepares_measures_and_finalizes_once_with_assigned_dimensions() {
         |prepared, assigned, plan, _| {
             finalizes.set(finalizes.get() + 1);
             assert_eq!(*prepared, 23);
-            assert_eq!(assigned.dimensions()?, (317, 211));
+            assert_eq!(assigned.dimensions()?, (317.0, 211.0));
             assert_eq!(*plan, 17);
             assert_eq!(std::ptr::from_ref(plan.as_ref()), measured_address.get());
             Ok(plan)
@@ -67,7 +67,7 @@ fn exact_root_prepares_measures_and_finalizes_once_with_assigned_dimensions() {
     )
     .unwrap();
     assert_eq!((prepares.get(), measures.get(), finalizes.get()), (1, 1, 1));
-    assert_eq!(root.dimensions(), (317, 211));
+    assert_eq!(root.size().dimensions().unwrap(), (317.0, 211.0));
     assert_eq!(**root.plan(), 17);
     assert_eq!(
         std::ptr::from_ref(root.plan().as_ref()),
@@ -160,13 +160,16 @@ fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
                 Ok(MeasuredLayout::new(size, calls))
             },
             |(), assigned, plan, _| {
-                assert_eq!(assigned.dimensions()?, (selected, 107));
+                assert_eq!(assigned.dimensions()?, (f64::from(selected), 107.0));
                 Ok(plan)
             },
         )
         .unwrap();
         assert_eq!(calls, 8);
         assert_eq!(*root.plan(), 8);
-        assert_eq!(root.dimensions(), (selected, 107));
+        assert_eq!(
+            root.size().dimensions().unwrap(),
+            (f64::from(selected), 107.0)
+        );
     }
 }

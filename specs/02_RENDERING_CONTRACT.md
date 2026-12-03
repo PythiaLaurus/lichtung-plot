@@ -368,13 +368,21 @@ Complete selected style, label, bracket and shelf fit remain mandatory.
 Plot/Canvas each retain one complete sizing request: omitted is natural width
 chosen once followed by measured height; `width(u32)` is exact width/automatic
 height; `max_width(u32)` caps natural outer width with automatic height;
-`size(u32,u32)` is an exact pair. Each call replaces the complete request, so width
-or maximum width clears earlier height. Zero rejects at owning-root preflight
+`size(u32,u32)` is an exact integral pair. Rust `size_with_unit(w,h,SizeUnit)`
+and Python `size(w,h,unit="in"|"cm"|"mm"|"pt")` request an exact physical pair
+of positive finite binary64 lengths; Python's default `unit="px"` retains
+integer inputs. Each call replaces the complete request, so width or maximum
+width clears earlier height and physical provenance. Zero in integer requests rejects at owning-root preflight
 before preparation, without setter panic; a superseded zero has no effect.
 Canvas controls embedded dimensions and ignores child standalone requests,
 including `max_width(0)`. The owning Plot request also controls all its facets.
-Output alone exposes frozen canonical dimensions; no pre-render Plot dimensions
-or public generic constraints are provided.
+Output alone exposes frozen canonical dimensions as binary64 CSS pixels;
+`physical_size` returns the original physical pair and unit, or absence for an
+ordinary CSS request. Physical units use exact ratios of the international inch
+and 96 CSS px/in, with point = 1/72 in. The viewport is not rounded to integer
+pixels. Layout consumes its inward 1/1024-pixel budget; residual subquantum
+space belongs to the root surface. No pre-render Plot dimensions or public
+generic constraints are provided.
 
 Maximum width selects `min(natural_preference, cap)` before checked outward
 conversion to integral CSS pixels. A nonbinding cap keeps natural dimensions;
@@ -479,9 +487,15 @@ canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
 PNG rasterizes the outlined scene through resvg/tiny-skia. `png` uses 300 DPI and
-Balanced compression; `png_preview` uses canonical CSS dimensions, Balanced and
+Balanced compression; `png_preview` uses source sampling, Balanced and
 no physical-density metadata; `png_with_options` uses its call's exact sizing/
 compression. Output width/height remain canonical, not the raster target.
+Source, Scale and DPI round each exact mathematical CSS length times the requested
+scale or DPI/96 to nearest positive pixel, with half-pixel ties rounded upward.
+Width and Height retain the specified integer axis and ceil the companion axis
+using the exact original aspect ratio. Physical SVG roots retain authored unit
+lengths and the binary64 CSS viewBox. Raster conversion uses the same frozen page
+geometry, never an integer-rounded CSS root.
 Python uses `svg(path, *, preserve_text=False)` and
 `png(path, *, dpi=None, width=None, height=None, scale=None, compression="balanced")`
 on Plot, Canvas and Output. Explicit sizing arguments are mutually exclusive;

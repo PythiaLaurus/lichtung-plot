@@ -250,9 +250,9 @@ fn measure(
     )?;
     let (width, height) = if matches!(reference,PlotTextAnnotationReference::Axes(axes) if axes.iter().any(|axis|matches!(axis,ReferenceAxis::Figure(_))))
     {
-        dimensions.figure_size().dimensions()?
+        dimensions.figure_size().layout_dimensions()?
     } else {
-        (0, 0)
+        (0.0, 0.0)
     };
     let allowed = match reference {
         PlotTextAnnotationReference::Corner(..) => panel,
@@ -263,7 +263,7 @@ fn measure(
                 panel.x0
             },
             if matches!(axes[0], ReferenceAxis::Figure(_)) {
-                f64::from(width)
+                width
             } else {
                 panel.x1
             },
@@ -273,7 +273,7 @@ fn measure(
                 panel.y0
             },
             if matches!(axes[1], ReferenceAxis::Figure(_)) {
-                f64::from(height)
+                height
             } else {
                 panel.y1
             },
