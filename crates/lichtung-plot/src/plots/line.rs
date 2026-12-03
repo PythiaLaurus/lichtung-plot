@@ -495,7 +495,7 @@ impl PreparedLine {
         let y_col = chart
             .y_col()
             .ok_or_else(|| Error::Data(format!("{family}: y column not set")))?;
-        if kind != PlotKind::Line && chart.group_col().is_none() {
+        if kind == PlotKind::Trajectory && chart.group_col().is_none() {
             return Err(Error::Data(format!(
                 "{family}: explicit graphical group column not set"
             )));
@@ -611,6 +611,8 @@ impl PreparedLine {
         }
         let count = if collective {
             identities.len()
+        } else if chart.group_col().is_none() {
+            1
         } else {
             group_levels.len()
         };
@@ -618,12 +620,15 @@ impl PreparedLine {
         crate::data::source::reserve_source(&mut groups, count)?;
         for index in 0..count {
             let mut rows = Vec::new();
+            let (group, hue) = if collective {
+                let identity = identities.get(index).expect("collective path position");
+                (identity.group.as_deref(), identity.hue.as_deref())
+            } else {
+                (group_levels.get(index).map(String::as_str), None)
+            };
             let belongs = |row: usize| {
-                if collective {
-                    channels.rows[row] == identities[index]
-                } else {
-                    channels.rows[row].group.as_ref() == Some(&group_levels[index])
-                }
+                channels.rows[row].group.as_deref() == group
+                    && (!collective || channels.rows[row].hue.as_deref() == hue)
             };
 
             let count = (0..x.len()).filter(|row| belongs(*row)).count();
@@ -636,29 +641,28 @@ impl PreparedLine {
             if rows.is_empty() {
                 continue;
             }
+            let identity = CollectivePair {
+                group: group
+                    .map(crate::data::source::copy_source_string)
+                    .transpose()?,
+                hue: hue
+                    .map(crate::data::source::copy_source_string)
+                    .transpose()?,
+            };
             if kind != PlotKind::Line && rows.len() < 2 {
-                return Err(Error::Data(if hue_paths {
-                    format!(
-                        "line path: {} requires at least two retained points",
-                        identities[index].description(channels.collapsed)
-                    )
+                let units = if kind == PlotKind::Trajectory {
+                    "conditions"
                 } else {
-                    format!("trajectory: graphical group {:?} requires at least two retained conditions", group_levels[index])
-                }));
+                    "points"
+                };
+                return Err(Error::Data(format!(
+                    "{family}: {} requires at least two retained {units}",
+                    identity.description(channels.collapsed)
+                )));
             }
-            let identity = Some(if collective {
-                crate::data::source::copy_source_pair(&identities[index])?
-            } else {
-                CollectivePair {
-                    group: Some(crate::data::source::copy_source_string(
-                        &group_levels[index],
-                    )?),
-                    hue: None,
-                }
-            });
             let hue_present = identity
+                .hue
                 .as_ref()
-                .and_then(|identity| identity.hue.as_ref())
                 .is_some_and(|hue| hues.iter().any(|key| key.as_ref().value == hue));
             if hue_paths && !hue_present {
                 return Err(Error::Data(
@@ -696,12 +700,12 @@ impl PreparedLine {
                 if kind == PlotKind::Line && points.windows(2).any(|pair| pair[0].x == pair[1].x) {
                     return Err(Error::Data(format!(
                         "line: duplicate x value within series {}",
-                        identities[index].description(channels.collapsed)
+                        identity.description(channels.collapsed)
                     )));
                 }
             }
             groups.push(LineGroup {
-                identity,
+                identity: Some(identity),
                 points,
                 line_alpha: None,
                 fill_alpha: None,

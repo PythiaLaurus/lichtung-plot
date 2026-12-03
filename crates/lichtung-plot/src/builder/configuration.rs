@@ -520,7 +520,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Set whether line-like plot families draw markers at estimates.
     #[must_use]
-    pub fn markers(mut self, visible: bool) -> Self
+    pub fn show_markers(mut self, visible: bool) -> Self
     where
         K: crate::kind::Markers,
     {

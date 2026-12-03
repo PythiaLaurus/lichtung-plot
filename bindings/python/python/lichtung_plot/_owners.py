@@ -678,8 +678,8 @@ class _ZeroLine(_Handle):
 class _Markers(_Handle):
     __slots__ = ()
 
-    def markers(self: _H, visible: bool) -> _H:
-        self._owner.markers(visible)
+    def show_markers(self: _H, visible: bool) -> _H:
+        self._owner.show_markers(visible)
         return self
 
 
@@ -4122,7 +4122,7 @@ def trajectory(
 
 def line_path(
     data: _DataSource | None = None, *, x: _NumericInput, y: _NumericInput,
-    group: _CategoryInput, hue: _CategoryInput | None = None,
+    group: _CategoryInput | None = None, hue: _CategoryInput | None = None,
 ) -> LinePath:
     return LinePath._from_owner(_native._PlotOwner.line_path(
         data, x=x, y=y, group=group, hue=hue,

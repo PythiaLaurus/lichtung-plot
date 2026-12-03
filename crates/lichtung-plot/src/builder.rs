@@ -241,7 +241,7 @@ use crate::{
 ///     NumericValues::new("y", [2.0, 3.0]),
 ///     CategoryValues::new("subject", ["a", "a"]).unwrap(),
 /// );
-/// let _ = plot.markers(false);
+/// let _ = plot.show_markers(false);
 /// ```
 ///
 /// ```compile_fail
@@ -256,7 +256,7 @@ use crate::{
 ///
 /// ```compile_fail
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot, data::Bounds};
-/// let plot = Plot::line_path(
+/// let plot = Plot::line_path_grouped(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
 ///     CategoryValues::new("path", ["a", "a"]).unwrap(),
@@ -269,7 +269,7 @@ use crate::{
 ///
 /// ```compile_fail
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot, elements::PointLayer};
-/// let plot = Plot::line_path(
+/// let plot = Plot::line_path_grouped(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
 ///     CategoryValues::new("path", ["a", "a"]).unwrap(),
@@ -283,7 +283,7 @@ use crate::{
 ///
 /// ```compile_fail
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot};
-/// let plot = Plot::line_path(
+/// let plot = Plot::line_path_grouped(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
 ///     CategoryValues::new("path", ["a", "a"]).unwrap(),
@@ -597,14 +597,30 @@ impl Plot<crate::kind::Any> {
         )
     }
 
-    /// Construct explicit-group numeric paths in source-row order.
+    /// Construct a single numeric path in source-row order, with no group key.
     #[must_use]
-    pub fn line_path(
+    pub fn line_path(x: NumericValues, y: NumericValues) -> Plot<crate::kind::LinePath> {
+        Self::new(
+            PlotInput::LinePath { x, y, group: None },
+            PlotKind::LinePath,
+        )
+    }
+
+    /// Construct separately connected numeric paths using explicit group keys.
+    #[must_use]
+    pub fn line_path_grouped(
         x: NumericValues,
         y: NumericValues,
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
-        Self::new(PlotInput::LinePath { x, y, group }, PlotKind::LinePath)
+        Self::new(
+            PlotInput::LinePath {
+                x,
+                y,
+                group: Some(group),
+            },
+            PlotKind::LinePath,
+        )
     }
 
     /// Construct a precomputed interaction-profile plot.

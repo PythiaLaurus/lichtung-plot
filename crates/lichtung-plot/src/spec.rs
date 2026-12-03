@@ -552,7 +552,7 @@ define_plot_kinds! {
     PointInterval => "Point estimates with explicit lower and upper interval bounds.",
     Line => "Grouped ordered numeric series with optional precomputed ribbons.",
     Trajectory => "Explicit-group repeated trajectories with neutral connectors.",
-    LinePath => "Explicit-group numeric paths in source-row order.",
+    LinePath => "Numeric paths in source-row order with optional group keys.",
     Interaction => "Precomputed interaction profiles with explicit bounds and optional closed trace styles.",
     Coefficient => "Named model coefficients with optional drawable bounds.",
     Forest => "Complete interval estimates with an explicit scientific null.",

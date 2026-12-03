@@ -28,6 +28,11 @@
 - Built-in themes draw legends without a container background or outline, and
   heatmap cells and annotated missing rows without normal outlines. Explicit
   frames, outlines, highlights, missing keys and missing crosses stay available.
+- Construct a single source-ordered path with `Plot::line_path(x, y)`,
+  adapter `LinePath::new/from_data` or Python `line_path(x=..., y=...)`.
+  Rust grouped paths use `line_path_grouped` and
+  `LinePath::grouped/grouped_from_data`; Python retains its explicit `group=`.
+  Line, LinePath and Interaction use `show_markers(bool)`.
 - Plot, Canvas and both Rust adapters can freeze an Output using `render()`
   without writing a file. Python Plot and Canvas also expose `preflight()`.
 - Python `svg_preserve_text(path)` becomes `svg(path, preserve_text=True)`.

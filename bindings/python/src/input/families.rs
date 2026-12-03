@@ -43,7 +43,7 @@ arguments!(TrajectoryArgs {
     hue: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(LinePathArgs {
-    x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: &'a Bound<'py, PyAny>,
+    x: &'a Bound<'py, PyAny>, y: &'a Bound<'py, PyAny>, group: Option<&'a Bound<'py, PyAny>>,
     hue: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(InteractionArgs {
@@ -301,8 +301,83 @@ record!(point_interval, PointIntervalArgs, PointInterval, new,
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue));
-record!(line_path, LinePathArgs, LinePath, new,
-    (x: numeric, y: numeric, group: category), (), Plot::line_path(x, y, group), (hue));
+
+pub(crate) fn line_path(
+    data: Option<&Bound<'_, PyAny>>,
+    args: LinePathArgs<'_, '_>,
+) -> PyResult<Prepared<kind::LinePath>> {
+    required(&[("x", args.x), ("y", args.y)])?;
+    let group = args.group.filter(|value| !value.is_none());
+    let mut inputs = vec![args.x, args.y];
+    inputs.extend(group);
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let x = bind_role!(
+        source.as_ref(),
+        args.x,
+        &mut roots,
+        &mut aliases,
+        x,
+        numeric
+    )?;
+    let y = bind_role!(
+        source.as_ref(),
+        args.y,
+        &mut roots,
+        &mut aliases,
+        y,
+        numeric
+    )?;
+    let group = group
+        .map(|value| {
+            bind_role!(
+                source.as_ref(),
+                value,
+                &mut roots,
+                &mut aliases,
+                group,
+                category
+            )
+        })
+        .transpose()?;
+    let config = if native {
+        Config {
+            native: match group {
+                Some(group) => Plot::line_path_grouped(x, y, group),
+                None => Plot::line_path(x, y),
+            },
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(
+            match group {
+                Some(group) => pl::LinePath::grouped(x, y, group),
+                None => pl::LinePath::new(x, y),
+            }
+            .map_err(super::pl_error)?,
+        )
+    } else {
+        from_nd(
+            match group {
+                Some(group) => nd::LinePath::grouped(x, y, group),
+                None => nd::LinePath::new(x, y),
+            }
+            .map_err(super::nd_error)?,
+        )
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    let prepared = finish(config, roots, aliases);
+    if let Some(value) = args.hue.filter(|value| !value.is_none()) {
+        super::hue(&prepared.config, &prepared.roots, value)
+    } else {
+        Ok(prepared)
+    }
+}
+
 record!(interaction, InteractionArgs, Interaction, new,
     (condition: category, estimate: numeric, group: category, lower: numeric, upper: numeric), (),
     Plot::interaction(condition, estimate, group, core::data::Bounds::new(lower, upper)), (hue));

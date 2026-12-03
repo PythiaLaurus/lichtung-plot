@@ -67,7 +67,10 @@ Run `cargo run --locked --offline -p lichtung-plot --example 19_estimate_compari
 ![Repeated trajectories, an ordered path, condition profiles and a waterfall](gallery/ordered-processes/ordered_processes.svg)
 
 Trajectory keeps repeated-unit group identity. LinePath preserves source order so
-a loop is not replaced by an ordinary x-sorted line. Interaction compares profiles
+a loop is not replaced by an ordinary x-sorted line. Use `Plot::line_path(x,y)`
+for one path, or `Plot::line_path_grouped(x,y,group)` for explicitly grouped paths.
+Python's `line_path` accepts an optional `group=` binding.
+Interaction compares profiles
 over categorical conditions. Waterfall accumulates ordered deltas from an explicit
 starting total. These are four different meanings of connection or order, not four
 line styles.

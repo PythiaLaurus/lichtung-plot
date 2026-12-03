@@ -62,7 +62,9 @@ HorizontalBar 则展示后减前的变化量，其零点表示无变化。各面
 ![重复轨迹、有序路径、条件剖面与瀑布图](gallery/ordered-processes/ordered_processes.svg)
 
 Trajectory 保留重复单元的分组身份；LinePath 保持来源顺序，不把回环替换为普通按 x
-排序的线；Interaction 比较分类条件上的剖面；Waterfall 从显式起始总量累积有序增量。
+排序的线。单轨用 `Plot::line_path(x,y)`，按实际键连接多轨用
+`Plot::line_path_grouped(x,y,group)`；Python 的 `line_path` 可省略 `group=`。
+Interaction 比较分类条件上的剖面；Waterfall 从显式起始总量累积有序增量。
 这是四种不同的连接或顺序语义，不是四种线条样式。
 
 合成变量及单位由示例给出。单元身份、路径顺序、条件身份和起始总量应保留在输入中，

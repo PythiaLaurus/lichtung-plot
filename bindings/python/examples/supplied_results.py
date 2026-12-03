@@ -11,7 +11,7 @@ def main(directory: Path) -> None:
     trend = (
         line(x=[0.0, 1.0, 2.0, 3.0], y=[0.6, 1.1, 1.6, 2.0])
         .band([0.4, 0.8, 1.3, 1.7], [0.8, 1.4, 1.9, 2.3])
-        .markers(False)
+        .show_markers(False)
         .point_layer(
             x=[0.1, 0.6, 1.1, 1.8, 2.3, 2.9],
             y=[0.7, 0.9, 1.4, 1.5, 1.9, 2.1],

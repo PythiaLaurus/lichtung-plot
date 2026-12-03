@@ -51,6 +51,11 @@ Scatter preserves actual `x` for multiple y variables. Use
 or `scatter(frame, by_row_position=True, numeric_only=True)` for explicit numeric
 discovery. These modes do not infer x or source IDs from a DataFrame index.
 
+`line_path(x=..., y=...)` connects a single path in input order, retaining
+repeated x coordinates. For independent paths supply the actual `group=`
+variable. Ordinary `line` keeps its increasing-x and unique-x-per-series
+rules. Use `show_markers(False)` to hide the existing path or line markers.
+
 Numeric coordinates admit supported primitive numeric data and nulls, not bools.
 Categorical `hue` accepts strings/nulls at construction or through `.hue(...)`.
 NumPy strided/reversed views and MaskedArray inputs retain logical order and

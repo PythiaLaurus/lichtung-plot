@@ -379,9 +379,9 @@ owner_api! {
             x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>,
             hue: Option<&Bound<'_, PyAny>>,
         ) => Trajectory, TrajectoryArgs { x, y, group, hue };
-        #[pyo3(signature = (data=None, *, x, y, group, hue=None))]
+        #[pyo3(signature = (data=None, *, x, y, group=None, hue=None))]
         fn line_path(
-            x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, group: &Bound<'_, PyAny>,
+            x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>, group: Option<&Bound<'_, PyAny>>,
             hue: Option<&Bound<'_, PyAny>>,
         ) => LinePath, LinePathArgs { x, y, group, hue };
         #[pyo3(signature = (data=None, *, condition, estimate, group, lower, upper, hue=None))]
@@ -1269,7 +1269,7 @@ owner_api! {
         y_tick_generation: NumericY => YTick;
     }
     flag {
-        markers: Markers;
+        show_markers: Markers;
         connectors: Interaction;
     }
     }

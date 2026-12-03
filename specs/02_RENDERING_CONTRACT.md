@@ -30,9 +30,10 @@ axis kinds and representable geometry before backend begin. Standalone and Canva
 children use the same canonical validator in `crates/lichtung-plot/src/orchestrator/validation.rs`;
 composition adds restrictions and never weakens Plot invariants.
 
-Required constructor channels have one owner. Trajectory, LinePath, Interaction
-and stacked-series groups, and Heatmap/Beeswarm continuous color values, cannot
-be replaced by a later setter. Explicit `Plot::erase` retains common/output
+Constructor-owned channels have one owner. Trajectory, Interaction and
+stacked-series groups, LinePath's optional group, and Heatmap/Beeswarm
+continuous color values cannot be replaced by a later setter.
+Explicit `Plot::erase` retains common/output
 operations without regaining exact-family configuration. Canvas accepts exact
 children and erases only at storage.
 
@@ -112,9 +113,11 @@ each closed family input; appearance cannot substitute another source policy.
 
 Ordinary Line requires numeric x and sorts numeric series. Trajectory requires
 graphical group, sorts within it and always draws observation markers; its x
-conditions may be numeric or categorical. LinePath requires numeric x/group,
-preserves original row order/repeated x and alone accepts LinePathStyle. Ordinary
-Line and LinePath marker visibility remains configurable, not Trajectory's.
+conditions may be numeric or categorical. LinePath takes numeric x/y, optionally
+an explicit group, and preserves source order/repeated x. With neither a group
+nor a hue-styled partition it has one path, no synthesized group or group legend.
+It alone accepts LinePathStyle. Ordinary Line and LinePath marker visibility
+uses `show_markers`, not Trajectory's.
 Trajectory/Neutral LinePath groups own connectivity while hue may vary by row;
 their hue keys explain points, not neutral connectors. Hiding Neutral LinePath
 markers suppresses that inert hue contribution.

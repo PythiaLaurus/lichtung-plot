@@ -449,22 +449,16 @@ impl PlotDescription {
                 "plot kind {kind:?}: visible RawOverlay is supported only by Boxplot and Violin"
             )));
         }
-        if matches!(kind, PlotKind::Trajectory | PlotKind::LinePath) {
-            let mode = if kind == PlotKind::LinePath {
-                "path"
-            } else {
-                "trajectory"
-            };
+        if kind == PlotKind::Trajectory {
             if self.group_col().is_none() {
-                return Err(Error::Data(format!(
-                    "line {mode}: an explicit graphical group column is required; hue is color-only"
-                )));
+                return Err(Error::Data(
+                    "line trajectory: an explicit graphical group column is required; hue is color-only".into(),
+                ));
             }
-            if kind == PlotKind::LinePath {
-                self.validate_path_x_axis()?;
-            } else {
-                self.validate_trajectory_x_axis()?;
-            }
+            self.validate_trajectory_x_axis()?;
+        }
+        if kind == PlotKind::LinePath {
+            self.validate_path_x_axis()?;
         }
         if self.line_path_style_spec() != LinePathStyle::Neutral {
             if kind != PlotKind::LinePath {
@@ -532,7 +526,6 @@ impl PlotDescription {
         if matches!(
             kind,
             PlotKind::Trajectory
-                | PlotKind::LinePath
                 | PlotKind::Interaction
                 | PlotKind::StackedBar
                 | PlotKind::StackedHorizontalBar

@@ -9,6 +9,43 @@ use crate::{
 };
 
 #[test]
+fn single_and_grouped_line_path_constructors_bind_actual_rows() {
+    let frame = df!(
+        "x" => [0., 5., 1., 4., 0., 3.],
+        "y" => [0., 5., 1., 4., 2., 3.],
+        "path" => ["A", "B", "A", "B", "A", "B"],
+    )
+    .unwrap();
+    crate::LinePath::from_data(&frame, "x", "y")
+        .unwrap()
+        .show_markers(false)
+        .render()
+        .unwrap();
+    crate::LinePath::grouped_from_data(&frame, "x", "y", "path")
+        .unwrap()
+        .render()
+        .unwrap();
+    crate::LinePath::new(frame.column("x").unwrap(), frame.column("y").unwrap())
+        .unwrap()
+        .preflight()
+        .unwrap();
+    crate::LinePath::grouped(
+        frame.column("x").unwrap(),
+        frame.column("y").unwrap(),
+        frame.column("path").unwrap(),
+    )
+    .unwrap()
+    .preflight()
+    .unwrap();
+    assert!(crate::LinePath::from_data(&frame, "x", "y")
+        .unwrap()
+        .hue("path")
+        .unwrap()
+        .preflight()
+        .is_ok());
+}
+
+#[test]
 fn native_queries_preserve_source_lookup() {
     let frame = df!("x" => [0., 1.], "y" => [1., 2.], "group" => ["A", "B"]).unwrap();
     let labels = crate::formatting::Labels::raw().alias("x", "Time");

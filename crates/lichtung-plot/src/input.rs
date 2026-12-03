@@ -168,7 +168,7 @@ pub(crate) enum PlotInput {
     LinePath {
         x: NumericValues,
         y: NumericValues,
-        group: CategoryValues,
+        group: Option<CategoryValues>,
     },
     Interaction {
         condition: CategoryValues,
@@ -375,9 +375,8 @@ impl PlotInput {
 
     pub(crate) const fn required_group(&self) -> Option<&CategoryValues> {
         match self {
-            Self::Trajectory { group, .. }
-            | Self::LinePath { group, .. }
-            | Self::Interaction { group, .. } => Some(group),
+            Self::Trajectory { group, .. } | Self::Interaction { group, .. } => Some(group),
+            Self::LinePath { group, .. } => group.as_ref(),
             _ => None,
         }
     }

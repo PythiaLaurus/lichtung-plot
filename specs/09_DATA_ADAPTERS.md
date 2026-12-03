@@ -39,6 +39,9 @@ Each adapter adds 25 root family aliases of its actual
 implicit table; `from_data` additionally retains a read-only source for subsequent
 name/index lookup and may mix selectors and direct inputs. Direct input lifetimes
 do not unnecessarily become the completed frontend's lifetime.
+LinePath's ordinary `new(x,y)` and `from_data(source,x,y)` bind only coordinates.
+Its `grouped` and `grouped_from_data` modes additionally bind the actual path
+key. Both modes retain the same source order and exact-family frontend.
 
 Each binding resolves and snapshots its own inputs at that call. It does not
 materialize unused columns, render, defer the first error, clone a complete table,

@@ -82,8 +82,11 @@ records!(Trajectory, new_categorical_x, from_data_categorical_x, category_coordi
     (x: CategoryInput => bind_category, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));
 records!(LinePath, new, from_data, coordinates,
+    (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric), (),
+    Plot::line_path(x, y));
+records!(LinePath, grouped, grouped_from_data, grouped_coordinates,
     (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
-    Plot::line_path(x, y, group));
+    Plot::line_path_grouped(x, y, group));
 records!(Interaction, new, from_data, estimates_input,
     (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: CategoryInput => bind_category,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),

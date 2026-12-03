@@ -103,7 +103,7 @@ fn main() -> lichtung_plot::Result<()> {
     .subtitle("Six repeated readings per reactor; not an averaged curve");
 
     // Temperatures return to earlier values. Sorting x would destroy this loop.
-    let cycle = Plot::line_path(
+    let cycle = Plot::line_path_grouped(
         NumericValues::new(
             "Temperature (C)",
             [20.0, 23.0, 28.0, 33.0, 36.0, 33.0, 28.0, 23.0, 20.0],
@@ -116,7 +116,7 @@ fn main() -> lichtung_plot::Result<()> {
     )
     .hue(CategoryValues::new("Cycle", ["R1 heat pulse"; 9])?)
     .style(LinePathStyle::Hue)
-    .markers(true)
+    .show_markers(true)
     .labels(Labels::raw())
     .x_tick_generation(TickGeneration::target(5)?)
     .y_tick_generation(TickGeneration::target(5)?)
@@ -142,7 +142,7 @@ fn main() -> lichtung_plot::Result<()> {
         InteractionStyle::new("High flow")?.point_shape(PointShape::TriangleUp)?,
     ])
     .connectors(true)
-    .markers(true)
+    .show_markers(true)
     .labels(Labels::raw())
     .y_limits(0.0, 8.0)
     .y_tick_generation(TickGeneration::target(5)?)

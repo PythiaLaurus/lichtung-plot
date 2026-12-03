@@ -11,8 +11,8 @@ from __future__ import annotations
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, col, cols, heatmap, scatter
-from lichtung_plot.plots import Heatmap
+from lichtung_plot import Canvas, col, cols, heatmap, line_path, scatter
+from lichtung_plot.plots import Heatmap, LinePath
 
 
 def role_boundaries(
@@ -58,3 +58,6 @@ def role_boundaries(
     grid: Heatmap = heatmap(frame, grid=cols["a", "b"]).y_labels(col["label"])
     grid.highlight_cells([[True, False], [False, True]])
     grid.y_labels(["First", "Second"])
+    path: LinePath = line_path(x=[0.0, 1.0, 0.0], y=[0.0, 1.0, 2.0])
+    path.show_markers(False)
+    line_path(frame, x="x", y="y", group=col["path"]).show_markers(True)

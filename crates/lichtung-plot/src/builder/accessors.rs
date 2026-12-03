@@ -410,11 +410,11 @@ impl PlotDescription {
                 };
                 vec![x, DataColumn::Numeric(y), DataColumn::Category(group)]
             }
-            PlotInput::LinePath { x, y, group } => vec![
-                DataColumn::Numeric(x),
-                DataColumn::Numeric(y),
-                DataColumn::Category(group),
-            ],
+            PlotInput::LinePath { x, y, group } => {
+                let mut columns = vec![DataColumn::Numeric(x), DataColumn::Numeric(y)];
+                columns.extend(group.iter().map(DataColumn::Category));
+                columns
+            }
             PlotInput::Interaction {
                 condition,
                 estimate,

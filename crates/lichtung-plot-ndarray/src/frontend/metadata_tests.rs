@@ -5,6 +5,30 @@ use ndarray::{array, Array2};
 use crate::{formatting::Labels, kind, layout::FacetScales, AdapterError, Line, Plot, Scatter};
 
 #[test]
+fn single_and_grouped_line_path_constructors_bind_actual_rows() {
+    let source = array![[0., 0.], [5., 5.], [1., 1.], [4., 4.], [0., 2.], [3., 3.]];
+    let group = array!["A", "B", "A", "B", "A", "B"];
+    let single = crate::LinePath::from_data(source.view(), 0, 1).unwrap();
+    let grouped = crate::LinePath::grouped_from_data(source.view(), 0, 1, group.view()).unwrap();
+    single.clone().show_markers(false).render().unwrap();
+    grouped.render().unwrap();
+    crate::LinePath::new(source.column(0), source.column(1))
+        .unwrap()
+        .preflight()
+        .unwrap();
+    crate::LinePath::grouped(source.column(0), source.column(1), group.view())
+        .unwrap()
+        .preflight()
+        .unwrap();
+    assert!(crate::LinePath::from_data(source.view(), 0, 1)
+        .unwrap()
+        .hue(group.view())
+        .unwrap()
+        .preflight()
+        .is_ok());
+}
+
+#[test]
 fn native_queries_preserve_source_lookup() {
     let source = array![["A", "left"], ["B", "right"]];
     let labels = Labels::raw().alias("x", "Time");

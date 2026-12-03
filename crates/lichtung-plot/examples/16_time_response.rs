@@ -49,7 +49,7 @@ fn main() -> lichtung_plot::Result<()> {
         NumericValues::new("Lower", lower),
         NumericValues::new("Upper", upper),
     ))
-    .markers(false)
+    .show_markers(false)
     .labels(Labels::raw())
     .theme(gallery::theme()?)
     .size(840, 560)

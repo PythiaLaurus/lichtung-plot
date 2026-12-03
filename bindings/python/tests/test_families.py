@@ -16,6 +16,55 @@ def texts(path):
     ]
 
 
+def test_line_path_without_group_preserves_source_order_and_grouped_routes_do_not_connect(tmp_path):
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    x = [0., 5., 1., 4., 0., 3.]
+    y = [0., 5., 1., 4., 2., 3.]
+    groups = ["A", "B", "A", "B", "A", "B"]
+
+    def paths(owner, name):
+        path = tmp_path / name
+        owner.size(800, 500).svg(path, preserve_text=True)
+        root = ET.parse(path.with_suffix(".svg")).getroot()
+        return [
+            [float(point.split(",")[0]) for point in node.get("points").split()]
+            for node in root.iter(f"{SVG}polyline")
+            if node.get("stroke-width") == "1.400390625"
+        ], len(list(root.iter(f"{SVG}circle")))
+
+    single = lp.line_path(x=[0., 1., 0.], y=[0., 1., 2.])
+    assert isinstance(single, lp.plots.LinePath)
+    assert not hasattr(single, "markers")
+    assert not hasattr(single, "group")
+    connected, marks = paths(single, "single")
+    assert len(connected) == 1 and len(connected[0]) == 3
+    assert connected[0][0] == connected[0][2] < connected[0][1]
+    assert marks == 3
+    assert paths(single.show_markers(False), "hidden")[1] == 0
+
+    array = np.column_stack([x, y])
+    frame = pd.DataFrame({"x": x, "y": y, "path": groups})
+    polars = pl.DataFrame({"x": x, "y": y, "path": groups})
+    for index, grouped in enumerate((
+        lp.line_path(array, x=0, y=1, group=groups),
+        lp.line_path(frame, x="x", y="y", group="path"),
+        lp.line_path(polars, x="x", y="y", group="path"),
+    )):
+        connected, marks = paths(grouped, f"grouped-{index}")
+        assert len(connected) == 2 and marks == 6
+        first, second = connected
+        assert len(first) == len(second) == 3
+        assert first[0] < first[1] and first[1] > first[2]
+        assert second[0] > second[1] > second[2]
+    assert len(paths(lp.line_path(frame, x="x", y="y"), "table-single")[0]) == 1
+    assert len(paths(lp.line_path(polars, x="x", y="y", group=None), "polars-single")[0]) == 1
+    assert len(paths(lp.line_path(x=x, y=y, hue=groups), "neutral-hue")[0]) == 1
+    with pytest.raises(lp.DataError, match="duplicate x"):
+        lp.line(x=x, y=y).preflight()
+
+
 def test_trajectory_axis_is_dtype_driven_and_ambiguity_is_not_fallback(tmp_path):
     np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")
