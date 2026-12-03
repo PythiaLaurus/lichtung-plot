@@ -176,6 +176,7 @@ policy permits scientific data-window clipping or a specific label transformatio
 
 Arithmetic, real allocation, I/O, font and lifecycle errors propagate. They must
 not trigger another renderer, reduced content, substituted typography or a
-previous-best scene. Production rendering has no cumulative resource-price ledger;
-real representability, fallible first-party storage, algorithmic termination and
-format-local output limits remain mandatory.
+previous-best scene. Explicit per-operation budgets admit actual native work
+and storage under the rendering contract. Real representability, fallible
+first-party storage, algorithmic termination and format-local limits remain
+mandatory.

@@ -440,7 +440,8 @@ cumulative owned ink or root-width reselection. Feedback observes selected
 sections, actual flow/capacities/text/glyph consequences, not outer extent alone;
 replay preserves guide-trial events under the same nonresetting owner budget.
 Retained records/strings/glyphs/keys use checked lengths/fallible first-party
-storage, with no accounting fees or quota tickets.
+storage and the same per-operation resource admission as the scientific body.
+The local guide-trial limit remains independent of an operation work budget.
 
 Freeze all section translations/boxes, text lines/glyphs, key operands, continuous
 gradient/missing rows, optional frame, chosen edge/anchor and complete collision
