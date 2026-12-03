@@ -6,7 +6,7 @@ use lichtung_plot::{
         BinField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField, FitGroupResult,
         FitObservationRows, FitParameters, FitPredictionRows, FitResponse, FitResult,
         RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
-        StatResult,
+        StatResult, SummaryField, WaterfallField,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
@@ -70,12 +70,18 @@ record!(
 fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
     type FieldParser = fn(&str) -> Option<StatField>;
     let module = PyModule::import(value.py(), STATS)?;
-    let parsers: [(&str, FieldParser); 3] = [
+    let parsers: [(&str, FieldParser); 5] = [
         ("BinField", |name| BinField::from_name(name).map(Into::into)),
         ("DensityField", |name| {
             DensityField::from_name(name).map(Into::into)
         }),
         ("FitField", |name| FitField::from_name(name).map(Into::into)),
+        ("SummaryField", |name| {
+            SummaryField::from_name(name).map(Into::into)
+        }),
+        ("WaterfallField", |name| {
+            WaterfallField::from_name(name).map(Into::into)
+        }),
     ];
     for (class, parse) in parsers {
         if value.is_instance(&module.getattr(class)?)? {
@@ -91,6 +97,8 @@ fn field_object(py: Python<'_>, field: StatField) -> PyResult<Py<PyAny>> {
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
         StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
+        StatField::Summary(field) => enum_member(py, STATS, "SummaryField", field.name()),
+        StatField::Waterfall(field) => enum_member(py, STATS, "WaterfallField", field.name()),
         _ => Err(PyTypeError::new_err("unsupported scientific field")),
     }
 }
@@ -121,6 +129,13 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Fit(native) => Ok(Py::new(
             py,
             PyFitResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Stat(native) => Ok(Py::new(
+            py,
+            PyStatResult {
                 native: native.clone(),
             },
         )?

@@ -2001,6 +2001,12 @@ owner_api! {
                 NativePlot::Histogram(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Histogram),
                 NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
                 NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),
+                NativePlot::Bar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::HorizontalBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::StackedBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::StackedHorizontalBar(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Interaction(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Waterfall(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 _ => Err(core::Error::Data("this exact plot family does not produce the selected scientific result".into())),
             }
         })?;

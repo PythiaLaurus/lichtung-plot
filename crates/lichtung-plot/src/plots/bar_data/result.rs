@@ -1,0 +1,173 @@
+//! The actual category/series reductions, independent of bar placement.
+
+use super::{BarMode, PreparedBars};
+use crate::{
+    builder::PlotDescription,
+    data::{DataPayload, DataRole, ExactInteger, IntegerValues, PlotData, SourceMembers},
+    elements::ElementRef,
+    stats::{
+        results::{nullable_column, numeric_column},
+        StatResult, SummaryField,
+    },
+    Result,
+};
+
+impl PreparedBars {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one actual bar result retains the selected fields and original cell relations"
+    )]
+    pub(crate) fn scientific_result(
+        &self,
+        chart: &PlotDescription,
+        data: PlotData<'_, '_>,
+        owner: &ElementRef,
+        categories: &[String],
+        series: &[String],
+    ) -> Result<StatResult> {
+        let originals = chart.primary_layer_data(&owner.declaration());
+        let category = crate::data::select_value(&originals, DataRole::Category.into())?;
+        let category_keys = crate::significance::category_keys(
+            chart,
+            !matches!(
+                chart.kind(),
+                crate::plots::PlotKind::HorizontalBar
+                    | crate::plots::PlotKind::StackedHorizontalBar
+            ),
+            categories,
+        )?;
+        let mut columns = Vec::new();
+        crate::data::source::reserve_source(&mut columns, 6)?;
+        columns.push((
+            SummaryField::X.into(),
+            crate::data::group_key::key_column(
+                category.info().name().unwrap_or("category"),
+                self.bars
+                    .iter()
+                    .map(|bar| category_keys[bar.category_index].clone()),
+            )?,
+        ));
+        if !series.is_empty() {
+            let keys = crate::significance::series_keys(chart, series)?;
+            let name = chart
+                .legend_group_values()
+                .map_or("series", crate::CategoryValues::original_name);
+            columns.push((
+                SummaryField::Group.into(),
+                crate::data::group_key::key_column(
+                    name,
+                    self.bars
+                        .iter()
+                        .map(|bar| keys[bar.series_index.expect("actual series")].clone()),
+                )?,
+            ));
+        }
+        let source_roles = originals
+            .iter()
+            .filter(|value| {
+                matches!(
+                    value.info().role(),
+                    Some(
+                        DataRole::Category
+                            | DataRole::Series
+                            | DataRole::Samples
+                            | DataRole::Estimate
+                            | DataRole::Value
+                            | DataRole::Lower
+                            | DataRole::Upper
+                            | DataRole::SamplingUnits
+                    )
+                )
+            })
+            .collect::<Vec<_>>();
+        columns.push((
+            SummaryField::Estimate.into(),
+            DataPayload::Numeric(numeric_column(
+                "estimate",
+                self.bars.iter().map(|bar| {
+                    bar.scientific
+                        .as_ref()
+                        .expect("actual captured reduction")
+                        .value
+                }),
+            )?),
+        ));
+        let has_bounds = chart.bar_bound_cols().is_some()
+            || chart
+                .bar_input()
+                .and_then(crate::plots::BarInput::error_bar)
+                .is_some_and(|error| !matches!(error.kind(), crate::spec::ErrorBarKind::Hidden));
+        if has_bounds {
+            columns.push((
+                SummaryField::Lower.into(),
+                DataPayload::Numeric(nullable_column(
+                    "lower",
+                    self.bars
+                        .iter()
+                        .map(|bar| bar.interval.map(|(lower, _)| lower)),
+                )?),
+            ));
+            columns.push((
+                SummaryField::Upper.into(),
+                DataPayload::Numeric(nullable_column(
+                    "upper",
+                    self.bars
+                        .iter()
+                        .map(|bar| bar.interval.map(|(_, upper)| upper)),
+                )?),
+            ));
+        }
+        if super::mode(chart) == BarMode::Stacked
+            || chart
+                .bar_input()
+                .is_some_and(crate::plots::BarInput::is_samples)
+        {
+            let counts = IntegerValues::new(
+                "n",
+                self.bars.iter().map(|bar| {
+                    ExactInteger::from(
+                        bar.scientific
+                            .as_ref()
+                            .expect("actual captured reduction")
+                            .slots
+                            .len(),
+                    )
+                }),
+            )?;
+            columns.push((SummaryField::N.into(), DataPayload::Integer(counts)));
+        }
+        let members = crate::data::source::collect_source(self.bars.iter().map(|bar| {
+            let capture = bar.scientific.as_ref().expect("actual captured reduction");
+            Ok(Some(SourceMembers::from_slots(
+                &source_roles,
+                capture.slots.iter().map(|&row| data.row_index(row)),
+            )?))
+        }))?;
+        StatResult::single_domain(owner, None, columns, members)
+    }
+}
+
+fn prepare_result(
+    source: &PlotDescription,
+    data: PlotData<'_, '_>,
+    layer: &ElementRef,
+) -> Result<StatResult> {
+    let (marks, categories, series, _) =
+        super::prepare_core(source, data, super::mode(source), None)?;
+    marks.scientific_result(source, data, layer, &categories, &series)
+}
+
+crate::orchestrator::science::stat_result_api!(Bar, StatResult, |source, data, layer| {
+    prepare_result(source, data, layer)
+});
+crate::orchestrator::science::stat_result_api!(HorizontalBar, StatResult, |source, data, layer| {
+    prepare_result(source, data, layer)
+});
+crate::orchestrator::science::stat_result_api!(StackedBar, StatResult, |source, data, layer| {
+    prepare_result(source, data, layer)
+});
+crate::orchestrator::science::stat_result_api!(
+    StackedHorizontalBar,
+    StatResult,
+    |source, data, layer| prepare_result(source, data, layer)
+);

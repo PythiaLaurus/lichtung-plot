@@ -260,3 +260,50 @@ fn fit_result_retains_actual_prediction_fields_and_filtered_original_rows() {
     };
     assert_eq!(same.groups()[0].predictions().fitted(), predicted);
 }
+
+#[test]
+fn bar_result_keeps_scientific_sum_and_waterfall_prefixes_share_original_members() {
+    use lichtung_plot::stats::{SummaryField as F, WaterfallField as W};
+    let stacked = Plot::stacked_bar(
+        CategoryValues::new("category", ["A", "A", "A"]).unwrap(),
+        NumericValues::new("contribution", [1e16, 0.5, 0.5]),
+        CategoryValues::new("series", ["base", "small", "small"]).unwrap(),
+    );
+    let summary = stacked.stat_result().unwrap();
+    let DataPayload::Numeric(values) = summary.values(F::Estimate).unwrap() else {
+        panic!("actual sums")
+    };
+    assert_eq!(values, &NumericValues::new("estimate", [1e16, 1.]));
+    let waterfall = Plot::waterfall(
+        CategoryValues::new("category", ["A", "B", "C"]).unwrap(),
+        NumericValues::new("delta", [2., -1., 4.]),
+        10.,
+    )
+    .source_rows(SourceRows::new([50, 60, 70]).unwrap());
+    let result = waterfall.stat_result().unwrap();
+    assert_eq!(result.domains().len(), 3);
+    let starts = result.get_members(W::Start).unwrap();
+    let ends = result.get_members(W::End).unwrap();
+    assert!(starts[0].as_ref().unwrap().entries().is_empty());
+    let members = |rel: &Option<lichtung_plot::data::SourceMembers>| {
+        rel.as_ref().unwrap().entries()[0]
+            .members()
+            .unwrap()
+            .as_ptr()
+    };
+    assert_eq!(members(&starts[2]), members(&ends[2]));
+    assert_eq!(
+        starts[2].as_ref().unwrap().entries()[0]
+            .members()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        ends[2].as_ref().unwrap().entries()[0]
+            .members()
+            .unwrap()
+            .len(),
+        3
+    );
+}

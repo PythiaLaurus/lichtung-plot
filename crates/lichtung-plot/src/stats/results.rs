@@ -50,6 +50,14 @@ fields!(FitField {
     X => "x", Fitted => "fitted", Lower => "lower", Upper => "upper",
 });
 
+fields!(SummaryField {
+    X => "x", Group => "group", Hue => "hue", Estimate => "estimate", Lower => "lower", Upper => "upper", N => "n",
+});
+
+fields!(WaterfallField {
+    Category => "category", Delta => "delta", Start => "start", End => "end",
+});
+
 /// Kernel of the actual density computation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -68,6 +76,10 @@ pub enum StatField {
     Density(DensityField),
     /// Actual prediction field from one fitted model.
     Fit(FitField),
+    /// Actual categorical statistical summary field.
+    Summary(SummaryField),
+    /// Actual ordered cumulative contribution field.
+    Waterfall(WaterfallField),
 }
 
 impl From<BinField> for StatField {
@@ -88,6 +100,18 @@ impl From<FitField> for StatField {
     }
 }
 
+impl From<SummaryField> for StatField {
+    fn from(value: SummaryField) -> Self {
+        Self::Summary(value)
+    }
+}
+
+impl From<WaterfallField> for StatField {
+    fn from(value: WaterfallField) -> Self {
+        Self::Waterfall(value)
+    }
+}
+
 impl StatField {
     /// Field spelling within its own scientific family.
     pub const fn name(self) -> &'static str {
@@ -95,6 +119,8 @@ impl StatField {
             Self::Bin(field) => field.name(),
             Self::Density(field) => field.name(),
             Self::Fit(field) => field.name(),
+            Self::Summary(field) => field.name(),
+            Self::Waterfall(field) => field.name(),
         }
     }
 }
@@ -269,6 +295,12 @@ struct StatData {
 #[derive(Debug, Clone)]
 pub struct StatResult(Arc<StatData>);
 
+pub(crate) struct StatDomainInput {
+    pub(crate) columns: Vec<(StatField, DataPayload)>,
+    pub(crate) members: Vec<Option<SourceMembers>>,
+    pub(crate) group: Option<GroupKey>,
+}
+
 impl StatResult {
     pub(crate) fn single_domain(
         owner: &ElementRef,
@@ -276,32 +308,50 @@ impl StatResult {
         columns: Vec<(StatField, DataPayload)>,
         members: Vec<Option<SourceMembers>>,
     ) -> Result<Self> {
-        let mut components = Vec::new();
-        let mut fields = Vec::new();
+        Self::from_domains(
+            owner,
+            [StatDomainInput {
+                columns,
+                members,
+                group: group.cloned(),
+            }],
+        )
+    }
+
+    pub(crate) fn from_domains(
+        owner: &ElementRef,
+        inputs: impl IntoIterator<Item = StatDomainInput>,
+    ) -> Result<Self> {
+        let mut fields: Vec<StatFieldInfo> = Vec::new();
         let mut values = Vec::new();
-        crate::data::source::reserve_source(&mut components, columns.len())?;
-        crate::data::source::reserve_source(&mut fields, columns.len())?;
-        crate::data::source::reserve_source(&mut values, columns.len())?;
-        for (field, value) in &columns {
-            if columns
-                .iter()
-                .filter(|(candidate, _)| candidate == field)
-                .count()
-                != 1
-            {
-                return Err(Error::Render("duplicate field in scientific result".into()));
-            }
-            components.push(DataComponentInfo::scientific(field.name(), value)?);
-        }
         let mut domains = ResultDomains::default();
-        let reference = domains.push(owner, group, components, members)?;
-        for (field, value) in columns {
-            fields.push(StatFieldInfo {
-                field,
-                domain: reference.clone(),
-                value_type: value.value_type(),
-            });
-            values.push(value);
+        for input in inputs {
+            let mut components = Vec::new();
+            crate::data::source::reserve_source(&mut components, input.columns.len())?;
+            crate::data::source::reserve_source(&mut fields, input.columns.len())?;
+            crate::data::source::reserve_source(&mut values, input.columns.len())?;
+            for (field, value) in &input.columns {
+                if fields.iter().any(|candidate| candidate.field == *field)
+                    || input
+                        .columns
+                        .iter()
+                        .filter(|(candidate, _)| candidate == field)
+                        .count()
+                        != 1
+                {
+                    return Err(Error::Render("duplicate field in scientific result".into()));
+                }
+                components.push(DataComponentInfo::scientific(field.name(), value)?);
+            }
+            let reference = domains.push(owner, input.group.as_ref(), components, input.members)?;
+            for (field, value) in input.columns {
+                fields.push(StatFieldInfo {
+                    field,
+                    domain: reference.clone(),
+                    value_type: value.value_type(),
+                });
+                values.push(value);
+            }
         }
         Ok(Self(crate::data::source::source_arc(StatData {
             fields,
@@ -374,6 +424,8 @@ pub enum ScientificResult {
     ProbabilityPlot(crate::plots::ProbabilityPlotResult),
     /// Actual fitted model parameters, predictions and observation diagnostics.
     Fit(crate::stats::FitResult),
+    /// Actual owning statistical fields.
+    Stat(StatResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

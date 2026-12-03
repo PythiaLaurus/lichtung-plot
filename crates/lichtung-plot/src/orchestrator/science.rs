@@ -102,6 +102,42 @@ pub(crate) fn collect(
                 )?;
                 push_result(&mut results, layer, None, ScientificResult::Fit(value))?;
             }
+            PreparedFamily::Bars { kind, marks, .. } => {
+                let layer = primary(source, &panel)?;
+                let axis = usize::from(matches!(
+                    kind,
+                    crate::plots::PlotKind::HorizontalBar
+                        | crate::plots::PlotKind::StackedHorizontalBar
+                ));
+                let categories = &registered
+                    .axes
+                    .categories(axis)
+                    .expect("actual bar categories")
+                    .raw;
+                let value = marks.scientific_result(
+                    registered.source,
+                    registered.data(operation)?,
+                    &layer,
+                    categories,
+                    &marks.series,
+                )?;
+                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
+            }
+            PreparedFamily::Interaction(marks) => {
+                let layer = primary(source, &panel)?;
+                let conditions = &registered
+                    .axes
+                    .categories(0)
+                    .expect("actual interaction conditions")
+                    .raw;
+                let value = marks.scientific_result(registered.source, &layer, conditions)?;
+                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
+            }
+            PreparedFamily::Waterfall(marks) => {
+                let layer = primary(source, &panel)?;
+                let value = marks.scientific_result(registered.source, &layer)?;
+                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
+            }
             _ => {}
         }
     }

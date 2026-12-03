@@ -21,6 +21,8 @@ use crate::Error;
 #[cfg(test)]
 use crate::Plot;
 
+mod result;
+
 #[derive(Debug)]
 pub(crate) struct PreparedWaterfall {
     pub(crate) range: (f64, f64),

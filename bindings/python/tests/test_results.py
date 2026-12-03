@@ -570,3 +570,63 @@ def test_supplied_native_result_columns_preserve_complete_group_keys_and_source(
         assert relation.field_key == key
         assert [member.address.value for member in relation.members] == [0, 1, 2]
         assert list(plot.stat_result(group=lp.data.GroupKey.single(key)).fields.values(DensityField.GROUP)) == list(keys)
+
+def test_bar_summary_results_use_actual_reductions_and_explicit_intervals():
+    from lichtung_plot.stats import SummaryField as F
+    for factory in (lp.bar, lp.horizontal_bar):
+        samples = factory(category=["A", "B", "A", "B"], samples=[1., 3., 5., 7.],
+                          error_bar=lp.stats.StandardDeviation())
+        samples.source_rows([10, 20, 30, 40])
+        result = samples.stat_result()
+        assert isinstance(result, lp.stats.StatResult)
+        assert list(result.values(F.X)) == ["A", "B"]
+        assert list(result.values(F.ESTIMATE)) == [3., 5.]
+        assert list(result.values(F.N)) == [2, 2]
+        assert list(result.values(F.LOWER)) == pytest.approx([3.-2**.5*2, 5.-2**.5*2])
+        assert list(result.values(F.UPPER)) == pytest.approx([3.+2**.5*2, 5.+2**.5*2])
+        same = samples.render_with_results().results[0].value
+        assert list(same.values(F.ESTIMATE)) == list(result.values(F.ESTIMATE))
+        for rel, ids in zip(result.members(F.N), ([10, 30], [20, 40])):
+            assert all([m.row_id for m in entry.members] == ids for entry in rel.entries)
+        given = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
+                        lower=result.values(F.LOWER), upper=result.values(F.UPPER))
+        result = given.stat_result()
+        with pytest.raises(lp.DataError):
+            result.values(F.N)
+        assert list(result.values(F.ESTIMATE)) == [3., 5.]
+        assert result.members(F.ESTIMATE)[0].entries
+    # A tiny scientific contribution must not be reconstructed by subtracting
+    # rounded cumulative stack endpoints.
+    for factory in (lp.stacked_bar, lp.stacked_horizontal_bar):
+        result = factory(category=["A", "A", "A"], series=["base", "small", "small"],
+                         value=[1e16, .5, .5]).stat_result()
+        assert list(result.values(F.GROUP)) == ["base", "small"]
+        assert list(result.values(F.ESTIMATE)) == [1e16, 1.]
+        assert list(result.values(F.N)) == [1, 2]
+
+
+def test_interaction_and_waterfall_results_have_real_domains():
+    from lichtung_plot.stats import SummaryField as F, WaterfallField as W
+    interaction = lp.interaction(condition=["A", "B", "A", "B"],
+                                 group=["one", "one", "two", "two"],
+                                 estimate=[1., 2., 3., 4.],
+                                 lower=[0., 1., 2., 3.], upper=[2., 3., 4., 5.])
+    r = interaction.render_with_results().results[0].value
+    assert list(r.values(F.X)) == ["A", "B", "A", "B"]
+    assert list(r.values(F.GROUP)) == ["one", "one", "two", "two"]
+    assert list(r.values(F.LOWER)) == [0., 1., 2., 3.]
+    with pytest.raises(lp.DataError):
+        r.values(F.N)
+    waterfall = lp.waterfall(category=["A", "B", "C"], delta=[2., -1., 4.],
+                             base=10.).source_rows([50, 60, 70])
+    run = waterfall.render_with_results()
+    result = run.results[0].value
+    assert list(result.values(W.DELTA)) == [2., -1., 4.]
+    assert list(result.values(W.START)) == [10., 12., 11.]
+    assert list(result.values(W.END)) == [12., 11., 15.]
+    assert len(result.domains()) == 3
+    starts, ends = result.members(W.START), result.members(W.END)
+    assert starts[0].entries == ()
+    assert [m.row_id for m in starts[2].entries[0].members] == [50, 60]
+    assert [m.row_id for m in ends[2].entries[0].members] == [50, 60, 70]
+    assert len(result.members(W.DELTA)[2].entries) == 2

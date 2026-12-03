@@ -55,16 +55,35 @@ class FitField(_Enum):
     UPPER = "upper"
 
 
+class SummaryField(_Enum):
+    X = "x"
+    GROUP = "group"
+    HUE = "hue"
+    ESTIMATE = "estimate"
+    LOWER = "lower"
+    UPPER = "upper"
+    N = "n"
+
+
+class WaterfallField(_Enum):
+    CATEGORY = "category"
+    DELTA = "delta"
+    START = "start"
+    END = "end"
+
+
 class Kernel(_Enum):
     GAUSSIAN = "gaussian"
 
 
-StatField: _TypeAlias = BinField | DensityField | FitField
+StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField
 FitResponse: _TypeAlias = _NumericValues
-ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult
+ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult
 
 
 __all__ = [
+    "SummaryField",
+    "WaterfallField",
     "DensityField",
     "FitField",
     "Kernel",

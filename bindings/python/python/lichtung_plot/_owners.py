@@ -34,6 +34,7 @@ from ._native import (
     DensityResult,
     ProbabilityPlotResult,
     FitResult,
+    StatResult,
     RenderWithResults,
     InteractionStyle,
     Labels,
@@ -522,6 +523,14 @@ def _apply_wide(
             if method.startswith("facet_") else method + "_columns"
         )
         getattr(owner, name)(*tail)
+
+
+class _StatResult(_Handle):
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> StatResult:
+        """Prepare the actual statistical fields without rendering."""
+        return cast(StatResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
 
 
 class _Hue(_Handle):
@@ -1437,6 +1446,7 @@ class LinePath(
 
 
 class Interaction(
+    _StatResult,
     _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
@@ -1552,6 +1562,7 @@ class Heatmap(
 
 
 class Bar(
+    _StatResult,
     _NumericY, _CategoricalX, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -1565,6 +1576,7 @@ class Bar(
 
 
 class HorizontalBar(
+    _StatResult,
     _NumericX, _CategoricalY, _SeriesRole, _Facet, _Guides, _Annotations,
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
@@ -1582,6 +1594,7 @@ class HorizontalBar(
 
 
 class StackedBar(
+    _StatResult,
     _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -1590,6 +1603,7 @@ class StackedBar(
 
 
 class StackedHorizontalBar(
+    _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):
@@ -1686,6 +1700,7 @@ class Beeswarm(
 
 
 class Waterfall(
+    _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
 ):
     __module__ = "lichtung_plot.plots"

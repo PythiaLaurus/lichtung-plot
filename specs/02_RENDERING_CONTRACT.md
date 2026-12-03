@@ -616,6 +616,15 @@ Owned native numeric/category/key columns can be supplied directly to subsequent
 bindings; their actual original values, source selection and raw key identities
 remain available.
 
+Categorical bar summaries retain the actual mean or signed contribution
+before placement and any explicitly selected interval. Exact observation
+counts are available for sample reductions; supplied estimates do not acquire
+sample counts. Interaction cells retain their actual supplied values and
+group identities. Waterfall deltas and their cumulative start and end values
+have distinct scientific member domains: starts depend on preceding
+contributions, ends include the current contribution. Their ordered prefix
+relations share the original immutable member storage.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.

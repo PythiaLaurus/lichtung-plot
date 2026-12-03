@@ -932,6 +932,7 @@ pub struct SourceMembersEntry {
     domain: DataDomainInfo,
     field_key: Option<RawKey>,
     members: Option<Arc<[SourceMember]>>,
+    member_limit: Option<usize>,
 }
 
 impl SourceMembersEntry {
@@ -949,7 +950,9 @@ impl SourceMembersEntry {
     }
     /// Original related members, distinct from unavailable relation.
     pub fn members(&self) -> Option<&[SourceMember]> {
-        self.members.as_deref()
+        self.members
+            .as_deref()
+            .map(|members| &members[..self.member_limit.unwrap_or(members.len())])
     }
 }
 
@@ -959,25 +962,68 @@ pub struct SourceMembers {
     entries: Arc<[SourceMembersEntry]>,
 }
 
+#[derive(Default)]
+struct MemberAccumulator {
+    entries: Vec<(SourceMembersEntry, Vec<SourceMember>)>,
+}
+
+impl MemberAccumulator {
+    fn append(&mut self, domain: &DataDomainInfo, slot: usize) -> Result<()> {
+        domain.resolve(&MemberAddress::Slot(slot))?;
+        for component in domain.components() {
+            crate::operation::work(1)?;
+            let Some(entry) = component.origin(domain, slot) else {
+                continue;
+            };
+            let index = self.entries.iter().position(|(current, _)| {
+                current.source == entry.source
+                    && current.domain.reference == entry.domain.reference
+                    && current.field_key == entry.field_key
+            });
+            let index = if let Some(index) = index {
+                index
+            } else {
+                super::source::reserve_source(&mut self.entries, 1)?;
+                let index = self.entries.len();
+                self.entries.push((entry.clone(), Vec::new()));
+                index
+            };
+            if let Some(members) = entry.members() {
+                let retained = &mut self.entries[index].1;
+                if retained.capacity() - retained.len() < members.len() {
+                    super::source::reserve_source(retained, retained.len().max(members.len()))?;
+                }
+                retained.extend_from_slice(members);
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self) -> Result<SourceMembers> {
+        let entries =
+            super::source::collect_source(self.entries.into_iter().map(|(mut entry, members)| {
+                entry.members = Some(members.into());
+                Ok(entry)
+            }))?;
+        Ok(SourceMembers {
+            entries: entries.into(),
+        })
+    }
+}
+
 impl SourceMembers {
     pub(crate) fn from_slots(
         values: &[&DataValue],
-        slots: impl IntoIterator<Item = usize> + Clone,
+        slots: impl IntoIterator<Item = usize>,
     ) -> Result<Self> {
-        let mut domains = Vec::new();
-        for value in values {
-            let domain = value.info.domain().ok_or_else(|| {
-                Error::Render("scientific input has no unique member domain".into())
-            })?;
-            domains.push(
-                value
-                    .info
-                    .domains
-                    .iter()
-                    .find(|info| info.reference() == domain)
-                    .expect("actual original domain"),
-            );
-        }
+        let domains = super::source::collect_source(values.iter().map(|value| {
+            let [domain] = value.info.domains.as_ref() else {
+                return Err(Error::Render(
+                    "scientific input has no unique member domain".into(),
+                ));
+            };
+            Ok(domain)
+        }))?;
         Self::from_domains(&domains, slots)
     }
 
@@ -985,52 +1031,63 @@ impl SourceMembers {
         domains: &[&DataDomainInfo],
         slots: impl IntoIterator<Item = usize>,
     ) -> Result<Self> {
-        let mut entries: Vec<(SourceMembersEntry, Vec<SourceMember>)> = Vec::new();
+        let mut accumulator = MemberAccumulator::default();
         for (index, slot) in slots.into_iter().enumerate() {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
             for domain in domains {
-                domain.resolve(&MemberAddress::Slot(slot))?;
-                for component in domain.components() {
-                    crate::operation::work(1)?;
-                    let Some(entry) = component.origin(domain, slot) else {
-                        continue;
-                    };
-                    let index = entries.iter().position(|(current, _)| {
-                        current.source == entry.source
-                            && current.domain.reference == entry.domain.reference
-                            && current.field_key == entry.field_key
-                    });
-                    let index = if let Some(index) = index {
-                        index
-                    } else {
-                        super::source::reserve_source(&mut entries, 1)?;
-                        let index = entries.len();
-                        entries.push((entry.clone(), Vec::new()));
-                        index
-                    };
-                    if let Some(members) = entry.members() {
-                        let retained = &mut entries[index].1;
-                        if retained.capacity() - retained.len() < members.len() {
-                            super::source::reserve_source(
-                                retained,
-                                retained.len().max(members.len()),
-                            )?;
-                        }
-                        retained.extend_from_slice(members);
-                    }
-                }
+                accumulator.append(domain, slot)?;
             }
         }
-        let entries =
-            super::source::collect_source(entries.into_iter().map(|(mut entry, members)| {
-                entry.members = Some(members.into());
-                Ok(entry)
-            }))?;
-        Ok(Self {
-            entries: entries.into(),
-        })
+        accumulator.finish()
+    }
+
+    pub(crate) fn prefixes(value: &DataValue, slots: &[usize]) -> Result<Vec<Self>> {
+        let [domain] = value.info.domains.as_ref() else {
+            return Err(Error::Render(
+                "cumulative input has no unique member domain".into(),
+            ));
+        };
+        let mut accumulator = MemberAccumulator::default();
+        let mut counts = Vec::new();
+        super::source::reserve_source(
+            &mut counts,
+            slots
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| Error::Render("cumulative member length overflow".into()))?,
+        )?;
+        counts.push(Vec::new());
+        for (index, &slot) in slots.iter().enumerate() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            accumulator.append(domain, slot)?;
+            counts.push(super::source::collect_source(
+                accumulator
+                    .entries
+                    .iter()
+                    .map(|(_, members)| Ok(members.len())),
+            )?);
+        }
+        let all = accumulator.finish()?;
+        super::source::collect_source(counts.into_iter().map(|counts| {
+            let entries = super::source::collect_source(
+                all.entries
+                    .iter()
+                    .zip(counts)
+                    .filter(|(_, count)| *count != 0)
+                    .map(|(entry, count)| {
+                        let mut entry = entry.clone();
+                        entry.member_limit = Some(count);
+                        Ok(entry)
+                    }),
+            )?;
+            Ok(Self {
+                entries: entries.into(),
+            })
+        }))
     }
 
     /// Ordered actual source and domain relations.
@@ -1179,6 +1236,7 @@ impl DataComponentInfo {
                 keys: None,
                 components: Arc::from([component]),
             },
+            member_limit: None,
             members: Some(Arc::from([SourceMember {
                 address,
                 key,

@@ -38,6 +38,8 @@ struct Trace {
     line_alpha: Option<ResolvedAlpha>,
 }
 
+mod result;
+
 #[derive(Debug)]
 pub(crate) struct PreparedInteraction {
     pub(crate) range: (f64, f64),

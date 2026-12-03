@@ -298,6 +298,30 @@ pub(crate) fn intrinsic_body_minimum(
 }
 
 /// A prepared bar or stacked-bar segment in data coordinates.
+mod result;
+
+#[derive(Debug, Clone)]
+struct BarScientific {
+    value: f64,
+    slots: std::sync::Arc<[usize]>,
+}
+
+fn retain_scientific_slot(slots: &mut Vec<usize>, capture: bool, row: usize) -> Result<(), Error> {
+    if capture {
+        if slots.len() == slots.capacity() {
+            crate::data::source::reserve_source(slots, slots.len().max(1))?;
+        }
+        slots.push(row);
+    }
+    Ok(())
+}
+
+fn first_scientific_slot(capture: bool, row: usize) -> Result<Vec<usize>, Error> {
+    let mut slots = Vec::new();
+    retain_scientific_slot(&mut slots, capture, row)?;
+    Ok(slots)
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBar {
     /// Index into the owning categorical axis's raw domain.
@@ -314,6 +338,7 @@ pub(crate) struct PreparedBar {
     pub(crate) nonzero: bool,
     /// Optional explicit lower and upper interval endpoints around `end`.
     pub(crate) interval: Option<(f64, f64)>,
+    scientific: Option<BarScientific>,
     pub(crate) line_alpha: Option<ResolvedAlpha>,
     pub(crate) fill_alpha: Option<ResolvedAlpha>,
 }
@@ -867,6 +892,7 @@ pub(crate) fn validate_attached_text(
 
 #[derive(Clone, Copy)]
 struct BarSummaryInput<'a> {
+    capture: bool,
     units: Option<&'a [String]>,
     input: &'a BarInput,
     facet_identity: &'a FacetIdentity,
@@ -875,6 +901,7 @@ struct BarSummaryInput<'a> {
 struct FacetIdentity(Vec<(String, String)>);
 
 struct SingleBarCell {
+    slots: Vec<usize>,
     category_index: usize,
     hue_key: Option<CategoryKey>,
     values: Vec<f64>,
@@ -882,6 +909,7 @@ struct SingleBarCell {
 }
 
 struct GroupedBarCell {
+    slots: Vec<usize>,
     category_index: usize,
     series_index: usize,
     hue_key: Option<CategoryKey>,
@@ -1021,6 +1049,7 @@ fn prepare_core(
     let facet_identity = facet_identity(chart, data)?;
     let summary = || -> Result<_, Error> {
         Ok(BarSummaryInput {
+            capture: data.source_resources().captures_results(),
             units: units.as_deref(),
             input: chart
                 .bar_input()
@@ -1048,7 +1077,15 @@ fn prepare_core(
             let groups = channels
                 .groups
                 .ok_or_else(|| Error::Data("stacked bar requires a series column".into()))?;
-            prepare_stacked(categories, groups, hues, values, group_order, hue_order)
+            prepare_stacked(
+                categories,
+                groups,
+                hues,
+                values,
+                group_order,
+                hue_order,
+                data.source_resources().captures_results(),
+            )
         }
     }?;
     apply_category_order(
@@ -1665,6 +1702,7 @@ fn prepare_single(
             let cell = &mut groups[index];
             crate::data::source::reserve_source(&mut cell.values, 1)?;
             cell.values.push(value);
+            retain_scientific_slot(&mut cell.slots, summary.capture, row)?;
             if let Some(units) = summary.units {
                 crate::data::source::reserve_source(&mut cell.units, 1)?;
                 cell.units
@@ -1673,6 +1711,7 @@ fn prepare_single(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(SingleBarCell {
+                slots: first_scientific_slot(summary.capture, row)?,
                 category_index,
                 hue_key,
                 values: crate::data::source::collect_source(std::iter::once(Ok(value)))?,
@@ -1694,7 +1733,7 @@ fn prepare_single(
 
     let mut bars = Vec::new();
     crate::data::source::reserve_source(&mut bars, groups.len())?;
-    for cell in &groups {
+    for cell in groups {
         let category = &category_levels[cell.category_index];
         let (value, interval) = summarize(
             &cell.values,
@@ -1707,11 +1746,15 @@ fn prepare_single(
         bars.push(PreparedBar {
             category_index: cell.category_index,
             series_index: None,
-            hue_key: cell.hue_key.clone(),
+            hue_key: cell.hue_key,
             start: 0.0,
             end: value,
             nonzero: value != 0.0,
             interval,
+            scientific: summary.capture.then(|| BarScientific {
+                value,
+                slots: cell.slots.into(),
+            }),
             line_alpha: None,
             fill_alpha: None,
         });
@@ -1735,6 +1778,10 @@ fn prepare_single(
 #[expect(
     clippy::type_complexity,
     reason = "original build outputs move directly into their axis and policy owners without a retained wrapper"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one grouped reduction retains actual values and optional original slot indices"
 )]
 fn prepare_grouped(
     categories: Vec<String>,
@@ -1772,6 +1819,7 @@ fn prepare_grouped(
             let cell = &mut groups[index];
             crate::data::source::reserve_source(&mut cell.values, 1)?;
             cell.values.push(value);
+            retain_scientific_slot(&mut cell.slots, summary.capture, row)?;
             if let Some(units) = summary.units {
                 crate::data::source::reserve_source(&mut cell.units, 1)?;
                 cell.units
@@ -1780,6 +1828,7 @@ fn prepare_grouped(
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
             groups.push(GroupedBarCell {
+                slots: first_scientific_slot(summary.capture, row)?,
                 category_index,
                 series_index,
                 hue_key,
@@ -1825,6 +1874,10 @@ fn prepare_grouped(
             end: value,
             nonzero: value != 0.0,
             interval,
+            scientific: summary.capture.then(|| BarScientific {
+                value,
+                slots: cell.slots.into(),
+            }),
             line_alpha: None,
             fill_alpha: None,
         });
@@ -1861,6 +1914,7 @@ fn prepare_stacked(
     values: Vec<f64>,
     series_order: Vec<String>,
     hue_order: Vec<String>,
+    capture: bool,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
     if categories.len() != series.len() || categories.len() != values.len() {
         return Err(Error::Data(
@@ -1870,7 +1924,7 @@ fn prepare_stacked(
     let mut category_levels = Vec::new();
     let mut series_levels = series_order;
     let mut hue_levels = hue_order;
-    let mut groups: Vec<(usize, usize, Option<CategoryKey>, Vec<f64>)> = Vec::new();
+    let mut groups: Vec<GroupedBarCell> = Vec::new();
 
     for (row, ((category, series_label), value)) in
         categories.into_iter().zip(series).zip(values).enumerate()
@@ -1881,46 +1935,66 @@ fn prepare_stacked(
             hues,
             row,
             &mut hue_levels,
-            groups.iter().filter_map(|(_, _, key, _)| key.as_ref()),
+            groups.iter().filter_map(|cell| cell.hue_key.as_ref()),
         )?;
-        if let Some(index) = crate::data::source::source_position(&groups, |(c, s, _, _)| {
-            *c == category_index && *s == series_index
+        if let Some(index) = crate::data::source::source_position(&groups, |cell| {
+            cell.category_index == category_index && cell.series_index == series_index
         }) {
-            let (_, _, _, values) = &mut groups[index];
-            crate::data::source::reserve_source(values, 1)?;
-            values.push(value);
+            let cell = &mut groups[index];
+            crate::data::source::reserve_source(&mut cell.values, 1)?;
+            cell.values.push(value);
+            retain_scientific_slot(&mut cell.slots, capture, row)?;
         } else {
             crate::data::source::reserve_source(&mut groups, 1)?;
-            groups.push((
+            groups.push(GroupedBarCell {
+                slots: first_scientific_slot(capture, row)?,
                 category_index,
                 series_index,
                 hue_key,
-                crate::data::source::collect_source(std::iter::once(Ok(value)))?,
-            ));
+                values: crate::data::source::collect_source(std::iter::once(Ok(value)))?,
+                units: Vec::new(),
+            });
         }
     }
     if groups.is_empty() {
         return Err(Error::Data("bar: no groups".into()));
     }
-    let sums = crate::data::source::collect_source(groups.into_iter().map(
-        |(category_index, series_index, hue_key, values)| {
-            stable_sum(&values).map_or_else(
-                |error| {
-                    Err(match error {
-                        Error::Data(reason) => Error::Data(
-                            format!(
-                                "bar: stacked category {:?}, series {:?} {reason}",
-                                category_levels[category_index], series_levels[series_index]
-                            )
-                            .into(),
-                        ),
-                        error => error,
-                    })
-                },
-                |sum| Ok((category_index, series_index, hue_key, sum)),
-            )
-        },
-    ))?;
+    let sums = crate::data::source::collect_source(groups.into_iter().map(|cell| {
+        let GroupedBarCell {
+            category_index,
+            series_index,
+            hue_key,
+            values,
+            slots,
+            ..
+        } = cell;
+        stable_sum(&values).map_or_else(
+            |error| {
+                Err(match error {
+                    Error::Data(reason) => Error::Data(
+                        format!(
+                            "bar: stacked category {:?}, series {:?} {reason}",
+                            category_levels[category_index], series_levels[series_index]
+                        )
+                        .into(),
+                    ),
+                    error => error,
+                })
+            },
+            |sum| {
+                Ok((
+                    category_index,
+                    series_index,
+                    hue_key,
+                    sum,
+                    capture.then(|| BarScientific {
+                        value: sum,
+                        slots: slots.into(),
+                    }),
+                ))
+            },
+        )
+    }))?;
 
     let mut positive_offsets =
         crate::data::source::collect_source((0..category_levels.len()).map(|_| Ok(0.0)))?;
@@ -1930,12 +2004,12 @@ fn prepare_stacked(
     crate::data::source::reserve_source(&mut bars, sums.len())?;
     for series_index in 0..series_levels.len() {
         for category_index in 0..category_levels.len() {
-            let Some(index) = crate::data::source::source_position(&sums, |(c, s, _, _)| {
+            let Some(index) = crate::data::source::source_position(&sums, |(c, s, _, _, _)| {
                 *c == category_index && *s == series_index
             }) else {
                 continue;
             };
-            let (_, _, hue_key, value) = &sums[index];
+            let (_, _, hue_key, value, scientific) = &sums[index];
             let (start, end) = if *value >= 0.0 {
                 let start = positive_offsets[category_index];
                 positive_offsets[category_index] += value;
@@ -1971,6 +2045,7 @@ fn prepare_stacked(
                 end,
                 nonzero: *value != 0.0,
                 interval: None,
+                scientific: scientific.clone(),
                 line_alpha: None,
                 fill_alpha: None,
             });

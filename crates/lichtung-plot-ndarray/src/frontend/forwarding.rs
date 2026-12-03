@@ -412,6 +412,12 @@ stat_result!(Histogram, crate::plots::HistogramResult);
 stat_result!(Density, crate::plots::DensityResult);
 stat_result!(Qq, crate::plots::ProbabilityPlotResult);
 stat_result!(Regression, crate::stats::FitResult);
+stat_result!(Bar, crate::stats::StatResult);
+stat_result!(HorizontalBar, crate::stats::StatResult);
+stat_result!(StackedBar, crate::stats::StatResult);
+stat_result!(StackedHorizontalBar, crate::stats::StatResult);
+stat_result!(Interaction, crate::stats::StatResult);
+stat_result!(Waterfall, crate::stats::StatResult);
 
 impl PlotAdapter<'_, kind::Density> {
     /// Prepare the actual selected original group of a density panel.
