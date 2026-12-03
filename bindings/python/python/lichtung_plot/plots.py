@@ -1,6 +1,9 @@
 """Exact plot-family handles and their specialized policies."""
 
+from enum import Enum as _Enum
+
 from ._native import (
+    RaincloudGeometry,
     HistogramBinsData,
     HistogramGeometry,
     HistogramKde,
@@ -35,7 +38,37 @@ from ._owners import (
     Waterfall,
 )
 
+class PlotKind(_Enum):
+    SCATTER = "scatter"
+    HISTOGRAM = "histogram"
+    DENSITY = "density"
+    QQ = "qq"
+    POINT_INTERVAL = "point_interval"
+    LINE = "line"
+    TRAJECTORY = "trajectory"
+    LINE_PATH = "line_path"
+    INTERACTION = "interaction"
+    COEFFICIENT = "coefficient"
+    FOREST = "forest"
+    DUMBBELL = "dumbbell"
+    HEATMAP = "heatmap"
+    BAR = "bar"
+    HORIZONTAL_BAR = "horizontal_bar"
+    STACKED_BAR = "stacked_bar"
+    STACKED_HORIZONTAL_BAR = "stacked_horizontal_bar"
+    BOXPLOT = "boxplot"
+    VIOLIN = "violin"
+    RAINCLOUD = "raincloud"
+    REGRESSION = "regression"
+    MARGINAL = "marginal"
+    MATRIX = "matrix"
+    BEESWARM = "beeswarm"
+    WATERFALL = "waterfall"
+
+
 __all__ = [
+    "PlotKind",
+    "RaincloudGeometry",
     "Bar",
     "Beeswarm",
     "Boxplot",

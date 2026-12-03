@@ -246,3 +246,61 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.png_with_options(path, options)
     }
 }
+
+// Original role and declaration queries forward the same owning native values.
+impl<K: crate::kind::Marker> PlotAdapter<'_, K> {
+    /// Discover actual original inputs in the native plot.
+    pub fn data_roles(
+        &self,
+    ) -> std::result::Result<Vec<crate::data::DataRoleInfo>, crate::AdapterError> {
+        Ok(self.plot.data_roles()?)
+    }
+
+    /// Inspect original inputs of an actual declaration.
+    pub fn data_roles_at(
+        &self,
+        target: &crate::elements::ElementRef,
+    ) -> std::result::Result<Vec<crate::data::DataRoleInfo>, crate::AdapterError> {
+        Ok(self.plot.data_roles_at(target)?)
+    }
+
+    /// Inspect original inputs of actual declarations in a panel.
+    pub fn data_roles_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> std::result::Result<Vec<crate::data::DataRoleInfo>, crate::AdapterError> {
+        Ok(self.plot.data_roles_in(panel)?)
+    }
+
+    /// Read an actual original input, without source lookup.
+    pub fn data(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> std::result::Result<crate::data::DataValue, crate::AdapterError> {
+        Ok(self.plot.data(selector)?)
+    }
+
+    /// Discover actual native scientific layer declarations.
+    pub fn elements(
+        &self,
+        query: crate::elements::ElementQuery,
+    ) -> std::result::Result<Vec<crate::elements::ElementRef>, crate::AdapterError> {
+        Ok(self.plot.elements(query)?)
+    }
+
+    /// Find an actual native declaration.
+    pub fn element_ref(
+        &self,
+        query: impl Into<crate::elements::ElementQuery>,
+    ) -> std::result::Result<crate::elements::ElementRef, crate::AdapterError> {
+        Ok(self.plot.element_ref(query)?)
+    }
+
+    /// Read an owning native declaration snapshot.
+    pub fn read_element(
+        &self,
+        reference: &crate::elements::ElementRef,
+    ) -> std::result::Result<crate::elements::ElementSnapshot, crate::AdapterError> {
+        Ok(self.plot.read_element(reference)?)
+    }
+}

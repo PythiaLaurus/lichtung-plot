@@ -594,6 +594,37 @@ define_plot_kinds! {
 }
 
 impl PlotKind {
+    /// The canonical name of the actual plot family.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Scatter => "scatter",
+            Self::Histogram => "histogram",
+            Self::Density => "density",
+            Self::Qq => "qq",
+            Self::PointInterval => "point_interval",
+            Self::Line => "line",
+            Self::Trajectory => "trajectory",
+            Self::LinePath => "line_path",
+            Self::Interaction => "interaction",
+            Self::Coefficient => "coefficient",
+            Self::Forest => "forest",
+            Self::Dumbbell => "dumbbell",
+            Self::Heatmap => "heatmap",
+            Self::Bar => "bar",
+            Self::HorizontalBar => "horizontal_bar",
+            Self::StackedBar => "stacked_bar",
+            Self::StackedHorizontalBar => "stacked_horizontal_bar",
+            Self::Boxplot => "boxplot",
+            Self::Violin => "violin",
+            Self::Raincloud => "raincloud",
+            Self::Regression => "regression",
+            Self::Marginal => "marginal",
+            Self::Matrix => "matrix",
+            Self::Beeswarm => "beeswarm",
+            Self::Waterfall => "waterfall",
+        }
+    }
+
     pub(crate) const fn uses_unified_series(self) -> bool {
         matches!(
             self,

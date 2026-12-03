@@ -58,6 +58,19 @@ impl PlotDescription {
         Ok(self.source_row_map())
     }
 
+    pub(crate) fn has_raw_key_axis(&self) -> bool {
+        matches!(
+            self.payload.input.as_ref(),
+            PlotInput::Line {
+                x: AxisValues::Keys(_),
+                ..
+            } | PlotInput::Trajectory {
+                x: AxisValues::Keys(_),
+                ..
+            }
+        )
+    }
+
     pub(crate) fn row_count(&self) -> usize {
         self.payload.input.len()
     }
@@ -225,8 +238,8 @@ impl PlotDescription {
                 .map(DataColumn::Category)
                 .or_else(|| match self.payload.input.as_ref() {
                     PlotInput::Matrix { variables } => variables
-                        .iter()
-                        .find(|values| values.name() == key)
+                        .columns()
+                        .find(|values| values.raw_name() == key)
                         .map(DataColumn::Numeric),
                     _ => None,
                 }),
@@ -250,6 +263,7 @@ impl PlotDescription {
             PlotInput::Line { x, .. } | PlotInput::Trajectory { x, .. } => match x {
                 AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
                 AxisValues::Category(values) => Some(DataColumn::Category(values)),
+                AxisValues::Keys(_) => None,
             },
             PlotInput::Interaction { condition, .. }
             | PlotInput::Dumbbell {
@@ -406,19 +420,13 @@ impl PlotDescription {
                 DataColumn::Numeric(input.values()),
                 DataColumn::Category(term),
             ],
-            PlotInput::Line { x, y } => {
-                let x = match x {
-                    AxisValues::Numeric(values) => DataColumn::Numeric(values),
-                    AxisValues::Category(values) => DataColumn::Category(values),
-                };
-                vec![x, DataColumn::Numeric(y)]
-            }
-            PlotInput::Trajectory { x, y, group } => {
-                let x = match x {
-                    AxisValues::Numeric(values) => DataColumn::Numeric(values),
-                    AxisValues::Category(values) => DataColumn::Category(values),
-                };
-                vec![x, DataColumn::Numeric(y), DataColumn::Category(group)]
+            PlotInput::Line { y, .. } | PlotInput::Trajectory { y, .. } => {
+                let mut columns = self.x_data_column().into_iter().collect::<Vec<_>>();
+                columns.push(DataColumn::Numeric(y));
+                if let PlotInput::Trajectory { group, .. } = self.payload.input.as_ref() {
+                    columns.push(DataColumn::Category(group));
+                }
+                columns
             }
             PlotInput::LinePath { x, y, group } => {
                 let mut columns = vec![DataColumn::Numeric(x), DataColumn::Numeric(y)];
@@ -493,7 +501,9 @@ impl PlotDescription {
                     vec![DataColumn::Category(input.0), DataColumn::Numeric(input.1)]
                 })
             }
-            PlotInput::Matrix { variables } => variables.iter().map(DataColumn::Numeric).collect(),
+            PlotInput::Matrix { variables } => {
+                variables.columns().map(DataColumn::Numeric).collect()
+            }
             PlotInput::Waterfall { labels, deltas, .. } => {
                 vec![DataColumn::Category(labels), DataColumn::Numeric(deltas)]
             }
@@ -1198,7 +1208,7 @@ impl PlotDescription {
         self.root_size
     }
 
-    pub(crate) fn matrix_variables(&self) -> Option<&[crate::NumericValues]> {
+    pub(crate) fn matrix_variables(&self) -> Option<&crate::data::VariableValues> {
         match self.payload.input.as_ref() {
             PlotInput::Matrix { variables } => Some(variables),
             _ => None,

@@ -423,6 +423,7 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
                 .retain_category(column, 1)
                 .map_err(crate::native_error)?,
         ),
+        _ => return Err(PyTypeError::new_err("unsupported coordinate input type")),
     })
 }
 

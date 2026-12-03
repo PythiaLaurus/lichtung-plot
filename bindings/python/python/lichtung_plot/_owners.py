@@ -17,7 +17,9 @@ from typing import (
 )
 
 from . import _native
-from .data import Wide, _UNSET
+from .data import DataRole, DataSelector, Wide, _UNSET
+from .elements import LayerSlot
+from .layout import PanelPath
 from .scales import Alpha, AlphaValues
 from ._native import (
     CategoricalColorScale,
@@ -215,6 +217,22 @@ class Plot(_Handle):
 
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
+
+    def elements(self, *, slot: LayerSlot | int | None = None, panel: PanelPath | None = None) -> tuple[_native.ElementRef, ...]:
+        return self._owner.elements(slot=slot, panel=panel)
+
+    def element_ref(self, target: LayerSlot | int | None = None, /, *, panel: PanelPath | None = None) -> _native.ElementRef:
+        return self._owner.element_ref(target, panel=panel)
+
+    def read_element(self, reference: _native.ElementRef, /) -> _native.Layer:
+        return self._owner.read_element(reference)
+
+    def data_roles(self, *, target: _native.ElementRef | None = None, panel: PanelPath | None = None,
+                   role: DataRole | None = None) -> tuple[_native.DataRoleInfo, ...]:
+        return self._owner.data_roles(target=target, panel=panel, role=role)
+
+    def data(self, role: DataSelector, /) -> _native.DataValue:
+        return self._owner.data(role)
 
     def source_rows(self: _P, values: _SourceRowsInput | Wide[_SourceRowsInput]) -> _P:
         _apply_wide(self._owner, "source_rows", values)
@@ -2259,6 +2277,22 @@ class Canvas:
 
     def copy(self) -> Canvas:
         return Canvas._from_owner(self._owner.copy())
+
+    def elements(self, *, slot: LayerSlot | int | None = None, panel: PanelPath | None = None) -> tuple[_native.ElementRef, ...]:
+        return self._owner.elements(slot=slot, panel=panel)
+
+    def element_ref(self, target: LayerSlot | int | None = None, /, *, panel: PanelPath | None = None) -> _native.ElementRef:
+        return self._owner.element_ref(target, panel=panel)
+
+    def read_element(self, reference: _native.ElementRef, /) -> _native.Layer:
+        return self._owner.read_element(reference)
+
+    def data_roles(self, *, target: _native.ElementRef | None = None, panel: PanelPath | None = None,
+                   role: DataRole | None = None) -> tuple[_native.DataRoleInfo, ...]:
+        return self._owner.data_roles(target=target, panel=panel, role=role)
+
+    def data(self, role: DataSelector, /) -> _native.DataValue:
+        return self._owner.data(role)
 
     def labels(self, labels: Labels) -> Canvas:
         self._owner.labels(labels)

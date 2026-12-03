@@ -1,7 +1,9 @@
 //! Owned readback of supplied histogram components.
 
-use super::data::PyNumericValues;
-use lichtung_plot::plots::{HistogramBinsData, HistogramGeometry, HistogramKde, HistogramRugData};
+use super::data::{PyCategoryValues, PyNumericValues};
+use lichtung_plot::plots::{
+    HistogramBinsData, HistogramGeometry, HistogramKde, HistogramRugData, RaincloudGeometry,
+};
 use pyo3::prelude::*;
 
 #[pyclass(
@@ -53,8 +55,8 @@ impl PyHistogramBinsData {
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
-struct PyHistogramKde {
-    native: HistogramKde,
+pub(crate) struct PyHistogramKde {
+    pub(crate) native: HistogramKde,
 }
 
 #[pymethods]
@@ -150,9 +152,121 @@ impl PyHistogramGeometry {
     }
 }
 
+/// Read the actual three original supplied raincloud components.
+#[pyclass(
+    name = "RaincloudGeometry",
+    module = "lichtung_plot.plots",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyRaincloudGeometry {
+    pub(crate) native: RaincloudGeometry,
+}
+
+#[pymethods]
+impl PyRaincloudGeometry {
+    #[getter]
+    fn category_dimension(&self) -> &str {
+        &self.native.category_dimension
+    }
+
+    #[getter]
+    fn value_dimension(&self) -> &str {
+        &self.native.value_dimension
+    }
+
+    #[getter]
+    fn hue_dimension(&self) -> Option<&str> {
+        self.native.hue_dimension.as_deref()
+    }
+    #[getter]
+    fn category(&self) -> PyCategoryValues {
+        PyCategoryValues {
+            native: self.native.category.clone(),
+        }
+    }
+    #[getter]
+    fn density_category(&self) -> PyCategoryValues {
+        PyCategoryValues {
+            native: self.native.density_category.clone(),
+        }
+    }
+    #[getter]
+    fn point_category(&self) -> PyCategoryValues {
+        PyCategoryValues {
+            native: self.native.point_category.clone(),
+        }
+    }
+    #[getter]
+    fn hue(&self) -> Option<PyCategoryValues> {
+        self.native
+            .hue
+            .clone()
+            .map(|native| PyCategoryValues { native })
+    }
+    #[getter]
+    fn density_hue(&self) -> Option<PyCategoryValues> {
+        self.native
+            .density_hue
+            .clone()
+            .map(|native| PyCategoryValues { native })
+    }
+    #[getter]
+    fn point_hue(&self) -> Option<PyCategoryValues> {
+        self.native
+            .point_hue
+            .clone()
+            .map(|native| PyCategoryValues { native })
+    }
+    #[getter]
+    fn q1(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.q1.clone(),
+        }
+    }
+    #[getter]
+    fn median(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.median.clone(),
+        }
+    }
+    #[getter]
+    fn q3(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.q3.clone(),
+        }
+    }
+    #[getter]
+    fn density_y(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.density_y.clone(),
+        }
+    }
+    #[getter]
+    fn normalized_width(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.normalized_width.clone(),
+        }
+    }
+    #[getter]
+    fn point_y(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.point_y.clone(),
+        }
+    }
+    #[getter]
+    fn normalized_strip(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.normalized_strip.clone(),
+        }
+    }
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyHistogramBinsData>()?;
     module.add_class::<PyHistogramKde>()?;
     module.add_class::<PyHistogramRugData>()?;
+    module.add_class::<PyRaincloudGeometry>()?;
     module.add_class::<PyHistogramGeometry>()
 }

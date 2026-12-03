@@ -39,6 +39,10 @@
   independently of missing slots.
 - Estimate availability retains its original Boolean or categorical
   declaration, ordered mapping and source capture.
+- Original input roles, immutable layer snapshots, and source member
+  relations are readable across all current native plot families and Canvas
+  placements, including wide variables, supplied histogram and raincloud
+  geometry, and explicit opacity bindings.
 - Python supplied significance results use one attached or pairwise setter,
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`

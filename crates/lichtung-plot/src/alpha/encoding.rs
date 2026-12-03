@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::{collect_input, numeric_key, validated_alpha, validated_name, AlphaValues};
 use crate::data::source::{collect_source, copy_source_string, sort_source_by, source_arc};
 use crate::{
-    data::{Bounds, KeyColumns, NamedKeyValues},
+    data::{Bounds, KeyColumns, NamedKeyValues, RawKey, RawKeyValues},
     CategoryValues, Error, Result,
 };
 
@@ -52,6 +52,7 @@ impl Eq for Binding {}
 #[derive(Debug)]
 struct SelectorTable {
     columns: KeyColumns,
+    member_keys: Option<RawKeyValues>,
     fields: Vec<String>,
     rows: Vec<Vec<String>>,
     order: Vec<usize>,
@@ -61,6 +62,7 @@ struct SelectorTable {
 struct BinTable {
     facets: SelectorTable,
     original_bounds: Bounds,
+    member_keys: RawKeyValues,
     bounds: Vec<[u64; 2]>,
     order: Vec<usize>,
 }
@@ -172,7 +174,7 @@ impl AlphaEncoding {
         keys: impl IntoIterator<Item = CategoryValues>,
         values: AlphaValues,
     ) -> Result<Self> {
-        let table = SelectorTable::new(keys, values.len())?;
+        let mut table = SelectorTable::new(keys, values.len())?;
         if table.fields.is_empty() {
             return Err(Error::Data(
                 "keyed alpha requires at least one selector field".into(),
@@ -187,6 +189,20 @@ impl AlphaEncoding {
                 "keyed alpha contains duplicate selector tuples".into(),
             ));
         }
+        table.member_keys = Some(RawKeyValues::new(
+            "alpha keys",
+            (0..values.len()).map(|slot| {
+                let keys = table
+                    .columns
+                    .row_keys(slot)
+                    .expect("validated actual selector row");
+                if let [key] = keys.as_slice() {
+                    key.clone()
+                } else {
+                    RawKey::Tuple(keys)
+                }
+            }),
+        )?);
         Ok(Self {
             binding: Binding::Keyed(source_arc(table)?, values),
         })
@@ -235,17 +251,54 @@ impl AlphaEncoding {
                 "alpha bins contain duplicate exact interval/facet keys".into(),
             ));
         }
+        let member_keys = RawKeyValues::new(
+            "alpha bins",
+            (0..values.len()).map(|slot| {
+                let mut key = vec![
+                    RawKey::Float(
+                        original_bounds
+                            .lower()
+                            .get(slot)
+                            .flatten()
+                            .expect("validated lower bound"),
+                    ),
+                    RawKey::Float(
+                        original_bounds
+                            .upper()
+                            .get(slot)
+                            .flatten()
+                            .expect("validated upper bound"),
+                    ),
+                ];
+                key.extend(
+                    facets
+                        .columns
+                        .row_keys(slot)
+                        .expect("validated actual selector row"),
+                );
+                RawKey::Tuple(key)
+            }),
+        )?;
         Ok(Self {
             binding: Binding::Bins(
                 source_arc(BinTable {
                     facets,
                     original_bounds,
+                    member_keys,
                     bounds,
                     order,
                 })?,
                 values,
             ),
         })
+    }
+
+    pub(crate) fn member_keys(&self) -> Option<&RawKeyValues> {
+        match &self.binding {
+            Binding::Keyed(table, _) => table.member_keys.as_ref(),
+            Binding::Bins(table, _) => Some(&table.member_keys),
+            _ => None,
+        }
     }
 
     /// Whether this binding uses the normal role/exact alpha without mapped values.
@@ -386,6 +439,7 @@ impl SelectorTable {
         sort_source_by(&mut order, |a, b| rows[*a].cmp(&rows[*b]));
         Ok(Self {
             columns: KeyColumns::new(columns)?,
+            member_keys: None,
             fields,
             rows,
             order,

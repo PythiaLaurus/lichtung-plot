@@ -179,6 +179,14 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     pub(crate) fn with_alpha(mut self, target: AlphaTarget, encoding: AlphaEncoding) -> Self {
         self.description.payload_mut().alpha.set(target, encoding);
+        let role = match target {
+            AlphaTarget::Point => crate::data::DataRole::PointAlpha,
+            AlphaTarget::Line => crate::data::DataRole::LineAlpha,
+            AlphaTarget::Fill => crate::data::DataRole::FillAlpha,
+        };
+        self.description.renew_role(role);
+        self.description
+            .renew_domain(crate::data::DomainSlot::Alpha(role));
         self
     }
 

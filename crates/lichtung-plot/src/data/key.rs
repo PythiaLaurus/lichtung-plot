@@ -52,6 +52,12 @@ impl From<&str> for RawKey {
     }
 }
 
+impl From<&String> for RawKey {
+    fn from(value: &String) -> Self {
+        Self::String(value.clone())
+    }
+}
+
 impl PartialEq for RawKey {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -264,6 +270,14 @@ impl RawKeyValues {
         self.source.info()
     }
 
+    pub(crate) fn vector_source(&self) -> &VectorSource {
+        &self.source
+    }
+
+    pub(crate) fn has_nulls(&self) -> bool {
+        self.codes.iter().any(Option::is_none)
+    }
+
     /// Original source member corresponding to a logical slot.
     #[doc(hidden)]
     pub fn source_slot(&self, index: usize) -> Option<usize> {
@@ -411,6 +425,16 @@ impl KeyColumns {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+    pub(crate) fn row_keys(&self, index: usize) -> Option<Vec<RawKey>> {
+        self.0
+            .iter()
+            .map(|column| match &column.values {
+                KeyValues::Strings(values) => values.get(index)?.map(RawKey::from),
+                KeyValues::Raw(values) => values.get(index)?.cloned(),
+            })
+            .collect()
+    }
+
     /// Find a column by its complete field key.
     pub fn get(&self, key: &RawKey) -> Result<&KeyValues> {
         self.0

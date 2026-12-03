@@ -10,6 +10,7 @@ use super::{
 
 #[derive(Clone)]
 pub(crate) struct PlotDescription {
+    pub(crate) identity: crate::data::InstanceId,
     pub(super) kind: PlotKind,
     pub(super) root_size: crate::layout::RootRequest,
     pub(super) title: crate::Text,
@@ -30,6 +31,10 @@ pub(crate) struct PlotDescription {
 )]
 pub(super) struct SharedPayload {
     pub(super) input: Arc<PlotInput>,
+    pub(super) binding_revisions:
+        std::collections::HashMap<crate::data::DataRole, crate::data::InstanceId>,
+    pub(super) domain_revisions:
+        std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
     pub(super) alpha: crate::alpha::AlphaInputs,
     pub(super) source_rows: Option<SourceRows>,
     pub(super) series: Option<CategoryValues>,
@@ -86,6 +91,7 @@ impl PlotDescription {
 
     pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
         Self {
+            identity: crate::data::InstanceId::new(),
             kind,
             root_size: crate::layout::RootRequest::Natural,
             title: crate::Text::UNSET,
@@ -98,6 +104,8 @@ impl PlotDescription {
             interaction_connectors: None,
             payload: Arc::new(SharedPayload {
                 input: Arc::new(input),
+                binding_revisions: std::collections::HashMap::new(),
+                domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),
                 source_rows: None,
                 series: None,

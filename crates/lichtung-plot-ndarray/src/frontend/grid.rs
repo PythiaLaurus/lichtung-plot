@@ -3,7 +3,7 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{ArraySource, BooleanInput, CategoryInput, ColumnsInput},
-    data::{BindingGeneration, KeyValues, RawKey, RawKeyValues},
+    data::{KeyValues, RawKey, RawKeyValues},
     kind, AdapterError, CategoryValues, NumericValues, Plot,
 };
 
@@ -89,22 +89,13 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
                 "Column",
                 (0..rows).flat_map(|_| (0..width).map(|column| RawKey::Integer(column.into()))),
             )?))?
-            .with_cycled_source(
-                origin
-                    .clone()
-                    .generated(BindingGeneration::GridPosition, vec![width]),
-            )?;
+            .with_cycled_source(origin.clone().generated_grid_axis(1, width))?;
         let y = CategoryValues::new("Row", ys)?
             .with_key_values(KeyValues::Raw(RawKeyValues::new(
                 "Row",
                 (0..rows).flat_map(|row| std::iter::repeat_n(RawKey::Integer(row.into()), width)),
             )?))?
-            .with_repeated_source(
-                origin
-                    .clone()
-                    .generated(BindingGeneration::GridPosition, vec![rows]),
-                width,
-            )?;
+            .with_repeated_source(origin.clone().generated_grid_axis(0, rows), width)?;
         let plot = Plot::heatmap(
             x,
             y,

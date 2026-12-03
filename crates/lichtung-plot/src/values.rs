@@ -216,6 +216,14 @@ impl NumericValues {
         self.source.info()
     }
 
+    pub(crate) fn vector_source(&self) -> &VectorSource {
+        &self.source
+    }
+
+    pub(crate) fn has_nulls(&self) -> bool {
+        !matches!(self.validity, Validity::All)
+    }
+
     /// Original source-row relation for an actual logical slot.
     #[doc(hidden)]
     pub fn source_slot(&self, index: usize) -> Option<usize> {
@@ -493,6 +501,14 @@ impl CategoryValues {
         self.source.info()
     }
 
+    pub(crate) fn vector_source(&self) -> &VectorSource {
+        &self.source
+    }
+
+    pub(crate) fn has_nulls(&self) -> bool {
+        !matches!(self.validity, Validity::All)
+    }
+
     /// Original source row for a logical slot.
     #[doc(hidden)]
     pub fn source_slot(&self, index: usize) -> Option<usize> {
@@ -676,6 +692,14 @@ impl BooleanValues {
     #[doc(hidden)]
     pub fn get_source(&self) -> &DataSourceInfo {
         self.source.info()
+    }
+
+    pub(crate) fn vector_source(&self) -> &VectorSource {
+        &self.source
+    }
+
+    pub(crate) fn has_nulls(&self) -> bool {
+        !matches!(self.validity, Validity::All)
     }
 
     /// Original source row for a logical slot.

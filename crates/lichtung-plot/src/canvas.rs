@@ -36,6 +36,7 @@ use crate::{
     Output, Plot, Theme,
 };
 
+mod data_access;
 mod dependencies;
 mod placement;
 mod plot_text;
@@ -260,6 +261,7 @@ fn validate_header_overlap(
 /// scene per call.
 #[derive(Clone)]
 pub struct Canvas {
+    identity: crate::data::InstanceId,
     guide_text_layouts: [Option<crate::text::TextLayout>; 3],
     rows: usize,
     columns: usize,
@@ -324,6 +326,7 @@ impl Canvas {
             ));
         }
         Ok(Self {
+            identity: crate::data::InstanceId::new(),
             rows,
             guide_text_layouts: [None, None, None],
             columns,

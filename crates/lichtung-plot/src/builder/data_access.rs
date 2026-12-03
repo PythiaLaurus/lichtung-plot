@@ -1,0 +1,844 @@
+//! Original declaration inventory, independent of renderer column aliases.
+
+use super::{Plot, PlotDescription};
+use crate::{
+    alpha::AlphaTarget,
+    data::{
+        self, AxisValues, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
+        DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
+        KeyValues, RawKey, BAR_UNITS,
+    },
+    elements::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerDeclaration, LayerSlot},
+    input::PlotInput,
+    layout::{PanelPath, PanelStep},
+    plots::{HistogramComposite, HistogramGeometry, RaincloudGeometry},
+    BooleanValues, CategoryValues, Error, NumericValues, Result,
+};
+
+use DataRole as Role;
+
+impl PlotDescription {
+    pub(super) fn renew_role(&mut self, role: DataRole) {
+        self.payload_mut()
+            .binding_revisions
+            .insert(role, InstanceId::new());
+    }
+
+    pub(super) fn renew_domain(&mut self, slot: DomainSlot) {
+        self.payload_mut()
+            .domain_revisions
+            .insert(slot, InstanceId::new());
+    }
+
+    pub(crate) fn check_panel(&self, steps: &[PanelStep]) -> Result<()> {
+        let valid = match steps {
+            [] => true,
+            [PanelStep::Facet(cell)] => self.facet_spec().is_some_and(|facet| {
+                if let Some((row, column)) = cell.get_grid() {
+                    facet
+                        .row_values()
+                        .is_some_and(|values| has_facet_key(values, row))
+                        && facet
+                            .column_values()
+                            .is_some_and(|values| has_facet_key(values, column))
+                } else if let Some(level) = cell.get_single() {
+                    let single = match (
+                        facet.row_values(),
+                        facet.column_values(),
+                        facet.wrap_values(),
+                    ) {
+                        (Some(values), None, None)
+                        | (None, Some(values), None)
+                        | (None, None, Some(values)) => Some(values),
+                        _ => None,
+                    };
+                    single.is_some_and(|values| has_facet_key(values, level))
+                } else {
+                    false
+                }
+            }),
+            [PanelStep::Matrix(x, y)] => self
+                .matrix_variables()
+                .is_some_and(|variables| variables.get(x).is_ok() && variables.get(y).is_ok()),
+            [PanelStep::Marginal(_)] => {
+                matches!(self.payload.input.as_ref(), PlotInput::Marginal { .. })
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(Error::Data(format!(
+                "no actual panel at {:?}",
+                PanelPath::from_steps(steps)
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn layer_refs(
+        &self,
+        root: &InstanceId,
+        placement: &InstanceId,
+        declaring_panel: &PanelPath,
+        panel: &PanelPath,
+        slot: Option<LayerSlot>,
+    ) -> Vec<ElementRef> {
+        let mut references = Vec::new();
+        let mut push = |current, instance| {
+            if slot.is_none() || slot == Some(current) {
+                references.push(ElementRef::layer(
+                    root,
+                    placement,
+                    instance,
+                    current,
+                    panel,
+                    declaring_panel,
+                ));
+            }
+        };
+        push(LayerSlot::Primary, placement);
+        for (index, layer) in self.payload.point_layers.iter().enumerate() {
+            push(LayerSlot::Added(index), &layer.identity);
+        }
+        for (index, layer) in self.payload.bar_point_layers.iter().enumerate() {
+            push(
+                LayerSlot::Added(self.payload.point_layers.len() + index),
+                &layer.identity,
+            );
+        }
+        references
+    }
+
+    pub(crate) fn primary_layer_data(&self, owner: &ElementRef) -> Vec<DataValue> {
+        let mut roles = RoleInventory::new(self, owner);
+        roles.primary();
+        roles.values
+    }
+
+    pub(crate) fn layer_snapshot(&self, reference: &ElementRef) -> ElementSnapshot {
+        let declaration = match reference.layer_slot() {
+            LayerSlot::Primary => LayerDeclaration::Primary(self.clone()),
+            LayerSlot::Added(index) => {
+                if let Some(layer) = self.payload.point_layers.get(index) {
+                    LayerDeclaration::Points(layer.clone())
+                } else {
+                    LayerDeclaration::BarPoints(
+                        self.payload.bar_point_layers[index - self.payload.point_layers.len()]
+                            .clone(),
+                    )
+                }
+            }
+        };
+        ElementSnapshot::Layer(Layer {
+            declaration,
+            reference: reference.clone(),
+        })
+    }
+}
+
+pub(crate) fn point_layer_data(
+    layer: &crate::elements::PointLayer,
+    owner: &ElementRef,
+) -> Vec<DataValue> {
+    let mut roles = RoleInventory::added(owner, layer.x_values().len());
+    roles.numeric(Role::X, layer.x_values());
+    roles.numeric(Role::Y, layer.y_values());
+    if let Some(labels) = layer.label_values() {
+        roles.category(Role::Labels, labels);
+    }
+    roles.values
+}
+
+pub(crate) fn bar_point_layer_data(
+    layer: &crate::elements::BarPointLayer,
+    owner: &ElementRef,
+) -> Vec<DataValue> {
+    let mut roles = RoleInventory::added(owner, layer.category_values().len());
+    roles.category(Role::Category, layer.category_values());
+    roles.numeric(Role::Value, layer.values());
+    if let Some(series) = layer.series_values() {
+        roles.category(Role::Series, series);
+    }
+    roles.values
+}
+
+struct RoleInventory<'a> {
+    description: Option<&'a PlotDescription>,
+    owner: &'a ElementRef,
+    length: usize,
+    values: Vec<DataValue>,
+}
+
+impl<'a> RoleInventory<'a> {
+    fn new(description: &'a PlotDescription, owner: &'a ElementRef) -> Self {
+        Self {
+            description: Some(description),
+            owner,
+            length: description.row_count(),
+            values: Vec::new(),
+        }
+    }
+
+    fn added(owner: &'a ElementRef, length: usize) -> Self {
+        Self {
+            description: None,
+            owner,
+            length,
+            values: Vec::new(),
+        }
+    }
+
+    fn revision(&self, role: DataRole) -> &InstanceId {
+        if let Some(description) = self.description {
+            if let Some(revision) = description.payload.binding_revisions.get(&role) {
+                return revision;
+            }
+        }
+        self.owner.instance()
+    }
+
+    fn domain(
+        &self,
+        slot: DomainSlot,
+        length: usize,
+        components: Vec<DataComponentInfo>,
+    ) -> DataDomainInfo {
+        let mut revision = self.owner.instance();
+        let mut rows = None;
+        if let Some(description) = self.description {
+            if let Some(actual) = description.payload.domain_revisions.get(&slot) {
+                revision = actual;
+            }
+            if slot == DomainSlot::Observations {
+                rows = description.source_row_map();
+            }
+        }
+        DataDomainInfo::bound(
+            DataDomainRef::bound(self.owner, slot, revision),
+            length,
+            rows,
+            components,
+        )
+    }
+
+    fn push(
+        &mut self,
+        role: Role,
+        payload: DataPayload,
+        shape: Option<Vec<usize>>,
+        name: Option<&str>,
+        domains: Vec<DataDomainInfo>,
+    ) {
+        self.values.push(DataValue::bound(
+            role,
+            self.owner,
+            self.revision(role),
+            self.description.map(PlotDescription::kind),
+            payload,
+            shape,
+            name,
+            domains,
+        ));
+    }
+
+    fn simple(
+        &mut self,
+        role: Role,
+        payload: DataPayload,
+        component: DataComponentInfo,
+        length: usize,
+    ) {
+        let name = component.name().map(str::to_owned);
+        let domain = self.domain(DomainSlot::Observations, self.length, vec![component]);
+        self.push(
+            role,
+            payload,
+            Some(vec![length]),
+            name.as_deref(),
+            vec![domain],
+        );
+    }
+
+    fn numeric(&mut self, role: Role, values: &NumericValues) {
+        self.simple(
+            role,
+            DataPayload::Numeric(values.clone()),
+            DataComponentInfo::numeric(vec![], values),
+            values.len(),
+        );
+    }
+
+    fn category(&mut self, role: Role, values: &CategoryValues) {
+        let payload = match values.key_values() {
+            KeyValues::Strings(values) => DataPayload::Category(values),
+            KeyValues::Raw(values) => DataPayload::RawKeys(values),
+        };
+        self.simple(
+            role,
+            payload,
+            DataComponentInfo::category(vec![], values),
+            values.len(),
+        );
+    }
+
+    fn boolean(&mut self, role: Role, values: &BooleanValues) {
+        self.simple(
+            role,
+            DataPayload::Boolean(values.clone()),
+            DataComponentInfo::boolean(vec![], values),
+            values.len(),
+        );
+    }
+
+    fn axis(&mut self, role: Role, values: &AxisValues) {
+        match values {
+            AxisValues::Numeric(values) => self.numeric(role, values),
+            AxisValues::Category(values) => self.category(role, values),
+            AxisValues::Keys(values) => self.simple(
+                role,
+                DataPayload::RawKeys(values.clone()),
+                DataComponentInfo::raw_keys(vec![], values, None),
+                values.len(),
+            ),
+        }
+    }
+
+    fn bounds(&mut self, bounds: &data::Bounds) {
+        self.numeric(Role::Lower, bounds.lower());
+        self.numeric(Role::Upper, bounds.upper());
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one exhaustive scientific schema over all current input families"
+    )]
+    fn primary_input(&mut self) {
+        let plot = self.description.expect("actual primary declaration");
+        match plot.payload.input.as_ref() {
+            PlotInput::Scatter { x, y }
+            | PlotInput::Regression { x, y }
+            | PlotInput::Marginal { x, y } => {
+                self.numeric(Role::X, x);
+                self.numeric(Role::Y, y);
+            }
+            PlotInput::Line { x, y } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Y, y);
+            }
+            PlotInput::Trajectory { x, y, group } => {
+                self.axis(Role::X, x);
+                self.numeric(Role::Y, y);
+                self.category(Role::Group, group);
+            }
+            PlotInput::LinePath { x, y, group } => {
+                self.numeric(Role::X, x);
+                self.numeric(Role::Y, y);
+                if let Some(group) = group {
+                    self.category(Role::Group, group);
+                }
+            }
+            PlotInput::Histogram { input } => {
+                if let Some(values) = input.samples_input() {
+                    self.numeric(Role::Samples, values);
+                    if let HistogramComposite::KdeAndRug(kde) =
+                        plot.payload.histogram_composite.as_ref()
+                    {
+                        if let Some((x, y)) = kde.get_precomputed() {
+                            let domain = self.domain(
+                                DomainSlot::HistogramKde,
+                                x.len(),
+                                vec![
+                                    DataComponentInfo::numeric(vec!["x".into()], x),
+                                    DataComponentInfo::numeric(vec!["y".into()], y),
+                                ],
+                            );
+                            self.push(
+                                Role::Kde,
+                                DataPayload::HistogramKde(kde.clone()),
+                                None,
+                                None,
+                                vec![domain],
+                            );
+                        }
+                    }
+                } else if let Some(geometry) = input.get_geometry() {
+                    self.histogram(geometry);
+                }
+            }
+            PlotInput::Density { values } | PlotInput::Qq { values } => {
+                self.numeric(Role::Value, values);
+            }
+            PlotInput::PointInterval {
+                estimate,
+                category,
+                bounds,
+            } => {
+                self.category(Role::Category, category);
+                self.numeric(Role::Estimate, estimate);
+                self.bounds(bounds);
+            }
+            PlotInput::Interaction {
+                condition,
+                estimate,
+                group,
+                bounds,
+            } => {
+                self.category(Role::Condition, condition);
+                self.numeric(Role::Estimate, estimate);
+                self.category(Role::Group, group);
+                self.bounds(bounds);
+            }
+            PlotInput::Coefficient { input, term } => {
+                self.category(Role::Term, term);
+                self.numeric(Role::Estimate, input.values());
+                if let Some(bounds) = input.bounds() {
+                    self.bounds(bounds);
+                }
+            }
+            PlotInput::Forest {
+                estimate,
+                term,
+                bounds,
+                ..
+            } => {
+                self.category(Role::Term, term);
+                self.numeric(Role::Estimate, estimate);
+                self.bounds(bounds);
+            }
+            PlotInput::Dumbbell {
+                category,
+                left,
+                right,
+                ..
+            } => {
+                self.category(Role::Category, category);
+                self.numeric(Role::Left, left);
+                self.numeric(Role::Right, right);
+            }
+            PlotInput::Heatmap { x, y, fill } => {
+                self.category(Role::X, x);
+                self.category(Role::Y, y);
+                self.numeric(Role::Fill, fill);
+            }
+            PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
+                self.category(Role::Category, category);
+                self.numeric(
+                    if input.is_samples() {
+                        Role::Samples
+                    } else {
+                        Role::Estimate
+                    },
+                    input.values(),
+                );
+                if let Some(bounds) = input.bounds() {
+                    self.bounds(bounds);
+                }
+                if let Some(data::DataColumn::Category(units)) = plot.data_column(BAR_UNITS) {
+                    self.category(Role::SamplingUnits, units);
+                }
+            }
+            PlotInput::StackedBar {
+                category,
+                value,
+                series,
+            }
+            | PlotInput::StackedHorizontalBar {
+                category,
+                value,
+                series,
+            } => {
+                self.category(Role::Category, category);
+                self.numeric(Role::Value, value);
+                self.category(Role::Series, series);
+            }
+            PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+                self.category(Role::Category, category);
+                self.numeric(Role::Value, value);
+            }
+            PlotInput::Raincloud { input } => {
+                if let Some((category, value)) = input.samples_input() {
+                    self.category(Role::Category, category);
+                    self.numeric(Role::Value, value);
+                } else if let Some(geometry) = input.geometry_input() {
+                    self.raincloud(geometry);
+                }
+            }
+            PlotInput::Matrix { variables } => {
+                let domain = self.domain(
+                    DomainSlot::Observations,
+                    self.length,
+                    variables
+                        .variables()
+                        .iter()
+                        .map(|variable| {
+                            DataComponentInfo::numeric(
+                                vec![
+                                    "variables".into(),
+                                    ComponentPathPart::Key(variable.key.clone()),
+                                    "values".into(),
+                                ],
+                                &variable.values,
+                            )
+                        })
+                        .collect(),
+                );
+                self.push(
+                    Role::Variables,
+                    DataPayload::Variables(variables.clone()),
+                    None,
+                    None,
+                    vec![domain],
+                );
+            }
+            PlotInput::Beeswarm {
+                category,
+                value,
+                color,
+            } => {
+                self.category(Role::Category, category);
+                self.numeric(Role::Value, value);
+                if let Some(crate::scales::ColorSource::Numeric(values)) = color {
+                    self.numeric(Role::Color, values);
+                }
+            }
+            PlotInput::Waterfall { labels, deltas, .. } => {
+                self.category(Role::Category, labels);
+                self.numeric(Role::Delta, deltas);
+            }
+        }
+    }
+
+    fn primary(&mut self) {
+        self.primary_input();
+        let plot = self.description.expect("actual primary declaration");
+        // These declarations are independent from the closed family inputs and
+        // retain their own binding revisions.
+        for (role, values) in [
+            (Role::Hue, plot.payload.hue.as_ref()),
+            (Role::Group, plot.payload.group.as_ref()),
+            (Role::Series, plot.payload.series.as_ref()),
+        ] {
+            if let Some(values) = values {
+                self.category(role, values);
+            }
+        }
+        if let Some(facet) = plot.facet_spec() {
+            for (role, values) in [
+                (Role::FacetRow, facet.row_values()),
+                (Role::FacetColumn, facet.column_values()),
+                (Role::FacetWrap, facet.wrap_values()),
+            ] {
+                if let Some(values) = values {
+                    self.category(role, values);
+                }
+            }
+        }
+        if let Some(values) = &plot.payload.highlight_cells {
+            self.boolean(Role::HighlightCells, values);
+        }
+        if let Some(bounds) = &plot.payload.line_band {
+            self.bounds(bounds);
+        }
+        if let Some(binding) = &plot.payload.estimate_status {
+            self.simple(
+                Role::EstimateStatus,
+                DataPayload::EstimateStatuses(binding.shared_statuses()),
+                DataComponentInfo::statuses(binding),
+                binding.statuses().len(),
+            );
+        }
+        for (role, target) in [
+            (Role::PointAlpha, AlphaTarget::Point),
+            (Role::LineAlpha, AlphaTarget::Line),
+            (Role::FillAlpha, AlphaTarget::Fill),
+        ] {
+            self.alpha(role, target);
+        }
+    }
+
+    fn histogram(&mut self, geometry: &HistogramGeometry) {
+        let bins = geometry.get_bins();
+        let mut domains = vec![self.domain(
+            DomainSlot::HistogramBins,
+            bins.bin_lower().len(),
+            vec![
+                DataComponentInfo::numeric(
+                    vec!["get_bins".into(), "bin_lower".into()],
+                    bins.bin_lower(),
+                ),
+                DataComponentInfo::numeric(
+                    vec!["get_bins".into(), "bin_upper".into()],
+                    bins.bin_upper(),
+                ),
+                DataComponentInfo::numeric(
+                    vec!["get_bins".into(), "bin_height".into()],
+                    bins.bin_height(),
+                ),
+            ],
+        )];
+        if let Some((x, y)) = geometry
+            .get_kde()
+            .and_then(crate::plots::HistogramKde::get_precomputed)
+        {
+            domains.push(self.domain(
+                DomainSlot::HistogramKde,
+                x.len(),
+                vec![
+                    DataComponentInfo::numeric(
+                        vec![
+                            "get_kde".into(),
+                            "get_precomputed".into(),
+                            ComponentPathPart::Index(0),
+                        ],
+                        x,
+                    ),
+                    DataComponentInfo::numeric(
+                        vec![
+                            "get_kde".into(),
+                            "get_precomputed".into(),
+                            ComponentPathPart::Index(1),
+                        ],
+                        y,
+                    ),
+                ],
+            ));
+        }
+        if let Some(rug) = geometry.get_rug() {
+            domains.push(self.domain(
+                DomainSlot::HistogramRug,
+                rug.rug_x().len(),
+                vec![
+                    DataComponentInfo::numeric(vec!["get_rug".into(), "rug_x".into()], rug.rug_x()),
+                    DataComponentInfo::numeric(
+                        vec!["get_rug".into(), "rug_baseline".into()],
+                        rug.rug_baseline(),
+                    ),
+                    DataComponentInfo::numeric(
+                        vec!["get_rug".into(), "rug_top".into()],
+                        rug.rug_top(),
+                    ),
+                ],
+            ));
+        }
+        self.push(
+            Role::Geometry,
+            DataPayload::HistogramGeometry(geometry.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
+    fn raincloud(&mut self, geometry: &RaincloudGeometry) {
+        let mut summary = vec![
+            category_field("category", &geometry.category),
+            numeric_field("q1", &geometry.q1),
+            numeric_field("median", &geometry.median),
+            numeric_field("q3", &geometry.q3),
+        ];
+        if let Some(hue) = &geometry.hue {
+            summary.push(category_field("hue", hue));
+        }
+        let mut density = vec![
+            category_field("density_category", &geometry.density_category),
+            numeric_field("density_y", &geometry.density_y),
+            numeric_field("normalized_width", &geometry.normalized_width),
+        ];
+        if let Some(hue) = &geometry.density_hue {
+            density.push(category_field("density_hue", hue));
+        }
+        let mut points = vec![
+            category_field("point_category", &geometry.point_category),
+            numeric_field("point_y", &geometry.point_y),
+            numeric_field("normalized_strip", &geometry.normalized_strip),
+        ];
+        if let Some(hue) = &geometry.point_hue {
+            points.push(category_field("point_hue", hue));
+        }
+        let domains = vec![
+            self.domain(
+                DomainSlot::RaincloudSummary,
+                geometry.category.len(),
+                summary,
+            ),
+            self.domain(
+                DomainSlot::RaincloudDensity,
+                geometry.density_category.len(),
+                density,
+            ),
+            self.domain(
+                DomainSlot::RaincloudPoints,
+                geometry.point_category.len(),
+                points,
+            ),
+        ];
+        self.push(
+            Role::Geometry,
+            DataPayload::RaincloudGeometry(geometry.clone()),
+            None,
+            None,
+            domains,
+        );
+    }
+
+    fn alpha(&mut self, role: Role, target: AlphaTarget) {
+        let description = self.description.expect("actual primary declaration");
+        let encoding = description.payload.alpha.get(target);
+        let Some(values) = encoding.values() else {
+            return;
+        };
+        let mut components = Vec::new();
+        if let Some(raw) = values.get_numeric_source() {
+            components.push(DataComponentInfo::numeric(
+                vec!["values".into(), "numeric_source".into()],
+                raw,
+            ));
+        } else if let Some(raw) = values.get_category_source() {
+            let path = vec!["values".into(), "category_source".into()];
+            components.push(match raw {
+                KeyValues::Strings(values) => DataComponentInfo::category(path, values),
+                KeyValues::Raw(values) => DataComponentInfo::raw_keys(path, values, None),
+            });
+        }
+        let name = values.name();
+        let mut domain_slot = DomainSlot::Alpha(role);
+        let mut length = values.len();
+        let mut shape = Some(vec![length]);
+        if encoding.get_observations().is_some() {
+            if let Some(geometry) = description.raincloud_geometry_input() {
+                domain_slot = DomainSlot::RaincloudPoints;
+                length = geometry.point_y.len();
+            } else {
+                domain_slot = DomainSlot::Observations;
+                length = self.length;
+            }
+        }
+        if let Some((keys, _)) = encoding.get_keyed() {
+            key_components(keys, &mut components);
+            shape = None;
+        }
+        if let Some((bounds, facets, _)) = encoding.get_bins() {
+            components.push(numeric_field("lower", bounds.lower()));
+            components.push(numeric_field("upper", bounds.upper()));
+            key_components(facets, &mut components);
+            shape = None;
+        }
+        let mut domain = self.domain(domain_slot, length, components);
+        if let Some(keys) = encoding.member_keys() {
+            domain = domain.with_keys(keys);
+        }
+        self.push(
+            role,
+            DataPayload::AlphaEncoding(encoding.clone()),
+            shape,
+            Some(name),
+            vec![domain],
+        );
+    }
+}
+
+fn has_facet_key(values: &CategoryValues, key: &RawKey) -> bool {
+    match values.key_values() {
+        KeyValues::Strings(values) => match key {
+            RawKey::String(key) => values.levels().contains(key),
+            _ => false,
+        },
+        KeyValues::Raw(values) => values.levels().contains(key),
+    }
+}
+
+fn numeric_field(name: &str, values: &NumericValues) -> DataComponentInfo {
+    DataComponentInfo::numeric(vec![name.into()], values)
+}
+fn category_field(name: &str, values: &CategoryValues) -> DataComponentInfo {
+    DataComponentInfo::category(vec![name.into()], values)
+}
+fn key_components(keys: &data::KeyColumns, components: &mut Vec<DataComponentInfo>) {
+    components.extend(keys.columns().iter().map(|column| {
+        let path = vec!["keys".into(), ComponentPathPart::Key(column.key.clone())];
+        match &column.values {
+            KeyValues::Strings(values) => DataComponentInfo::category(path, values),
+            KeyValues::Raw(values) => DataComponentInfo::raw_keys(path, values, Some(&column.key)),
+        }
+    }));
+}
+
+pub(crate) fn unique_element(mut references: Vec<ElementRef>) -> Result<ElementRef> {
+    if references.len() != 1 {
+        return Err(Error::Data(format!(
+            "expected one actual layer, found {}",
+            references.len()
+        )));
+    }
+    Ok(references.pop().expect("one element"))
+}
+
+impl<K: crate::kind::Marker> Plot<K> {
+    /// Discover actual scientific layer declarations without rendering.
+    pub fn elements(&self, query: ElementQuery) -> Result<Vec<ElementRef>> {
+        let root = PanelPath::root();
+        let panel = query.panel.unwrap_or_default();
+        self.description.check_panel(panel.steps())?;
+        Ok(self.description.layer_refs(
+            &self.description.identity,
+            &self.description.identity,
+            &root,
+            &panel,
+            query.slot,
+        ))
+    }
+
+    /// Select one actual scientific layer declaration.
+    pub fn element_ref(&self, query: impl Into<ElementQuery>) -> Result<ElementRef> {
+        unique_element(self.elements(query.into())?)
+    }
+
+    /// Read one actual owning layer at its original address.
+    pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
+        let expected = self.element_ref(
+            ElementQuery::root()
+                .slot(reference.layer_slot())
+                .panel(reference.panel().clone()),
+        )?;
+        if &expected != reference {
+            return Err(Error::Data(
+                "element reference is foreign or no longer bound".into(),
+            ));
+        }
+        Ok(self.description.layer_snapshot(reference))
+    }
+
+    /// Discover all actually bound original inputs across the plot's layers.
+    pub fn data_roles(&self) -> Result<Vec<DataRoleInfo>> {
+        self.roles_for(self.elements(ElementQuery::root())?)
+    }
+
+    /// Discover original inputs of one actual declaration.
+    pub fn data_roles_at(&self, target: &ElementRef) -> Result<Vec<DataRoleInfo>> {
+        Ok(self.read_element(target)?.data_roles())
+    }
+
+    /// Discover original inputs of the actual declarations in a panel.
+    pub fn data_roles_in(&self, panel: &PanelPath) -> Result<Vec<DataRoleInfo>> {
+        self.roles_for(self.elements(ElementQuery::root().panel(panel.clone()))?)
+    }
+
+    fn roles_for(&self, references: Vec<ElementRef>) -> Result<Vec<DataRoleInfo>> {
+        let mut roles = Vec::new();
+        for reference in references {
+            roles.extend(self.data_roles_at(&reference)?);
+        }
+        Ok(roles)
+    }
+
+    /// Read one original role of the primary layer, or a specific actual reference.
+    pub fn data(&self, selector: impl Into<DataSelector>) -> Result<DataValue> {
+        let selector = selector.into();
+        let reference = match &selector {
+            DataSelector::Reference(reference) => {
+                reference.owner().expect("bound role owner").clone()
+            }
+            _ => self.element_ref(LayerSlot::Primary)?,
+        };
+        self.read_element(&reference)?.values(selector)
+    }
+}

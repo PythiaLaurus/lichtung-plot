@@ -374,3 +374,38 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
     );
     assert_eq!(render(&plot.into(), "grid"), render(&native, "grid-native"));
 }
+
+#[test]
+fn original_data_roles_retain_adapter_lookup_and_own_values() {
+    use crate::{
+        data::{DataRole, MemberAddress, RawKey},
+        elements::LayerSlot,
+    };
+    let frame =
+        df!("x" => [0.,1.], "b" => [5.,6.], "a" => [4.,8.], "quality" => [0.25,0.75]).unwrap();
+    let adapter = crate::Line::from_data(&frame, "x", &["b", "a"][..]).unwrap();
+    let layer = adapter
+        .read_element(&adapter.element_ref(LayerSlot::Primary).unwrap())
+        .unwrap();
+    let y = layer.values(DataRole::Y).unwrap();
+    assert_eq!(y.numeric().unwrap().get(3), Some(Some(8.)));
+    let origin = y.members(1usize).unwrap().unwrap();
+    let entry = &origin.entries()[0];
+    assert_eq!(entry.field_key(), Some(&RawKey::from("a")));
+    assert_eq!(
+        entry.members().unwrap()[0].address(),
+        &MemberAddress::Slot(0)
+    );
+    let adapter = adapter.point_alpha("quality").unwrap();
+    let alpha = adapter.data(DataRole::PointAlpha).unwrap();
+    assert!(alpha
+        .info()
+        .source()
+        .unwrap()
+        .same_source(y.info().source().unwrap()));
+    assert_ne!(alpha.info().source(), y.info().source());
+    assert_eq!(alpha.info().domain(), y.info().domain());
+    drop(adapter);
+    drop(frame);
+    assert_eq!(layer.numeric(DataRole::Y).unwrap().get(1), Some(Some(4.)));
+}

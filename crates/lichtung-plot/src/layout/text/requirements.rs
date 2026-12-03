@@ -1093,8 +1093,8 @@ fn push_deferred_plot_requirements(
     if kind == PlotKind::Matrix {
         for variable in plot
             .matrix_variables()
-            .unwrap_or_default()
-            .iter()
+            .into_iter()
+            .flat_map(crate::data::VariableValues::columns)
             .map(crate::NumericValues::raw_name)
         {
             for role in 0..2 {

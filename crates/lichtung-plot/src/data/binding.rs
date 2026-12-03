@@ -236,6 +236,7 @@ struct SourceInfo {
     binding_name: Option<String>,
     generation: Option<BindingGeneration>,
     relation_shape: Option<Vec<usize>>,
+    grid_axis: Option<usize>,
     selector: Option<BindingSelector>,
     selected_keys: Option<Vec<RawKey>>,
     selected_names: Option<Vec<String>>,
@@ -253,6 +254,7 @@ impl DataSourceInfo {
             binding_name: None,
             generation: None,
             relation_shape: None,
+            grid_axis: None,
             selector: None,
             selected_keys: None,
             selected_names: None,
@@ -277,6 +279,7 @@ impl DataSourceInfo {
             binding_name: None,
             generation: None,
             relation_shape: None,
+            grid_axis: None,
             selector: Some(selector),
             selected_keys: keys,
             selected_names: None,
@@ -302,6 +305,21 @@ impl DataSourceInfo {
         info.generation = Some(generation);
         info.relation_shape = Some(shape);
         self
+    }
+
+    /// Retain the actual row (0) or column (1) axis of generated grid positions.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn generated_grid_axis(mut self, axis: usize, extent: usize) -> Self {
+        let info = Arc::make_mut(&mut self.0);
+        info.generation = Some(BindingGeneration::GridPosition);
+        info.grid_axis = Some(axis);
+        info.relation_shape = Some(vec![extent]);
+        self
+    }
+
+    pub(crate) fn grid_axis(&self) -> Option<usize> {
+        self.0.grid_axis
     }
 
     /// The explicit logical binding name, when declared.
@@ -474,6 +492,10 @@ impl VectorSource {
         }
     }
 
+    pub(crate) fn is_identity(&self) -> bool {
+        matches!(self.slots, SlotProjection::Identity)
+    }
+
     pub(crate) fn select(&self, indices: &[usize]) -> Self {
         Self {
             info: self.info.clone(),
@@ -544,10 +566,7 @@ impl CapturedValue for super::SourceRows {
 
 impl CapturedValue for AxisValues {
     fn len(&self) -> usize {
-        match self {
-            Self::Numeric(values) => values.len(),
-            Self::Category(values) => values.len(),
-        }
+        self.len()
     }
 
     fn retain(
@@ -559,6 +578,10 @@ impl CapturedValue for AxisValues {
         Ok(match self {
             Self::Numeric(values) => Self::Numeric(values.retain(source, copies, field)?),
             Self::Category(values) => Self::Category(values.retain(source, copies, field)?),
+            Self::Keys(values) => {
+                let len = values.len();
+                Self::Keys(values.with_vector_source(VectorSource::repeated(source, copies, len)?))
+            }
         })
     }
 }

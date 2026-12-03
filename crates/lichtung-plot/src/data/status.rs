@@ -14,7 +14,7 @@ pub struct EstimateStatusBinding {
 
 #[derive(Debug, Clone)]
 enum StatusSource {
-    Direct(DataSourceInfo),
+    Direct(super::binding::VectorSource),
     Boolean(BooleanValues),
     Category {
         values: CategoryValues,
@@ -26,7 +26,7 @@ impl EstimateStatusBinding {
     /// Capture explicitly supplied typed statuses.
     pub fn new(statuses: impl IntoIterator<Item = EstimateStatus>) -> Self {
         let statuses: Arc<[_]> = statuses.into_iter().collect();
-        let source = StatusSource::Direct(DataSourceInfo::direct(vec![statuses.len()]));
+        let source = StatusSource::Direct(super::binding::VectorSource::direct(statuses.len()));
         Self { statuses, source }
     }
 
@@ -100,10 +100,22 @@ impl EstimateStatusBinding {
         }
     }
 
+    pub(crate) fn shared_statuses(&self) -> Arc<[EstimateStatus]> {
+        self.statuses.clone()
+    }
+
+    pub(crate) fn vector_source(&self) -> &super::binding::VectorSource {
+        match &self.source {
+            StatusSource::Direct(source) => source,
+            StatusSource::Boolean(values) => values.vector_source(),
+            StatusSource::Category { values, .. } => values.vector_source(),
+        }
+    }
+
     /// Actual captured source of this declaration.
     pub fn get_source(&self) -> &DataSourceInfo {
         match &self.source {
-            StatusSource::Direct(source) => source,
+            StatusSource::Direct(source) => source.info(),
             StatusSource::Boolean(values) => values.get_source(),
             StatusSource::Category { values, .. } => values.get_source(),
         }

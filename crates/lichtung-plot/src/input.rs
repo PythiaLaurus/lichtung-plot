@@ -1,7 +1,7 @@
 //! Closed semantic inputs for supported plot families.
 
 use crate::{
-    data::Bounds,
+    data::{Bounds, VariableValues},
     plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, RaincloudGeometry},
     scales::ColorSource,
     CategoryValues, NumericValues,
@@ -108,11 +108,14 @@ impl RaincloudInput {
 
 /// Native values accepted by a line plot's horizontal axis.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum AxisValues {
     /// Continuous numeric axis values.
     Numeric(NumericValues),
     /// Ordered categorical axis values.
     Category(CategoryValues),
+    /// Original non-string category keys.
+    Keys(crate::data::RawKeyValues),
 }
 
 impl From<NumericValues> for AxisValues {
@@ -134,6 +137,7 @@ impl AxisValues {
         match self {
             Self::Numeric(values) => values.name(),
             Self::Category(values) => values.original_name(),
+            Self::Keys(values) => values.name(),
         }
     }
 
@@ -141,13 +145,54 @@ impl AxisValues {
         match self {
             Self::Numeric(values) => values.raw_name(),
             Self::Category(values) => values.name(),
+            Self::Keys(values) => values.name(),
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
+    /// Number of original slots.
+    pub fn len(&self) -> usize {
         match self {
             Self::Numeric(values) => values.len(),
             Self::Category(values) => values.len(),
+            Self::Keys(values) => values.len(),
+        }
+    }
+
+    /// Whether there are no original slots.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Actual original numeric axis.
+    pub const fn get_numeric(&self) -> Option<&NumericValues> {
+        match self {
+            Self::Numeric(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Actual original string category axis.
+    pub const fn get_category(&self) -> Option<&CategoryValues> {
+        match self {
+            Self::Category(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Actual original non-string category keys.
+    pub const fn get_keys(&self) -> Option<&crate::data::RawKeyValues> {
+        match self {
+            Self::Keys(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Original slot validity, independent of finite range.
+    pub fn is_valid(&self, index: usize) -> Option<bool> {
+        match self {
+            Self::Numeric(values) => values.is_valid(index),
+            Self::Category(values) => values.is_valid(index),
+            Self::Keys(values) => values.is_valid(index),
         }
     }
 }
@@ -251,7 +296,7 @@ pub(crate) enum PlotInput {
         y: NumericValues,
     },
     Matrix {
-        variables: Vec<NumericValues>,
+        variables: VariableValues,
     },
     Beeswarm {
         value: NumericValues,
@@ -291,7 +336,9 @@ impl PlotInput {
             Self::Raincloud { input } => input
                 .samples_input()
                 .map_or(0, |(category, _)| category.len()),
-            Self::Matrix { variables } => variables.first().map_or(0, NumericValues::len),
+            Self::Matrix { variables } => variables
+                .get_at(0)
+                .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { labels, .. } => labels.len(),
         }
     }

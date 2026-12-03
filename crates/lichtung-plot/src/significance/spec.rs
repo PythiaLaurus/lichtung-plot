@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use crate::Error;
+use crate::{data::RawKey, Error};
 
 /// Exact significance text or the p-value used to derive it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,49 +106,65 @@ pub struct FacetCell {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum FacetCellLayout {
-    Single(String),
-    Grid { row: String, column: String },
+    Single(RawKey),
+    Grid { row: RawKey, column: RawKey },
 }
 
 impl FacetCell {
     pub(crate) fn try_copy(&self) -> crate::Result<Self> {
+        let copy = |key: &RawKey| match key {
+            RawKey::String(level) => {
+                crate::data::source::copy_source_string(level).map(RawKey::String)
+            }
+            _ => Ok(key.clone()),
+        };
         match &self.layout {
-            FacetCellLayout::Single(level) => Ok(Self::single(
-                crate::data::source::copy_source_string(level)?,
-            )),
-            FacetCellLayout::Grid { row, column } => Ok(Self::grid(
-                crate::data::source::copy_source_string(row)?,
-                crate::data::source::copy_source_string(column)?,
-            )),
+            FacetCellLayout::Single(level) => Ok(Self::single(copy(level)?)),
+            FacetCellLayout::Grid { row, column } => Ok(Self::grid(copy(row)?, copy(column)?)),
         }
     }
-    /// Raw level of a single-dimensional facet address.
+
+    /// Actual original key of a single-dimensional address.
+    pub fn get_single(&self) -> Option<&RawKey> {
+        match &self.layout {
+            FacetCellLayout::Single(level) => Some(level),
+            FacetCellLayout::Grid { .. } => None,
+        }
+    }
+
+    /// Actual original keys of a crossed facet address.
+    pub fn get_grid(&self) -> Option<(&RawKey, &RawKey)> {
+        match &self.layout {
+            FacetCellLayout::Grid { row, column } => Some((row, column)),
+            FacetCellLayout::Single(_) => None,
+        }
+    }
+
+    /// String level of a single-dimensional facet address.
     pub fn single_level(&self) -> Option<&str> {
-        if let FacetCellLayout::Single(level) = &self.layout {
-            Some(level)
-        } else {
-            None
+        match self.get_single()? {
+            RawKey::String(level) => Some(level),
+            _ => None,
         }
     }
-    /// Raw row and column levels of a crossed facet address.
+    /// String row and column levels of a crossed facet address.
     pub fn grid_levels(&self) -> Option<(&str, &str)> {
-        if let FacetCellLayout::Grid { row, column } = &self.layout {
-            Some((row, column))
-        } else {
-            None
+        match self.get_grid()? {
+            (RawKey::String(row), RawKey::String(column)) => Some((row, column)),
+            _ => None,
         }
     }
-    /// Select one level of a row, column, or wrapped facet.
+    /// Select one actual level of a row, column, or wrapped facet.
     #[must_use]
-    pub fn single(level: impl Into<String>) -> Self {
+    pub fn single(level: impl Into<RawKey>) -> Self {
         Self {
             layout: FacetCellLayout::Single(level.into()),
         }
     }
 
-    /// Select one row-by-column facet cell.
+    /// Select one actual row-by-column facet cell.
     #[must_use]
-    pub fn grid(row: impl Into<String>, column: impl Into<String>) -> Self {
+    pub fn grid(row: impl Into<RawKey>, column: impl Into<RawKey>) -> Self {
         Self {
             layout: FacetCellLayout::Grid {
                 row: row.into(),
@@ -165,13 +181,38 @@ impl FacetCell {
     }
 
     fn validate(&self) -> Result<(), Error> {
+        let key = |role, key: &RawKey| match key {
+            RawKey::String(value) => validate_text(role, value),
+            _ => Ok(()),
+        };
         match &self.layout {
-            FacetCellLayout::Single(level) => validate_text("facet level", level),
+            FacetCellLayout::Single(level) => key("facet level", level),
             FacetCellLayout::Grid { row, column } => {
-                validate_text("facet row level", row)?;
-                validate_text("facet column level", column)
+                key("facet row level", row)?;
+                key("facet column level", column)
             }
         }
+    }
+}
+
+impl From<&str> for FacetCell {
+    fn from(level: &str) -> Self {
+        Self::single(level)
+    }
+}
+impl From<String> for FacetCell {
+    fn from(level: String) -> Self {
+        Self::single(level)
+    }
+}
+impl From<RawKey> for FacetCell {
+    fn from(level: RawKey) -> Self {
+        Self::single(level)
+    }
+}
+impl<R: Into<RawKey>, C: Into<RawKey>> From<(R, C)> for FacetCell {
+    fn from((row, column): (R, C)) -> Self {
+        Self::grid(row, column)
     }
 }
 

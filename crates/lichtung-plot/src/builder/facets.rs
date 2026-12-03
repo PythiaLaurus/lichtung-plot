@@ -19,6 +19,13 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Facet,
     {
         self.description.payload_mut().facet = Some(facet);
+        for role in [
+            crate::data::DataRole::FacetRow,
+            crate::data::DataRole::FacetColumn,
+            crate::data::DataRole::FacetWrap,
+        ] {
+            self.description.renew_role(role);
+        }
         self
     }
 }

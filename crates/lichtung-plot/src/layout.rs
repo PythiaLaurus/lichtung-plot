@@ -5,7 +5,10 @@ pub(crate) mod fit;
 pub(crate) mod interior;
 pub(crate) mod kernel;
 pub(crate) mod panel;
+mod path;
 mod root_geometry;
+pub(crate) use path::PanelStep;
+pub use path::{MarginalRegion, PanelPath};
 pub(crate) mod text;
 mod unicode16;
 

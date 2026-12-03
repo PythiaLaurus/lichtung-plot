@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use lichtung_plot::{Canvas, Text};
-use pyo3::exceptions::PyMemoryError;
+use pyo3::exceptions::{PyMemoryError, PyTypeError};
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
@@ -329,6 +330,87 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.theme(native)))
     }
 
+    #[pyo3(signature=(*, slot=None, panel=None))]
+    fn elements<'py>(
+        &self,
+        py: Python<'py>,
+        slot: Option<&Bound<'_, PyAny>>,
+        panel: Option<&values::data::access::PyPanelPath>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        use values::data::access::{query, PyElementRef};
+        let query = query(slot, panel)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let references = native.elements(query).map_err(crate::native_error)?;
+        PyTuple::new(
+            py,
+            references.into_iter().map(|native| PyElementRef { native }),
+        )
+    }
+
+    #[pyo3(signature=(target=None, /, *, panel=None))]
+    fn element_ref(
+        &self,
+        target: Option<&Bound<'_, PyAny>>,
+        panel: Option<&values::data::access::PyPanelPath>,
+    ) -> PyResult<values::data::access::PyElementRef> {
+        use values::data::access::{query, PyElementRef};
+        let query = query(target, panel)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(PyElementRef {
+            native: native.element_ref(query).map_err(crate::native_error)?,
+        })
+    }
+
+    fn read_element(
+        &self,
+        reference: &values::data::access::PyElementRef,
+    ) -> PyResult<values::data::access::PyLayer> {
+        let native = native_snapshot(self.native.as_ref())?;
+        values::data::access::PyLayer::snapshot(
+            native
+                .read_element(&reference.native)
+                .map_err(crate::native_error)?,
+        )
+    }
+
+    #[pyo3(signature=(*, target=None, panel=None, role=None))]
+    fn data_roles<'py>(
+        &self,
+        py: Python<'py>,
+        target: Option<&values::data::access::PyElementRef>,
+        panel: Option<&values::data::access::PyPanelPath>,
+        role: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        if target.is_some() && panel.is_some() {
+            return Err(PyTypeError::new_err(
+                "target and panel are mutually exclusive",
+            ));
+        }
+        let native = native_snapshot(self.native.as_ref())?;
+        let roles = match (&target, &panel) {
+            (Some(target), None) => native.data_roles_at(&target.native),
+            (None, Some(panel)) => native.data_roles_in(&panel.native),
+            _ => native.data_roles(),
+        }
+        .map_err(crate::native_error)?;
+        values::data::access::roles_tuple(py, roles, role)
+    }
+
+    fn data(&self, value: &Bound<'_, PyAny>) -> PyResult<values::data::access::PyDataValue> {
+        use lichtung_plot::{data::DataSelector, elements::LayerSlot};
+        let selector = values::data::access::selector(value)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let snapshot = match &selector {
+            DataSelector::Reference(reference) => {
+                native.read_element(reference.owner().expect("actual bound role owner"))
+            }
+            _ => native
+                .element_ref(LayerSlot::Primary)
+                .and_then(|reference| native.read_element(&reference)),
+        }
+        .map_err(crate::native_error)?;
+        values::data::access::PyLayer::snapshot(snapshot)?.read(selector)
+    }
     fn get_theme(&self) -> PyResult<Option<PyTheme>> {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(native.get_theme().cloned().map(|native| PyTheme { native }))

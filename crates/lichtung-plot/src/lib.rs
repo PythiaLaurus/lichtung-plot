@@ -126,6 +126,7 @@ pub mod style;
 
 pub use builder::Plot;
 pub use canvas::Canvas;
+pub use elements::Layer;
 pub use error::{Error, Result};
 pub use numeric::format::NumericFormat;
 pub use output::value::Output;

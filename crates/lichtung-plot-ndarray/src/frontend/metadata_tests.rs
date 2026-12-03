@@ -193,3 +193,37 @@ fn restored_policy_caches_keep_replacements_and_native_validation() {
         matches!(native.preflight(), Err(crate::Error::Data(detail)) if detail.contains("facet") && detail.contains("null"))
     );
 }
+
+#[test]
+fn original_data_roles_retain_adapter_lookup_and_own_values() {
+    use crate::{
+        data::{DataRole, MemberAddress},
+        elements::LayerSlot,
+    };
+    let data = array![[1., 7., 3.], [2., 9., 4.]];
+    let adapter = crate::Line::from_data(data.view(), 0usize, &[2usize, 1][..]).unwrap();
+    let layer = adapter
+        .read_element(&adapter.element_ref(LayerSlot::Primary).unwrap())
+        .unwrap();
+    let y = layer.values(DataRole::Y).unwrap();
+    let x = adapter.data(DataRole::X).unwrap();
+    assert_eq!(x.info().domain(), y.info().domain());
+    assert_eq!(x.info().source(), y.info().source());
+    assert_eq!(
+        y.numeric().unwrap().iter().collect::<Vec<_>>(),
+        vec![Some(3.), Some(7.), Some(4.), Some(9.)]
+    );
+    let entries = y.members(1usize).unwrap().unwrap();
+    assert_eq!(
+        entries.entries()[0].members().unwrap()[0].address(),
+        &MemberAddress::Index(vec![0, 1])
+    );
+    let adapter = adapter.point_alpha(0.5).unwrap();
+    assert!(adapter.data(DataRole::PointAlpha).is_err());
+    let adapter = adapter.hue(0usize);
+    // Numeric arrays cannot implicitly supply a string hue.
+    assert!(adapter.is_err());
+    drop(adapter);
+    drop(data);
+    assert_eq!(layer.numeric(DataRole::Y).unwrap().get(3), Some(Some(9.)));
+}

@@ -15,6 +15,7 @@ use pyo3::{
     types::{PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple},
 };
 
+pub(crate) mod access;
 mod source;
 
 fn index(value: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
@@ -1291,5 +1292,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyNdArray>()?;
     module.add_class::<PyEstimateStatusBinding>()?;
     source::register(module)?;
+    access::register(module)?;
     module.add_class::<PyNdArrayIter>()
 }

@@ -1202,6 +1202,52 @@ owner_api! {
             PyAlphaEncoding { native: config.native.get_fill_alpha().clone() }))
     }
 
+    #[pyo3(signature=(*, slot=None, panel=None))]
+    fn elements<'py>(&self, py: Python<'py>, slot: Option<&Bound<'_, PyAny>>, panel: Option<&values::data::access::PyPanelPath>) -> PyResult<Bound<'py, PyTuple>> {
+        use values::data::access::{query, PyElementRef};
+        let query = query(slot, panel)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let references = all_families!(call_configs, native.as_ref(), config => config.native.elements(query)).map_err(crate::native_error)?;
+        PyTuple::new(py, references.into_iter().map(|native| PyElementRef { native }))
+    }
+
+    #[pyo3(signature=(target=None, /, *, panel=None))]
+    fn element_ref(&self, target: Option<&Bound<'_, PyAny>>, panel: Option<&values::data::access::PyPanelPath>) -> PyResult<values::data::access::PyElementRef> {
+        use values::data::access::{query, PyElementRef};
+        let query = query(target, panel)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(PyElementRef { native: all_families!(call_configs, native.as_ref(), config => config.native.element_ref(query)).map_err(crate::native_error)? })
+    }
+
+    fn read_element(&self, reference: &values::data::access::PyElementRef) -> PyResult<values::data::access::PyLayer> {
+        let native = native_snapshot(self.native.as_ref())?;
+        values::data::access::PyLayer::snapshot(all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?)
+    }
+
+    #[pyo3(signature=(*, target=None, panel=None, role=None))]
+    fn data_roles<'py>(&self, py: Python<'py>, target: Option<&values::data::access::PyElementRef>, panel: Option<&values::data::access::PyPanelPath>, role: Option<&Bound<'_, PyAny>>) -> PyResult<Bound<'py, PyTuple>> {
+        if target.is_some() && panel.is_some() {
+            return Err(PyTypeError::new_err("target and panel are mutually exclusive"));
+        }
+        let native = native_snapshot(self.native.as_ref())?;
+        let roles = all_families!(call_configs, native.as_ref(), config => match (&target,&panel) {
+            (Some(target), None) => config.native.data_roles_at(&target.native),
+            (None, Some(panel)) => config.native.data_roles_in(&panel.native),
+            _ => config.native.data_roles(),
+        }).map_err(crate::native_error)?;
+        values::data::access::roles_tuple(py, roles, role)
+    }
+
+    fn data(&self, value: &Bound<'_, PyAny>) -> PyResult<values::data::access::PyDataValue> {
+        use core::{data::DataSelector, elements::LayerSlot};
+        let selector = values::data::access::selector(value)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let snapshot = all_families!(call_configs, native.as_ref(), config => match &selector {
+            DataSelector::Reference(reference) => config.native.read_element(reference.owner().expect("actual bound role owner")),
+            _ => config.native.element_ref(LayerSlot::Primary).and_then(|reference| config.native.read_element(&reference)),
+        }).map_err(crate::native_error)?;
+        values::data::access::PyLayer::snapshot(snapshot)?.read(selector)
+    }
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(all_families!(call_configs, native.as_ref(), config =>

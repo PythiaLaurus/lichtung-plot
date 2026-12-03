@@ -462,6 +462,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
     marker: PhantomData<K>,
 }
 
+pub(crate) mod data_access;
 mod description;
 pub(crate) use description::PlotDescription;
 
@@ -791,7 +792,12 @@ impl Plot<crate::kind::Any> {
     /// Construct a scatter matrix from ordered named numeric variables.
     #[must_use]
     pub fn matrix(variables: Vec<NumericValues>) -> Plot<crate::kind::Matrix> {
-        Self::new(PlotInput::Matrix { variables }, PlotKind::Matrix)
+        Self::new(
+            PlotInput::Matrix {
+                variables: crate::data::VariableValues::from_columns(variables),
+            },
+            PlotKind::Matrix,
+        )
     }
 
     /// Construct a categorical beeswarm with the theme's default point color.

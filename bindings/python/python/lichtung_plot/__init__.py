@@ -14,6 +14,7 @@ from . import theme as theme
 from ._native import (
     Color,
     DataError,
+    Layer,
     NumericFormat,
     Output,
     RenderError,
@@ -56,6 +57,7 @@ __all__ = [
     "Canvas",
     "Color",
     "DataError",
+    "Layer",
     "NumericFormat",
     "Output",
     "Plot",

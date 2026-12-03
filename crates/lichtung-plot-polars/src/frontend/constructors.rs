@@ -29,10 +29,7 @@ impl Slots for CategoryValues {
 }
 impl Slots for AxisValues {
     fn slots(&self) -> usize {
-        match self {
-            Self::Numeric(values) => values.len(),
-            Self::Category(values) => values.len(),
-        }
+        self.len()
     }
 }
 
@@ -269,7 +266,13 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
             let values_in_column = if let Some((raw, name)) = origin.field(index) {
                 values_in_column.with_field_key(raw, name)
             } else {
-                values_in_column
+                let position = origin
+                    .selected_indices()
+                    .map_or(index, |indices| indices[index]);
+                values_in_column.with_field_key(
+                    crate::data::RawKey::Integer(position.into()),
+                    column.name().as_str(),
+                )
             };
             values.push(values_in_column);
         }

@@ -47,6 +47,11 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        if self.has_raw_key_axis() {
+            return Err(Error::Data(
+                "direct raw-key coordinate input requires a categorical key axis".into(),
+            ));
+        }
         self.validate_value_alignment()?;
         if kind == PlotKind::Trajectory && self.automatic_axis_category_values(kind, true).is_some()
         {
@@ -660,14 +665,14 @@ impl PlotDescription {
                     .into(),
             ));
         }
-        let variables = self.matrix_variables().unwrap_or_default();
+        let variables = self.matrix_variables().expect("matrix plot owns variables");
         if variables.len() < 2 {
             return Err(Error::Data(
                 "matrix: at least two ordered variables are required".into(),
             ));
         }
         let mut seen = HashSet::new();
-        for variable in variables {
+        for variable in variables.columns() {
             let variable = variable.raw_name();
             if variable.trim().is_empty() {
                 return Err(Error::Data(

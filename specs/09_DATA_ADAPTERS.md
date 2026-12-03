@@ -222,6 +222,25 @@ the original Boolean or category values and the complete ordered mapping.
 source again. The Python binding also exposes the captured source reference,
 selector, actual selected keys and positions, and original shapes.
 
+The native scientific declarations are also directly readable. All three
+Rust entry points use the same `data::DataRole`, `DataValue`, and
+`elements::ElementRef` types. Python's `data.DataRole` is a fixed enum.
+For example, `plot.data(DataRole.Y)` reads the primary layer, and
+`plot.read_element(plot.element_ref(LayerSlot.PRIMARY))` reads an owning
+layer snapshot. Discovery enumerates only original declarations that
+actually exist; generated statistics and fixed opacity do not create
+original roles.
+
+Role references identify a native binding at its actual panel and layer.
+An ordinary row facet shares its parent declaration, while independently
+placed plots and supplemental point layers have distinct member domains.
+A replacement invalidates its old binding reference without changing
+previously obtained values. `DataValue.members` resolves an actual logical
+slot or declared member identity to its captured original source
+relations. Wide expansion preserves the original column identities and
+row slots; supplied histogram and raincloud components retain independent
+domains rather than acquiring a common domain from equal lengths.
+
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source
 without retaining it. Neither changes samples, bins, stat or main lookup context.

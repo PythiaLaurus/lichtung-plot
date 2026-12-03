@@ -256,3 +256,173 @@ fn active_custom_font_roles_are_required_while_unused_preferences_are_not() {
         "{error}"
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "explicit semantic inventory of all twenty-five current families"
+)]
+fn original_role_inventory_covers_every_current_family() {
+    use lichtung_plot::{
+        data::{Bounds, DataRole as R},
+        plots::{CoefficientInput, DumbbellEndpoints, HistogramInput, RaincloudInput},
+        Color,
+    };
+    let n = || NumericValues::new("measurement", [1., 2.]);
+    let c = || CategoryValues::new("category", ["A", "B"]).unwrap();
+    let g = || CategoryValues::new("group", ["first", "second"]).unwrap();
+    let bounds = || Bounds::new(n(), n());
+    let samples = || BarInput::samples(n());
+    let estimates = || BarInput::estimates_with_error_bars(n(), bounds());
+    let endpoints =
+        DumbbellEndpoints::new("A", Color::rgb(0, 0, 0), "B", Color::rgb(1, 2, 3)).unwrap();
+    let cases = vec![
+        (Plot::scatter(n(), n()).erase(), vec![R::X, R::Y]),
+        (
+            Plot::histogram(HistogramInput::samples(n())).erase(),
+            vec![R::Samples],
+        ),
+        (Plot::density(n()).erase(), vec![R::Value]),
+        (Plot::qq(n()).erase(), vec![R::Value]),
+        (
+            Plot::point_interval(c(), n(), bounds()).erase(),
+            vec![R::Category, R::Estimate, R::Lower, R::Upper],
+        ),
+        (Plot::line(n(), n()).erase(), vec![R::X, R::Y]),
+        (
+            Plot::trajectory(c(), n(), g()).erase(),
+            vec![R::X, R::Y, R::Group],
+        ),
+        (Plot::line_path(n(), n()).erase(), vec![R::X, R::Y]),
+        (
+            Plot::interaction(c(), n(), g(), bounds()).erase(),
+            vec![R::Condition, R::Estimate, R::Group, R::Lower, R::Upper],
+        ),
+        (
+            Plot::coefficient(c(), CoefficientInput::estimates(n())).erase(),
+            vec![R::Term, R::Estimate],
+        ),
+        (
+            Plot::forest(c(), n(), bounds(), 1.).erase(),
+            vec![R::Term, R::Estimate, R::Lower, R::Upper],
+        ),
+        (
+            Plot::dumbbell(c(), n(), n(), endpoints).erase(),
+            vec![R::Category, R::Left, R::Right],
+        ),
+        (
+            Plot::heatmap(c(), g(), n()).erase(),
+            vec![R::X, R::Y, R::Fill],
+        ),
+        (
+            Plot::bar(c(), samples()).erase(),
+            vec![R::Category, R::Samples],
+        ),
+        (
+            Plot::horizontal_bar(c(), estimates()).erase(),
+            vec![R::Category, R::Estimate, R::Lower, R::Upper],
+        ),
+        (
+            Plot::stacked_bar(c(), n(), g()).erase(),
+            vec![R::Category, R::Value, R::Series],
+        ),
+        (
+            Plot::stacked_horizontal_bar(c(), n(), g()).erase(),
+            vec![R::Category, R::Value, R::Series],
+        ),
+        (Plot::boxplot(c(), n()).erase(), vec![R::Category, R::Value]),
+        (Plot::violin(c(), n()).erase(), vec![R::Category, R::Value]),
+        (
+            Plot::raincloud(RaincloudInput::samples(c(), n())).erase(),
+            vec![R::Category, R::Value],
+        ),
+        (Plot::regression(n(), n()).erase(), vec![R::X, R::Y]),
+        (Plot::marginal(n(), n()).erase(), vec![R::X, R::Y]),
+        (
+            Plot::matrix(vec![n(), NumericValues::new("second", [3., 4.])]).erase(),
+            vec![R::Variables],
+        ),
+        (
+            Plot::beeswarm(c(), n()).erase(),
+            vec![R::Category, R::Value],
+        ),
+        (
+            Plot::waterfall(c(), n(), 0.).erase(),
+            vec![R::Category, R::Delta],
+        ),
+    ];
+    for (plot, expected) in cases {
+        let roles = plot.data_roles().unwrap();
+        assert_eq!(
+            roles
+                .iter()
+                .map(|info| info.role().unwrap())
+                .collect::<Vec<_>>(),
+            expected,
+            "{:?}",
+            plot.kind()
+        );
+        for info in roles {
+            let value = plot.data(info.reference()).unwrap();
+            assert_eq!(value.info().reference(), info.reference());
+            assert_eq!(info.plot_kind(), Some(plot.kind()));
+        }
+    }
+}
+
+#[test]
+fn original_role_reference_revisions_and_explicit_member_ids() {
+    use lichtung_plot::{
+        data::{DataRole as R, MemberAddress, SourceRows},
+        elements::LayerSlot,
+        scales::AlphaEncoding,
+    };
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::nullable("y", [Some(-0.), None]),
+    )
+    .source_rows(SourceRows::new([27, 91]).unwrap())
+    .hue(CategoryValues::new("hue", ["A", "B"]).unwrap());
+    let x = plot.data(R::X).unwrap();
+    let old = plot.data(R::Hue).unwrap();
+    let layer = plot
+        .read_element(&plot.element_ref(LayerSlot::Primary).unwrap())
+        .unwrap();
+    let y = layer.values(R::Y).unwrap();
+    assert_eq!(y.info().domain(), x.info().domain());
+    assert!(y.info().domains()[0].components()[0].has_nulls());
+    assert_eq!(y.numeric().unwrap().get(1), Some(None));
+    let members = y.members(MemberAddress::RowId(91)).unwrap().unwrap();
+    let entry = &members.entries()[0];
+    let member = &entry.members().unwrap()[0];
+    assert_eq!(member.address(), &MemberAddress::Slot(1));
+    assert_eq!(member.row_id(), Some(91));
+    assert_eq!(y.source_rows().unwrap().as_slice(), &[27, 91]);
+    let plot = plot
+        .hue(CategoryValues::new("hue", ["B", "A"]).unwrap())
+        .point_alpha(AlphaEncoding::fixed(0.5).unwrap())
+        .unwrap();
+    assert!(plot.data(old.info().reference()).is_err());
+    assert_eq!(
+        plot.data(x.info().reference())
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .get(0),
+        Some(Some(1.))
+    );
+    assert!(plot.data(R::PointAlpha).is_err());
+    assert_eq!(
+        layer.category(old.info().reference()).unwrap().get(0),
+        Some(Some("A"))
+    );
+    let incomplete = Plot::scatter(
+        NumericValues::new("x", [1., 2.]),
+        NumericValues::new("y", [3.]),
+    );
+    assert_eq!(
+        incomplete.data(R::Y).unwrap().info().shape(),
+        Some(&[1][..])
+    );
+    assert!(incomplete.preflight().is_err());
+}

@@ -247,6 +247,7 @@ impl GuideSpec {
 /// ```
 #[derive(Debug, Clone)]
 pub struct PointLayer {
+    pub(crate) identity: crate::data::InstanceId,
     pub(crate) label_layout: Option<crate::text::TextLayout>,
     x: NumericValues,
     y: NumericValues,
@@ -274,6 +275,7 @@ pub struct PointLayer {
 /// ```
 #[derive(Debug, Clone)]
 pub struct BarPointLayer {
+    pub(crate) identity: crate::data::InstanceId,
     category: CategoryValues,
     series: Option<CategoryValues>,
     value: NumericValues,
@@ -287,6 +289,7 @@ impl BarPointLayer {
     #[must_use]
     pub fn new(category: CategoryValues, value: NumericValues) -> Self {
         Self {
+            identity: crate::data::InstanceId::new(),
             category,
             series: None,
             value,
@@ -378,6 +381,7 @@ impl PointLayer {
     #[must_use]
     pub fn new(x: NumericValues, y: NumericValues) -> Self {
         Self {
+            identity: crate::data::InstanceId::new(),
             x,
             label_layout: None,
             y,

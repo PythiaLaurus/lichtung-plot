@@ -436,9 +436,11 @@ pub(crate) fn prepare_axes(
     crate::plots::shared_x::AXIS_PREPARATIONS.with(|count| count.set(count.get() + 1));
     let mut cols = Vec::new();
 
-    let variables = chart.matrix_variables().unwrap_or_default();
+    let variables = chart
+        .matrix_variables()
+        .expect("matrix plot owns variables");
     crate::data::source::reserve_source(&mut cols, variables.len())?;
-    cols.extend(variables.iter().map(crate::NumericValues::raw_name));
+    cols.extend(variables.columns().map(crate::NumericValues::raw_name));
     let labels = chart.resolve_axis_label_domain("matrix variables", cols.iter().copied())?;
     let (mut groups, hues) = build_groups(chart, &cols, data, collectives)?;
     let fill_alpha = chart.prepare_collective_alpha(

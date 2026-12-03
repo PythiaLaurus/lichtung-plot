@@ -10,27 +10,42 @@ pub use binding::{
     BindingGeneration, BindingSelector, BindingSelectorKind, BindingSlice, DataSourceInfo,
     DataSourceRef,
 };
+pub(crate) use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
 pub use key::{
     IntervalClosed, IntervalKey, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues,
     UnavailableKey,
 };
+pub use payload::{DataPayload, DataValueType};
+pub(crate) use protocol::{select_value, DomainSlot};
+pub use protocol::{
+    AxisValueType, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
+    DataRoleInfo, DataRoleRef, DataSelector, DataValue, MemberAddress, SourceMember, SourceMembers,
+    SourceMembersEntry,
+};
+pub use roles::DataRole;
 pub use status::EstimateStatusBinding;
 pub use temporal::{
     Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
     Timestamp,
 };
+pub use variables::{NamedNumericValues, VariableValues};
 
 use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 
 mod arrays;
 pub(crate) mod binding;
 pub(crate) mod category;
+mod identity;
 mod integer;
 mod key;
+mod payload;
+mod protocol;
+mod roles;
 pub(crate) mod source;
 mod status;
 mod temporal;
+mod variables;
 
 #[cfg(test)]
 mod values_tests {

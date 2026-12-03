@@ -29,6 +29,7 @@ pub(super) enum Payload {
 
 #[derive(Clone)]
 struct Owner {
+    identity: crate::data::InstanceId,
     footprint: Footprint,
     payload: Payload,
 }
@@ -69,6 +70,10 @@ impl Placements {
             Payload::Plot(plot) => Some(plot),
             Payload::Text(_) => None,
         }
+    }
+    pub fn plot_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
+        let owner = self.owners.get(index)?.as_ref()?;
+        matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)
     }
     pub fn text(&self, index: usize) -> Option<&TextPanel> {
         match &self.owners.get(index)?.as_ref()?.payload {
@@ -145,7 +150,11 @@ impl Placements {
                 }
             }
         }
-        self.owners[anchor] = Some(Owner { footprint, payload });
+        self.owners[anchor] = Some(Owner {
+            identity: crate::data::InstanceId::new(),
+            footprint,
+            payload,
+        });
         for row in footprint.row..row_end {
             for column in footprint.column..column_end {
                 self.occupancy[row * self.columns + column] = Some(anchor);

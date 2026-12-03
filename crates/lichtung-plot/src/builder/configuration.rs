@@ -11,7 +11,7 @@ use crate::spec::{
 };
 use crate::theme::Theme;
 use crate::{
-    data::{Bounds, EstimateStatus, EstimateStatusBinding, SourceRows},
+    data::{Bounds, DataRole, DomainSlot, EstimateStatus, EstimateStatusBinding, SourceRows},
     elements::Significance,
     BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
@@ -24,6 +24,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::SourceRows,
     {
         self.description.payload_mut().source_rows = Some(source_rows);
+        self.description.renew_domain(DomainSlot::Observations);
         self
     }
 
@@ -34,6 +35,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Hue,
     {
         self.description.payload_mut().hue = Some(values);
+        self.description.renew_role(DataRole::Hue);
         self
     }
 
@@ -44,6 +46,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Group,
     {
         self.description.payload_mut().group = Some(values);
+        self.description.renew_role(DataRole::Group);
         self
     }
 
@@ -55,6 +58,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Series,
     {
         self.description.payload_mut().series = Some(values);
+        self.description.renew_role(DataRole::Series);
         self
     }
 
@@ -111,6 +115,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::HeatmapOptions,
     {
         self.description.payload_mut().highlight_cells = Some(values);
+        self.description.renew_role(DataRole::HighlightCells);
         self
     }
 
@@ -539,6 +544,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     fn with_estimate_status(mut self, binding: EstimateStatusBinding) -> Self {
         self.description.payload_mut().estimate_status = Some(binding);
+        self.description.renew_role(DataRole::EstimateStatus);
         self
     }
 
@@ -836,7 +842,8 @@ impl Plot<crate::kind::Bar> {
 
     /// Append a strict point layer positioned at prepared bar centers.
     #[must_use]
-    pub fn point_layer(mut self, layer: BarPointLayer) -> Self {
+    pub fn point_layer(mut self, mut layer: BarPointLayer) -> Self {
+        layer.identity = crate::data::InstanceId::new();
         self.description.payload_mut().bar_point_layers.push(layer);
         self
     }
@@ -852,7 +859,8 @@ impl Plot<crate::kind::HorizontalBar> {
 
     /// Append a strict point layer positioned at prepared bar centers.
     #[must_use]
-    pub fn point_layer(mut self, layer: BarPointLayer) -> Self {
+    pub fn point_layer(mut self, mut layer: BarPointLayer) -> Self {
+        layer.identity = crate::data::InstanceId::new();
         self.description.payload_mut().bar_point_layers.push(layer);
         self
     }
@@ -878,6 +886,8 @@ impl Plot<crate::kind::Histogram> {
     #[must_use]
     pub fn composite(mut self, composite: HistogramComposite) -> Self {
         self.description.payload_mut().histogram_composite = std::sync::Arc::new(composite);
+        self.description.renew_role(DataRole::Kde);
+        self.description.renew_domain(DomainSlot::HistogramKde);
         self
     }
 
@@ -899,6 +909,8 @@ impl Plot<crate::kind::Histogram> {
     /// Add or replace the supplied KDE without changing bins, rug or plot configuration.
     pub fn kde(mut self, x: NumericValues, density: NumericValues) -> Result<Self, crate::Error> {
         self.geometry_mut()?.set_kde(x, density);
+        self.description.renew_role(DataRole::Geometry);
+        self.description.renew_domain(DomainSlot::HistogramKde);
         Ok(self)
     }
 
@@ -910,18 +922,22 @@ impl Plot<crate::kind::Histogram> {
         top: NumericValues,
     ) -> Result<Self, crate::Error> {
         self.geometry_mut()?.set_rug(x, baseline, top);
+        self.description.renew_role(DataRole::Geometry);
+        self.description.renew_domain(DomainSlot::HistogramRug);
         Ok(self)
     }
 
     /// Set the scientific value dimension of supplied geometry.
     pub fn value_dimension(mut self, name: impl Into<String>) -> Result<Self, crate::Error> {
         self.geometry_mut()?.set_value_dimension(name.into());
+        self.description.renew_role(DataRole::Geometry);
         Ok(self)
     }
 
     /// Set the scientific height dimension of supplied geometry.
     pub fn height_dimension(mut self, name: impl Into<String>) -> Result<Self, crate::Error> {
         self.geometry_mut()?.set_height_dimension(name.into());
+        self.description.renew_role(DataRole::Geometry);
         Ok(self)
     }
 }
@@ -959,7 +975,8 @@ impl Plot<crate::kind::Line> {
     /// input. Per-point labels annotate coordinates, while a layer legend label
     /// identifies the complete layer once.
     #[must_use]
-    pub fn point_layer(mut self, layer: PointLayer) -> Self {
+    pub fn point_layer(mut self, mut layer: PointLayer) -> Self {
+        layer.identity = crate::data::InstanceId::new();
         self.description.payload_mut().point_layers.push(layer);
         self
     }
@@ -968,6 +985,8 @@ impl Plot<crate::kind::Line> {
     #[must_use]
     pub fn band(mut self, bounds: Bounds) -> Self {
         self.description.payload_mut().line_band = Some(bounds);
+        self.description.renew_role(DataRole::Lower);
+        self.description.renew_role(DataRole::Upper);
         self
     }
 }
