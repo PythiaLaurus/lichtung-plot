@@ -246,6 +246,18 @@ impl ResolvedInsets {
         self.bottom.add_length(&self.top)
     }
 
+    pub(crate) fn width_with_content(&self, width: f64) -> Result<f64> {
+        self.horizontal()
+            .add_pixels(width)?
+            .pixels_rounded(SpatialRounding::Ceil)
+    }
+
+    pub(crate) fn height_with_content(&self, height: f64) -> Result<f64> {
+        self.vertical()
+            .add_pixels(height)?
+            .pixels_rounded(SpatialRounding::Ceil)
+    }
+
     pub(crate) fn inset(&self, span: PixelRect) -> Result<PixelRect> {
         Ok(PixelRect::new(
             self.left.after_pixels(span.x0)?,

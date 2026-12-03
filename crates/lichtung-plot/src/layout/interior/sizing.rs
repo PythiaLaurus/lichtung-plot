@@ -379,14 +379,14 @@ pub(crate) fn horizontal_gutter_preference(
             }
         }
     }
-    let edge = theme.panel_edge_length()?;
+    let edge = theme.panel_edge_lengths()?;
     let left = lengths
         .y_tick_label_gap
         .add_length(&lengths.y_title_tick_label_gap)
         .add_length(&lengths.y_title_edge_padding)
         .add_pixels(title.line_pitch_pixels())?
         .add_length(&chrome.outward(crate::layout::AxisSide::Left, true)?)
-        .add_length(&edge)
+        .add_length(&edge.left)
         .add_pixels(label_width)?;
     // Matrix's native variable Grid owns its trailing horizontal edge. Its
     // outer preference estimates only the leading axis column here.
@@ -401,7 +401,7 @@ pub(crate) fn horizontal_gutter_preference(
         .axes
         .get_ticks()
         .map_or(0.0, |ticks| f64::from(ticks.get_stroke().get_width()) / 2.0);
-    let right = edge.add_pixels(frame.max(tick))?;
+    let right = edge.right.add_pixels(frame.max(tick))?;
     Ok((
         crate::theme::AxisLengths::hard(&left)?,
         crate::theme::AxisLengths::hard(&right)?,
@@ -440,7 +440,7 @@ pub(crate) fn plot_size(
     } else {
         theme.axes.coordinate_chrome()
     };
-    let panel_edge = theme.panel_edge_length()?;
+    let panel_edge = theme.panel_edge_lengths()?;
     let bottom_outward = common_chrome.outward(crate::layout::AxisSide::Bottom, true)?;
     let (initial_left, initial_right) =
         horizontal_gutter_preference(plot, registered, operation, theme)?;
@@ -520,7 +520,7 @@ pub(crate) fn plot_size(
                 .add_pixels(theme.typography.axes.tick_label.line_pitch_pixels())?
                 .add_pixels(title.line_pitch_pixels())?
                 .add_length(&bottom_outward)
-                .add_length(&panel_edge),
+                .add_length(&panel_edge.bottom),
         )?
     };
     let height = root_dimension(theme.root_outer_height(&prose.height_with_body(

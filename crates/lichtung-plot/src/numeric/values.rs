@@ -122,7 +122,8 @@ fn source<'a>(context: &PlotMeasureContext<'a, '_>) -> Result<Option<&'a Text>> 
 
 fn gap(theme: &crate::text::TextRequestContext<'_, '_>) -> Result<f64> {
     theme
-        .panel_edge_length()?
+        .panel_edge_lengths()?
+        .top
         .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)
 }
 

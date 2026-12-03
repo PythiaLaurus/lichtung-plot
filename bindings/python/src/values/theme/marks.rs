@@ -3,6 +3,7 @@
 use lichtung_plot as core;
 use pyo3::prelude::*;
 
+use super::length::{parse_horizontal_insets, parse_insets, PyInsets};
 use super::paint::{
     PyDataFillTheme, PyDataLineTheme, PyFixedFillTheme, PyOutlineTheme, PyPointTheme,
     PySolidStrokeTheme, PyStrokeTheme,
@@ -167,20 +168,18 @@ theme_record!(PySignificanceGeometry, "SignificanceGeometry", core::theme::Signi
 
 theme_record!(PyCellAnnotationGeometry, "CellAnnotationGeometry", core::theme::CellAnnotationGeometry, "lichtung_plot.theme", {
     highlight_outline: PyRef<'_, PyOutlineTheme> => get_highlight_outline (PyOutlineTheme) [borrow PyOutlineTheme],
-    value_horizontal_padding: PyRef<'_, PyRelativeSpacing> => get_value_horizontal_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    value_vertical_padding: PyRef<'_, PyRelativeSpacing> => get_value_vertical_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    null_row_horizontal_padding: PyRef<'_, PyRelativeSpacing> => get_null_row_horizontal_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    null_row_vertical_padding: PyRef<'_, PyRelativeSpacing> => get_null_row_vertical_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    value_padding: &Bound<'_,PyAny> => get_value_padding (PyInsets) [coerce PyInsets parse_insets],
+    null_row_padding: &Bound<'_,PyAny> => get_null_row_padding (PyInsets) [coerce PyInsets parse_insets],
 });
 
 theme_record!(PyEstimateAnnotationGeometry, "EstimateAnnotationGeometry", core::theme::EstimateAnnotationGeometry, "lichtung_plot.theme", {
-    panel_inset: PyRef<'_, PyRelativeSpacing> => get_panel_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    panel_inset: &Bound<'_,PyAny> => get_panel_inset (PyInsets) [coerce PyInsets parse_horizontal_insets],
     guide_clearance: PyRef<'_, PyRelativeSpacing> => get_guide_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
     numeric_label_gap: PyRef<'_, PyRelativeSpacing> => get_numeric_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
 theme_record!(PyValueShelfSpacing, "ValueShelfSpacing", core::theme::ValueShelfSpacing, "lichtung_plot.theme", {
-    padding: PyRef<'_, PyRelativeSpacing> => get_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    padding: &Bound<'_,PyAny> => get_padding (PyInsets) [coerce PyInsets parse_insets],
     gap: PyRef<'_, PyRelativeSpacing> => get_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     row_gap: PyRef<'_, PyRelativeSpacing> => get_row_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
@@ -190,7 +189,7 @@ theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme
     cells: PyRef<'_, PyCellAnnotationGeometry> => get_cells (PyCellAnnotationGeometry) [borrow PyCellAnnotationGeometry],
     estimates: PyRef<'_, PyEstimateAnnotationGeometry> => get_estimates (PyEstimateAnnotationGeometry) [borrow PyEstimateAnnotationGeometry],
     point_label_gap: PyRef<'_, PyRelativeSpacing> => get_point_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    panel_text_padding: PyRef<'_, PyRelativeSpacing> => get_panel_text_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    panel_text_padding: &Bound<'_,PyAny> => get_panel_text_padding (PyInsets) [coerce PyInsets parse_insets],
     waterfall_shelf: PyRef<'_, PyValueShelfSpacing> => get_waterfall_shelf (PyValueShelfSpacing) [borrow PyValueShelfSpacing],
     planning_backdrop: PyRef<'_, PyOpaqueColor> => get_planning_backdrop (PyOpaqueColor) [value PyOpaqueColor],
 });

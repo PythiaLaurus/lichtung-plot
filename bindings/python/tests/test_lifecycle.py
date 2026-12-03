@@ -439,3 +439,100 @@ def test_directional_root_lengths_and_independent_grid_gaps(tmp_path: Path) -> N
     after, = clips(plain.copy().theme(swapped), "swapped-padding")
     assert after[2:] == before[2:]
     assert after[0] - before[0] == 18
+
+
+def test_directional_content_insets_use_the_measured_region(tmp_path: Path) -> None:
+    import lichtung_plot as lp
+    from lichtung_plot.layout import Insets, Length
+    from lichtung_plot.text import TextPosition
+
+    base = Theme.publication()
+    original = Insets(left=Length.px(11), right=Length.px(29),
+                      top=Length.px(13), bottom=Length.px(33))
+    swapped = Insets(left=original.right, right=original.left,
+                     top=original.bottom, bottom=original.top)
+    with pytest.raises(lp.DataError, match="left and right"):
+        base.annotations.estimates.copy_with(panel_inset=original)
+    with pytest.raises(lp.DataError, match="short-side"):
+        base.composition.text_panel.copy_with(padding=Length.short_side(0.1))
+
+    def theme(padding):
+        composition = base.composition
+        annotations = base.annotations
+        return base.copy_with(
+            composition=composition.copy_with(
+                text_panel=composition.text_panel.copy_with(padding=padding),
+                headers=composition.headers.copy_with(
+                    column_header_padding=padding, row_header_padding=padding,
+                    row_title_padding=padding,
+                ),
+                facet_strip=composition.facet_strip.copy_with(padding=padding),
+            ),
+            annotations=annotations.copy_with(
+                panel_text_padding=padding,
+                cells=annotations.cells.copy_with(
+                    value_padding=padding, null_row_padding=padding,
+                ),
+                estimates=annotations.estimates.copy_with(
+                    panel_inset=Insets(left=padding.left, right=padding.right),
+                ),
+                waterfall_shelf=annotations.waterfall_shelf.copy_with(padding=padding),
+            ),
+        )
+
+    def read(owner, name, theme):
+        path = tmp_path / (name + ".svg")
+        owner.copy().theme(theme).size(900, 620).svg(path, preserve_text=True)
+        root = ET.parse(path).getroot()
+        words = {
+            "".join(node.itertext()): (float(node.get("x")), float(node.get("y")))
+            for node in root.iter(f"{SVG}text")
+        }
+        clips = [
+            tuple(float(rect.get(key)) for key in ("x", "y", "width", "height"))
+            for clip in root.iter(f"{SVG}clipPath")
+            for rect in clip.iter(f"{SVG}rect")
+        ]
+        return words, clips
+
+    cases = [
+        ("text-panel", Canvas.grid(1, 1).text_panel(0, 0, title="Probe title", body="Probe body"),
+         {"Probe title": (18, 20), "Probe body": (18, 20)}),
+        ("headers", Canvas.grid(1, 1).panel(0, 0, scatter(x=[1, 2], y=[2, 3]))
+         .column_header(0, 1, "Column probe").row_header(0, 1, "Row probe").row_title(0, "Title probe"),
+         {"Column probe": (18, 20), "Row probe": (18, 20), "Title probe": (18, 20)}),
+        ("facet", scatter(x=[1, 2, 1, 2], y=[1, 3, 2, 4])
+         .facet_column(["probe-a", "probe-a", "probe-b", "probe-b"]),
+         {"Facet column = Probe a": (18, 20), "Facet column = Probe b": (18, 20)}),
+        ("corners", scatter(x=[1, 2], y=[2, 3])
+         .text_annotation(TextPosition.corner("top_left"), "TL probe")
+         .text_annotation(TextPosition.corner("bottom_right"), "BR probe"),
+         {"TL probe": (18, 20), "BR probe": (18, 20)}),
+        ("heatmap", lp.heatmap(x=["c1", "c2", "c1", "c2"], y=["r1", "r1", "r2", "r2"],
+                              fill=[101, 202, None, None])
+         .heatmap_null_row_annotation("r2", "Missing probe")
+         .annotations(lp.NumericFormat(prefix="v=")),
+         {"v=101.00": (18, 20), "v=202.00": (18, 20), "Missing probe": (18, 20)}),
+        ("estimate", lp.coefficient(term=["one", "two"], estimate=[1, None])
+         .estimate_status(["estimated", "not_estimable"]).x_limits(0, 2),
+         {"Not estimable": (9, 0)}),
+        ("waterfall", lp.waterfall(category=["a", "b"], delta=[1., 2.], base=4)
+         .total_labels("FIRST", "LAST"),
+         {"FIRST 4.000": (0, 20), "LAST 7.000": (0, 20)}),
+    ]
+    for name, owner, expected in cases:
+        before, before_clips = read(owner, name + "-original", theme(original))
+        after, after_clips = read(owner, name + "-swapped", theme(swapped))
+        assert after_clips == before_clips
+        for text, shift in expected.items():
+            assert tuple(new - old for new, old in zip(after[text], before[text])) == pytest.approx(
+                shift, abs=2 / 1024,
+            ), (name, text)
+
+    owner = scatter(x=[1, 2], y=[2, 3])
+    original_edge = base.copy_with(composition=base.composition.copy_with(panel_edge_clearance=original))
+    swapped_edge = base.copy_with(composition=base.composition.copy_with(panel_edge_clearance=swapped))
+    _, (before,) = read(owner, "edge-original", original_edge)
+    _, (after,) = read(owner, "edge-swapped", swapped_edge)
+    assert after[2:] == before[2:]
+    assert (after[0] - before[0], after[1] - before[1]) == (18, 20)

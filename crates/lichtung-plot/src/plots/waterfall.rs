@@ -398,7 +398,7 @@ pub(crate) fn intrinsic_body_minimum(
             .get_waterfall_shelf()
             .lengths(total_shelf_size(totals, theme))?
             .padding
-            .times(2)
+            .vertical()
             .add_pixels(height)?
             .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?
     } else {
@@ -1173,7 +1173,7 @@ fn plan_annotations(
         let width = text_plan.occupied_size().0;
         let required_width = metrics
             .padding
-            .times(2)
+            .horizontal()
             .add_pixels(width)?
             .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?;
         if required_width > panel.width()
@@ -1287,7 +1287,7 @@ fn plan_annotations(
     }
     let mut baselines = Vec::new();
     crate::data::source::reserve_source(&mut baselines, rows.len())?;
-    let mut height = metrics.padding.times(u32::from(!rows.is_empty()));
+    let mut height = metrics.padding.bottom.times(u32::from(!rows.is_empty()));
     for (index, row) in rows.iter().enumerate() {
         let baseline =
             height.add_quanta(crate::layout::kernel::LayoutScalar::from_quanta(row.below))?;
@@ -1296,7 +1296,7 @@ fn plan_annotations(
         height = baseline
             .add_quanta(crate::layout::kernel::LayoutScalar::from_quanta(row.above))?
             .add_length(if index + 1 == rows.len() {
-                &metrics.padding
+                &metrics.padding.top
             } else {
                 &metrics.row_gap
             });

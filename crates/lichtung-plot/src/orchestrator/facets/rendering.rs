@@ -121,8 +121,11 @@ pub(super) fn plan_facet_strip(
             .child(crate::layout::AddressRole::FacetCell, slot.0)?
             .child(crate::layout::AddressRole::FacetHeader, 0)?,
     )?;
+    let left = spacing.padding.left.after_pixels(panel.x0)?;
+    let right = spacing.padding.right.before_pixels(panel.x1)?;
     let mut top = spacing
         .content_clearance
+        .add_length(&spacing.padding.bottom)
         .add_pixels(plans.iter().map(|plan| plan.occupied_size().1).sum())?;
     let mut placed = Vec::new();
     crate::data::source::reserve_source(&mut placed, plans.len())?;
@@ -137,13 +140,13 @@ pub(super) fn plan_facet_strip(
             })?
             .after_pixels(panel.y1)?;
         let placement = crate::render::backend::PlannedTextPlacement::baseline(
-            Point2D::new(f64::midpoint(panel.x0, panel.x1), first_y),
+            Point2D::new(f64::midpoint(left, right), first_y),
             TextAnchor::Middle,
             0.0,
         );
         let region = PixelRect::new(
-            panel.x0,
-            panel.x1,
+            left,
+            right,
             top.after_pixels(panel.y1)? - plan.occupied_size().1,
             top.after_pixels(panel.y1)?,
         );
@@ -341,8 +344,10 @@ pub(super) fn strip_plans(
     width: f64,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<Vec<crate::layout::ResolvedTextPlan>, crate::layout::fit::PlanError> {
-    let width =
-        crate::theme::composition::capacity(width, &theme.facet_strip_lengths()?.horizontal_inset)?;
+    let width = crate::theme::composition::capacity(
+        width,
+        &theme.facet_strip_lengths()?.padding.horizontal(),
+    )?;
     crate::layout::fit::collect(
         "facet strip roles",
         strip_sources(plot, cell, theme)?.iter().map(|source| {
@@ -390,10 +395,11 @@ pub(super) fn strip_requirement(
         crate::layout::canvas::EdgeSpaceRequirements::measure_header(axes, theme)?;
     let plans = strip_plans(plot, cell, theme, panel.width(), scope)?;
     let height = plans.iter().map(|plan| plan.occupied_size().1).sum();
+    let spacing = theme.facet_strip_lengths()?;
     requirement.top = requirement.top.max(crate::theme::composition::hard(
-        &theme
-            .facet_strip_lengths()?
+        &spacing
             .content_clearance
+            .add_length(&spacing.padding.vertical())
             .add_pixels(height)?,
     )?);
     Ok(requirement)

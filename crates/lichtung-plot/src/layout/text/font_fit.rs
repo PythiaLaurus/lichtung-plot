@@ -23,10 +23,7 @@ pub(crate) struct FitInput {
     pub(crate) width: i64,
     pub(crate) exact_override: bool,
     pub(crate) height: Option<i64>,
-    pub(crate) padding: Option<(
-        crate::layout::RelativeSpacing,
-        crate::layout::RelativeSpacing,
-    )>,
+    pub(crate) padding: Option<crate::layout::Insets>,
     contrast_role: Option<bool>,
 }
 

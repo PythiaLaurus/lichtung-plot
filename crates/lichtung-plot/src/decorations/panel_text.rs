@@ -28,7 +28,7 @@ pub(crate) struct PlotTextAnnotationPlan {
 }
 #[derive(Debug, Clone, Copy)]
 enum PlotTextAnnotationReference {
-    Corner(DataAreaCorner, f64),
+    Corner(DataAreaCorner, [f64; 2]),
     Axes([ReferenceAxis; 2]),
 }
 impl PlotTextAnnotationReference {
@@ -37,12 +37,12 @@ impl PlotTextAnnotationReference {
             Self::Axes(axes) => resolve::point(axes, panel),
             Self::Corner(corner, padding) => Point2D::new(
                 match corner {
-                    DataAreaCorner::TopLeft | DataAreaCorner::BottomLeft => panel.x0 + padding,
-                    _ => panel.x1 - padding,
+                    DataAreaCorner::TopLeft | DataAreaCorner::BottomLeft => panel.x0 + padding[0],
+                    _ => panel.x1 - padding[0],
                 },
                 match corner {
-                    DataAreaCorner::TopLeft | DataAreaCorner::TopRight => panel.y1 - padding,
-                    _ => panel.y0 + padding,
+                    DataAreaCorner::TopLeft | DataAreaCorner::TopRight => panel.y1 - padding[1],
+                    _ => panel.y0 + padding[1],
                 },
             ),
         }
@@ -172,17 +172,22 @@ fn measure(
     let appearance = annotation
         .content()
         .appearance(&theme.typography.annotations.panel_text);
-    let padding =
-        theme
-            .annotations
-            .get_panel_text_padding()
-            .product(crate::theme::LocalMetric::css_pixels(
-                appearance.theme.get_font_size(),
-            )?);
-    let inset = padding.pixels_rounded(crate::layout::kernel::SpatialRounding::NearestEven)?;
+    let padding = theme.annotations.get_panel_text_padding().resolve(
+        crate::theme::LocalMetric::css_pixels(appearance.theme.get_font_size())?,
+        None,
+    )?;
     let corner = annotation.position().as_corner();
     let reference = if let Some(corner) = corner {
-        PlotTextAnnotationReference::Corner(corner, inset)
+        let content = padding.inset(panel)?;
+        let horizontal = match corner {
+            DataAreaCorner::TopLeft | DataAreaCorner::BottomLeft => content.x0 - panel.x0,
+            _ => panel.x1 - content.x1,
+        };
+        let vertical = match corner {
+            DataAreaCorner::TopLeft | DataAreaCorner::TopRight => panel.y1 - content.y1,
+            _ => content.y0 - panel.y0,
+        };
+        PlotTextAnnotationReference::Corner(corner, [horizontal, vertical])
     } else {
         PlotTextAnnotationReference::Axes(resolve::resolve(
             annotation.position(),
@@ -204,13 +209,13 @@ fn measure(
         .edit_instructions()
         .wrapping
         .get_or_insert(TextWrapping::NoSoftWrap);
-    let both = if corner.is_some() {
-        padding.times(2)
+    let (horizontal, vertical) = if corner.is_some() {
+        (padding.horizontal(), padding.vertical())
     } else {
-        ExactLength::pixels(0.0)?
+        (ExactLength::pixels(0.0)?, ExactLength::pixels(0.0)?)
     };
     let available = ExactLength::pixels(panel.width())?
-        .subtract(&both)
+        .subtract(&horizontal)
         .map_or(Ok(0.0), |width| {
             width.pixels_rounded(crate::layout::kernel::SpatialRounding::Floor)
         })?;
@@ -256,7 +261,7 @@ fn measure(
         (0.0, 0.0)
     };
     let allowed = match reference {
-        PlotTextAnnotationReference::Corner(..) => panel,
+        PlotTextAnnotationReference::Corner(..) => padding.inset(panel)?,
         PlotTextAnnotationReference::Axes(axes) => PixelRect::new(
             if matches!(axes[0], ReferenceAxis::Figure(_)) {
                 0.0
@@ -336,9 +341,11 @@ fn measure(
         (0.0, 0.0)
     } else {
         (
-            both.add_pixels(bounds.width().max(0.0))?
+            horizontal
+                .add_pixels(bounds.width().max(0.0))?
                 .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?,
-            both.add_pixels(bounds.height().max(0.0))?
+            vertical
+                .add_pixels(bounds.height().max(0.0))?
                 .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil)?,
         )
     };

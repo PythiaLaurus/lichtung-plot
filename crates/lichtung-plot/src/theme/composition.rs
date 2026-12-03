@@ -1,6 +1,6 @@
 //! Complete private composition chrome, with explicit owner-local metrics.
 
-use super::spacing::ExactLength;
+use super::{component::validated_component, spacing::ExactLength};
 use super::{LocalMetric, RelativeSpacing, ResolvedTheme};
 use crate::layout::{
     kernel::SpatialRounding, GridGap, GridGapPixels, Insets, Length, ResolvedInsets,
@@ -40,15 +40,43 @@ spacing_group!(RootTitleSpacing, RootTitleLengths;
     title_subtitle_gap => get_title_subtitle_gap: 0,
     title_block_to_content_clearance => get_title_block_to_content_clearance: 0,
     caption_to_content_clearance => get_caption_to_content_clearance: 1);
-spacing_group!(TextPanelSpacing, TextPanelLengths;
-    inset => get_inset: 0, gap => get_gap: 1);
-spacing_group!(HeaderSpacing, HeaderLengths;
-    column_header_padding => get_column_header_padding: 0,
-    row_header_padding => get_row_header_padding: 0,
-    row_title_horizontal_padding => get_row_title_horizontal_padding: 0,
-    row_title_vertical_padding => get_row_title_vertical_padding: 0);
-spacing_group!(FacetStripSpacing, FacetStripLengths;
-    horizontal_inset => get_horizontal_inset: 0, content_clearance => get_content_clearance: 0);
+validated_component!(TextPanelSpacing {
+    borrow padding: Insets => get_padding,
+    borrow gap: RelativeSpacing => get_gap,
+} validate |value| { value.get_padding().validate_em_px()?; });
+impl Eq for TextPanelSpacing {}
+
+validated_component!(#[expect(clippy::struct_field_names, reason = "authored header padding fields retain their public role names")]
+HeaderSpacing {
+    borrow column_header_padding: Insets => get_column_header_padding,
+    borrow row_header_padding: Insets => get_row_header_padding,
+    borrow row_title_padding: Insets => get_row_title_padding,
+} validate |value| {
+    value.get_column_header_padding().validate_em_px()?;
+    value.get_row_header_padding().validate_em_px()?;
+    value.get_row_title_padding().validate_em_px()?;
+});
+impl Eq for HeaderSpacing {}
+
+validated_component!(FacetStripSpacing {
+    borrow padding: Insets => get_padding,
+    borrow content_clearance: RelativeSpacing => get_content_clearance,
+} validate |value| { value.get_padding().validate_em_px()?; });
+impl Eq for FacetStripSpacing {}
+
+pub(crate) struct TextPanelLengths {
+    pub(crate) padding: ResolvedInsets,
+    pub(crate) gap: ExactLength,
+}
+pub(crate) struct HeaderLengths {
+    pub(crate) column_header: ResolvedInsets,
+    pub(crate) row_header: ResolvedInsets,
+    pub(crate) row_title: ResolvedInsets,
+}
+pub(crate) struct FacetStripLengths {
+    pub(crate) padding: ResolvedInsets,
+    pub(crate) content_clearance: ExactLength,
+}
 
 /// Complete owner-local composition, header, facet and root-prose appearance.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,7 +86,7 @@ pub struct CompositionTheme {
     root_caption_alignment: TextAlignment,
     root_title_block: RootTitleSpacing,
     root_padding: Insets,
-    panel_edge_clearance: RelativeSpacing,
+    panel_edge_clearance: Insets,
     text_panel: TextPanelSpacing,
     facet_gap: GridGap,
     canvas_grid_gap: GridGap,
@@ -111,7 +139,7 @@ impl CompositionTheme {
         root_caption_alignment: TextAlignment,
         root_title_block: RootTitleSpacing,
         root_padding: Insets,
-        panel_edge_clearance: RelativeSpacing,
+        panel_edge_clearance: Insets,
         text_panel: TextPanelSpacing,
         facet_gap: GridGap,
         canvas_grid_gap: GridGap,
@@ -121,6 +149,7 @@ impl CompositionTheme {
         facet_strip: FacetStripSpacing,
     ) -> Result<Self> {
         root_padding.validate_em_px()?;
+        panel_edge_clearance.validate_em_px()?;
         facet_gap.validate_em_px()?;
         canvas_grid_gap.validate_em_px()?;
         matrix_gap.validate_em_px()?;
@@ -145,11 +174,11 @@ impl CompositionTheme {
         root_subtitle_alignment => get_root_subtitle_alignment: Option<TextAlignment>,
         root_caption_alignment => get_root_caption_alignment: TextAlignment);
     owned_fields!(root_title_block => get_root_title_block: RootTitleSpacing,
-        panel_edge_clearance => get_panel_edge_clearance: RelativeSpacing,
         text_panel => get_text_panel: TextPanelSpacing, headers => get_headers: HeaderSpacing,
         facet_strip => get_facet_strip: FacetStripSpacing);
 
     directional_fields!(root_padding => get_root_padding: Insets,
+        panel_edge_clearance => get_panel_edge_clearance: Insets,
         facet_gap => get_facet_gap: GridGap,
         canvas_grid_gap => get_canvas_grid_gap: GridGap,
         matrix_gap => get_matrix_gap: GridGap,
@@ -167,14 +196,27 @@ impl CompositionTheme {
                 .right(Length::Em(ratio(16, a)?))
                 .bottom(Length::Em(ratio(8, a)?))
                 .top(Length::Em(ratio(12, a)?)),
-            ratio(4, 16)?,
-            TextPanelSpacing::new(ratio(16, a)?, ratio(12, t.max(a))?)?,
+            Insets::all(Length::Em(ratio(4, 16)?)),
+            TextPanelSpacing::new(Insets::all(Length::Em(ratio(16, a)?)), ratio(12, t.max(a))?)?,
             GridGap::all(Length::Em(ratio(12, s)?)),
             GridGap::all(Length::Em(ratio(12, a)?)),
             GridGap::all(Length::Em(ratio(12, a)?)),
             GridGap::all(Length::Em(ratio(12, a)?)),
-            HeaderSpacing::new(ratio(16, t)?, ratio(20, t)?, ratio(16, t)?, ratio(8, t)?)?,
-            FacetStripSpacing::new(ratio(16, s)?, ratio(8, s)?)?,
+            HeaderSpacing::new(
+                Insets::zero()
+                    .top(Length::Em(ratio(8, t)?))
+                    .bottom(Length::Em(ratio(8, t)?)),
+                Insets::zero()
+                    .left(Length::Em(ratio(10, t)?))
+                    .right(Length::Em(ratio(10, t)?)),
+                Insets::symmetric(Length::Em(ratio(8, t)?), Length::Em(ratio(4, t)?)),
+            )?,
+            FacetStripSpacing::new(
+                Insets::zero()
+                    .left(Length::Em(ratio(8, s)?))
+                    .right(Length::Em(ratio(8, s)?)),
+                ratio(8, s)?,
+            )?,
         )
     }
     pub(crate) fn same(&self, other: &Self) -> bool {
@@ -194,13 +236,11 @@ pub(crate) fn capacity(width: f64, reserve: &ExactLength) -> Result<f64> {
 }
 
 impl ResolvedTheme {
-    pub(crate) fn panel_edge_length(&self) -> Result<ExactLength> {
-        Ok(self
-            .composition
-            .get_panel_edge_clearance()
-            .product(LocalMetric::css_pixels(
-                self.typography.axes.tick_label.get_font_size(),
-            )?))
+    pub(crate) fn panel_edge_lengths(&self) -> Result<ResolvedInsets> {
+        self.composition.get_panel_edge_clearance().resolve(
+            LocalMetric::css_pixels(self.typography.axes.tick_label.get_font_size())?,
+            None,
+        )
     }
     pub(crate) fn root_inner_width(&self, outer: f64) -> Result<f64> {
         capacity(outer, &self.root_padding_lengths()?.horizontal())
@@ -229,22 +269,32 @@ impl ResolvedTheme {
         ])
     }
     pub(crate) fn text_panel_lengths(&self, title: f64, body: f64) -> Result<TextPanelLengths> {
-        self.composition.get_text_panel().lengths(&[
-            LocalMetric::css_pixels(body)?,
-            LocalMetric::css_pixels(body.max(title))?,
-        ])
+        let source = self.composition.get_text_panel();
+        Ok(TextPanelLengths {
+            padding: source
+                .get_padding()
+                .resolve(LocalMetric::css_pixels(body)?, None)?,
+            gap: source
+                .get_gap()
+                .product(LocalMetric::css_pixels(body.max(title))?),
+        })
     }
     pub(crate) fn header_lengths(&self, selected_size: f64) -> Result<HeaderLengths> {
-        self.composition
-            .get_headers()
-            .lengths(&[LocalMetric::css_pixels(selected_size)?])
+        let source = self.composition.get_headers();
+        let em = LocalMetric::css_pixels(selected_size)?;
+        Ok(HeaderLengths {
+            column_header: source.get_column_header_padding().resolve(em, None)?,
+            row_header: source.get_row_header_padding().resolve(em, None)?,
+            row_title: source.get_row_title_padding().resolve(em, None)?,
+        })
     }
     pub(crate) fn facet_strip_lengths(&self) -> Result<FacetStripLengths> {
-        self.composition
-            .get_facet_strip()
-            .lengths(&[LocalMetric::css_pixels(
-                self.typography.composition.facet_header.get_font_size(),
-            )?])
+        let source = self.composition.get_facet_strip();
+        let em = LocalMetric::css_pixels(self.typography.composition.facet_header.get_font_size())?;
+        Ok(FacetStripLengths {
+            padding: source.get_padding().resolve(em, None)?,
+            content_clearance: source.get_content_clearance().product(em),
+        })
     }
     pub(crate) fn canvas_gaps(&self) -> Result<GridGapPixels> {
         self.composition

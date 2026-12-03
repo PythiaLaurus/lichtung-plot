@@ -200,6 +200,17 @@ pub(super) fn parse_insets(value: &Bound<'_, PyAny>) -> PyResult<core::layout::I
     }
 }
 
+pub(super) fn parse_horizontal_insets(value: &Bound<'_, PyAny>) -> PyResult<core::layout::Insets> {
+    if let Ok(value) = value.extract::<PyRef<'_, PyInsets>>() {
+        Ok(value.native.clone())
+    } else {
+        let value = length(value)?;
+        Ok(core::layout::Insets::zero()
+            .left(value.clone())
+            .right(value))
+    }
+}
+
 pub(super) fn parse_grid_gap(value: &Bound<'_, PyAny>) -> PyResult<core::layout::GridGap> {
     if let Ok(value) = value.extract::<PyRef<'_, PyGridGap>>() {
         Ok(value.native.clone())

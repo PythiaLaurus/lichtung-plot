@@ -85,13 +85,14 @@ impl EdgeSpaceRequirements {
     ) -> Result<Self, crate::layout::fit::PlanError> {
         let required = axes.requirements();
 
-        let clearance = theme.panel_edge_length()?;
-        let edge = |value| crate::theme::composition::hard(&clearance.add_pixels(value)?);
+        let clearance = theme.panel_edge_lengths()?;
         Ok(Self {
-            left: edge(required.left)?,
-            right: edge(required.right)?,
-            bottom: edge(required.bottom)?,
-            top: edge(required.top)?,
+            left: crate::theme::composition::hard(&clearance.left.add_pixels(required.left)?)?,
+            right: crate::theme::composition::hard(&clearance.right.add_pixels(required.right)?)?,
+            bottom: crate::theme::composition::hard(
+                &clearance.bottom.add_pixels(required.bottom)?,
+            )?,
+            top: crate::theme::composition::hard(&clearance.top.add_pixels(required.top)?)?,
         })
     }
 }

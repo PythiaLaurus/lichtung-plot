@@ -252,7 +252,7 @@ fn measure(
                 preference.0
             };
             preferred.max(crate::theme::composition::hard(
-                &strip_lengths.horizontal_inset.add_pixels(
+                &strip_lengths.padding.horizontal().add_pixels(
                     super::rendering::strip_widths(
                         registered.source,
                         registered

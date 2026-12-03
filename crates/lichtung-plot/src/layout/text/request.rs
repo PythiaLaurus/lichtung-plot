@@ -181,25 +181,27 @@ pub(super) fn measure_current(
     let request = appearance.layout.unwrap_or(&crate::text::TextLayout::EMPTY);
     let mut width = width;
     let mut assigned_height = theme.trial.height;
-    if let Some((horizontal, vertical)) = &theme.trial.padding {
-        let padding = |spacing: &crate::layout::RelativeSpacing,
-                       size: f64|
-         -> Result<i64, super::TextPlanError> {
-            Ok(spacing
-                .product(crate::theme::LocalMetric::css_pixels(size)?)
+    if let Some(insets) = theme.trial.padding {
+        let padding = |size: f64, horizontal: bool| -> Result<i64, super::TextPlanError> {
+            let resolved = insets.resolve(crate::theme::LocalMetric::css_pixels(size)?, None)?;
+            let total = if horizontal {
+                resolved.horizontal()
+            } else {
+                resolved.vertical()
+            };
+            Ok(total
                 .round(crate::layout::kernel::SpatialRounding::Ceil)?
                 .quanta())
         };
-        let h = padding(horizontal, appearance.theme.get_font_size())
-            .map_err(|error| Error::Render(error.to_string()))?;
-        let v = padding(vertical, appearance.theme.get_font_size())
-            .map_err(|error| Error::Render(error.to_string()))?;
+        let size = appearance.theme.get_font_size();
+        let h = padding(size, true).map_err(|error| Error::Render(error.to_string()))?;
+        let v = padding(size, false).map_err(|error| Error::Render(error.to_string()))?;
         if let Some(trace) = &theme.trial.size_trace {
             trace
-                .observe(h, |size| padding(horizontal, size))
+                .observe(h, |size| padding(size, true))
                 .map_err(|error| Error::Render(error.to_string()))?;
             trace
-                .observe(v, |size| padding(vertical, size))
+                .observe(v, |size| padding(size, false))
                 .map_err(|error| Error::Render(error.to_string()))?;
         }
         width = width.saturating_sub(h).max(0);

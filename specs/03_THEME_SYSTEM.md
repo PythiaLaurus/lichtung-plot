@@ -428,18 +428,17 @@ HeaderSpacing and FacetStripSpacing. All relationships are nonnegative.
 | root_title_block.title_block_to_content_clearance | max(title,subtitle) em, even when one content is absent | 14/max(T,S) |
 | root_title_block.caption_to_content_clearance | caption em; caption presence | 12/C |
 | root_padding.left/right/bottom/top | owner body em, once per named edge | 16/A;16/A;8/A;12/A |
-| panel_edge_clearance | Plot tick_label em, once per exposed axis edge | 4/16 |
-| text_panel.inset | body em, once at every edge | 16/A |
+| panel_edge_clearance | Plot tick_label em, each actual outward edge after maximum axis requirements | 4/16 each |
+| text_panel.padding | body em, four named content edges | 16/A each |
 | text_panel.gap | max(text_panel_title,body) em | 12/max(T,A) |
 | facet_gap | Plot facet_header em | 12/S |
 | canvas_grid_gap | owner body em, independent row and column tracks | 12/A each |
 | matrix_gap | owner body em, independent row and column tracks | 12/A each |
 | marginal_gap | owner body em, independent row and column strips | 12/A each |
-| headers.column_header_padding | composition_header em, one addition to band height | 16/T |
-| headers.row_header_padding | composition_header em, one addition to band width | 20/T |
-| headers.row_title_horizontal_padding | composition_header em, total-span addition/subtraction | 16/T |
-| headers.row_title_vertical_padding | composition_header em, one present-row reserve | 8/T |
-| facet_strip.horizontal_inset | facet_header em, total-span addition/subtraction | 16/S |
+| headers.column_header_padding | composition_header em, four edges of actual band content | top/bottom 8/T, left/right 0 |
+| headers.row_header_padding | composition_header em, four edges of actual band content | left/right 10/T, top/bottom 0 |
+| headers.row_title_padding | composition_header em, four edges of actual row-title content | left/right 8/T, top/bottom 4/T |
+| facet_strip.padding | facet_header em, four content edges, independent of content clearance | left/right 8/S, top/bottom 0 |
 | facet_strip.content_clearance | facet_header em, actual text occupancy separately | 8/S |
 
 Root padding applies to standalone/facet/Canvas root and embedded Plot prose under
@@ -473,9 +472,9 @@ the complete typography roles; content/presence/targets remain policies.
 | significance.bracket_stroke | SolidStrokeTheme, positive width | F/preset bracket width |
 | significance.label_gap/tick_height/data_gap/level_step/panel_padding/attached_extra_clearance | effective significance-label em | 8/16;7/16;6/16;26/16;2/16;2/16 |
 | cells.highlight_outline | Independent positive OutlineTheme | F/2.5 |
-| cells.value_horizontal_padding / value_vertical_padding | selected contrast em, total fit addition | 6/11;5/11 |
-| cells.null_row_horizontal_padding / null_row_vertical_padding | selected contrast em, total fit addition | 12/11;4/11 |
-| estimates.panel_inset / guide_clearance / numeric_label_gap | estimate_detail em; inset per edge, numeric gap center-relative | 6/14;6/14;7/14 |
+| cells.value_padding | selected contrast em, four content edges | left/right 3/11, top/bottom 5/22 |
+| cells.null_row_padding | selected contrast em, four content edges | left/right 6/11, top/bottom 2/11 |
+| estimates.panel_inset / guide_clearance / numeric_label_gap | estimate_detail em; inset left/right only, numeric gap center-relative | 6/14 per horizontal edge;6/14;7/14 |
 | point_label_gap | point_layer_label em; nominal radius-relative offset | 2/10 |
 | panel_text_padding | panel_text em, per edge | 8/14 |
 | waterfall_shelf.padding/gap/row_gap | waterfall_total em; padding per edge | 4/14 each |
@@ -486,7 +485,12 @@ before one upward rounding; final positions have their own rounding. Half-stroke
 plus one-quantum safety is a private containment invariant. Heatmap finite value
 cells and fully-null merged rows have distinct source collections/padding:5 versus
 4 vertical default pixels, 6 versus 12 total horizontal. All size/wrap/final fit
-consumers use the matching collection and final selected contrast role.
+consumers use the matching collection and final selected contrast role. Unequal
+edges shift the actual content center while preserving the declared total
+reserve. Candidate font fitting resolves the same Insets at the candidate em,
+keeping fixed px unchanged. Estimate rows admit horizontal inset only. Waterfall
+left/right affect available width; bottom/top reserve the shelf without
+relocating data-projected x positions.
 Waterfall total names can supply independent complete Text styles. The retained
 name-plus-number uses that style throughout census, measurement and drawing.
 The shared shelf's padding/gap/row_gap use the maximum selected size of eligible

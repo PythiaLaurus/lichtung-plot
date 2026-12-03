@@ -79,19 +79,18 @@ theme_record!(PyRootTitleSpacing, "RootTitleSpacing", core::theme::RootTitleSpac
 });
 
 theme_record!(PyTextPanelSpacing, "TextPanelSpacing", core::theme::TextPanelSpacing, "lichtung_plot.theme", {
-    inset: PyRef<'_, PyRelativeSpacing> => get_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    padding: &Bound<'_,PyAny> => get_padding (PyInsets) [coerce PyInsets parse_insets],
     gap: PyRef<'_, PyRelativeSpacing> => get_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
 theme_record!(PyHeaderSpacing, "HeaderSpacing", core::theme::HeaderSpacing, "lichtung_plot.theme", {
-    column_header_padding: PyRef<'_, PyRelativeSpacing> => get_column_header_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    row_header_padding: PyRef<'_, PyRelativeSpacing> => get_row_header_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    row_title_horizontal_padding: PyRef<'_, PyRelativeSpacing> => get_row_title_horizontal_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    row_title_vertical_padding: PyRef<'_, PyRelativeSpacing> => get_row_title_vertical_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    column_header_padding: &Bound<'_,PyAny> => get_column_header_padding (PyInsets) [coerce PyInsets parse_insets],
+    row_header_padding: &Bound<'_,PyAny> => get_row_header_padding (PyInsets) [coerce PyInsets parse_insets],
+    row_title_padding: &Bound<'_,PyAny> => get_row_title_padding (PyInsets) [coerce PyInsets parse_insets],
 });
 
 theme_record!(PyFacetStripSpacing, "FacetStripSpacing", core::theme::FacetStripSpacing, "lichtung_plot.theme", {
-    horizontal_inset: PyRef<'_, PyRelativeSpacing> => get_horizontal_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    padding: &Bound<'_,PyAny> => get_padding (PyInsets) [coerce PyInsets parse_insets],
     content_clearance: PyRef<'_, PyRelativeSpacing> => get_content_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
@@ -120,7 +119,7 @@ theme_record!(PyCompositionTheme, "CompositionTheme", core::theme::CompositionTh
     root_caption_alignment: &str => get_root_caption_alignment (&'static str) [choice alignment alignment_name],
     root_title_block: PyRef<'_, PyRootTitleSpacing> => get_root_title_block (PyRootTitleSpacing) [borrow PyRootTitleSpacing],
     root_padding: &Bound<'_,PyAny> => get_root_padding (PyInsets) [coerce PyInsets parse_insets],
-    panel_edge_clearance: PyRef<'_, PyRelativeSpacing> => get_panel_edge_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    panel_edge_clearance: &Bound<'_,PyAny> => get_panel_edge_clearance (PyInsets) [coerce PyInsets parse_insets],
     text_panel: PyRef<'_, PyTextPanelSpacing> => get_text_panel (PyTextPanelSpacing) [borrow PyTextPanelSpacing],
     facet_gap: &Bound<'_,PyAny> => get_facet_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
     canvas_grid_gap: &Bound<'_,PyAny> => get_canvas_grid_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],

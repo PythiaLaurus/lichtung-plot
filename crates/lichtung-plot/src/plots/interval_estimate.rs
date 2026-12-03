@@ -645,11 +645,11 @@ fn not_estimable_text_x(
     scope: &crate::layout::fit::FitScope,
 ) -> Result<f64, crate::layout::fit::PlanError> {
     use crate::layout::kernel::SpatialRounding;
-    let left_edge = spacing.panel_inset.after_pixels(panel.x0)?;
-    let right_edge = spacing.panel_inset.before_pixels(panel.x1)?;
+    let left_edge = spacing.panel_inset.left.after_pixels(panel.x0)?;
+    let right_edge = spacing.panel_inset.right.before_pixels(panel.x1)?;
     let required = spacing
         .panel_inset
-        .times(2)
+        .horizontal()
         .add_pixels(text_width)?
         .pixels_rounded(SpatialRounding::Ceil)?;
     if required > panel.width() {

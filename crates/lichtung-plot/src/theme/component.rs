@@ -39,9 +39,10 @@ macro_rules! field_value {
 }
 
 macro_rules! validated_component {
-    ($name:ident { $($kind:ident $field:ident: $ty:ty => $get:ident),+ $(,)? }
+    ($(#[$meta:meta])* $name:ident { $($kind:ident $field:ident: $ty:ty => $get:ident),+ $(,)? }
         validate |$value:ident| $validation:block) => {
         #[derive(Clone, Debug, PartialEq)]
+        $(#[$meta])*
         #[doc = concat!("Complete immutable `", stringify!($name), "` appearance component.")]
         pub struct $name {
             $($field: super::component::field_type!($kind $ty)),+

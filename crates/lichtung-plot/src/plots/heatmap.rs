@@ -273,8 +273,8 @@ fn assigned_columns<'a>(
         let padding = theme
             .annotations
             .get_cells()
-            .value_padding(appearance.get_font_size())?;
-        hard[index % count] = hard[index % count].max(padding.width(widths.0)?);
+            .value_lengths(appearance.get_font_size())?;
+        hard[index % count] = hard[index % count].max(padding.width_with_content(widths.0)?);
     }
     let preferred = crate::layout::kernel::ceil_spatial_quanta(
         2.0 * theme.typography.axes.tick_label.font_size,
@@ -398,12 +398,12 @@ fn assigned_rows(
     for (index, plan) in annotations.values.iter().enumerate() {
         if let Some(plan) = plan {
             let (height, size) = crate::layout::text::font_fit::hard_height(theme, plan)?;
-            let padding = theme.annotations.get_cells().value_padding(size)?;
+            let padding = theme.annotations.get_cells().value_lengths(size)?;
             if !plan.lines.is_empty() {
                 hard[index / width] = hard[index / width].max(if height == 0.0 {
                     0.0
                 } else {
-                    padding.height(height)?
+                    padding.height_with_content(height)?
                 });
             }
         }
@@ -411,12 +411,12 @@ fn assigned_rows(
     for (index, plan) in annotations.rows.iter().enumerate() {
         if let Some(plan) = plan {
             let (height, size) = crate::layout::text::font_fit::hard_height(theme, plan)?;
-            let padding = theme.annotations.get_cells().null_row_padding(size)?;
+            let padding = theme.annotations.get_cells().null_row_lengths(size)?;
             if !plan.lines.is_empty() {
                 hard[index] = hard[index].max(if height == 0.0 {
                     0.0
                 } else {
-                    padding.height(height)?
+                    padding.height_with_content(height)?
                 });
             }
         }
@@ -752,12 +752,12 @@ pub(crate) fn natural_body_height(
             let padding = theme
                 .annotations
                 .get_cells()
-                .value_padding(plan.style.font_size)?;
+                .value_lengths(plan.style.font_size)?;
             heights[index / levels[0].len()] =
                 heights[index / levels[0].len()].max(if plan.lines.is_empty() {
                     0.0
                 } else {
-                    padding.height(plan.occupied_size().1)?
+                    padding.height_with_content(plan.occupied_size().1)?
                 });
         }
     }
@@ -766,9 +766,10 @@ pub(crate) fn natural_body_height(
             let padding = theme
                 .annotations
                 .get_cells()
-                .null_row_padding(plan.style.font_size)?;
+                .null_row_lengths(plan.style.font_size)?;
             if !plan.lines.is_empty() {
-                heights[index] = heights[index].max(padding.height(plan.occupied_size().1)?);
+                heights[index] =
+                    heights[index].max(padding.height_with_content(plan.occupied_size().1)?);
             }
         }
     }
@@ -1038,7 +1039,7 @@ pub(crate) fn heatmap_minima(
         let padding = theme
             .annotations
             .get_cells()
-            .value_padding(plan.style.font_size)?;
+            .value_lengths(plan.style.font_size)?;
         let hard_width = crate::layout::fit::intrinsic_widths(
             theme,
             source,
@@ -1048,9 +1049,9 @@ pub(crate) fn heatmap_minima(
         .0;
         if !plan.lines.is_empty() {
             column_hard[index % columns] =
-                column_hard[index % columns].max(padding.width(hard_width)?);
+                column_hard[index % columns].max(padding.width_with_content(hard_width)?);
             row_hard[index / columns] =
-                row_hard[index / columns].max(padding.height(plan.occupied_size().1)?);
+                row_hard[index / columns].max(padding.height_with_content(plan.occupied_size().1)?);
         }
     }
     let total_columns = column_hard.into_iter().try_fold(0.0_f64, |total, width| {
@@ -1102,10 +1103,11 @@ pub(crate) fn heatmap_minima(
         let padding = theme
             .annotations
             .get_cells()
-            .null_row_padding(appearance.theme.get_font_size())?;
-        minimum.0 = minimum.0.max(padding.width(hard)?);
+            .null_row_lengths(appearance.theme.get_font_size())?;
+        minimum.0 = minimum.0.max(padding.width_with_content(hard)?);
         if !unwrapped.lines.is_empty() {
-            row_hard[row] = row_hard[row].max(padding.height(unwrapped.occupied_size().1)?);
+            row_hard[row] =
+                row_hard[row].max(padding.height_with_content(unwrapped.occupied_size().1)?);
         }
     }
     minimum.0 = minimum.0.max(cell.0);
@@ -1470,7 +1472,7 @@ pub(crate) fn measure(
             .map(|guide| guide::select(guide, panel, theme))
             .transpose()?,
     };
-    payload.validate_annotation_ink(context.fit_scope())?;
+    payload.validate_annotation_ink(theme, context.fit_scope())?;
     let geometry = payload.geometry()?;
 
     let mut result = PlotRenderResult::new(
@@ -2092,7 +2094,7 @@ impl CellPayload {
 impl HeatmapPayload {
     fn validate_annotation_ink(
         &mut self,
-
+        theme: &crate::text::TextRequestContext<'_, '_>,
         scope: &crate::layout::fit::FitScope,
     ) -> Result<(), crate::layout::fit::PlanError> {
         for (index, cell) in self.cells.iter_mut().enumerate() {
@@ -2103,10 +2105,16 @@ impl HeatmapPayload {
                 cell.corners[0].y,
                 cell.corners[2].y,
             );
+            let geometry = theme.annotations.get_cells();
+            let padding = if cell.text_owner.expect("text owner").0 {
+                geometry.null_row_lengths(text.plan.style.font_size)?
+            } else {
+                geometry.value_lengths(text.plan.style.font_size)?
+            };
             text.plan = crate::layout::text::placement::contain(
                 text.plan.clone(),
                 text.placement,
-                containing,
+                padding.inset(containing)?,
                 &scope.child(crate::layout::AddressRole::HeatmapCell, index)?,
             )?;
         }
@@ -2165,6 +2173,35 @@ impl HeatmapPayload {
     }
 }
 
+fn cell_text(
+    plan: &crate::layout::ResolvedTextPlan,
+    content: PixelRect,
+) -> Result<PlacedText, Error> {
+    // Position the entire block with canonical quanta before applying its text anchor.
+    let position = |value| crate::layout::kernel::nearest_spatial_quanta(value).map(track_pixels);
+    let left = position(content.x0 + (content.width() - plan.width()) / 2.0)?;
+    let bottom = position(content.y0 + (content.height() - plan.height()) / 2.0)?;
+    let half = |value| {
+        crate::render::backend::nearest_even_text_half(value)
+            .map(track_pixels)
+            .ok_or_else(|| Error::Render("heatmap text half extent overflow".into()))
+    };
+    let (anchor, x) = match plan.style.alignment {
+        PhysicalTextAlignment::Start => (TextAnchor::Start, left),
+        PhysicalTextAlignment::Center => (TextAnchor::Middle, left + half(plan.width_quanta)?),
+        PhysicalTextAlignment::End => (TextAnchor::End, left + plan.width()),
+    };
+    let y = bottom + plan.height() - half(plan.height_quanta)?;
+    Ok(PlacedText {
+        plan: plan.clone(),
+        placement: crate::layout::text::placement::resolve(
+            crate::render::backend::PlannedTextPlacement::middle(Point2D::new(x, y), anchor, 0.0),
+            plan,
+            Some(content),
+        )?,
+    })
+}
+
 fn select_cells(
     prepared: &HeatmapData,
     levels: [&[String]; 2],
@@ -2182,16 +2219,11 @@ fn select_cells(
         let (bottom, top) = (rows[y_index + 1], rows[y_index]);
         if let Some(annotation) = &annotations.rows[y_index] {
             let (left, right) = (columns[0], columns[x_count]);
-            let center = f64::midpoint(left, right).round();
-            let half = track_pixels(
-                crate::render::backend::nearest_even_text_half(annotation.width_quanta)
-                    .ok_or_else(|| Error::Render("heatmap row text half extent overflow".into()))?,
-            );
-            let (anchor, x) = match annotation.style.alignment {
-                PhysicalTextAlignment::Start => (TextAnchor::Start, center - half),
-                PhysicalTextAlignment::Center => (TextAnchor::Middle, center),
-                PhysicalTextAlignment::End => (TextAnchor::End, center + annotation.width() - half),
-            };
+            let content = theme
+                .annotations
+                .get_cells()
+                .null_row_lengths(annotation.style.font_size)?
+                .inset(PixelRect::new(left, right, bottom, top))?;
             cells.push(CellPayload {
                 corners: [
                     Point2D::new(left, bottom),
@@ -2206,18 +2238,7 @@ fn select_cells(
                 .backend_style(),
                 cross: None,
                 text_owner: Some((true, y_index)),
-                text: Some(PlacedText {
-                    plan: annotation.clone(),
-                    placement: crate::layout::text::placement::resolve(
-                        crate::render::backend::PlannedTextPlacement::middle(
-                            Point2D::new(x, f64::midpoint(bottom, top).round()),
-                            anchor,
-                            0.0,
-                        ),
-                        annotation,
-                        Some(PixelRect::new(left, right, bottom, top)),
-                    )?,
-                }),
+                text: Some(cell_text(annotation, content)?),
             });
             continue;
         }
@@ -2262,16 +2283,13 @@ fn select_cells(
             };
             if value.is_some() {
                 if let Some(plan) = &annotations.values[y_index * x_count + x_index] {
+                    let content = theme
+                        .annotations
+                        .get_cells()
+                        .value_lengths(plan.style.font_size)?
+                        .inset(PixelRect::new(left, right, bottom, top))?;
                     cell.text_owner = Some((false, y_index * x_count + x_index));
-                    cell.text = Some(PlacedText::middle(
-                        plan.clone(),
-                        Point2D::new(
-                            f64::midpoint(left, right).round(),
-                            f64::midpoint(bottom, top).round(),
-                        ),
-                        TextAnchor::Middle,
-                        0.0,
-                    )?);
+                    cell.text = Some(cell_text(plan, content)?);
                 }
             } else {
                 let stroke = if let Some(stroke) = cross_width {
@@ -2328,7 +2346,7 @@ fn measure_annotations(
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
 ) -> Result<AnnotationPlans, crate::layout::fit::PlanError> {
-    use crate::layout::fit::{self, FitFailure, FitKind, FitOutcome};
+    use crate::layout::fit::{self, FitFailure, FitOutcome};
     use crate::layout::AddressRole;
     let mut miss = None;
 
@@ -2373,11 +2391,7 @@ fn measure_annotations(
                 ..*theme
             };
             let geometry = theme.annotations.get_cells();
-            let padding = (
-                geometry.get_value_horizontal_padding().clone(),
-                geometry.get_value_vertical_padding().clone(),
-            );
-            assigned_theme.trial.padding = Some(&padding);
+            assigned_theme.trial.padding = Some(geometry.get_value_padding());
             let appearance = assigned_theme.contrasting_text(fill)?;
             let owner = prepared.value_owners[index]
                 .as_deref()
@@ -2422,22 +2436,13 @@ fn measure_annotations(
             )
             .layout(theme.text_layouts.null_row.as_ref()),
         );
-        let padding = theme
-            .annotations
-            .get_cells()
-            .null_row_padding(appearance.theme.get_font_size())?;
-        let available_width = padding.available_width(columns[columns.len() - 1] - columns[0])?;
         let assigned_appearance = theme.theme.clone();
         let mut assigned_theme = crate::text::TextRequestContext {
             theme: &assigned_appearance,
             ..*theme
         };
         let geometry = theme.annotations.get_cells();
-        let padding = (
-            geometry.get_null_row_horizontal_padding().clone(),
-            geometry.get_null_row_vertical_padding().clone(),
-        );
-        assigned_theme.trial.padding = Some(&padding);
+        assigned_theme.trial.padding = Some(geometry.get_null_row_padding());
         let row_scope = scope.child(AddressRole::HeatmapMergedRow, y_index)?;
         let block = match fit::outcome(fit::measured(
             crate::layout::text::request::measure_occurrence(
@@ -2460,15 +2465,6 @@ fn measure_annotations(
                 continue;
             }
         };
-        if block.width() > available_width {
-            FitFailure::retain_least(
-                &mut miss,
-                row_scope.failure(
-                    FitKind::Text,
-                    "heatmap: wrapped fully-null row annotation exceeds its assigned Grid width",
-                ),
-            );
-        }
         plans.rows[y_index] = Some(block.plan().clone());
     }
     crate::layout::text::font_fit::uniform_options(theme, &mut plans.values, scope)?;
@@ -2502,7 +2498,7 @@ fn check_annotation_tracks(
         let padding = theme
             .annotations
             .get_cells()
-            .value_padding(plan.style.font_size)?;
+            .value_lengths(plan.style.font_size)?;
         let strict = plan
             .request
             .as_ref()
@@ -2510,8 +2506,8 @@ fn check_annotation_tracks(
             .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error);
         if strict
             && !plan.lines.is_empty()
-            && (width < padding.width(plan.occupied_size().0)?
-                || height < padding.height(plan.occupied_size().1)?)
+            && (width < padding.width_with_content(plan.occupied_size().0)?
+                || height < padding.height_with_content(plan.occupied_size().1)?)
         {
             let precision = prepared
                 .value_presentation
@@ -2529,7 +2525,7 @@ fn check_annotation_tracks(
         let padding = theme
             .annotations
             .get_cells()
-            .null_row_padding(plan.style.font_size)?;
+            .null_row_lengths(plan.style.font_size)?;
         let strict = plan
             .request
             .as_ref()
@@ -2537,9 +2533,9 @@ fn check_annotation_tracks(
             .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error);
         if strict
             && !plan.lines.is_empty()
-            && (rows[row] - rows[row + 1] < padding.height(plan.occupied_size().1)?
+            && (rows[row] - rows[row + 1] < padding.height_with_content(plan.occupied_size().1)?
                 || columns[columns.len() - 1] - columns[0]
-                    < padding.width(plan.occupied_size().0)?)
+                    < padding.width_with_content(plan.occupied_size().0)?)
         {
             FitFailure::retain_least(&mut miss, scope.child(AddressRole::HeatmapMergedRow, row)?.failure(FitKind::Text,
                 "heatmap: required merged row text exceeds its assigned row; increase chart width or height"));

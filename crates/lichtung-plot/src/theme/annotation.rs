@@ -6,7 +6,7 @@ use super::{
     LocalMetric, OpaqueColor, OutlineTheme, RelativeSpacing, ResolvedTheme, SolidStrokeTheme,
     TextTheme,
 };
-use crate::layout::kernel::SpatialRounding;
+use crate::layout::{kernel::SpatialRounding, Insets, Length, ResolvedInsets};
 use crate::Result;
 
 /// One selected significance appearance, including exact-override provenance.
@@ -120,65 +120,39 @@ validated_component!(SignificanceGeometry {
 
 validated_component!(CellAnnotationGeometry {
     borrow highlight_outline: OutlineTheme => get_highlight_outline,
-    borrow value_horizontal_padding: RelativeSpacing => get_value_horizontal_padding,
-    borrow value_vertical_padding: RelativeSpacing => get_value_vertical_padding,
-    borrow null_row_horizontal_padding: RelativeSpacing => get_null_row_horizontal_padding,
-    borrow null_row_vertical_padding: RelativeSpacing => get_null_row_vertical_padding,
-} validate |value| { value.get_highlight_outline().validate()?; });
-
-pub(crate) struct CellTextPadding {
-    horizontal: ExactLength,
-    vertical: ExactLength,
-}
+    borrow value_padding: Insets => get_value_padding,
+    borrow null_row_padding: Insets => get_null_row_padding,
+} validate |value| {
+    value.get_highlight_outline().validate()?;
+    value.get_value_padding().validate_em_px()?;
+    value.get_null_row_padding().validate_em_px()?;
+});
 
 impl CellAnnotationGeometry {
-    pub(crate) fn value_padding(&self, em: f64) -> Result<CellTextPadding> {
-        let em = LocalMetric::css_pixels(em)?;
-        Ok(CellTextPadding {
-            horizontal: self.get_value_horizontal_padding().product(em),
-            vertical: self.get_value_vertical_padding().product(em),
-        })
+    pub(crate) fn value_lengths(&self, em: f64) -> Result<ResolvedInsets> {
+        self.get_value_padding()
+            .resolve(LocalMetric::css_pixels(em)?, None)
     }
-
-    pub(crate) fn null_row_padding(&self, em: f64) -> Result<CellTextPadding> {
-        let em = LocalMetric::css_pixels(em)?;
-        Ok(CellTextPadding {
-            horizontal: self.get_null_row_horizontal_padding().product(em),
-            vertical: self.get_null_row_vertical_padding().product(em),
-        })
-    }
-}
-
-impl CellTextPadding {
-    pub(crate) fn width(&self, text_width: f64) -> Result<f64> {
-        self.horizontal
-            .add_pixels(text_width)?
-            .pixels_rounded(SpatialRounding::Ceil)
-    }
-
-    pub(crate) fn height(&self, text_height: f64) -> Result<f64> {
-        self.vertical
-            .add_pixels(text_height)?
-            .pixels_rounded(SpatialRounding::Ceil)
-    }
-
-    pub(crate) fn available_width(&self, assigned: f64) -> Result<f64> {
-        ExactLength::pixels(assigned)?
-            .subtract(&self.horizontal)
-            .map_or(Ok(0.0), |remaining| {
-                remaining.pixels_rounded(SpatialRounding::Floor)
-            })
+    pub(crate) fn null_row_lengths(&self, em: f64) -> Result<ResolvedInsets> {
+        self.get_null_row_padding()
+            .resolve(LocalMetric::css_pixels(em)?, None)
     }
 }
 
 validated_component!(EstimateAnnotationGeometry {
-    borrow panel_inset: RelativeSpacing => get_panel_inset,
+    borrow panel_inset: Insets => get_panel_inset,
     borrow guide_clearance: RelativeSpacing => get_guide_clearance,
     borrow numeric_label_gap: RelativeSpacing => get_numeric_label_gap,
-} validate |_value| {});
+} validate |value| {
+    let inset = value.get_panel_inset();
+    inset.validate_em_px()?;
+    if !inset.get_top().value().is_zero() || !inset.get_bottom().value().is_zero() {
+        return Err(crate::Error::Data("estimate panel inset accepts only left and right lengths".into()));
+    }
+});
 
 pub(crate) struct EstimateAnnotationLengths {
-    pub(crate) panel_inset: ExactLength,
+    pub(crate) panel_inset: ResolvedInsets,
     pub(crate) guide_clearance: ExactLength,
 }
 
@@ -186,20 +160,20 @@ impl EstimateAnnotationGeometry {
     pub(crate) fn lengths(&self, em: f64) -> Result<EstimateAnnotationLengths> {
         let em = LocalMetric::css_pixels(em)?;
         Ok(EstimateAnnotationLengths {
-            panel_inset: self.get_panel_inset().product(em),
+            panel_inset: self.get_panel_inset().resolve(em, None)?,
             guide_clearance: self.get_guide_clearance().product(em),
         })
     }
 }
 
 validated_component!(ValueShelfSpacing {
-    borrow padding: RelativeSpacing => get_padding,
+    borrow padding: Insets => get_padding,
     borrow gap: RelativeSpacing => get_gap,
     borrow row_gap: RelativeSpacing => get_row_gap,
-} validate |_value| {});
+} validate |value| { value.get_padding().validate_em_px()?; });
 
 pub(crate) struct ValueShelfLengths {
-    pub(crate) padding: ExactLength,
+    pub(crate) padding: ResolvedInsets,
     pub(crate) gap: ExactLength,
     pub(crate) row_gap: ExactLength,
 }
@@ -208,7 +182,7 @@ impl ValueShelfSpacing {
     pub(crate) fn lengths(&self, em: f64) -> Result<ValueShelfLengths> {
         let em = LocalMetric::css_pixels(em)?;
         Ok(ValueShelfLengths {
-            padding: self.get_padding().product(em),
+            padding: self.get_padding().resolve(em, None)?,
             gap: self.get_gap().product(em),
             row_gap: self.get_row_gap().product(em),
         })
@@ -220,7 +194,7 @@ validated_component!(AnnotationTheme {
     borrow cells: CellAnnotationGeometry => get_cells,
     borrow estimates: EstimateAnnotationGeometry => get_estimates,
     borrow point_label_gap: RelativeSpacing => get_point_label_gap,
-    borrow panel_text_padding: RelativeSpacing => get_panel_text_padding,
+    borrow panel_text_padding: Insets => get_panel_text_padding,
     borrow waterfall_shelf: ValueShelfSpacing => get_waterfall_shelf,
     copy planning_backdrop: OpaqueColor => get_planning_backdrop,
 } validate |value| {
@@ -228,6 +202,7 @@ validated_component!(AnnotationTheme {
     value.get_cells().validate()?;
     value.get_estimates().validate()?;
     value.get_waterfall_shelf().validate()?;
+    value.get_panel_text_padding().validate_em_px()?;
 });
 
 impl AnnotationTheme {
@@ -245,15 +220,23 @@ impl AnnotationTheme {
             )?,
             CellAnnotationGeometry::new(
                 OutlineTheme::new(foreground, 2.5)?,
-                ratio(6, 11)?,
-                ratio(5, 11)?,
-                ratio(12, 11)?,
-                ratio(4, 11)?,
+                Insets::symmetric(Length::Em(ratio(3, 11)?), Length::Em(ratio(5, 22)?)),
+                Insets::symmetric(Length::Em(ratio(6, 11)?), Length::Em(ratio(2, 11)?)),
             )?,
-            EstimateAnnotationGeometry::new(ratio(6, 14)?, ratio(6, 14)?, ratio(7, 14)?)?,
+            EstimateAnnotationGeometry::new(
+                Insets::zero()
+                    .left(Length::Em(ratio(6, 14)?))
+                    .right(Length::Em(ratio(6, 14)?)),
+                ratio(6, 14)?,
+                ratio(7, 14)?,
+            )?,
             ratio(2, 10)?,
-            ratio(8, 14)?,
-            ValueShelfSpacing::new(ratio(4, 14)?, ratio(4, 14)?, ratio(4, 14)?)?,
+            Insets::all(Length::Em(ratio(8, 14)?)),
+            ValueShelfSpacing::new(
+                Insets::all(Length::Em(ratio(4, 14)?)),
+                ratio(4, 14)?,
+                ratio(4, 14)?,
+            )?,
             OpaqueColor::rgb(255, 255, 255),
         )
     }

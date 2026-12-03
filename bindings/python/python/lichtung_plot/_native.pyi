@@ -1441,7 +1441,7 @@ class CompositionTheme:
         root_caption_alignment: _Alignment,
         root_title_block: RootTitleSpacing,
         root_padding: Insets | _LengthInput,
-        panel_edge_clearance: RelativeSpacing,
+        panel_edge_clearance: Insets | _LengthInput,
         text_panel: TextPanelSpacing,
         facet_gap: GridGap | _LengthInput,
         canvas_grid_gap: GridGap | _LengthInput,
@@ -1461,7 +1461,7 @@ class CompositionTheme:
     @property
     def root_padding(self) -> Insets: ...
     @property
-    def panel_edge_clearance(self) -> RelativeSpacing: ...
+    def panel_edge_clearance(self) -> Insets: ...
     @property
     def text_panel(self) -> TextPanelSpacing: ...
     @property
@@ -1484,7 +1484,7 @@ class CompositionTheme:
         root_caption_alignment: _Alignment = ...,
         root_title_block: RootTitleSpacing = ...,
         root_padding: Insets | _LengthInput = ...,
-        panel_edge_clearance: RelativeSpacing = ...,
+        panel_edge_clearance: Insets | _LengthInput = ...,
         text_panel: TextPanelSpacing = ...,
         facet_gap: GridGap | _LengthInput = ...,
         canvas_grid_gap: GridGap | _LengthInput = ...,
@@ -1565,14 +1565,14 @@ class GridGap:
 @final
 class TextPanelSpacing:
     def __new__(
-        cls, *, inset: RelativeSpacing, gap: RelativeSpacing
+        cls, *, padding: Insets | _LengthInput, gap: RelativeSpacing
     ) -> TextPanelSpacing: ...
     @property
-    def inset(self) -> RelativeSpacing: ...
+    def padding(self) -> Insets: ...
     @property
     def gap(self) -> RelativeSpacing: ...
     def copy_with(
-        self, *, inset: RelativeSpacing = ..., gap: RelativeSpacing = ...
+        self, *, padding: Insets | _LengthInput = ..., gap: RelativeSpacing = ...
     ) -> TextPanelSpacing: ...
 
 @final
@@ -1580,41 +1580,37 @@ class HeaderSpacing:
     def __new__(
         cls,
         *,
-        column_header_padding: RelativeSpacing,
-        row_header_padding: RelativeSpacing,
-        row_title_horizontal_padding: RelativeSpacing,
-        row_title_vertical_padding: RelativeSpacing,
+        column_header_padding: Insets | _LengthInput,
+        row_header_padding: Insets | _LengthInput,
+        row_title_padding: Insets | _LengthInput,
     ) -> HeaderSpacing: ...
     @property
-    def column_header_padding(self) -> RelativeSpacing: ...
+    def column_header_padding(self) -> Insets: ...
     @property
-    def row_header_padding(self) -> RelativeSpacing: ...
+    def row_header_padding(self) -> Insets: ...
     @property
-    def row_title_horizontal_padding(self) -> RelativeSpacing: ...
-    @property
-    def row_title_vertical_padding(self) -> RelativeSpacing: ...
+    def row_title_padding(self) -> Insets: ...
     def copy_with(
         self,
         *,
-        column_header_padding: RelativeSpacing = ...,
-        row_header_padding: RelativeSpacing = ...,
-        row_title_horizontal_padding: RelativeSpacing = ...,
-        row_title_vertical_padding: RelativeSpacing = ...,
+        column_header_padding: Insets | _LengthInput = ...,
+        row_header_padding: Insets | _LengthInput = ...,
+        row_title_padding: Insets | _LengthInput = ...,
     ) -> HeaderSpacing: ...
 
 @final
 class FacetStripSpacing:
     def __new__(
-        cls, *, horizontal_inset: RelativeSpacing, content_clearance: RelativeSpacing
+        cls, *, padding: Insets | _LengthInput, content_clearance: RelativeSpacing
     ) -> FacetStripSpacing: ...
     @property
-    def horizontal_inset(self) -> RelativeSpacing: ...
+    def padding(self) -> Insets: ...
     @property
     def content_clearance(self) -> RelativeSpacing: ...
     def copy_with(
         self,
         *,
-        horizontal_inset: RelativeSpacing = ...,
+        padding: Insets | _LengthInput = ...,
         content_clearance: RelativeSpacing = ...,
     ) -> FacetStripSpacing: ...
 
@@ -2284,7 +2280,7 @@ class AnnotationTheme:
         cells: CellAnnotationGeometry,
         estimates: EstimateAnnotationGeometry,
         point_label_gap: RelativeSpacing,
-        panel_text_padding: RelativeSpacing,
+        panel_text_padding: Insets | _LengthInput,
         waterfall_shelf: ValueShelfSpacing,
         planning_backdrop: OpaqueColor,
     ) -> AnnotationTheme: ...
@@ -2297,7 +2293,7 @@ class AnnotationTheme:
     @property
     def point_label_gap(self) -> RelativeSpacing: ...
     @property
-    def panel_text_padding(self) -> RelativeSpacing: ...
+    def panel_text_padding(self) -> Insets: ...
     @property
     def waterfall_shelf(self) -> ValueShelfSpacing: ...
     @property
@@ -2309,7 +2305,7 @@ class AnnotationTheme:
         cells: CellAnnotationGeometry = ...,
         estimates: EstimateAnnotationGeometry = ...,
         point_label_gap: RelativeSpacing = ...,
-        panel_text_padding: RelativeSpacing = ...,
+        panel_text_padding: Insets | _LengthInput = ...,
         waterfall_shelf: ValueShelfSpacing = ...,
         planning_backdrop: OpaqueColor = ...,
     ) -> AnnotationTheme: ...
@@ -2359,29 +2355,21 @@ class CellAnnotationGeometry:
         cls,
         *,
         highlight_outline: OutlineTheme,
-        value_horizontal_padding: RelativeSpacing,
-        value_vertical_padding: RelativeSpacing,
-        null_row_horizontal_padding: RelativeSpacing,
-        null_row_vertical_padding: RelativeSpacing,
+        value_padding: Insets | _LengthInput,
+        null_row_padding: Insets | _LengthInput,
     ) -> CellAnnotationGeometry: ...
     @property
     def highlight_outline(self) -> OutlineTheme: ...
     @property
-    def value_horizontal_padding(self) -> RelativeSpacing: ...
+    def value_padding(self) -> Insets: ...
     @property
-    def value_vertical_padding(self) -> RelativeSpacing: ...
-    @property
-    def null_row_horizontal_padding(self) -> RelativeSpacing: ...
-    @property
-    def null_row_vertical_padding(self) -> RelativeSpacing: ...
+    def null_row_padding(self) -> Insets: ...
     def copy_with(
         self,
         *,
         highlight_outline: OutlineTheme = ...,
-        value_horizontal_padding: RelativeSpacing = ...,
-        value_vertical_padding: RelativeSpacing = ...,
-        null_row_horizontal_padding: RelativeSpacing = ...,
-        null_row_vertical_padding: RelativeSpacing = ...,
+        value_padding: Insets | _LengthInput = ...,
+        null_row_padding: Insets | _LengthInput = ...,
     ) -> CellAnnotationGeometry: ...
 
 @final
@@ -2389,12 +2377,12 @@ class EstimateAnnotationGeometry:
     def __new__(
         cls,
         *,
-        panel_inset: RelativeSpacing,
+        panel_inset: Insets | _LengthInput,
         guide_clearance: RelativeSpacing,
         numeric_label_gap: RelativeSpacing,
     ) -> EstimateAnnotationGeometry: ...
     @property
-    def panel_inset(self) -> RelativeSpacing: ...
+    def panel_inset(self) -> Insets: ...
     @property
     def guide_clearance(self) -> RelativeSpacing: ...
     @property
@@ -2402,7 +2390,7 @@ class EstimateAnnotationGeometry:
     def copy_with(
         self,
         *,
-        panel_inset: RelativeSpacing = ...,
+        panel_inset: Insets | _LengthInput = ...,
         guide_clearance: RelativeSpacing = ...,
         numeric_label_gap: RelativeSpacing = ...,
     ) -> EstimateAnnotationGeometry: ...
@@ -2410,10 +2398,10 @@ class EstimateAnnotationGeometry:
 @final
 class ValueShelfSpacing:
     def __new__(
-        cls, *, padding: RelativeSpacing, gap: RelativeSpacing, row_gap: RelativeSpacing
+        cls, *, padding: Insets | _LengthInput, gap: RelativeSpacing, row_gap: RelativeSpacing
     ) -> ValueShelfSpacing: ...
     @property
-    def padding(self) -> RelativeSpacing: ...
+    def padding(self) -> Insets: ...
     @property
     def gap(self) -> RelativeSpacing: ...
     @property
@@ -2421,7 +2409,7 @@ class ValueShelfSpacing:
     def copy_with(
         self,
         *,
-        padding: RelativeSpacing = ...,
+        padding: Insets | _LengthInput = ...,
         gap: RelativeSpacing = ...,
         row_gap: RelativeSpacing = ...,
     ) -> ValueShelfSpacing: ...

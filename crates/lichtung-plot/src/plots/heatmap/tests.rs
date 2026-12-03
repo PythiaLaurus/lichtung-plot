@@ -155,9 +155,11 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
                 .annotations
                 .get_cells()
                 .clone()
-                .value_horizontal_padding(crate::theme::RelativeSpacing::ratio(1, 1).unwrap())
-                .unwrap()
-                .value_vertical_padding(crate::theme::RelativeSpacing::ratio(2, 1).unwrap())
+                .value_padding(crate::layout::Insets::symmetric(
+                    crate::layout::Length::em(crate::theme::RelativeSpacing::ratio(1, 2).unwrap())
+                        .unwrap(),
+                    crate::layout::Length::em(1.0).unwrap(),
+                ))
                 .unwrap();
             appearance.annotations = appearance.annotations.clone().cells(padding).unwrap();
             let theme = crate::text::TextRequestContext::new(&appearance, theme.text);

@@ -1014,13 +1014,17 @@ fn plan_plot_attempt(
             // Replace the entire axis reserve, allowing contraction as well as
             // growth without spending another component's reserved space.
 
-            let clearance = request.panel_edge_length()?;
-            for (gutter, value) in gutters.iter_mut().zip([
-                required.left,
-                required.right,
-                required.bottom,
-                required.top,
-            ]) {
+            let clearance = request.panel_edge_lengths()?;
+            for ((gutter, value), clearance) in gutters
+                .iter_mut()
+                .zip([required.left, required.right, required.bottom, required.top])
+                .zip([
+                    &clearance.left,
+                    &clearance.right,
+                    &clearance.bottom,
+                    &clearance.top,
+                ])
+            {
                 let quanta = crate::layout::kernel::LayoutScalar::from_css_pixels(
                     value,
                     crate::layout::kernel::SpatialRounding::Ceil,

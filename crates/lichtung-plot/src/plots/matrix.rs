@@ -713,6 +713,7 @@ pub(crate) fn measure(
     };
     let variable_ranges = &axes.ranges;
     let mut gutters = [0.0_f64; 4];
+    let clearance = theme.panel_edge_lengths()?;
 
     let mut cells = Vec::new();
     crate::data::source::reserve_source(
@@ -864,16 +865,24 @@ pub(crate) fn measure(
             };
             let required = cell.axes.requirements();
             if col == 0 {
-                gutters[0] = gutters[0].max(required.left + 4.0);
+                gutters[0] = gutters[0].max(crate::theme::composition::hard(
+                    &clearance.left.add_pixels(required.left)?,
+                )?);
             }
             if col == n - 1 {
-                gutters[1] = gutters[1].max(required.right + 4.0);
+                gutters[1] = gutters[1].max(crate::theme::composition::hard(
+                    &clearance.right.add_pixels(required.right)?,
+                )?);
             }
             if row == n - 1 {
-                gutters[2] = gutters[2].max(required.bottom + 4.0);
+                gutters[2] = gutters[2].max(crate::theme::composition::hard(
+                    &clearance.bottom.add_pixels(required.bottom)?,
+                )?);
             }
             if row == 0 {
-                gutters[3] = gutters[3].max(required.top + 4.0);
+                gutters[3] = gutters[3].max(crate::theme::composition::hard(
+                    &clearance.top.add_pixels(required.top)?,
+                )?);
             }
             crate::data::source::reserve_source(&mut cell.marks, groups.len())?;
 

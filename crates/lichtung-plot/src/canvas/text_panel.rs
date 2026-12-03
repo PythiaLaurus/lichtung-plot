@@ -67,7 +67,7 @@ impl TextPanelIntrinsics {
             body_style.theme.get_font_size(),
         )?;
 
-        let edges = lengths.inset.times(2);
+        let horizontal = lengths.padding.horizontal();
         let title_ch = if title_style.hidden() {
             0.0
         } else {
@@ -98,9 +98,11 @@ impl TextPanelIntrinsics {
             title,
             body,
             minimum: (
-                crate::theme::composition::hard(&edges.add_pixels(title.0.max(body.0))?)?,
+                crate::theme::composition::hard(&horizontal.add_pixels(title.0.max(body.0))?)?,
                 crate::theme::composition::hard(
-                    &edges
+                    &lengths
+                        .padding
+                        .vertical()
                         .add_length(&lengths.gap)
                         .add_length(
                             &title_style
@@ -117,7 +119,7 @@ impl TextPanelIntrinsics {
                 )?,
             ),
             preferred_width: crate::theme::composition::hard(
-                &edges.add_pixels(
+                &horizontal.add_pixels(
                     title
                         .0
                         .max(title.1.min(66.0 * title_ch))
@@ -138,7 +140,7 @@ pub(super) fn natural_height(
     let lengths =
         theme.text_panel_lengths(title.theme.get_font_size(), body.theme.get_font_size())?;
 
-    let available = crate::theme::composition::capacity(width, &lengths.inset.times(2))?;
+    let available = crate::theme::composition::capacity(width, &lengths.padding.horizontal())?;
     let title = fit::measured(fit::single_text(
         theme,
         source.title(),
@@ -161,8 +163,8 @@ pub(super) fn natural_height(
     .map_err(crate::layout::fit::PlanError::into_error)?;
     crate::theme::composition::hard(
         &lengths
-            .inset
-            .times(2)
+            .padding
+            .vertical()
             .add_length(&lengths.gap)
             .add_pixels(title.occupied_size().1)?
             .add_pixels(body.occupied_size().1)?,
@@ -204,9 +206,9 @@ impl TextPanelPlan {
             title_style.theme.get_font_size(),
             body_style.theme.get_font_size(),
         )?;
-        let edges = lengths.inset.times(2);
+        let horizontal = lengths.padding.horizontal();
         let content_width = nearest_spatial_quanta(
-            crate::theme::composition::capacity(pixels(width), &edges)?.max(0.0),
+            crate::theme::composition::capacity(pixels(width), &horizontal)?.max(0.0),
         )?;
         let hard = nearest_spatial_quanta(crate::layout::kernel::required_length(
             title_hard.max(body_hard),
@@ -334,7 +336,7 @@ impl TextPanelPlan {
                 address: &body_scope.address,
             },
         ];
-        let vertical_reserve = edges.add_length(&lengths.gap);
+        let vertical_reserve = lengths.padding.vertical().add_length(&lengths.gap);
         let content_height = nearest_spatial_quanta(
             crate::theme::composition::capacity(pixels(height), &vertical_reserve)?.max(0.0),
         )?;
@@ -377,8 +379,8 @@ impl TextPanelPlan {
             FitOutcome::Measured(plan) => TextBlock::from_resolved(plan),
             FitOutcome::Miss(reason) => return Ok(FitOutcome::Miss(reason)),
         };
-        let x = lengths.inset.after_pixels(pixels(x0))?;
-        let right = lengths.inset.before_pixels(pixels(x1))?;
+        let x = lengths.padding.left.after_pixels(pixels(x0))?;
+        let right = lengths.padding.right.before_pixels(pixels(x1))?;
         let (title_x, title_anchor) = title_alignment.resolve_physical(x, right);
         let (body_x, body_anchor) = body_alignment.resolve_physical(x, right);
         if i128::from(allocation.sizes[0])
@@ -391,15 +393,16 @@ impl TextPanelPlan {
             ));
         }
         let body_offset = lengths
-            .inset
+            .padding
+            .top
             .add_pixels(pixels(allocation.sizes[0]))?
             .add_length(&lengths.gap);
         let title_baseline = title.plan().first_baseline_quanta.unwrap_or(0);
         let body_baseline = body.plan().first_baseline_quanta.unwrap_or(0);
 
-        let title_top = lengths.inset.before_pixels(pixels(y1))?;
+        let title_top = lengths.padding.top.before_pixels(pixels(y1))?;
         let body_top = body_offset.before_pixels(pixels(y1))?;
-        let bottom = lengths.inset.after_pixels(pixels(y0))?;
+        let bottom = lengths.padding.bottom.after_pixels(pixels(y0))?;
         let title_placement = crate::layout::text::placement::resolve(
             PlannedTextPlacement::baseline(
                 Point2D::new(title_x, title_top - pixels(title_baseline)),
@@ -491,7 +494,7 @@ mod tests {
         let intrinsics = TextPanelIntrinsics::prepare(&source, &theme).unwrap();
         let lengths = theme.text_panel_lengths(10.0, 10.0).unwrap();
         let reserve =
-            crate::theme::composition::hard(&lengths.inset.times(2).add_length(&lengths.gap))
+            crate::theme::composition::hard(&lengths.padding.vertical().add_length(&lengths.gap))
                 .unwrap();
         let FitOutcome::Measured(plan) = TextPanelPlan::measure(
             &source,
