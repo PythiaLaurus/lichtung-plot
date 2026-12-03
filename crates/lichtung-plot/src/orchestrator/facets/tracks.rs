@@ -28,6 +28,26 @@ fn checked(value: i128) -> Result<i64, Error> {
     i64::try_from(value).map_err(|_| Error::Render("facet track arithmetic overflowed".into()))
 }
 
+// A numeric vertical axis can select a wider label when an automatic row
+// becomes taller. Shrinking its column after that selection and deriving row
+// height again can otherwise alternate forever between two valid tick sets.
+// Keep the actual axis request distinct from the automatic grid's admitted
+// horizontal decoration envelope. Both consume the same physical band once.
+pub(super) fn cell_gutters(
+    round: &crate::layout::kernel::FeedbackRound,
+    address: &ComponentAddress,
+    automatic_height: bool,
+) -> [f64; 4] {
+    use crate::layout::kernel::FeedbackKind;
+    let mut insets = round.insets(address, FeedbackKind::AxisGutter);
+    if automatic_height {
+        let ink = round.insets(address, FeedbackKind::OwnedInk);
+        insets[0] = insets[0].max(ink[0]);
+        insets[1] = insets[1].max(ink[1]);
+    }
+    insets
+}
+
 pub(super) struct ContentSizing<'a, 'src> {
     pub root: &'a Root<'src>,
     pub topology: &'a PreparedFacetTopology,

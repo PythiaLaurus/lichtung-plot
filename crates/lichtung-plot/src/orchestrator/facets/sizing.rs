@@ -38,7 +38,7 @@ pub(super) fn grid_height(
             u32::try_from(index)
                 .map_err(|_| Error::Render("facet content address overflow".into()))?,
         )?;
-        let [left, right, bottom, top] = round.insets(&address, FeedbackKind::AxisGutter);
+        let [left, right, bottom, top] = tracks::cell_gutters(round, &address, true);
         gutters.push((
             slot.0 / shape.1,
             slot.0 % shape.1,
@@ -124,7 +124,7 @@ pub(in crate::orchestrator) fn natural_size(
             u32::try_from(index)
                 .map_err(|_| Error::Render("facet content address overflowed".into()))?,
         )?;
-        let [left, right, bottom, top] = round.insets(&owner, FeedbackKind::AxisGutter);
+        let [left, right, bottom, top] = tracks::cell_gutters(round, &owner, true);
         gutters.push((
             slot.0 / topology.columns,
             slot.0 % topology.columns,

@@ -102,3 +102,28 @@ fn faceted_errors_report_original_source_rows_before_output_creation() {
         .to_string();
     assert!(error.contains("value \"category\"") && error.contains("source row 3"));
 }
+
+#[test]
+fn natural_wide_facet_headers_have_complete_content() {
+    let categories = CategoryValues::new("category", ["A", "A", "B", "B"]).unwrap();
+    let variables = CategoryValues::new(
+        "Variable",
+        [
+            "1208925819614629174706177",
+            "('sample', 2)",
+            "1208925819614629174706177",
+            "('sample', 2)",
+        ],
+    )
+    .unwrap();
+    let plot = Plot::boxplot(categories, NumericValues::new("value", [1., 3., 2., 4.]))
+        .series(variables.clone())
+        .facet(FacetSpec::column(variables))
+        .labels(Labels::raw().alias("value", "Value"));
+    let out = plot.render().unwrap();
+    assert!(out.width().is_finite() && out.height().is_finite());
+    assert!(out.width() > 0.0 && out.height() > 0.0);
+    let svg = render_svg(plot, "natural-wide-facet-headers").unwrap();
+    assert_eq!(clip_rects(&svg).len(), 2);
+    assert!(svg.contains("1208925819614629174706177"));
+}

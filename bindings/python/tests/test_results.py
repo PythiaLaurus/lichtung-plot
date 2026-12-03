@@ -356,7 +356,7 @@ def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_
     # Generated facet keys keep their actual identity, including a complete tuple.
     a, b = 2**80 + 1, ("sample", 2)
     values = pd.DataFrame({"category": ["A", "B"], a: [1., 2.], b: [3., 4.]})
-    plot = lp.boxplot(values, category="category", value=lp.cols[a, b]).facet_column(lp.data.Wide.columns()).size(1000, 600)
+    plot = lp.boxplot(values, category="category", value=lp.cols[a, b]).facet_column(lp.data.Wide.columns())
     plot.significance_pairwise(left_value="A", right_value="B", mark="*", facet=FacetCell.single(b))
     assert plot.get_significance()[0].facet_cell.get_single() == b
     assert plot.get_significance()[0].get_significance_split() is None
@@ -369,7 +369,7 @@ def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_
     assert left.get_category() == a and right.get_category() == b
     comparison.preflight()
     results = pd.DataFrame({"end": [b], "panel": [b]})
-    second = lp.boxplot(values, category="category", value=lp.cols[a, b]).facet_column(lp.data.Wide.columns()).size(1000, 600)
+    second = lp.boxplot(values, category="category", value=lp.cols[a, b]).facet_column(lp.data.Wide.columns())
     second.significance_pairwise(results, left_value="A", right=["B"], mark="*", split="panel")
     saved = second.get_significance()[0]
     assert saved.facet_cell.get_single() == b

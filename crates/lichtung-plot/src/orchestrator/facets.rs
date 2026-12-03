@@ -417,8 +417,7 @@ impl OwnedFacetPlan {
                 u32::try_from(index)
                     .map_err(|_| Error::Render("facet address overflowed".into()))?,
             )?;
-            let [left, right, bottom, top] =
-                round.insets(&address, crate::layout::kernel::FeedbackKind::AxisGutter);
+            let [left, right, bottom, top] = tracks::cell_gutters(round, &address, content_sizing);
             columns[slot.0 % topology.columns][0] = columns[slot.0 % topology.columns][0].max(left);
             columns[slot.0 % topology.columns][1] =
                 columns[slot.0 % topology.columns][1].max(right);
