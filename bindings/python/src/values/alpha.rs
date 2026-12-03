@@ -1,6 +1,7 @@
 //! Owned native opacity bindings, without source lookups or retained callbacks.
 
-use lichtung_plot::scales::{AlphaEncoding, AlphaSemantics, AlphaValues};
+use super::data::{key_object, key_values_object, PyBounds, PyKeyColumns, PyNumericValues};
+use lichtung_plot::scales::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
@@ -64,6 +65,122 @@ impl PyAlphaValues {
         Ok(Self {
             native: self.native.select(indices).map_err(crate::native_error)?,
         })
+    }
+
+    fn get_numeric_source(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_numeric_source()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+
+    fn get_category_source(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .get_category_source()
+            .map(|values| key_values_object(py, values))
+            .transpose()
+    }
+
+    fn get_threshold_indices<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .get_threshold_indices()
+            .map(|indices| PyTuple::new(py, indices.iter().copied()))
+            .transpose()
+    }
+
+    fn get_mapping(&self) -> PyAlphaMapping {
+        PyAlphaMapping {
+            native: self.native.get_mapping().clone(),
+        }
+    }
+
+    fn examples<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.examples().iter().copied())
+    }
+}
+
+type Pair = (f64, f64);
+
+#[pyclass(
+    name = "AlphaMapping",
+    module = "lichtung_plot.scales",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+struct PyAlphaMapping {
+    native: AlphaMapping,
+}
+
+#[pymethods]
+impl PyAlphaMapping {
+    fn get_linear(&self) -> Option<(Pair, Pair)> {
+        if let AlphaMapping::Linear {
+            domain: [a, b],
+            range: [lo, hi],
+        } = self.native
+        {
+            Some(((a, b), (lo, hi)))
+        } else {
+            None
+        }
+    }
+
+    fn get_log10(&self) -> Option<(Pair, Pair)> {
+        if let AlphaMapping::Log10 {
+            domain: [a, b],
+            range: [lo, hi],
+        } = self.native
+        {
+            Some(((a, b), (lo, hi)))
+        } else {
+            None
+        }
+    }
+
+    fn get_continuous<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<(Pair, Bound<'py, PyTuple>)>> {
+        if let AlphaMapping::Continuous {
+            domain: [a, b],
+            evaluated,
+        } = &self.native
+        {
+            Ok(Some((
+                (*a, *b),
+                PyTuple::new(py, evaluated.iter().copied())?,
+            )))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn get_categorical<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        if let AlphaMapping::Categorical(entries) = &self.native {
+            let entries = entries
+                .iter()
+                .map(|(key, alpha)| Ok((key_object(py, key)?, *alpha)))
+                .collect::<PyResult<Vec<_>>>()?;
+            Ok(Some(PyTuple::new(py, entries)?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn get_threshold<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<(Bound<'py, PyTuple>, Bound<'py, PyTuple>)>> {
+        if let AlphaMapping::Threshold { boundaries, alphas } = &self.native {
+            Ok(Some((
+                PyTuple::new(py, boundaries.iter().copied())?,
+                PyTuple::new(py, alphas.iter().copied())?,
+            )))
+        } else {
+            Ok(None)
+        }
     }
 }
 
@@ -140,6 +257,35 @@ impl PyAlphaEncoding {
             .map(|native| PyAlphaValues { native })
     }
 
+    fn get_keyed(&self) -> Option<(PyKeyColumns, PyAlphaValues)> {
+        self.native.get_keyed().map(|(keys, values)| {
+            (
+                PyKeyColumns {
+                    native: keys.clone(),
+                },
+                PyAlphaValues {
+                    native: values.clone(),
+                },
+            )
+        })
+    }
+
+    fn get_bins(&self) -> Option<(PyBounds, PyKeyColumns, PyAlphaValues)> {
+        self.native.get_bins().map(|(bounds, keys, values)| {
+            (
+                PyBounds {
+                    native: bounds.clone(),
+                },
+                PyKeyColumns {
+                    native: keys.clone(),
+                },
+                PyAlphaValues {
+                    native: values.clone(),
+                },
+            )
+        })
+    }
+
     fn is_theme(&self) -> bool {
         self.native.is_theme()
     }
@@ -147,5 +293,6 @@ impl PyAlphaEncoding {
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyAlphaValues>()?;
+    module.add_class::<PyAlphaMapping>()?;
     module.add_class::<PyAlphaEncoding>()
 }

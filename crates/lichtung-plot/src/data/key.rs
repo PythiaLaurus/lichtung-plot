@@ -1,0 +1,352 @@
+//! Complete raw keys and ordered key columns, independent of display aliases.
+
+use std::{
+    hash::{Hash, Hasher},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
+
+use super::{Date, Duration, ExactInteger, LocalTimestamp, Timestamp};
+use crate::{CategoryValues, Error, Result};
+
+/// The original identity of a bound external or native key.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum RawKey {
+    /// A complete string, without display normalization.
+    String(String),
+    /// An exact integer of arbitrary magnitude.
+    Integer(ExactInteger),
+    /// A Boolean, independent of integer positions.
+    Boolean(bool),
+    /// An original floating-point key with exact binary64 bits.
+    Float(f64),
+    /// A complete, possibly nested tuple key.
+    Tuple(Vec<RawKey>),
+    /// A calendar day.
+    Date(Date),
+    /// An exact instant.
+    Instant(Timestamp),
+    /// An elapsed duration.
+    Duration(Duration),
+    /// A local timestamp with no timezone interpretation.
+    LocalTimestamp(LocalTimestamp),
+    /// A complete interval key.
+    Interval(IntervalKey),
+    /// A captured identity whose external key cannot be transferred exactly.
+    Unavailable(UnavailableKey),
+}
+
+impl From<String> for RawKey {
+    fn from(value: String) -> Self {
+        Self::String(value)
+    }
+}
+impl From<&str> for RawKey {
+    fn from(value: &str) -> Self {
+        Self::String(value.to_owned())
+    }
+}
+
+impl PartialEq for RawKey {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::String(a), Self::String(b)) => a == b,
+            (Self::Integer(a), Self::Integer(b)) => a == b,
+            (Self::Boolean(a), Self::Boolean(b)) => a == b,
+            (Self::Float(a), Self::Float(b)) => a.to_bits() == b.to_bits(),
+            (Self::Tuple(a), Self::Tuple(b)) => a == b,
+            (Self::Date(a), Self::Date(b)) => a == b,
+            (Self::Instant(a), Self::Instant(b)) => a == b,
+            (Self::Duration(a), Self::Duration(b)) => a == b,
+            (Self::LocalTimestamp(a), Self::LocalTimestamp(b)) => a == b,
+            (Self::Interval(a), Self::Interval(b)) => a == b,
+            (Self::Unavailable(a), Self::Unavailable(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for RawKey {}
+
+impl Hash for RawKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::String(value) => value.hash(state),
+            Self::Integer(value) => value.hash(state),
+            Self::Boolean(value) => value.hash(state),
+            Self::Float(value) => value.to_bits().hash(state),
+            Self::Tuple(value) => value.hash(state),
+            Self::Date(value) => value.hash(state),
+            Self::Instant(value) => value.hash(state),
+            Self::Duration(value) => value.hash(state),
+            Self::LocalTimestamp(value) => value.hash(state),
+            Self::Interval(value) => value.hash(state),
+            Self::Unavailable(value) => value.hash(state),
+        }
+    }
+}
+
+/// Which endpoints of an interval key are included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum IntervalClosed {
+    /// Left endpoint only.
+    Left,
+    /// Right endpoint only.
+    Right,
+    /// Both endpoints.
+    Both,
+    /// Neither endpoint.
+    Neither,
+}
+
+/// A complete interval identity with exact endpoints and closure.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct IntervalKey {
+    left: Box<RawKey>,
+    right: Box<RawKey>,
+    closed: IntervalClosed,
+}
+
+impl IntervalKey {
+    /// Capture the endpoints of a validated external interval.
+    pub fn new(left: RawKey, right: RawKey, closed: IntervalClosed) -> Result<Self> {
+        let ordered = match (&left, &right) {
+            (RawKey::Integer(a), RawKey::Integer(b)) => a <= b,
+            (RawKey::Float(a), RawKey::Float(b)) => a <= b,
+            (RawKey::Date(a), RawKey::Date(b)) => a <= b,
+            (RawKey::Duration(a), RawKey::Duration(b)) => a <= b,
+            (RawKey::LocalTimestamp(a), RawKey::LocalTimestamp(b)) => a <= b,
+            (RawKey::Instant(a), RawKey::Instant(b)) => a.unix_ns() <= b.unix_ns(),
+            _ => false,
+        };
+        if !ordered {
+            return Err(Error::Data(
+                "interval key requires compatible ordered endpoints".into(),
+            ));
+        }
+        Ok(Self {
+            left: Box::new(left),
+            right: Box::new(right),
+            closed,
+        })
+    }
+    /// Original left endpoint.
+    pub fn left(&self) -> &RawKey {
+        &self.left
+    }
+    /// Original right endpoint.
+    pub fn right(&self) -> &RawKey {
+        &self.right
+    }
+    /// Original endpoint closure.
+    pub const fn closed(&self) -> IntervalClosed {
+        self.closed
+    }
+}
+
+static NEXT_UNAVAILABLE_KEY: AtomicU64 = AtomicU64::new(0);
+
+/// An immutable identity for an actually bound, non-transferable key.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UnavailableKey {
+    identity: u64,
+    reason: Arc<str>,
+}
+
+impl UnavailableKey {
+    /// Capture one unavailable key's identity at the actual binding boundary.
+    #[doc(hidden)]
+    pub fn new(reason: impl Into<String>) -> Result<Self> {
+        let identity = NEXT_UNAVAILABLE_KEY
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map_err(|_| Error::Data("raw key identity space exhausted".into()))?;
+        Ok(Self {
+            identity,
+            reason: Arc::from(reason.into()),
+        })
+    }
+    /// Why this actual key cannot be transferred.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+/// A nullable, owned vector of complete raw keys.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawKeyValues {
+    name: Arc<str>,
+    codes: Arc<[Option<u32>]>,
+    levels: Arc<[RawKey]>,
+}
+
+impl RawKeyValues {
+    /// Capture complete keys in original slot order.
+    pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = RawKey>) -> Result<Self> {
+        Self::nullable(name, values.into_iter().map(Some))
+    }
+
+    /// Capture nullable keys in original slot order.
+    pub fn nullable(
+        name: impl Into<String>,
+        values: impl IntoIterator<Item = Option<RawKey>>,
+    ) -> Result<Self> {
+        let name = name.into();
+        let mut levels = Vec::new();
+        let mut indices = std::collections::HashMap::new();
+        let codes = super::source::collect_source(values.into_iter().map(|value| {
+            let Some(value) = value else { return Ok(None) };
+            if let Some(&index) = indices.get(&value) {
+                return Ok(Some(index));
+            }
+            let index = u32::try_from(levels.len()).map_err(|_| {
+                Error::Data(format!(
+                    "raw key column {name:?} exceeds the distinct-key limit"
+                ))
+            })?;
+            super::source::reserve_source(&mut levels, 1)?;
+            indices
+                .try_reserve(1)
+                .map_err(|error| Error::Data(format!("raw key dictionary storage: {error}")))?;
+            indices.insert(value.clone(), index);
+            levels.push(value);
+            Ok(Some(index))
+        }))?;
+        Ok(Self {
+            name: Arc::from(name),
+            codes: codes.into(),
+            levels: levels.into(),
+        })
+    }
+    /// Semantic column name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Number of original slots.
+    pub fn len(&self) -> usize {
+        self.codes.len()
+    }
+    /// Whether no slots were supplied.
+    pub fn is_empty(&self) -> bool {
+        self.codes.is_empty()
+    }
+    /// Read a slot without conflating missing and out of bounds.
+    pub fn get(&self, index: usize) -> Option<Option<&RawKey>> {
+        self.codes
+            .get(index)
+            .map(|code| code.and_then(|code| self.levels.get(code as usize)))
+    }
+    /// Iterate the actual original keys and missing slots.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<&RawKey>> + '_ {
+        (0..self.len()).map(|index| self.get(index).expect("in-bounds raw key slot"))
+    }
+    /// Original validity.
+    pub fn is_valid(&self, index: usize) -> Option<bool> {
+        self.codes.get(index).map(Option::is_some)
+    }
+    /// Distinct keys in first-observed order.
+    pub fn levels(&self) -> &[RawKey] {
+        &self.levels
+    }
+}
+
+/// An actual string or raw-key column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum KeyValues {
+    /// An actual string category column.
+    Strings(CategoryValues),
+    /// A column of complete raw keys.
+    Raw(RawKeyValues),
+}
+impl KeyValues {
+    /// Read an actual string category column.
+    pub const fn get_strings(&self) -> Option<&CategoryValues> {
+        if let Self::Strings(values) = self {
+            Some(values)
+        } else {
+            None
+        }
+    }
+    /// Read an actual raw-key column.
+    pub const fn get_raw(&self) -> Option<&RawKeyValues> {
+        if let Self::Raw(values) = self {
+            Some(values)
+        } else {
+            None
+        }
+    }
+    /// Number of original slots.
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Strings(values) => values.len(),
+            Self::Raw(values) => values.len(),
+        }
+    }
+    /// Whether no original slots were supplied.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Actual slot validity, independent of key type.
+    pub fn is_valid(&self, index: usize) -> Option<bool> {
+        match self {
+            Self::Strings(values) => values.is_valid(index),
+            Self::Raw(values) => values.is_valid(index),
+        }
+    }
+}
+
+/// One named key column; the complete field key is independent of its values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedKeyValues {
+    /// The actual field identity.
+    pub key: RawKey,
+    /// The actual original column.
+    pub values: KeyValues,
+}
+
+/// An ordered collection of aligned key columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyColumns(Arc<[NamedKeyValues]>);
+
+impl KeyColumns {
+    /// Capture aligned columns, preserving the supplied field order.
+    pub fn new(columns: Vec<NamedKeyValues>) -> Result<Self> {
+        let length = columns.first().map_or(0, |column| column.values.len());
+        let mut fields = std::collections::HashSet::new();
+        for column in &columns {
+            if column.values.len() != length {
+                return Err(Error::Data("key columns must have the same length".into()));
+            }
+            if !fields.insert(&column.key) {
+                return Err(Error::Data("duplicate key column identity".into()));
+            }
+        }
+        Ok(Self(columns.into()))
+    }
+    /// The actual ordered fields and values.
+    pub fn columns(&self) -> &[NamedKeyValues] {
+        &self.0
+    }
+    /// Number of key columns.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    /// Whether no key columns were supplied.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// Find a column by its complete field key.
+    pub fn get(&self, key: &RawKey) -> Result<&KeyValues> {
+        self.0
+            .iter()
+            .find(|column| &column.key == key)
+            .map(|column| &column.values)
+            .ok_or_else(|| Error::Data(format!("no key column {key:?}")))
+    }
+}

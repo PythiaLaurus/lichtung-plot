@@ -3,7 +3,7 @@
 use crate::{style::LinePattern, Error, NumericValues};
 
 /// Explicit drawable lower and upper bounds.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bounds {
     lower: NumericValues,
     upper: NumericValues,

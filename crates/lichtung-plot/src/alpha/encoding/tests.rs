@@ -1,4 +1,5 @@
 use super::*;
+use crate::NumericValues;
 
 fn values(coefficients: impl IntoIterator<Item = f64>) -> AlphaValues {
     AlphaValues::new("confidence", coefficients).unwrap()
@@ -70,6 +71,12 @@ fn keyed_alpha_canonicalizes_field_order_but_preserves_raw_tuple_value_associati
         values([0.0, 230.0 / 255.0, 17.0 / 255.0]),
     )
     .unwrap();
+    let (keys, _) = encoded.get_keyed().unwrap();
+    assert_eq!(keys.columns()[0].key, crate::data::RawKey::from("group"));
+    assert_eq!(
+        keys.columns()[1].key,
+        crate::data::RawKey::from("experiment")
+    );
     assert_eq!(
         encoded,
         AlphaEncoding::keyed([facet, group], values([0.0, 230.0 / 255.0, 17.0 / 255.0])).unwrap()
@@ -164,4 +171,26 @@ fn keyed_alpha_canonicalizes_field_order_but_preserves_raw_tuple_value_associati
             .alpha,
         170.0 / 255.0
     );
+}
+
+#[test]
+fn bin_readback_retains_original_bounds_order_and_sign() {
+    let encoded = AlphaEncoding::bins(
+        Bounds::new(
+            NumericValues::new("lower", [1., -0.]),
+            NumericValues::new("upper", [2., 1.]),
+        ),
+        [],
+        values([0.75, 0.25]),
+    )
+    .unwrap();
+    let (bounds, facets, values) = encoded.get_bins().unwrap();
+    assert!(facets.is_empty());
+    assert_eq!(
+        bounds.lower().get(1).flatten().unwrap().to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    assert_eq!(values.values(), &[0.75, 0.25]);
+    let prepared = encoded.prepare(AlphaUnitKind::Bin, 0, &[], &[]).unwrap();
+    assert_eq!(prepared.bin((0., 1.), &[]).unwrap().unwrap().index, Some(1));
 }

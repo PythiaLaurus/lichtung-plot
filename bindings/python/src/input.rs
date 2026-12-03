@@ -160,7 +160,7 @@ pub(crate) struct Prepared<K: kind::Marker> {
 
 /// Optional containers are recognized through their already-loaded public module.
 /// Native inputs do not import NumPy, pandas, Polars or PyArrow as a prerequisite.
-fn instance(value: &Bound<'_, PyAny>, module: &str, class: &str) -> PyResult<bool> {
+pub(crate) fn instance(value: &Bound<'_, PyAny>, module: &str, class: &str) -> PyResult<bool> {
     let modules = PyModule::import(value.py(), "sys")?.getattr("modules")?;
     let Some(module) = modules.cast::<pyo3::types::PyDict>()?.get_item(module)? else {
         return Ok(false);

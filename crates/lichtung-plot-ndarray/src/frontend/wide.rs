@@ -5,6 +5,7 @@ use crate::{
     binding::{
         ArraySource, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput,
     },
+    data::{KeyValues, RawKey, RawKeyValues},
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -49,12 +50,24 @@ impl Expansion {
         let aliases = if local {
             keys.iter()
                 .cloned()
-                .zip(indices.into_iter().map(crate::source::name))
+                .zip(indices.iter().copied().map(crate::source::name))
                 .collect()
         } else {
             Vec::new()
         };
-        let categories = CategoryValues::new(&field, (0..rows).flat_map(|_| keys.iter().cloned()))?;
+        let mut categories =
+            CategoryValues::new(&field, (0..rows).flat_map(|_| keys.iter().cloned()))?;
+        if local || identities.is_none() {
+            let raw = indices
+                .iter()
+                .copied()
+                .map(|index| RawKey::Integer(index.into()))
+                .collect::<Vec<_>>();
+            categories = categories.with_key_values(KeyValues::Raw(RawKeyValues::new(
+                &field,
+                (0..rows).flat_map(|_| raw.iter().cloned()),
+            )?))?;
+        }
         Ok(Self {
             rows,
             keys,
@@ -75,10 +88,10 @@ impl Expansion {
                 "expected one integer variable, not a cell grid",
             ));
         }
-        let keys = input
-            .raw_source_rows(source, "column alpha selector")?
-            .into_iter()
-            .map(|index| {
+        let indices = input.raw_source_rows(source, "column alpha selector")?;
+        let keys = indices
+            .iter()
+            .map(|&index| {
                 if self.local {
                     Ok(format!("__lichtung_variable_{index}"))
                 } else {
@@ -86,7 +99,16 @@ impl Expansion {
                 }
             })
             .collect::<BindingResult<Vec<_>>>()?;
-        Ok(CategoryValues::new(&self.field, keys)?)
+        Ok(
+            CategoryValues::new(&self.field, keys)?.with_key_values(KeyValues::Raw(
+                RawKeyValues::new(
+                    &self.field,
+                    indices
+                        .into_iter()
+                        .map(|index| RawKey::Integer(index.into())),
+                )?,
+            ))?,
+        )
     }
 }
 macro_rules! numeric_family {

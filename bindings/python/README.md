@@ -248,6 +248,12 @@ admits direct values only. Optional mapping keywords `linear`, `log10`,
 All mappers run after source loans end; frozen drawing never repeats them.
 Read a prepared binding with `get_point_alpha()` (or the line/fill getter)
 and reuse that native Alpha value. Fixed inputs have no AlphaValues.
+Mapped AlphaValues retain the original numerical or categorical values and
+the full materialized AlphaMapping, including custom evaluations and threshold
+assignments. `get_keyed()` and `get_bins()` return the actual ordered key
+columns and supplied bounds with their coefficients. Raw keys in these owned
+values preserve arbitrary-precision integers, tuples and admitted exact
+calendar/time identities independently of display labels.
 Semantic key fields use plain raw strings or `col[original_key]` for an already
 bound pandas identity, never display labels.
 

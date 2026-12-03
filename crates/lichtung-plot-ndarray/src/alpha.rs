@@ -105,8 +105,9 @@ where
 {
     keys.into_iter()
         .map(|(field, input)| {
-            let (_, values) = input.raw_category(source, "alpha selector")?;
-            Ok(CategoryValues::nullable(field.as_ref(), values)?)
+            Ok(input
+                .bind_category(source, "alpha selector")?
+                .with_field_name(field.as_ref()))
         })
         .collect()
 }

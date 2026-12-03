@@ -3,10 +3,10 @@
 from __future__ import annotations as _annotations
 
 from dataclasses import dataclass as _dataclass
-from typing import TYPE_CHECKING as _TYPE_CHECKING, Literal as _Literal, cast as _cast
+from typing import TYPE_CHECKING as _TYPE_CHECKING, Literal as _Literal, cast as _cast, TypeVar as _TypeVar
 
-from .data import _UNSET
-from ._native import _AlphaEncoding, AlphaValues
+from .data import _UNSET, Bounds as _Bounds, KeyColumns as _KeyColumns, RawKey as _RawKey
+from ._native import _AlphaEncoding, AlphaMapping, AlphaValues
 from ._native import (
     AccentPalette,
     CategoricalColorMap,
@@ -24,6 +24,9 @@ if _TYPE_CHECKING:
         _AlphaInput, _AlphaKeys, _CategoryInput, _DataSource, _IdInput,
         _K, _NumericInput,
     )
+
+
+_RawKeyT = _TypeVar("_RawKeyT", bound=_RawKey)
 
 
 @_dataclass(frozen=True, slots=True, eq=False)
@@ -73,7 +76,7 @@ class Alpha:
     @staticmethod
     def columns(
         values: _NumericInput | _CategoryInput, *,
-        column_key: _IdInput | _CategoryInput, other_keys: _AlphaKeys[_K] = (),
+        column_key: _IdInput | _CategoryInput | list[_RawKeyT] | tuple[_RawKey, ...], other_keys: _AlphaKeys[_K] = (),
         data: _DataSource | None = _cast("_DataSource | None", _UNSET),
     ) -> Alpha:
         return Alpha(_AlphaBinding("columns", values, (column_key, other_keys), data))
@@ -107,6 +110,16 @@ class Alpha:
             return self._declaration.get_single()
         return None
 
+    def get_keyed(self) -> tuple[_KeyColumns, AlphaValues] | None:
+        if isinstance(self._declaration, _AlphaEncoding):
+            return self._declaration.get_keyed()
+        return None
+
+    def get_bins(self) -> tuple[_Bounds, _KeyColumns, AlphaValues] | None:
+        if isinstance(self._declaration, _AlphaEncoding):
+            return self._declaration.get_bins()
+        return None
+
     def is_theme(self) -> bool:
         return isinstance(self._declaration, _AlphaEncoding) and self._declaration.is_theme()
 
@@ -115,6 +128,7 @@ __all__ = [
     "AccentPalette",
     "Alpha",
     "AlphaValues",
+    "AlphaMapping",
     "CategoricalColorMap",
     "CategoricalColorScale",
     "ColorDomain",

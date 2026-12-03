@@ -24,7 +24,7 @@ impl From<NumericValues> for ColorSource {
     }
 }
 
-pub use crate::alpha::{AlphaEncoding, AlphaSemantics, AlphaValues};
+pub use crate::alpha::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
 pub use crate::spec::CategoricalColorMap;
 pub use crate::theme::scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,

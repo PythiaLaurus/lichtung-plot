@@ -3,12 +3,30 @@
 from __future__ import annotations as _annotations
 
 from dataclasses import dataclass as _dataclass
-from typing import Generic as _Generic, Literal as _Literal, NoReturn as _NoReturn, TypeVar as _TypeVar
+from datetime import date as _date
+from typing import Generic as _Generic, Literal as _Literal, NoReturn as _NoReturn, TypeVar as _TypeVar, TypeAlias as _TypeAlias
 
 from ._native import (
+    NumericValues,
+    CategoryValues,
+    BooleanValues,
+    IntegerValues,
+    RawKeyValues,
+    Bounds,
+    NamedKeyValues,
+    KeyColumns,
+    Duration,
+    TimeZone,
+    Timestamp,
+    LocalTimestamp,
+    IntervalKey,
+    UnavailableKey,
     ColumnSelector,
     ColumnsSelector,
 )
+
+RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+KeyValues: _TypeAlias = CategoryValues | RawKeyValues
 
 _UNSET: object = object()
 _V = _TypeVar("_V")
@@ -32,6 +50,22 @@ class Wide(_Generic[_V_co]):
 
 
 __all__ = [
+    "NumericValues",
+    "CategoryValues",
+    "BooleanValues",
+    "IntegerValues",
+    "RawKeyValues",
+    "Bounds",
+    "NamedKeyValues",
+    "KeyColumns",
+    "Duration",
+    "TimeZone",
+    "Timestamp",
+    "LocalTimestamp",
+    "IntervalKey",
+    "UnavailableKey",
+    "RawKey",
+    "KeyValues",
     "ColumnSelector",
     "ColumnsSelector",
     "Wide",

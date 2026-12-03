@@ -20,6 +20,10 @@
   keywords, and `None` for reset. Use `scales.Alpha` for independent key/column/bin
   bindings and reusable native encodings. Replace Python wide-input suffix
   methods with `data.Wide.cells(values)` or `Wide.columns()`.
+- Alpha readback retains original numerical and categorical sources, complete
+  mapping declarations, and ordered selector/bound tables. Native owning
+  value getters distinguish missing slots, signed zero and exact raw keys,
+  including arbitrary-size integers and nanosecond temporal identities.
 - Python supplied significance results use one attached or pairwise setter,
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`

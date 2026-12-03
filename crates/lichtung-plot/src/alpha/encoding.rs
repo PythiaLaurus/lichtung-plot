@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use super::{collect_input, numeric_key, validated_alpha, validated_name, AlphaValues};
 use crate::data::source::{collect_source, copy_source_string, sort_source_by, source_arc};
-use crate::{data::Bounds, CategoryValues, Error, Result};
+use crate::{
+    data::{Bounds, KeyColumns, NamedKeyValues},
+    CategoryValues, Error, Result,
+};
 
 /// One complete explicit alpha-unit binding for a Plot paint target.
 ///
@@ -46,8 +49,9 @@ enum Binding {
 
 impl Eq for Binding {}
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct SelectorTable {
+    columns: KeyColumns,
     fields: Vec<String>,
     rows: Vec<Vec<String>>,
     order: Vec<usize>,
@@ -56,9 +60,27 @@ struct SelectorTable {
 #[derive(Debug, PartialEq, Eq)]
 struct BinTable {
     facets: SelectorTable,
+    original_bounds: Bounds,
     bounds: Vec<[u64; 2]>,
     order: Vec<usize>,
 }
+
+impl PartialEq for SelectorTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.fields == other.fields
+            && self.rows == other.rows
+            && self.order == other.order
+            && self.columns.len() == other.columns.len()
+            && self.columns.columns().iter().all(|column| {
+                other
+                    .columns
+                    .get(&column.key)
+                    .is_ok_and(|values| *values == column.values)
+            })
+    }
+}
+
+impl Eq for SelectorTable {}
 
 /// The actual producer supplies its semantic class and complete required schema.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -176,10 +198,6 @@ impl AlphaEncoding {
     /// must agree. Complete interval/facet keys must be unique. Signed zero has one
     /// identity. Actual prepared edges must match exactly; no sample reduction,
     /// edge adjustment or approximate lookup is performed.
-    #[expect(
-        clippy::needless_pass_by_value,
-        reason = "the public constructor consumes exact bounds while retaining normalized interval keys"
-    )]
     pub fn bins(
         bounds: Bounds,
         facets: impl IntoIterator<Item = CategoryValues>,
@@ -191,9 +209,10 @@ impl AlphaEncoding {
             ));
         }
         let facets = SelectorTable::new(facets, values.len())?;
+        let original_bounds = bounds;
         let bounds = collect_source((0..values.len()).map(|index| {
-            let low = bounds.lower().get(index).flatten();
-            let high = bounds.upper().get(index).flatten();
+            let low = original_bounds.lower().get(index).flatten();
+            let high = original_bounds.upper().get(index).flatten();
             match (low, high) {
                 (Some(low), Some(high)) if low.is_finite() && high.is_finite() && low < high => {
                     Ok([numeric_key(low), numeric_key(high)])
@@ -220,6 +239,7 @@ impl AlphaEncoding {
             binding: Binding::Bins(
                 source_arc(BinTable {
                     facets,
+                    original_bounds,
                     bounds,
                     order,
                 })?,
@@ -260,6 +280,27 @@ impl AlphaEncoding {
     pub const fn get_single(&self) -> Option<&AlphaValues> {
         match &self.binding {
             Binding::Single(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Read the complete supplied key columns in their original field and
+    /// member order, along with their materialized coefficients.
+    #[must_use]
+    pub fn get_keyed(&self) -> Option<(&KeyColumns, &AlphaValues)> {
+        match &self.binding {
+            Binding::Keyed(table, values) => Some((&table.columns, values)),
+            _ => None,
+        }
+    }
+
+    /// Read the original supplied interval endpoints and facet keys.
+    #[must_use]
+    pub fn get_bins(&self) -> Option<(&Bounds, &KeyColumns, &AlphaValues)> {
+        match &self.binding {
+            Binding::Bins(table, values) => {
+                Some((&table.original_bounds, &table.facets.columns, values))
+            }
             _ => None,
         }
     }
@@ -308,6 +349,12 @@ impl AlphaEncoding {
 impl SelectorTable {
     fn new(keys: impl IntoIterator<Item = CategoryValues>, len: usize) -> Result<Self> {
         let mut keys = collect_input(keys)?;
+        let columns = collect_source(keys.iter().map(|column| {
+            Ok(NamedKeyValues {
+                key: column.original_field(),
+                values: column.key_values(),
+            })
+        }))?;
         sort_source_by(&mut keys, |a, b| a.name().cmp(b.name()));
         let fields = collect_source(keys.iter().map(|column| {
             if column.len() != len {
@@ -338,6 +385,7 @@ impl SelectorTable {
         let mut order = collect_source((0..len).map(Ok))?;
         sort_source_by(&mut order, |a, b| rows[*a].cmp(&rows[*b]));
         Ok(Self {
+            columns: KeyColumns::new(columns)?,
             fields,
             rows,
             order,

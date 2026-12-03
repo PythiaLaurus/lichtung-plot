@@ -34,12 +34,25 @@ impl SourceRows {
         self.0.is_empty()
     }
 
-    pub(crate) fn as_slice(&self) -> &[usize] {
+    /// Borrow the original source identifiers in their supplied order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[usize] {
         &self.0
+    }
+
+    /// Read one source identifier by its logical slot.
+    #[must_use]
+    pub fn get(&self, index: usize) -> Option<usize> {
+        self.0.get(index).copied()
+    }
+
+    /// Iterate the actual source identifiers, without substituting row positions.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.0.iter().copied()
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Validity {
     All,
     Bitmap(Arc<[u64]>),
@@ -127,24 +140,49 @@ impl NumericValues {
         self.values.is_empty()
     }
 
-    #[expect(
-        clippy::option_option,
-        reason = "the outer option is row bounds and the inner option is value validity"
-    )]
-    pub(crate) fn get(&self, row: usize) -> Option<Option<f64>> {
+    /// Read one original numeric slot; outer None is out of bounds, and inner
+    /// None is missing. Present NaN, infinity and signed zero are retained.
+    #[must_use]
+    pub fn get(&self, row: usize) -> Option<Option<f64>> {
         self.values
             .get(row)
             .map(|value| self.validity.is_valid(row).then_some(*value))
     }
+
+    /// Iterate the original slots, including missing entries.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<f64>> + '_ {
+        (0..self.len()).map(|row| self.get(row).expect("in-bounds source slot"))
+    }
+
+    /// Query the actual validity bit independently of numerical finiteness.
+    #[must_use]
+    pub fn is_valid(&self, row: usize) -> Option<bool> {
+        (row < self.len()).then(|| self.validity.is_valid(row))
+    }
 }
 
+impl PartialEq for NumericValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.len() == other.len()
+            && self
+                .iter()
+                .map(|value| value.map(f64::to_bits))
+                .eq(other.iter().map(|value| value.map(f64::to_bits)))
+    }
+}
+
+impl Eq for NumericValues {}
+
 /// Named nullable categorical values stored with stable dictionary encoding.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CategoryValues {
     name: Arc<str>,
     levels: Arc<[String]>,
     codes: Arc<[u32]>,
     validity: Validity,
+    original_keys: Option<Arc<crate::data::KeyValues>>,
+    field_key: Option<(crate::data::RawKey, Arc<str>)>,
 }
 
 impl CategoryValues {
@@ -211,6 +249,8 @@ impl CategoryValues {
             levels: levels.into(),
             codes: codes.into(),
             validity: Validity::from_flags(&valid),
+            original_keys: None,
+            field_key: None,
         })
     }
 
@@ -232,11 +272,10 @@ impl CategoryValues {
         self.codes.is_empty()
     }
 
-    #[expect(
-        clippy::option_option,
-        reason = "the outer option is row bounds and the inner option is value validity"
-    )]
-    pub(crate) fn get(&self, row: usize) -> Option<Option<&str>> {
+    /// Read one original categorical slot, distinguishing missing values from
+    /// an out-of-bounds slot and from a present empty string.
+    #[must_use]
+    pub fn get(&self, row: usize) -> Option<Option<&str>> {
         self.codes.get(row).map(|code| {
             if !self.validity.is_valid(row) {
                 return None;
@@ -248,8 +287,78 @@ impl CategoryValues {
         })
     }
 
-    pub(crate) fn levels(&self) -> &[String] {
+    /// Iterate the original categorical slots, not internal dictionary codes.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<&str>> + '_ {
+        (0..self.len()).map(|row| self.get(row).expect("in-bounds source slot"))
+    }
+
+    /// Query the original validity bit.
+    #[must_use]
+    pub fn is_valid(&self, row: usize) -> Option<bool> {
+        (row < self.len()).then(|| self.validity.is_valid(row))
+    }
+
+    /// Distinct present categories in first-observed order.
+    #[must_use]
+    pub fn levels(&self) -> &[String] {
         &self.levels
+    }
+
+    /// Retain the complete non-string source identities for a generated
+    /// categorical binding. The string projection remains the renderer's
+    /// matching identity, not the raw value returned to a caller.
+    #[doc(hidden)]
+    pub fn with_key_values(mut self, keys: crate::data::KeyValues) -> Result<Self, Error> {
+        if self.len() != keys.len()
+            || (0..self.len()).any(|index| self.is_valid(index) != keys.is_valid(index))
+        {
+            return Err(Error::Data(
+                "raw keys must align with their category projection".into(),
+            ));
+        }
+        self.original_keys = Some(Arc::new(keys));
+        Ok(self)
+    }
+
+    /// Retain the original field key and its author-visible name when the
+    /// adapter uses an internal matching identity.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_field_key(mut self, key: crate::data::RawKey, name: impl Into<String>) -> Self {
+        self.field_key = Some((key, Arc::from(name.into())));
+        self
+    }
+
+    pub(crate) fn original_field(&self) -> crate::data::RawKey {
+        self.field_key.as_ref().map_or_else(
+            || crate::data::RawKey::from(self.name()),
+            |(key, _)| key.clone(),
+        )
+    }
+
+    /// Assign the semantic field name while retaining its actual key values.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_field_name(mut self, name: &str) -> Self {
+        if self.name() != name {
+            self.name = Arc::from(name);
+            self.field_key = None;
+        }
+        self
+    }
+
+    /// Read the actual original category binding. Generated non-string fields
+    /// expose their original keys rather than private category projections.
+    #[must_use]
+    pub fn key_values(&self) -> crate::data::KeyValues {
+        if let Some(keys) = &self.original_keys {
+            return keys.as_ref().clone();
+        }
+        let mut values = self.clone();
+        if let Some((_, name)) = &values.field_key {
+            values.name = Arc::clone(name);
+        }
+        crate::data::KeyValues::Strings(values)
     }
 
     pub(crate) fn raw_field(&self) -> crate::data::category::RawField {
@@ -258,7 +367,7 @@ impl CategoryValues {
 }
 
 /// Named nullable Boolean values.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BooleanValues {
     name: Arc<str>,
     values: Arc<[bool]>,
@@ -315,13 +424,22 @@ impl BooleanValues {
         self.values.is_empty()
     }
 
-    #[expect(
-        clippy::option_option,
-        reason = "the outer option is row bounds and the inner option is value validity"
-    )]
-    pub(crate) fn get(&self, row: usize) -> Option<Option<bool>> {
+    /// Read one original Boolean slot; missing is distinct from false.
+    #[must_use]
+    pub fn get(&self, row: usize) -> Option<Option<bool>> {
         self.values
             .get(row)
             .map(|value| self.validity.is_valid(row).then_some(*value))
+    }
+
+    /// Iterate the original Boolean slots.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<bool>> + '_ {
+        (0..self.len()).map(|row| self.get(row).expect("in-bounds source slot"))
+    }
+
+    /// Query the original validity bit.
+    #[must_use]
+    pub fn is_valid(&self, row: usize) -> Option<bool> {
+        (row < self.len()).then(|| self.validity.is_valid(row))
     }
 }

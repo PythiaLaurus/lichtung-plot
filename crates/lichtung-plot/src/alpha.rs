@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::data::source::{collect_source, reserve_source, source_arc};
-use crate::numeric::set::FormattedSet;
+use crate::data::{KeyValues, RawKey};
 use crate::{CategoryValues, Error, NumericValues, Result};
 
 mod encoding;
@@ -106,43 +106,62 @@ struct AlphaData {
 #[derive(Debug, PartialEq, Eq)]
 enum AlphaMembers {
     Undeclared,
-    Numeric(Vec<u64>),
-    Categorical(Vec<usize>),
-    Threshold(Vec<(u64, usize)>),
+    Numeric(NumericValues),
+    Categorical(KeyValues, Vec<usize>),
+    Threshold(NumericValues, Vec<usize>),
 }
 
-/// Recipes retain the complete declaration independently of selected occurrences.
-#[derive(Debug, PartialEq)]
-enum AlphaDeclaration {
+/// The exact authored opacity mapping, materialized once at binding time.
+/// Coefficients are finite values in [0, 1] in an owned AlphaValues declaration.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub enum AlphaMapping {
+    /// Direct coefficients have no additional mapping.
+    #[default]
     Undeclared,
-    Continuous {
-        domain: [u64; 2],
-        rule: ContinuousRule,
-        examples: FormattedSet,
-        alphas: Vec<f64>,
+    /// Clamped linear mapping.
+    Linear {
+        /// Original domain endpoints.
+        domain: [f64; 2],
+        /// Output opacity endpoints.
+        range: [f64; 2],
     },
-    Categorical(Vec<(String, f64)>),
+    /// Clamped logarithmic mapping with base 10.
+    Log10 {
+        /// Original domain endpoints.
+        domain: [f64; 2],
+        /// Output opacity endpoints.
+        range: [f64; 2],
+    },
+    /// A complete evaluated custom continuous declaration.
+    Continuous {
+        /// Original domain endpoints.
+        domain: [f64; 2],
+        /// Exact evaluated coordinates and opacity coefficients.
+        evaluated: Vec<(f64, f64)>,
+    },
+    /// First-observed raw categories and their mapped coefficients.
+    Categorical(Vec<(RawKey, f64)>),
+    /// An ordered threshold mapping, with equality belonging to the right interval.
     Threshold {
-        boundaries: FormattedSet,
+        /// Original ordered boundaries.
+        boundaries: Vec<f64>,
+        /// One coefficient per interval, including the two outer intervals.
         alphas: Vec<f64>,
-        labels: Vec<String>,
     },
 }
 
-#[derive(Debug, PartialEq)]
-enum ContinuousRule {
-    Linear((f64, f64)),
-    Log10 {
-        range: (f64, f64),
-        coordinates: [u64; 2],
-    },
-    Custom(Vec<(u64, f64)>),
+/// The mapping and its already-computed whole-set guide presentation.
+#[derive(Debug, Default, PartialEq)]
+struct AlphaDeclaration {
+    mapping: AlphaMapping,
+    examples: Vec<(f64, f64)>,
+    labels: Vec<String>,
 }
 
 // All stored coefficients are validated finite and have a canonical zero.
 impl Eq for AlphaData {}
 impl Eq for AlphaDeclaration {}
-impl Eq for ContinuousRule {}
 
 #[expect(
     clippy::needless_pass_by_value,
@@ -163,7 +182,7 @@ impl AlphaValues {
                 })
             }))?,
             AlphaMembers::Undeclared,
-            AlphaDeclaration::Undeclared,
+            AlphaDeclaration::default(),
         )
     }
 
@@ -238,15 +257,17 @@ impl AlphaValues {
         }))?;
         let members = match &self.data.members {
             AlphaMembers::Undeclared => AlphaMembers::Undeclared,
-            AlphaMembers::Numeric(members) => {
-                AlphaMembers::Numeric(collect_source(indices.iter().map(|&i| Ok(members[i])))?)
+            AlphaMembers::Numeric(source) => {
+                AlphaMembers::Numeric(select_numeric(source, &indices))
             }
-            AlphaMembers::Categorical(members) => {
-                AlphaMembers::Categorical(collect_source(indices.iter().map(|&i| Ok(members[i])))?)
-            }
-            AlphaMembers::Threshold(members) => {
-                AlphaMembers::Threshold(collect_source(indices.iter().map(|&i| Ok(members[i])))?)
-            }
+            AlphaMembers::Categorical(source, members) => AlphaMembers::Categorical(
+                select_categories(source, &indices)?,
+                collect_source(indices.iter().map(|&i| Ok(members[i])))?,
+            ),
+            AlphaMembers::Threshold(source, members) => AlphaMembers::Threshold(
+                select_numeric(source, &indices),
+                collect_source(indices.iter().map(|&i| Ok(members[i])))?,
+            ),
         };
         Ok(Self {
             name: Arc::clone(&self.name),
@@ -288,12 +309,53 @@ impl AlphaValues {
     /// Explicit explanatory classification, independent of selected coefficients.
     #[must_use]
     pub fn semantics(&self) -> AlphaSemantics {
-        match self.declaration.as_ref() {
-            AlphaDeclaration::Undeclared => AlphaSemantics::Undeclared,
-            AlphaDeclaration::Continuous { .. } => AlphaSemantics::Continuous,
-            AlphaDeclaration::Categorical(_) => AlphaSemantics::Categorical,
-            AlphaDeclaration::Threshold { .. } => AlphaSemantics::Threshold,
+        match &self.declaration.mapping {
+            AlphaMapping::Undeclared => AlphaSemantics::Undeclared,
+            AlphaMapping::Linear { .. }
+            | AlphaMapping::Log10 { .. }
+            | AlphaMapping::Continuous { .. } => AlphaSemantics::Continuous,
+            AlphaMapping::Categorical(_) => AlphaSemantics::Categorical,
+            AlphaMapping::Threshold { .. } => AlphaSemantics::Threshold,
         }
+    }
+
+    /// The original numeric scientific source, when a numeric mapping was declared.
+    #[must_use]
+    pub fn get_numeric_source(&self) -> Option<&NumericValues> {
+        match &self.data.members {
+            AlphaMembers::Numeric(source) | AlphaMembers::Threshold(source, _) => Some(source),
+            _ => None,
+        }
+    }
+
+    /// The original categorical source, when a category mapping was declared.
+    #[must_use]
+    pub fn get_category_source(&self) -> Option<&KeyValues> {
+        match &self.data.members {
+            AlphaMembers::Categorical(source, _) => Some(source),
+            _ => None,
+        }
+    }
+
+    /// The actual threshold interval of each retained occurrence.
+    #[must_use]
+    pub fn get_threshold_indices(&self) -> Option<&[usize]> {
+        match &self.data.members {
+            AlphaMembers::Threshold(_, indices) => Some(indices),
+            _ => None,
+        }
+    }
+
+    /// Borrow the full original mapping independently of selected occurrences.
+    #[must_use]
+    pub fn get_mapping(&self) -> &AlphaMapping {
+        &self.declaration.mapping
+    }
+
+    /// Actual original-domain examples and their evaluated opacity.
+    #[must_use]
+    pub fn examples(&self) -> &[(f64, f64)] {
+        &self.declaration.examples
     }
 
     fn from_parts(
@@ -332,9 +394,35 @@ impl TryFrom<NumericValues> for AlphaValues {
             name,
             values,
             AlphaMembers::Undeclared,
-            AlphaDeclaration::Undeclared,
+            AlphaDeclaration::default(),
         )
     }
+}
+
+fn select_numeric(source: &NumericValues, indices: &[usize]) -> NumericValues {
+    NumericValues::nullable(
+        source.name(),
+        indices
+            .iter()
+            .map(|&i| source.get(i).expect("validated alpha selection")),
+    )
+}
+
+fn select_categories(source: &KeyValues, indices: &[usize]) -> Result<KeyValues> {
+    Ok(match source {
+        KeyValues::Strings(values) => KeyValues::Strings(CategoryValues::nullable(
+            values.name(),
+            indices
+                .iter()
+                .map(|&i| values.get(i).expect("validated alpha selection")),
+        )?),
+        KeyValues::Raw(values) => KeyValues::Raw(crate::data::RawKeyValues::nullable(
+            values.name(),
+            indices
+                .iter()
+                .map(|&i| values.get(i).expect("validated alpha selection").cloned()),
+        )?),
+    })
 }
 
 fn validated_name(name: String) -> Result<String> {

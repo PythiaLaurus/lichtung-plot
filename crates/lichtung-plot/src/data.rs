@@ -3,11 +3,102 @@
 pub use crate::input::AxisValues;
 pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
+pub use integer::{ExactInteger, IntegerValues};
+pub use key::{
+    IntervalClosed, IntervalKey, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues,
+    UnavailableKey,
+};
+pub use temporal::{Date, Duration, LocalTimestamp, TimeZone, Timestamp};
 
 use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 
 pub(crate) mod category;
+mod integer;
+mod key;
 pub(crate) mod source;
+mod temporal;
+
+#[cfg(test)]
+mod values_tests {
+    use super::*;
+
+    #[test]
+    fn original_values_distinguish_validity_from_finiteness_and_identity() {
+        let numbers = NumericValues::nullable(
+            "numeric",
+            [Some(f64::NAN), None, Some(-0.), Some(f64::INFINITY)],
+        );
+        assert!(numbers.get(0).flatten().unwrap().is_nan());
+        assert_eq!(numbers.get(1), Some(None));
+        assert_eq!(
+            numbers.get(2).flatten().unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(numbers.get(3).flatten(), Some(f64::INFINITY));
+        assert_eq!(numbers.is_valid(0), Some(true));
+        assert_eq!(numbers.is_valid(1), Some(false));
+        assert_eq!(numbers.is_valid(4), None);
+        let categories = CategoryValues::nullable("category", [Some(""), None, Some("A")]).unwrap();
+        assert_eq!(
+            categories.iter().collect::<Vec<_>>(),
+            [Some(""), None, Some("A")]
+        );
+        assert_eq!(categories.levels(), ["", "A"]);
+        let booleans = BooleanValues::nullable("boolean", [Some(false), None, Some(true)]);
+        assert_eq!(
+            booleans.iter().collect::<Vec<_>>(),
+            [Some(false), None, Some(true)]
+        );
+    }
+
+    #[test]
+    fn exact_keys_keep_arbitrary_magnitude_and_temporal_fields() {
+        let huge = ExactInteger::from_parts(false, &[1; 24]).unwrap();
+        assert!(huge.to_u128().is_none());
+        assert_eq!(ExactInteger::from(i128::MIN).to_i128(), Some(i128::MIN));
+        assert_eq!(ExactInteger::from(u128::MAX).to_u128(), Some(u128::MAX));
+        assert_eq!(
+            ExactInteger::from_parts(true, &[0, 0]).unwrap(),
+            ExactInteger::from(0)
+        );
+        assert!(
+            ExactInteger::from_parts(true, huge.magnitude_be()).unwrap()
+                < ExactInteger::from(i128::MIN)
+        );
+        let values =
+            IntegerValues::nullable("counts", [Some(huge.clone()), None, Some(2.into())]).unwrap();
+        assert_eq!(values.get(0), Some(Some(&huge)));
+        assert_eq!(values.is_valid(1), Some(false));
+        assert_eq!(values.get(3), None);
+        assert!(Date::new(1900, 2, 29).is_err());
+        let date = Date::new(2000, 2, 29).unwrap();
+        let instant = Timestamp::new(
+            -1,
+            999_999_999,
+            Some(TimeZone::FixedOffset(0)),
+            Some(0),
+            None,
+        )
+        .unwrap();
+        assert_eq!(instant.unix_ns(), -1);
+        let local = LocalTimestamp::new(date, 1, 2, 3, 7).unwrap();
+        let key = RawKey::Tuple(vec![RawKey::Integer(huge), RawKey::LocalTimestamp(local)]);
+        let keys = RawKeyValues::nullable(
+            "raw",
+            [
+                Some(key.clone()),
+                None,
+                Some(key.clone()),
+                Some(RawKey::Instant(instant)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(keys.levels().len(), 2);
+        assert_eq!(keys.get(2), Some(Some(&key)));
+        assert_eq!(keys.is_valid(1), Some(false));
+        assert_ne!(RawKey::Float(-0.), RawKey::Float(0.));
+    }
+}
 
 pub(crate) const X: &str = "__x";
 pub(crate) const Y: &str = "__y";

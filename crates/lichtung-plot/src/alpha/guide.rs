@@ -1,7 +1,8 @@
 //! Truthful explanation operands from the owned declaration and actual consumers.
 
-use super::{collect_input, AlphaDeclaration, AlphaMembers, AlphaValues, ResolvedAlpha};
+use super::{collect_input, AlphaMapping, AlphaMembers, AlphaValues, ResolvedAlpha};
 use crate::data::source::{collect_source, reserve_source};
+use crate::data::RawKey;
 use crate::{Error, Result};
 
 pub(crate) struct AlphaExample<'a> {
@@ -20,11 +21,13 @@ impl AlphaValues {
         consumed: impl IntoIterator<Item = ResolvedAlpha>,
     ) -> Result<Vec<AlphaExample<'_>>> {
         let mut members = Vec::new();
-        let count = match self.declaration.as_ref() {
-            AlphaDeclaration::Undeclared => return Ok(Vec::new()),
-            AlphaDeclaration::Continuous { examples, .. } => examples.labels.len(),
-            AlphaDeclaration::Categorical(table) => table.len(),
-            AlphaDeclaration::Threshold { alphas, .. } => alphas.len(),
+        let count = match self.get_mapping() {
+            AlphaMapping::Undeclared => return Ok(Vec::new()),
+            AlphaMapping::Linear { .. }
+            | AlphaMapping::Log10 { .. }
+            | AlphaMapping::Continuous { .. } => self.declaration.labels.len(),
+            AlphaMapping::Categorical(table) => table.len(),
+            AlphaMapping::Threshold { alphas, .. } => alphas.len(),
         };
         reserve_source(&mut members, count)?;
         members.resize(count, false);
@@ -40,8 +43,9 @@ impl AlphaValues {
             }
             present = true;
             let ordinal = match &self.data.members {
-                AlphaMembers::Categorical(values) => Some(values[index]),
-                AlphaMembers::Threshold(values) => Some(values[index].1),
+                AlphaMembers::Categorical(_, values) | AlphaMembers::Threshold(_, values) => {
+                    Some(values[index])
+                }
                 AlphaMembers::Numeric(_) | AlphaMembers::Undeclared => None,
             };
             if let Some(ordinal) = ordinal {
@@ -53,32 +57,43 @@ impl AlphaValues {
         if !present {
             return Ok(Vec::new());
         }
-        match self.declaration.as_ref() {
-            AlphaDeclaration::Undeclared => unreachable!("undeclared alpha returned above"),
-            AlphaDeclaration::Continuous {
-                examples, alphas, ..
-            } => collect_source(examples.labels.iter().zip(alphas).enumerate().map(
-                |(ordinal, (label, &alpha))| {
-                    Ok(AlphaExample {
-                        ordinal,
-                        label,
-                        alpha,
-                    })
-                },
-            )),
-            AlphaDeclaration::Categorical(table) => collect_input(
+        match self.get_mapping() {
+            AlphaMapping::Undeclared => unreachable!("undeclared alpha returned above"),
+            AlphaMapping::Linear { .. }
+            | AlphaMapping::Log10 { .. }
+            | AlphaMapping::Continuous { .. } => collect_source(
+                self.declaration
+                    .labels
+                    .iter()
+                    .zip(self.examples())
+                    .enumerate()
+                    .map(|(ordinal, (label, &(_, alpha)))| {
+                        Ok(AlphaExample {
+                            ordinal,
+                            label,
+                            alpha,
+                        })
+                    }),
+            ),
+            AlphaMapping::Categorical(table) => collect_input(
                 table
                     .iter()
                     .enumerate()
                     .filter(|(ordinal, _)| members[*ordinal])
-                    .map(|(ordinal, (label, alpha))| AlphaExample {
-                        ordinal,
-                        label,
-                        alpha: *alpha,
+                    .map(|(ordinal, (key, alpha))| {
+                        let RawKey::String(label) = key else {
+                            unreachable!("current categorical alpha maps actual strings")
+                        };
+                        AlphaExample {
+                            ordinal,
+                            label,
+                            alpha: *alpha,
+                        }
                     }),
             ),
-            AlphaDeclaration::Threshold { labels, alphas, .. } => collect_input(
-                labels
+            AlphaMapping::Threshold { alphas, .. } => collect_input(
+                self.declaration
+                    .labels
                     .iter()
                     .zip(alphas)
                     .enumerate()

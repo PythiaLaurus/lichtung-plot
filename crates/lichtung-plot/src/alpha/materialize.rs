@@ -2,10 +2,11 @@
 //! final coefficients, scientific membership, numeric text and complete mapping recipes.
 
 use super::{
-    collect_input, numeric_key, validated_alpha, validated_name, AlphaDeclaration, AlphaMembers,
-    AlphaValues, ContinuousRule,
+    collect_input, numeric_key, validated_alpha, validated_name, AlphaDeclaration, AlphaMapping,
+    AlphaMembers, AlphaValues,
 };
 use crate::data::source::{collect_source, copy_source_string, reserve_source, sort_source_by};
+use crate::data::{KeyValues, RawKey};
 use crate::numeric::{mapping::normalized_fraction, set::guide_presentation};
 use crate::{CategoryValues, Error, NumericValues, Result};
 
@@ -161,14 +162,25 @@ pub(super) fn builtin(
         interpolate(fraction, range)
     })?;
     let rule = if logarithmic {
-        ContinuousRule::Log10 {
-            range,
-            coordinates: [numeric_key(coordinates.0), numeric_key(coordinates.1)],
+        AlphaMapping::Log10 {
+            domain: [raw_domain.0, raw_domain.1],
+            range: [range.0, range.1],
         }
     } else {
-        ContinuousRule::Linear(range)
+        AlphaMapping::Linear {
+            domain: [raw_domain.0, raw_domain.1],
+            range: [range.0, range.1],
+        }
     };
-    finish_continuous(name, members, domain, |_| rule, examples, table)
+    finish_continuous(
+        source,
+        name,
+        &members,
+        domain,
+        |_| Ok(rule),
+        examples,
+        table,
+    )
 }
 
 pub(super) fn continuous(
@@ -185,20 +197,31 @@ pub(super) fn continuous(
         validated_alpha(f(value))
     })?;
     finish_continuous(
+        source,
         name,
-        members,
+        &members,
         domain,
-        ContinuousRule::Custom,
+        |table| {
+            Ok(AlphaMapping::Continuous {
+                domain: [raw_domain.0, raw_domain.1],
+                evaluated: collect_source(
+                    table
+                        .into_iter()
+                        .map(|(key, alpha)| Ok((f64::from_bits(key), alpha))),
+                )?,
+            })
+        },
         examples,
         table,
     )
 }
 
 fn finish_continuous(
+    source: &NumericValues,
     name: String,
-    members: Vec<u64>,
+    members: &[u64],
     domain: (f64, f64),
-    rule: impl FnOnce(Vec<(u64, f64)>) -> ContinuousRule,
+    rule: impl FnOnce(Vec<(u64, f64)>) -> Result<AlphaMapping>,
     examples: crate::numeric::set::FormattedSet,
     table: Vec<(u64, f64)>,
 ) -> Result<AlphaValues> {
@@ -207,21 +230,18 @@ fn finish_continuous(
             .iter()
             .map(|&member| Ok(evaluated(&table, clamped_key(member, domain)))),
     )?;
-    let alphas = collect_source(
-        examples
-            .members
-            .iter()
-            .map(|value| Ok(evaluated(&table, value.binary64()?.to_bits()))),
-    )?;
+    let samples = collect_source(examples.members.iter().map(|value| {
+        let value = value.binary64()?;
+        Ok((value, evaluated(&table, numeric_key(value))))
+    }))?;
     AlphaValues::from_parts(
         name,
         values,
-        AlphaMembers::Numeric(members),
-        AlphaDeclaration::Continuous {
-            domain: [numeric_key(domain.0), numeric_key(domain.1)],
-            rule: rule(table),
-            examples,
-            alphas,
+        AlphaMembers::Numeric(source.clone()),
+        AlphaDeclaration {
+            mapping: rule(table)?,
+            examples: samples,
+            labels: examples.labels,
         },
     )
 }
@@ -247,14 +267,18 @@ pub(super) fn categorical(
     let members = collect_source(raw.iter().map(|category| Ok(indices[category])))?;
     let entries = collect_source(source.levels().iter().map(|category| {
         let retained = copy_source_string(category)?;
-        Ok((retained, validated_alpha(f(category))?))
+        Ok((RawKey::String(retained), validated_alpha(f(category))?))
     }))?;
     let values = collect_source(members.iter().map(|&index| Ok(entries[index].1)))?;
     AlphaValues::from_parts(
         name,
         values,
-        AlphaMembers::Categorical(members),
-        AlphaDeclaration::Categorical(entries),
+        AlphaMembers::Categorical(KeyValues::Strings(source.clone()), members),
+        AlphaDeclaration {
+            mapping: AlphaMapping::Categorical(entries),
+            examples: Vec::new(),
+            labels: Vec::new(),
+        },
     )
 }
 
@@ -279,40 +303,39 @@ pub(super) fn threshold(
         ));
     }
     let source_members = numeric_members(source, false)?;
-    let members = collect_source(source_members.iter().map(|&key| {
-        Ok((
-            key,
-            boundaries.partition_point(|&bound| f64::from_bits(key) >= bound),
-        ))
-    }))?;
-    let values = collect_source(members.iter().map(|&(_, index)| Ok(alphas[index])))?;
-    let boundaries = collect_source(
+    let members = collect_source(
+        source_members
+            .iter()
+            .map(|&key| Ok(boundaries.partition_point(|&bound| f64::from_bits(key) >= bound))),
+    )?;
+    let values = collect_source(members.iter().map(|&index| Ok(alphas[index])))?;
+    let display_boundaries = collect_source(
         boundaries
             .iter()
             .map(|&value| Ok(f64::from_bits(numeric_key(value)))),
     )?;
-    let boundaries = guide_presentation(&boundaries, None)?;
+    let display_boundaries = guide_presentation(&display_boundaries, None)?;
     let mut labels = Vec::new();
     reserve_source(&mut labels, alphas.len())?;
-    if boundaries.labels.is_empty() {
+    if display_boundaries.labels.is_empty() {
         labels.push(copy_source_string("all values")?);
     } else {
-        labels.push(format!("< {}", boundaries.labels[0]));
-        for pair in boundaries.labels.windows(2) {
+        labels.push(format!("< {}", display_boundaries.labels[0]));
+        for pair in display_boundaries.labels.windows(2) {
             labels.push(format!("[{}, {})", pair[0], pair[1]));
         }
         labels.push(format!(
             ">= {}",
-            boundaries.labels.last().expect("nonempty bounds")
+            display_boundaries.labels.last().expect("nonempty bounds")
         ));
     }
     AlphaValues::from_parts(
         name,
         values,
-        AlphaMembers::Threshold(members),
-        AlphaDeclaration::Threshold {
-            boundaries,
-            alphas,
+        AlphaMembers::Threshold(source.clone(), members),
+        AlphaDeclaration {
+            mapping: AlphaMapping::Threshold { boundaries, alphas },
+            examples: Vec::new(),
             labels,
         },
     )

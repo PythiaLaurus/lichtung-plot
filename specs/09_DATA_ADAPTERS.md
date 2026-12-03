@@ -494,6 +494,15 @@ An independent source never falls back to the main source.
 encodings, usable directly as another setter input without reevaluating a
 mapping or querying a source. `AlphaValues.values` exposes the retained
 materialized coefficients; Fixed and Theme have no bound values.
+The original numeric or categorical source of a mapping is available through
+`get_numeric_source` or `get_category_source`. `get_mapping` exposes the
+authored domain/range, complete evaluated custom table, category mapping or
+threshold boundaries; `get_threshold_indices` and `examples` expose the
+actual assignments and numeric explanation samples. Selection preserves the
+complete declaration and selects source members with their coefficients.
+Keyed and bin encodings expose their ordered supplied tables through
+`get_keyed` and `get_bins`; lookup normalization never replaces the original
+column order, raw key types or signed-zero interval endpoints.
 
 ## Significance Results
 

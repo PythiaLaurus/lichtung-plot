@@ -1,6 +1,7 @@
 """Alpha declarations, original scopes and borrow-free binding-time mappers."""
 
 import xml.etree.ElementTree as ET
+import math
 
 import pytest
 
@@ -48,6 +49,11 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
     )
     plot.svg(tmp_path / "owned-before-mapper", preserve_text=True)
     assert 83 / 255 in alphas(tmp_path / "owned-before-mapper", "stroke")
+    keys, values = plot.get_line_alpha().get_keyed()
+    assert tuple(column.key for column in keys.columns) == ("hue", "group")
+    assert tuple(keys.get("hue")) == ("h",)
+    assert tuple(keys.get("group")) == ("g",)
+    assert tuple(values.get_numeric_source()) == (0.5,)
 
     owner = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend("hidden")
     owner.point_alpha(fixed=71 / 255)
@@ -247,7 +253,7 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
     pd = pytest.importorskip("pandas")
     # Distinguish an exact large integer and a tuple key from display aliases
     # and from the positions of those keys in either source.
-    a, b = 2**80 + 1, ("group", "B")
+    a, b = 2**180 + 1, ("group", "B")
     frame = pd.DataFrame({"x": [0., 1.], a: [1., 2.], b: [3., 4.]})
     plot = lp.line(frame, x="x", y=lp.cols[b, a]).legend("hidden")
     supplied = pd.DataFrame({"quality": [0.25, 0.75], "keys": [a, b]})
@@ -269,6 +275,13 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
     # Reordering the host's source must not change an existing binding.
     frame.columns = ["x", "different", "keys"]
     saved = plot.get_line_alpha()
+    keys, values = saved.get_keyed()
+    assert tuple(keys.columns[0].values) == (a, b)
+    assert keys.columns[0].values.levels == (a, b)
+    assert values.values == (0.25, 0.75)
+    assert values.get_mapping().get_continuous() == (
+        (0., 1.), tuple((value, value) for value in (0., 0.25, 0.5, 0.75, 1.))
+    )
     path = tmp_path / "named-columns"
 
     def strokes(owner):
@@ -287,3 +300,77 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
     assert plot.get_line_alpha() == saved
     plot.line_alpha(Alpha.columns([0.5, 0.25], column_key=[b, a], data=None))
     assert strokes(plot) == [0.5, 0.25]
+
+
+def test_alpha_readback_owns_original_values_mapping_examples_and_bin_bounds(tmp_path):
+    plot = lp.scatter(x=[0., 1., 2., 3.], y=[0., 1., 2., 3.])
+    plot.point_alpha([-0., -2., 0.5, 2.], linear=((-0., 1.), (0.25, 1.)))
+    values = plot.get_point_alpha().get_observations()
+    raw = values.get_numeric_source()
+    assert tuple(raw) == (-0., -2., 0.5, 2.)
+    assert math.copysign(1., raw[0]) == -1.
+    assert raw[-1] == 2. and raw.is_valid(0)
+    with pytest.raises(IndexError):
+        raw[4]
+    with pytest.raises(TypeError):
+        raw[True]
+    assert values.values == (0.25, 0.25, 0.625, 1.)
+    domain, output = values.get_mapping().get_linear()
+    assert math.copysign(1., domain[0]) == -1.
+    assert output == (0.25, 1.)
+    assert values.select([0, 2, 0]).get_mapping() == values.get_mapping()
+    selected = values.select([0, 2, 0]).get_numeric_source()
+    assert tuple(selected) == (-0., 0.5, -0.)
+    assert math.copysign(1., selected[2]) == -1.
+    assert values.examples() == tuple(zip((0., 0.25, 0.5, 0.75, 1.), (0.25, 0.4375, 0.625, 0.8125, 1.)))
+
+    plot.point_alpha([-1., -0., 1., 2.], threshold=([-0., 1.], [0.1, 0.5, 0.9]))
+    threshold = plot.get_point_alpha().values
+    assert threshold.get_threshold_indices() == (0, 1, 2, 2)
+    boundaries, threshold_alphas = threshold.get_mapping().get_threshold()
+    assert math.copysign(1., boundaries[0]) == -1. and threshold_alphas == (0.1, 0.5, 0.9)
+    assert tuple(threshold.get_numeric_source()) == (-1., -0., 1., 2.)
+    plot.point_alpha([0.1, 1., 10., 100.], log10=((1., 100.), (0., 1.)))
+    assert plot.get_point_alpha().values.get_mapping().get_log10() == ((1., 100.), (0., 1.))
+    plot.point_alpha(["é", "e\u0301", "", "é"], categories=lambda level: 0.25 if level else 0.)
+    categories = plot.get_point_alpha().values
+    assert tuple(categories.get_category_source()) == ("é", "e\u0301", "", "é")
+    assert categories.get_category_source().levels == ("é", "e\u0301", "")
+    assert categories.get_mapping().get_categorical() == (("é", 0.25), ("e\u0301", 0.25), ("", 0.))
+    assert categories.get_numeric_source() is None
+
+    histogram = lp.histogram(samples=[0., 0.5, 1., 1.5, 2.]).bins(count=2).legend("hidden")
+    histogram.fill_alpha(Alpha.bins([0.75, 0.25], lower=[1., -0.], upper=[2., 1.], data=None))
+    encoding = histogram.get_fill_alpha()
+    bounds, facets, coefficients = encoding.get_bins()
+    assert tuple(bounds.lower) == (1., -0.)
+    assert math.copysign(1., bounds.lower[1]) == -1.
+    assert tuple(bounds.upper) == (2., 1.)
+    assert len(facets) == 0 and coefficients.values == (0.75, 0.25)
+    histogram.svg(tmp_path / "raw-bins", preserve_text=True)
+    assert alphas(tmp_path / "raw-bins", "fill", "polygon") == [0.25, 0.75]
+
+
+def test_named_alpha_keys_preserve_exact_temporal_and_interval_identities():
+    pd = pytest.importorskip("pandas")
+    from datetime import date
+    from lichtung_plot.data import Duration, IntervalKey, LocalTimestamp, Timestamp
+    instant = pd.Timestamp("1969-12-31T23:59:59.999999999Z")
+    local = pd.Timestamp("2024-04-03T01:02:03.000000007")
+    duration = pd.Timedelta(-17, unit="ns")
+    interval = pd.Interval(1, 3, closed="left")
+    names = (instant, local, duration, interval, date(2024, 4, 3))
+    frame = pd.DataFrame({"x": [0., 1.], **{name: [float(i), float(i+1)] for i, name in enumerate(names)}})
+    plot = lp.line(frame, x="x", y=lp.cols[names]).legend("hidden")
+    plot.line_alpha(Alpha.columns([0.2] * len(names), column_key=list(names), data=None))
+    plot.preflight()
+    keys, _ = plot.get_line_alpha().get_keyed()
+    raw = tuple(keys.columns[0].values)
+    assert isinstance(raw[0], Timestamp) and raw[0].unix_ns == -1
+    assert raw[0].seconds == -1 and raw[0].nanos == 999_999_999
+    assert isinstance(raw[1], LocalTimestamp) and raw[1].nanos == 7
+    assert raw[1].date == date(2024, 4, 3)
+    assert isinstance(raw[2], Duration) and raw[2].nanoseconds == -17
+    assert isinstance(raw[3], IntervalKey)
+    assert (raw[3].left, raw[3].right, raw[3].closed) == (1, 3, "left")
+    assert raw[4] == date(2024, 4, 3)
