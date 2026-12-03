@@ -5,6 +5,28 @@ use ndarray::{array, Array2};
 use crate::{kind, AdapterError, FacetScales, Labels, Line, Plot, Scatter};
 
 #[test]
+fn native_queries_preserve_source_lookup() {
+    let source = array![["A", "left"], ["B", "right"]];
+    let labels = Labels::raw().alias("x", "Time");
+    let adapted = Scatter::from_data(source.view(), array![0., 1.].view(), array![1., 2.].view())
+        .unwrap()
+        .labels(labels.clone());
+    assert_eq!(adapted.get_labels(), &labels);
+    assert!(adapted.get_facet().is_none());
+    let adapted = adapted.facet_column(0usize).unwrap();
+    assert!(std::ptr::eq(
+        adapted.get_facet().unwrap(),
+        adapted.plot.get_facet().unwrap()
+    ));
+    adapted.preflight().unwrap();
+    assert!(matches!(
+        adapted.clone().hue(2usize),
+        Err(AdapterError::Column { index: 2, .. })
+    ));
+    adapted.hue(1usize).unwrap().preflight().unwrap();
+}
+
+#[test]
 fn source_free_pair_outlives_source_and_restores_validated_lookup() {
     let (plot, metadata) = {
         let source = array![[0., 1.], [1., 0.]];

@@ -4,6 +4,28 @@ use polars_core::prelude::*;
 
 use crate::{kind, AlphaEncoding, AlphaValues, CategoryValues, NumericValues, Plot};
 
+#[test]
+fn native_queries_preserve_source_lookup() {
+    let frame = df!("x" => [0., 1.], "y" => [1., 2.], "group" => ["A", "B"]).unwrap();
+    let labels = crate::Labels::raw().alias("x", "Time");
+    let adapted = crate::Scatter::from_data(&frame, "x", "y")
+        .unwrap()
+        .labels(labels.clone());
+    assert_eq!(adapted.get_labels(), &labels);
+    assert!(adapted.get_facet().is_none());
+    let adapted = adapted.facet_column("group").unwrap();
+    assert!(std::ptr::eq(
+        adapted.get_facet().unwrap(),
+        adapted.plot.get_facet().unwrap()
+    ));
+    adapted.preflight().unwrap();
+    assert!(matches!(
+        adapted.clone().hue("missing"),
+        Err(crate::AdapterError::Lookup { .. })
+    ));
+    adapted.hue("group").unwrap().preflight().unwrap();
+}
+
 fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {
     let path =
         std::env::temp_dir().join(format!("lichtung-polars-{}-{case}.svg", std::process::id()));

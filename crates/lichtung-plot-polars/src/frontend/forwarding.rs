@@ -111,6 +111,9 @@ family_forward!(Histogram, composite(composite: HistogramComposite));
 family_forward!(Qq, reference_line(line: QqLine));
 family_forward!(Regression, band(band: RegressionBand));
 family_forward!(LinePath, style(style: LinePathStyle));
+family_forward!(Raincloud, hue_label(label: impl Into<Text>));
+family_forward!(Raincloud, clear_hue_label_style());
+family_forward!(Raincloud, clear_hue_label_layout());
 family_forward!(Coefficient, reference_line(value: f64));
 family_forward!(Interaction, connectors(visible: bool));
 family_forward!(Interaction, styles(styles: impl IntoIterator<Item = InteractionStyle>));
@@ -136,7 +139,26 @@ layer_forward!(Line, PointLayer);
 layer_forward!(Bar, BarPointLayer);
 layer_forward!(HorizontalBar, BarPointLayer);
 
+impl<K: kind::Facet> PlotAdapter<'_, K> {
+    /// Borrow the currently bound native facet.
+    #[must_use]
+    pub fn get_facet(&self) -> Option<&crate::FacetSpec> {
+        self.plot.get_facet()
+    }
+}
+
 impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Borrow the native authored label policy.
+    #[must_use]
+    pub fn get_labels(&self) -> &crate::Labels {
+        self.plot.get_labels()
+    }
+
+    /// Validate the chart without publishing or releasing source lookup.
+    pub fn preflight(&self) -> crate::Result<()> {
+        self.plot.preflight()
+    }
+
     /// Append caller-owned native significance annotations of an admitted placement.
     #[must_use]
     pub fn significance<P>(mut self, annotations: impl IntoIterator<Item = Significance<P>>) -> Self

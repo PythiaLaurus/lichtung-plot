@@ -6,6 +6,8 @@
 
 - Python `inspect.signature(TextEllipsis)` now reports the actual Unicode
   marker and one-line defaults.
+- Both Rust adapters expose native preflight, label and facet queries, and
+  supplied Raincloud hue title customization without ending source lookup.
 
 ## 0.1.0 — Unreleased
 
