@@ -116,7 +116,7 @@ macro_rules! grouped_result {
 
             #[pyo3(signature = (at, *, domain=None))]
             fn members(&self, at: &Bound<'_, PyAny>, domain: Option<&PyDataDomainRef>) -> PyResult<Option<PySourceMembers>> {
-                let address = member_address(at)?;
+                let address = member_address(at, self.native.domains(), domain)?;
                 let members = match domain {
                     Some(domain) => self.native.members_in(&domain.native, address),
                     None => self.native.members(address),
@@ -465,7 +465,7 @@ impl PyHistogramResult {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let address = member_address(at)?;
+        let address = member_address(at, self.native.domains(), domain)?;
         let members = match domain {
             Some(domain) => self.native.members_in(&domain.native, address),
             None => self.native.members(address),
@@ -610,7 +610,7 @@ impl PyDensityResult {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let address = member_address(at)?;
+        let address = member_address(at, self.native.domains(), domain)?;
         let members = match domain {
             Some(domain) => self.native.members_in(&domain.native, address),
             None => self.native.members(address),
@@ -663,7 +663,7 @@ impl PyProbabilityPlotResult {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let address = member_address(at)?;
+        let address = member_address(at, self.native.domains(), domain)?;
         let members = match domain {
             Some(domain) => self.native.members_in(&domain.native, address),
             None => self.native.members(address),
@@ -721,7 +721,7 @@ impl PyFitResult {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let address = member_address(at)?;
+        let address = member_address(at, self.native.domains(), domain)?;
         let members = match domain {
             Some(domain) => self.native.members_in(&domain.native, address),
             None => self.native.members(address),

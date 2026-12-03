@@ -34,7 +34,7 @@ macro_rules! native_record {
 }
 
 native_record!(PyUnknownKey, "UnknownKey", key: Option<Py<PyAny>>);
-native_record!(PyIndexOutOfBounds, "IndexOutOfBounds", index: Py<PyTuple>, shape: Py<PyTuple>);
+native_record!(PyIndexOutOfBounds, "IndexOutOfBounds", index: Py<PyTuple>, shape: Option<Py<PyTuple>>);
 native_record!(PyWrongType, "WrongType", expected: Py<PyAny>, actual: Py<PyAny>);
 native_record!(PyAmbiguous, "Ambiguous", candidates: Py<PyTuple>);
 native_record!(PyInvalidValue, "InvalidValue", value: Option<Py<PyAny>>, constraint: String);
@@ -274,7 +274,7 @@ impl PyDiagnostic {
                 py,
                 PyIndexOutOfBounds {
                     index: indices(py, index)?,
-                    shape: shape(actual)?,
+                    shape: actual.as_deref().map(shape).transpose()?,
                 },
             )?
             .into_any(),
@@ -578,7 +578,7 @@ fn effect_object(py: Python<'_>, effect: &OperationEffect) -> PyResult<Py<PyAny>
 
 pub(crate) fn index_failure(
     index: Vec<ExactInteger>,
-    shape: Vec<usize>,
+    shape: Option<Vec<usize>>,
     phase: OperationPhase,
     message: &str,
 ) -> PyErr {
@@ -595,7 +595,7 @@ pub(crate) fn index_error(value: &Bound<'_, PyAny>, shape: Vec<usize>) -> PyErr 
     };
     index_failure(
         vec![index],
-        shape,
+        Some(shape),
         OperationPhase::Check,
         "value index out of bounds",
     )

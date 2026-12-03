@@ -240,7 +240,7 @@ fn nd_error(error: lichtung_plot_ndarray::AdapterError) -> PyErr {
         } => crate::errors::shape_error(expected, actual, message),
         AdapterError::Column { index, columns, .. } => crate::errors::index_failure(
             vec![index.into()],
-            vec![columns],
+            Some(vec![columns]),
             lichtung_plot::errors::OperationPhase::Bind,
             &message,
         ),

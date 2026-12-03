@@ -86,21 +86,100 @@ impl<'py> Table<'py> {
             }
             Err(error) => return Err(error),
         };
-        if loc.is_instance_of::<PyBool>()
-            || !(loc.is_instance_of::<PyInt>() || super::instance(&loc, "numpy", "integer")?)
+        let candidates = self.locator_slots(&loc)?;
+        let mut complete = Vec::new();
+        for index in candidates {
+            let canonical = self.keys.get(index).ok_or_else(|| {
+                crate::data_error("pandas returned an out-of-bounds column locator")
+            })?;
+            if complete_equal(canonical, query)? {
+                complete.push(index);
+            }
+        }
+        match complete.as_slice() {
+            [] => Ok(None),
+            [index] => Ok(Some(*index)),
+            _ if missing_ok => Ok(None),
+            _ => {
+                use lichtung_plot::{
+                    data::MemberAddress,
+                    errors::{
+                        Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext,
+                        OperationPhase,
+                    },
+                    Error,
+                };
+                let key = crate::values::data::capture_key(query)?;
+                Err(crate::native_error(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::Ambiguous {
+                            candidates: complete
+                                .into_iter()
+                                .map(|slot| DiagnosticReference::Member {
+                                    domain: None,
+                                    address: MemberAddress::Slot(slot),
+                                })
+                                .collect(),
+                        },
+                        "pandas column selection matches multiple complete labels",
+                    )
+                    .with_context(
+                        ErrorContext::new()
+                            .with_operation(OperationPhase::Bind)
+                            .with_binding(key),
+                    ),
+                )))
+            }
+        }
+    }
+
+    fn locator_slots(&self, loc: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+        if !loc.is_instance_of::<PyBool>()
+            && (loc.is_instance_of::<PyInt>() || super::instance(loc, "numpy", "integer")?)
         {
-            return Ok(None);
+            return Ok(vec![loc.extract()?]);
         }
-        let index = loc.extract::<usize>()?;
-        let Some(canonical) = self.keys.get(index) else {
-            return Err(crate::data_error(
-                "pandas returned an out-of-bounds column locator",
-            ));
-        };
-        if !complete_equal(canonical, query)? {
-            return Ok(None);
+        if let Ok(slice) = loc.cast::<PySlice>() {
+            let length = isize::try_from(self.shape.1).map_err(|_| {
+                crate::data_error("pandas column count exceeds Python indexing range")
+            })?;
+            let indices = slice.indices(length)?;
+            let mut result = Vec::with_capacity(indices.slicelength);
+            let mut index = indices.start;
+            for position in 0..indices.slicelength {
+                result.push(
+                    usize::try_from(index).map_err(|_| {
+                        crate::data_error("pandas returned a negative column locator")
+                    })?,
+                );
+                if position + 1 < indices.slicelength {
+                    index = index
+                        .checked_add(indices.step)
+                        .ok_or_else(|| crate::data_error("pandas locator step overflowed"))?;
+                }
+            }
+            return Ok(result);
         }
-        Ok(Some(index))
+        if super::instance(loc, "numpy", "ndarray")? {
+            let values = loc.call_method0("tolist")?.cast_into::<PyList>()?;
+            if values.len() != self.shape.1
+                || values.iter().any(|value| !value.is_instance_of::<PyBool>())
+            {
+                return Err(crate::data_error(
+                    "pandas Boolean column locator does not align with the schema",
+                ));
+            }
+            let mut result = Vec::new();
+            for (index, value) in values.iter().enumerate() {
+                if value.extract::<bool>()? {
+                    result.push(index);
+                }
+            }
+            return Ok(result);
+        }
+        Err(crate::data_error(
+            "pandas returned an unsupported column locator",
+        ))
     }
 
     pub(super) fn require(&self, query: &Bound<'_, PyAny>) -> PyResult<usize> {

@@ -158,7 +158,7 @@ pub(super) fn position(value: &Bound<'_, PyAny>, columns: usize) -> PyResult<(us
     let out_of_bounds = || {
         crate::errors::index_failure(
             vec![original.clone()],
-            vec![columns],
+            Some(vec![columns]),
             lichtung_plot::errors::OperationPhase::Bind,
             "column index is out of bounds",
         )

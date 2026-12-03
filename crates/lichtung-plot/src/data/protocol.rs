@@ -510,7 +510,7 @@ impl DataDomainInfo {
                 Diagnostic::new(
                     DiagnosticKind::IndexOutOfBounds {
                         index,
-                        shape: self.shape.to_vec(),
+                        shape: Some(self.shape.to_vec()),
                     },
                     format!(
                         "invalid member address {address:?} for domain {:?}",

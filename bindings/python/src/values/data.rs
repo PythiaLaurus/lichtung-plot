@@ -1122,7 +1122,7 @@ fn array_indices(shape: &[usize], at: &Bound<'_, PyAny>) -> PyResult<Vec<usize>>
     let out_of_bounds = || {
         crate::errors::index_failure(
             original.clone(),
-            shape.to_vec(),
+            Some(shape.to_vec()),
             lichtung_plot::errors::OperationPhase::Check,
             "array index is outside its actual rank or shape",
         )

@@ -567,7 +567,11 @@ distinct from known fit conflicts.
 
 Python DataError and RenderError retain the diagnostic, and original key/index
 and typed-value queries use KeyError, IndexError and TypeError with the same
-typed details. Application callback exceptions are returned unchanged.
+typed details. Index diagnostics retain the full original integer tuple and
+report a domain shape only when a domain is known; standalone address factories
+cannot invent one. Ambiguous complete pandas keys report the actual matching
+column positions. Application callback and external lookup exceptions are
+returned unchanged.
 The error chain of OperationFailure includes the actual effect when an
 operation has crossed an externally observable boundary.
 

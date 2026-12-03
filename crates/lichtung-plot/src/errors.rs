@@ -189,12 +189,12 @@ pub enum DiagnosticKind {
         /// Original key when the lookup used a key; other selectors appear in context.
         key: Option<RawKey>,
     },
-    /// Actual logical position outside its domain.
+    /// An invalid logical position, including addresses outside machine-word range.
     IndexOutOfBounds {
         /// Original index, before machine-word conversion.
         index: Vec<ExactInteger>,
-        /// Actual logical domain shape.
-        shape: Vec<usize>,
+        /// Actual logical domain shape, when the address has a selected domain.
+        shape: Option<Vec<usize>>,
     },
     /// An actual role cannot supply the requested native payload type.
     WrongType {

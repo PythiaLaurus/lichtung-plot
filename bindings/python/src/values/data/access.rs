@@ -11,7 +11,7 @@ use lichtung_plot::{
     layout::{FacetCell, MarginalRegion, PanelPath},
 };
 use pyo3::{
-    exceptions::{PyIndexError, PyTypeError},
+    exceptions::PyTypeError,
     prelude::*,
     types::{PyBool, PyInt, PyString, PyTuple},
 };
@@ -276,34 +276,74 @@ impl PyGroupKey {
     }
 }
 
-pub(in crate::values) fn member_address(at: &Bound<'_, PyAny>) -> PyResult<MemberAddress> {
+pub(in crate::values) fn member_address(
+    at: &Bound<'_, PyAny>,
+    domains: &[DataDomainInfo],
+    selected: Option<&PyDataDomainRef>,
+) -> PyResult<MemberAddress> {
     if let Ok(address) = at.extract::<PyRef<'_, PyMemberAddress>>() {
-        Ok(address.native.clone())
-    } else if at.is_instance_of::<PyTuple>() {
-        Ok(MemberAddress::Index(index_tuple(at)?))
-    } else {
-        Ok(MemberAddress::Slot(nonnegative_index(at)?))
+        return Ok(address.native.clone());
     }
+    let domain = if let Some(selected) = selected {
+        domains
+            .iter()
+            .find(|domain| domain.reference() == &selected.native)
+    } else if let [domain] = domains {
+        Some(domain)
+    } else {
+        None
+    };
+    let shape = domain.map(DataDomainInfo::shape);
+    if let Ok(tuple) = at.cast::<PyTuple>() {
+        Ok(MemberAddress::Index(logical_positions(
+            tuple.iter(),
+            shape,
+        )?))
+    } else {
+        Ok(MemberAddress::Slot(
+            logical_positions(std::iter::once(at.clone()), shape)?[0],
+        ))
+    }
+}
+
+fn logical_positions<'py>(
+    values: impl Iterator<Item = Bound<'py, PyAny>>,
+    shape: Option<&[usize]>,
+) -> PyResult<Vec<usize>> {
+    let original = values
+        .map(|value| {
+            if value.is_instance_of::<PyBool>() || !value.is_instance_of::<PyInt>() {
+                return Err(PyTypeError::new_err(
+                    "a logical address requires an integer",
+                ));
+            }
+            super::exact_integer(&value)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    original
+        .iter()
+        .map(|value| {
+            value.to_usize().ok_or_else(|| {
+                crate::errors::index_failure(
+                    original.clone(),
+                    shape.map(<[usize]>::to_vec),
+                    lichtung_plot::errors::OperationPhase::Check,
+                    "logical address must be nonnegative and fit usize",
+                )
+            })
+        })
+        .collect()
 }
 
 fn nonnegative_index(value: &Bound<'_, PyAny>) -> PyResult<usize> {
-    if value.is_instance_of::<PyBool>() || !value.is_instance_of::<PyInt>() {
-        return Err(PyTypeError::new_err(
-            "a logical address requires an integer",
-        ));
-    }
-    value
-        .extract()
-        .map_err(|_| PyIndexError::new_err("logical address must be nonnegative and fit usize"))
+    Ok(logical_positions(std::iter::once(value.clone()), None)?[0])
 }
 
 fn index_tuple(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
-    value
+    let tuple = value
         .cast::<PyTuple>()
-        .map_err(|_| PyTypeError::new_err("logical index requires an integer tuple"))?
-        .iter()
-        .map(|value| nonnegative_index(&value))
-        .collect()
+        .map_err(|_| PyTypeError::new_err("logical index requires an integer tuple"))?;
+    logical_positions(tuple.iter(), None)
 }
 
 #[pymethods]
@@ -1249,7 +1289,7 @@ impl PyDataValue {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let address = member_address(at)?;
+        let address = member_address(at, self.native.info().domains(), domain)?;
         let members = match domain {
             Some(domain) => self.native.members_in(&domain.native, address),
             None => self.native.members(address),

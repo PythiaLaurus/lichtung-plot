@@ -136,3 +136,90 @@ def test_text_diagnostic_locates_original_utf8_byte_span():
     span = diagnostic.context.span
     assert (span.start, span.end, span.line, span.column) == (7, 8, 2, 2)
     assert diagnostic.details.value == "\x01"
+
+
+def test_pandas_complete_duplicate_labels_report_actual_candidates():
+    pd = pytest.importorskip("pandas")
+    from lichtung_plot.errors import Ambiguous, MemberReference
+
+    large = 2**100 + 1
+    for labels, key, slots in (
+        ([large, large, "y", "other"], large, [0, 1]),
+        ([large, "y", large, "other"], large, [0, 2]),
+        (pd.MultiIndex.from_tuples([("m", large), ("y", 0), ("m", large), ("o", 0)]),
+         ("m", large), [0, 2]),
+    ):
+        table = pd.DataFrame([[1., 2., 3., 4.], [2., 3., 4., 5.]], columns=labels)
+        with pytest.raises(lp.DataError) as error:
+            lp.scatter(table, x=lp.col[key], y=[2., 3.])
+        diagnostic = error.value.diagnostic
+        assert diagnostic.kind is Kind.AMBIGUOUS
+        assert diagnostic.context.binding == key
+        assert diagnostic.context.operation is OperationPhase.BIND
+        assert isinstance(diagnostic.details, Ambiguous)
+        assert all(isinstance(member, MemberReference) and member.domain is None
+                   and member.address.kind is MemberAddressKind.SLOT
+                   for member in diagnostic.details.candidates)
+        assert [member.address.value for member in diagnostic.details.candidates] == slots
+
+        # Unselected duplicate keys must not invalidate unique columns.
+        others = [label for index, label in enumerate(labels) if index not in slots]
+        chart = lp.scatter(table, x=lp.col[others[0]], y=lp.col[others[1]])
+        chart.preflight()
+        with pytest.raises(KeyError) as missing:
+            lp.scatter(table, x=lp.col[("missing", large)], y=[2., 3.])
+        assert missing.value.diagnostic.details.key == ("missing", large)
+
+
+def test_invalid_member_positions_preserve_exact_index_and_known_domain_shape():
+    from lichtung_plot.data import MemberAddress
+    values = lp.scatter(x=[0., 1.], y=[2., 3.]).data(DataRole.Y)
+    result = lp.qq(value=[1., 2., 3.]).stat_result()
+    domain, = result.domains()
+
+    for owner, shape, kwargs in (
+        (values, (2,), {}),
+        (result, domain.shape, {"domain": domain.reference}),
+    ):
+        for at, index in ((-1, (-1,)), (2**180 + 1, (2**180 + 1,)),
+                          ((0, -2**180), (0, -2**180))):
+            with pytest.raises(IndexError) as error:
+                owner.members(at, **kwargs)
+            assert error.value.diagnostic.kind is Kind.INDEX_OUT_OF_BOUNDS
+            assert error.value.diagnostic.details.index == index
+            assert error.value.diagnostic.details.shape == shape
+        with pytest.raises(TypeError):
+            owner.members(True, **kwargs)
+        with pytest.raises(TypeError):
+            owner.members((0, False), **kwargs)
+
+    for make, at, index in (
+        (MemberAddress.slot, -1, (-1,)),
+        (MemberAddress.row_id, 2**180 + 1, (2**180 + 1,)),
+        (MemberAddress.index, (0, -2**180), (0, -2**180)),
+    ):
+        with pytest.raises(IndexError) as error:
+            make(at)
+        assert error.value.diagnostic.details.index == index
+        assert error.value.diagnostic.details.shape is None
+
+def test_pandas_user_key_exception_keeps_its_original_instance_and_cause():
+    pd = pytest.importorskip("pandas")
+
+    class Key:
+        armed = False
+
+        def __hash__(self):
+            if self.armed:
+                raise failure from cause
+            return 731
+
+    cause = ValueError("original cause")
+    failure = ArithmeticError("original key failure")
+    key = Key()
+    table = pd.DataFrame([[1., 2.], [3., 4.]], columns=[key, "y"])
+    key.armed = True
+    with pytest.raises(ArithmeticError) as error:
+        lp.scatter(table, x=lp.col[key], y="y")
+    assert error.value is failure and error.value.__cause__ is cause
+    assert any(frame.name == "__hash__" for frame in error.traceback)
