@@ -20,8 +20,8 @@ use crate::output::{PyOutput, Terminal};
 use crate::values::numeric::{PyNumericFormat, PyTickGeneration};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
-    PyInteractionStyle, PyLabels, PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme,
-    TextIntent,
+    PyHistogramGeometry, PyInteractionStyle, PyLabels, PySignificanceMarkStyle, PyTextLayout,
+    PyTextPosition, PyTheme, TextIntent,
 };
 
 // Typed input preparation has a separate boundary from pure native edits. Each
@@ -1202,6 +1202,14 @@ owner_api! {
             PyAlphaEncoding { native: config.native.get_fill_alpha().clone() }))
     }
 
+    fn get_histogram_geometry(&self) -> PyResult<Option<PyHistogramGeometry>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Histogram(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("histogram geometry requires a Histogram"));
+        };
+        Ok(config.native.get_geometry().cloned().map(|native| PyHistogramGeometry { native }))
+    }
+
     #[staticmethod]
     #[pyo3(signature = (data=None, *, x, y, hue=None, by_row_position=false, numeric_only=false, unset))]
     fn scatter(
@@ -1248,16 +1256,17 @@ owner_api! {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, samples, bin_lower, bin_upper, bin_density,
+    #[pyo3(signature = (data=None, *, samples, bin_lower, bin_upper, bin_height, bin_stat,
         kde_x, kde_y, rug_x, rug_baseline, rug_top, kde_data, rug_data,
-        value_label, density_label, unset))]
-    #[allow(clippy::too_many_arguments, reason = "flat complete geometry keeps independent component contexts and real Text labels")]
+        value_dimension, height_dimension, value_label, density_label, unset))]
+    #[allow(clippy::too_many_arguments, reason = "supplied bins and optional independent component contexts with real Text labels")]
     fn histogram(
         data: Option<&Bound<'_, PyAny>>,
         samples: &Bound<'_, PyAny>,
         bin_lower: &Bound<'_, PyAny>,
         bin_upper: &Bound<'_, PyAny>,
-        bin_density: &Bound<'_, PyAny>,
+        bin_height: &Bound<'_, PyAny>,
+        bin_stat: &Bound<'_, PyAny>,
         kde_x: &Bound<'_, PyAny>,
         kde_y: &Bound<'_, PyAny>,
         rug_x: &Bound<'_, PyAny>,
@@ -1265,6 +1274,8 @@ owner_api! {
         rug_top: &Bound<'_, PyAny>,
         kde_data: Option<&Bound<'_, PyAny>>,
         rug_data: Option<&Bound<'_, PyAny>>,
+        value_dimension: Option<&str>,
+        height_dimension: Option<&str>,
         value_label: &Bound<'_, PyAny>,
         density_label: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
@@ -1275,12 +1286,17 @@ owner_api! {
         let density_label = geometry_label(density_label, unset)?;
         if !samples.is(unset) && (value_label.is_some() || density_label.is_some()) {
             return Err(PyTypeError::new_err(
-                "constructor display labels belong to complete histogram geometry",
+                "constructor display labels belong to supplied histogram geometry",
             ));
         }
+        let bin_stat = if bin_stat.is(unset) {
+            None
+        } else {
+            Some(policy::histogram_stat(bin_stat.extract::<&str>()?)?)
+        };
         let mut prepared = input::histogram(data, input::HistogramArgs {
-            samples, bin_lower, bin_upper, bin_density, kde_data, kde_x, kde_y,
-            rug_data, rug_x, rug_baseline, rug_top, unset,
+            samples, bin_lower, bin_upper, bin_height, bin_stat, value_dimension, height_dimension,
+            kde_data, kde_x, kde_y, rug_data, rug_x, rug_baseline, rug_top, unset,
         })?;
         prepared.config = prepared.config.map_native(|plot| {
             let plot = apply_label!(plot, value_label, x_label, clear_x_label_style, clear_x_label_layout);

@@ -28,7 +28,7 @@ impl HistogramInput {
         }
     }
 
-    /// Render complete caller-computed density-axis geometry.
+    /// Render caller-computed bins and any independently supplied KDE/rug.
     #[must_use]
     pub fn geometry(input: HistogramGeometry) -> Self {
         Self {
@@ -43,10 +43,18 @@ impl HistogramInput {
         }
     }
 
-    pub(crate) fn geometry_input(&self) -> Option<&HistogramGeometry> {
+    /// Borrow the original supplied geometry, if this is a geometry input.
+    pub fn get_geometry(&self) -> Option<&HistogramGeometry> {
         match &self.source {
             HistogramSource::Samples(_) => None,
             HistogramSource::Geometry(input) => Some(input),
+        }
+    }
+
+    pub(crate) fn geometry_mut(&mut self) -> Option<&mut HistogramGeometry> {
+        match &mut self.source {
+            HistogramSource::Samples(_) => None,
+            HistogramSource::Geometry(input) => Some(std::sync::Arc::make_mut(input)),
         }
     }
 }

@@ -27,12 +27,12 @@ The complete domain is checked for ambiguous displayed names.
   can select a level and Student-t or explicit `Bootstrap` seed/resample count.
 - `BarInput::estimates` and `estimates_with_error_bars` accept caller-owned
   estimates/bounds without inventing confidence or credible semantics.
-- `HistogramInput` and `RaincloudInput` select samples or complete supplied
-  geometry at construction; these sources cannot be mixed later. Supplied geometry
-  uses flat named columns: Histogram aligns bins, KDE and rugs independently;
-  Raincloud aligns summary, density and points independently. Its raw category/hue
-  keys name summary groups, whose order controls display, while point alpha follows
-  original point rows rather than regrouped order.
+- `HistogramInput` and `RaincloudInput` select samples or supplied geometry
+  at construction. `HistogramGeometry::bins(lower,upper,height,stat)` retains the
+  supplied heights; optional `.kde(...)` and `.rug(...)` own their own columns,
+  and no absent component is computed. Raincloud aligns summary, density and
+  points independently. Its raw category/hue keys name summary groups, whose
+  order controls display, while point alpha follows original point rows.
 - A sample histogram can retain its bins/rug while adding a caller-computed KDE
   through `HistogramComposite::KdeAndRug(HistogramKde::Precomputed { x, y })`, using
   aligned `NumericValues` columns. `HistogramStat::Density` changes the displayed statistic.

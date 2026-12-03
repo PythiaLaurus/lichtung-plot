@@ -1,87 +1,281 @@
 use super::{aligned, dimension, finite};
-use crate::{plots::HistogramGeometry, Error, NumericValues};
+use crate::{plots::HistogramKde, stats::HistogramStat, Error, NumericValues};
 
 const MAX_BINS: usize = 1_000_000;
 const MAX_KDE_POINTS: usize = 2_048;
 const MAX_RUGS: usize = 1_000_000;
 
-impl HistogramGeometry {
-    pub(crate) fn validate(&self) -> Result<(f64, f64), Error> {
-        dimension(&self.value_dimension, "histogram value dimension")?;
-        dimension(&self.density_dimension, "histogram density dimension")?;
+/// The caller's aligned histogram bin edges and heights, in supplied order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistogramBinsData {
+    lower: NumericValues,
+    upper: NumericValues,
+    height: NumericValues,
+    stat: HistogramStat,
+}
+
+impl HistogramBinsData {
+    /// Original lower bin edges.
+    pub const fn bin_lower(&self) -> &NumericValues {
+        &self.lower
+    }
+
+    /// Original upper bin edges.
+    pub const fn bin_upper(&self) -> &NumericValues {
+        &self.upper
+    }
+
+    /// Original bin heights, without any computed normalization.
+    pub const fn bin_height(&self) -> &NumericValues {
+        &self.height
+    }
+
+    /// Scientific meaning of the supplied heights.
+    pub const fn bin_stat(&self) -> HistogramStat {
+        self.stat
+    }
+
+    fn validate(&self) -> Result<(f64, f64), Error> {
         aligned(
             "histogram bins",
-            self.bin_lower.len(),
+            self.lower.len(),
             &[
-                ("bin_upper", self.bin_upper.len()),
-                ("bin_density", self.bin_density.len()),
+                ("bin_upper", self.upper.len()),
+                ("bin_height", self.height.len()),
             ],
         )?;
-        aligned(
-            "histogram rug",
-            self.rug_x.len(),
-            &[
-                ("rug_baseline", self.rug_baseline.len()),
-                ("rug_top", self.rug_top.len()),
-            ],
-        )?;
-        if self.bin_lower.is_empty() || self.bin_lower.len() > MAX_BINS {
+        if self.lower.is_empty() || self.lower.len() > MAX_BINS {
             return Err(Error::Data(format!(
-                "histogram composite geometry requires 1..={MAX_BINS} bins"
+                "histogram geometry requires 1..={MAX_BINS} bins"
             )));
         }
-        if self.kde_x.len() > MAX_KDE_POINTS || self.rug_x.len() > MAX_RUGS {
-            return Err(Error::Data(
-                "histogram composite geometry exceeds its KDE/rug safety limit".into(),
-            ));
-        }
         let mut previous = None;
-        let mut positive = false;
-        for row in 0..self.bin_lower.len() {
-            let lower = finite(&self.bin_lower, row, "histogram bin lower")?;
-            let upper = finite(&self.bin_upper, row, "histogram bin upper")?;
-            let density = finite(&self.bin_density, row, "histogram bin density")?;
-            if lower >= upper || density < 0.0 {
+        for row in 0..self.lower.len() {
+            let lower = finite(&self.lower, row, "histogram bin lower")?;
+            let upper = finite(&self.upper, row, "histogram bin upper")?;
+            let height = finite(&self.height, row, "histogram bin height")?;
+            if lower >= upper || height < 0.0 {
                 return Err(Error::Data(format!(
-                    "histogram composite bin {row} requires lower < upper and nonnegative density"
+                    "histogram bin {row} requires lower < upper and nonnegative height"
                 )));
             }
             if previous.is_some_and(|previous| {
                 lower.partial_cmp(&previous) != Some(std::cmp::Ordering::Equal)
             }) {
                 return Err(Error::Data(format!(
-                    "histogram composite bins must be ordered and contiguous at bin {row}"
+                    "histogram bins must be ordered and contiguous at bin {row}"
                 )));
             }
             previous = Some(upper);
-            positive |= density > 0.0;
         }
-        if !positive {
-            return Err(Error::Data(
-                "histogram composite geometry requires a positive bin density".into(),
-            ));
+        Ok((
+            finite(&self.lower, 0, "histogram bin lower")?,
+            finite(&self.upper, self.upper.len() - 1, "histogram bin upper")?,
+        ))
+    }
+}
+
+/// Supplied rug geometry in its own observation domain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistogramRugData {
+    x: NumericValues,
+    baseline: NumericValues,
+    top: NumericValues,
+}
+
+impl HistogramRugData {
+    /// Original positions, including repeats.
+    pub const fn rug_x(&self) -> &NumericValues {
+        &self.x
+    }
+
+    /// Original segment baselines.
+    pub const fn rug_baseline(&self) -> &NumericValues {
+        &self.baseline
+    }
+
+    /// Original segment tops.
+    pub const fn rug_top(&self) -> &NumericValues {
+        &self.top
+    }
+
+    fn validate(&self, range: (f64, f64)) -> Result<(), Error> {
+        aligned(
+            "histogram rug",
+            self.x.len(),
+            &[
+                ("rug_baseline", self.baseline.len()),
+                ("rug_top", self.top.len()),
+            ],
+        )?;
+        if self.x.is_empty() || self.x.len() > MAX_RUGS {
+            return Err(Error::Data(format!(
+                "histogram supplied rug requires 1..={MAX_RUGS} segments"
+            )));
         }
-        let range = (
-            finite(&self.bin_lower, 0, "histogram bin lower")?,
-            finite(
-                &self.bin_upper,
-                self.bin_upper.len() - 1,
-                "histogram bin upper",
-            )?,
-        );
-        validate_kde(&self.kde_x, &self.kde_y, range)?;
-        if self.rug_x.is_empty() {
-            return Err(Error::Data(
-                "histogram composite geometry requires at least one rug segment".into(),
-            ));
-        }
-        for row in 0..self.rug_x.len() {
-            let x = finite(&self.rug_x, row, "histogram rug x")?;
-            let baseline = finite(&self.rug_baseline, row, "histogram rug baseline")?;
-            let top = finite(&self.rug_top, row, "histogram rug top")?;
+        for row in 0..self.x.len() {
+            let x = finite(&self.x, row, "histogram rug x")?;
+            let baseline = finite(&self.baseline, row, "histogram rug baseline")?;
+            let top = finite(&self.top, row, "histogram rug top")?;
             if !(range.0..=range.1).contains(&x) || baseline < 0.0 || baseline >= top {
-                return Err(Error::Data(format!("histogram composite rug {row} requires x within bin support and 0 <= baseline < top")));
+                return Err(Error::Data(format!(
+                    "histogram rug {row} requires x within bin support and 0 <= baseline < top"
+                )));
             }
+        }
+        Ok(())
+    }
+}
+
+/// Caller-computed histogram bins, with independently optional KDE and rug.
+///
+/// Each component owns its original columns in its own alignment domain.
+/// Scientific validation occurs at preparation; no component is estimated,
+/// normalized or borrowed from another domain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistogramGeometry {
+    bins: HistogramBinsData,
+    kde: Option<HistogramKde>,
+    rug: Option<HistogramRugData>,
+    value_dimension: Option<String>,
+    height_dimension: Option<String>,
+}
+
+impl HistogramGeometry {
+    /// Supply ordered, contiguous bin edges and their already computed heights.
+    ///
+    /// The declared statistic is the meaning of those heights. It is never
+    /// used to recompute them.
+    #[must_use]
+    pub fn bins(
+        lower: NumericValues,
+        upper: NumericValues,
+        height: NumericValues,
+        stat: HistogramStat,
+    ) -> Self {
+        Self {
+            bins: HistogramBinsData {
+                lower,
+                upper,
+                height,
+                stat,
+            },
+            kde: None,
+            rug: None,
+            value_dimension: None,
+            height_dimension: None,
+        }
+    }
+
+    /// Add or replace a supplied density curve.
+    #[must_use]
+    pub fn kde(mut self, x: NumericValues, density: NumericValues) -> Self {
+        self.set_kde(x, density);
+        self
+    }
+
+    pub(crate) fn set_kde(&mut self, x: NumericValues, density: NumericValues) {
+        self.kde = Some(HistogramKde::Precomputed { x, y: density });
+    }
+
+    /// Add or replace independently supplied rug segments.
+    #[must_use]
+    pub fn rug(mut self, x: NumericValues, baseline: NumericValues, top: NumericValues) -> Self {
+        self.set_rug(x, baseline, top);
+        self
+    }
+
+    pub(crate) fn set_rug(
+        &mut self,
+        x: NumericValues,
+        baseline: NumericValues,
+        top: NumericValues,
+    ) {
+        self.rug = Some(HistogramRugData { x, baseline, top });
+    }
+
+    /// Set the original scientific x dimension, independently of its display label.
+    #[must_use]
+    pub fn value_dimension(mut self, name: impl Into<String>) -> Self {
+        self.set_value_dimension(name.into());
+        self
+    }
+
+    pub(crate) fn set_value_dimension(&mut self, name: String) {
+        self.value_dimension = Some(name);
+    }
+
+    /// Set the original scientific height dimension, independently of its display label.
+    #[must_use]
+    pub fn height_dimension(mut self, name: impl Into<String>) -> Self {
+        self.set_height_dimension(name.into());
+        self
+    }
+
+    pub(crate) fn set_height_dimension(&mut self, name: String) {
+        self.height_dimension = Some(name);
+    }
+
+    /// Borrow the complete original bin declaration.
+    pub const fn get_bins(&self) -> &HistogramBinsData {
+        &self.bins
+    }
+
+    /// Borrow the actual precomputed curve, if supplied.
+    pub const fn get_kde(&self) -> Option<&HistogramKde> {
+        self.kde.as_ref()
+    }
+
+    /// Borrow the actual rug declaration, if supplied.
+    pub const fn get_rug(&self) -> Option<&HistogramRugData> {
+        self.rug.as_ref()
+    }
+
+    /// Resolve the scientific x dimension from its explicit name or the original rug x name.
+    pub fn get_value_dimension(&self) -> &str {
+        self.value_dimension.as_deref().unwrap_or_else(|| {
+            self.rug
+                .as_ref()
+                .map(|rug| rug.x.name())
+                .filter(|name| !name.is_empty())
+                .unwrap_or("value")
+        })
+    }
+
+    /// Resolve the scientific y dimension from its explicit name or the original bin height name.
+    pub fn get_height_dimension(&self) -> &str {
+        self.height_dimension.as_deref().unwrap_or_else(|| {
+            let name = self.bins.height.name();
+            if name.is_empty() {
+                self.bins.stat.name()
+            } else {
+                name
+            }
+        })
+    }
+
+    pub(crate) fn validate(&self) -> Result<(f64, f64), Error> {
+        dimension(self.get_value_dimension(), "histogram value dimension")?;
+        dimension(self.get_height_dimension(), "histogram height dimension")?;
+        let range = self.bins.validate()?;
+        if let Some(kde) = self.get_kde() {
+            if self.bins.stat != HistogramStat::Density {
+                return Err(Error::Data(
+                    "histogram: a supplied KDE density curve requires density bin heights".into(),
+                ));
+            }
+            let (x, y) = kde
+                .get_precomputed()
+                .expect("supplied curve always owns its columns");
+            if x.len() > MAX_KDE_POINTS {
+                return Err(Error::Data(format!(
+                    "histogram supplied KDE exceeds its {MAX_KDE_POINTS} point limit"
+                )));
+            }
+            validate_kde(x, y, range)?;
+        }
+        if let Some(rug) = self.get_rug() {
+            rug.validate(range)?;
         }
         Ok(range)
     }

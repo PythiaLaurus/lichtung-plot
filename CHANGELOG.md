@@ -31,6 +31,12 @@
 - Reference guides and ordinary bar point layers support independent optional
   paint and dimension overrides. Finite off-window guide portions are clipped
   before projection without expanding the scientific range.
+- Supplied histograms require only bin edges, heights and a declared statistic.
+  KDE and rug are independently optional and retain their own source columns.
+  Migrate Python `bin_density=` to `bin_height=..., bin_stat="density"`;
+  Rust uses `HistogramGeometry::bins` followed by optional `kde` and `rug`.
+  The authored bin statistic and supplied values cannot be re-normalized by
+  sample-only options.
 - Specialized Rust and Python types now live in their functional modules,
   including `coordinates`, `data`, `elements`, `formatting`, `layout`,
   `plots`, `scales`, `stats`, `style`, `text`, and `theme`.

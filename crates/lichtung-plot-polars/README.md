@@ -53,9 +53,11 @@ binds categorical cell records. `Matrix` binds ordered numeric variables, with
 explicit `numeric_from_data` discovery. Independent `PointLayerAdapter` and
 `BarPointLayerAdapter` have their own direct/source-bound constructors.
 
-Histogram/Raincloud `geometry` binds complete flat columns, with
-`geometry_with_hue` for hued Rainclouds. Source forms prefix bins/summary plus
-two optional independent component DataFrames. Each domain aligns independently;
+Histogram `geometry(lower, upper, height, stat)` binds supplied bins alone.
+Add optional `kde` and `rug`, or select columns using their independent
+`_from_data` forms. Raincloud `geometry` / `geometry_with_hue` bind complete
+summary, density and point columns; their source forms take the summary and
+two optional auxiliary frames. Each domain aligns independently;
 only the primary source remains for subsequent lookup. Sample Histogram
 `composite_precomputed_kde(x, y)` and its independent-source form configure KDE+rug
 without changing samples, bins or stat. Dictionary keys match decoded raw strings,

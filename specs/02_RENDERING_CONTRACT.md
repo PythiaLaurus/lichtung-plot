@@ -94,18 +94,24 @@ estimates or estimates_with_intervals. Validate aligned finite drawable endpoint
 and `lower<=estimate<=upper`; unavailable rows retain explicit status semantics.
 Ordinary Line alone accepts optional band geometry via `Plot::band`.
 
-HistogramInput and RaincloudInput select samples or complete supplied geometry
+HistogramInput and RaincloudInput select samples or supplied geometry
 at construction. Supplied geometry is self-contained and rejects sample-only
 facets/source-row channels at preflight. Supplied KDE over sample-owned Histogram
 bins/rugs remains an explicitly selected composite, not a second whole input.
-Both public geometries use flat named columns: bins/KDE/rugs and
-summary/density/points are independent alignment domains, never implicitly joined
-or filled. Raincloud summary order determines group order; child membership uses
-raw category/hue strings, retaining within-group input order and original point
-rows for observation alpha. Nullable columns preserve validity, but complete
-supplied geometry requires present finite values. Sample-owned supplied KDE also
-uses aligned NumericValues x/y columns. Private prepared mark/group records are
-operation results, not public nested scientific inputs.
+HistogramGeometry::bins owns contiguous finite lower/upper edges, nonnegative
+finite supplied heights and their declared HistogramStat. Its optional KDE
+and rug components are independently aligned and never inferred or normalized.
+A supplied density curve requires density heights; sample normalization cannot
+redefine a supplied statistic. Absent components produce no marks. The inferred
+scientific value dimension uses the original rug x name or "value"; the height
+dimension uses the original bin height name or the statistic name. Explicit
+scientific dimensions and display-title overrides are independent.
+Raincloud aligns summary, density and points in three independent domains.
+Summary order determines group order; child membership uses raw category/hue
+strings, retaining within-group input order and original point rows for
+observation alpha. Nullable columns preserve validity, but supplied geometry
+requires present finite values. Private prepared marks/groups are operation
+results; the supplied geometry getters retain original native columns.
 Scientific zero, missing, finite-filtering and availability policies belong to
 each closed family input; appearance cannot substitute another source policy.
 

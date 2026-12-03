@@ -47,6 +47,142 @@ def panel_marks(root, levels):
     return result
 
 
+def test_supplied_histogram_independent_components_and_raw_heights(tmp_path):
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    height = [0.25] * 3
+    bins = {"lo": [0., 1., 3.], "hi": [1., 3., 4.], "h": height, "d": [9.] * 3}
+    curve = {"x": [0., 1., 2., 3., 4.], "d": [0.1, 0.2, 0.4, 0.2, 0.1]}
+    obs = {"reading": [3.5, 0.5], "base": [0., 0.02], "top": [0.05, 0.06]}
+    base = lp.Theme.publication()
+    theme = base.copy_with(marks=base.marks.copy_with(strokes=base.marks.strokes.copy_with(
+        curves=base.marks.strokes.curves.copy_with(
+            histogram_curve=lp.theme.StrokeTheme(color=lp.Color(19, 73, 121), width=1.0, pattern="solid"),
+            histogram_rug=lp.theme.StrokeTheme(color=lp.Color(101, 17, 43), width=1.0, pattern="solid"),
+        )
+    )))
+    for carrier in ("direct", "numpy", "pandas", "polars"):
+        if carrier == "direct":
+            main, kd, rd = None, None, None
+            lo, hi, h = bins["lo"], bins["hi"], height
+            x, d = curve["x"], curve["d"]
+            rx, rb, rt = obs.values()
+            height_name, rug_name = "density", "value"
+        elif carrier == "numpy":
+            main, kd, rd = (np.column_stack(list(table.values())) for table in (bins, curve, obs))
+            lo, hi, h = map(lambda index: lp.col[index], range(3))
+            x, d = lp.col[0], lp.col[1]
+            rx, rb, rt = lo, hi, h
+            height_name, rug_name = "Column 3", "Column 1"
+        else:
+            constructor = pd.DataFrame if carrier == "pandas" else pl.DataFrame
+            main, kd, rd = (constructor(table) for table in (bins, curve, obs))
+            lo, hi, h = "lo", "hi", "h"
+            x, d = "x", "d"
+            rx, rb, rt = "reading", "base", "top"
+            height_name, rug_name = "h", "reading"
+        for has_kde, has_rug in ((False, False), (True, False), (False, True), (True, True)):
+            auxiliary = {}
+            if has_kde:
+                auxiliary.update(kde_data=kd, kde_x=x, kde_y=d)
+            if has_rug:
+                auxiliary.update(rug_data=rd, rug_x=rx, rug_baseline=rb, rug_top=rt)
+            plot = lp.histogram(
+                main, bin_lower=lo, bin_upper=hi, bin_height=h, bin_stat="density", **auxiliary,
+            )
+            geometry = plot.get_geometry()
+            assert geometry is not None
+            assert geometry.height_dimension == height_name
+            assert geometry.value_dimension == (rug_name if has_rug else "value")
+            raw = geometry.get_bins()
+            assert raw.bin_stat == "density"
+            assert tuple(raw.bin_height) == tuple(height)
+            assert tuple(raw.bin_lower) == (0., 1., 3.)
+            assert tuple(raw.bin_upper) == (1., 3., 4.)
+            assert sum((b - a) * h for a, b, h in zip(raw.bin_lower, raw.bin_upper, raw.bin_height)) == 1.
+            assert (geometry.get_kde() is not None) == has_kde
+            assert (geometry.get_rug() is not None) == has_rug
+            if has_kde:
+                assert tuple(geometry.get_kde().get_precomputed()[0]) == tuple(curve["x"])
+            if has_rug:
+                assert tuple(geometry.get_rug().rug_x) == (3.5, 0.5)
+            # Explicit windows give an independent measurement of the drawn bin areas.
+            path = tmp_path / "supplied-histogram"
+            plot.theme(theme).size(800, 600).legend("hidden").x_limits(0., 4.).y_limits(0., 1.).svg(path, preserve_text=True)
+            root = scene(path)
+            panel = next(node for node in root.findall(SVG + "rect") if node.get("x") is not None)
+            width, height_px = float(panel.get("width")), float(panel.get("height"))
+            polygons = list(root.iter(SVG + "polygon"))
+            assert len(polygons) == 3
+            extents = []
+            for polygon in polygons:
+                pts = [tuple(map(float, pair.split(","))) for pair in polygon.get("points").split()]
+                xs, ys = zip(*pts)
+                extents.append(((max(xs) - min(xs)) / width * 4, (max(ys) - min(ys)) / height_px))
+            assert [w for w, _ in extents] == pytest.approx([1., 2., 1.], abs=1e-5)
+            assert [h for _, h in extents] == pytest.approx(height, abs=1e-5)
+            strokes = Counter(node.get("stroke") for node in root.iter(SVG + "polyline"))
+            assert strokes["#134979"] == int(has_kde)
+            assert strokes["#65112B"] == (2 if has_rug else 0)
+
+
+def test_supplied_histogram_errors_axis_names_and_snapshots(tmp_path):
+    pd = pytest.importorskip("pandas")
+    bins = pd.DataFrame({"lo": [0., 1., 3.], "hi": [1., 3., 4.], "h": [0.25] * 3, "d": [9.] * 3})
+    curve = pd.DataFrame({"x": [0., 1., 2., 3., 4.]})
+    args = {"bin_lower": "lo", "bin_upper": "hi", "bin_height": "h", "bin_stat": "density"}
+    with pytest.raises(KeyError):
+        lp.histogram(bins, **args, kde_data=curve, kde_x="x", kde_y="d")
+    with pytest.raises(TypeError):
+        lp.histogram(bins, **args, kde_x="lo", kde_y="d")
+    with pytest.raises(TypeError, match="kde_y"):
+        lp.histogram(bins, **args, kde_x=[0., 1.])
+    with pytest.raises(TypeError, match="bin_stat"):
+        lp.histogram(bin_lower=[0.], bin_upper=[1.], bin_height=[1.])
+    with pytest.raises(TypeError):
+        lp.histogram(samples=[0., 1.], **args)
+    with pytest.raises(lp.DataError):
+        lp.histogram(bins, **args, rug_x=[1., 2.], rug_baseline=[0.], rug_top=[0.1, 0.2])
+
+    curve["d"] = [0.1, 0.2, 0.4, 0.2, 0.1]
+    plot = lp.histogram(
+        bins, **args, kde_data=curve, kde_x="x", kde_y="d",
+        height_dimension="scientific_height", value_label="Displayed X", density_label="Displayed Y",
+    )
+    captured = plot.get_geometry()
+    assert captured.height_dimension == "scientific_height"
+    assert captured.value_dimension == "value"
+    assert plot.copy().get_geometry() == captured
+    curve_ref = weakref.ref(curve)
+    bins["h"] = [999.] * 3
+    curve["x"] = [10.] * 5
+    del curve
+    gc.collect()
+    assert curve_ref() is None
+    assert tuple(captured.get_bins().bin_height) == (0.25,) * 3
+    assert tuple(captured.get_kde().get_precomputed()[0]) == (0., 1., 2., 3., 4.)
+    path = tmp_path / "supplied-names"
+    plot.svg(path, preserve_text=True)
+    texts = text_values(scene(path))
+    assert "Displayed X" in texts and "Displayed Y" in texts
+    with pytest.raises(lp.DataError, match="declared statistic"):
+        plot.copy().stat("count").preflight()
+    with pytest.raises(lp.DataError, match="density bin heights"):
+        lp.histogram(
+            bin_lower=[0., 1.], bin_upper=[1., 2.], bin_height=[2., 5.], bin_stat="count",
+            kde_x=[0., 2.], kde_y=[0.5, 0.5],
+        ).preflight()
+    supplied = lp.histogram(
+        bin_lower=[0., 1.], bin_upper=[1., 2.], bin_height=[2., 5.], bin_stat="count",
+    )
+    assert tuple(supplied.get_geometry().get_bins().bin_height) == (2., 5.)
+    supplied.preflight()
+    samples = lp.histogram(samples=[0., 0.5, 1.5, 2.]).bins(count=2).stat("density")
+    assert samples.get_geometry() is None
+    samples.composite_precomputed_kde(x=[0., 1., 2.], y=[0.25, 0.5, 0.25]).preflight()
+
+
 def test_attached_results_keep_independent_count_and_native_pvalue_timing(tmp_path):
     np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")

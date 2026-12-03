@@ -26,6 +26,7 @@ from ._native import (
     ColumnsSelector,
     ConfidenceInterval,
     ContinuousColorScale,
+    HistogramGeometry,
     InteractionStyle,
     Labels,
     NumericFormat,
@@ -1242,6 +1243,10 @@ class Histogram(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def get_geometry(self) -> HistogramGeometry | None:
+        """Return owned supplied components, if this histogram uses supplied bins."""
+        return self._owner.get_histogram_geometry()
+
     @overload
     def bins(self) -> Histogram: ...
 
@@ -1711,10 +1716,12 @@ def histogram(
 @overload
 def histogram(
     data: _DataSource | None = None, *,
-    bin_lower: _NumericInput, bin_upper: _NumericInput, bin_density: _NumericInput,
-    kde_x: _NumericInput, kde_y: _NumericInput,
-    rug_x: _NumericInput, rug_baseline: _NumericInput, rug_top: _NumericInput,
+    bin_lower: _NumericInput, bin_upper: _NumericInput, bin_height: _NumericInput,
+    bin_stat: Literal["count", "probability", "density"],
+    kde_x: _NumericInput = ..., kde_y: _NumericInput = ...,
+    rug_x: _NumericInput = ..., rug_baseline: _NumericInput = ..., rug_top: _NumericInput = ...,
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
+    value_dimension: str | None = None, height_dimension: str | None = None,
     value_label: TextInput = ..., density_label: TextInput = ...,
 ) -> Histogram: ...
 
@@ -1724,22 +1731,26 @@ def histogram(
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
-    bin_density: _NumericInput = cast("_NumericInput", _UNSET),
+    bin_height: _NumericInput = cast("_NumericInput", _UNSET),
+    bin_stat: Literal["count", "probability", "density"] = cast(
+        'Literal["count", "probability", "density"]', _UNSET
+    ),
     kde_x: _NumericInput = cast("_NumericInput", _UNSET),
     kde_y: _NumericInput = cast("_NumericInput", _UNSET),
     rug_x: _NumericInput = cast("_NumericInput", _UNSET),
     rug_baseline: _NumericInput = cast("_NumericInput", _UNSET),
     rug_top: _NumericInput = cast("_NumericInput", _UNSET),
     kde_data: _DataSource | None = None, rug_data: _DataSource | None = None,
+    value_dimension: str | None = None, height_dimension: str | None = None,
     value_label: TextInput = cast(TextInput, _UNSET),
     density_label: TextInput = cast(TextInput, _UNSET),
 ) -> Histogram:
     return Histogram._from_owner(_native._PlotOwner.histogram(
         data, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
-        bin_density=bin_density, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
+        bin_height=bin_height, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
         rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
-        rug_data=rug_data, value_label=value_label, density_label=density_label,
-        unset=_UNSET,
+        rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
+        value_label=value_label, density_label=density_label, unset=_UNSET,
     ))
 
 

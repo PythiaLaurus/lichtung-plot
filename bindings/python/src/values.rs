@@ -2,6 +2,7 @@
 
 mod alpha;
 pub(crate) mod data;
+mod histogram;
 mod labels;
 pub(crate) mod numeric;
 pub(crate) mod policy;
@@ -11,6 +12,7 @@ mod text;
 mod theme;
 
 pub(crate) use alpha::PyAlphaEncoding;
+pub(crate) use histogram::PyHistogramGeometry;
 pub(crate) use labels::PyLabels;
 pub(crate) use policy::{
     PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,
@@ -63,5 +65,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     policy::register(m)?;
     alpha::register(m)?;
     data::register(m)?;
+    histogram::register(m)?;
     position::register(m)
 }

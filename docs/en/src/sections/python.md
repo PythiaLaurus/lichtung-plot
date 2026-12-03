@@ -114,6 +114,12 @@ Their omitted point paint/radius follow the effective theme. Numeric reference
 guides also allow independent optional color, width and pattern overrides;
 off-window finite geometry is clipped without changing the data window.
 
+For supplied histograms use `histogram(data, bin_lower=..., bin_upper=...,
+bin_height=..., bin_stat="density")`. Optional KDE and rug columns have their
+own `kde_data` and `rug_data` source arguments; without a source they take
+direct values. `get_geometry()` reads the original bin values, statistic,
+scientific dimension names and any actual auxiliary components.
+
 Attached results belong to Bar, HorizontalBar and Coefficient. Pairwise results
 belong to Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin and
 Raincloud. Use `significance_attached` or `significance_pairwise` with optional

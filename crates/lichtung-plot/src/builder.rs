@@ -531,12 +531,7 @@ impl Plot<crate::kind::Any> {
     /// Construct a histogram.
     #[must_use]
     pub fn histogram(input: HistogramInput) -> Plot<crate::kind::Histogram> {
-        let geometry = input.geometry_input().is_some();
-        let mut plot = Self::new(PlotInput::Histogram { input }, PlotKind::Histogram);
-        if geometry {
-            plot.description.payload_mut().histogram_stat = HistogramStat::Density;
-        }
-        plot
+        Self::new(PlotInput::Histogram { input }, PlotKind::Histogram)
     }
 
     /// Construct a Gaussian density plot.

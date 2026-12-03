@@ -1,18 +1,23 @@
 use super::*;
 
 fn histogram() -> HistogramGeometry {
-    HistogramGeometry {
-        value_dimension: "x".into(),
-        density_dimension: "y".into(),
-        bin_lower: NumericValues::new("lower", [-2.0]),
-        bin_upper: NumericValues::new("upper", [2.0]),
-        bin_density: NumericValues::new("density", [1.0]),
-        kde_x: NumericValues::new("x", [-2.0, 2.0]),
-        kde_y: NumericValues::new("density", [0.5, 0.5]),
-        rug_x: NumericValues::new("x", [0.0]),
-        rug_baseline: NumericValues::new("baseline", [0.0]),
-        rug_top: NumericValues::new("top", [0.1]),
-    }
+    HistogramGeometry::bins(
+        NumericValues::new("lower", [-2.0]),
+        NumericValues::new("upper", [2.0]),
+        NumericValues::new("density", [1.0]),
+        crate::stats::HistogramStat::Density,
+    )
+    .kde(
+        NumericValues::new("x", [-2.0, 2.0]),
+        NumericValues::new("density", [0.5, 0.5]),
+    )
+    .rug(
+        NumericValues::new("x", [0.0]),
+        NumericValues::new("baseline", [0.0]),
+        NumericValues::new("top", [0.1]),
+    )
+    .value_dimension("x")
+    .height_dimension("y")
 }
 
 fn raincloud() -> RaincloudGeometry {
@@ -180,8 +185,10 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
             assert_eq!(sections.len(), 3);
             assert!(sections.iter().all(|section| section.entries.len() == 5
                 && section.sources[0].glyphs[0].members.len() == 2));
-            let mut invalid_histogram = histogram;
-            invalid_histogram.bin_lower = NumericValues::new("lower", [f64::INFINITY]);
+            let invalid_histogram = histogram.kde(
+                NumericValues::new("x", [-2.0, 2.0]),
+                NumericValues::new("density", [f64::INFINITY, 0.5]),
+            );
             let mut invalid_raincloud = raincloud;
             invalid_raincloud.density_y = NumericValues::new("y", [f64::INFINITY, -2.0, 2.0, 2.0]);
             assert!(matches!(invalid_histogram.validate(), Err(Error::Data(_))));
@@ -218,11 +225,16 @@ fn raincloud_membership_matches_raw_keys_and_retains_child_order() {
 
 #[test]
 fn column_domains_reject_misalignment_missing_values_and_incomplete_hue() {
-    let mut histogram = histogram();
-    histogram.kde_y = NumericValues::new("density", [0.5]);
-    assert!(matches!(histogram.validate(), Err(Error::Data(_))));
-    histogram.kde_y = NumericValues::nullable("density", [Some(0.5), None]);
-    assert!(matches!(histogram.validate(), Err(Error::Data(_))));
+    let histogram = histogram();
+    for density in [
+        NumericValues::new("density", [0.5]),
+        NumericValues::nullable("density", [Some(0.5), None]),
+    ] {
+        let invalid = histogram
+            .clone()
+            .kde(NumericValues::new("x", [-2.0, 2.0]), density);
+        assert!(matches!(invalid.validate(), Err(Error::Data(_))));
+    }
     let mut raincloud = raincloud();
     raincloud.density_hue = None;
     assert!(matches!(raincloud.membership(), Err(Error::Data(_))));

@@ -90,6 +90,11 @@ Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径�
 省略柱点颜色／半径时由有效主题决定。数值参考线的 color／width／pattern 也可独立省略；
 有限窗外几何只裁剪，不扩大数据窗。
 
+给定直方图使用 `histogram(data, bin_lower=..., bin_upper=..., bin_height=...,
+bin_stat="density")`。可选的 KDE／rug 列分别用自己的 `kde_data`／`rug_data`
+绑定，省略辅助源时只接直接值。`get_geometry()` 读取原箱高、统计口径、科学维名
+及实际提供的辅助组件。
+
 Attached 结果适用于 Bar、HorizontalBar、Coefficient；pairwise 适用于 Bar、
 HorizontalBar、StackedBar、StackedHorizontalBar、Boxplot、Violin、Raincloud。
 统一使用 `significance_attached` 或 `significance_pairwise`。可选 `data` 可作第一实参

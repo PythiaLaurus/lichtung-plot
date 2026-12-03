@@ -57,18 +57,21 @@ sample/estimate modes and flat supplied geometry. Independent `PointLayerAdapter
 and `BarPointLayerAdapter` use their own sources and counts: a fitted line/band
 never inherits observation-layer labels, hue or facets.
 
-Complete Histogram `geometry` takes bins (lower/upper/density), KDE (x/y), rug
-(x/baseline/top), then value/density dimension names. Raincloud takes summary
-(category/q1/median/q3), density (category/y/width), points (category/y/strip), then
-category/value dimensions. `geometry_with_hue` adds hue after each category and a
-final hue dimension. Pass ordinary Series/Column variables directly;
-`geometry_from_data` / `geometry_with_hue_from_data` prefix bins/summary plus
-optional independent KDE/density and rug/points frames. Each column may be a field
-selector or direct variable; each domain has its own length. None never falls back
-to another frame, and only the main frame remains for later lookup. Raw decoded
-keys match across independent dictionaries; summary order controls groups, while
-point alpha follows original point rows. Scientific dimensions are distinct from
-display-title overrides.
+Histogram `geometry(lower, upper, height, stat)` accepts supplied bins alone.
+Use `geometry_from_data(source, lower, upper, height, stat)` for source columns.
+Add optional `kde(x, density)` and `rug(x, baseline, top)` with direct variables,
+or `kde_from_data` and `rug_from_data` with their own source as the first argument.
+Auxiliary sources never fall back to the bins source. `value_dimension` and
+`height_dimension` override inferred scientific names independently.
+
+Raincloud `geometry` binds summary (category/q1/median/q3), density
+(category/y/width) and points (category/y/strip), then category/value dimensions;
+`geometry_with_hue` adds hue after each category and a final hue dimension.
+The corresponding Raincloud source forms prefix the summary source and two
+optional auxiliary sources. Each domain aligns independently, and only the
+main source remains for later lookup. Scientific dimensions and display titles
+are distinct. Raw keys match across independent domains; summary order controls
+groups while point alpha follows original point rows.
 
 Sample Histogram `composite_precomputed_kde(x, y)` binds direct KDE columns;
 `composite_precomputed_kde_from_data(frame, x, y)` uses an independent frame and

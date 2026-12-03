@@ -1,4 +1,4 @@
-//! Flat complete geometry: three independent alignment domains, one retained source.
+//! Supplied geometry with independent component domains and one retained source.
 
 use lichtung_plot::{self as core, kind, Plot};
 use lichtung_plot_ndarray as nd;
@@ -23,41 +23,69 @@ fn complete(values: &[(&str, &Bound<'_, PyAny>)], unset: &Bound<'_, PyAny>) -> P
     families::required(values)
 }
 
+fn optional_component(
+    name: &str,
+    fields: &[(&str, &Bound<'_, PyAny>)],
+    data: Option<&Bound<'_, PyAny>>,
+    unset: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let supplied = fields
+        .iter()
+        .any(|(_, value)| families::present(value, unset));
+    if supplied {
+        complete(fields, unset)?;
+    } else if data.is_some_and(|data| !data.is_none()) {
+        return Err(PyTypeError::new_err(format!(
+            "{name} source requires its component columns"
+        )));
+    }
+    Ok(supplied)
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "complete sample/three-domain forms share one presence decision"
+    reason = "sample and supplied-bin modes share one presence decision and component binding"
 )]
 pub(crate) fn histogram(
     data: Option<&Bound<'_, PyAny>>,
     args: HistogramArgs<'_, '_>,
 ) -> PyResult<Prepared<kind::Histogram>> {
-    let fields = [
+    let bins = [
         ("bin_lower", args.bin_lower),
         ("bin_upper", args.bin_upper),
-        ("bin_density", args.bin_density),
-        ("kde_x", args.kde_x),
-        ("kde_y", args.kde_y),
-        ("rug_x", args.rug_x),
-        ("rug_baseline", args.rug_baseline),
-        ("rug_top", args.rug_top),
+        ("bin_height", args.bin_height),
     ];
-    let geometry = fields
+    let has_kde = optional_component(
+        "KDE",
+        &[("kde_x", args.kde_x), ("kde_y", args.kde_y)],
+        args.kde_data,
+        args.unset,
+    )?;
+    let has_rug = optional_component(
+        "rug",
+        &[
+            ("rug_x", args.rug_x),
+            ("rug_baseline", args.rug_baseline),
+            ("rug_top", args.rug_top),
+        ],
+        args.rug_data,
+        args.unset,
+    )?;
+    let geometry = bins
         .iter()
-        .any(|(_, value)| families::present(value, args.unset));
+        .any(|(_, value)| families::present(value, args.unset))
+        || has_kde
+        || has_rug
+        || args.bin_stat.is_some()
+        || args.value_dimension.is_some()
+        || args.height_dimension.is_some();
     let samples = families::present(args.samples, args.unset);
     if samples == geometry {
         return Err(PyTypeError::new_err(
-            "supply samples or complete histogram geometry, exclusively",
+            "supply samples or supplied histogram bins, exclusively",
         ));
     }
-    if !geometry {
-        if args.kde_data.is_some_and(|data| !data.is_none())
-            || args.rug_data.is_some_and(|data| !data.is_none())
-        {
-            return Err(PyTypeError::new_err(
-                "auxiliary sources belong to complete geometry",
-            ));
-        }
+    if samples {
         families::required(&[("samples", args.samples)])?;
         let (source, mut roots) = families::context(data)?;
         let polars = columns::polars_route(source.as_ref(), &[args.samples])?;
@@ -86,83 +114,94 @@ pub(crate) fn histogram(
         }
         return Ok(families::finish(config, roots, aliases));
     }
-    complete(&fields, args.unset)?;
+
+    complete(&bins, args.unset)?;
+    let stat = args
+        .bin_stat
+        .ok_or_else(|| PyTypeError::new_err("supplied bins require bin_stat"))?;
     let (source, mut roots) = families::context(data)?;
     let (kde_source, mut kde_roots) = families::context(args.kde_data)?;
     let (rug_source, mut rug_roots) = families::context(args.rug_data)?;
     let polars = columns::polars_route(
         source.as_ref(),
-        &[args.bin_lower, args.bin_upper, args.bin_density],
+        &[args.bin_lower, args.bin_upper, args.bin_height],
     )?;
     let mut aliases = Vec::new();
     macro_rules! numeric {
-        ($source:expr, $roots:expr, $field:ident) => {
-            Scalar::prepare(
+        ($source:expr, $roots:expr, $field:ident, $role:expr) => {{
+            let values = Scalar::prepare(
                 $source,
                 args.$field,
                 Role::Numeric,
-                stringify!($field),
+                $role,
                 $roots,
                 &mut aliases,
             )?
-        };
+            .numeric(stringify!($field))?;
+            // Scientific names come from the original binding, including
+            // pandas fields whose lookup used a private identity.
+            if let Some((_, name)) = aliases
+                .iter()
+                .find(|(identity, _)| identity == values.name())
+            {
+                values.with_field_name(name)
+            } else {
+                values
+            }
+        }};
     }
-    let bin_lower = numeric!(source.as_ref(), &mut roots, bin_lower);
-    let bin_upper = numeric!(source.as_ref(), &mut roots, bin_upper);
-    let bin_density = numeric!(source.as_ref(), &mut roots, bin_density);
-    let kde_x = numeric!(kde_source.as_ref(), &mut kde_roots, kde_x);
-    let kde_y = numeric!(kde_source.as_ref(), &mut kde_roots, kde_y);
-    let rug_x = numeric!(rug_source.as_ref(), &mut rug_roots, rug_x);
-    let rug_baseline = numeric!(rug_source.as_ref(), &mut rug_roots, rug_baseline);
-    let rug_top = numeric!(rug_source.as_ref(), &mut rug_roots, rug_top);
-    // Deliberate internal metadata mapping; display labels never enter it.
-    let value_dimension = rug_x.dimension("value");
-    let density_dimension = bin_density.dimension("density");
-    let bin_lower = bin_lower.numeric("bin_lower")?;
-    let bin_upper = bin_upper.numeric("bin_upper")?;
-    let bin_density = bin_density.numeric("bin_density")?;
-    let kde_x = kde_x.numeric("kde_x")?;
-    let kde_y = kde_y.numeric("kde_y")?;
-    let rug_x = rug_x.numeric("rug_x")?;
-    let rug_baseline = rug_baseline.numeric("rug_baseline")?;
-    let rug_top = rug_top.numeric("rug_top")?;
-    let config = if polars {
-        families::from_pl(
-            pl::Histogram::geometry(
-                bin_lower,
-                bin_upper,
-                bin_density,
-                kde_x,
-                kde_y,
-                rug_x,
-                rug_baseline,
-                rug_top,
-                value_dimension,
-                density_dimension,
-            )
-            .map_err(super::pl_error)?,
-        )
+    let bin_lower = numeric!(source.as_ref(), &mut roots, bin_lower, "bin_lower");
+    let bin_upper = numeric!(source.as_ref(), &mut roots, bin_upper, "bin_upper");
+    let bin_height = numeric!(source.as_ref(), &mut roots, bin_height, stat.name());
+    let kde = if has_kde {
+        Some((
+            numeric!(kde_source.as_ref(), &mut kde_roots, kde_x, "kde_x"),
+            numeric!(kde_source.as_ref(), &mut kde_roots, kde_y, "kde_y"),
+        ))
     } else {
-        families::from_nd(
-            nd::Histogram::geometry(
-                bin_lower,
-                bin_upper,
-                bin_density,
-                kde_x,
-                kde_y,
-                rug_x,
+        None
+    };
+    let rug = if has_rug {
+        Some((
+            numeric!(rug_source.as_ref(), &mut rug_roots, rug_x, "value"),
+            numeric!(
+                rug_source.as_ref(),
+                &mut rug_roots,
                 rug_baseline,
-                rug_top,
-                value_dimension,
-                density_dimension,
-            )
-            .map_err(super::nd_error)?,
-        )
+                "rug_baseline"
+            ),
+            numeric!(rug_source.as_ref(), &mut rug_roots, rug_top, "rug_top"),
+        ))
+    } else {
+        None
+    };
+    macro_rules! bound_geometry {
+        ($adapter:ident, $error:path, $finish:path) => {{
+            let mut plot = $adapter::Histogram::geometry(bin_lower, bin_upper, bin_height, stat)
+                .map_err($error)?;
+            if let Some((x, y)) = kde {
+                plot = plot.kde(x, y).map_err($error)?;
+            }
+            if let Some((x, baseline, top)) = rug {
+                plot = plot.rug(x, baseline, top).map_err($error)?;
+            }
+            if let Some(name) = args.value_dimension {
+                plot = plot.value_dimension(name).map_err($error)?;
+            }
+            if let Some(name) = args.height_dimension {
+                plot = plot.height_dimension(name).map_err($error)?;
+            }
+            $finish(plot)
+        }};
+    }
+    let config = if polars {
+        bound_geometry!(pl, super::pl_error, families::from_pl)
+    } else {
+        bound_geometry!(nd, super::nd_error, families::from_nd)
     };
     for source in [&source, &kde_source, &rug_source].into_iter().flatten() {
         source.verify()?;
     }
-    // Auxiliary roots, including their original Python keys, end here.
     Ok(families::finish(config, roots, aliases))
 }
 

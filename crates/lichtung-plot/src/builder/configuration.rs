@@ -1,5 +1,6 @@
 use super::Plot;
 use crate::formatting::Labels;
+use crate::input::PlotInput;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
 use crate::layout::AxisTick;
 use crate::spec::{
@@ -12,7 +13,7 @@ use crate::theme::Theme;
 use crate::{
     data::{Bounds, EstimateStatus, SourceRows},
     elements::Significance,
-    BooleanValues, CategoryValues, NumericFormat,
+    BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
 
 impl<K: crate::kind::Marker> Plot<K> {
@@ -837,10 +838,11 @@ impl Plot<crate::kind::Histogram> {
         self
     }
 
-    /// Set the histogram vertical-axis normalization.
+    /// Set sample-derived histogram normalization. Supplied heights retain
+    /// their declared statistic; a conflicting request fails at preparation.
     #[must_use]
     pub fn stat(mut self, stat: HistogramStat) -> Self {
-        self.description.payload_mut().histogram_stat = stat;
+        self.description.payload_mut().histogram_stat = Some(stat);
         self
     }
 
@@ -849,6 +851,50 @@ impl Plot<crate::kind::Histogram> {
     pub fn composite(mut self, composite: HistogramComposite) -> Self {
         self.description.payload_mut().histogram_composite = std::sync::Arc::new(composite);
         self
+    }
+
+    /// Borrow the original geometry, if this histogram uses supplied bins.
+    pub fn get_geometry(&self) -> Option<&crate::plots::HistogramGeometry> {
+        self.description.histogram_geometry_input()
+    }
+
+    fn geometry_mut(&mut self) -> Result<&mut crate::plots::HistogramGeometry, crate::Error> {
+        let input = std::sync::Arc::make_mut(&mut self.description.payload_mut().input);
+        let PlotInput::Histogram { input } = input else {
+            unreachable!("the exact Histogram marker owns a histogram input");
+        };
+        input.geometry_mut().ok_or_else(|| {
+            crate::Error::Data("histogram: supplied components require supplied bins".into())
+        })
+    }
+
+    /// Add or replace the supplied KDE without changing bins, rug or plot configuration.
+    pub fn kde(mut self, x: NumericValues, density: NumericValues) -> Result<Self, crate::Error> {
+        self.geometry_mut()?.set_kde(x, density);
+        Ok(self)
+    }
+
+    /// Add or replace supplied rug segments independently of the other components.
+    pub fn rug(
+        mut self,
+        x: NumericValues,
+        baseline: NumericValues,
+        top: NumericValues,
+    ) -> Result<Self, crate::Error> {
+        self.geometry_mut()?.set_rug(x, baseline, top);
+        Ok(self)
+    }
+
+    /// Set the scientific value dimension of supplied geometry.
+    pub fn value_dimension(mut self, name: impl Into<String>) -> Result<Self, crate::Error> {
+        self.geometry_mut()?.set_value_dimension(name.into());
+        Ok(self)
+    }
+
+    /// Set the scientific height dimension of supplied geometry.
+    pub fn height_dimension(mut self, name: impl Into<String>) -> Result<Self, crate::Error> {
+        self.geometry_mut()?.set_height_dimension(name.into());
+        Ok(self)
     }
 }
 

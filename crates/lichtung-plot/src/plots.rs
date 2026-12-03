@@ -24,7 +24,9 @@ pub(crate) mod shared_x;
 pub(crate) mod violin;
 pub(crate) mod waterfall;
 
-pub use crate::geometry::{HistogramGeometry, RaincloudGeometry};
+pub use crate::geometry::{
+    HistogramBinsData, HistogramGeometry, HistogramRugData, RaincloudGeometry,
+};
 pub use crate::input::{HistogramInput, RaincloudInput};
 pub use crate::spec::{
     BarInput, BarSamples, BarSpacing, CoefficientInput, DumbbellEndpoints, HeatmapAnnotations,

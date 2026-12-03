@@ -1,6 +1,10 @@
 """Exact plot-family handles and their specialized policies."""
 
 from ._native import (
+    HistogramBinsData,
+    HistogramGeometry,
+    HistogramKde,
+    HistogramRugData,
     InteractionStyle,
 )
 from ._owners import (
@@ -41,6 +45,10 @@ __all__ = [
     "Forest",
     "Heatmap",
     "Histogram",
+    "HistogramBinsData",
+    "HistogramGeometry",
+    "HistogramKde",
+    "HistogramRugData",
     "HorizontalBar",
     "Interaction",
     "InteractionStyle",

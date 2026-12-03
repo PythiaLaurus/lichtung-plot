@@ -14,6 +14,97 @@ fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {
 }
 
 #[test]
+fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
+    use crate::{stats::HistogramStat, Histogram};
+    let bins = array![[0., 1., 0.25], [1., 3., 0.25], [3., 4., 0.25]];
+    let curve = array![[0., 0.1], [1., 0.2], [2., 0.4], [3., 0.2], [4., 0.1]];
+    let obs = array![[0.5, 0., 0.05], [3.5, 0., 0.05]];
+    let bins_only =
+        Histogram::geometry_from_data(bins.view(), 0, 1, 2, HistogramStat::Density).unwrap();
+    assert_eq!(
+        bins_only.get_geometry().unwrap().get_value_dimension(),
+        "value"
+    );
+    assert_eq!(
+        bins_only.get_geometry().unwrap().get_height_dimension(),
+        "Column 3"
+    );
+    assert!(matches!(
+        bins_only.clone().kde_from_data(curve.view(), 0, 2),
+        Err(AdapterError::Column { index: 2, .. })
+    ));
+    assert!(matches!(
+        bins_only.clone().kde(0, 1),
+        Err(AdapterError::MissingSource { .. })
+    ));
+    let plot = bins_only
+        .kde_from_data(curve.view(), 0, 1)
+        .unwrap()
+        .rug_from_data(obs.view(), 0, 1, 2)
+        .unwrap()
+        .height_dimension("height")
+        .unwrap();
+    drop(curve);
+    drop(obs);
+    let geometry = plot.get_geometry().unwrap();
+    assert_eq!(geometry.get_value_dimension(), "Column 1");
+    assert_eq!(geometry.get_height_dimension(), "height");
+    assert_eq!(
+        geometry
+            .get_kde()
+            .unwrap()
+            .get_precomputed()
+            .unwrap()
+            .0
+            .len(),
+        5
+    );
+    assert_eq!(geometry.get_rug().unwrap().rug_x().get(1), Some(Some(3.5)));
+    let edited = plot
+        .clone()
+        .kde(array![0., 4.].view(), array![0.2, 0.2].view())
+        .unwrap();
+    let replaced = edited.get_geometry().unwrap();
+    assert_eq!(replaced.get_bins(), geometry.get_bins());
+    assert_eq!(replaced.get_rug(), geometry.get_rug());
+    assert_eq!(
+        replaced
+            .get_kde()
+            .unwrap()
+            .get_precomputed()
+            .unwrap()
+            .0
+            .len(),
+        2
+    );
+    assert_eq!(replaced.get_height_dimension(), "height");
+    drop(edited);
+    let native: Plot<kind::Histogram> = plot.into();
+    drop(bins);
+    native.preflight().unwrap();
+    assert!(render(&native, "histogram-supplied").contains("Height"));
+
+    let direct = Histogram::geometry(
+        array![0.].view(),
+        array![1.].view(),
+        array![2.].view(),
+        HistogramStat::Count,
+    )
+    .unwrap()
+    .rug(array![0.5].view(), array![0.].view(), array![0.1].view())
+    .unwrap();
+    assert_eq!(
+        direct.get_geometry().unwrap().get_value_dimension(),
+        "value"
+    );
+    assert_eq!(
+        direct.get_geometry().unwrap().get_height_dimension(),
+        "count"
+    );
+    direct.preflight().unwrap();
+}
+
+#[test]
 fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
     let summary = array![["a", "one"], ["b", "one"]];
     let density = array![["b", "one"], ["a", "one"], ["b", "one"], ["a", "one"]];

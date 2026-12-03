@@ -128,6 +128,16 @@ impl NumericValues {
         &self.name
     }
 
+    /// Retain a bound numeric field's scientific name without copying its slots.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_field_name(mut self, name: &str) -> Self {
+        if self.name() != name {
+            self.name = Arc::from(name);
+        }
+        self
+    }
+
     /// Number of values, including nulls.
     #[must_use]
     pub fn len(&self) -> usize {

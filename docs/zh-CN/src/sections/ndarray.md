@@ -47,15 +47,17 @@
 `hue_columns`、`group_columns`、`series_columns` 和列维度分面方法选择生成维度。
 绝不按长度猜作用域。多 y 的 Line 上下界必须是匹配的列集合／矩阵，不能复用一对界限。
 
-完整 Histogram 的 `geometry` 依次绑定 bins（lower／upper／density）、KDE（x／y）、
-rug（x／baseline／top），最后传科学 value／density 维度名。Raincloud 依次绑定摘要
-（category／q1／median／q3）、密度（category／y／width）、散点（category／y／strip），
-最后传 category／value 维度名；`geometry_with_hue` 在各域 category 后加入 hue，末尾加
-hue 维度名。各列仍是普通视图、有效性对、原生列或选择器，无需嵌套几何包装。
-`geometry_from_data`／`geometry_with_hue_from_data` 在数据参数前传 bins／summary 主源，
-再传独立的 density 或 KDE、points 或 rug 可选源，类型为 `Option<&dyn ArraySource>`。
-各域独立对齐，仅主源供后续选择器查找，None 不回退到其他源。原始字符串匹配、摘要显示
-顺序和原始散点行透明度仍由核心负责，科学维度键不等于显示标签覆盖。
+Histogram 的 `geometry(lower, upper, height, stat)` 只要求给定箱。
+使用 `geometry_from_data(source, lower, upper, height, stat)` 绑定箱表；
+需要时再用直接变量 `kde(x, density)`、`rug(x, baseline, top)`，
+或以独立源为第一个参数的 `kde_from_data`、`rug_from_data`。辅助源不回退到箱表。
+`value_dimension` 和 `height_dimension` 可独立覆盖推断的科学维名。
+
+Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
+密度（category／y／width）、散点（category／y／strip），最后指定 category／value 维名；
+`geometry_with_hue` 在各 category 后加入 hue，末尾加 hue 维名。Raincloud 的对应源形式
+先传摘要主源与两个独立可选辅助源。各域独立对齐，只有主源供后续查找；辅助源不相互回退。
+原键跨独立域匹配，摘要顺序控制分组，散点透明度对应原始散点行；科学维名与显示标题独立。
 
 样本 Histogram 的 `composite_precomputed_kde(x, y)` 快照直接列，
 `composite_precomputed_kde_from_data(source, x, y)` 快照独立表；两者都不修改样本、

@@ -38,10 +38,12 @@ matrices are snapshotted immediately and do not become implicit lookup sources.
 - Row/cell/generated-column facets and roles, supplied bounds, bar sample/estimate
   modes, independent point layers, statuses, native alpha mappings and independent
   significance results bind directly without public data-role wrappers.
-- Histogram/Raincloud `geometry` binds complete flat columns, with
-  `geometry_with_hue` for hued Rainclouds. Source forms prefix bins/summary plus
-  two optional independent component sources (`Option<&dyn ArraySource>`).
-  Each domain aligns independently; only the primary source remains for lookup.
+- Histogram `geometry(lower, upper, height, stat)` binds supplied bin heights.
+  Add `kde` or `rug`, with separate `_from_data` forms for each component.
+  Raincloud `geometry` / `geometry_with_hue` bind complete summary, density
+  and point columns. Their source forms take the summary source and optional
+  auxiliary sources. Every domain aligns independently; only the main source
+  remains for lookup.
   Sample Histogram `composite_precomputed_kde(x, y)` and its independent-source
   form configure KDE+rug without changing samples, bins or stat.
 

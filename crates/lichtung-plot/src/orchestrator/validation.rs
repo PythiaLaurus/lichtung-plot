@@ -353,7 +353,7 @@ impl PlotDescription {
                 "matrix: panel text annotations require one standard chart panel".into(),
             ));
         }
-        if self.histogram_composite_geometry_input().is_some() {
+        if let Some(geometry) = self.histogram_geometry_input() {
             if kind != PlotKind::Histogram {
                 return Err(Error::Data(format!(
                     "plot kind {kind:?}: precomputed histogram composite geometry is supported only by Histogram"
@@ -365,10 +365,12 @@ impl PlotDescription {
                         .into(),
                 ));
             }
-            if self.histogram_stat_spec() != HistogramStat::Density {
+            if self
+                .histogram_sample_stat()
+                .is_some_and(|stat| stat != geometry.get_bins().bin_stat())
+            {
                 return Err(Error::Data(
-                    "histogram: precomputed composite geometry requires HistogramStat::Density"
-                        .into(),
+                    "histogram: supplied bin heights cannot change their declared statistic".into(),
                 ));
             }
             if self.histogram_bins_spec() != HistogramBins::Auto

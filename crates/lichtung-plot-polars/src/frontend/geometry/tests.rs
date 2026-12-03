@@ -13,6 +13,65 @@ fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {
     text
 }
 
+#[test]
+fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
+    use crate::{stats::HistogramStat, Histogram};
+    let bins = polars_core::df!(
+        "lo" => [0., 1., 3.], "hi" => [1., 3., 4.], "h" => [0.25; 3], "d" => [0.1; 3]
+    )
+    .unwrap();
+    let curve = polars_core::df!(
+        "x" => [0., 1., 2., 3., 4.], "density" => [0.1, 0.2, 0.4, 0.2, 0.1]
+    )
+    .unwrap();
+    let obs = polars_core::df!(
+        "residual" => [0.5, 3.5], "base" => [0., 0.], "top" => [0.05, 0.05]
+    )
+    .unwrap();
+    let bins_only =
+        Histogram::geometry_from_data(&bins, "lo", "hi", "h", HistogramStat::Density).unwrap();
+    assert_eq!(
+        bins_only.get_geometry().unwrap().get_value_dimension(),
+        "value"
+    );
+    assert_eq!(
+        bins_only.get_geometry().unwrap().get_height_dimension(),
+        "h"
+    );
+    assert!(matches!(
+        bins_only.clone().kde_from_data(&curve, "x", "d"),
+        Err(AdapterError::Lookup { .. })
+    ));
+    assert!(bins_only.clone().kde("lo", "d").is_err());
+    let plot = bins_only
+        .kde_from_data(&curve, "x", "density")
+        .unwrap()
+        .rug_from_data(&obs, "residual", "base", "top")
+        .unwrap()
+        .height_dimension("height")
+        .unwrap();
+    drop(curve);
+    drop(obs);
+    let geometry = plot.get_geometry().unwrap();
+    assert_eq!(geometry.get_value_dimension(), "residual");
+    assert_eq!(geometry.get_height_dimension(), "height");
+    assert_eq!(
+        geometry
+            .get_kde()
+            .unwrap()
+            .get_precomputed()
+            .unwrap()
+            .0
+            .len(),
+        5
+    );
+    assert_eq!(geometry.get_rug().unwrap().rug_x().get(1), Some(Some(3.5)));
+    let native: Plot<kind::Histogram> = plot.into();
+    drop(bins);
+    native.preflight().unwrap();
+    assert!(render(&native, "histogram-supplied").contains("Height"));
+}
+
 fn enum_column(name: &str, values: &[&str], levels: &[&str]) -> Column {
     Series::new(name.into(), values)
         .strict_cast(&DataType::from_frozen_categories(

@@ -68,6 +68,17 @@ pub enum HistogramStat {
     Density,
 }
 
+impl HistogramStat {
+    /// Canonical scientific name of the statistic.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Count => "count",
+            Self::Probability => "probability",
+            Self::Density => "density",
+        }
+    }
+}
+
 /// Density-curve source for an opt-in composite over sample-owned histogram input.
 #[derive(Debug, Clone)]
 pub enum HistogramKde {
@@ -90,6 +101,16 @@ pub enum HistogramKde {
         /// Nonnegative densities aligned with x.
         y: NumericValues,
     },
+}
+
+impl HistogramKde {
+    /// Borrow the original supplied curve columns, if this is a supplied curve.
+    pub const fn get_precomputed(&self) -> Option<(&NumericValues, &NumericValues)> {
+        match self {
+            Self::Internal => None,
+            Self::Precomputed { x, y } => Some((x, y)),
+        }
+    }
 }
 
 impl PartialEq for HistogramKde {

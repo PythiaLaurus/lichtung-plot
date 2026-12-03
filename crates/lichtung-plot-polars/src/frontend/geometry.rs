@@ -11,6 +11,7 @@ use crate::{
         HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudGeometry,
         RaincloudInput,
     },
+    stats::HistogramStat,
     AdapterError, Plot,
 };
 
@@ -71,17 +72,48 @@ macro_rules! columnar_geometry {
     };
 }
 
-columnar_geometry!(Histogram, geometry, geometry_from_data, histogram_geometry,
-(bin_lower: NumericInput => bind_numeric, bin_upper: NumericInput => bind_numeric,
-    bin_density: NumericInput => bind_numeric),
-((kde_source => kde_x: NumericInput => bind_numeric, kde_y: NumericInput => bind_numeric),
- (rug_source => rug_x: NumericInput => bind_numeric, rug_baseline: NumericInput => bind_numeric,
-    rug_top: NumericInput => bind_numeric)),
-(value_dimension, density_dimension), None,
-Plot::histogram(HistogramInput::geometry(HistogramGeometry {
-    value_dimension: value_dimension.into(), density_dimension: density_dimension.into(),
-    bin_lower, bin_upper, bin_density, kde_x, kde_y, rug_x, rug_baseline, rug_top,
-})));
+impl<'source> PlotAdapter<'source, kind::Histogram> {
+    /// Snapshot supplied bin edges and heights, with their declared statistic.
+    pub fn geometry(
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+        height: impl NumericInput,
+        stat: HistogramStat,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_geometry(None, lower, upper, height, stat)
+    }
+
+    /// Snapshot the selected bin columns and retain only their main lookup context.
+    pub fn geometry_from_data(
+        source: &'source DataFrame,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+        height: impl NumericInput,
+        stat: HistogramStat,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::bind_geometry(Some(source), lower, upper, height, stat)
+    }
+
+    fn bind_geometry(
+        source: Option<&'source DataFrame>,
+        lower: impl NumericInput,
+        upper: impl NumericInput,
+        height: impl NumericInput,
+        stat: HistogramStat,
+    ) -> BindingResult<Self> {
+        let lower = lower.bind_numeric(source, "bin_lower")?;
+        let upper = upper.bind_numeric(source, "bin_upper")?;
+        let height = height.bind_numeric(source, stat.name())?;
+        length("bin_upper", upper.name(), lower.len(), upper.len())?;
+        length("bin_height", height.name(), lower.len(), height.len())?;
+        let geometry = HistogramGeometry::bins(lower, upper, height, stat);
+        Ok(Self::bound(
+            Plot::histogram(HistogramInput::geometry(geometry)),
+            source,
+            None,
+        ))
+    }
+}
 
 columnar_geometry!(Raincloud, geometry, geometry_from_data, raincloud_geometry,
 (category: CategoryInput => bind_category, q1: NumericInput => bind_numeric,
@@ -114,6 +146,98 @@ Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry {
 })));
 
 impl PlotAdapter<'_, kind::Histogram> {
+    /// Borrow the actual supplied geometry, if any.
+    pub fn get_geometry(&self) -> Option<&HistogramGeometry> {
+        self.plot.get_geometry()
+    }
+
+    /// Add or replace the given KDE using direct columns in its own domain.
+    pub fn kde(
+        self,
+        x: impl NumericInput,
+        density: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.bind_supplied_kde(None, x, density)
+    }
+
+    /// Snapshot KDE columns from their own auxiliary source.
+    pub fn kde_from_data(
+        self,
+        source: &DataFrame,
+        x: impl NumericInput,
+        density: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.bind_supplied_kde(Some(source), x, density)
+    }
+
+    fn bind_supplied_kde(
+        mut self,
+        source: Option<&DataFrame>,
+        x: impl NumericInput,
+        density: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let x = x.bind_numeric(source, "KDE x")?;
+        let density = density.bind_numeric(source, "KDE density")?;
+        length("KDE density", density.name(), x.len(), density.len())?;
+        self.plot = self.plot.kde(x, density)?;
+        Ok(self)
+    }
+
+    /// Add or replace independently supplied rug segments from direct columns.
+    pub fn rug(
+        self,
+        x: impl NumericInput,
+        baseline: impl NumericInput,
+        top: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.bind_rug(None, x, baseline, top)
+    }
+
+    /// Snapshot rug columns from their own auxiliary source.
+    pub fn rug_from_data(
+        self,
+        source: &DataFrame,
+        x: impl NumericInput,
+        baseline: impl NumericInput,
+        top: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.bind_rug(Some(source), x, baseline, top)
+    }
+
+    fn bind_rug(
+        mut self,
+        source: Option<&DataFrame>,
+        x: impl NumericInput,
+        baseline: impl NumericInput,
+        top: impl NumericInput,
+    ) -> BindingResult<Self> {
+        let x = x.bind_numeric(source, "value")?;
+        let baseline = baseline.bind_numeric(source, "rug_baseline")?;
+        let top = top.bind_numeric(source, "rug_top")?;
+        length("rug_baseline", baseline.name(), x.len(), baseline.len())?;
+        length("rug_top", top.name(), x.len(), top.len())?;
+        self.plot = self.plot.rug(x, baseline, top)?;
+        Ok(self)
+    }
+
+    /// Set the original scientific x dimension of supplied geometry.
+    pub fn value_dimension(
+        mut self,
+        name: impl Into<String>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.plot = self.plot.value_dimension(name)?;
+        Ok(self)
+    }
+
+    /// Set the original scientific height dimension of supplied geometry.
+    pub fn height_dimension(
+        mut self,
+        name: impl Into<String>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.plot = self.plot.height_dimension(name)?;
+        Ok(self)
+    }
+
     /// Snapshot direct KDE columns for the sample-owned KDE+rug composite.
     /// Samples, bins, stat and the main lookup context are unchanged.
     pub fn composite_precomputed_kde(

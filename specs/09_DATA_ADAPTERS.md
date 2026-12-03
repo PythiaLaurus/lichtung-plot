@@ -101,7 +101,7 @@ from lengths or a similar upstream plotting signature.
 | Family | Arguments | Additional meaning/modes |
 | --- | --- | --- |
 | Scatter | x, y-or-ys | Actual numeric coordinates; explicit indexed modes. |
-| Histogram | samples | Native samples; geometry binds complete flat bins/KDE/rug columns. |
+| Histogram | samples | Native samples; geometry binds supplied bins and optional KDE/rug columns. |
 | Density | value | Native sample density. |
 | Qq | value | Native sample/reference policies. |
 | PointInterval | category, estimate, lower, upper | Required supplied bounds; explicit status is separate. |
@@ -139,35 +139,41 @@ binds `.band(lower, upper)?`; native Line still takes `.band(Bounds)`. There is 
 `band_bounds` compatibility method. Regression's same-name setter remains its
 different native RegressionBand policy.
 
-### Complete Columnar Distribution Geometry
+### Supplied Columnar Distribution Geometry
 
-Histogram `geometry` takes bin_lower/bin_upper/bin_density, kde_x/kde_y and
-rug_x/rug_baseline/rug_top, followed by literal value_dimension/density_dimension
-strings. Raincloud `geometry` takes category/q1/median/q3,
+Histogram `geometry(lower, upper, height, stat)` binds only supplied bins.
+Its `geometry_from_data(source, lower, upper, height, stat)` retains the bins
+source for later lookup. Optional `kde(x, density)` and `rug(x, baseline, top)`
+bind direct columns only; `kde_from_data(source, x, density)` and
+`rug_from_data(source, x, baseline, top)` take each component's own source,
+even when the same table supplies several components. A second call for one
+component replaces only that component. The statistic is a native HistogramStat,
+not a field selector. `value_dimension` and `height_dimension` independently
+override inferred scientific names. `get_geometry()` reads the native
+HistogramGeometry with actual optional components and declared statistic.
+
+Raincloud `geometry` takes category/q1/median/q3,
 density_category/density_y/normalized_width and
 point_category/point_y/normalized_strip, followed by category_dimension/value_dimension.
 `geometry_with_hue` adds hue immediately after category in each of the three
-domains and a final hue_dimension. These are complete forms, not optional generic
-hue arguments requiring an uninferrable None. Every data role uses the ordinary
-NumericInput/CategoryInput protocol, including native per-column values.
+domains and a final hue_dimension. The Raincloud `geometry_from_data` /
+`geometry_with_hue_from_data` signatures prefix the summary source and two
+optional independent auxiliary sources. None means direct columns in that domain.
+Every data role uses the ordinary NumericInput/CategoryInput protocol, including
+native per-column values.
 
-The corresponding `geometry_from_data` / `geometry_with_hue_from_data` signatures
-prefix a main source and two optional independent auxiliary sources. Histogram's
-main is bins, then KDE/rug sources; Raincloud's main is summary, then density/points
-sources. Polars retains `&'source DataFrame`; ndarray retains
-`impl ArraySource + 'source`. Auxiliary parameters are `Option<&DataFrame>` or
-`Option<&dyn ArraySource>` and their borrows end at the call. None means direct
-columns in that domain; a selector without its own source fails, never falling
-back to another domain's source. Direct values and selectors may be mixed.
-
-Each domain is equal-length independently; domains may have different lengths.
-Binding snapshots only used columns and performs structural length checks. The
-core owns scientific completeness, finite/null/support validation, raw-string
-membership and group order. It never joins indexes, fills missing components,
-sorts child records or compares independently encoded dictionary codes. Scientific
-dimension strings stay distinct from authored display titles and bound column
-names. Root Plot still accepts the native flat geometry payloads; the frontend
-does not add another native-payload constructor route.
+Polars retains `&'source DataFrame` for the main source; ndarray retains
+`impl ArraySource + 'source`. Histogram auxiliary sources are call-local
+`&DataFrame` or `impl ArraySource`; Raincloud auxiliary parameters are
+`Option<&DataFrame>` or `Option<&dyn ArraySource>`. Their borrows end at the call.
+No selector falls back to another domain's source. Direct values and selectors
+may be mixed. Each domain is equal-length independently; domains may have
+different lengths. Binding snapshots only used columns and performs structural
+length checks. The core owns scientific completeness, finite/null/support
+validation, raw-string membership and group order. It never joins indexes,
+fills missing components, sorts child records or compares independently encoded
+dictionary codes. Scientific dimension strings stay distinct from authored
+display titles and raw field identities.
 
 Only the main source remains for subsequent selectors, including alpha; setters
 never switch to a component source by target. Supplied Raincloud observation alpha

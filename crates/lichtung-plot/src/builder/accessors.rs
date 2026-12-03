@@ -637,6 +637,13 @@ impl PlotDescription {
     /// Requested histogram vertical-axis normalization.
     #[must_use]
     pub(crate) fn histogram_stat_spec(&self) -> HistogramStat {
+        self.histogram_geometry_input().map_or_else(
+            || self.payload.histogram_stat.unwrap_or_default(),
+            |geometry| geometry.get_bins().bin_stat(),
+        )
+    }
+
+    pub(crate) fn histogram_sample_stat(&self) -> Option<HistogramStat> {
         self.payload.histogram_stat
     }
 
@@ -646,9 +653,9 @@ impl PlotDescription {
         &self.payload.histogram_composite
     }
 
-    pub(crate) fn histogram_composite_geometry_input(&self) -> Option<&HistogramGeometry> {
+    pub(crate) fn histogram_geometry_input(&self) -> Option<&HistogramGeometry> {
         match self.payload.input.as_ref() {
-            PlotInput::Histogram { input } => input.geometry_input(),
+            PlotInput::Histogram { input } => input.get_geometry(),
             _ => None,
         }
     }
@@ -969,10 +976,9 @@ impl PlotDescription {
             | PlotKind::Waterfall
             | PlotKind::Dumbbell => y_name,
             PlotKind::Qq => Some(("Theoretical normal quantiles", false)),
-            PlotKind::Histogram => self.histogram_composite_geometry_input().map_or_else(
-                || x_name,
-                |input| Some((input.value_dimension.as_str(), true)),
-            ),
+            PlotKind::Histogram => self
+                .histogram_geometry_input()
+                .map_or_else(|| x_name, |input| Some((input.get_value_dimension(), true))),
             PlotKind::Raincloud => self.raincloud_geometry_input().map_or_else(
                 || x_name,
                 |input| Some((input.category_dimension.as_str(), true)),
@@ -986,13 +992,13 @@ impl PlotDescription {
             | PlotKind::Waterfall
             | PlotKind::Dumbbell
             | PlotKind::Qq => x_name,
-            PlotKind::Histogram => self.histogram_composite_geometry_input().map_or_else(
-                || match self.payload.histogram_stat {
+            PlotKind::Histogram => self.histogram_geometry_input().map_or_else(
+                || match self.histogram_stat_spec() {
                     HistogramStat::Count => Some(("Count", false)),
                     HistogramStat::Probability => Some(("Probability", false)),
                     HistogramStat::Density => Some(("Density", false)),
                 },
-                |input| Some((input.density_dimension.as_str(), true)),
+                |input| Some((input.get_height_dimension(), true)),
             ),
             PlotKind::Raincloud => self.raincloud_geometry_input().map_or_else(
                 || y_name,

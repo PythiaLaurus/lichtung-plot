@@ -78,12 +78,21 @@ public Arrow C stream without PyArrow. Other provider/platform combinations
 require their own compatibility verification.
 `examples/four_inputs.py` demonstrates all four routes.
 
-Constructor overloads cover supplied estimates, flat Histogram/Raincloud
+Constructor overloads cover supplied estimates, Histogram/Raincloud
 geometry, wide/grid inputs and explicit discovery; see the shipped declarations
 listed below. Applicable families expose data-channel and facet edits without
 refreshing earlier snapshots. Display labels do not change
 scientific keys. Matrix and generic faceted plots require standalone publication;
 they cannot be nested inside Canvas.
+
+For already computed histograms, supply `bin_lower`, `bin_upper`,
+`bin_height` and `bin_stat` (count, probability or density). KDE and rug
+are independent optional components: use `kde_x/kde_y` and
+`rug_x/rug_baseline/rug_top` with their own `kde_data` and `rug_data`
+if selecting fields. Without an auxiliary source, those components require
+direct values. `get_geometry()` reads owned original components; use
+`value_dimension` and `height_dimension` to override scientific names
+independently of display labels.
 
 For rectangular heatmaps, `y_labels` accepts literal labels or a bound
 categorical column. `highlight_cells` accepts a flat cell-aligned Boolean

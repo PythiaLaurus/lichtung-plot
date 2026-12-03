@@ -119,7 +119,8 @@ arguments!(RaincloudArgs {
 arguments!(HistogramArgs {
     samples: &'a Bound<'py, PyAny>,
     bin_lower: &'a Bound<'py, PyAny>, bin_upper: &'a Bound<'py, PyAny>,
-    bin_density: &'a Bound<'py, PyAny>,
+    bin_height: &'a Bound<'py, PyAny>, bin_stat: Option<core::stats::HistogramStat>,
+    value_dimension: Option<&'a str>, height_dimension: Option<&'a str>,
     kde_data: Option<&'a Bound<'py, PyAny>>,
     kde_x: &'a Bound<'py, PyAny>, kde_y: &'a Bound<'py, PyAny>,
     rug_data: Option<&'a Bound<'py, PyAny>>,
