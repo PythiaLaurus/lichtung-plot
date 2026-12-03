@@ -62,7 +62,7 @@ def main(destination: Path) -> None:
         canvas.panel(index // 2, index % 2, plot)
     destination.mkdir(parents=True, exist_ok=True)
     output = canvas.svg(destination / "four_inputs.svg")
-    output.svg_preserve_text(destination / "four_inputs_text.svg")
+    output.svg(destination / "four_inputs_text.svg", preserve_text=True)
     output.png_preview(destination / "four_inputs.png")
 
 

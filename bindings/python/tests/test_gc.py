@@ -72,18 +72,18 @@ def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
     gc.collect()
     assert format_ref() is None
     assert plot_ref() is not None and callback_ref() is not None
-    frozen = branch.svg_preserve_text(tmp_path / "copy-keeps-callback")
+    frozen = branch.svg(tmp_path / "copy-keeps-callback", preserve_text=True)
     del branch
 
     canvas.panel(0, 0, figure(), overwrite=True)
     gc.collect()
     assert plot_ref() is not None and callback_ref() is not None
-    retained_canvas.svg_preserve_text(tmp_path / "retained-capture")
+    retained_canvas.svg(tmp_path / "retained-capture", preserve_text=True)
     del retained_canvas
     gc.collect()
     assert plot_ref() is None and callback_ref() is None
-    frozen.svg_preserve_text(tmp_path / "output-without-callback-roots")
-    canvas.svg_preserve_text(tmp_path / "overwritten-capture")
+    frozen.svg(tmp_path / "output-without-callback-roots", preserve_text=True)
+    canvas.svg(tmp_path / "overwritten-capture", preserve_text=True)
 
 
 def test_holder_clear_releases_mutex_and_pyborrow_before_callable_finalizer() -> None:
@@ -179,15 +179,15 @@ def test_operation_releases_last_pin_before_returning_original_extraction_error(
 
         def __del__(self):
             try:
-                self.target.svg_preserve_text(tmp_path / "pin-finalizer-render")
+                self.target.svg(tmp_path / "pin-finalizer-render", preserve_text=True)
                 events.append("fresh operation succeeded")
             except BaseException as error:
                 events.append(error)
 
     plot.x_tick_format(NumericFormat.value_function(ReplaceThenFinalize(plot)))
     with pytest.raises(TypeError):
-        plot.svg_preserve_text(tmp_path / "extraction-refused")
+        plot.svg(tmp_path / "extraction-refused", preserve_text=True)
     assert events == ["fresh operation succeeded"]
     assert (tmp_path / "pin-finalizer-render.svg").is_file()
     assert not (tmp_path / "extraction-refused.svg").exists()
-    plot.svg_preserve_text(tmp_path / "after-pin-finalizer")
+    plot.svg(tmp_path / "after-pin-finalizer", preserve_text=True)

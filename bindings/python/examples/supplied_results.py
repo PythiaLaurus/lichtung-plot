@@ -51,7 +51,7 @@ def main(directory: Path) -> None:
     )
     directory.mkdir(parents=True, exist_ok=True)
     output = canvas.svg(directory / "supplied-results")
-    output.svg_preserve_text(directory / "supplied-results-text")
+    output.svg(directory / "supplied-results-text", preserve_text=True)
     output.png_preview(directory / "supplied-results-preview")
 
 

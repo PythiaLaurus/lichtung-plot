@@ -80,7 +80,7 @@ def main(directory: Path) -> None:
     )
     directory.mkdir(parents=True, exist_ok=True)
     output = canvas.svg(directory / "scientific-composition")
-    output.svg_preserve_text(directory / "scientific-composition-text")
+    output.svg(directory / "scientific-composition-text", preserve_text=True)
     output.png_preview(directory / "scientific-composition-preview")
 
 

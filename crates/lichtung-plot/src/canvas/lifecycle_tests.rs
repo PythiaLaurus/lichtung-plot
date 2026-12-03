@@ -1,4 +1,5 @@
 use super::*;
+use crate::scene::RenderedScene;
 
 #[test]
 #[expect(

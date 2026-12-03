@@ -51,7 +51,7 @@ def main(directory: Path) -> None:
     )
     directory.mkdir(parents=True, exist_ok=True)
     output = plot.svg(directory / "complete-numeric")
-    output.svg_preserve_text(directory / "complete-numeric-text")
+    output.svg(directory / "complete-numeric-text", preserve_text=True)
     output.png_preview(directory / "complete-numeric-preview")
 
 

@@ -6,41 +6,39 @@ use crate::builder::Plot;
 use crate::{Error, Output};
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Prepare and freeze one complete scene without creating an output file.
+    ///
+    /// Subsequent publication of the returned snapshot never repeats scientific
+    /// preparation, numeric callbacks, or layout.
+    pub fn render(&self) -> Result<Output, Error> {
+        Ok(Output::new(super::render_scene(
+            super::root::RootSource::Plot(self.description()),
+        )?))
+    }
+
     /// Borrow this configuration, render once and publish an outlined SVG.
     /// Each call performs a new render and returns a reusable frozen output.
     /// The output filename is completed with `.svg` after conversion.
     pub fn svg(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(super::render_scene(super::root::RootSource::Plot(
-            self.description(),
-        ))?);
-        output.svg(path)
+        self.render()?.svg(path)
     }
 
     /// Render once, publish SVG with selectable text, and return a reusable output.
     /// The output filename is completed with `.svg` after rendering.
     pub fn svg_preserve_text(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(super::render_scene(super::root::RootSource::Plot(
-            self.description(),
-        ))?);
-        output.svg_preserve_text(path)
+        self.render()?.svg_preserve_text(path)
     }
 
     /// Render once, publish a balanced 300-DPI PNG, and return a reusable output.
     /// The output filename is completed with `.png` after rasterization.
     pub fn png(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(super::render_scene(super::root::RootSource::Plot(
-            self.description(),
-        ))?);
-        output.png(path)
+        self.render()?.png(path)
     }
 
     /// Render once, publish a balanced source-sized PNG without density metadata.
     /// The output filename is completed with `.png` after rasterization.
     pub fn png_preview(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(super::render_scene(super::root::RootSource::Plot(
-            self.description(),
-        ))?);
-        output.png_preview(path)
+        self.render()?.png_preview(path)
     }
 
     /// Render once and publish a PNG using the exact caller-provided options.
@@ -50,9 +48,6 @@ impl<K: crate::kind::Marker> Plot<K> {
         path: impl AsRef<Path>,
         options: crate::PngOptions,
     ) -> Result<Output, Error> {
-        let output = Output::new(super::render_scene(super::root::RootSource::Plot(
-            self.description(),
-        ))?);
-        output.png_with_options(path, options)
+        self.render()?.png_with_options(path, options)
     }
 }

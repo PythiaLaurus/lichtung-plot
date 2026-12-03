@@ -26,7 +26,6 @@ use crate::orchestrator::root::{
     PreparedCanvasTopology, PreparedComposition, Root, RootSource,
 };
 use crate::render::backend::{with_layer, Backend, SurfaceRole};
-use crate::scene::RenderedScene;
 use crate::spec::AxisDomain;
 use crate::spec::PlotMeasureContext;
 use crate::theme::ResolvedTheme;
@@ -802,6 +801,7 @@ impl Canvas {
         self
     }
 
+    #[cfg(test)]
     fn render_preflighted(
         root: &crate::layout::FrozenRoot<crate::orchestrator::TextReplayPlan>,
         backend: &mut dyn Backend,
@@ -820,47 +820,39 @@ impl Canvas {
         self.preflight_plan().map(drop)
     }
 
-    /// Render one immutable canonical composed SVG scene without creating a file.
+    /// Prepare and freeze one complete composed scene without creating a file.
     ///
-    /// # Errors
-    ///
-    /// Returns an error when canvas preflight or SVG rendering fails.
-    fn render_scene(&self) -> Result<RenderedScene, Error> {
+    /// The returned output owns all resources needed for repeated publication.
+    pub fn render(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
-        let preflight = self.preflight_plan()?;
-        let (width, height) = preflight.dimensions();
-        let mut backend = preflight.plan().take_svg_backend()?;
-        Self::render_preflighted(&preflight, &mut backend)?;
-        RenderedScene::new(width, height, backend.into_output())
+        Ok(Output::new(crate::orchestrator::render_scene(
+            RootSource::Canvas(self),
+        )?))
     }
 
     /// Render once, publish an outlined SVG, and return a reusable output.
     /// The output filename is completed with `.svg` after conversion.
     pub fn svg(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(self.render_scene()?);
-        output.svg(path)
+        self.render()?.svg(path)
     }
 
     /// Render once, publish SVG with selectable text, and return a reusable output.
     /// The output filename is completed with `.svg` after rendering.
     pub fn svg_preserve_text(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(self.render_scene()?);
-        output.svg_preserve_text(path)
+        self.render()?.svg_preserve_text(path)
     }
 
     /// Render once, publish a balanced 300-DPI PNG, and return a reusable output.
     /// The output filename is completed with `.png` after rasterization.
     pub fn png(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(self.render_scene()?);
-        output.png(path)
+        self.render()?.png(path)
     }
 
     /// Render once, publish a balanced source-sized PNG without density metadata.
     /// The output filename is completed with `.png` after rasterization.
     pub fn png_preview(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        let output = Output::new(self.render_scene()?);
-        output.png_preview(path)
+        self.render()?.png_preview(path)
     }
 
     /// Render once and publish a PNG using the exact caller-provided options.
@@ -870,8 +862,7 @@ impl Canvas {
         path: impl AsRef<Path>,
         options: crate::PngOptions,
     ) -> Result<Output, Error> {
-        let output = Output::new(self.render_scene()?);
-        output.png_with_options(path, options)
+        self.render()?.png_with_options(path, options)
     }
 
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {

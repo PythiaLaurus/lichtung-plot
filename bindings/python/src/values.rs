@@ -2,7 +2,6 @@
 
 mod labels;
 pub(crate) mod numeric;
-mod output;
 mod policy;
 mod position;
 mod scientific;
@@ -10,7 +9,6 @@ mod text;
 mod theme;
 
 pub(crate) use labels::PyLabels;
-pub(crate) use output::PyPngOptions;
 pub(crate) use policy::{
     PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,
     PyInteractionStyle, PySignificanceMarkStyle,
@@ -57,8 +55,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyText>()?;
     m.add_class::<PyTextLayout>()?;
     text::register_components(m)?;
-    m.add_class::<output::PyPngSizing>()?;
-    m.add_class::<PyPngOptions>()?;
     numeric::register(m)?;
     scientific::register(m)?;
     policy::register(m)?;

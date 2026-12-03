@@ -13,7 +13,7 @@ SVG = "{http://www.w3.org/2000/svg}"
 
 
 def scene(plot, path: Path):
-    plot.svg_preserve_text(path)
+    plot.svg(path, preserve_text=True)
     root = ET.parse(path.with_suffix(".svg")).getroot()
     text = ["".join(node.itertext()) for node in root.iter(f"{SVG}text")]
     legend = {
@@ -36,11 +36,11 @@ def test_core_native_and_later_foreign_roles_keep_delayed_alignment(tmp_path):
     np = pytest.importorskip("numpy")
     native = scatter(x=[0, 1, 2], y=(2, 3)).hue(["a"])
     with pytest.raises(DataError):
-        native.svg_preserve_text(tmp_path / "native-mismatch")
+        native.svg(tmp_path / "native-mismatch", preserve_text=True)
     core = scatter(x=[0, 1, 2], y=[2, 3, 1])
     core.hue(np.array(["a"], dtype="U1"))
     with pytest.raises(DataError):
-        core.svg_preserve_text(tmp_path / "core-foreign-mismatch")
+        core.svg(tmp_path / "core-foreign-mismatch", preserve_text=True)
     with pytest.raises(DataError):
         scatter(x=np.array([0, 1, 2]), y=np.array([2, 3]))
     # ND binds y before even resolving the invalid x position.

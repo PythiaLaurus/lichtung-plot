@@ -62,7 +62,7 @@ def main(directory: Path) -> None:
     )
     directory.mkdir(parents=True, exist_ok=True)
     output = canvas.svg(directory / "alpha-mappings")
-    output.svg_preserve_text(directory / "alpha-mappings-text")
+    output.svg(directory / "alpha-mappings-text", preserve_text=True)
     output.png_preview(directory / "alpha-mappings-preview")
 
 

@@ -11,7 +11,8 @@
 不嵌入字体数据，查看者需要合适字体。两种形式来自同一个冻结 Output；再次发布不会
 重复统计、字体发现、回调或布局。
 
-Plot／Canvas 导出借用配置，成功或失败后仍可继续编辑和使用。重复调用导出会进行两次新
+Plot／Canvas 导出借用配置，成功或失败后仍可继续编辑和使用。`preflight()` 预检而不发布，
+`render()` 冻结成 Output 而不写文件。重复直接调用导出会进行两次新
 渲染，只有显式复用 Output 才重放冻结结果。Output 可以克隆，各句柄共享同一个不可变
 场景；发布方法借用句柄并返回共享句柄以便链式调用，转换或 I/O 失败不消费原句柄。
 之后修改配置或回调外部状态都不会改变已经冻结的场景。
@@ -20,6 +21,11 @@ PNG 将轮廓场景栅格化。`.png` 默认使用 300 DPI／平衡压缩，并�
 `.png_preview` 使用规范 CSS 像素尺寸、平衡压缩，不写密度元数据。
 `.png_with_options` 在每次调用独立选择精确的 PngSizing／PngCompression。
 无论栅格尺寸如何，Output::width／height 始终报告规范 CSS 尺寸。
+
+Python 使用 `svg(path, preserve_text=True)` 保留可选择文字，并通过
+`png(path, dpi=300)`、`png(path, width=960)`、`png(path, height=480)` 或
+`png(path, scale=1)` 选择互斥的栅格尺寸策略；可选 `compression` 指定压缩预设。
+缺省仍为 300 DPI。
 
 ### 尺寸与目的地
 

@@ -75,7 +75,7 @@ def test_compiled_coupled_copy_keeps_opaque_policy_and_one_callback_holder(tmp_p
         .x_tick_format(derived)
         .y_ticks([(0, "low"), (1, "high")])
     )
-    plot.svg_preserve_text(tmp_path / "compiled-copy")
+    plot.svg(tmp_path / "compiled-copy", preserve_text=True)
     assert reached
     assert all(
         values == ("[+0x00F W]", "[+0x010 W]") and decimal == ","

@@ -101,8 +101,10 @@ fn chained_terminals_reuse_one_canonical_scene_and_plan_each_png() {
     )
     .size(320, 240)
     .title("Canonical scene")
-    .svg_preserve_text(&first)
+    .render()
     .unwrap();
+    assert!(!first.exists());
+    output.svg_preserve_text(&first).unwrap();
     assert_eq!((output.width(), output.height()), (320, 240));
     let font_terminal_counts = (
         crate::font::canonical::FONT_DISCOVERY_CALLS.with(std::cell::Cell::get),
@@ -202,6 +204,8 @@ fn chained_terminals_reuse_one_canonical_scene_and_plan_each_png() {
         )
         .unwrap()
         .size(320, 240)
+        .render()
+        .unwrap()
         .svg_preserve_text(&canvas_first)
         .unwrap()
         .svg_preserve_text(&canvas_second)

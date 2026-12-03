@@ -148,6 +148,11 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.preflight()
     }
 
+    /// Freeze one reusable output without publishing or releasing source lookup.
+    pub fn render(&self) -> crate::Result<Output> {
+        self.plot.render()
+    }
+
     /// Append caller-owned native significance annotations with their placement type.
     #[must_use]
     pub fn significance<P>(mut self, annotations: impl IntoIterator<Item = Significance<P>>) -> Self

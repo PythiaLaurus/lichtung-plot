@@ -2,52 +2,69 @@
 
 use std::path::{Path, PathBuf};
 
-use lichtung_plot::{kind, Canvas, Output, Plot, PngOptions};
+use lichtung_plot::{Output, PngCompression, PngOptions, PngSizing};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-
-use crate::values::PyPngOptions;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Terminal {
-    Svg,
-    SvgPreserveText,
-    Png,
-    PngPreview,
-    PngWithOptions(PngOptions),
+    Svg { preserve_text: bool },
+    Png(PngOptions),
 }
 
 impl Terminal {
-    pub(crate) fn plot<K: kind::Marker>(
-        self,
-        plot: &Plot<K>,
-        path: &Path,
-    ) -> lichtung_plot::Result<Output> {
-        match self {
-            Self::Svg => plot.svg(path),
-            Self::SvgPreserveText => plot.svg_preserve_text(path),
-            Self::Png => plot.png(path),
-            Self::PngPreview => plot.png_preview(path),
-            Self::PngWithOptions(options) => plot.png_with_options(path, options),
-        }
+    pub(crate) fn png(
+        dpi: Option<f32>,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale: Option<f32>,
+        compression: &str,
+    ) -> PyResult<Self> {
+        let sizing = match (dpi, width, height, scale) {
+            (None, None, None, None) => PngOptions::default().sizing,
+            (Some(dpi), None, None, None) => PngSizing::Dpi(dpi),
+            (None, Some(width), None, None) => PngSizing::Width(width),
+            (None, None, Some(height), None) => PngSizing::Height(height),
+            (None, None, None, Some(scale)) => PngSizing::Scale(scale),
+            _ => {
+                return Err(PyValueError::new_err(
+                    "PNG dpi, width, height and scale are mutually exclusive",
+                ))
+            }
+        };
+        let compression = match compression {
+            "none" => PngCompression::None,
+            "fast" => PngCompression::Fast,
+            "balanced" => PngCompression::Balanced,
+            "high" => PngCompression::High,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "compression must be 'none', 'fast', 'balanced', or 'high'",
+                ))
+            }
+        };
+        Ok(Self::Png(PngOptions {
+            sizing,
+            compression,
+        }))
     }
 
-    pub(crate) fn canvas(self, canvas: &Canvas, path: &Path) -> lichtung_plot::Result<Output> {
-        match self {
-            Self::Svg => canvas.svg(path),
-            Self::SvgPreserveText => canvas.svg_preserve_text(path),
-            Self::Png => canvas.png(path),
-            Self::PngPreview => canvas.png_preview(path),
-            Self::PngWithOptions(options) => canvas.png_with_options(path, options),
-        }
+    pub(crate) fn preview() -> Self {
+        Self::Png(PngOptions {
+            sizing: PngSizing::Source,
+            compression: PngCompression::Balanced,
+        })
     }
 
-    fn output(self, output: &Output, path: &Path) -> lichtung_plot::Result<Output> {
+    pub(crate) fn output(self, output: &Output, path: &Path) -> lichtung_plot::Result<Output> {
         match self {
-            Self::Svg => output.svg(path),
-            Self::SvgPreserveText => output.svg_preserve_text(path),
-            Self::Png => output.png(path),
-            Self::PngPreview => output.png_preview(path),
-            Self::PngWithOptions(options) => output.png_with_options(path, options),
+            Self::Svg {
+                preserve_text: false,
+            } => output.svg(path),
+            Self::Svg {
+                preserve_text: true,
+            } => output.svg_preserve_text(path),
+            Self::Png(options) => output.png_with_options(path, options),
         }
     }
 }
@@ -93,30 +110,30 @@ impl PyOutput {
         Self::new(self.native.clone())
     }
 
-    fn svg(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::Svg)
+    #[pyo3(signature = (path, *, preserve_text = false))]
+    fn svg(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>, preserve_text: bool) -> PyResult<Self> {
+        Self::publish(slf, path, Terminal::Svg { preserve_text })
     }
 
-    fn svg_preserve_text(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::SvgPreserveText)
-    }
-
-    fn png(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::Png)
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced"))]
+    fn png(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        dpi: Option<f32>,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale: Option<f32>,
+        compression: &str,
+    ) -> PyResult<Self> {
+        Self::publish(
+            slf,
+            path,
+            Terminal::png(dpi, width, height, scale, compression)?,
+        )
     }
 
     fn png_preview(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::PngPreview)
-    }
-
-    fn png_with_options(
-        slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        options: PyRef<'_, PyPngOptions>,
-    ) -> PyResult<Self> {
-        let native = options.native;
-        drop(options);
-        Self::publish(slf, path, Terminal::PngWithOptions(native))
+        Self::publish(slf, path, Terminal::preview())
     }
 }
 

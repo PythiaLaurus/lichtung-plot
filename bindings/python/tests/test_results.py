@@ -62,7 +62,7 @@ def test_attached_results_keep_independent_count_and_native_pvalue_timing(tmp_pa
     del supplied
     gc.collect()
     assert supplied_ref() is None
-    plot.svg_preserve_text(tmp_path / "attached-results")
+    plot.svg(tmp_path / "attached-results", preserve_text=True)
     glyphs = Counter(text_values(scene(tmp_path / "attached-results")))
     assert {glyph: glyphs[glyph] for glyph in ("*", "ns", "**")} == {"*": 1, "ns": 1, "**": 1}
     with pytest.raises(lp.DataError):
@@ -98,7 +98,7 @@ def test_grid_results_use_vector_cells_and_literal_grid_scalar_without_manual_br
     ).significance_attached_in_grid(
         target_value="A", mark="****", facet_value=("Before", "One"),
     )
-    plot.svg_preserve_text(tmp_path / "grid-results")
+    plot.svg(tmp_path / "grid-results", preserve_text=True)
     assert panel_marks(scene(tmp_path / "grid-results"), [
         ("Before", "One"), ("Before", "Two"), ("After", "One"), ("After", "Two"),
     ]) == {

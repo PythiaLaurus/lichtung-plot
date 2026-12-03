@@ -28,7 +28,7 @@ def test_trajectory_axis_is_dtype_driven_and_ambiguity_is_not_fallback(tmp_path)
     canvas = lp.Canvas.grid(1, 2).size(2400, 1000).panel(
         0, 0, numeric.title("Typed numeric"),
     ).panel(0, 1, categorical.title("Numeric-looking categories"))
-    canvas.svg_preserve_text(tmp_path / "typed-axes")
+    canvas.svg(tmp_path / "typed-axes", preserve_text=True)
     assert [text for text in texts(tmp_path / "typed-axes") if text in {"30", "10", "20"}] == [
         "30", "10", "20",
     ]

@@ -44,7 +44,7 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
         selector, input=q, keys=[("hue", "hk"), ("group", "gk")],
         continuous=((0.0, 1.0), mutate_sources),
     )
-    plot.svg_preserve_text(tmp_path / "owned-before-mapper")
+    plot.svg(tmp_path / "owned-before-mapper", preserve_text=True)
     assert 83 in alphas(tmp_path / "owned-before-mapper", "stroke")
 
     owner = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend("hidden")
@@ -70,6 +70,6 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
 
     with pytest.raises(RuntimeError, match="stale"):
         owner.point_alpha_map([0.5, 0.5], continuous=((0.0, 1.0), reenter))
-    owner.svg_preserve_text(tmp_path / "stale-safe-alpha")
+    owner.svg(tmp_path / "stale-safe-alpha", preserve_text=True)
     assert "Inner edit survives stale candidate" in texts(tmp_path / "stale-safe-alpha")
     assert alphas(tmp_path / "stale-safe-alpha", "fill", "circle") == [71, 71]

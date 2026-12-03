@@ -39,7 +39,7 @@ def test_ellipsis_constructor_signature_and_defaults():
 
 
 def _title_view(plot, path):
-    plot.svg_preserve_text(path)
+    plot.svg(path, preserve_text=True)
     root = ElementTree.parse(path).getroot()
     titles = [node for node in root.iter(SVG_TEXT) if node.get("fill") == "#194A75"]
     assert len(titles) == 1
@@ -91,4 +91,4 @@ def test_full_layout_publication_uses_fit_overflow_and_preserves_authored_source
     )[0] == source
     reached = authored.copy_with(layout=layout.copy_with(overflow=bad_marker))
     with pytest.raises(DataError, match="ellipsis marker.*U\\+0009"):
-        plot.copy().title(reached).svg_preserve_text(tmp_path / "reached-marker.svg")
+        plot.copy().title(reached).svg(tmp_path / "reached-marker.svg", preserve_text=True)

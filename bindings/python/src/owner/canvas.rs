@@ -11,7 +11,7 @@ use pyo3::{PyTraverseError, PyVisit};
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
 use crate::callbacks::{self, clone_roots, CallbackRoots};
 use crate::output::{PyOutput, Terminal};
-use crate::values::{self, PyLabels, PyPngOptions, PyTextLayout, PyTheme, TextIntent};
+use crate::values::{self, PyLabels, PyTextLayout, PyTheme, TextIntent};
 
 struct PanelRoots {
     anchor: (usize, usize),
@@ -103,12 +103,10 @@ impl PyCanvasOwner {
         })
     }
 
-    fn publish(
+    fn with_snapshot<T: Send>(
         slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        terminal: Terminal,
-    ) -> PyResult<PyOutput> {
-        let path = path.extract::<PathBuf>()?;
+        operation: impl FnOnce(&Canvas) -> lichtung_plot::Result<T> + Send,
+    ) -> PyResult<T> {
         let (native, pins) = {
             let owner = slf.try_borrow()?;
             let native = native_snapshot(owner.native.as_ref())?;
@@ -129,8 +127,20 @@ impl PyCanvasOwner {
             );
             (native, pins)
         };
-        callbacks::with_operation(slf.py(), pins, move || terminal.canvas(&native, &path))
-            .map(PyOutput::new)
+        callbacks::with_operation(slf.py(), pins, move || operation(native.as_ref()))
+    }
+
+    fn publish(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        terminal: Terminal,
+    ) -> PyResult<PyOutput> {
+        let path = path.extract::<PathBuf>()?;
+        Self::with_snapshot(slf, move |native| {
+            let output = native.render()?;
+            terminal.output(&output, &path)
+        })
+        .map(PyOutput::new)
     }
 }
 
@@ -400,30 +410,42 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.clear_caption_layout()))
     }
 
-    fn svg(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Svg)
+    fn preflight(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::with_snapshot(slf, Canvas::preflight)
     }
 
-    fn svg_preserve_text(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::SvgPreserveText)
+    fn render(slf: &Bound<'_, Self>) -> PyResult<PyOutput> {
+        Self::with_snapshot(slf, Canvas::render).map(PyOutput::new)
     }
 
-    fn png(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Png)
+    #[pyo3(signature = (path, *, preserve_text = false))]
+    fn svg(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        preserve_text: bool,
+    ) -> PyResult<PyOutput> {
+        Self::publish(slf, path, Terminal::Svg { preserve_text })
+    }
+
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced"))]
+    fn png(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        dpi: Option<f32>,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale: Option<f32>,
+        compression: &str,
+    ) -> PyResult<PyOutput> {
+        Self::publish(
+            slf,
+            path,
+            Terminal::png(dpi, width, height, scale, compression)?,
+        )
     }
 
     fn png_preview(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::PngPreview)
-    }
-
-    fn png_with_options(
-        slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        options: PyRef<'_, PyPngOptions>,
-    ) -> PyResult<PyOutput> {
-        let native = options.native;
-        drop(options);
-        Self::publish(slf, path, Terminal::PngWithOptions(native))
+        Self::publish(slf, path, Terminal::preview())
     }
 
     #[expect(

@@ -400,6 +400,10 @@ root. Capture each selected producer once into immutable commands. Count canonic
 serialization and reserve canonical scene/SVG/scratch storage before one balanced
 final Null validation. Count/capture are not extra Null lifecycles. Preflight uses
 the same preparation/planning/validation path without publishing an artifact.
+Plot and Canvas also provide `render()`, which consumes the selected frozen plan
+to return an owning Output without filesystem publication. All first-publication
+methods use this same path; both Rust adapters forward render and preflight
+without giving up their lookup source.
 
 Resolved appearance contains no font environment, text memo or directional Plot
 owner. Each operation owns one text service shared by root and child appearances.
@@ -478,6 +482,11 @@ PNG rasterizes the outlined scene through resvg/tiny-skia. `png` uses 300 DPI an
 Balanced compression; `png_preview` uses canonical CSS dimensions, Balanced and
 no physical-density metadata; `png_with_options` uses its call's exact sizing/
 compression. Output width/height remain canonical, not the raster target.
+Python uses `svg(path, *, preserve_text=False)` and
+`png(path, *, dpi=None, width=None, height=None, scale=None, compression="balanced")`
+on Plot, Canvas and Output. Explicit sizing arguments are mutually exclusive;
+omitting all of them selects 300 DPI, and `scale=1` selects canonical sampling
+without density metadata. `png_preview(path)` remains the source-size shortcut.
 Canonical SVG contains no raster image elements; unrelated JPEG/GIF/WebP decoders
 are not part of the output contract. PDF conversion belongs outside the crate.
 

@@ -17,9 +17,13 @@ def owner_contract(destination: str) -> None:
     )
     assert_type(canvas.copy(), Canvas)
 
-    output = plot.svg(destination)
+    assert_type(plot.preflight(), None)
+    assert_type(canvas.preflight(), None)
+    assert_type(canvas.render(), Output)
+    output = plot.render()
     assert_type(output, Output)
-    assert_type(output.svg(destination), Output)
+    assert_type(output.svg(destination, preserve_text=True), Output)
+    assert_type(output.png(destination, dpi=192, compression="high"), Output)
 
     # Scatter must not inherit setters for another scientific capability.
     plot.line_alpha(None)  # type: ignore[attr-defined]

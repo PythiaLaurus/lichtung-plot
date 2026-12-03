@@ -29,7 +29,6 @@ from ._native import (
     NumericFormat,
     Output,
     PercentileInterval,
-    PngOptions,
     SignificanceMarkStyle,
     StandardDeviation,
     StandardError,
@@ -377,20 +376,34 @@ class Plot(_Handle):
         self._owner.legend_composition(composition)
         return self
 
-    def svg(self, path: PathInput) -> Output:
-        return self._owner.svg(path)
+    def preflight(self) -> None:
+        """Validate preparation and layout without publishing a file."""
+        self._owner.preflight()
 
-    def svg_preserve_text(self, path: PathInput) -> Output:
-        return self._owner.svg_preserve_text(path)
+    def render(self) -> Output:
+        """Freeze one complete scene for repeated publication."""
+        return self._owner.render()
 
-    def png(self, path: PathInput) -> Output:
-        return self._owner.png(path)
+    def svg(self, path: PathInput, *, preserve_text: bool = False) -> Output:
+        return self._owner.svg(path, preserve_text=preserve_text)
+
+    def png(
+        self,
+        path: PathInput,
+        *,
+        dpi: float | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        scale: float | None = None,
+        compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+    ) -> Output:
+        return self._owner.png(
+            path, dpi=dpi, width=width, height=height, scale=scale,
+            compression=compression,
+        )
 
     def png_preview(self, path: PathInput) -> Output:
         return self._owner.png_preview(path)
-
-    def png_with_options(self, path: PathInput, options: PngOptions) -> Output:
-        return self._owner.png_with_options(path, options)
 
 
 class _NumericX(_Handle):
@@ -4660,17 +4673,31 @@ class Canvas:
         self._owner.clear_caption_layout()
         return self
 
-    def svg(self, path: PathInput) -> Output:
-        return self._owner.svg(path)
+    def preflight(self) -> None:
+        """Validate preparation and layout without publishing a file."""
+        self._owner.preflight()
 
-    def svg_preserve_text(self, path: PathInput) -> Output:
-        return self._owner.svg_preserve_text(path)
+    def render(self) -> Output:
+        """Freeze one complete scene for repeated publication."""
+        return self._owner.render()
 
-    def png(self, path: PathInput) -> Output:
-        return self._owner.png(path)
+    def svg(self, path: PathInput, *, preserve_text: bool = False) -> Output:
+        return self._owner.svg(path, preserve_text=preserve_text)
+
+    def png(
+        self,
+        path: PathInput,
+        *,
+        dpi: float | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        scale: float | None = None,
+        compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+    ) -> Output:
+        return self._owner.png(
+            path, dpi=dpi, width=width, height=height, scale=scale,
+            compression=compression,
+        )
 
     def png_preview(self, path: PathInput) -> Output:
         return self._owner.png_preview(path)
-
-    def png_with_options(self, path: PathInput, options: PngOptions) -> Output:
-        return self._owner.png_with_options(path, options)

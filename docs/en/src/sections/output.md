@@ -14,7 +14,9 @@ needs suitable fonts. Both forms come from the same frozen Output; another
 publication does not repeat statistics, font discovery, callbacks or layout.
 
 Plot/Canvas exports borrow their configuration, which stays editable and usable
-after success or failure. Calling an export twice performs two new renders; only
+after success or failure. `preflight()` validates without publication, and
+`render()` freezes an Output without writing a file. Calling a direct export
+twice performs two new renders; only
 explicit Output reuse replays a frozen result. Output is cloneable: handles share
 one immutable scene. Publishers borrow the handle and return a shared handle for
 chaining, so conversion or I/O failure does not consume the original. Later
@@ -25,6 +27,11 @@ physical-density metadata. `.png_preview` uses canonical CSS-pixel dimensions,
 balanced compression and no density metadata. `.png_with_options` selects exact
 PngSizing/PngCompression values, independently on each call. Output::width/height
 remain canonical CSS dimensions even after different raster sizes.
+
+Python uses `svg(path, preserve_text=True)` for selectable text and
+`png(path, dpi=300)`, `png(path, width=960)`, `png(path, height=480)` or
+`png(path, scale=1)` for mutually exclusive raster sizing; the optional
+`compression` keyword selects the encoding preset. The default remains 300 DPI.
 
 ### Dimensions and destinations
 

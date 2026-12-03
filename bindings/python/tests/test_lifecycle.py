@@ -40,10 +40,9 @@ def test_mutation_alias_copy_and_rejected_edits(tmp_path: Path) -> None:
     with pytest.raises(AttributeError):
         branch.bins
     assert not hasattr(plot, "__dict__")
-    assert not hasattr(plot, "render")
 
-    plot.svg_preserve_text(tmp_path / "original")
-    branch.svg_preserve_text(tmp_path / "branch")
+    plot.svg(tmp_path / "original", preserve_text=True)
+    branch.svg(tmp_path / "branch", preserve_text=True)
     original = svg_text(tmp_path / "original.svg")
     independent = svg_text(tmp_path / "branch.svg")
     assert "Original" in original and "Alias edit" in original
@@ -60,11 +59,11 @@ def test_bound_values_and_optional_hue_are_snapshots(tmp_path: Path) -> None:
     plot = scatter(x=x, y=y).title("Nullable observations")
     x[:] = [True]
     y[:] = [float("inf")]
-    plot.svg_preserve_text(tmp_path / "snapshot")
+    plot.svg(tmp_path / "snapshot", preserve_text=True)
     reference = scatter(
         x=[0.0, None, 2.0, 3.0], y=[1.0, 100.0, None, 4.0]
     ).title("Nullable observations")
-    reference.svg_preserve_text(tmp_path / "reference")
+    reference.svg(tmp_path / "reference", preserve_text=True)
     assert (tmp_path / "snapshot.svg").read_bytes() == (
         tmp_path / "reference.svg"
     ).read_bytes()
@@ -76,8 +75,8 @@ def test_bound_values_and_optional_hue_are_snapshots(tmp_path: Path) -> None:
     chained = scatter(x=[0.0, 1.0, 2.0], y=[2.0, 3.0, 1.0])
     assert chained.hue(hue) is chained
     hue[:] = ["changed"]
-    constructor.svg_preserve_text(tmp_path / "constructor-hue")
-    chained.svg_preserve_text(tmp_path / "chained-hue")
+    constructor.svg(tmp_path / "constructor-hue", preserve_text=True)
+    chained.svg(tmp_path / "chained-hue", preserve_text=True)
     assert (tmp_path / "constructor-hue.svg").read_bytes() == (
         tmp_path / "chained-hue.svg"
     ).read_bytes()
@@ -121,8 +120,11 @@ def test_canvas_captures_native_configuration_without_python_children(
     assert branch.title("Independent Canvas") is branch
     with pytest.raises(OSError):
         canvas.svg(tmp_path / "missing-canvas-parent" / "figure")
-    canvas.svg_preserve_text(tmp_path / "capture")
-    branch.svg_preserve_text(tmp_path / "canvas-branch")
+    assert canvas.preflight() is None
+    frozen = canvas.render()
+    assert not (tmp_path / "capture.svg").exists()
+    frozen.svg(tmp_path / "capture", preserve_text=True)
+    branch.svg(tmp_path / "canvas-branch", preserve_text=True)
     captured = svg_text(tmp_path / "capture.svg")
     assert "Captured" in captured and "Temporary child" in captured
     assert "External later edit" not in captured
@@ -135,7 +137,10 @@ def test_new_terminals_frozen_output_and_io_failure_preserve_handles(
 ) -> None:
     plot = scatter(x=[0.0, 1.0, 2.0], y=[1.0, 3.0, 2.0]).title("First scene")
     assert plot.width(640) is plot
-    first = plot.svg_preserve_text(tmp_path / "first")
+    assert plot.preflight() is None
+    first = plot.render()
+    assert not list(tmp_path.iterdir())
+    first.svg(tmp_path / "first", preserve_text=True)
     first_bytes = (tmp_path / "first.svg").read_bytes()
     assert first.width == 640
     assert first.height > 0
@@ -143,7 +148,7 @@ def test_new_terminals_frozen_output_and_io_failure_preserve_handles(
         first.width = 1
 
     plot.title("Second scene")
-    second = plot.svg_preserve_text(tmp_path / "second")
+    second = plot.svg(tmp_path / "second", preserve_text=True)
     assert "Second scene" in svg_text(tmp_path / "second.svg")
     assert "First scene" not in svg_text(tmp_path / "second.svg")
     assert second.width == first.width
@@ -152,7 +157,7 @@ def test_new_terminals_frozen_output_and_io_failure_preserve_handles(
         ">II", (tmp_path / "second-preview.png").read_bytes()[16:24]
     ) == (fresh_png.width, fresh_png.height)
 
-    replay = first.svg_preserve_text(tmp_path / "replay")
+    replay = first.svg(tmp_path / "replay", preserve_text=True)
     assert replay is not first
     assert (tmp_path / "replay.svg").read_bytes() == first_bytes
     first.png_preview(tmp_path / "preview")
@@ -162,13 +167,30 @@ def test_new_terminals_frozen_output_and_io_failure_preserve_handles(
     first.svg(tmp_path / "outlined")
     assert not list(ET.parse(tmp_path / "outlined.svg").getroot().iter(f"{SVG}text"))
 
+    for owner in (plot, Canvas.grid(1, 1).panel(0, 0, plot), first):
+        with pytest.raises(ValueError, match="dpi.*width.*mutually exclusive"):
+            owner.png(tmp_path / "conflict", dpi=300, width=960)
+        assert not (tmp_path / "conflict.png").exists()
+        assert not hasattr(owner, "png_with_options")
+        assert not hasattr(owner, "svg_preserve_text")
+    first.png(tmp_path / "scaled", scale=1, compression="fast")
+    first.png(tmp_path / "print", dpi=192)
+    first.png(tmp_path / "width", width=1280)
+    first.png(tmp_path / "height", height=first.height * 2)
+    def png_size(name):
+        return struct.unpack(">II", (tmp_path / f"{name}.png").read_bytes()[16:24])
+
+    assert png_size("scaled") == (first.width, first.height)
+    assert png_size("print") == (first.width * 2, first.height * 2)
+    assert png_size("width") == png_size("height") == png_size("print")
+
     missing = tmp_path / "missing-parent" / "figure"
     with pytest.raises(OSError):
         plot.svg(missing)
     with pytest.raises(OSError):
-        first.svg_preserve_text(missing)
+        first.svg(missing, preserve_text=True)
     assert (tmp_path / "first.svg").read_bytes() == first_bytes
-    first.copy().svg_preserve_text(tmp_path / "after-failure-replay")
+    first.copy().svg(tmp_path / "after-failure-replay", preserve_text=True)
     assert (tmp_path / "after-failure-replay.svg").read_bytes() == first_bytes
-    plot.svg_preserve_text(tmp_path / "after-failure-render")
+    plot.svg(tmp_path / "after-failure-render", preserve_text=True)
     assert "Second scene" in svg_text(tmp_path / "after-failure-render.svg")

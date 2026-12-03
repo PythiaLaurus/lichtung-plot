@@ -59,13 +59,13 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
     # Hiding values retires only that slot. Continuous color still really runs.
     plot.annotations("hidden")
     assert _holder_ids(plot._owner) == [fresh_holder]
-    plot.svg_preserve_text(tmp_path / "hidden-values-keeps-color")
+    plot.svg(tmp_path / "hidden-values-keeps-color", preserve_text=True)
     assert reached and {role for role, _ in reached} == {"continuous_color"}
     reached.clear()
     del copied, plot, labels, format, fresh
     gc.collect()
     assert callback_ref() is not None
-    output = canvas.svg_preserve_text(tmp_path / "captured-two-slot-occurrences")
+    output = canvas.svg(tmp_path / "captured-two-slot-occurrences", preserve_text=True)
     assert set(reached) == {
         ("continuous_color", (0, 0)), ("heatmap_values", (0, 0)),
         ("continuous_color", (0, 1)), ("heatmap_values", (0, 1)),

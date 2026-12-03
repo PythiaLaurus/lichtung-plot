@@ -75,8 +75,16 @@ insertion, without keeping the external Python Plot alive. `panel` takes
 keyword-only `row_span`, `column_span` and `overwrite`; overwrite removes entire
 intersecting owners, not just the covered cells.
 
-Each Plot/Canvas SVG or PNG terminal creates a new render operation. Publish an
-existing `Output` to reuse its frozen scene instead. Publication failures preserve
+Plot/Canvas `preflight()` validates without publishing; `render()` freezes a scene
+without writing a file. Each direct SVG or PNG terminal creates a new render
+operation. Publish an existing `Output` to reuse its frozen scene instead.
+Use `svg(path, preserve_text=True)` to retain text and
+`png(path, dpi=300)`, `png(path, width=960)`, `png(path, height=480)` or
+`png(path, scale=1)` to choose one sizing policy. The default PNG is 300 DPI;
+`png_preview(path)` uses source sizing without density metadata. All PNG calls
+accept the compression preset through `png(..., compression=...)`, except the
+source-sized preview shortcut, which uses balanced compression.
+Publication failures preserve
 the configuration and earlier outputs. Only installed fonts are used; installation
 does not download or provision fonts.
 
@@ -91,7 +99,7 @@ These declarations also ship in the installed package.
 
 Theme exposes all eight native components and their nested paint, geometry,
 spacing, typography and palette values. TextLayout exposes all thirteen authored
-instructions. These appearance, text and PNG values comprise 84 immutable classes;
+instructions. Appearance and text values are immutable;
 Labels and numeric policies are separate. Complete owning numeric policies,
 locators, five statistical policies, six family appearance policies and two
 opaque text-position values are available.
@@ -103,7 +111,6 @@ opaque text-position values are available.
 | `Text` | `source`, optional `style`, optional `layout`. |
 | `TextLayout` | Optional `alignment`, `fit_priority`, `direction`, `rotation_mode`, `offset`, `bounds`, `wrapping`, `overlap`, `fit`, `orientation`, `anchor`, `overflow`, `visibility`. |
 | `TextOffset` / `TextBounds` | `dx`, `dy`, `frame` / optional `max_width`, `max_height`, `max_lines`. |
-| `PngOptions` / `PngSizing` | `sizing`, `compression` / `kind`, `value`. |
 | `NumericFormat` | `notation`, `precision`, `decimal_scale`, `prefix`, `suffix`, `negative_zero`, `trailing_zeros`. |
 | `TickGeneration` | `is_automatic`, `target_count`, `maximum_count`, `additive_step`, `decade_step`, `interval_parameters`, `multiplicative_parameters`. |
 | `NumericLabels` / `TickPositions` | `labels`, optional `explanation` / `kind`, `positions`. |

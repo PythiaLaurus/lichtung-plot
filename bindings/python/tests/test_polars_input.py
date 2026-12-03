@@ -67,7 +67,7 @@ def test_chunked_slice_snapshot_survives_series_release_and_keeps_aligned_domain
         current.size(640, 480)
         current.x_tick_generation(TickGeneration.function(positions))
         current.y_tick_generation(TickGeneration.function(positions))
-        current.svg_preserve_text(tmp_path / name)
+        current.svg(tmp_path / name, preserve_text=True)
         return metadata
 
     domains = publish(plot, "slice")

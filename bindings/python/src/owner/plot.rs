@@ -20,7 +20,7 @@ use crate::output::{PyOutput, Terminal};
 use crate::values::numeric::{PyNumericFormat, PyTickGeneration};
 use crate::values::{
     self, PyCategoricalColorScale, PyColor, PyContinuousColorScale, PyInteractionStyle, PyLabels,
-    PyPngOptions, PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
+    PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
 };
 
 // Typed input preparation has a separate boundary from pure native edits. Each
@@ -324,19 +324,26 @@ impl PyPlotOwner {
         result
     }
 
+    fn with_snapshot<T: Send>(
+        slf: &Bound<'_, Self>,
+        operation: impl FnOnce(&NativePlot) -> core::Result<T> + Send,
+    ) -> PyResult<T> {
+        let (native, pins) = {
+            let owner = slf.try_borrow()?;
+            owner.snapshot(slf.py())?
+        };
+        callbacks::with_operation(slf.py(), pins, move || operation(native.as_ref()))
+    }
+
     fn publish(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         terminal: Terminal,
     ) -> PyResult<PyOutput> {
         let path = path.extract::<PathBuf>()?;
-        let (native, pins) = {
-            let owner = slf.try_borrow()?;
-            owner.snapshot(slf.py())?
-        };
-        callbacks::with_operation(slf.py(), pins, move || {
-            all_families!(call_configs, native.as_ref(), config =>
-                terminal.plot(&config.native, &path))
+        Self::with_snapshot(slf, move |native| {
+            let output = all_families!(call_configs, native, config => config.native.render())?;
+            terminal.output(&output, &path)
         })
         .map(PyOutput::new)
     }
@@ -1933,30 +1940,38 @@ owner_api! {
         })
     }
 
-    fn svg(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Svg)
+    fn preflight(slf: &Bound<'_, Self>) -> PyResult<()> {
+        Self::with_snapshot(slf, |native| all_families!(call_configs, native, config => config.native.preflight()))
     }
 
-    fn svg_preserve_text(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::SvgPreserveText)
+    fn render(slf: &Bound<'_, Self>) -> PyResult<PyOutput> {
+        Self::with_snapshot(slf, |native| all_families!(call_configs, native, config => config.native.render())).map(PyOutput::new)
     }
 
-    fn png(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Png)
+    #[pyo3(signature = (path, *, preserve_text = false))]
+    fn svg(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        preserve_text: bool,
+    ) -> PyResult<PyOutput> {
+        Self::publish(slf, path, Terminal::Svg { preserve_text })
+    }
+
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced"))]
+    fn png(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        dpi: Option<f32>,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale: Option<f32>,
+        compression: &str,
+    ) -> PyResult<PyOutput> {
+        Self::publish(slf, path, Terminal::png(dpi, width, height, scale, compression)?)
     }
 
     fn png_preview(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::PngPreview)
-    }
-
-    fn png_with_options(
-        slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        options: PyRef<'_, PyPngOptions>,
-    ) -> PyResult<PyOutput> {
-        let native = options.native;
-        drop(options);
-        Self::publish(slf, path, Terminal::PngWithOptions(native))
+        Self::publish(slf, path, Terminal::preview())
     }
 
     #[expect(

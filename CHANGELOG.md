@@ -9,6 +9,16 @@
 - Both Rust adapters expose native preflight, label and facet queries, and
   supplied Raincloud hue title customization without ending source lookup.
 
+### Changed
+
+- Plot, Canvas and both Rust adapters can freeze an Output using `render()`
+  without writing a file. Python Plot and Canvas also expose `preflight()`.
+- Python `svg_preserve_text(path)` becomes `svg(path, preserve_text=True)`.
+  Replace `png_with_options(path, PngOptions(...))` with the corresponding
+  `png(path, dpi=..., width=..., height=..., scale=..., compression=...)`
+  keywords (one sizing argument at a time). Source sizing uses `scale=1`
+  or `png_preview(path)`. The Rust output options remain available.
+
 ## 0.1.0 — Unreleased
 
 The first coordinated Rust and Python release is in preparation. Registry
