@@ -1371,6 +1371,7 @@ class Qq(
 
 
 class PointInterval(
+    _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _CategoryOrder, _ZeroLine, _EstimateDetails, _EstimateStatusMethods,
     _PointAlpha, _LineAlpha, Plot,
@@ -1466,6 +1467,7 @@ class Interaction(
 
 
 class Coefficient(
+    _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _SignificanceStyle, _AttachedSignificance,
     _PointAlpha, _LineAlpha, Plot,
@@ -1483,6 +1485,7 @@ class Coefficient(
 
 
 class Forest(
+    _StatResult,
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _PointAlpha, _LineAlpha, Plot,
 ):

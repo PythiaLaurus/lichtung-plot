@@ -811,3 +811,33 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
     matrix.render().svg(ordinary)
     run.output.svg(retained)
     assert ordinary.read_bytes() == retained.read_bytes()
+
+
+def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows():
+    from lichtung_plot.stats import SummaryField as F
+    point = lp.point_interval(category=[" A ", "B"], estimate=[2., None],
+                              lower=[1., None], upper=[4., None]).estimate_status(["estimated", "not_estimable"])
+    point.source_rows([80, 40]).category_order(["B", "A"]).size(600, 400)
+    result = point.stat_result()
+    assert list(result.values(F.X)) == ["B", " A "]
+    assert list(result.values(F.ESTIMATE)) == [None, 2.]
+    assert list(result.values(F.LOWER)) == [None, 1.]
+    assert result.domains()[0].source_rows == (40, 80)
+    assert list(result.domains()[0].keys) == ["B", " A "]
+    assert all([member.row_id for member in relation.members] == [40] for relation in result.members(F.ESTIMATE)[0].entries)
+    assert list(point.render_with_results().results[0].value.values(F.ESTIMATE)) == [None, 2.]
+
+    forest = lp.forest(term=["effect", "missing"], estimate=[2., None],
+                       lower=[1., None], upper=[4., None], reference=1.).scale("log10")
+    forest.estimate_status(["estimated", "not_estimable"]).size(600, 400)
+    r = forest.render_with_results().results[0].value
+    assert list(r.values(F.ESTIMATE)) == [2., None]
+    assert list(r.values(F.LOWER)) == [1., None]
+    assert list(r.values(F.UPPER)) == [4., None]
+    assert list(forest.stat_result().values(F.ESTIMATE)) == [2., None]
+    for supplied in (forest, point, lp.coefficient(term=["effect"], estimate=[3.])):
+        with pytest.raises(lp.DataError):
+            supplied.stat_result().values(F.N)
+    coefficient = lp.coefficient(term=["effect"], estimate=[3.])
+    with pytest.raises(lp.DataError):
+        coefficient.stat_result().values(F.LOWER)

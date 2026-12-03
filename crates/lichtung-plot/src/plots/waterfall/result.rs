@@ -72,6 +72,8 @@ impl super::PreparedWaterfall {
                     columns,
                     members: direct,
                     group: None,
+                    keys: None,
+                    rows: None,
                 },
                 StatDomainInput {
                     columns: vec![(
@@ -83,6 +85,8 @@ impl super::PreparedWaterfall {
                     )],
                     members: starts,
                     group: None,
+                    keys: None,
+                    rows: None,
                 },
                 StatDomainInput {
                     columns: vec![(
@@ -94,6 +98,8 @@ impl super::PreparedWaterfall {
                     )],
                     members: ends,
                     group: None,
+                    keys: None,
+                    rows: None,
                 },
             ],
         )

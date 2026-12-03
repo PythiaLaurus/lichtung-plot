@@ -16,6 +16,7 @@ use crate::Plot;
 
 #[cfg(test)]
 mod alpha_tests;
+mod result;
 
 #[derive(Debug)]
 pub(crate) struct PreparedEstimate {
@@ -705,6 +706,41 @@ pub(crate) fn axis_categories(
     Ok(labels)
 }
 
+fn model_values(
+    chart: &PlotDescription,
+    data: crate::data::PlotData<'_, '_>,
+    family: &str,
+    require_intervals: bool,
+) -> Result<(Vec<String>, Vec<Option<EstimateTuple>>), Error> {
+    let labels = axis_categories(chart, data, family)?;
+    let estimates = prepare_estimate_tuples(chart, data, family, require_intervals)?;
+    if labels.is_empty() || labels.len() != estimates.len() {
+        return Err(Error::Data(
+            format!(
+                "{family}: label, estimate, and interval columns must have equal non-zero lengths"
+            )
+            .into(),
+        ));
+    }
+    for (index, estimate) in estimates.iter().enumerate() {
+        if estimate.is_some_and(|tuple| {
+            tuple
+                .lower
+                .zip(tuple.upper)
+                .is_some_and(|(lower, upper)| lower > tuple.estimate || tuple.estimate > upper)
+        }) {
+            let source_row = data.source_row(index);
+            return Err(Error::Data(
+                format!(
+                    "{family}: source row {source_row} must satisfy lower <= estimate <= upper"
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok((labels, estimates))
+}
+
 #[expect(
     clippy::too_many_lines,
     clippy::type_complexity,
@@ -741,8 +777,7 @@ fn prepare_model<'a>(
         )
         .into());
     }
-    let labels = axis_categories(chart, data, family)?;
-    let estimates = prepare_estimate_tuples(chart, data, family, require_intervals)?;
+    let (labels, estimates) = model_values(chart, data, family, require_intervals)?;
     let has_intervals = chart.interval_bound_cols().is_some();
     if chart.estimate_labels_spec().is_some() && has_intervals {
         return Err(Error::Data(format!(
@@ -798,31 +833,7 @@ fn prepare_model<'a>(
         )
         .into());
     }
-    if labels.is_empty() || labels.len() != estimates.len() {
-        return Err(Error::Data(
-            format!(
-                "{family}: label, estimate, and interval columns must have equal non-zero lengths"
-            )
-            .into(),
-        )
-        .into());
-    }
     for (index, estimate) in estimates.iter().enumerate() {
-        if estimate.is_some_and(|tuple| {
-            tuple
-                .lower
-                .zip(tuple.upper)
-                .is_some_and(|(lower, upper)| lower > tuple.estimate || tuple.estimate > upper)
-        }) {
-            let source_row = data.source_row(index);
-            return Err(Error::Data(
-                format!(
-                    "{family}: source row {source_row} must satisfy lower <= estimate <= upper"
-                )
-                .into(),
-            )
-            .into());
-        }
         if estimate.is_none() && coefficient_significance[index].is_some() {
             return Err(Error::Data(
                 format!(

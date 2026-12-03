@@ -299,6 +299,8 @@ pub(crate) struct StatDomainInput {
     pub(crate) columns: Vec<(StatField, DataPayload)>,
     pub(crate) members: Vec<Option<SourceMembers>>,
     pub(crate) group: Option<GroupKey>,
+    pub(crate) keys: Option<crate::data::RawKeyValues>,
+    pub(crate) rows: Option<crate::data::SourceRows>,
 }
 
 impl StatResult {
@@ -314,6 +316,8 @@ impl StatResult {
                 columns,
                 members,
                 group: group.cloned(),
+                keys: None,
+                rows: None,
             }],
         )
     }
@@ -343,7 +347,22 @@ impl StatResult {
                 }
                 components.push(DataComponentInfo::scientific(field.name(), value)?);
             }
-            let reference = domains.push(owner, input.group.as_ref(), components, input.members)?;
+            let reference = DataDomainRef::scientific(owner, input.group.as_ref());
+            let mut info = DataDomainInfo::bound(
+                reference,
+                input.members.len(),
+                input.rows.as_ref(),
+                components,
+            );
+            if let Some(keys) = &input.keys {
+                if keys.len() != input.members.len() {
+                    return Err(Error::Render(
+                        "scientific member keys do not align with the result".into(),
+                    ));
+                }
+                info = info.with_keys(keys);
+            }
+            let reference = domains.push_info(info, input.members)?;
             for (field, value) in input.columns {
                 fields.push(StatFieldInfo {
                     field,

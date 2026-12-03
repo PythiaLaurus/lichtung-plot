@@ -649,6 +649,13 @@ common-normalization group weight and weighted density. The independent
 scientific operation selects the actual density region and group; it does not
 require fonts or numeric label formatting.
 
+Supplied estimate-family results retain the admitted original values,
+including null tuples for explicitly unavailable estimates. Category ordering
+changes the actual result-row ordering while preserving original keys and row
+IDs. Display transforms such as Forest's log10 projection do not replace the
+original estimate or interval values. Supplied estimates have no inferred
+sample count or undeclared interval.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.

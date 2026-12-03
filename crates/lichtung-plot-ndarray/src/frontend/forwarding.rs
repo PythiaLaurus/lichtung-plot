@@ -421,6 +421,9 @@ stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
 stat_result!(Raincloud, crate::plots::RaincloudGeometry);
+stat_result!(PointInterval, crate::stats::StatResult);
+stat_result!(Forest, crate::stats::StatResult);
+stat_result!(Coefficient, crate::stats::StatResult);
 
 macro_rules! density_group_result {
     ($kind:ident) => {

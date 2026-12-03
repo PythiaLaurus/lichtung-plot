@@ -2037,6 +2037,9 @@ owner_api! {
                 NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
                 NativePlot::Violin(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),
                 NativePlot::Raincloud(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Raincloud),
+                NativePlot::PointInterval(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Forest(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
+                NativePlot::Coefficient(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 _ => Err(core::Error::Data("this exact plot family does not produce the selected scientific result".into())),
             }
         })?;

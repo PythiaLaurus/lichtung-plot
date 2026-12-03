@@ -233,6 +233,11 @@ pub(crate) fn collect(
                     }
                 }
             }
+            PreparedFamily::Estimate { marks, .. } => {
+                let layer = primary(source, &panel)?;
+                let value = marks.scientific_result(registered.source, &layer)?;
+                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
+            }
             _ => {}
         }
     }
