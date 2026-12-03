@@ -896,6 +896,21 @@ impl Canvas {
         crate::operation::run(options, || self.freeze())
     }
 
+    /// Freeze the composed canvas and capture its same-operation scientific values.
+    pub fn render_with_results(&self) -> Result<crate::stats::RenderWithResults, Error> {
+        self.render_with_results_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Freeze its same-operation results with explicit resource options.
+    pub fn render_with_results_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::stats::RenderWithResults, Error> {
+        crate::operation::run(options, || {
+            crate::orchestrator::render_scene_with_results(RootSource::Canvas(self))
+        })
+    }
+
     fn freeze(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
@@ -1626,6 +1641,8 @@ impl Canvas {
         }
         let shared_guide = self.prepare_discrete_guides(&mut registry, slots, &operation)?;
         let plots = registry.finish()?;
+        let scientific_results =
+            crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;
         let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
             Ok((
                 plot.scope.id.clone(),
@@ -1687,6 +1704,7 @@ impl Canvas {
             next_candidate: std::cell::Cell::new(0),
             root_appearance,
             plots,
+            scientific_results,
             composition: PreparedComposition::Canvas(topology),
             census,
             root_text,

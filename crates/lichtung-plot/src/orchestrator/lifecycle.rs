@@ -25,13 +25,29 @@ use crate::theme::ResolvedTheme;
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
-    let frozen = crate::layout::plan_root(
+    plan_scene_captured(source, false).map(|(frozen, _)| frozen)
+}
+
+fn plan_scene_captured(
+    source: RootSource<'_>,
+    capture_results: bool,
+) -> Result<
+    (
+        crate::layout::FrozenRoot<TextReplayPlan>,
+        std::sync::Arc<[crate::stats::ScientificResultEntry]>,
+    ),
+    Error,
+> {
+    let mut results = std::sync::Arc::from([]);
+    let frozen = crate::layout::kernel::plan_root_with_results(
         source.request(),
+        capture_results,
         |stage| Root::prepare(source, stage),
         Root::measure,
         |root, size, plan, stage| {
             let _ = &root.census;
             size.dimensions()?;
+            results = root.scientific_results.clone();
             let verifier = root.sealed_verifier()?;
             super::capture_selected(root, plan, &verifier, stage)
         },
@@ -47,11 +63,34 @@ pub(crate) fn plan_scene(
         },
     )?;
     crate::operation::checkpoint()?;
-    Ok(frozen)
+    Ok((frozen, results))
 }
 
 pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::RenderedScene, Error> {
-    let frozen = plan_scene(source)?;
+    render_scene_captured(source, false).map(|(scene, _)| scene)
+}
+
+pub(crate) fn render_scene_with_results(
+    source: RootSource<'_>,
+) -> Result<crate::stats::RenderWithResults, Error> {
+    let (scene, results) = render_scene_captured(source, true)?;
+    Ok(crate::stats::RenderWithResults::new(
+        crate::Output::new(scene),
+        results,
+    ))
+}
+
+fn render_scene_captured(
+    source: RootSource<'_>,
+    capture_results: bool,
+) -> Result<
+    (
+        crate::scene::RenderedScene,
+        std::sync::Arc<[crate::stats::ScientificResultEntry]>,
+    ),
+    Error,
+> {
+    let (frozen, results) = plan_scene_captured(source, capture_results)?;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
     #[cfg(test)]
@@ -69,7 +108,7 @@ pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::Rende
     )?;
     let scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?;
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
-    Ok(scene)
+    Ok((scene, results))
 }
 
 #[expect(
@@ -236,6 +275,11 @@ pub(super) fn complete_plot_root<'src>(
             .transpose()?;
     }
     let plots = registry.finish()?;
+    let scientific_results = super::science::collect(
+        RootSource::Plot(source),
+        &plots,
+        &prepared_stage.operation(),
+    )?;
     let plot_intrinsics = crate::data::source::collect_source(plots.iter().map(|plot| {
         Ok((
             plot.scope.id.clone(),
@@ -311,6 +355,7 @@ pub(super) fn complete_plot_root<'src>(
         next_candidate: std::cell::Cell::new(0),
         operation: prepared_stage.operation(),
         plots,
+        scientific_results,
         plot_intrinsics,
         composition,
         composition_intrinsics: if source.has_facets() {

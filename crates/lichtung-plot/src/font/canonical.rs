@@ -1362,6 +1362,7 @@ impl SealedTextVerifier<'_> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct OperationContext {
+    captures_results: bool,
     // Shared by clones independently of accounting and mutable cache contents.
     identity: Arc<()>,
     pub(crate) palette_cache: Arc<Mutex<crate::theme::PaletteCache>>,
@@ -1425,7 +1426,16 @@ impl OperationContext {
     }
 
     pub(crate) fn new() -> Self {
+        Self::with_results(false)
+    }
+
+    pub(crate) const fn captures_results(&self) -> bool {
+        self.captures_results
+    }
+
+    pub(crate) fn with_results(captures_results: bool) -> Self {
         Self {
+            captures_results,
             identity: Arc::new(()),
             palette_cache: Arc::default(),
             fonts: Arc::default(),

@@ -1,0 +1,376 @@
+//! Owning scientific fields and same-operation result records.
+
+use std::sync::Arc;
+
+use crate::{
+    data::{
+        DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataValueType, GroupKey,
+        MemberAddress, SourceMembers,
+    },
+    elements::ElementRef,
+    errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
+    layout::PanelPath,
+    Error, Output, Result,
+};
+
+macro_rules! fields {
+    ($name:ident { $($variant:ident => $field:literal),+ $(,)? }) => {
+        #[doc = concat!("Fields produced by ", stringify!($name), "'s scientific family.")]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum $name {
+            $(#[doc = concat!("Actual ", $field, " field.")] $variant,)+
+        }
+
+        impl $name {
+            /// Stable field spelling within this scientific family.
+            pub const fn name(self) -> &'static str {
+                match self { $(Self::$variant => $field,)+ }
+            }
+            /// Resolve a canonical field spelling for a typed language binding.
+            #[doc(hidden)]
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name { $($field => Some(Self::$variant),)+ _ => None }
+            }
+        }
+    };
+}
+
+fields!(BinField {
+    Lower => "lower", Upper => "upper", Center => "center", Width => "width",
+    Count => "count", Mass => "mass", Probability => "probability",
+    Frequency => "frequency", Percent => "percent", Density => "density",
+});
+
+/// A reference to a scientific output field, separate from original input roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum StatField {
+    /// An actual histogram/bin field.
+    Bin(BinField),
+}
+
+impl From<BinField> for StatField {
+    fn from(value: BinField) -> Self {
+        Self::Bin(value)
+    }
+}
+
+impl StatField {
+    /// Field spelling within its own scientific family.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Bin(field) => field.name(),
+        }
+    }
+}
+
+/// An actual field in an owning scientific result.
+#[derive(Debug, Clone)]
+pub struct StatFieldInfo {
+    field: StatField,
+    domain: DataDomainRef,
+    value_type: DataValueType,
+}
+
+impl StatFieldInfo {
+    /// Typed producer field.
+    pub const fn field(&self) -> StatField {
+        self.field
+    }
+    /// Actual output domain containing this field.
+    pub const fn domain(&self) -> &DataDomainRef {
+        &self.domain
+    }
+    /// Canonical field spelling.
+    pub fn name(&self) -> &'static str {
+        self.field.name()
+    }
+    /// Actual native values held by the field.
+    pub const fn value_type(&self) -> DataValueType {
+        self.value_type
+    }
+}
+
+/// Storage shared by statistical fields and family-specific owning results.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ResultDomains {
+    infos: Vec<DataDomainInfo>,
+    relations: Vec<Arc<[Option<SourceMembers>]>>,
+}
+
+impl ResultDomains {
+    pub(crate) fn push(
+        &mut self,
+        owner: &ElementRef,
+        group: Option<&GroupKey>,
+        components: Vec<DataComponentInfo>,
+        members: Vec<Option<SourceMembers>>,
+    ) -> Result<DataDomainRef> {
+        let reference = DataDomainRef::scientific(owner, group);
+        if components
+            .iter()
+            .any(|component| component.shape() != Some(&[members.len()]))
+        {
+            return Err(Error::Render(
+                "scientific result components do not align with their domain".into(),
+            ));
+        }
+        crate::data::source::reserve_source(&mut self.infos, 1)?;
+        crate::data::source::reserve_source(&mut self.relations, 1)?;
+        self.infos.push(DataDomainInfo::bound(
+            reference.clone(),
+            members.len(),
+            None,
+            components,
+        ));
+        self.relations.push(members.into());
+        Ok(reference)
+    }
+
+    pub(crate) fn infos(&self) -> &[DataDomainInfo] {
+        &self.infos
+    }
+
+    fn index(&self, domain: &DataDomainRef) -> Result<usize> {
+        self.infos
+            .iter()
+            .position(|info| info.reference() == domain)
+            .ok_or_else(|| {
+                use crate::errors::DiagnosticReference;
+                Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::StaleReference {
+                            reference: Box::new(DiagnosticReference::Domain(domain.clone())),
+                            current: None,
+                        },
+                        "scientific result domain is foreign to this owning result",
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+                )
+            })
+    }
+
+    pub(crate) fn members_in(
+        &self,
+        domain: &DataDomainRef,
+        address: &MemberAddress,
+    ) -> Result<Option<SourceMembers>> {
+        let index = self.index(domain)?;
+        let slot = self.infos[index].resolve(address)?;
+        Ok(self.relations[index][slot].clone())
+    }
+
+    pub(crate) fn members(&self, address: &MemberAddress) -> Result<Option<SourceMembers>> {
+        use crate::errors::DiagnosticReference;
+        let [domain] = self.infos.as_slice() else {
+            return Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::Ambiguous {
+                        candidates: self
+                            .infos
+                            .iter()
+                            .map(|info| DiagnosticReference::Domain(info.reference().clone()))
+                            .collect(),
+                    },
+                    "scientific result has no unique domain; select an actual domain",
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+            ));
+        };
+        self.members_in(domain.reference(), address)
+    }
+}
+
+/// Capture a finite scientific numeric column using native storage admission.
+pub(crate) fn numeric_column(
+    name: &str,
+    values: impl Iterator<Item = f64>,
+) -> Result<crate::NumericValues> {
+    let values = crate::data::source::collect_source(values.map(Ok))?;
+    crate::operation::memory(values.len() as u128 * std::mem::size_of::<f64>() as u128)?;
+    Ok(crate::NumericValues::new(name, values))
+}
+
+/// Capture a real nullable scientific field, preserving missingness.
+pub(crate) fn nullable_column(
+    name: &str,
+    values: impl Iterator<Item = Option<f64>>,
+) -> Result<crate::NumericValues> {
+    let values = crate::data::source::collect_source(values.map(Ok))?;
+    crate::operation::memory(
+        values.len() as u128
+            * (std::mem::size_of::<f64>() + std::mem::size_of::<Option<f64>>()) as u128,
+    )?;
+    Ok(crate::NumericValues::nullable(name, values))
+}
+
+#[derive(Debug)]
+struct StatData {
+    fields: Vec<StatFieldInfo>,
+    values: Vec<DataPayload>,
+    domains: ResultDomains,
+}
+
+/// An immutable result of one scientific preparation, with real field domains.
+#[derive(Debug, Clone)]
+pub struct StatResult(Arc<StatData>);
+
+impl StatResult {
+    pub(crate) fn single_domain(
+        owner: &ElementRef,
+        group: Option<&GroupKey>,
+        columns: Vec<(StatField, DataPayload)>,
+        members: Vec<Option<SourceMembers>>,
+    ) -> Result<Self> {
+        let mut components = Vec::new();
+        let mut fields = Vec::new();
+        let mut values = Vec::new();
+        crate::data::source::reserve_source(&mut components, columns.len())?;
+        crate::data::source::reserve_source(&mut fields, columns.len())?;
+        crate::data::source::reserve_source(&mut values, columns.len())?;
+        for (field, value) in &columns {
+            if columns
+                .iter()
+                .filter(|(candidate, _)| candidate == field)
+                .count()
+                != 1
+            {
+                return Err(Error::Render("duplicate field in scientific result".into()));
+            }
+            components.push(DataComponentInfo::scientific(field.name(), value)?);
+        }
+        let mut domains = ResultDomains::default();
+        let reference = domains.push(owner, group, components, members)?;
+        for (field, value) in columns {
+            fields.push(StatFieldInfo {
+                field,
+                domain: reference.clone(),
+                value_type: value.value_type(),
+            });
+            values.push(value);
+        }
+        Ok(Self(crate::data::source::source_arc(StatData {
+            fields,
+            values,
+            domains,
+        })?))
+    }
+
+    pub(crate) fn result_domains(&self) -> &ResultDomains {
+        &self.0.domains
+    }
+
+    /// Actual output field descriptions, in producer order.
+    pub fn fields(&self) -> &[StatFieldInfo] {
+        &self.0.fields
+    }
+
+    /// Actual scientific domains; no domain is inferred from equal lengths.
+    pub fn domains(&self) -> &[DataDomainInfo] {
+        self.0.domains.infos()
+    }
+
+    fn field_index(&self, field: StatField) -> Result<usize> {
+        self.0
+            .fields
+            .iter()
+            .position(|info| info.field == field)
+            .ok_or_else(|| {
+                Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::UnknownKey { key: None },
+                        format!("scientific result has no {field:?} field"),
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+                )
+            })
+    }
+
+    /// Read the actual owning native field, without a scientific calculation.
+    pub fn values(&self, field: impl Into<StatField>) -> Result<&DataPayload> {
+        Ok(&self.0.values[self.field_index(field.into())?])
+    }
+
+    /// Per-member source relations of this field's actual output domain.
+    pub fn get_members(&self, field: impl Into<StatField>) -> Result<&[Option<SourceMembers>]> {
+        let field = &self.0.fields[self.field_index(field.into())?];
+        let index = self.0.domains.index(field.domain())?;
+        Ok(&self.0.domains.relations[index])
+    }
+
+    /// Read a member's source relation within its actual scientific domain.
+    pub fn members_in(
+        &self,
+        domain: &DataDomainRef,
+        address: impl Into<MemberAddress>,
+    ) -> Result<Option<SourceMembers>> {
+        self.0.domains.members_in(domain, &address.into())
+    }
+}
+
+/// The actual scientific value produced by a supported family.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum ScientificResult {
+    /// Actual prepared histogram bins and optional auxiliary geometry.
+    Histogram(crate::plots::HistogramResult),
+}
+
+/// A scientific value associated with its actual panel and consuming layers.
+#[derive(Debug, Clone)]
+pub struct ScientificResultEntry {
+    panel: PanelPath,
+    layers: Arc<[ElementRef]>,
+    group: Option<GroupKey>,
+    value: ScientificResult,
+}
+
+impl ScientificResultEntry {
+    pub(crate) fn new(layer: ElementRef, group: Option<GroupKey>, value: ScientificResult) -> Self {
+        Self {
+            panel: layer.panel().clone(),
+            layers: Arc::from([layer]),
+            group,
+            value,
+        }
+    }
+
+    /// Actual panel of this producer.
+    pub const fn panel(&self) -> &PanelPath {
+        &self.panel
+    }
+    /// Actual consuming declarations.
+    pub fn layers(&self) -> &[ElementRef] {
+        &self.layers
+    }
+    /// Actual group key, if a single group is represented.
+    pub const fn group(&self) -> Option<&GroupKey> {
+        self.group.as_ref()
+    }
+    /// The prepared scientific value.
+    pub const fn value(&self) -> &ScientificResult {
+        &self.value
+    }
+}
+
+/// One successful frozen figure and the scientific values from that preparation.
+#[derive(Clone)]
+pub struct RenderWithResults {
+    output: Output,
+    results: Arc<[ScientificResultEntry]>,
+}
+
+impl RenderWithResults {
+    pub(crate) fn new(output: Output, results: Arc<[ScientificResultEntry]>) -> Self {
+        Self { output, results }
+    }
+    /// The ordinary independently reusable frozen output.
+    pub const fn output(&self) -> &Output {
+        &self.output
+    }
+    /// Actual scientific results in occurrence order.
+    pub fn results(&self) -> &[ScientificResultEntry] {
+        &self.results
+    }
+}

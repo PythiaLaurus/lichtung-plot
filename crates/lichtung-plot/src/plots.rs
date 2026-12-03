@@ -10,6 +10,7 @@ pub(crate) mod distribution_sample;
 pub(crate) mod dumbbell;
 pub(crate) mod heatmap;
 pub(crate) mod histogram;
+pub use histogram::HistogramResult;
 pub(crate) mod horizontal_bar;
 pub(crate) mod interaction;
 pub(crate) mod interval_estimate;

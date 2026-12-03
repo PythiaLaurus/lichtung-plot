@@ -30,6 +30,8 @@ from ._native import (
     ConfidenceInterval,
     ContinuousColorScale,
     HistogramGeometry,
+    HistogramResult,
+    RenderWithResults,
     InteractionStyle,
     Labels,
     NumericFormat,
@@ -432,6 +434,10 @@ class Plot(_Handle):
     def render(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
         return self._owner.render(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+
+    def render_with_results(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> RenderWithResults:
+        """Freeze the figure and retain its scientific values from the same preparation."""
+        return self._owner.render_with_results(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
     def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
         return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
@@ -1272,6 +1278,10 @@ class Histogram(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> HistogramResult:
+        """Prepare histogram science without fonts, layout, or rendering."""
+        return self._owner.histogram_stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+
     def get_geometry(self) -> HistogramGeometry | None:
         """Return owned supplied components, if this histogram uses supplied bins."""
         return self._owner.get_histogram_geometry()
@@ -1738,6 +1748,13 @@ def scatter(
 
 @overload
 def histogram(
+    *, geometry: HistogramGeometry,
+    value_label: TextInput = ..., density_label: TextInput = ...,
+) -> Histogram: ...
+
+
+@overload
+def histogram(
     data: _DataSource | None = None, *, samples: _NumericInput,
 ) -> Histogram: ...
 
@@ -1757,6 +1774,7 @@ def histogram(
 
 def histogram(
     data: _DataSource | None = None, *,
+    geometry: HistogramGeometry | None = None,
     samples: _NumericInput = cast("_NumericInput", _UNSET),
     bin_lower: _NumericInput = cast("_NumericInput", _UNSET),
     bin_upper: _NumericInput = cast("_NumericInput", _UNSET),
@@ -1775,7 +1793,7 @@ def histogram(
     density_label: TextInput = cast(TextInput, _UNSET),
 ) -> Histogram:
     return Histogram._from_owner(_native._PlotOwner.histogram(
-        data, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
+        data, geometry=geometry, samples=samples, bin_lower=bin_lower, bin_upper=bin_upper,
         bin_height=bin_height, bin_stat=bin_stat, kde_x=kde_x, kde_y=kde_y, rug_x=rug_x,
         rug_baseline=rug_baseline, rug_top=rug_top, kde_data=kde_data,
         rug_data=rug_data, value_dimension=value_dimension, height_dimension=height_dimension,
@@ -2503,6 +2521,10 @@ class Canvas:
     def render(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
         return self._owner.render(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+
+    def render_with_results(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> RenderWithResults:
+        """Freeze the figure and retain its scientific values from the same preparation."""
+        return self._owner.render_with_results(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
     def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
         return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)

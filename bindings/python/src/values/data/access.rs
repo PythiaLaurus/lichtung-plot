@@ -3,8 +3,9 @@
 use lichtung_plot::{
     data::{
         self, AxisValues, ComponentPathPart, DataComponentInfo, DataDomainInfo, DataDomainRef,
-        DataPayload, DataRole, DataRoleInfo, DataRoleRef, DataSelector, DataValue, MemberAddress,
-        NamedNumericValues, SourceMember, SourceMembers, SourceMembersEntry, VariableValues,
+        DataPayload, DataRole, DataRoleInfo, DataRoleRef, DataSelector, DataValue, GroupKey,
+        MemberAddress, NamedNumericValues, SourceMember, SourceMembers, SourceMembersEntry,
+        VariableValues,
     },
     elements::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerSlot},
     layout::{FacetCell, MarginalRegion, PanelPath},
@@ -46,6 +47,7 @@ macro_rules! reference {
     };
 }
 
+reference!(PyGroupKey, "GroupKey", "lichtung_plot.data", GroupKey);
 reference!(PyFacetCell, "FacetCell", "lichtung_plot.layout", FacetCell);
 reference!(PyPanelPath, "PanelPath", "lichtung_plot.layout", PanelPath);
 reference!(
@@ -129,6 +131,49 @@ record!(
     "lichtung_plot.data",
     NamedNumericValues
 );
+
+#[pymethods]
+impl PyGroupKey {
+    #[staticmethod]
+    fn single(key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: GroupKey::single(capture_key(key)?),
+        })
+    }
+
+    #[staticmethod]
+    fn tuple(keys: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let keys = keys
+            .try_iter()?
+            .map(|key| capture_key(&key?))
+            .collect::<PyResult<Vec<_>>>()?;
+        Ok(Self {
+            native: GroupKey::tuple(keys),
+        })
+    }
+
+    #[getter]
+    fn keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .keys()
+                .iter()
+                .map(|key| key_object(py, key))
+                .collect::<PyResult<Vec<_>>>()?,
+        )
+    }
+}
+
+pub(in crate::values) fn member_address(at: &Bound<'_, PyAny>) -> PyResult<MemberAddress> {
+    if let Ok(address) = at.extract::<PyRef<'_, PyMemberAddress>>() {
+        Ok(address.native.clone())
+    } else if at.is_instance_of::<PyTuple>() {
+        Ok(MemberAddress::Index(index_tuple(at)?))
+    } else {
+        Ok(MemberAddress::Slot(nonnegative_index(at)?))
+    }
+}
 
 fn nonnegative_index(value: &Bound<'_, PyAny>) -> PyResult<usize> {
     if value.is_instance_of::<PyBool>() || !value.is_instance_of::<PyInt>() {
@@ -424,6 +469,13 @@ impl PyDataDomainRef {
             .owner()
             .cloned()
             .map(|native| PyElementRef { native })
+    }
+    #[getter]
+    fn group_key(&self) -> Option<PyGroupKey> {
+        self.native
+            .group_key()
+            .cloned()
+            .map(|native| PyGroupKey { native })
     }
 }
 
@@ -907,7 +959,10 @@ impl PyVariableValues {
     }
 }
 
-fn payload_object(py: Python<'_>, value: &DataPayload) -> PyResult<Py<PyAny>> {
+pub(in crate::values) fn payload_object(
+    py: Python<'_>,
+    value: &DataPayload,
+) -> PyResult<Py<PyAny>> {
     use crate::values::{
         histogram::{PyHistogramKde, PyRaincloudGeometry},
         PyAlphaEncoding, PyHistogramGeometry,
@@ -1079,13 +1134,7 @@ impl PyDataValue {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let address = if let Ok(address) = at.extract::<PyRef<'_, PyMemberAddress>>() {
-            address.native.clone()
-        } else if at.is_instance_of::<PyTuple>() {
-            MemberAddress::Index(index_tuple(at)?)
-        } else {
-            MemberAddress::Slot(nonnegative_index(at)?)
-        };
+        let address = member_address(at)?;
         let members = match domain {
             Some(domain) => self.native.members_in(&domain.native, address),
             None => self.native.members(address),
@@ -1097,6 +1146,7 @@ impl PyDataValue {
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyGroupKey>()?;
     module.add_class::<PyFacetCell>()?;
     module.add_class::<PyPanelPath>()?;
     module.add_class::<PyElementRef>()?;

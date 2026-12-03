@@ -21,12 +21,13 @@ mod output;
 pub(crate) mod plan;
 pub(crate) mod registration;
 pub(crate) mod root;
+pub(crate) mod science;
 mod validation;
 
 pub(crate) use artifacts::write_atomic;
 pub(crate) use backend::{capture_calls, validate_text_replay_plan, TextReplayPlan};
 pub(crate) use facets::text_census_labels as facet_text_census_labels;
-pub(crate) use lifecycle::{capture_selected, plan_scene, render_scene};
+pub(crate) use lifecycle::{capture_selected, plan_scene, render_scene, render_scene_with_results};
 
 #[cfg(test)]
 thread_local! {

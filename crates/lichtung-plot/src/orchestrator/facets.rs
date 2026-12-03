@@ -6,6 +6,7 @@ use std::fmt::Write;
 use super::plan::{MeasuredOwnedPlan, MeasuredRootContent};
 #[cfg(test)]
 use super::registration::PlotOccurrenceId;
+use super::registration::RowSelection;
 use super::root::{GridSlot, PreparedFacetTopology, Root};
 #[cfg(test)]
 use crate::builder::Plot;
@@ -37,6 +38,18 @@ thread_local! {
         [(f64, f64); 2],
         [crate::layout::RangeProvenance; 2],
     )>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub(super) fn scientific_rows(
+    source: &PlotDescription,
+    cell: &crate::layout::FacetCell,
+) -> Result<RowSelection, Error> {
+    let selectors = data::facet_selectors(source)?;
+    let (_, panels) = data::extract_facet_rows(source, selectors)?;
+    panels
+        .into_iter()
+        .find_map(|(_, actual, rows)| (actual == *cell).then_some(rows))
+        .ok_or_else(|| Error::Data("selected facet has no scientific observations".into()))
 }
 
 #[cfg(test)]

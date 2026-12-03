@@ -22,6 +22,21 @@ impl<K: crate::kind::Marker> Plot<K> {
         operation::run(options, || self.freeze())
     }
 
+    /// Freeze the figure and capture its scientific values from the same preparation.
+    pub fn render_with_results(&self) -> Result<crate::stats::RenderWithResults, Error> {
+        self.render_with_results_with_operation(&OperationOptions::default())
+    }
+
+    /// Freeze with same-operation scientific results and explicit resource options.
+    pub fn render_with_results_with_operation(
+        &self,
+        options: &OperationOptions,
+    ) -> Result<crate::stats::RenderWithResults, Error> {
+        operation::run(options, || {
+            super::render_scene_with_results(super::root::RootSource::Plot(self.description()))
+        })
+    }
+
     fn freeze(&self) -> Result<Output, Error> {
         Ok(Output::new(super::render_scene(
             super::root::RootSource::Plot(self.description()),

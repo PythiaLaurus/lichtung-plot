@@ -418,3 +418,33 @@ fn original_data_roles_retain_adapter_lookup_and_own_values() {
     drop(frame);
     assert_eq!(layer.numeric(DataRole::Y).unwrap().get(1), Some(Some(4.)));
 }
+
+#[test]
+fn histogram_result_preserves_bound_source_and_native_result_identity() {
+    use crate::{
+        data::{DataPayload, DataRole},
+        plots::HistogramResult,
+        stats::{BinField, HistogramBins, ScientificResult},
+    };
+    let source = df!("measurement" => [0., 0.5, 3.]).unwrap();
+    let plot = crate::Histogram::from_data(&source, "measurement").unwrap();
+    let plot = plot.bins(HistogramBins::Count(3));
+    let actual = plot.data(DataRole::Samples).unwrap();
+    let result: HistogramResult = plot.stat_result().unwrap();
+    let DataPayload::Integer(counts) = result.bins().values(BinField::Count).unwrap() else {
+        panic!("exact count")
+    };
+    assert_eq!(counts.len(), 3);
+    let members = result.bins().get_members(BinField::Count).unwrap()[0]
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        members.entries()[0].source().reference(),
+        actual.info().source().unwrap()
+    );
+    let run = plot.render_with_results().unwrap();
+    assert!(matches!(
+        run.results()[0].value(),
+        ScientificResult::Histogram(_)
+    ));
+}

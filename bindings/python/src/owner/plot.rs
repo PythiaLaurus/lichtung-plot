@@ -1325,12 +1325,13 @@ owner_api! {
     }
 
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, samples, bin_lower, bin_upper, bin_height, bin_stat,
+    #[pyo3(signature = (data=None, *, geometry=None, samples, bin_lower, bin_upper, bin_height, bin_stat,
         kde_x, kde_y, rug_x, rug_baseline, rug_top, kde_data, rug_data,
         value_dimension, height_dimension, value_label, density_label, unset))]
     #[allow(clippy::too_many_arguments, reason = "supplied bins and optional independent component contexts with real Text labels")]
     fn histogram(
         data: Option<&Bound<'_, PyAny>>,
+        geometry: Option<&PyHistogramGeometry>,
         samples: &Bound<'_, PyAny>,
         bin_lower: &Bound<'_, PyAny>,
         bin_upper: &Bound<'_, PyAny>,
@@ -1363,10 +1364,25 @@ owner_api! {
         } else {
             Some(policy::histogram_stat(bin_stat.extract::<&str>()?)?)
         };
-        let mut prepared = input::histogram(data, input::HistogramArgs {
-            samples, bin_lower, bin_upper, bin_height, bin_stat, value_dimension, height_dimension,
-            kde_data, kde_x, kde_y, rug_data, rug_x, rug_baseline, rug_top, unset,
-        })?;
+        let mut prepared = if let Some(geometry) = geometry {
+            if data.is_some_and(|data| !data.is_none())
+                || kde_data.is_some_and(|data| !data.is_none())
+                || rug_data.is_some_and(|data| !data.is_none())
+                || [samples, bin_lower, bin_upper, bin_height, kde_x, kde_y, rug_x, rug_baseline, rug_top].iter().any(|value| !value.is(unset))
+                || bin_stat.is_some() || value_dimension.is_some() || height_dimension.is_some()
+            {
+                return Err(PyTypeError::new_err("geometry is exclusive with histogram samples and component inputs"));
+            }
+            input::Prepared {
+                config: input::Config { native: core::Plot::histogram(core::plots::HistogramInput::geometry(geometry.native.clone())), origin: input::Origin::Core },
+                roots: input::InputRoots::default(),
+            }
+        } else {
+            input::histogram(data, input::HistogramArgs {
+                samples, bin_lower, bin_upper, bin_height, bin_stat, value_dimension, height_dimension,
+                kde_data, kde_x, kde_y, rug_data, rug_x, rug_baseline, rug_top, unset,
+            })?
+        };
         prepared.config = prepared.config.map_native(|plot| {
             let plot = apply_label!(plot, value_label, x_label, clear_x_label_style, clear_x_label_layout);
             apply_label!(plot, density_label, y_label, clear_y_label_style, clear_y_label_layout)
@@ -1956,6 +1972,30 @@ owner_api! {
         work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(PyOutput::new)
+    }
+
+    #[pyo3(signature = (*, cancel=None, memory_limit_bytes=None, work_limit=None))]
+    fn render_with_results(
+        slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>, work_limit: Option<u64>,
+    ) -> PyResult<values::results::PyRenderWithResults> {
+        let native = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
+        Ok(values::results::PyRenderWithResults { native })
+    }
+
+    #[pyo3(signature = (*, panel=None, cancel=None, memory_limit_bytes=None, work_limit=None))]
+    fn histogram_stat_result(
+        slf: &Bound<'_, Self>, panel: Option<&values::data::access::PyPanelPath>,
+        cancel: Option<PyRef<'_, PyCancelToken>>, memory_limit_bytes: Option<u64>, work_limit: Option<u64>,
+    ) -> PyResult<values::results::PyHistogramResult> {
+        let panel = panel.map_or_else(core::layout::PanelPath::root, |panel| panel.native.clone());
+        let native = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), move |native, options| {
+            match native {
+                NativePlot::Histogram(config) => config.native.stat_result_in_with_operation(&panel, options),
+                _ => Err(core::Error::Data("this exact plot family does not produce histogram results".into())),
+            }
+        })?;
+        Ok(values::results::PyHistogramResult { native })
     }
 
     #[pyo3(signature = (path, *, preserve_text = false, cancel = None, memory_limit_bytes = None, work_limit = None))]

@@ -47,6 +47,7 @@ pub(crate) struct Root<'src> {
     pub(crate) next_candidate: Cell<usize>,
     pub(crate) root_appearance: ResolvedTheme,
     pub(crate) plots: Vec<PlotRegistration<'src>>,
+    pub(crate) scientific_results: std::sync::Arc<[crate::stats::ScientificResultEntry]>,
     pub(crate) composition: PreparedComposition,
     pub(crate) census: crate::layout::PreparedTextCensus,
     pub(crate) root_text: RootTitleBlockIntrinsics,

@@ -1,4 +1,4 @@
-//! Display-only statistics submodules.
+//! Scientific computations, policies and owning results.
 
 use statrs::distribution::{ContinuousCDF, StudentsT};
 
@@ -6,6 +6,11 @@ use statrs::distribution::{ContinuousCDF, StudentsT};
 pub mod distribution;
 /// OLS regression and related fit-line primitives.
 pub mod regression;
+pub(crate) mod results;
+pub use results::{
+    BinField, RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
+    StatResult,
+};
 
 pub(crate) fn student_t_critical_975(df: usize) -> Result<f64, &'static str> {
     student_t_critical(df, 0.95)

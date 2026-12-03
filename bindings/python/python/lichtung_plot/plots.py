@@ -5,6 +5,7 @@ from enum import Enum as _Enum
 from ._native import (
     RaincloudGeometry,
     HistogramBinsData,
+    HistogramResult,
     HistogramGeometry,
     HistogramKde,
     HistogramRugData,
@@ -79,6 +80,7 @@ __all__ = [
     "Heatmap",
     "Histogram",
     "HistogramBinsData",
+    "HistogramResult",
     "HistogramGeometry",
     "HistogramKde",
     "HistogramRugData",

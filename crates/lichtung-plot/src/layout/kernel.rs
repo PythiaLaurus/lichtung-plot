@@ -745,12 +745,27 @@ pub(crate) fn root_dimension(value: f64) -> Result<u32, Error> {
 }
 
 /// Prepare once, coordinate at most eight complete rounds, then freeze once.
+#[cfg(test)]
+pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
+    request: RootRequest,
+    prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
+    measure: impl FnMut(
+        &Prepared,
+        RootRequest,
+        &mut FeedbackRound,
+    ) -> Result<MeasuredLayout<Plan>, Error>,
+    finalize: impl FnOnce(&Prepared, RootSize, Plan, &mut FinalStage<'_>) -> Result<FinalPlan, Error>,
+) -> Result<FrozenRoot<FinalPlan>, Error> {
+    plan_root_with_results(request, false, prepare, measure, finalize)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
 )]
-pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
+pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
     request: RootRequest,
+    capture_results: bool,
     prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
     mut measure: impl FnMut(
         &Prepared,
@@ -763,7 +778,7 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     request.validate()?;
     operation::phase(OperationPhase::Prepare)?;
     let mut assigned = request;
-    let mut resources = crate::font::canonical::OperationContext::new();
+    let mut resources = crate::font::canonical::OperationContext::with_results(capture_results);
     let mut reservations = ReservationDriver::new();
     let mut prepared_stage = PreparedStage {
         resources: &mut resources,

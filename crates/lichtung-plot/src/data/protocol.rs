@@ -70,6 +70,11 @@ enum DomainIdentity {
         slot: DomainSlot,
         revision: InstanceId,
     },
+    Scientific {
+        owner: ElementRef,
+        group: Option<super::GroupKey>,
+        identity: InstanceId,
+    },
     Source {
         capture: DataSourceRef,
         coordinate: SourceCoordinate,
@@ -97,6 +102,22 @@ impl DataDomainRef {
         })
     }
 
+    pub(crate) fn scientific(owner: &ElementRef, group: Option<&super::GroupKey>) -> Self {
+        Self(DomainIdentity::Scientific {
+            owner: owner.clone(),
+            group: group.cloned(),
+            identity: InstanceId::new(),
+        })
+    }
+
+    /// Actual group associated with this independent result domain.
+    pub fn group_key(&self) -> Option<&super::GroupKey> {
+        match &self.0 {
+            DomainIdentity::Scientific { group, .. } => group.as_ref(),
+            _ => None,
+        }
+    }
+
     fn same_position(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (
@@ -114,7 +135,9 @@ impl DataDomainRef {
     /// The actual declaring layer, absent for an independent original source.
     pub fn owner(&self) -> Option<&ElementRef> {
         match &self.0 {
-            DomainIdentity::Bound { owner, .. } => Some(owner),
+            DomainIdentity::Bound { owner, .. } | DomainIdentity::Scientific { owner, .. } => {
+                Some(owner)
+            }
             DomainIdentity::Source { .. } => None,
         }
     }
@@ -197,7 +220,7 @@ pub struct DataComponentInfo {
     shape: Arc<[usize]>,
     nullable: bool,
     has_nulls: bool,
-    relation: SourceRelation,
+    relation: Option<SourceRelation>,
 }
 
 impl DataComponentInfo {
@@ -222,11 +245,11 @@ impl DataComponentInfo {
             shape: Arc::from([length]),
             nullable,
             has_nulls,
-            relation: SourceRelation {
+            relation: Some(SourceRelation {
                 source: source.clone(),
                 field: field.cloned(),
                 length,
-            },
+            }),
         }
     }
 
@@ -312,6 +335,36 @@ impl DataComponentInfo {
         )
     }
 
+    pub(crate) fn scientific(name: &str, value: &DataPayload) -> Result<Self> {
+        let (semantic, length, has_nulls) = match value {
+            DataPayload::Numeric(values) => (values.name(), values.len(), values.has_nulls()),
+            DataPayload::Integer(values) => (
+                values.name(),
+                values.len(),
+                values.iter().any(|v| v.is_none()),
+            ),
+            DataPayload::Category(values) => (values.name(), values.len(), values.has_nulls()),
+            DataPayload::RawKeys(values) => (
+                values.name(),
+                values.len(),
+                values.iter().any(|v| v.is_none()),
+            ),
+            DataPayload::Boolean(values) => (values.name(), values.len(), values.has_nulls()),
+            _ => return Err(Error::Render("unsupported scientific field payload".into())),
+        };
+        Ok(Self {
+            path: Arc::from([ComponentPathPart::Field(super::source::copy_source_string(
+                name,
+            )?)]),
+            name: Some(super::source::copy_source_string(semantic)?),
+            value_type: value.value_type(),
+            shape: Arc::from([length]),
+            nullable: true,
+            has_nulls,
+            relation: None,
+        })
+    }
+
     /// The actual native getter path.
     pub fn path(&self) -> &[ComponentPathPart] {
         &self.path
@@ -346,7 +399,9 @@ impl DataComponentInfo {
     }
     /// Actual captured source selections of this component.
     pub fn sources(&self) -> &[DataSourceInfo] {
-        std::slice::from_ref(self.relation.source.info())
+        self.relation
+            .as_ref()
+            .map_or(&[], |relation| std::slice::from_ref(relation.source.info()))
     }
 }
 
@@ -410,7 +465,7 @@ impl DataDomainInfo {
         clippy::too_many_lines,
         reason = "the original member address resolves once with its exact typed failure"
     )]
-    fn resolve(&self, address: &MemberAddress) -> Result<usize> {
+    pub(crate) fn resolve(&self, address: &MemberAddress) -> Result<usize> {
         let mut context = ErrorContext::new()
             .with_operation(OperationPhase::Check)
             .with_member(address.clone());
@@ -905,6 +960,79 @@ pub struct SourceMembers {
 }
 
 impl SourceMembers {
+    pub(crate) fn from_slots(
+        values: &[&DataValue],
+        slots: impl IntoIterator<Item = usize> + Clone,
+    ) -> Result<Self> {
+        let mut domains = Vec::new();
+        for value in values {
+            let domain = value.info.domain().ok_or_else(|| {
+                Error::Render("scientific input has no unique member domain".into())
+            })?;
+            domains.push(
+                value
+                    .info
+                    .domains
+                    .iter()
+                    .find(|info| info.reference() == domain)
+                    .expect("actual original domain"),
+            );
+        }
+        Self::from_domains(&domains, slots)
+    }
+
+    pub(crate) fn from_domains(
+        domains: &[&DataDomainInfo],
+        slots: impl IntoIterator<Item = usize>,
+    ) -> Result<Self> {
+        let mut entries: Vec<(SourceMembersEntry, Vec<SourceMember>)> = Vec::new();
+        for (index, slot) in slots.into_iter().enumerate() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            for domain in domains {
+                domain.resolve(&MemberAddress::Slot(slot))?;
+                for component in domain.components() {
+                    crate::operation::work(1)?;
+                    let Some(entry) = component.origin(domain, slot) else {
+                        continue;
+                    };
+                    let index = entries.iter().position(|(current, _)| {
+                        current.source == entry.source
+                            && current.domain.reference == entry.domain.reference
+                            && current.field_key == entry.field_key
+                    });
+                    let index = if let Some(index) = index {
+                        index
+                    } else {
+                        super::source::reserve_source(&mut entries, 1)?;
+                        let index = entries.len();
+                        entries.push((entry.clone(), Vec::new()));
+                        index
+                    };
+                    if let Some(members) = entry.members() {
+                        let retained = &mut entries[index].1;
+                        if retained.capacity() - retained.len() < members.len() {
+                            super::source::reserve_source(
+                                retained,
+                                retained.len().max(members.len()),
+                            )?;
+                        }
+                        retained.extend_from_slice(members);
+                    }
+                }
+            }
+        }
+        let entries =
+            super::source::collect_source(entries.into_iter().map(|(mut entry, members)| {
+                entry.members = Some(members.into());
+                Ok(entry)
+            }))?;
+        Ok(Self {
+            entries: entries.into(),
+        })
+    }
+
     /// Ordered actual source and domain relations.
     pub fn entries(&self) -> &[SourceMembersEntry] {
         &self.entries
@@ -1004,7 +1132,7 @@ struct OriginalAddress {
 
 impl DataComponentInfo {
     fn origin(&self, bound: &DataDomainInfo, member: usize) -> Option<SourceMembersEntry> {
-        let relation = &self.relation;
+        let relation = self.relation.as_ref()?;
         let OriginalAddress {
             coordinate,
             shape,

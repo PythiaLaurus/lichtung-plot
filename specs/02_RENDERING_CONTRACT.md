@@ -575,6 +575,33 @@ Project-owned lengths/products/indices/capacities/spatial conversions are checke
 known first-party extents reserve fallibly, unknown input grows fallibly from
 actual demand. Real serializer counts and parser lengths are retained.
 
+### Scientific results from the accepted preparation
+
+`Plot::render_with_results` and `Canvas::render_with_results` freeze the same
+ordinary Output and retain ordered scientific entries from their actual
+preparation. Each entry identifies its panel, consuming declaration and actual
+group, if one is present. Scientific fields have producer-specific identities,
+owned native values and explicit domains. Field lookup is typed; equal lengths
+do not join independent domains. The result domain belongs to that result,
+whereas SourceMembers reference the original captured sources and member slots.
+
+An exact producer's `stat_result` prepares the scientific values without
+font discovery, layout negotiation, scene capture or publication. Shared row
+facets require an actual selected panel. Both Rust adapters forward these
+operations, and Python exposes the actual result types with the same operation
+options. Ordinary rendering does not retain scientific result collections or
+extra member indices. Reading results and publishing the Output do not prepare
+the science again.
+
+Histogram sample preparation retains exact integer counts, bin membership and
+the denominator only when scientific results are requested. Its HistogramResult
+shares bin fields and the native geometry, retains the actual KDE bandwidth
+when computed, and distinguishes bin, curve and rug domains. A supplied bin
+height retains its actual declared statistic; missing sample counts, sample
+denominators and estimated bandwidths are not inferred. Its source membership
+identifies the supplied rows. A returned HistogramGeometry can itself be
+supplied to another histogram without re-binning.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.

@@ -375,3 +375,81 @@ def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_
     assert saved.facet_cell.get_single() == b
     assert list(saved.get_significance_split().get_wrap()) == [b]
     second.preflight()
+
+def test_histogram_same_preparation_results_and_supply(tmp_path):
+    from lichtung_plot.stats import BinField
+
+    plot = (lp.histogram(samples=[0., .5, 3.]).bins(count=3).stat("density")
+            .composite("kde_and_rug").source_rows([80, 40, 91]))
+    standalone = plot.copy().theme(lp.Theme.publication().with_font_family(
+        "Unavailable Scientific Result Test Family")).stat_result()
+    assert isinstance(standalone, lp.plots.HistogramResult)
+    assert list(standalone.bins.values(BinField.COUNT)) == [2, 0, 1]
+    assert standalone.denominator == 3
+    assert standalone.kde_bandwidth > 0
+    assert [d.shape for d in standalone.domains()] == [(3,), (128,), (3,)]
+    count_members = standalone.bins.members(BinField.COUNT)
+    assert [m.row_id for m in count_members[0].entries[0].members] == [80, 40]
+    assert count_members[1].entries == ()
+    assert [m.row_id for m in standalone.members(0, domain=standalone.domains()[1].reference).entries[0].members] == [80, 40, 91]
+    assert standalone.members(1, domain=standalone.domains()[2].reference).entries[0].members[0].row_id == 40
+
+    run = plot.render_with_results()
+    assert isinstance(run, lp.stats.RenderWithResults)
+    entry, = run.results
+    assert entry.panel == lp.layout.PanelPath.root()
+    assert entry.layers == (plot.element_ref(lp.elements.LayerSlot.PRIMARY),)
+    assert entry.group is None
+    result = entry.value
+    with pytest.raises(lp.DataError):
+        result.members(0, domain=standalone.domains()[0].reference)
+    with pytest.raises(TypeError):
+        result.bins.values("count")
+    assert list(result.bins.values(BinField.DENSITY)) == list(result.geometry.get_bins().bin_height)
+    plot.svg(tmp_path / "plain", preserve_text=True)
+    run.output.svg(tmp_path / "same", preserve_text=True)
+    assert (tmp_path / "plain.svg").read_bytes() == (tmp_path / "same.svg").read_bytes()
+    plot.bins(count=1)
+    assert list(result.bins.values(BinField.COUNT)) == [2, 0, 1]
+    del plot
+    replay = lp.histogram(geometry=result.geometry).stat_result()
+    assert replay.denominator is None
+    assert replay.kde_bandwidth is None
+    assert list(replay.geometry.get_bins().bin_height) == list(result.geometry.get_bins().bin_height)
+    with pytest.raises(lp.DataError) as absent:
+        replay.bins.values(BinField.COUNT)
+    assert absent.value.diagnostic.kind == lp.errors.DiagnosticKind.UNKNOWN_KEY
+    assert replay.bins.members(BinField.DENSITY)[0].entries
+    assert all(m.row_id is None for e in replay.bins.members(BinField.DENSITY)[0].entries for m in e.members)
+
+
+def test_histogram_native_science_per_call_budget_and_panel_identity():
+    import pandas as pd
+    from lichtung_plot.stats import BinField
+
+    table = pd.DataFrame({"value": [1., 11., 2., 12.], "panel": ["a", "b", "a", "b"]})
+    plot = lp.histogram(table, samples="value").bins(count=1).source_rows([10, 20, 30, 40])
+    canvas = lp.Canvas.grid(1, 2).panel(0, 1, plot)
+    canvas_entry, = canvas.render_with_results().results
+    assert canvas_entry.panel == lp.layout.PanelPath.root().panel(0, 1)
+    assert canvas_entry.layers == (canvas.element_ref(lp.elements.LayerSlot.PRIMARY, panel=canvas_entry.panel),)
+    plot.facet_column("panel")
+    panel = lp.layout.PanelPath.root().facet(lp.layout.FacetCell.single("b"))
+    standalone = plot.stat_result(panel=panel)
+    entries = plot.render_with_results().results
+    assert [e.panel for e in entries] == [
+        lp.layout.PanelPath.root().facet(lp.layout.FacetCell.single("a")), panel]
+    for result in (standalone, entries[1].value):
+        members = result.bins.members(BinField.COUNT)[0]
+        assert [m.address.value for m in members.entries[0].members] == [1, 3]
+        assert [m.row_id for m in members.entries[0].members] == [20, 40]
+    with pytest.raises(lp.DataError):
+        plot.stat_result()
+    token = lp.operation.CancelToken()
+    token.cancel()
+    with pytest.raises(lp.errors.CancelledError):
+        plot.stat_result(panel=panel, cancel=token)
+    with pytest.raises(lp.RenderError) as budget:
+        plot.stat_result(panel=panel, work_limit=0)
+    assert budget.value.diagnostic.kind == lp.errors.DiagnosticKind.BUDGET_EXCEEDED
+    assert list(plot.stat_result(panel=panel).bins.values(BinField.COUNT)) == [2]

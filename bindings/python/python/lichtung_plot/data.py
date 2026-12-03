@@ -10,6 +10,7 @@ from typing import Union as _Union, TYPE_CHECKING as _TYPE_CHECKING, Generic as 
 from ._native import (
     NumericValues,
     DataRoleRef,
+    GroupKey,
     DataDomainRef,
     DataRoleInfo,
     DataDomainInfo,
@@ -409,6 +410,7 @@ class Wide(_Generic[_V_co]):
 __all__ = [
     "NumericValues",
     "DataRoleRef",
+    "GroupKey",
     "DataDomainRef",
     "DataRoleInfo",
     "DataDomainInfo",

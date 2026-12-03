@@ -558,6 +558,21 @@ impl PyCanvasOwner {
         .map(PyOutput::new)
     }
 
+    #[pyo3(signature = (*, cancel=None, memory_limit_bytes=None, work_limit=None))]
+    fn render_with_results(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
+    ) -> PyResult<values::results::PyRenderWithResults> {
+        let native = Self::with_snapshot(
+            slf,
+            operation::options(cancel, memory_limit_bytes, work_limit),
+            Canvas::render_with_results_with_operation,
+        )?;
+        Ok(values::results::PyRenderWithResults { native })
+    }
+
     #[pyo3(signature = (path, *, preserve_text = false, cancel = None, memory_limit_bytes = None, work_limit = None))]
     fn svg(
         slf: &Bound<'_, Self>,

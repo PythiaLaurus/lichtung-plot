@@ -18,8 +18,10 @@ pub(crate) mod text;
 mod unicode16;
 
 pub(crate) use canvas::{PixelRect, RootFramePlan};
-pub(crate) use kernel::{plan_root, FrozenRoot, MeasuredLayout, RootRequest};
+#[cfg(test)]
+pub(crate) use kernel::plan_root;
 pub(crate) use kernel::{AddressRole, ComponentAddress};
+pub(crate) use kernel::{FrozenRoot, MeasuredLayout, RootRequest};
 pub(crate) use panel::category_label_span;
 pub(crate) use panel::fixed_interval_is_empty;
 pub(crate) use panel::format_guide_label;

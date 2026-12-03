@@ -227,6 +227,19 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.render_with_operation(options)
     }
 
+    /// Freeze one output and the scientific values from that same native preparation.
+    pub fn render_with_results(&self) -> crate::Result<crate::stats::RenderWithResults> {
+        self.plot.render_with_results()
+    }
+
+    /// Use explicit options for the same-preparation result operation.
+    pub fn render_with_results_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::stats::RenderWithResults> {
+        self.plot.render_with_results_with_operation(options)
+    }
+
     /// Append caller-owned native significance annotations of an admitted placement.
     #[must_use]
     pub fn significance<P>(mut self, annotations: impl IntoIterator<Item = Significance<P>>) -> Self
@@ -372,5 +385,34 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     /// Read actual supplied significance annotations.
     pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
         self.plot.get_significance()
+    }
+}
+
+impl PlotAdapter<'_, kind::Histogram> {
+    /// Prepare the actual histogram science without rendering.
+    pub fn stat_result(&self) -> crate::Result<crate::plots::HistogramResult> {
+        self.plot.stat_result()
+    }
+    /// Prepare with native operation options.
+    pub fn stat_result_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::plots::HistogramResult> {
+        self.plot.stat_result_with_operation(options)
+    }
+    /// Prepare the actual selected panel's histogram science.
+    pub fn stat_result_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+    ) -> crate::Result<crate::plots::HistogramResult> {
+        self.plot.stat_result_in(panel)
+    }
+    /// Prepare the selected panel with explicit operation options.
+    pub fn stat_result_in_with_operation(
+        &self,
+        panel: &crate::layout::PanelPath,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::plots::HistogramResult> {
+        self.plot.stat_result_in_with_operation(panel, options)
     }
 }
