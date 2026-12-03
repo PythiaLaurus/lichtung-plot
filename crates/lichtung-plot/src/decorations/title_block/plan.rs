@@ -1,9 +1,9 @@
 //! Assigned-width root text, frozen before scene capture and Null validation.
 
 use crate::layout::fit::{self, FitScope, PlanError};
+use crate::layout::ResolvedInsets;
 use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{Backend, PlannedTextPlacement, Point2D};
-use crate::theme::composition::RootPaddingLengths;
 use crate::theme::spacing::ExactLength;
 use crate::{text::TextAlignment, Error};
 
@@ -65,7 +65,7 @@ impl RootTextReserves {
     pub(crate) fn body(
         &self,
         outer: PixelRect,
-        padding: &RootPaddingLengths,
+        padding: &ResolvedInsets,
     ) -> Result<PixelRect, Error> {
         Ok(PixelRect::new(
             padding.left.after_pixels(outer.x0)?,
@@ -231,7 +231,7 @@ impl RootTitleBlockPlan {
         theme: &crate::text::TextRequestContext<'_, '_>,
         sources: [Option<&crate::Text>; 3],
         span: PixelRect,
-        padding: &RootPaddingLengths,
+        padding: &ResolvedInsets,
         maximum_width: f64,
         alignments: RootAlignments,
         minimum_body_height: f64,

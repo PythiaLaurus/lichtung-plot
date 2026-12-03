@@ -391,9 +391,9 @@ impl OwnedFacetPlan {
         }
         let mut minimum = (
             columns.iter().sum::<f64>()
-                + topology.columns.saturating_sub(1) as f64 * theme.composition_facet_gap()?,
+                + topology.columns.saturating_sub(1) as f64 * theme.facet_gaps()?.column,
             rows.iter().sum::<f64>()
-                + topology.rows.saturating_sub(1) as f64 * theme.composition_facet_gap()?,
+                + topology.rows.saturating_sub(1) as f64 * theme.facet_gaps()?.row,
         );
         if !minimum.0.is_finite() || !minimum.1.is_finite() {
             return Err(Error::Render("facet intrinsic grid span overflowed".into()).into());

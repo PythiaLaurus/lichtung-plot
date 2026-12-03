@@ -116,7 +116,9 @@ __all__: list[str] = [
     "LegendFrameTheme",
     "CompositionTheme",
     "RootTitleSpacing",
-    "RootPadding",
+    "Length",
+    "Insets",
+    "GridGap",
     "TextPanelSpacing",
     "HeaderSpacing",
     "FacetStripSpacing",
@@ -1438,11 +1440,13 @@ class CompositionTheme:
         root_subtitle_alignment: _Alignment | None = None,
         root_caption_alignment: _Alignment,
         root_title_block: RootTitleSpacing,
-        root_padding: RootPadding,
+        root_padding: Insets | _LengthInput,
         panel_edge_clearance: RelativeSpacing,
         text_panel: TextPanelSpacing,
-        facet_gap: RelativeSpacing,
-        canvas_grid_gap: RelativeSpacing,
+        facet_gap: GridGap | _LengthInput,
+        canvas_grid_gap: GridGap | _LengthInput,
+        matrix_gap: GridGap | _LengthInput,
+        marginal_gap: GridGap | _LengthInput,
         headers: HeaderSpacing,
         facet_strip: FacetStripSpacing,
     ) -> CompositionTheme: ...
@@ -1455,15 +1459,19 @@ class CompositionTheme:
     @property
     def root_title_block(self) -> RootTitleSpacing: ...
     @property
-    def root_padding(self) -> RootPadding: ...
+    def root_padding(self) -> Insets: ...
     @property
     def panel_edge_clearance(self) -> RelativeSpacing: ...
     @property
     def text_panel(self) -> TextPanelSpacing: ...
     @property
-    def facet_gap(self) -> RelativeSpacing: ...
+    def facet_gap(self) -> GridGap: ...
     @property
-    def canvas_grid_gap(self) -> RelativeSpacing: ...
+    def canvas_grid_gap(self) -> GridGap: ...
+    @property
+    def matrix_gap(self) -> GridGap: ...
+    @property
+    def marginal_gap(self) -> GridGap: ...
     @property
     def headers(self) -> HeaderSpacing: ...
     @property
@@ -1475,11 +1483,13 @@ class CompositionTheme:
         root_subtitle_alignment: _Alignment | None = ...,
         root_caption_alignment: _Alignment = ...,
         root_title_block: RootTitleSpacing = ...,
-        root_padding: RootPadding = ...,
+        root_padding: Insets | _LengthInput = ...,
         panel_edge_clearance: RelativeSpacing = ...,
         text_panel: TextPanelSpacing = ...,
-        facet_gap: RelativeSpacing = ...,
-        canvas_grid_gap: RelativeSpacing = ...,
+        facet_gap: GridGap | _LengthInput = ...,
+        canvas_grid_gap: GridGap | _LengthInput = ...,
+        matrix_gap: GridGap | _LengthInput = ...,
+        marginal_gap: GridGap | _LengthInput = ...,
         headers: HeaderSpacing = ...,
         facet_strip: FacetStripSpacing = ...,
     ) -> CompositionTheme: ...
@@ -1508,31 +1518,49 @@ class RootTitleSpacing:
     ) -> RootTitleSpacing: ...
 
 @final
-class RootPadding:
+class Length:
+    def __new__(cls, _unavailable: NoReturn, /) -> Length: ...
+    @staticmethod
+    def em(value: float | RelativeSpacing) -> Length: ...
+    @staticmethod
+    def px(value: float | RelativeSpacing) -> Length: ...
+    @staticmethod
+    def short_side(value: float | RelativeSpacing) -> Length: ...
+    @property
+    def unit(self) -> Literal["em", "px", "short_side"]: ...
+    @property
+    def value(self) -> RelativeSpacing: ...
+
+_LengthInput = Length | RelativeSpacing | float
+
+@final
+class Insets:
     def __new__(
-        cls,
-        *,
-        left: RelativeSpacing,
-        right: RelativeSpacing,
-        bottom: RelativeSpacing,
-        top: RelativeSpacing,
-    ) -> RootPadding: ...
+        cls, *, left: _LengthInput = ..., right: _LengthInput = ...,
+        bottom: _LengthInput = ..., top: _LengthInput = ...
+    ) -> Insets: ...
+    @staticmethod
+    def all(value: _LengthInput) -> Insets: ...
+    @staticmethod
+    def symmetric(horizontal: _LengthInput, vertical: _LengthInput) -> Insets: ...
     @property
-    def left(self) -> RelativeSpacing: ...
+    def left(self) -> Length: ...
     @property
-    def right(self) -> RelativeSpacing: ...
+    def right(self) -> Length: ...
     @property
-    def bottom(self) -> RelativeSpacing: ...
+    def bottom(self) -> Length: ...
     @property
-    def top(self) -> RelativeSpacing: ...
-    def copy_with(
-        self,
-        *,
-        left: RelativeSpacing = ...,
-        right: RelativeSpacing = ...,
-        bottom: RelativeSpacing = ...,
-        top: RelativeSpacing = ...,
-    ) -> RootPadding: ...
+    def top(self) -> Length: ...
+
+@final
+class GridGap:
+    def __new__(cls, *, row: _LengthInput = ..., column: _LengthInput = ...) -> GridGap: ...
+    @staticmethod
+    def all(value: _LengthInput) -> GridGap: ...
+    @property
+    def row(self) -> Length: ...
+    @property
+    def column(self) -> Length: ...
 
 @final
 class TextPanelSpacing:

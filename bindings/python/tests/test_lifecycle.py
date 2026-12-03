@@ -365,3 +365,77 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
             for manager in reversed(entered):
                 manager.__exit__(None, None, None)
         assert _context_plot().get_default_theme() == paper
+
+
+def test_directional_root_lengths_and_independent_grid_gaps(tmp_path: Path) -> None:
+    import lichtung_plot as lp
+    from lichtung_plot.layout import GridGap, Insets, Length, RelativeSpacing
+
+    quarter = RelativeSpacing.ratio(1, 4)
+    base = Theme.publication()
+    converted = base.composition.copy_with(root_padding=quarter, canvas_grid_gap=0.75)
+    assert converted.root_padding.left == Length.em(quarter)
+    assert converted.root_padding.top == Length.em(quarter)
+    assert converted.canvas_grid_gap.row == Length.em(0.75)
+    assert Insets(left=Length.px(5)).right == Length.em(0)
+    assert Insets.symmetric(horizontal=Length.px(5), vertical=quarter).bottom == Length.em(quarter)
+    with pytest.raises(lp.DataError, match="short-side"):
+        base.composition.copy_with(root_padding=Length.short_side(0.04))
+    with pytest.raises(lp.DataError, match="short-side"):
+        base.composition.copy_with(facet_gap=Length.short_side(0.04))
+    for bad in (-1, float("nan"), float("inf")):
+        with pytest.raises(lp.RenderError):
+            Length.px(bad)
+
+    padding = Insets(left=Length.px(11), right=Length.px(29), top=Length.px(13), bottom=Length.px(17))
+    base = base.copy_with(composition=base.composition.copy_with(
+        root_padding=padding, canvas_grid_gap=0, facet_gap=0, matrix_gap=0, marginal_gap=0,
+    ))
+    gap = GridGap(row=Length.px(7), column=Length.px(19))
+
+    def clips(owner, name):
+        path = tmp_path / (name + ".svg")
+        owner.svg(path, preserve_text=True)
+        return [
+            tuple(float(rect.get(key)) for key in ("x", "y", "width", "height"))
+            for clip in ET.parse(path).getroot().iter(f"{SVG}clipPath")
+            for rect in clip.iter(f"{SVG}rect")
+        ]
+
+    def figure(kind, theme):
+        if kind == "canvas":
+            canvas = Canvas.grid(2, 2).size(1000, 800)
+            for row in range(2):
+                for column in range(2):
+                    canvas.panel(row, column, scatter(x=[0., 1.], y=[0., 1.]))
+            return canvas.theme(theme)
+        if kind == "facet":
+            return scatter(x=[0., 1.] * 4, y=[0., 1.] * 4).facet_grid(
+                ["a"] * 4 + ["b"] * 4, ["x", "x", "y", "y"] * 2,
+            ).size(1000, 800).theme(theme)
+        if kind == "matrix":
+            return lp.matrix(variables=[[0., 1.], [1., 3.], [2., 2.], [3., 4.]]).size(1000, 800).theme(theme)
+        return lp.marginal(x=[0., 1., 2., 3.], y=[2., 1., 4., 3.]).size(1000, 800).theme(theme)
+
+    def gaps(rects, kind):
+        if kind == "marginal":
+            joint, top, right = rects
+            return right[0] - joint[0] - joint[2], joint[1] - top[1] - top[3]
+        first, right, below, _ = rects
+        return right[0] - first[0] - first[2], below[1] - first[1] - first[3]
+
+    for kind, field in (("canvas", "canvas_grid_gap"), ("facet", "facet_gap"),
+                        ("matrix", "matrix_gap"), ("marginal", "marginal_gap")):
+        actual = base.copy_with(composition=base.composition.copy_with(**{field: gap}))
+        before = gaps(clips(figure(kind, base), kind + "-zero-gap"), kind)
+        after = gaps(clips(figure(kind, actual), kind + "-directional-gap"), kind)
+        assert (after[0] - before[0], after[1] - before[1]) == pytest.approx((19, 7), abs=1/1024)
+
+    plain = scatter(x=[0., 1.], y=[0., 1.]).size(1000, 800)
+    before, = clips(plain.copy().theme(base), "original-padding")
+    swapped = base.copy_with(composition=base.composition.copy_with(root_padding=Insets(
+        left=padding.right, right=padding.left, top=padding.top, bottom=padding.bottom,
+    )))
+    after, = clips(plain.copy().theme(swapped), "swapped-padding")
+    assert after[2:] == before[2:]
+    assert after[0] - before[0] == 18

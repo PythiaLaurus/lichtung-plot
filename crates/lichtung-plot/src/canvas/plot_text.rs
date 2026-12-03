@@ -35,7 +35,7 @@ impl PlotLocalTextPlan {
         let padding = if present {
             theme.root_padding_lengths()?
         } else {
-            crate::theme::composition::RootPaddingLengths::zero()?
+            crate::layout::ResolvedInsets::zero()?
         };
         let span = padding.inset(cell)?;
         let maximum_width = if present {

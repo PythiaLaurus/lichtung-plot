@@ -153,7 +153,9 @@ fn measure(
     crate::data::source::reserve_source(&mut row_insets, rows)?;
     column_insets.resize(columns, [0_i64; 2]);
     row_insets.resize(rows, [0_i64; 2]);
-    let gap = required(theme.composition_facet_gap()?)?;
+    let gaps = theme.facet_gaps()?;
+    let column_gap = required(gaps.column)?;
+    let row_gap = required(gaps.row)?;
     let em = required(theme.typography.composition.facet_header.get_font_size())?;
     let strip_lengths = theme.facet_strip_lengths()?;
     if let Some(content) = content.filter(|content| content.natural_width) {
@@ -337,7 +339,7 @@ fn measure(
             Some(checked(width)?)
         },
         [0, 0],
-        gap,
+        column_gap,
         Some(em),
         true,
         scope,
@@ -348,7 +350,7 @@ fn measure(
     let grid_width = checked(
         columns.iter().map(|&value| i128::from(value)).sum::<i128>()
             + horizontal_reserved
-            + i128::from(gap)
+            + i128::from(column_gap)
                 * i128::try_from(columns.len().saturating_sub(1))
                     .map_err(|_| Error::Render("facet gap count overflowed".into()))?,
     )?;
@@ -473,7 +475,7 @@ fn measure(
             Some(checked(height)?)
         },
         [0, 0],
-        gap,
+        row_gap,
         Some(em),
         true,
         scope,
@@ -484,7 +486,7 @@ fn measure(
     let grid_height = checked(
         rows.iter().map(|&value| i128::from(value)).sum::<i128>()
             + vertical_reserved
-            + i128::from(gap)
+            + i128::from(row_gap)
                 * i128::try_from(rows.len().saturating_sub(1))
                     .map_err(|_| Error::Render("facet gap count overflowed".into()))?,
     )?;
@@ -503,7 +505,7 @@ fn measure(
         x_positions.push(checked(cursor)?);
         cursor += i128::from(width) + i128::from(column_insets[index][1]);
         if index + 1 < columns.len() {
-            cursor += i128::from(gap);
+            cursor += i128::from(column_gap);
         }
     }
     let mut cursor = i128::from(y1);
@@ -512,7 +514,7 @@ fn measure(
         y_positions.push(checked(cursor)?);
         cursor -= i128::from(height) + i128::from(row_insets[index][0]);
         if index + 1 < rows.len() {
-            cursor -= i128::from(gap);
+            cursor -= i128::from(row_gap);
         }
     }
     let mut cells = Vec::new();

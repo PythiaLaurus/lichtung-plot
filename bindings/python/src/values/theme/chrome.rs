@@ -4,6 +4,7 @@ use lichtung_plot as core;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use super::length::{parse_grid_gap, parse_insets, PyGridGap, PyInsets};
 use super::paint::{PyOutlineTheme, PyStrokeTheme};
 use super::{is_omitted, omitted, PyColor, PyRelativeSpacing};
 use crate::native_error;
@@ -77,13 +78,6 @@ theme_record!(PyRootTitleSpacing, "RootTitleSpacing", core::theme::RootTitleSpac
     caption_to_content_clearance: PyRef<'_, PyRelativeSpacing> => get_caption_to_content_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyRootPadding, "RootPadding", core::layout::RootPadding, "lichtung_plot.layout", {
-    left: PyRef<'_, PyRelativeSpacing> => get_left (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    right: PyRef<'_, PyRelativeSpacing> => get_right (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    bottom: PyRef<'_, PyRelativeSpacing> => get_bottom (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    top: PyRef<'_, PyRelativeSpacing> => get_top (PyRelativeSpacing) [borrow PyRelativeSpacing],
-});
-
 theme_record!(PyTextPanelSpacing, "TextPanelSpacing", core::theme::TextPanelSpacing, "lichtung_plot.theme", {
     inset: PyRef<'_, PyRelativeSpacing> => get_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
     gap: PyRef<'_, PyRelativeSpacing> => get_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
@@ -125,11 +119,13 @@ theme_record!(PyCompositionTheme, "CompositionTheme", core::theme::CompositionTh
     root_subtitle_alignment: Option<&str> = None => get_root_subtitle_alignment (Option<&'static str>) [optional_choice alignment alignment_name],
     root_caption_alignment: &str => get_root_caption_alignment (&'static str) [choice alignment alignment_name],
     root_title_block: PyRef<'_, PyRootTitleSpacing> => get_root_title_block (PyRootTitleSpacing) [borrow PyRootTitleSpacing],
-    root_padding: PyRef<'_, PyRootPadding> => get_root_padding (PyRootPadding) [borrow PyRootPadding],
+    root_padding: &Bound<'_,PyAny> => get_root_padding (PyInsets) [coerce PyInsets parse_insets],
     panel_edge_clearance: PyRef<'_, PyRelativeSpacing> => get_panel_edge_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
     text_panel: PyRef<'_, PyTextPanelSpacing> => get_text_panel (PyTextPanelSpacing) [borrow PyTextPanelSpacing],
-    facet_gap: PyRef<'_, PyRelativeSpacing> => get_facet_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
-    canvas_grid_gap: PyRef<'_, PyRelativeSpacing> => get_canvas_grid_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
+    facet_gap: &Bound<'_,PyAny> => get_facet_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
+    canvas_grid_gap: &Bound<'_,PyAny> => get_canvas_grid_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
+    matrix_gap: &Bound<'_,PyAny> => get_matrix_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
+    marginal_gap: &Bound<'_,PyAny> => get_marginal_gap (PyGridGap) [coerce PyGridGap parse_grid_gap],
     headers: PyRef<'_, PyHeaderSpacing> => get_headers (PyHeaderSpacing) [borrow PyHeaderSpacing],
     facet_strip: PyRef<'_, PyFacetStripSpacing> => get_facet_strip (PyFacetStripSpacing) [borrow PyFacetStripSpacing],
 });
@@ -145,7 +141,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLegendFrameTheme>()?;
     m.add_class::<PyLegendTheme>()?;
     m.add_class::<PyRootTitleSpacing>()?;
-    m.add_class::<PyRootPadding>()?;
     m.add_class::<PyTextPanelSpacing>()?;
     m.add_class::<PyHeaderSpacing>()?;
     m.add_class::<PyFacetStripSpacing>()?;

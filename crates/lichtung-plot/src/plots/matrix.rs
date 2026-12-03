@@ -219,8 +219,9 @@ pub(crate) fn intrinsic_body_minimum(
         width += cell.0.max(column);
         height += cell.1.max(row);
     }
-    let gaps = theme.composition_grid_gap()? * n.saturating_sub(1) as f64;
-    Ok((width + gaps, height + gaps))
+    let gaps = theme.matrix_gaps()?;
+    let count = n.saturating_sub(1) as f64;
+    Ok((width + gaps.column * count, height + gaps.row * count))
 }
 
 pub(crate) fn natural_body_preference(
@@ -245,7 +246,9 @@ pub(crate) fn natural_body_preference(
         .matrix()
         .expect("native Matrix axes")
         .0;
-    let mut side = theme.composition_grid_gap()? * variables.len().saturating_sub(1) as f64;
+    let gaps = theme.matrix_gaps()?;
+    let count = variables.len().saturating_sub(1) as f64;
+    let mut side = 0.0;
     for source in variables {
         let label = source
             .label
@@ -267,7 +270,10 @@ pub(crate) fn natural_body_preference(
             .max(2.0 * ink.1)
             .max(12.0 * theme.typography.axes.tick_label.font_size);
     }
-    Ok((side.max(hard.0), side.max(hard.1)))
+    Ok((
+        (side + gaps.column * count).max(hard.0),
+        (side + gaps.row * count).max(hard.1),
+    ))
 }
 
 pub(crate) fn natural_guide_preference(
@@ -573,16 +579,19 @@ pub(crate) fn measure(
     } else {
         0.0
     };
+    let gaps = theme.matrix_gaps()?;
     if context.assignment.local.content_height {
         let hard = intrinsic_body_minimum(chart, Some(context.registered), theme)?;
-        let height = (outer.width() - legend_reserve).max(hard.1).max(
-            legend
-                .as_ref()
-                .map_or(0.0, |legend| legend.compute_box_height()),
-        );
+        let gap_delta = (gaps.row - gaps.column) * variables.len().saturating_sub(1) as f64;
+        let height = (outer.width() - legend_reserve + gap_delta)
+            .max(hard.1)
+            .max(
+                legend
+                    .as_ref()
+                    .map_or(0.0, |legend| legend.compute_box_height()),
+            );
         outer.y1 = outer.y0 + height;
     }
-    let gap = theme.composition_grid_gap()?;
     let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
     let specs = crate::data::source::collect_source(variables.iter().map(|source| {
@@ -632,14 +641,14 @@ pub(crate) fn measure(
     let columns = layout::interior::tracks::assign(
         &x_specs,
         (outer.x0, outer.x1 - legend_reserve),
-        gap,
+        gaps.column,
         false,
         context.fit_scope(),
     )?;
     let rows = layout::interior::tracks::assign(
         &y_specs,
         (outer.y0, outer.y1),
-        gap,
+        gaps.row,
         true,
         context.fit_scope(),
     )?;

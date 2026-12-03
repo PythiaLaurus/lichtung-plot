@@ -5,6 +5,9 @@ mod facet_binding;
 pub(crate) mod fit;
 pub(crate) mod interior;
 pub(crate) mod kernel;
+mod length;
+pub use length::{GridGap, Insets, Length, LengthUnit};
+pub(crate) use length::{GridGapPixels, ResolvedInsets};
 pub(crate) mod panel;
 mod path;
 pub use facet_binding::FacetBinding;
@@ -46,5 +49,4 @@ pub(crate) use text::{
 pub use crate::canvas::{CanvasCategoryLabels, TextPanel};
 pub use crate::significance::FacetCell;
 pub use crate::spec::{FacetScales, FacetSpec};
-pub use crate::theme::composition::RootPadding;
 pub use crate::theme::spacing::RelativeSpacing;

@@ -5,11 +5,15 @@ fn root_padding_keeps_fractional_edges_until_the_complete_hard_boundary() {
     use crate::layout::canvas::RootFramePlan;
     let mut theme = super::super::Theme::publication().resolve().unwrap();
     let third = RelativeSpacing::ratio(1, 17 * 3072).unwrap();
-    let zero = RelativeSpacing::ratio(0, 1).unwrap();
+
     theme.composition = theme
         .composition
         .clone()
-        .root_padding(RootPadding::new(third.clone(), third, zero.clone(), zero).unwrap())
+        .root_padding(
+            Insets::zero()
+                .left(Length::Em(third.clone()))
+                .right(Length::Em(third)),
+        )
         .unwrap();
     let text = crate::text::TextService::default();
     let theme = crate::text::TextRequestContext::new(&theme, &text);

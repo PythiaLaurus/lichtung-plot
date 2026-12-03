@@ -249,8 +249,8 @@ pub(crate) fn intrinsic_body_minimum(
     // transparent. Its stroke is measured by the same canonical geometry as
     // selection, not inferred from the nominal line width.
     Ok((
-        central.0 + theme.composition_grid_gap()? + (1.0 / 1024.0_f64).max(2.0 * out_x),
-        central.1 + theme.composition_grid_gap()? + (1.0 / 1024.0_f64).max(2.0 * out_y),
+        central.0 + theme.marginal_gaps()?.column + (1.0 / 1024.0_f64).max(2.0 * out_x),
+        central.1 + theme.marginal_gaps()?.row + (1.0 / 1024.0_f64).max(2.0 * out_y),
     ))
 }
 
@@ -403,7 +403,7 @@ pub(crate) fn natural_body_preference(
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
     let hard = intrinsic_body_minimum(chart, registered, intrinsic, operation, theme)?;
-    let gap = theme.composition_grid_gap()?;
+    let gaps = theme.marginal_gaps()?;
     let ink = density_ink(registered, theme)?;
     let axes = crate::orchestrator::root::coordinate_intrinsic(
         intrinsic,
@@ -413,8 +413,8 @@ pub(crate) fn natural_body_preference(
         registered, 1,
     ));
     let central = (
-        (hard.0 - gap - (2.0 * ink.0).max(1.0 / 1024.0)).max(axes.0),
-        (hard.1 - gap - (2.0 * ink.1).max(1.0 / 1024.0)).max(axes.1),
+        (hard.0 - gaps.column - (2.0 * ink.0).max(1.0 / 1024.0)).max(axes.0),
+        (hard.1 - gaps.row - (2.0 * ink.1).max(1.0 / 1024.0)).max(axes.1),
     );
     let preference = layout::interior::preference::mark_preference(
         registered.expect("prepared Marginal preference"),
@@ -430,8 +430,8 @@ pub(crate) fn natural_body_preference(
         Ok(quanta as f64 / 1024.0)
     };
     Ok((
-        width + quarter(preference.body_quanta.0)?.max(2.0 * ink.0) + gap,
-        height + quarter(preference.body_quanta.1)?.max(2.0 * ink.1) + gap,
+        width + quarter(preference.body_quanta.0)?.max(2.0 * ink.0) + gaps.column,
+        height + quarter(preference.body_quanta.1)?.max(2.0 * ink.1) + gaps.row,
     ))
 }
 
@@ -443,7 +443,7 @@ pub(crate) fn natural_body_height(
     theme: &crate::text::TextRequestContext<'_, '_>,
     width: f64,
 ) -> Result<f64, Error> {
-    let gap = theme.composition_grid_gap()?;
+    let gaps = theme.marginal_gaps()?;
     let hard = intrinsic_body_minimum(chart, registered, intrinsic, operation, theme)?;
     let ink = density_ink(registered, theme)?;
     let right_hard = (2.0 * ink.0).max(1.0 / 1024.0);
@@ -456,8 +456,8 @@ pub(crate) fn natural_body_height(
         registered, 1,
     ));
     let central_hard = (
-        (hard.0 - gap - right_hard).max(axes.0),
-        (hard.1 - gap - top_hard).max(axes.1),
+        (hard.0 - gaps.column - right_hard).max(axes.0),
+        (hard.1 - gaps.row - top_hard).max(axes.1),
     );
     let preference = layout::interior::preference::mark_preference(
         registered.expect("prepared Marginal preference"),
@@ -483,7 +483,7 @@ pub(crate) fn natural_body_height(
             track(right_hard, quarter)?,
         ],
         (0.0, width),
-        gap,
+        gaps.column,
         false,
         &layout::fit::FitScope::root(),
     )
@@ -497,7 +497,7 @@ pub(crate) fn natural_body_height(
         .max(3.0 * central_width / 4.0)
         .max(preference.density_side)
         + top
-        + gap)
+        + gaps.row)
 }
 
 pub(crate) fn measure(
@@ -519,7 +519,7 @@ pub(crate) fn measure(
 
     // --- Layout geometry ---
     let outer = context.assignment.local.body;
-    let gap = theme.composition_grid_gap()?;
+    let gaps = theme.marginal_gaps()?;
     let hard = intrinsic_body_minimum(
         chart,
         Some(context.registered),
@@ -546,8 +546,8 @@ pub(crate) fn measure(
     )?
     .minimum(registered.policy.axis_text.tick_labels[1]);
     let central_hard = (
-        (hard.0 - gap - right_hard).max(axes_hard.0),
-        (hard.1 - gap - top_hard).max(axes_hard.1),
+        (hard.0 - gaps.column - right_hard).max(axes_hard.0),
+        (hard.1 - gaps.row - top_hard).max(axes_hard.1),
     );
     let preference = layout::interior::preference::mark_preference(
         context.registered,
@@ -574,7 +574,7 @@ pub(crate) fn measure(
             track(right_hard, quarter(preference.body_quanta.0)?)?,
         ],
         (outer.x0, outer.x1),
-        gap,
+        gaps.column,
         false,
         context.fit_scope(),
     )?;
@@ -584,7 +584,7 @@ pub(crate) fn measure(
             track(central_hard.1, preference.body_quanta.1)?,
         ],
         (outer.y0, outer.y1),
-        gap,
+        gaps.row,
         true,
         context.fit_scope(),
     )?;

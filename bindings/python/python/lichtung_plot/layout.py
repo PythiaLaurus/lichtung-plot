@@ -9,7 +9,9 @@ from ._native import (
     FacetCellView,
     PhysicalSize,
     RelativeSpacing,
-    RootPadding,
+    Length,
+    Insets,
+    GridGap,
 )
 
 class MarginalRegion(_Enum):
@@ -26,5 +28,7 @@ __all__ = [
     "FacetCellView",
     "PhysicalSize",
     "RelativeSpacing",
-    "RootPadding",
+    "Length",
+    "Insets",
+    "GridGap",
 ]

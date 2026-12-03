@@ -10,6 +10,9 @@ use crate::native_error;
 // Compile-time record plumbing only: every wrapper stores one native value and
 // every edit finishes with one complete native constructor, never setter chains.
 macro_rules! record_input {
+    (coerce $child:ident $parse:ident, $value:expr) => {
+        $parse($value)?
+    };
     (borrow $child:ident, $value:expr) => {
         $value.native.clone()
     };
@@ -34,6 +37,11 @@ macro_rules! record_input {
 }
 
 macro_rules! record_read {
+    (coerce $child:ident $parse:ident, $value:expr) => {
+        $child {
+            native: $value.clone(),
+        }
+    };
     (borrow $child:ident, $value:expr) => {
         $child {
             native: $value.clone(),
@@ -60,6 +68,9 @@ macro_rules! record_read {
 }
 
 macro_rules! record_retain {
+    (coerce $child:ident $parse:ident, $value:expr) => {
+        $value.clone()
+    };
     (borrow $child:ident, $value:expr) => {
         $value.clone()
     };
@@ -72,6 +83,9 @@ macro_rules! record_retain {
 }
 
 macro_rules! record_extract {
+    (coerce $child:ident $parse:ident, $value:expr) => {
+        $parse($value)?
+    };
     (borrow $child:ident, $value:expr) => {
         $value.extract::<PyRef<'_, $child>>()?.native.clone()
     };
@@ -156,6 +170,7 @@ macro_rules! theme_record {
 }
 
 mod chrome;
+mod length;
 mod marks;
 mod paint;
 mod scales;
@@ -972,6 +987,7 @@ pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyAnnotationTextRoles>()?;
     m.add_class::<PyTypographyTheme>()?;
     m.add_class::<PySurfaceTheme>()?;
+    length::register(m)?;
     chrome::register(m)?;
     paint::register(m)?;
     marks::register(m)?;

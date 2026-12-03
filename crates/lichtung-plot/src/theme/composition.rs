@@ -2,7 +2,9 @@
 
 use super::spacing::ExactLength;
 use super::{LocalMetric, RelativeSpacing, ResolvedTheme};
-use crate::layout::kernel::SpatialRounding;
+use crate::layout::{
+    kernel::SpatialRounding, GridGap, GridGapPixels, Insets, Length, ResolvedInsets,
+};
 use crate::{text::TextAlignment, Result};
 
 macro_rules! spacing_group {
@@ -24,7 +26,6 @@ macro_rules! spacing_group {
                     self.$field = value; Ok(self)
                 }
             )+
-            fn relationships(&self) -> impl Iterator<Item = &RelativeSpacing> { [$(&self.$field),+].into_iter() }
             fn lengths(&self, metrics: &[LocalMetric]) -> Result<$lengths> {
                 Ok($lengths { $($field: self.$get().product(metrics[$metric])),+ })
             }
@@ -39,8 +40,6 @@ spacing_group!(RootTitleSpacing, RootTitleLengths;
     title_subtitle_gap => get_title_subtitle_gap: 0,
     title_block_to_content_clearance => get_title_block_to_content_clearance: 0,
     caption_to_content_clearance => get_caption_to_content_clearance: 1);
-spacing_group!(RootPadding, RootPaddingLengths;
-    left => get_left: 0, right => get_right: 0, bottom => get_bottom: 0, top => get_top: 0);
 spacing_group!(TextPanelSpacing, TextPanelLengths;
     inset => get_inset: 0, gap => get_gap: 1);
 spacing_group!(HeaderSpacing, HeaderLengths;
@@ -58,11 +57,13 @@ pub struct CompositionTheme {
     root_subtitle_alignment: Option<TextAlignment>,
     root_caption_alignment: TextAlignment,
     root_title_block: RootTitleSpacing,
-    root_padding: RootPadding,
+    root_padding: Insets,
     panel_edge_clearance: RelativeSpacing,
     text_panel: TextPanelSpacing,
-    facet_gap: RelativeSpacing,
-    canvas_grid_gap: RelativeSpacing,
+    facet_gap: GridGap,
+    canvas_grid_gap: GridGap,
+    matrix_gap: GridGap,
+    marginal_gap: GridGap,
     headers: HeaderSpacing,
     facet_strip: FacetStripSpacing,
 }
@@ -74,6 +75,18 @@ macro_rules! owned_fields {
         #[allow(clippy::unnecessary_wraps, reason = "complete validated inputs have no additional cross-field constraint")]
         #[doc = concat!("Replace only `", stringify!($field), "`.")]
         pub fn $field(mut self, value: $ty) -> Result<Self> { self.$field = value; Ok(self) }
+    )+ };
+}
+macro_rules! directional_fields {
+    ($($field:ident => $get:ident: $ty:ty),+ $(,)?) => { $(
+        #[doc = concat!("Borrow the original ", stringify!($field), ".")]
+        pub fn $get(&self) -> &$ty { &self.$field }
+        #[doc = concat!("Replace ", stringify!($field), " with owner-local em or CSS pixel lengths.")]
+        pub fn $field(mut self,value:$ty) -> Result<Self> {
+            value.validate_em_px()?;
+            self.$field=value;
+            Ok(self)
+        }
     )+ };
 }
 macro_rules! copy_fields {
@@ -97,14 +110,21 @@ impl CompositionTheme {
         root_subtitle_alignment: Option<TextAlignment>,
         root_caption_alignment: TextAlignment,
         root_title_block: RootTitleSpacing,
-        root_padding: RootPadding,
+        root_padding: Insets,
         panel_edge_clearance: RelativeSpacing,
         text_panel: TextPanelSpacing,
-        facet_gap: RelativeSpacing,
-        canvas_grid_gap: RelativeSpacing,
+        facet_gap: GridGap,
+        canvas_grid_gap: GridGap,
+        matrix_gap: GridGap,
+        marginal_gap: GridGap,
         headers: HeaderSpacing,
         facet_strip: FacetStripSpacing,
     ) -> Result<Self> {
+        root_padding.validate_em_px()?;
+        facet_gap.validate_em_px()?;
+        canvas_grid_gap.validate_em_px()?;
+        matrix_gap.validate_em_px()?;
+        marginal_gap.validate_em_px()?;
         Ok(Self {
             root_title_alignment,
             root_subtitle_alignment,
@@ -115,6 +135,8 @@ impl CompositionTheme {
             text_panel,
             facet_gap,
             canvas_grid_gap,
+            matrix_gap,
+            marginal_gap,
             headers,
             facet_strip,
         })
@@ -123,10 +145,15 @@ impl CompositionTheme {
         root_subtitle_alignment => get_root_subtitle_alignment: Option<TextAlignment>,
         root_caption_alignment => get_root_caption_alignment: TextAlignment);
     owned_fields!(root_title_block => get_root_title_block: RootTitleSpacing,
-        root_padding => get_root_padding: RootPadding, panel_edge_clearance => get_panel_edge_clearance: RelativeSpacing,
-        text_panel => get_text_panel: TextPanelSpacing, facet_gap => get_facet_gap: RelativeSpacing,
-        canvas_grid_gap => get_canvas_grid_gap: RelativeSpacing, headers => get_headers: HeaderSpacing,
+        panel_edge_clearance => get_panel_edge_clearance: RelativeSpacing,
+        text_panel => get_text_panel: TextPanelSpacing, headers => get_headers: HeaderSpacing,
         facet_strip => get_facet_strip: FacetStripSpacing);
+
+    directional_fields!(root_padding => get_root_padding: Insets,
+        facet_gap => get_facet_gap: GridGap,
+        canvas_grid_gap => get_canvas_grid_gap: GridGap,
+        matrix_gap => get_matrix_gap: GridGap,
+        marginal_gap => get_marginal_gap: GridGap);
 
     pub(crate) fn builtin(t: u32, s: u32, c: u32, a: u32) -> Result<Self> {
         let ratio = |n, d| RelativeSpacing::ratio(n, d);
@@ -135,41 +162,23 @@ impl CompositionTheme {
             None,
             TextAlignment::Start,
             RootTitleSpacing::new(ratio(0, 1)?, ratio(14, t.max(s))?, ratio(12, c)?)?,
-            RootPadding::new(ratio(16, a)?, ratio(16, a)?, ratio(8, a)?, ratio(12, a)?)?,
+            Insets::zero()
+                .left(Length::Em(ratio(16, a)?))
+                .right(Length::Em(ratio(16, a)?))
+                .bottom(Length::Em(ratio(8, a)?))
+                .top(Length::Em(ratio(12, a)?)),
             ratio(4, 16)?,
             TextPanelSpacing::new(ratio(16, a)?, ratio(12, t.max(a))?)?,
-            ratio(12, s)?,
-            ratio(12, a)?,
+            GridGap::all(Length::Em(ratio(12, s)?)),
+            GridGap::all(Length::Em(ratio(12, a)?)),
+            GridGap::all(Length::Em(ratio(12, a)?)),
+            GridGap::all(Length::Em(ratio(12, a)?)),
             HeaderSpacing::new(ratio(16, t)?, ratio(20, t)?, ratio(16, t)?, ratio(8, t)?)?,
             FacetStripSpacing::new(ratio(16, s)?, ratio(8, s)?)?,
         )
     }
-    pub(crate) fn retained_relationships(&self) -> impl Iterator<Item = &RelativeSpacing> {
-        self.root_title_block
-            .relationships()
-            .chain(self.root_padding.relationships())
-            .chain([&self.panel_edge_clearance])
-            .chain(self.text_panel.relationships())
-            .chain([&self.facet_gap, &self.canvas_grid_gap])
-            .chain(self.headers.relationships())
-            .chain(self.facet_strip.relationships())
-    }
     pub(crate) fn same(&self, other: &Self) -> bool {
-        if self.root_title_alignment != other.root_title_alignment
-            || self.root_subtitle_alignment != other.root_subtitle_alignment
-            || self.root_caption_alignment != other.root_caption_alignment
-        {
-            return false;
-        }
-        for (left, right) in self
-            .retained_relationships()
-            .zip(other.retained_relationships())
-        {
-            if !left.same(right) {
-                return false;
-            }
-        }
-        true
+        self == other
     }
 }
 
@@ -182,32 +191,6 @@ pub(crate) fn capacity(width: f64, reserve: &ExactLength) -> Result<f64> {
         .map(|value| value.pixels_rounded(SpatialRounding::Floor))
         .transpose()?
         .unwrap_or(-1.0))
-}
-
-impl RootPaddingLengths {
-    pub(crate) fn zero() -> Result<Self> {
-        let zero = || ExactLength::quanta(crate::layout::kernel::LayoutScalar::from_quanta(0));
-        Ok(Self {
-            left: zero()?,
-            right: zero()?,
-            bottom: zero()?,
-            top: zero()?,
-        })
-    }
-    pub(crate) fn horizontal(&self) -> ExactLength {
-        self.left.add_length(&self.right)
-    }
-    pub(crate) fn vertical(&self) -> ExactLength {
-        self.bottom.add_length(&self.top)
-    }
-    pub(crate) fn inset(&self, span: crate::layout::PixelRect) -> Result<crate::layout::PixelRect> {
-        Ok(crate::layout::PixelRect::new(
-            self.left.after_pixels(span.x0)?,
-            self.right.before_pixels(span.x1)?,
-            self.bottom.after_pixels(span.y0)?,
-            self.top.before_pixels(span.y1)?,
-        ))
-    }
 }
 
 impl ResolvedTheme {
@@ -233,12 +216,11 @@ impl ResolvedTheme {
     pub(crate) fn root_outer_height(&self, inner: &ExactLength) -> Result<f64> {
         hard(&self.root_padding_lengths()?.vertical().add_length(inner))
     }
-    pub(crate) fn root_padding_lengths(&self) -> Result<RootPaddingLengths> {
-        self.composition
-            .get_root_padding()
-            .lengths(&[LocalMetric::css_pixels(
-                self.typography.composition.body.get_font_size(),
-            )?])
+    pub(crate) fn root_padding_lengths(&self) -> Result<ResolvedInsets> {
+        self.composition.get_root_padding().resolve(
+            LocalMetric::css_pixels(self.typography.composition.body.get_font_size())?,
+            None,
+        )
     }
     pub(crate) fn root_title_lengths(&self, sizes: [f64; 3]) -> Result<RootTitleLengths> {
         self.composition.get_root_title_block().lengths(&[
@@ -264,21 +246,33 @@ impl ResolvedTheme {
                 self.typography.composition.facet_header.get_font_size(),
             )?])
     }
-    pub(crate) fn composition_grid_gap(&self) -> Result<f64> {
+    pub(crate) fn canvas_gaps(&self) -> Result<GridGapPixels> {
         self.composition
             .get_canvas_grid_gap()
-            .product(LocalMetric::css_pixels(
+            .pixels(LocalMetric::css_pixels(
                 self.typography.composition.body.get_font_size(),
             )?)
-            .pixels_rounded(SpatialRounding::NearestEven)
     }
-    pub(crate) fn composition_facet_gap(&self) -> Result<f64> {
+    pub(crate) fn matrix_gaps(&self) -> Result<GridGapPixels> {
+        self.composition
+            .get_matrix_gap()
+            .pixels(LocalMetric::css_pixels(
+                self.typography.composition.body.get_font_size(),
+            )?)
+    }
+    pub(crate) fn marginal_gaps(&self) -> Result<GridGapPixels> {
+        self.composition
+            .get_marginal_gap()
+            .pixels(LocalMetric::css_pixels(
+                self.typography.composition.body.get_font_size(),
+            )?)
+    }
+    pub(crate) fn facet_gaps(&self) -> Result<GridGapPixels> {
         self.composition
             .get_facet_gap()
-            .product(LocalMetric::css_pixels(
+            .pixels(LocalMetric::css_pixels(
                 self.typography.composition.facet_header.get_font_size(),
             )?)
-            .pixels_rounded(SpatialRounding::NearestEven)
     }
 }
 

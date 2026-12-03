@@ -418,7 +418,8 @@ reconstructs the accepted common plan.
 
 CompositionTheme owns concrete root_title_alignment, optional
 root_subtitle_alignment, concrete root_caption_alignment, RootTitleSpacing,
-RootPadding, panel_edge_clearance, TextPanelSpacing, facet_gap, canvas_grid_gap,
+Insets root_padding, panel_edge_clearance, TextPanelSpacing, independent facet_gap,
+canvas_grid_gap, matrix_gap and marginal_gap,
 HeaderSpacing and FacetStripSpacing. All relationships are nonnegative.
 
 | Field | Local metric / cardinality | Built-in exact ratio |
@@ -431,7 +432,9 @@ HeaderSpacing and FacetStripSpacing. All relationships are nonnegative.
 | text_panel.inset | body em, once at every edge | 16/A |
 | text_panel.gap | max(text_panel_title,body) em | 12/max(T,A) |
 | facet_gap | Plot facet_header em | 12/S |
-| canvas_grid_gap | owner body em, also Matrix/Marginal | 12/A |
+| canvas_grid_gap | owner body em, independent row and column tracks | 12/A each |
+| matrix_gap | owner body em, independent row and column tracks | 12/A each |
+| marginal_gap | owner body em, independent row and column strips | 12/A each |
 | headers.column_header_padding | composition_header em, one addition to band height | 16/T |
 | headers.row_header_padding | composition_header em, one addition to band width | 20/T |
 | headers.row_title_horizontal_padding | composition_header em, total-span addition/subtraction | 16/T |
@@ -439,10 +442,16 @@ HeaderSpacing and FacetStripSpacing. All relationships are nonnegative.
 | facet_strip.horizontal_inset | facet_header em, total-span addition/subtraction | 16/S |
 | facet_strip.content_clearance | facet_header em, actual text occupancy separately | 8/S |
 
-RootPadding applies to standalone/facet/Canvas root and embedded Plot prose under
+Root padding applies to standalone/facet/Canvas root and embedded Plot prose under
 its own Theme. Embedded prose insets its horizontal text span; the scientific
 body retains the full cell horizontal span. Present prose constrains vertical
 body space; without prose its local span remains the whole cell.
+
+Insets owns the four physical edges, and GridGap owns the row and column gap
+separately. Each Length retains an exact coefficient and its em, CSS-pixel,
+or local short-side unit. Root padding and grid gaps admit em and px only:
+natural root size cannot be the reference for its own padding. Python scalar
+theme shorthands expand to equal em lengths; readers retain the typed values.
 
 Declared Canvas empty/trailing tracks have hard minimum1 quantum and preference
 one **composition_header font-size em**, even without headers. Declared facet
