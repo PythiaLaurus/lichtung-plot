@@ -228,13 +228,17 @@ pub enum BindingGeneration {
 /// This metadata is immutable and has no connection to a foreign source's
 /// subsequent values, names, dimensions or lifetime.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataSourceInfo {
+pub struct DataSourceInfo(Arc<SourceInfo>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SourceInfo {
     reference: DataSourceRef,
     binding_name: Option<String>,
     generation: Option<BindingGeneration>,
     relation_shape: Option<Vec<usize>>,
     selector: Option<BindingSelector>,
     selected_keys: Option<Vec<RawKey>>,
+    selected_names: Option<Vec<String>>,
     selected_indices: Option<Vec<usize>>,
     source_shape: Vec<usize>,
     selected_shape: Vec<usize>,
@@ -244,17 +248,18 @@ impl DataSourceInfo {
     /// Capture a direct value with its actual shape.
     #[doc(hidden)]
     pub fn direct(shape: Vec<usize>) -> Self {
-        Self {
+        Self(Arc::new(SourceInfo {
             reference: DataSourceRef::capture(),
             binding_name: None,
             generation: None,
             relation_shape: None,
             selector: None,
             selected_keys: None,
+            selected_names: None,
             selected_indices: None,
             source_shape: shape.clone(),
             selected_shape: shape,
-        }
+        }))
     }
 
     /// Record the actual matched fields and shapes of a selection.
@@ -267,24 +272,25 @@ impl DataSourceInfo {
         source_shape: Vec<usize>,
         selected_shape: Vec<usize>,
     ) -> Self {
-        Self {
+        Self(Arc::new(SourceInfo {
             reference,
             binding_name: None,
             generation: None,
             relation_shape: None,
             selector: Some(selector),
             selected_keys: keys,
+            selected_names: None,
             selected_indices: Some(indices),
             source_shape,
             selected_shape,
-        }
+        }))
     }
 
     /// Capture the fields of an independently supplied rectangular object.
     #[doc(hidden)]
     pub fn direct_fields(shape: Vec<usize>, keys: Option<Vec<RawKey>>) -> Self {
         let mut info = Self::direct(shape);
-        info.selected_keys = keys;
+        Arc::make_mut(&mut info.0).selected_keys = keys;
         info
     }
 
@@ -292,14 +298,15 @@ impl DataSourceInfo {
     #[doc(hidden)]
     #[must_use]
     pub fn generated(mut self, generation: BindingGeneration, shape: Vec<usize>) -> Self {
-        self.generation = Some(generation);
-        self.relation_shape = Some(shape);
+        let info = Arc::make_mut(&mut self.0);
+        info.generation = Some(generation);
+        info.relation_shape = Some(shape);
         self
     }
 
     /// The explicit logical binding name, when declared.
     pub fn binding_name(&self) -> Option<&str> {
-        self.binding_name.as_deref()
+        self.0.binding_name.as_deref()
     }
 
     /// The actual logical keys of this binding (before any display mapping).
@@ -308,44 +315,71 @@ impl DataSourceInfo {
     }
 
     /// The actual generation rule, when this input was generated.
-    pub const fn generation(&self) -> Option<BindingGeneration> {
-        self.generation
+    pub fn generation(&self) -> Option<BindingGeneration> {
+        self.0.generation
     }
 
     /// Opaque actual source capture.
-    pub const fn reference(&self) -> &DataSourceRef {
-        &self.reference
+    pub fn reference(&self) -> &DataSourceRef {
+        &self.0.reference
     }
 
     /// Authored selector, absent for direct variables.
-    pub const fn selector(&self) -> Option<&BindingSelector> {
-        self.selector.as_ref()
+    pub fn selector(&self) -> Option<&BindingSelector> {
+        self.0.selector.as_ref()
+    }
+
+    /// Retain the original author-visible names separately from exact field keys.
+    #[doc(hidden)]
+    pub fn with_selected_names(mut self, names: Vec<String>) -> Result<Self> {
+        if self.0.selected_keys.as_ref().map(Vec::len) != Some(names.len()) {
+            return Err(Error::Data(
+                "captured field names must match their actual keys".into(),
+            ));
+        }
+        Arc::make_mut(&mut self.0).selected_names = Some(names);
+        Ok(self)
+    }
+
+    /// Original field identity and its author-visible name.
+    #[doc(hidden)]
+    pub fn field(&self, position: usize) -> Option<(RawKey, String)> {
+        let key = self.0.selected_keys.as_ref()?.get(position)?;
+        let name = if let Some(names) = &self.0.selected_names {
+            names.get(position)?.clone()
+        } else if let RawKey::String(name) = key {
+            name.clone()
+        } else {
+            return None;
+        };
+        Some((key.clone(), name))
     }
 
     /// Actual selected field keys, when the source has them.
     pub fn selected_keys(&self) -> Option<&[RawKey]> {
-        self.selected_keys.as_deref()
+        self.0.selected_keys.as_deref()
     }
 
     /// Actual zero-based selected field positions.
     pub fn selected_indices(&self) -> Option<&[usize]> {
-        self.selected_indices.as_deref()
+        self.0.selected_indices.as_deref()
     }
 
     /// Original logical source shape.
     pub fn source_shape(&self) -> &[usize] {
-        &self.source_shape
+        &self.0.source_shape
     }
 
     /// Actual selected shape before any further projection.
     pub fn selected_shape(&self) -> &[usize] {
-        &self.selected_shape
+        &self.0.selected_shape
     }
 
     pub(crate) fn member_shape(&self) -> &[usize] {
-        self.relation_shape
+        self.0
+            .relation_shape
             .as_deref()
-            .unwrap_or(&self.selected_shape)
+            .unwrap_or(&self.0.selected_shape)
     }
 
     fn selected_count(&self) -> Option<usize> {
@@ -358,7 +392,7 @@ impl DataSourceInfo {
 /// Original source and actual source-row relation of a native vector.
 #[derive(Debug, Clone)]
 pub(crate) struct VectorSource {
-    info: Arc<DataSourceInfo>,
+    info: DataSourceInfo,
     slots: SlotProjection,
 }
 
@@ -377,7 +411,7 @@ impl VectorSource {
 
     pub(crate) fn new(info: DataSourceInfo) -> Self {
         Self {
-            info: Arc::new(info),
+            info,
             slots: SlotProjection::Identity,
         }
     }
@@ -389,7 +423,7 @@ impl VectorSource {
             ));
         }
         Ok(Self {
-            info: Arc::new(info),
+            info,
             slots: if copies == 1 {
                 SlotProjection::Identity
             } else {
@@ -406,7 +440,7 @@ impl VectorSource {
             ));
         }
         Ok(Self {
-            info: Arc::new(info),
+            info,
             slots: SlotProjection::Cycled(count),
         })
     }
@@ -422,7 +456,7 @@ impl VectorSource {
             ));
         }
         Ok(Self {
-            info: Arc::new(info),
+            info,
             slots: SlotProjection::Gathered(slots.into()),
         })
     }
@@ -442,7 +476,7 @@ impl VectorSource {
 
     pub(crate) fn select(&self, indices: &[usize]) -> Self {
         Self {
-            info: Arc::clone(&self.info),
+            info: self.info.clone(),
             slots: SlotProjection::Gathered(
                 indices.iter().map(|&index| self.slot(index)).collect(),
             ),

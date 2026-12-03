@@ -15,6 +15,7 @@ pub(crate) struct Capture<'source> {
 
 enum Selection {
     Direct(Option<(usize, usize)>),
+    Captured(DataSourceInfo),
     Field(usize),
     Columns(Option<Vec<usize>>),
     NumericOnly,
@@ -22,7 +23,9 @@ enum Selection {
 
 impl Selection {
     fn from_input(input: &impl sealed::Sealed) -> Self {
-        if let Some(index) = input.selected_index() {
+        if let Some(origin) = input.binding_origin() {
+            Self::Captured(origin.clone())
+        } else if let Some(index) = input.selected_index() {
             Self::Field(index)
         } else if let Some(indices) = input.selected_columns() {
             Self::Columns(Some(indices.to_vec()))
@@ -93,6 +96,22 @@ impl<'source> Capture<'source> {
             .source
             .ok_or_else(|| binding("source capture", "missing source"))?;
         let (rows, width) = source.shape();
+        if let Some(origin) = source.binding_origin() {
+            let shape = if scalar {
+                vec![rows]
+            } else {
+                vec![rows, indices.len()]
+            };
+            if origin.selected_shape() != shape
+                || origin.selected_indices() != Some(indices.as_slice())
+            {
+                return Err(binding(
+                    "source capture",
+                    "actual binding differs from its captured selection",
+                ));
+            }
+            return Ok(origin.clone());
+        }
         let keys = sealed::Sealed::column_identities(source)
             .map(|fields| {
                 indices
@@ -134,6 +153,7 @@ impl<'source> Capture<'source> {
 
     fn describe(&self, selection: Selection, rows: usize) -> BindingResult<DataSourceInfo> {
         match selection {
+            Selection::Captured(info) => Ok(info),
             Selection::Field(index) => self.selected(
                 BindingSelector::Index(Self::position(index)?),
                 vec![index],
@@ -184,12 +204,11 @@ impl<'source> Capture<'source> {
             )
         })?;
         let info = self.describe(selection, rows)?;
-        let field = field_index
-            .and_then(|_| info.selected_keys()?.first())
-            .and_then(|key| match key {
-                RawKey::String(name) => Some((key.clone(), name.clone())),
-                _ => None,
-            });
+        let field = if field_index.is_some() {
+            info.field(0)
+        } else {
+            None
+        };
         Ok(value.retain(info, copies, field)?)
     }
 
@@ -207,16 +226,7 @@ impl<'source> Capture<'source> {
                 let shape = info.selected_shape().to_vec();
                 info = info.generated(BindingGeneration::WideExpansion, shape);
             }
-            let field = if shape.is_none() {
-                info.selected_keys()
-                    .and_then(|keys| keys.first())
-                    .and_then(|key| match key {
-                        RawKey::String(name) => Some((key.clone(), name.clone())),
-                        _ => None,
-                    })
-            } else {
-                None
-            };
+            let field = if shape.is_none() { info.field(0) } else { None };
             values = values.retain(info, 1, field)?;
         }
         Ok((values, shape))

@@ -265,11 +265,12 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
                     .with_source_slots(
                         origin.clone(),
                         (0..len).map(|row| row * columns.len() + index).collect(),
-                    )?
-                    .with_field_key(
-                        crate::data::RawKey::from(column.name().as_str()),
-                        column.name().as_str(),
-                    );
+                    )?;
+            let values_in_column = if let Some((raw, name)) = origin.field(index) {
+                values_in_column.with_field_key(raw, name)
+            } else {
+                values_in_column
+            };
             values.push(values_in_column);
         }
         let mut adapter = Self::bound(Plot::matrix(values), source, Some(len), capture.reference());

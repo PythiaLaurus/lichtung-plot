@@ -19,10 +19,10 @@ pub(crate) use alpha::{
     alpha_number, fill_alpha, fill_alpha_bins, line_alpha, point_alpha, AlphaBinsArgs,
     AlphaInputArgs, AlphaMapArgs, AlphaRequestArgs, AlphaSourceArgs,
 };
-pub(crate) use binding::{hue, scatter, source_rows, source_rows_cells};
+pub(crate) use binding::{scatter, source_rows, source_rows_cells};
 pub(crate) use channels::{
     column_labels, estimate_status, estimate_status_boolean, estimate_status_categorical, group,
-    group_cells, group_columns, highlight_cells, hue_cells, hue_columns, series, series_cells,
+    group_cells, group_columns, highlight_cells, hue, hue_cells, hue_columns, series, series_cells,
     series_columns, x_labels, y_labels,
 };
 pub(crate) use columns::bootstrap_units;
@@ -112,6 +112,14 @@ impl<K: kind::Marker> Config<K> {
         }
     }
 
+    pub(crate) fn row_copies(&self) -> usize {
+        match &self.origin {
+            Origin::Core => 1,
+            Origin::Nd(metadata) => metadata.row_copies(),
+            Origin::Polars(metadata) => metadata.row_copies(),
+        }
+    }
+
     pub(crate) fn is_core(&self) -> bool {
         matches!(self.origin, Origin::Core)
     }
@@ -155,6 +163,10 @@ impl InputRoots {
     }
 
     fn stage(&self, py: Python<'_>) -> PyResult<Self> {
+        self.stage_capture(py, true)
+    }
+
+    fn stage_capture(&self, py: Python<'_>, recapture: bool) -> PyResult<Self> {
         // This is deliberately separate from the borrow-safe INCREF-only snapshot.
         Ok(Self {
             source: self.source.as_ref().map(|source| source.clone_ref(py)),
@@ -163,7 +175,11 @@ impl InputRoots {
                 .as_ref()
                 .map(|keys| keys.bind(py).copy().map(Bound::unbind))
                 .transpose()?,
-            source_ref: self.source_ref.as_ref().map(DataSourceRef::recapture),
+            source_ref: if recapture {
+                self.source_ref.as_ref().map(DataSourceRef::recapture)
+            } else {
+                self.source_ref.clone()
+            },
             field_keys: self.field_keys.clone(),
         })
     }

@@ -209,12 +209,11 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
                     origin.clone(),
                     (0..rows).map(|row| row * width + column).collect(),
                 )?;
-                let values =
-                    if let Some(raw) = origin.selected_keys().and_then(|keys| keys.get(column)) {
-                        values.with_field_key(raw.clone(), key.clone())
-                    } else {
-                        values
-                    };
+                let values = if let Some((raw, name)) = origin.field(column) {
+                    values.with_field_key(raw, name)
+                } else {
+                    values
+                };
                 Ok(values)
             })
             .collect::<BindingResult<Vec<_>>>()?;

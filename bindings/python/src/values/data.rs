@@ -600,9 +600,26 @@ fn unavailable(reason: &str) -> PyResult<RawKey> {
         .map_err(crate::native_error)
 }
 
+/// Reuse unavailable identities only after the actual foreign key matcher has
+/// established which logical key was selected.
+pub(crate) fn reuse_unavailable(key: &mut RawKey, previous: &RawKey) {
+    match (key, previous) {
+        (RawKey::Unavailable(current), RawKey::Unavailable(previous))
+            if current.reason() == previous.reason() =>
+        {
+            *current = previous.clone();
+        }
+        (RawKey::Tuple(current), RawKey::Tuple(previous)) if current.len() == previous.len() => {
+            for (current, previous) in current.iter_mut().zip(previous) {
+                reuse_unavailable(current, previous);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Capture the exact portable identity of an actual admitted source key. A
-/// foreign object that has no portable native representation receives its own
-/// unavailable identity rather than its display text.
+/// foreign object without a portable representation receives an unavailable identity.
 pub(crate) fn capture_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {
     if let Ok(key) = value.extract::<PyRef<'_, PyUnavailableKey>>() {
         return Ok(RawKey::Unavailable(key.native.clone()));

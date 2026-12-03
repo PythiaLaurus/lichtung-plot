@@ -18,10 +18,13 @@ impl<K: kind::EstimateStatus> PlotAdapter<'_, K> {
                 "expected one Boolean variable, not a cell grid",
             ));
         }
-        let (name, values) = input.raw_boolean(self.source.as_deref(), "estimate status")?;
-        self.aligned("estimate status", &name, values.len())?;
+        let capture = self.capture();
+        let values = capture.bind(input, 1, |input, source| {
+            input.bind_boolean(source, "estimate status")
+        })?;
+        self.aligned("estimate status", values.name(), values.len())?;
         let statuses = values
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(slot, value)| match value {
                 Some(true) => Ok(EstimateStatus::Estimated),
@@ -45,14 +48,17 @@ impl<K: kind::EstimateStatus> PlotAdapter<'_, K> {
         I: IntoIterator<Item = (S, EstimateStatus)>,
         S: AsRef<str>,
     {
-        let (name, values) = input.raw_category(self.source.as_deref(), "estimate status")?;
-        self.aligned("estimate status", &name, values.len())?;
+        let capture = self.capture();
+        let values = capture.bind(input, 1, |input, source| {
+            input.bind_category(source, "estimate status")
+        })?;
+        self.aligned("estimate status", values.name(), values.len())?;
         let mapping = mapping
             .into_iter()
             .map(|(key, status)| (key.as_ref().to_owned(), status))
             .collect::<Vec<_>>();
         let statuses = values
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(slot, value)| {
                 let value = value.ok_or_else(|| {
@@ -61,7 +67,7 @@ impl<K: kind::EstimateStatus> PlotAdapter<'_, K> {
                         format!("missing category at slot {slot}"),
                     )
                 })?;
-                let mut matches = mapping.iter().filter(|(key, _)| key == &value);
+                let mut matches = mapping.iter().filter(|(key, _)| key == value);
                 let status = matches
                     .next()
                     .ok_or_else(|| {

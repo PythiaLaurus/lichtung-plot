@@ -14,6 +14,10 @@ pub(super) struct Grid {
     origins: Vec<usize>,
 }
 impl Grid {
+    pub(super) fn rows(&self) -> usize {
+        self.y.len()
+    }
+
     pub(super) fn columns(&self) -> usize {
         self.x.len()
     }
@@ -34,17 +38,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
             input.cell_shape()
         };
         if let Some(shape) = shape {
-            let expected = self
-                .bindings
-                .grid
-                .as_ref()
-                .map(|grid| (grid.y.len(), grid.x.len()))
-                .or_else(|| {
-                    self.bindings
-                        .expansion
-                        .as_ref()
-                        .map(|wide| (wide.rows, wide.keys.len()))
-                });
+            let expected = self.bindings.cell_shape();
             if expected != Some(shape) {
                 return Err(binding(
                     role,
@@ -171,9 +165,9 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
     }
     /// Bind row display metadata from a categorical source column or direct vector.
     pub fn row_labels(self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let (_, values) = values.raw_category(self.source.as_deref(), "row labels")?;
+        let values = values.bind_category(self.source.as_deref(), "row labels")?;
         let values = values
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(slot, value)| {
                 value.ok_or_else(|| binding("row labels", format!("missing label at slot {slot}")))

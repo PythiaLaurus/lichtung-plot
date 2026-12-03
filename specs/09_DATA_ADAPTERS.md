@@ -197,6 +197,13 @@ Restoring a new lookup context does not change previously captured inputs.
 Wide bindings retain the actual ordered collection and its original shape,
 while row and generated-column projections retain their own member relation.
 Separate auxiliary tables and direct variables have independent captures.
+The Python binding carries its actual authored selection and captured field
+keys through temporary native projections. Expansion, including generated
+categories, never replaces those keys with projected field names. Captured
+native values can enter the existing adapter alignment checks without reading
+or repeating the foreign source again. Independent alpha selector tables have
+their own capture, while row/cell expansion and generated-key resolution use
+the original adapter's alignment and identity rules.
 
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source

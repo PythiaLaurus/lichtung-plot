@@ -54,6 +54,62 @@ pub struct BindingMetadata<K: kind::Marker> {
     _kind: PhantomData<K>,
 }
 
+impl<K: kind::Marker> BindingMetadata<K> {
+    /// Resolve an actual generated field's key variable for a binding bridge.
+    #[doc(hidden)]
+    pub fn column_alpha_key(
+        &self,
+        source: Option<&DataFrame>,
+        input: impl crate::binding::ColumnInput,
+    ) -> BindingResult<crate::CategoryValues> {
+        let expansion = self
+            .expansion
+            .as_ref()
+            .ok_or_else(|| binding("column alpha", "no generated variable dimension"))?;
+        expansion.column_key(&Capture::new(source), input)
+    }
+
+    /// Apply the existing alpha row/cell alignment to a captured host variable.
+    #[doc(hidden)]
+    pub fn expand_alpha(
+        &self,
+        values: crate::scales::AlphaValues,
+        rows: bool,
+    ) -> BindingResult<crate::scales::AlphaValues> {
+        crate::alpha::expand(
+            values,
+            self.geometry_points.or(self.len),
+            if rows { self.row_copies() } else { 1 },
+        )
+    }
+
+    /// Actual geometry of a wide record binding.
+    #[doc(hidden)]
+    pub fn wide_shape(&self) -> Option<(usize, usize)> {
+        self.expansion
+            .as_ref()
+            .map(|wide| (wide.rows, wide.keys.len()))
+    }
+
+    /// Actual explicitly rectangular domain, if present.
+    #[doc(hidden)]
+    pub fn cell_shape(&self) -> Option<(usize, usize)> {
+        self.grid
+            .as_ref()
+            .map(|grid| (grid.rows(), grid.columns()))
+            .or_else(|| self.wide_shape())
+    }
+
+    /// Actual row-to-cell expansion count for binding bridges.
+    #[doc(hidden)]
+    pub fn row_copies(&self) -> usize {
+        self.expansion.as_ref().map_or_else(
+            || self.grid.as_ref().map_or(1, grid::Grid::columns),
+            |wide| wide.keys.len(),
+        )
+    }
+}
+
 /// A configured native plot plus an optional borrowed Polars lookup context.
 ///
 /// The family aliases provide `new` and `from_data` on this actual type.
@@ -139,10 +195,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     }
 
     fn row_copies(&self) -> usize {
-        self.bindings.expansion.as_ref().map_or_else(
-            || self.bindings.grid.as_ref().map_or(1, grid::Grid::columns),
-            |wide| wide.keys.len(),
-        )
+        self.bindings.row_copies()
     }
     fn alpha_len(&self) -> Option<usize> {
         self.bindings.geometry_points.or(self.bindings.len)

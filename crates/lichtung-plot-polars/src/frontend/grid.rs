@@ -6,7 +6,7 @@ use super::PlotAdapter;
 use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    binding::{BooleanInput, ColumnInput, ColumnsInput},
+    binding::{BooleanInput, CategoryInput, ColumnsInput},
     data::{BindingGeneration, KeyValues, RawKey, RawKeyValues},
     kind, AdapterError, CategoryValues, NumericValues, Plot,
 };
@@ -18,6 +18,10 @@ pub(super) struct Grid {
     origins: Vec<String>,
 }
 impl Grid {
+    pub(super) fn rows(&self) -> usize {
+        self.y.len()
+    }
+
     pub(super) fn columns(&self) -> usize {
         self.x.len()
     }
@@ -30,17 +34,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         role: &'static str,
     ) -> BindingResult<()> {
         if let Some((rows, columns)) = input.cell_shape(self.source)? {
-            let expected = self
-                .bindings
-                .grid
-                .as_ref()
-                .map(|grid| (grid.y.len(), grid.x.len()))
-                .or_else(|| {
-                    self.bindings
-                        .expansion
-                        .as_ref()
-                        .map(|wide| (wide.rows, wide.keys.len()))
-                });
+            let expected = self.bindings.cell_shape();
             if expected != Some((rows, columns)) {
                 return Err(binding(
                     role,
@@ -202,10 +196,10 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
     }
 
     /// Bind grid-row display labels without changing positional row identity.
-    pub fn row_labels(self, values: impl ColumnInput) -> std::result::Result<Self, AdapterError> {
-        let column = values.bind_column(self.source, "row labels")?;
-        let values = crate::category::values(&column)?
-            .into_iter()
+    pub fn row_labels(self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+        let values = values.bind_category(self.source, "row labels")?;
+        let values = values
+            .iter()
             .enumerate()
             .map(|(slot, value)| {
                 value.ok_or_else(|| binding("row labels", format!("missing label at slot {slot}")))

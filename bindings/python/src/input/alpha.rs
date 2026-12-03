@@ -1,19 +1,18 @@
 //! Call-local alpha declarations. Foreign preparation never borrows a plot owner.
 //!
-//! The original adapter methods own mapping, expansion and selector validation.
-//! Their lookup contexts below borrow only Rust-owned cells and raw identities.
+//! Native declarations own mapping and selector validation. Adapter metadata
+//! supplies the same actual row/cell alignment and generated-field resolution.
 
 use lichtung_plot::{
     self as core,
-    data::{KeyValues, RawKey, RawKeyValues},
+    data::{DataSourceInfo, DataSourceRef, KeyValues, RawKey, RawKeyValues},
     kind,
     scales::{AlphaEncoding, AlphaValues},
     CategoryValues, NumericValues,
 };
 use lichtung_plot_ndarray as nd;
-use lichtung_plot_polars as pl;
 use ndarray::Array2;
-use polars_core::prelude::{Column, DataFrame, DataType, IntoColumn, NamedFrom, Series};
+use polars_core::prelude::{Column, DataType, IntoColumn, Series};
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyString};
@@ -21,7 +20,7 @@ use pyo3::types::{PyFloat, PyString};
 use super::array::{self, Role, Scratch};
 use super::binding::{self, Data, Direct, Source};
 use super::columns::{self, Scalar};
-use super::families::{self, from_nd, from_pl};
+use super::families;
 use super::selectors::{self, Selection};
 use super::{pandas, Config, InputRoots, Origin, Prepared};
 
@@ -428,7 +427,6 @@ impl<'a, 'py> Request<'a, 'py> {
 
 struct Variable<'py> {
     values: Scalar,
-    selected: Option<usize>,
     mapping: Mapping<'py>,
 }
 
@@ -444,7 +442,7 @@ fn scalar(
     name: &str,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-) -> PyResult<(Scalar, Option<usize>)> {
+) -> PyResult<Scalar> {
     if super::instance(value, "pandas", "DataFrame")?
         || super::instance(value, "polars", "DataFrame")?
     {
@@ -454,20 +452,7 @@ fn scalar(
             "{name} requires one variable, not a DataFrame",
         )));
     }
-    if let Some(selected) = source
-        .map(|source| source.resolve(value))
-        .transpose()?
-        .flatten()
-    {
-        let source = source.expect("a resolved selection has a source");
-        let values = Scalar::selected(source, &selected, role, name, roots, aliases)?;
-        Ok((values, Some(selected.indices[0])))
-    } else {
-        Ok((
-            Scalar::prepare(None, value, role, name, roots, aliases)?,
-            None,
-        ))
-    }
+    Scalar::prepare(source, value, role, name, roots, aliases)
 }
 
 fn numeric_scalar(
@@ -476,12 +461,12 @@ fn numeric_scalar(
     name: &str,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-) -> PyResult<(Scalar, Option<usize>)> {
-    let (mut values, selected) = scalar(source, value, Role::Numeric, name, roots, aliases)?;
+) -> PyResult<Scalar> {
+    let mut values = scalar(source, value, Role::Numeric, name, roots, aliases)?;
     // Ordinary numeric admission only: nulls and present nonfinite values survive
     // unchanged for the native factory/bounds producer. This is not AlphaValues.
     values.values = Scratch::F64(values.values.numeric()?);
-    Ok((values, selected))
+    Ok(values)
 }
 
 fn category_scalar(
@@ -490,13 +475,13 @@ fn category_scalar(
     name: &str,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-) -> PyResult<(Scalar, Option<usize>)> {
-    let (mut values, selected) = scalar(source, value, Role::Category, name, roots, aliases)?;
+) -> PyResult<Scalar> {
+    let mut values = scalar(source, value, Role::Category, name, roots, aliases)?;
     // Decode the ordinary category role without checking alpha selector nulls,
     // lengths, duplicate fields/tuples, schemas or coverage.
     let cells = values.values.category()?;
     values.values = Scratch::String(shaped(cells.len(), cells)?);
-    Ok((values, selected))
+    Ok(values)
 }
 
 impl<'py> Variable<'py> {
@@ -506,7 +491,7 @@ impl<'py> Variable<'py> {
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
-        let (values, selected) = match &args.mapping {
+        let values = match &args.mapping {
             Mapping::Raw => numeric_scalar(source, args.value, "Alpha", roots, aliases)?,
             Mapping::Numeric(_) => numeric_scalar(source, args.value, "alpha map", roots, aliases)?,
             Mapping::Categories(_) => {
@@ -515,35 +500,8 @@ impl<'py> Variable<'py> {
         };
         Ok(Self {
             values,
-            selected,
             mapping: args.mapping,
         })
-    }
-
-    fn numbers(&self) -> ndarray::ArrayView1<'_, Option<f64>> {
-        numeric_cells(&self.values)
-    }
-
-    fn categories(&self) -> ndarray::ArrayView1<'_, Option<String>> {
-        category_cells(&self.values)
-    }
-
-    fn numeric_source(&self, bound: NumericValues) -> core::Result<NumericValues> {
-        let bound = if bound.name() == self.values.name.as_str() {
-            bound
-        } else {
-            NumericValues::nullable(&self.values.name, self.numbers().iter().copied())
-        };
-        self.values.retain_numeric(bound, 1)
-    }
-
-    fn category_source(&self, bound: CategoryValues) -> core::Result<CategoryValues> {
-        let bound = if bound.name() == self.values.name.as_str() {
-            bound
-        } else {
-            CategoryValues::nullable(&self.values.name, self.categories().iter().cloned())?
-        };
-        self.values.retain_category(bound, 1)
     }
 
     fn raw(&self) -> PyResult<AlphaValues> {
@@ -564,20 +522,6 @@ impl<'py> Variable<'py> {
     }
 }
 
-fn numeric_cells(value: &Scalar) -> ndarray::ArrayView1<'_, Option<f64>> {
-    let Scratch::F64(values) = &value.values else {
-        unreachable!("ordinary numeric preparation uses the native f64 role")
-    };
-    values.column(0)
-}
-
-fn category_cells(value: &Scalar) -> ndarray::ArrayView1<'_, Option<String>> {
-    let Scratch::String(values) = &value.values else {
-        unreachable!("ordinary category preparation retains decoded raw strings")
-    };
-    values.column(0)
-}
-
 struct Keys(Vec<CategoryValues>);
 
 impl Keys {
@@ -589,11 +533,9 @@ impl Keys {
     ) -> PyResult<Self> {
         args.into_iter()
             .map(|arg| {
-                let (values, _) =
-                    category_scalar(source, &arg.value, "alpha selector", roots, aliases)?;
-                let values =
-                    CategoryValues::nullable(&arg.name, category_cells(&values).iter().cloned())
-                        .map_err(crate::native_error)?;
+                let values = category_scalar(source, &arg.value, "alpha selector", roots, aliases)?
+                    .category("alpha selector")?
+                    .with_field_name(&arg.name);
                 Ok(match arg.original {
                     Some((key, label)) => values.with_field_key(key, label),
                     None => values,
@@ -601,27 +543,6 @@ impl Keys {
             })
             .collect::<PyResult<Vec<_>>>()
             .map(Self)
-    }
-
-    fn nd(&self) -> impl Iterator<Item = (&str, CategoryValues)> {
-        self.0.iter().map(|column| (column.name(), column.clone()))
-    }
-
-    fn columns(&self) -> Vec<Column> {
-        self.0
-            .iter()
-            .map(|column| {
-                let values = column.iter().collect::<Vec<_>>();
-                Series::new(column.name().into(), values.as_slice()).into_column()
-            })
-            .collect()
-    }
-
-    fn pl<'s>(&'s self, columns: &'s [Column]) -> impl Iterator<Item = (&'s str, &'s Column)> {
-        self.0
-            .iter()
-            .zip(columns)
-            .map(|(field, column)| (field.name(), column))
     }
 
     fn native(&self) -> Vec<CategoryValues> {
@@ -670,20 +591,31 @@ fn named_column_key(
         .map(|source| source.resolve(value))
         .transpose()?
         .flatten();
-    let cells = if let Some(selected) = selected {
+    let (cells, origin) = if let Some(selected) = selected {
         if selected.collection {
             return Err(PyTypeError::new_err("column_key requires one variable"));
         }
         let source = source.expect("selected key variable has a source");
         let index = selected.indices[0];
-        match source {
+        let cells = match source {
             Source::Pandas(table) => table.raw_key_column(index)?,
             _ => raw_key_cells(value.py(), &source.numpy_column(index, Role::Category)?)?,
-        }
+        };
+        let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
+        (cells, origin)
     } else if super::native_sequence(value) {
-        super::entries(value, "column alpha selector")?
+        let cells = super::entries(value, "column alpha selector")?;
+        let origin = DataSourceInfo::direct(vec![cells.len()]);
+        (cells, origin)
     } else if super::instance(value, "pandas", "Series")? {
-        pandas::series_keys(value)?
+        let cells = pandas::series_keys(value)?;
+        let name = value.getattr("name")?;
+        let keys = (!name.is_none())
+            .then(|| crate::values::data::capture_key(&name))
+            .transpose()?
+            .map(|key| vec![key]);
+        let origin = DataSourceInfo::direct_fields(vec![cells.len()], keys);
+        (cells, origin)
     } else {
         let scalar = Scalar::prepare(
             None,
@@ -693,10 +625,9 @@ fn named_column_key(
             roots,
             aliases,
         )?;
-        raw_key_cells(value.py(), &scalar.values)?
+        (raw_key_cells(value.py(), &scalar.values)?, scalar.source)
     };
     let mut originals = Vec::with_capacity(cells.len());
-    let mut known: std::collections::HashMap<String, RawKey> = std::collections::HashMap::new();
     let keys = cells
         .into_iter()
         .map(|key| {
@@ -712,12 +643,12 @@ fn named_column_key(
                 |other| pandas::same_key(other, &key),
                 || Ok(()),
             )?;
-            let captured = crate::values::data::capture_key(&key)?;
-            let original = if matches!(captured, RawKey::Unavailable(_)) {
-                known.entry(token.clone()).or_insert(captured).clone()
-            } else {
-                captured
-            };
+            let original = roots
+                .field_keys
+                .get(&token)
+                .expect("registered key identity")
+                .0
+                .clone();
             originals.push(Some(original));
             Ok(Some(token))
         })
@@ -743,6 +674,7 @@ fn named_column_key(
     };
     CategoryValues::nullable(field, keys)
         .and_then(|keys| keys.with_key_values(original))
+        .and_then(|keys| keys.with_source(origin))
         .map_err(crate::native_error)
 }
 
@@ -753,6 +685,7 @@ struct ColumnKey {
     names: Vec<String>,
     nulls: Vec<bool>,
     rank: usize,
+    origin: DataSourceInfo,
 }
 
 impl ColumnKey {
@@ -769,14 +702,8 @@ impl ColumnKey {
         {
             let source = source.expect("a resolved selection has a source");
             let mut data = Vec::new();
-            let mut names = Vec::new();
             let mut nulls = Vec::new();
-            for index in selected.indices {
-                let name = match source {
-                    Source::Numpy { .. } => format!("Column {}", index + 1),
-                    Source::Pandas(table) => binding::key_identity(table, index, roots, aliases)?,
-                    Source::Polars { names, .. } => names[index].clone(),
-                };
+            for &index in &selected.indices {
                 if matches!(source, Source::Polars { .. }) {
                     let column = source.polars_column(index, Role::Numeric)?;
                     nulls.push(column.dtype() == &DataType::Null);
@@ -790,18 +717,20 @@ impl ColumnKey {
                     };
                     data.push(source.numpy_column(index, role)?);
                 }
-                names.push(name);
             }
+            let (names, origin) = source.capture_selection(&selected, roots, aliases)?;
             return Ok(Self {
                 data,
                 names,
                 nulls,
                 rank: if selected.collection { 2 } else { 1 },
+                origin,
             });
         }
         let (role, untyped_null) = native_column_key_role(value)?;
         let mut direct = Direct::new(value, role, "column alpha selector")?;
         direct.bind_name(value.py(), roots, aliases)?;
+        let origin = direct.origin(roots)?;
         let (data, nulls) = match direct.data {
             Data::Nd(values) => (vec![values], vec![untyped_null]),
             Data::NdColumns(values) => {
@@ -825,6 +754,7 @@ impl ColumnKey {
             names: direct.names,
             nulls,
             rank: direct.rank,
+            origin,
         })
     }
 
@@ -920,8 +850,6 @@ struct Call<'py> {
     variable: Option<Variable<'py>>,
     scope: Scope,
     namespace: Option<Namespace>,
-    source_rows: usize,
-    independent: bool,
 }
 
 impl<'py> Call<'py> {
@@ -975,7 +903,13 @@ impl<'py> Call<'py> {
         let mut aliases = Vec::new();
         let independent = matches!(&request.source, AlphaSourceArgs::Independent(_));
         let source = request.source(py, original, nd_namespace)?;
-        let source_rows = source.as_ref().map_or(0, |source| source.shape().0);
+        let retained_roots = if independent {
+            let retained = roots.stage_capture(py, false)?;
+            roots.source_ref = source.as_ref().map(|_| DataSourceRef::capture());
+            Some(retained)
+        } else {
+            None
+        };
         let variable = request
             .input
             .map(|input| Variable::prepare(input, source.as_ref(), &mut roots, &mut aliases))
@@ -1002,13 +936,11 @@ impl<'py> Call<'py> {
         // and capsules are gone before the caller can enter any Python mapper.
         drop(source);
         Ok(Self {
-            roots,
+            roots: retained_roots.unwrap_or(roots),
             aliases,
             variable,
             scope,
             namespace,
-            source_rows,
-            independent,
         })
     }
 
@@ -1056,8 +988,8 @@ fn prepare_scope(
             upper,
             facets,
         } => Scope::Bins {
-            lower: numeric_scalar(source, lower, "bin lower", roots, aliases)?.0,
-            upper: numeric_scalar(source, upper, "bin upper", roots, aliases)?.0,
+            lower: numeric_scalar(source, lower, "bin lower", roots, aliases)?,
+            upper: numeric_scalar(source, upper, "bin upper", roots, aliases)?,
             facets: Keys::prepare(facets, source, roots, aliases)?,
         },
     })
@@ -1141,39 +1073,17 @@ impl Call<'_> {
         let Some(namespace) = &self.namespace else {
             return apply(None);
         };
-        let identities = namespace.identities.as_ref().map(|identities| {
-            identities
-                .iter()
-                .map(|(index, raw)| (*index, raw.as_str()))
-                .collect::<Vec<_>>()
-        });
-        let variable = self.variable();
-        if let Some(index) = variable.selected {
-            let values = variable.values.values.view();
-            let entries = [(index, values.as_ref())];
-            let projection = nd::binding::ColumnProjection::new(namespace.shape, &entries)
+        let Some(identities) = &namespace.identities else {
+            return apply(None);
+        };
+        let identities = identities
+            .iter()
+            .map(|(index, raw)| (*index, raw.as_str()))
+            .collect::<Vec<_>>();
+        let projection =
+            nd::binding::ColumnProjection::from_identities(namespace.shape, &identities)
                 .map_err(super::nd_error)?;
-            let projection = if let Some(identities) = &identities {
-                projection
-                    .with_identities(identities)
-                    .map_err(super::nd_error)?
-            } else {
-                projection
-            };
-            apply(Some(projection))
-        } else if let Some(identities) = &identities {
-            // A truthful current-context namespace with no bound source values.
-            // Neither direct alpha cells nor direct column IDs become fake fields.
-            let projection =
-                nd::binding::ColumnProjection::from_identities(namespace.shape, identities)
-                    .map_err(super::nd_error)?;
-            apply(Some(projection))
-        } else {
-            // Ordinary positional sources have no explicit identities or target
-            // bounds check in source::identity. With every input already direct,
-            // source=None is that same Column-N protocol, not an empty ID table.
-            apply(None)
-        }
+        apply(Some(projection))
     }
 }
 
@@ -1182,67 +1092,6 @@ fn no_generated_dimension() -> PyErr {
         role: "column alpha",
         detail: "no generated variable dimension".to_owned(),
     })
-}
-
-fn core_encoding(call: &Call<'_>, failure: &mut Option<PyErr>) -> PyResult<AlphaEncoding> {
-    match &call.scope {
-        Scope::Row | Scope::Cells => Ok(AlphaEncoding::observations(
-            call.variable().mapped(failure)?,
-        )),
-        Scope::Single => {
-            AlphaEncoding::single(call.variable().mapped(failure)?).map_err(crate::native_error)
-        }
-        Scope::Keyed(keys) => {
-            let variable = call.variable();
-            let (keys, values) = if matches!(&variable.mapping, Mapping::Raw) {
-                (keys.native(), variable.raw()?)
-            } else {
-                let values = variable.mapped(failure)?;
-                (keys.native(), values)
-            };
-            AlphaEncoding::keyed(keys, values).map_err(crate::native_error)
-        }
-        Scope::Columns { .. } => {
-            // Core has no generated dimension. Match the adapter's mapped order:
-            // a factory (and any original PyErr) precedes this scope failure.
-            if !matches!(&call.variable().mapping, Mapping::Raw) {
-                call.variable().mapped(failure)?;
-            }
-            Err(no_generated_dimension())
-        }
-        Scope::Bins {
-            lower,
-            upper,
-            facets,
-        } => {
-            let variable = call.variable();
-            let mapped = if matches!(&variable.mapping, Mapping::Raw) {
-                None
-            } else {
-                Some(variable.mapped(failure)?)
-            };
-            let bounds =
-                core::data::Bounds::new(lower.numeric("bin lower")?, upper.numeric("bin upper")?);
-            let facets = facets.native();
-            let values = mapped.map_or_else(|| variable.raw(), Ok)?;
-            AlphaEncoding::bins(bounds, facets, values).map_err(crate::native_error)
-        }
-    }
-}
-
-// Both arms are ordinary inputs. Only a real selected alpha field is addressed
-// through the restored source; direct vectors never install synthetic identities.
-macro_rules! nd_column_value {
-    ($variable:expr, $view:ident, |$input:ident| $body:expr) => {{
-        let variable = $variable;
-        if let Some(index) = variable.selected {
-            let $input = index;
-            $body
-        } else {
-            let $input = variable.$view();
-            $body
-        }
-    }};
 }
 
 // SourceRowsInput deliberately sees the original integer dtype and rank. Its
@@ -1287,384 +1136,128 @@ macro_rules! nd_column_key {
     }};
 }
 
-macro_rules! nd_columns_call {
-    ($config:expr, $call:expr, $source:expr, $method:ident, $from:ident,
-        $key:expr, $keys:expr, $input:expr $(, $mapper:expr)?) => {{
-        let config = $config;
-        let call = $call;
-        let adapter = match $source {
-            Some(source) if call.independent => {
-                nd::PlotAdapter::from_parts(config.native.clone(), match &config.origin {
-                    Origin::Nd(metadata) => metadata.clone(),
-                    _ => unreachable!("ND dispatch retains its origin"),
-                })
-                .$from(source, $key, $keys.nd(), $input $(, $mapper)?)
-            }
-            Some(source) => nd::PlotAdapter::from_parts_with_data(
-                config.native.clone(),
-                match &config.origin {
-                    Origin::Nd(metadata) => metadata.clone(),
-                    _ => unreachable!("ND dispatch retains its origin"),
-                },
-                source,
-            )
-            .map_err(super::nd_error)?
-            .$method($key, $keys.nd(), $input $(, $mapper)?),
-            None => nd::PlotAdapter::from_parts(
-                config.native.clone(),
-                match &config.origin {
-                    Origin::Nd(metadata) => metadata.clone(),
-                    _ => unreachable!("ND dispatch retains its origin"),
-                },
-            )
-            .$method($key, $keys.nd(), $input $(, $mapper)?),
+fn generated_key<K: kind::Marker>(
+    config: &Config<K>,
+    call: &Call<'_>,
+    key: &ColumnKey,
+) -> PyResult<CategoryValues> {
+    let result = match &config.origin {
+        Origin::Core => return Err(no_generated_dimension()),
+        Origin::Nd(metadata) => call.with_column_namespace(|source| {
+            nd_column_key!(key, |input| {
+                metadata
+                    .column_alpha_key(
+                        source
+                            .as_ref()
+                            .map(|source| source as &dyn nd::binding::ArraySource),
+                        input,
+                    )
+                    .map_err(super::nd_error)
+            })
+        })?,
+        Origin::Polars(metadata) => metadata
+            .column_alpha_key(None, &key.column()?)
+            .map_err(super::pl_error)?,
+    };
+    result
+        .with_source(key.origin.clone())
+        .map_err(crate::native_error)
+}
+
+fn encoding<K: kind::Marker>(
+    config: &Config<K>,
+    call: &Call<'_>,
+    failure: &mut Option<PyErr>,
+) -> PyResult<AlphaEncoding> {
+    let variable = call.variable();
+    match &call.scope {
+        Scope::Row | Scope::Cells => {
+            let values = variable.mapped(failure)?;
+            let rows = matches!(&call.scope, Scope::Row);
+            let values = match &config.origin {
+                Origin::Core => values,
+                Origin::Nd(metadata) => metadata
+                    .expand_alpha(values, rows)
+                    .map_err(super::nd_error)?,
+                Origin::Polars(metadata) => metadata
+                    .expand_alpha(values, rows)
+                    .map_err(super::pl_error)?,
+            };
+            Ok(AlphaEncoding::observations(values))
         }
-        .map_err(super::nd_error)?;
-        Ok(from_nd(adapter))
-    }};
+        Scope::Single => {
+            AlphaEncoding::single(variable.mapped(failure)?).map_err(crate::native_error)
+        }
+        Scope::Keyed(keys) => AlphaEncoding::keyed(keys.native(), variable.mapped(failure)?)
+            .map_err(crate::native_error),
+        Scope::Columns {
+            column_key,
+            other_keys,
+        } => {
+            // A mapped callback retains its original exception before the
+            // generated-column resolution and other selector validation.
+            let mapped = if matches!(&variable.mapping, Mapping::Raw) {
+                None
+            } else {
+                Some(variable.mapped(failure)?)
+            };
+            let mut keys = other_keys.native();
+            keys.push(generated_key(config, call, column_key)?);
+            let values = mapped.map_or_else(|| variable.raw(), Ok)?;
+            AlphaEncoding::keyed(keys, values).map_err(crate::native_error)
+        }
+        Scope::Bins {
+            lower,
+            upper,
+            facets,
+        } => {
+            let mapped = if matches!(&variable.mapping, Mapping::Raw) {
+                None
+            } else {
+                Some(variable.mapped(failure)?)
+            };
+            let bounds =
+                core::data::Bounds::new(lower.numeric("bin lower")?, upper.numeric("bin upper")?);
+            let values = mapped.map_or_else(|| variable.raw(), Ok)?;
+            AlphaEncoding::bins(bounds, facets.native(), values).map_err(crate::native_error)
+        }
+    }
 }
 
 macro_rules! alpha_target {
-    ($cap:ident, $apply:ident, $nd:ident, $nd_columns:ident,
-        $pl:ident, $pl_columns:ident,
-        $base:ident, $cells:ident, $map:ident, $categories:ident,
-        $cells_map:ident, $cells_categories:ident,
-        $single:ident, $single_map:ident, $single_categories:ident,
-        $columns:ident, $columns_data:ident, $columns_map:ident, $columns_map_data:ident,
-        $columns_categories:ident, $columns_categories_data:ident) => {
+    ($cap:ident, $apply:ident, $method:ident) => {
         fn $apply<K: kind::$cap>(
             _py: Python<'_>,
             config: &Config<K>,
             call: Call<'_>,
         ) -> PyResult<Prepared<K>> {
             let mut failure = None;
-            let candidate = match (&config.origin, &call.scope) {
-                (Origin::Core, _) | (_, Scope::Keyed(_)) => {
-                    core_encoding(&call, &mut failure).map(|encoding| {
-                        config.clone().map_native(|native| {
-                            native
-                                .$base(encoding)
-                                .expect("validated native alpha encoding")
-                        })
-                    })
-                }
-                (Origin::Nd(_), _) => $nd(config, &call, &mut failure),
-                (Origin::Polars(_), _) => $pl(config, &call, &mut failure),
-            };
-            // A native error or reentrant edit cannot replace the original PyErr.
-            // All adapter/projection borrows have ended before either return.
+            let candidate = encoding(config, &call, &mut failure);
+            // Neither a native error nor a reentrant edit replaces the
+            // original callback exception.
             if let Some(error) = failure {
                 return Err(error);
             }
-            Ok(call.finish(candidate?))
-        }
-
-        fn $nd<K: kind::$cap>(
-            config: &Config<K>,
-            call: &Call<'_>,
-            failure: &mut Option<PyErr>,
-        ) -> PyResult<Config<K>> {
-            let Origin::Nd(metadata) = &config.origin else {
-                unreachable!("ND dispatch retains its origin")
-            };
-            match &call.scope {
-                Scope::Columns { .. } => return $nd_columns(config, call, failure),
-                _ => {}
-            }
-            let variable = call.variable();
-            variable.values.with_nd(|projection| {
-                let adapter = nd::PlotAdapter::from_parts_with_data(
-                    config.native.clone(),
-                    metadata.clone(),
-                    projection,
-                )
-                .map_err(super::nd_error)?;
-                let adapter = match (&call.scope, &variable.mapping) {
-                    (Scope::Row, Mapping::Raw) => adapter.$base(0usize),
-                    (Scope::Cells, Mapping::Raw) => adapter.$cells(0usize),
-                    (Scope::Single, Mapping::Raw) => adapter.$single(0usize),
-                    (Scope::Row, Mapping::Numeric(factory)) => adapter.$map(0usize, |values| {
-                        factory.apply(variable.numeric_source(values)?, failure)
-                    }),
-                    (Scope::Cells, Mapping::Numeric(factory)) => adapter
-                        .$cells_map(0usize, |values| {
-                            factory.apply(variable.numeric_source(values)?, failure)
-                        }),
-                    (Scope::Single, Mapping::Numeric(factory)) => adapter
-                        .$single_map(0usize, |values| {
-                            factory.apply(variable.numeric_source(values)?, failure)
-                        }),
-
-                    (Scope::Row, Mapping::Categories(mapper)) => adapter
-                        .$categories(0usize, |values| {
-                            map_categories(mapper, variable.category_source(values)?, failure)
-                        }),
-                    (Scope::Cells, Mapping::Categories(mapper)) => adapter
-                        .$cells_categories(0usize, |values| {
-                            map_categories(mapper, variable.category_source(values)?, failure)
-                        }),
-                    (Scope::Single, Mapping::Categories(mapper)) => adapter
-                        .$single_categories(0usize, |values| {
-                            map_categories(mapper, variable.category_source(values)?, failure)
-                        }),
-                    _ => unreachable!("the closed request admits only these target scopes"),
-                }
-                .map_err(super::nd_error)?;
-                Ok(from_nd(adapter))
-            })
-        }
-
-        fn $nd_columns<K: kind::$cap>(
-            config: &Config<K>,
-            call: &Call<'_>,
-            failure: &mut Option<PyErr>,
-        ) -> PyResult<Config<K>> {
-            let Scope::Columns {
-                column_key,
-                other_keys,
-            } = &call.scope
-            else {
-                unreachable!("columns dispatch receives the columns scope")
-            };
-            let variable = call.variable();
-            call.with_column_namespace(|source| {
-                nd_column_key!(column_key, |key| {
-                    match &variable.mapping {
-                        Mapping::Raw => nd_column_value!(variable, numbers, |input| {
-                            nd_columns_call!(
-                                config,
-                                call,
-                                source,
-                                $columns,
-                                $columns_data,
-                                key,
-                                other_keys,
-                                input
-                            )
-                        }),
-                        Mapping::Numeric(factory) => nd_column_value!(variable, numbers, |input| {
-                            nd_columns_call!(
-                                config,
-                                call,
-                                source,
-                                $columns_map,
-                                $columns_map_data,
-                                key,
-                                other_keys,
-                                input,
-                                |values| factory.apply(variable.numeric_source(values)?, failure)
-                            )
-                        }),
-                        Mapping::Categories(mapper) => {
-                            nd_column_value!(variable, categories, |input| {
-                                nd_columns_call!(
-                                    config,
-                                    call,
-                                    source,
-                                    $columns_categories,
-                                    $columns_categories_data,
-                                    key,
-                                    other_keys,
-                                    input,
-                                    |values| map_categories(
-                                        mapper,
-                                        variable.category_source(values)?,
-                                        failure
-                                    )
-                                )
-                            })
-                        }
-                    }
-                })
-            })
-        }
-
-        fn $pl<K: kind::$cap>(
-            config: &Config<K>,
-            call: &Call<'_>,
-            failure: &mut Option<PyErr>,
-        ) -> PyResult<Config<K>> {
-            let Origin::Polars(metadata) = &config.origin else {
-                unreachable!("PL dispatch retains its origin")
-            };
-            let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
-            match &call.scope {
-                Scope::Columns { .. } => return $pl_columns(adapter, call, failure),
-                _ => {}
-            }
-            let variable = call.variable();
-            let input = variable.values.column();
-            let adapter = match (&call.scope, &variable.mapping) {
-                (Scope::Row, Mapping::Raw) => adapter.$base(&input),
-                (Scope::Cells, Mapping::Raw) => adapter.$cells(&input),
-                (Scope::Single, Mapping::Raw) => adapter.$single(&input),
-                (Scope::Row, Mapping::Numeric(factory)) => adapter.$map(&input, |values| {
-                    factory.apply(variable.numeric_source(values)?, failure)
-                }),
-                (Scope::Cells, Mapping::Numeric(factory)) => adapter.$cells_map(&input, |values| {
-                    factory.apply(variable.numeric_source(values)?, failure)
-                }),
-                (Scope::Single, Mapping::Numeric(factory)) => adapter
-                    .$single_map(&input, |values| {
-                        factory.apply(variable.numeric_source(values)?, failure)
-                    }),
-
-                (Scope::Row, Mapping::Categories(mapper)) => adapter
-                    .$categories(&input, |values| {
-                        map_categories(mapper, variable.category_source(values)?, failure)
-                    }),
-                (Scope::Cells, Mapping::Categories(mapper)) => adapter
-                    .$cells_categories(&input, |values| {
-                        map_categories(mapper, variable.category_source(values)?, failure)
-                    }),
-                (Scope::Single, Mapping::Categories(mapper)) => adapter
-                    .$single_categories(&input, |values| {
-                        map_categories(mapper, variable.category_source(values)?, failure)
-                    }),
-                _ => unreachable!("the closed request admits only these target scopes"),
-            }
-            .map_err(super::pl_error)?;
-            Ok(from_pl(adapter))
-        }
-
-        fn $pl_columns<K: kind::$cap>(
-            adapter: pl::PlotAdapter<'static, K>,
-            call: &Call<'_>,
-            failure: &mut Option<PyErr>,
-        ) -> PyResult<Config<K>> {
-            let Scope::Columns {
-                column_key,
-                other_keys,
-            } = &call.scope
-            else {
-                unreachable!("columns dispatch receives the columns scope")
-            };
-            let variable = call.variable();
-            let input = variable.values.column();
-            let key = column_key.column()?;
-            let columns = other_keys.columns();
-            let source = DataFrame::empty_with_height(call.source_rows);
-            let adapter = match (&variable.mapping, call.independent) {
-                (Mapping::Raw, false) => adapter.$columns(&key, other_keys.pl(&columns), &input),
-                (Mapping::Raw, true) => {
-                    adapter.$columns_data(&source, &key, other_keys.pl(&columns), &input)
-                }
-                (Mapping::Numeric(factory), false) => {
-                    adapter.$columns_map(&key, other_keys.pl(&columns), &input, |values| {
-                        factory.apply(variable.numeric_source(values)?, failure)
-                    })
-                }
-                (Mapping::Numeric(factory), true) => adapter.$columns_map_data(
-                    &source,
-                    &key,
-                    other_keys.pl(&columns),
-                    &input,
-                    |values| factory.apply(variable.numeric_source(values)?, failure),
-                ),
-                (Mapping::Categories(mapper), false) => {
-                    adapter.$columns_categories(&key, other_keys.pl(&columns), &input, |values| {
-                        map_categories(mapper, variable.category_source(values)?, failure)
-                    })
-                }
-                (Mapping::Categories(mapper), true) => adapter.$columns_categories_data(
-                    &source,
-                    &key,
-                    other_keys.pl(&columns),
-                    &input,
-                    |values| map_categories(mapper, variable.category_source(values)?, failure),
-                ),
-            }
-            .map_err(super::pl_error)?;
-            Ok(from_pl(adapter))
+            let native = config
+                .native
+                .clone()
+                .$method(candidate?)
+                .map_err(crate::native_error)?;
+            Ok(call.finish(Config {
+                native,
+                origin: config.origin.clone(),
+            }))
         }
     };
 }
-
-alpha_target!(
-    PointAlpha,
-    apply_point,
-    point_nd,
-    point_nd_columns,
-    point_pl,
-    point_pl_columns,
-    point_alpha,
-    point_alpha_cells,
-    point_alpha_map,
-    point_alpha_map_categories,
-    point_alpha_cells_map,
-    point_alpha_cells_map_categories,
-    point_alpha_single,
-    point_alpha_single_map,
-    point_alpha_single_map_categories,
-    point_alpha_columns,
-    point_alpha_columns_from_data,
-    point_alpha_columns_map,
-    point_alpha_columns_map_from_data,
-    point_alpha_columns_map_categories,
-    point_alpha_columns_map_categories_from_data
-);
-alpha_target!(
-    LineAlpha,
-    apply_line,
-    line_nd,
-    line_nd_columns,
-    line_pl,
-    line_pl_columns,
-    line_alpha,
-    line_alpha_cells,
-    line_alpha_map,
-    line_alpha_map_categories,
-    line_alpha_cells_map,
-    line_alpha_cells_map_categories,
-    line_alpha_single,
-    line_alpha_single_map,
-    line_alpha_single_map_categories,
-    line_alpha_columns,
-    line_alpha_columns_from_data,
-    line_alpha_columns_map,
-    line_alpha_columns_map_from_data,
-    line_alpha_columns_map_categories,
-    line_alpha_columns_map_categories_from_data
-);
-alpha_target!(
-    FillAlpha,
-    apply_fill,
-    fill_nd,
-    fill_nd_columns,
-    fill_pl,
-    fill_pl_columns,
-    fill_alpha,
-    fill_alpha_cells,
-    fill_alpha_map,
-    fill_alpha_map_categories,
-    fill_alpha_cells_map,
-    fill_alpha_cells_map_categories,
-    fill_alpha_single,
-    fill_alpha_single_map,
-    fill_alpha_single_map_categories,
-    fill_alpha_columns,
-    fill_alpha_columns_from_data,
-    fill_alpha_columns_map,
-    fill_alpha_columns_map_from_data,
-    fill_alpha_columns_map_categories,
-    fill_alpha_columns_map_categories_from_data
-);
+alpha_target!(PointAlpha, apply_point, point_alpha);
+alpha_target!(LineAlpha, apply_line, line_alpha);
+alpha_target!(FillAlpha, apply_fill, fill_alpha);
 
 fn apply_bins(
-    _py: Python<'_>,
+    py: Python<'_>,
     config: &Config<kind::Histogram>,
     call: Call<'_>,
 ) -> PyResult<Prepared<kind::Histogram>> {
-    let mut failure = None;
-    let candidate = core_encoding(&call, &mut failure).map(|encoding| {
-        config.clone().map_native(|native| {
-            native
-                .fill_alpha(encoding)
-                .expect("validated native alpha encoding")
-        })
-    });
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    Ok(call.finish(candidate?))
+    apply_fill(py, config, call)
 }

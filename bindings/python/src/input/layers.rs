@@ -201,9 +201,9 @@ fn append_line<'py>(
         &mut aliases,
     )?;
     let layer: core::elements::PointLayer = if polars {
-        let x = x.column();
-        let y = y.column();
-        let mut layer = pl::elements::PointLayerAdapter::new(&x, &y).map_err(super::pl_error)?;
+        let x = x.numeric_on_route("point layer x", 1, true)?;
+        let y = y.numeric_on_route("point layer y", 1, true)?;
+        let mut layer = pl::elements::PointLayerAdapter::new(x, y).map_err(super::pl_error)?;
         if !args.labels.is_none() {
             let labels = Scalar::prepare(
                 source.as_ref(),
@@ -213,8 +213,8 @@ fn append_line<'py>(
                 &mut local_roots,
                 &mut aliases,
             )?
-            .column();
-            layer = layer.labels(&labels).map_err(super::pl_error)?;
+            .category_on_route("point layer labels", 1, true)?;
+            layer = layer.labels(labels).map_err(super::pl_error)?;
         }
         layer.into()
     } else {
@@ -287,10 +287,10 @@ fn append_bar<'py, K: kind::Marker>(
         &mut aliases,
     )?;
     let layer: core::elements::BarPointLayer = if polars {
-        let category = category.column();
-        let value = value.column();
+        let category = category.category_on_route("bar point layer category", 1, true)?;
+        let value = value.numeric_on_route("bar point layer value", 1, true)?;
         let mut layer =
-            pl::elements::BarPointLayerAdapter::new(&category, &value).map_err(super::pl_error)?;
+            pl::elements::BarPointLayerAdapter::new(category, value).map_err(super::pl_error)?;
         if let Some(color) = color {
             layer = layer.color(color);
         }
@@ -306,8 +306,8 @@ fn append_bar<'py, K: kind::Marker>(
                 &mut local_roots,
                 &mut aliases,
             )?
-            .column();
-            layer = layer.series(&series).map_err(super::pl_error)?;
+            .category_on_route("bar point layer series", 1, true)?;
+            layer = layer.series(series).map_err(super::pl_error)?;
         }
         layer.into()
     } else {

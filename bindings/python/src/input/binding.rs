@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lichtung_plot::{
-    data::{BindingSelector, SourceRows},
+    data::{BindingGeneration, BindingSelector, DataSourceInfo, RawKey, SourceRows},
     kind, CategoryValues, NumericValues, Plot,
 };
 use lichtung_plot_ndarray as nd;
@@ -18,6 +18,7 @@ use super::array::{self, Role, Scratch};
 use super::pandas;
 use super::selectors::{self, Selection};
 use super::{Config, InputRoots, Origin, Prepared};
+use crate::values::data::reuse_unavailable;
 
 type ScatterConfig = Config<kind::Scatter>;
 
@@ -212,6 +213,72 @@ impl<'py> Source<'py> {
         }))
     }
 
+    pub(super) fn capture_selection(
+        &self,
+        selected: &Selected,
+        roots: &mut InputRoots,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<(Vec<String>, DataSourceInfo)> {
+        let mut names = Vec::with_capacity(selected.indices.len());
+        let mut fields = Vec::new();
+        let mut display = Vec::new();
+        for &index in &selected.indices {
+            match self {
+                Self::Numpy { .. } => names.push(format!("Column {}", index + 1)),
+                Self::Pandas(table) => {
+                    let token = key_identity(table, index, roots, aliases)?;
+                    let (key, name) = roots
+                        .field_keys
+                        .get(&token)
+                        .expect("registered field metadata")
+                        .as_ref();
+                    names.push(token);
+                    fields.push(key.clone());
+                    display.push(name.clone());
+                }
+                Self::Polars { names: schema, .. } => {
+                    names.push(schema[index].clone());
+                    fields.push(RawKey::from(schema[index].as_str()));
+                    display.push(schema[index].clone());
+                }
+            }
+        }
+        let mut selector = selected.selector.clone();
+        // Only unavailable portions of an exact query need their source-local
+        // identity reconciled. Portable queries retain their own exact type.
+        match &mut selector {
+            BindingSelector::Key(key) if !fields.is_empty() => reuse_unavailable(key, &fields[0]),
+            BindingSelector::Keys(keys) => {
+                for (query, actual) in keys.iter_mut().zip(&fields) {
+                    reuse_unavailable(query, actual);
+                }
+            }
+            _ => {}
+        }
+        let (rows, columns) = self.shape();
+        let dimension = if selected.collection {
+            vec![rows, selected.indices.len()]
+        } else {
+            vec![rows]
+        };
+        let has_fields = !matches!(self, Self::Numpy { .. });
+        let mut origin = DataSourceInfo::selected(
+            roots.capture_source(),
+            selector,
+            has_fields.then_some(fields),
+            selected.indices.clone(),
+            vec![rows, columns],
+            dimension,
+        );
+        if has_fields {
+            origin = origin
+                .with_selected_names(display)
+                .map_err(crate::native_error)?;
+        }
+        self.verify()?;
+        Ok((names, origin))
+    }
+
     pub(super) fn numpy_column(&self, index: usize, role: Role) -> PyResult<Scratch> {
         self.verify()?;
         let column = match self {
@@ -320,6 +387,7 @@ pub(super) struct Direct {
     // Only an actual independent Polars DataFrame has named collection origin.
     // Other direct representations stay local after conversion to PL columns.
     polars_frame_rows: Option<usize>,
+    raw_fields: Option<Vec<RawKey>>,
 }
 
 impl Direct {
@@ -341,6 +409,7 @@ impl Direct {
                 names: vec![name.to_owned()],
                 pandas_name: (!label.is_none()).then(|| label.unbind()),
                 polars_frame_rows: None,
+                raw_fields: None,
             });
         } else if super::instance(value, "pandas", "DataFrame")? {
             return Self::pandas_frame(value, role);
@@ -367,6 +436,12 @@ impl Direct {
                 names: names.clone(),
                 pandas_name: None,
                 polars_frame_rows: Some(shape.0),
+                raw_fields: Some(
+                    names
+                        .iter()
+                        .map(|name| RawKey::from(name.as_str()))
+                        .collect(),
+                ),
             });
         } else {
             if selectors::description(value)?.is_some() || value.is_instance_of::<PyString>() {
@@ -383,12 +458,19 @@ impl Direct {
                 "this role requires a one-dimensional variable",
             ));
         }
+        let raw_fields = matches!(&data, Data::Polars(_)).then(|| {
+            names
+                .iter()
+                .map(|name| RawKey::from(name.as_str()))
+                .collect()
+        });
         Ok(Self {
             data,
             rank,
             names,
             pandas_name: None,
             polars_frame_rows: None,
+            raw_fields,
         })
     }
 
@@ -401,10 +483,12 @@ impl Direct {
         let table = pandas::Table::new(value)?;
         let mut columns = Vec::new();
         let mut names = Vec::new();
+        let mut raw_fields = Vec::new();
         for (index, key) in table.keys.iter().enumerate() {
             table.require(key)?;
             columns.push(table.import(index, role)?);
             names.push(key.str()?.extract()?);
+            raw_fields.push(crate::values::data::capture_key(key)?);
         }
         table.verify()?;
         let data = if role == Role::Ids {
@@ -422,6 +506,7 @@ impl Direct {
             names,
             pandas_name: None,
             polars_frame_rows: None,
+            raw_fields: Some(raw_fields),
         })
     }
 
@@ -443,6 +528,40 @@ impl Direct {
             )?;
         }
         Ok(())
+    }
+
+    pub(super) fn origin(&self, roots: &InputRoots) -> PyResult<DataSourceInfo> {
+        let (rows, width) = match &self.data {
+            Data::Nd(values) => values.shape(),
+            Data::NdColumns(columns) => (
+                columns.first().map_or(0, |values| values.shape().0),
+                columns.len(),
+            ),
+            Data::Polars(columns) => (columns.first().map_or(0, Column::len), columns.len()),
+        };
+        let shape = if self.rank == 1 {
+            vec![rows]
+        } else {
+            vec![rows, width]
+        };
+        let fields = if self.pandas_name.is_some() {
+            let (key, display) = roots
+                .field_keys
+                .get(&self.names[0])
+                .expect("registered direct field")
+                .as_ref();
+            Some((vec![key.clone()], vec![display.clone()]))
+        } else {
+            self.raw_fields
+                .as_ref()
+                .map(|keys| (keys.clone(), self.names.clone()))
+        };
+        match fields {
+            Some((keys, names)) => DataSourceInfo::direct_fields(shape, Some(keys))
+                .with_selected_names(names)
+                .map_err(crate::native_error),
+            None => Ok(DataSourceInfo::direct(shape)),
+        }
     }
 
     fn numeric(&self) -> PyResult<Array2<Option<f64>>> {
@@ -476,14 +595,6 @@ impl Direct {
                 .flat_map(|(column, name)| column.columns(std::slice::from_ref(name)))
                 .collect(),
             Data::Polars(columns) => columns.clone(),
-        }
-    }
-
-    fn category(&self) -> PyResult<Vec<Option<String>>> {
-        match &self.data {
-            Data::Nd(values) => values.category(),
-            Data::Polars(columns) => array::from_polars(&columns[0], Role::Category)?.category(),
-            Data::NdColumns(_) => Err(PyTypeError::new_err("hue requires one variable")),
         }
     }
 }
@@ -545,8 +656,17 @@ pub(super) fn registered_key(
         .iter()
         .map(|(raw, key)| Ok((raw.extract::<String>()?, key)))
         .collect::<PyResult<Vec<_>>>()?;
-    for (raw, key) in known {
-        if matches(&key)? {
+    for (raw, known) in known {
+        if matches(&known)? {
+            let mut original = crate::values::data::capture_key(key)?;
+            if let Some(previous) = roots.field_keys.get(&raw) {
+                crate::values::data::reuse_unavailable(&mut original, &previous.0);
+            }
+            let display = key.str()?.extract::<String>()?;
+            verify()?;
+            roots
+                .field_keys
+                .insert(raw.clone(), std::sync::Arc::new((original, display)));
             return Ok(raw);
         }
     }
@@ -570,6 +690,7 @@ pub(super) struct NdColumns {
     shape: (usize, usize),
     columns: Vec<(usize, Scratch)>,
     identities: Vec<(usize, String)>,
+    pub(super) origin: DataSourceInfo,
 }
 
 impl NdColumns {
@@ -587,27 +708,29 @@ impl NdColumns {
 
     pub(super) fn prepare(
         source: &Source<'_>,
-        indices: &[usize],
+        selected: &Selected,
         role: Role,
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
         let mut columns = Vec::new();
-        let mut identities = Vec::new();
-        for &index in indices {
+        for &index in &selected.indices {
             if columns.iter().any(|(known, _)| *known == index) {
                 continue;
             }
             columns.push((index, source.numpy_column(index, role)?));
-            if let Source::Pandas(table) = source {
-                identities.push((index, key_identity(table, index, roots, aliases)?));
-            }
         }
-        source.verify()?;
+        let (names, origin) = source.capture_selection(selected, roots, aliases)?;
+        let identities = if matches!(source, Source::Pandas(_)) {
+            selected.indices.iter().copied().zip(names).collect()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             shape: source.shape(),
             columns,
             identities,
+            origin,
         })
     }
 
@@ -638,7 +761,11 @@ impl NdColumns {
                 .with_identities(&identities)
                 .map_err(super::nd_error)?
         };
-        apply(projection)
+        apply(
+            projection
+                .with_origin(&self.origin)
+                .map_err(super::nd_error)?,
+        )
     }
 }
 
@@ -653,22 +780,67 @@ pub(super) enum Y {
         rank: usize,
         names: Vec<String>,
         identity: Option<String>,
+        origin: DataSourceInfo,
     },
     PlSelected {
         selected: Selected,
         columns: Vec<Column>,
         rows: usize,
         names: Vec<String>,
+        origin: DataSourceInfo,
     },
     PlDirect {
         columns: Vec<Column>,
         rank: usize,
         names: Vec<String>,
         polars_frame_rows: Option<usize>,
+        origin: DataSourceInfo,
     },
 }
 
 impl Y {
+    pub(super) fn origin(&self) -> &DataSourceInfo {
+        match self {
+            Self::NdSelected { columns, .. } => &columns.origin,
+            Self::NdDirect { origin, .. }
+            | Self::PlSelected { origin, .. }
+            | Self::PlDirect { origin, .. } => origin,
+        }
+    }
+
+    pub(super) fn native_numeric(&self, role: &'static str) -> PyResult<NumericValues> {
+        let matrix = self.numeric_matrix()?;
+        let name = if self.collection() {
+            role.to_owned()
+        } else {
+            match self {
+                Self::NdSelected { selected, columns } => {
+                    columns.names(&selected.indices).remove(0)
+                }
+                Self::NdDirect { identity, .. } => {
+                    identity.clone().unwrap_or_else(|| role.to_owned())
+                }
+                Self::PlSelected { columns, .. } | Self::PlDirect { columns, .. } => {
+                    columns[0].name().to_string()
+                }
+            }
+        };
+        let mut origin = self.origin().clone();
+        if self.collection() {
+            let shape = origin.selected_shape().to_vec();
+            origin = origin.generated(BindingGeneration::WideExpansion, shape);
+        }
+        let mut values = NumericValues::nullable(name, matrix.iter().copied())
+            .with_source(origin)
+            .map_err(crate::native_error)?;
+        if !self.collection() {
+            if let Some((key, name)) = self.origin().field(0) {
+                values = values.with_field_key(key, name);
+            }
+        }
+        Ok(values)
+    }
+
     pub(super) fn collection(&self) -> bool {
         match self {
             Self::NdSelected { selected, .. } | Self::PlSelected { selected, .. } => {
@@ -723,6 +895,7 @@ impl Y {
                 columns,
                 rows,
                 names,
+                ..
             } => {
                 let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                 let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
@@ -741,6 +914,7 @@ impl Y {
                 rank,
                 names,
                 polars_frame_rows,
+                ..
             } => {
                 let (_, shape) = if *rank == 1 {
                     pl::binding::NumericSeriesInput::bind_series(&columns[0], None, role)
@@ -757,82 +931,7 @@ impl Y {
     }
 
     fn construct(&self, x: Option<NumericValues>) -> PyResult<ScatterConfig> {
-        match self {
-            Self::NdSelected { selected, columns } => columns.with_projection(|projection| {
-                let adapter = if let Some(x) = x {
-                    if selected.collection {
-                        nd::Scatter::from_data(projection, x, selected.indices.as_slice())
-                    } else {
-                        nd::Scatter::from_data(projection, x, selected.indices[0])
-                    }
-                } else {
-                    nd::Scatter::indexed_from_data(projection, selected.indices.as_slice())
-                }
-                .map_err(super::nd_error)?;
-                let (native, metadata) = adapter.into_parts();
-                Ok(Config {
-                    native,
-                    origin: Origin::Nd(metadata),
-                })
-            }),
-            Self::NdDirect {
-                values,
-                rank,
-                names,
-                identity,
-            } => nd_direct_construct(values, *rank, names, identity.as_deref(), x),
-            Self::PlSelected {
-                selected,
-                columns,
-                rows,
-                names,
-            } => {
-                let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
-                    .map_err(super::pl_error)?;
-                let adapter = if let Some(x) = x {
-                    if selected.collection {
-                        pl::Scatter::new(x, &projection)
-                    } else {
-                        pl::Scatter::new(x, &columns[0])
-                    }
-                } else {
-                    pl::Scatter::indexed(&projection)
-                }
-                .map_err(super::pl_error)?;
-                let (native, metadata) = adapter.into_parts();
-                Ok(Config {
-                    native,
-                    origin: Origin::Polars(metadata),
-                })
-            }
-            Self::PlDirect {
-                columns,
-                rank,
-                names,
-                polars_frame_rows,
-            } => {
-                let adapter = if let Some(x) = x {
-                    if *rank == 1 {
-                        pl::Scatter::new(x, &columns[0])
-                    } else {
-                        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                        let projection = pl_direct_projection(*polars_frame_rows, &names, columns)?;
-                        pl::Scatter::new(x, &projection)
-                    }
-                } else {
-                    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                    let projection = pl_direct_projection(*polars_frame_rows, &names, columns)?;
-                    pl::Scatter::indexed(&projection)
-                }
-                .map_err(super::pl_error)?;
-                let (native, metadata) = adapter.into_parts();
-                Ok(Config {
-                    native,
-                    origin: Origin::Polars(metadata),
-                })
-            }
-        }
+        super::wide::scatter_config(self, x)
     }
 
     pub(super) fn numeric_matrix(&self) -> PyResult<Array2<Option<f64>>> {
@@ -887,48 +986,24 @@ pub(super) fn with_nd_identity<R>(
     apply(projection)
 }
 
-fn nd_direct_construct(
+pub(super) fn with_direct_projection<R>(
     values: &Array2<Option<f64>>,
-    rank: usize,
-    names: &[String],
-    identity: Option<&str>,
-    x: Option<NumericValues>,
-) -> PyResult<ScatterConfig> {
-    if let Some(identity) = identity {
-        return with_nd_identity(&values.view(), identity, |projection| {
-            let x = x.ok_or_else(|| {
-                PyTypeError::new_err("row-position mode requires a column collection")
-            })?;
-            let adapter = nd::Scatter::from_data(projection, x, 0usize).map_err(super::nd_error)?;
-            let (native, metadata) = adapter.into_parts();
-            Ok(Config {
-                native,
-                origin: Origin::Nd(metadata),
-            })
-        });
-    }
-    let adapter = if let Some(x) = x {
-        if rank == 1 {
-            nd::Scatter::new(x, array::column_values(values))
-        } else {
-            nd::Scatter::new(x, values.view())
-        }
-    } else {
-        nd::Scatter::indexed(values.view())
-    }
-    .map_err(super::nd_error)?;
-    let adapter = if rank == 2 {
-        adapter
-            .column_labels(names.to_vec())
-            .map_err(super::nd_error)?
-    } else {
-        adapter
-    };
-    let (native, metadata) = adapter.into_parts();
-    Ok(Config {
-        native,
-        origin: Origin::Nd(metadata),
-    })
+    origin: &DataSourceInfo,
+    apply: impl FnOnce(nd::binding::ColumnProjection<'_>) -> PyResult<R>,
+) -> PyResult<R> {
+    let views = (0..values.ncols())
+        .map(|column| values.slice_axis(ndarray::Axis(1), ndarray::Slice::from(column..column + 1)))
+        .collect::<Vec<_>>();
+    let entries = views
+        .iter()
+        .enumerate()
+        .map(|(index, view)| (index, view as &dyn nd::binding::ArraySource))
+        .collect::<Vec<_>>();
+    let projection = nd::binding::ColumnProjection::new(values.dim(), &entries)
+        .map_err(super::nd_error)?
+        .with_origin(origin)
+        .map_err(super::nd_error)?;
+    apply(projection)
 }
 
 pub(super) fn pl_direct_projection<'columns>(
@@ -994,6 +1069,7 @@ pub(super) fn prepare_series(
     }
     let mut direct = Direct::new(value, Role::Numeric, role)?;
     direct.bind_name(value.py(), roots, aliases)?;
+    let origin = direct.origin(roots)?;
     if polars {
         // Namespace metadata only; unrelated main-source values stay unbound.
         let mut names = match source {
@@ -1012,6 +1088,7 @@ pub(super) fn prepare_series(
             rank: direct.rank,
             names,
             polars_frame_rows: direct.polars_frame_rows,
+            origin,
         })
     } else {
         if direct.pandas_name.is_none() && direct.rank == 1 && direct.names[0] != role {
@@ -1022,6 +1099,7 @@ pub(super) fn prepare_series(
             rank: direct.rank,
             identity: direct.pandas_name.as_ref().map(|_| direct.names[0].clone()),
             names: direct.names,
+            origin,
         })
     }
 }
@@ -1064,14 +1142,16 @@ fn selected_series(
                 ));
             }
         }
+        let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
         return Ok(Y::PlSelected {
             selected,
             columns,
             rows: shape.0,
             names: names.clone(),
+            origin,
         });
     }
-    let columns = NdColumns::prepare(source, &selected.indices, Role::Numeric, roots, aliases)?;
+    let columns = NdColumns::prepare(source, &selected, Role::Numeric, roots, aliases)?;
     Ok(Y::NdSelected { selected, columns })
 }
 
@@ -1097,18 +1177,8 @@ fn prepare_x(
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<NumericValues> {
-    let values =
-        super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?;
-    if polars {
-        let column = values.column();
-        let bound = pl::binding::NumericInput::bind_numeric_repeated(&column, None, "x", copies)
-            .map_err(super::pl_error)?;
-        values
-            .retain_numeric(bound, copies)
-            .map_err(crate::native_error)
-    } else {
-        values.numeric_repeated("x", copies)
-    }
+    super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?
+        .numeric_on_route("x", copies, polars)
 }
 
 pub(super) fn defaults<K: kind::Marker>(
@@ -1242,7 +1312,7 @@ pub(crate) fn scatter(
         roots,
     };
     if let Some(value) = hue.filter(|value| !value.is_none()) {
-        prepared = self::hue(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
     }
     Ok(prepared)
 }
@@ -1255,14 +1325,8 @@ fn core_category(
     if super::native_sequence(value) {
         return super::category(value, "hue");
     }
-    let mut direct = Direct::new(value, Role::Category, "hue")?;
-    direct.bind_name(value.py(), roots, aliases)?;
-    if let Data::Polars(columns) = &direct.data {
-        return pl::binding::CategoryInput::bind_category(&columns[0], None, "hue")
-            .map_err(super::pl_error);
-    }
-    let values = direct.category()?;
-    CategoryValues::nullable(&direct.names[0], values).map_err(crate::native_error)
+    super::columns::Scalar::prepare(None, value, Role::Category, "hue", roots, aliases)?
+        .category("hue")
 }
 
 pub(super) fn fresh<'py>(
@@ -1290,135 +1354,71 @@ pub(super) fn fresh<'py>(
         )
 }
 
-pub(crate) fn hue<K: kind::Hue>(
-    config: &Config<K>,
-    roots: &InputRoots,
-    value: &Bound<'_, PyAny>,
-) -> PyResult<Prepared<K>> {
-    let mut roots = roots.stage(value.py())?;
-    let selected = fresh(&roots, value)?;
-    let mut aliases = Vec::new();
-    let config = match (&config.origin, selected) {
-        (Origin::Core, _) => {
-            let values = core_category(value, &mut roots, &mut aliases)?;
-            config.clone().map_native(|native| native.hue(values))
+fn capture_ids_nd(columns: &[Scratch]) -> PyResult<SourceRows> {
+    let mut vectors = Vec::new();
+    let mut rows = None;
+    for data in columns {
+        let (height, width) = data.shape();
+        if rows.is_some_and(|rows| rows != height) {
+            return Err(crate::DataError::new_err(
+                "source ID columns must have the same height",
+            ));
         }
-        (Origin::Nd(metadata), Some((source, selected))) => {
-            if selected.collection {
-                return Err(PyTypeError::new_err(
-                    "hue requires one variable, not a collection",
-                ));
-            }
-            let columns = NdColumns::prepare(
-                &source,
-                &selected.indices,
-                Role::Category,
-                &mut roots,
-                &mut aliases,
-            )?;
-            columns.with_projection(|projection| {
-                let adapter = nd::PlotAdapter::from_parts_with_data(
-                    config.native.clone(),
-                    metadata.clone(),
-                    projection,
-                )
-                .map_err(super::nd_error)?
-                .hue(selected.indices[0])
-                .map_err(super::nd_error)?;
-                let (native, metadata) = adapter.into_parts();
-                Ok(Config {
-                    native,
-                    origin: Origin::Nd(metadata),
-                })
-            })?
-        }
-        (Origin::Polars(metadata), Some((source, selected))) => {
-            if selected.collection {
-                return Err(PyTypeError::new_err(
-                    "hue requires one variable, not a collection",
-                ));
-            }
-            let column = source.polars_column(selected.indices[0], Role::Category)?;
-            let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                .hue(&column)
-                .map_err(super::pl_error)?;
-            let (native, metadata) = adapter.into_parts();
-            Config {
-                native,
-                origin: Origin::Polars(metadata),
-            }
-        }
-        (Origin::Nd(metadata), None) => {
-            let mut direct = Direct::new(value, Role::Category, "hue")?;
-            direct.bind_name(value.py(), &mut roots, &mut aliases)?;
-            nd_direct_category(config.native.clone(), metadata.clone(), &direct)?
-        }
-        (Origin::Polars(metadata), None) => {
-            let mut direct = Direct::new(value, Role::Category, "hue")?;
-            direct.bind_name(value.py(), &mut roots, &mut aliases)?;
-            let columns = direct.columns();
-            let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                .hue(&columns[0])
-                .map_err(super::pl_error)?;
-            let (native, metadata) = adapter.into_parts();
-            Config {
-                native,
-                origin: Origin::Polars(metadata),
-            }
-        }
-    };
-    Ok(Prepared {
-        config: defaults(config, aliases),
-        roots,
-    })
-}
-
-fn nd_direct_category<K: kind::Hue>(
-    native: Plot<K>,
-    metadata: nd::binding::BindingMetadata<K>,
-    direct: &Direct,
-) -> PyResult<Config<K>> {
-    let values = direct.category()?;
-    let values = Array2::from_shape_vec((values.len(), 1), values)
-        .map_err(|error| crate::DataError::new_err(error.to_string()))?;
-    let view = values.view();
-    let entries: [(usize, &dyn nd::binding::ArraySource); 1] = [(0, &view)];
-    let identities = [(0, direct.names[0].as_str())];
-    // A named direct Series carries its own field metadata, but installs no
-    // parent lookup source. Repetition/alignment still run in the original ND pair.
-    let projection = nd::binding::ColumnProjection::new(values.dim(), &entries)
-        .map_err(super::nd_error)?
-        .with_identities(&identities)
-        .map_err(super::nd_error)?;
-    let adapter = nd::PlotAdapter::from_parts_with_data(native, metadata, projection)
-        .map_err(super::nd_error)?
-        .hue(0usize)
-        .map_err(super::nd_error)?;
-    let (native, metadata) = adapter.into_parts();
-    Ok(Config {
-        native,
-        origin: Origin::Nd(metadata),
-    })
-}
-
-fn id_values(data: &Scratch) -> PyResult<Array2<u64>> {
-    let source = data.view();
-    let (rows, width) = data.shape();
-    let columns = (0..width)
-        .map(|index| source.id_column(index, "source rows"))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(super::nd_error)?;
-    let mut values = Vec::new();
-    for row in 0..rows {
-        for column in &columns {
-            values.push(
-                u64::try_from(column[row])
-                    .map_err(|_| crate::DataError::new_err("source-row ID exceeds UInt64"))?,
+        rows = Some(height);
+        let source = data.view();
+        for index in 0..width {
+            vectors.push(
+                source
+                    .id_column(index, "source rows")
+                    .map_err(super::nd_error)?,
             );
         }
     }
-    Array2::from_shape_vec((rows, width), values)
-        .map_err(|error| crate::DataError::new_err(error.to_string()))
+    if vectors.is_empty() {
+        return Err(crate::DataError::new_err("select at least one ID column"));
+    }
+    SourceRows::new(
+        (0..rows.unwrap_or(0)).flat_map(|row| vectors.iter().map(move |column| column[row])),
+    )
+    .map_err(crate::native_error)
+}
+
+fn capture_ids_pl(columns: &[Column], collection: bool) -> PyResult<SourceRows> {
+    if collection {
+        let refs = columns.iter().collect::<Vec<_>>();
+        pl::binding::SourceRowsInput::bind_source_rows(refs.as_slice(), None, "source rows")
+    } else {
+        pl::binding::SourceRowsInput::bind_source_rows(&columns[0], None, "source rows")
+    }
+    .map_err(super::pl_error)
+}
+
+fn validate_id_scope<K: kind::SourceRows>(
+    config: &Config<K>,
+    origin: &DataSourceInfo,
+    cells: bool,
+) -> PyResult<()> {
+    if let [rows, columns] = origin.selected_shape() {
+        let expected = match &config.origin {
+            Origin::Core => {
+                return Err(PyTypeError::new_err(
+                    "source rows requires one variable for this plot",
+                ))
+            }
+            Origin::Nd(metadata) => metadata.cell_shape(),
+            Origin::Polars(metadata) => metadata.cell_shape(),
+        };
+        if expected != Some((*rows, *columns)) {
+            return Err(crate::DataError::new_err(format!(
+                "source rows require cell shape {expected:?}, got ({rows}, {columns})"
+            )));
+        }
+    } else if !cells && config.row_copies() != 1 {
+        return Err(crate::DataError::new_err(
+            "provide unique per-cell IDs, not repeated row IDs",
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn source_rows<K: kind::SourceRows>(
@@ -1444,263 +1444,55 @@ fn rows<K: kind::SourceRows>(
     cells: bool,
 ) -> PyResult<Prepared<K>> {
     let mut roots = roots.stage(value.py())?;
-    let selected = fresh(&roots, value)?;
     let mut aliases = Vec::new();
-    let config = match (&config.origin, selected) {
-        (Origin::Nd(metadata), Some((source, selected))) => {
-            let columns = NdColumns::prepare(
-                &source,
-                &selected.indices,
-                Role::Ids,
-                &mut roots,
-                &mut aliases,
-            )?;
-            columns.with_projection(|projection| {
-                let adapter = nd::PlotAdapter::from_parts_with_data(
-                    config.native.clone(),
-                    metadata.clone(),
-                    projection,
-                )
-                .map_err(super::nd_error)?;
-                let adapter = if cells && selected.collection {
-                    adapter.source_rows_cells(selected.indices.as_slice())
-                } else if cells {
-                    adapter.source_rows_cells(selected.indices[0])
-                } else if selected.collection {
-                    adapter.source_rows(selected.indices.as_slice())
-                } else {
-                    adapter.source_rows(selected.indices[0])
-                }
-                .map_err(super::nd_error)?;
-                let (native, metadata) = adapter.into_parts();
-                Ok(Config {
-                    native,
-                    origin: Origin::Nd(metadata),
-                })
-            })?
-        }
-        (Origin::Polars(metadata), Some((source, selected))) => {
-            let Source::Polars { names, shape, .. } = &source else {
-                unreachable!()
-            };
+    let (origin, ids) = if let Some((source, selected)) = fresh(&roots, value)? {
+        let (_, origin) = source.capture_selection(&selected, &mut roots, &mut aliases)?;
+        validate_id_scope(config, &origin, cells)?;
+        let ids = if matches!(&source, Source::Polars { .. }) {
             let columns = selected
                 .indices
                 .iter()
-                .map(|index| source.polars_column(*index, Role::Ids))
+                .map(|&index| source.polars_column(index, Role::Ids))
                 .collect::<PyResult<Vec<_>>>()?;
-            let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
-            let adapter = if selected.collection {
-                let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                let projection = pl::binding::ColumnProjection::new(shape.0, &names, &columns)
-                    .map_err(super::pl_error)?;
-                if cells {
-                    adapter.source_rows_cells(&projection)
-                } else {
-                    adapter.source_rows(&projection)
-                }
-                .map_err(super::pl_error)?
-            } else {
-                if cells {
-                    adapter.source_rows_cells(&columns[0])
-                } else {
-                    adapter.source_rows(&columns[0])
-                }
-                .map_err(super::pl_error)?
-            };
-            let (native, metadata) = adapter.into_parts();
-            Config {
-                native,
-                origin: Origin::Polars(metadata),
-            }
-        }
-        (_, None) => attach_ids(
-            config,
-            &Direct::new(value, Role::Ids, "source rows")?,
-            cells,
-        )?,
-        (Origin::Core, Some(_)) => {
-            return Err(PyTypeError::new_err(
-                "this core-origin plot has no lookup source",
-            ));
-        }
+            capture_ids_pl(&columns, selected.collection)?
+        } else {
+            let columns = selected
+                .indices
+                .iter()
+                .map(|&index| source.numpy_column(index, Role::Ids))
+                .collect::<PyResult<Vec<_>>>()?;
+            capture_ids_nd(&columns)?
+        };
+        source.verify()?;
+        (origin, ids)
+    } else {
+        let mut direct = Direct::new(value, Role::Ids, "source rows")?;
+        direct.bind_name(value.py(), &mut roots, &mut aliases)?;
+        let origin = direct.origin(&roots)?;
+        validate_id_scope(config, &origin, cells)?;
+        let ids = match &direct.data {
+            Data::Nd(values) => capture_ids_nd(std::slice::from_ref(values))?,
+            Data::NdColumns(values) => capture_ids_nd(values)?,
+            Data::Polars(columns) => capture_ids_pl(columns, direct.rank == 2)?,
+        };
+        (origin, ids)
+    };
+    let ids = ids.with_source(origin).map_err(crate::native_error)?;
+    let config = match &config.origin {
+        Origin::Core => config.clone().map_native(|native| native.source_rows(ids)),
+        Origin::Nd(metadata) => super::families::from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                .source_rows_cells(ids)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => super::families::from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                .source_rows_cells(ids)
+                .map_err(super::pl_error)?,
+        ),
     };
     Ok(Prepared {
         config: defaults(config, aliases),
         roots,
-    })
-}
-
-fn attach_ids<K: kind::SourceRows>(
-    config: &Config<K>,
-    direct: &Direct,
-    cells: bool,
-) -> PyResult<Config<K>> {
-    if let Origin::Polars(metadata) = &config.origin {
-        let columns = direct.columns();
-        let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
-        let adapter = if cells && direct.rank == 1 {
-            adapter.source_rows_cells(&columns[0])
-        } else if direct.rank == 1 {
-            adapter.source_rows(&columns[0])
-        } else {
-            let columns = columns.iter().collect::<Vec<_>>();
-            if cells {
-                adapter.source_rows_cells(columns.as_slice())
-            } else {
-                adapter.source_rows(columns.as_slice())
-            }
-        }
-        .map_err(super::pl_error)?;
-        let (native, metadata) = adapter.into_parts();
-        return Ok(Config {
-            native,
-            origin: Origin::Polars(metadata),
-        });
-    }
-    match &config.origin {
-        Origin::Core => {
-            if direct.rank != 1 {
-                return Err(PyTypeError::new_err(
-                    "source rows requires one variable for this plot",
-                ));
-            }
-            if let Data::Polars(columns) = &direct.data {
-                let rows = pl::binding::SourceRowsInput::bind_source_rows(
-                    &columns[0],
-                    None,
-                    "source rows",
-                )
-                .map_err(super::pl_error)?;
-                return Ok(config.clone().map_native(|native| native.source_rows(rows)));
-            }
-            let values = match &direct.data {
-                Data::Nd(values) => id_values(values)?,
-                Data::NdColumns(_) => unreachable!("a direct rectangle has rank two"),
-                Data::Polars(_) => unreachable!("handled above"),
-            };
-            let rows = values
-                .iter()
-                .map(|value| {
-                    usize::try_from(*value)
-                        .map_err(|_| crate::DataError::new_err("source-row ID does not fit usize"))
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            let rows = SourceRows::new(rows).map_err(crate::native_error)?;
-            Ok(config.clone().map_native(|native| native.source_rows(rows)))
-        }
-        Origin::Nd(metadata) => match &direct.data {
-            Data::Nd(values) => nd_direct_ids(
-                config.native.clone(),
-                metadata.clone(),
-                values,
-                direct.rank,
-                cells,
-            ),
-            Data::NdColumns(columns) => nd_column_ids(
-                config.native.clone(),
-                metadata.clone(),
-                columns,
-                direct.rank,
-                cells,
-            ),
-            Data::Polars(columns) => {
-                let values = columns
-                    .iter()
-                    .map(|column| array::from_polars(column, Role::Ids))
-                    .collect::<PyResult<Vec<_>>>()?;
-                nd_column_ids(
-                    config.native.clone(),
-                    metadata.clone(),
-                    &values,
-                    direct.rank,
-                    cells,
-                )
-            }
-        },
-        Origin::Polars(_) => unreachable!("handled above"),
-    }
-}
-
-fn nd_direct_ids<K: kind::SourceRows>(
-    native: Plot<K>,
-    metadata: nd::binding::BindingMetadata<K>,
-    values: &Scratch,
-    rank: usize,
-    cells: bool,
-) -> PyResult<Config<K>> {
-    macro_rules! bind {
-        ($values:expr) => {{
-            let adapter = nd::PlotAdapter::from_parts(native, metadata);
-            let adapter = if cells && rank == 1 {
-                adapter.source_rows_cells($values.column(0))
-            } else if cells {
-                adapter.source_rows_cells($values.view())
-            } else if rank == 1 {
-                adapter.source_rows($values.column(0))
-            } else {
-                adapter.source_rows($values.view())
-            }
-            .map_err(super::nd_error)?;
-            let (native, metadata) = adapter.into_parts();
-            Ok(Config {
-                native,
-                origin: Origin::Nd(metadata),
-            })
-        }};
-    }
-    // Feed typed foreign views, not native SourceRows. The original adapter runs
-    // cell-shape, no-row-repeat, exact-ID and uniqueness checks in its own order.
-    match values {
-        Scratch::I8(values) => bind!(values),
-        Scratch::I16(values) => bind!(values),
-        Scratch::I32(values) => bind!(values),
-        Scratch::I64(values) => bind!(values),
-        Scratch::I128(values) => bind!(values),
-        Scratch::U8(values) => bind!(values),
-        Scratch::U16(values) => bind!(values),
-        Scratch::U32(values) => bind!(values),
-        Scratch::U64(values) => bind!(values),
-        Scratch::U128(values) => bind!(values),
-        Scratch::F32(values) => bind!(values),
-        Scratch::F64(values) => bind!(values),
-        Scratch::Bool(values) => bind!(values),
-        Scratch::String(values) => bind!(values),
-    }
-}
-
-fn nd_column_ids<K: kind::SourceRows>(
-    native: Plot<K>,
-    metadata: nd::binding::BindingMetadata<K>,
-    values: &[Scratch],
-    rank: usize,
-    cells: bool,
-) -> PyResult<Config<K>> {
-    let Some(first) = values.first() else {
-        return Err(crate::DataError::new_err("select at least one ID column"));
-    };
-    if rank == 1 {
-        return nd_direct_ids(native, metadata, first, rank, cells);
-    }
-    let views = values.iter().map(Scratch::view).collect::<Vec<_>>();
-    let entries = views
-        .iter()
-        .enumerate()
-        .map(|(index, view)| (index, view.as_ref()))
-        .collect::<Vec<_>>();
-    let projection = nd::binding::ColumnProjection::new((first.shape().0, values.len()), &entries)
-        .map_err(super::nd_error)?;
-    let indices = (0..values.len()).collect::<Vec<_>>();
-    let adapter = nd::PlotAdapter::from_parts_with_data(native, metadata, projection)
-        .map_err(super::nd_error)?;
-    let adapter = if cells {
-        adapter.source_rows_cells(indices.as_slice())
-    } else {
-        adapter.source_rows(indices.as_slice())
-    }
-    .map_err(super::nd_error)?;
-    let (native, metadata) = adapter.into_parts();
-    Ok(Config {
-        native,
-        origin: Origin::Nd(metadata),
     })
 }

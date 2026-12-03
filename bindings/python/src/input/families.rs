@@ -374,7 +374,7 @@ pub(crate) fn line_path(
     }
     let prepared = finish(config, roots, aliases);
     if let Some(value) = args.hue.filter(|value| !value.is_none()) {
-        super::hue(&prepared.config, &prepared.roots, value)
+        super::channels::initial_hue(&prepared.config, &prepared.roots, value)
     } else {
         Ok(prepared)
     }
@@ -539,7 +539,7 @@ pub(crate) fn dumbbell(
     }
     let mut prepared = finish(config, roots, aliases);
     if let Some(value) = args.group.filter(|value| !value.is_none()) {
-        prepared = super::group(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_group(&prepared.config, &prepared.roots, value)?;
     }
     Ok(prepared)
 }
@@ -769,7 +769,8 @@ macro_rules! bar {
             }
             let mut prepared = finish(config, roots, aliases);
             if let Some(value) = args.series.filter(|value| !value.is_none()) {
-                prepared = super::series(&prepared.config, &prepared.roots, value)?;
+                prepared =
+                    super::channels::initial_series(&prepared.config, &prepared.roots, value)?;
             }
             Ok(prepared)
         }

@@ -31,6 +31,9 @@
   signed zero independently of the normalized opacity coefficient. Both Rust
   adapters preserve capture identity and original field positions in their
   record, rectangular, geometry and alpha bindings.
+  Python wide bindings, facets, independent point layers, bands, highlights
+  and opacity selectors now retain the actual foreign source selection
+  through their native projections.
 - Python supplied significance results use one attached or pairwise setter,
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`

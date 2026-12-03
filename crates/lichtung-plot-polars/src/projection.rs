@@ -30,6 +30,7 @@ pub struct ColumnProjection<'columns> {
     mode: ProjectionMode,
     source_names: &'columns [&'columns str],
     columns: &'columns [Column],
+    origin: Option<&'columns crate::data::DataSourceInfo>,
 }
 
 impl<'columns> ColumnProjection<'columns> {
@@ -90,6 +91,7 @@ impl<'columns> ColumnProjection<'columns> {
             mode: ProjectionMode::Selected { rows: source_rows },
             source_names,
             columns,
+            origin: None,
         })
     }
 
@@ -127,7 +129,31 @@ impl<'columns> ColumnProjection<'columns> {
             mode: ProjectionMode::Direct,
             source_names,
             columns,
+            origin: None,
         })
+    }
+
+    /// Preserve a real host source's captured selection rather than this
+    /// temporary renderer naming namespace.
+    #[doc(hidden)]
+    pub fn with_origin(
+        mut self,
+        origin: &'columns crate::data::DataSourceInfo,
+    ) -> Result<Self, AdapterError> {
+        let shape = [self.columns[0].len(), self.columns.len()];
+        if origin.selected_shape() != shape
+            || self.columns.iter().any(|column| column.len() != shape[0])
+            || origin
+                .selected_indices()
+                .is_some_and(|indices| indices.len() != shape[1])
+        {
+            return Err(binding(
+                "column projection",
+                "captured source selection does not match the projection",
+            ));
+        }
+        self.origin = Some(origin);
+        Ok(self)
     }
 
     /// Discover primitive numeric fields in source order using the same native
@@ -153,6 +179,9 @@ impl sealed::Sealed for &ColumnProjection<'_> {
 
     fn projected_origin(&self) -> Option<crate::data::DataSourceInfo> {
         use crate::data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey};
+        if let Some(origin) = self.origin {
+            return Some(origin.clone());
+        }
         let ProjectionMode::Selected { rows } = self.mode else {
             return None;
         };

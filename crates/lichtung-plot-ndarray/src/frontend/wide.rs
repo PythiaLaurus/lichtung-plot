@@ -58,15 +58,21 @@ impl Expansion {
             Vec::new()
         };
         let categories = CategoryValues::new(&field, (0..rows).flat_map(|_| keys.iter().cloned()))?;
-        let original = origin.selected_keys().map_or_else(
-            || {
-                indices
-                    .iter()
-                    .map(|&index| RawKey::Integer(index.into()))
-                    .collect()
-            },
-            <[RawKey]>::to_vec,
-        );
+        let original = if local {
+            (0..keys.len())
+                .map(|index| RawKey::Integer(index.into()))
+                .collect()
+        } else {
+            origin.selected_keys().map_or_else(
+                || {
+                    indices
+                        .iter()
+                        .map(|&index| RawKey::Integer(index.into()))
+                        .collect()
+                },
+                <[RawKey]>::to_vec,
+            )
+        };
         let categories = if original
             .iter()
             .zip(&keys)

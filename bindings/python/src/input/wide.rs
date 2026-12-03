@@ -6,7 +6,7 @@ use lichtung_plot_polars as pl;
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 
-use super::array::{self, Role};
+use super::array::Role;
 use super::binding::{self, Y};
 use super::columns::{self, Scalar};
 use super::families::{
@@ -17,16 +17,29 @@ use super::{Config, InputRoots, Origin, Prepared};
 // The first role has already gone through the original row-repeat protocol.
 // The actual series/collection remains ordinary, with native_slots=false.
 macro_rules! wide_config {
-    ($function:ident, $kind:ident, $first:ty, $indexed:ident, $indexed_from:ident) => {
-        fn $function(series: &Y, first: Option<$first>) -> PyResult<Config<kind::$kind>> {
+    ($function:ident, $kind:ident, $first:ty, $indexed:ident, $indexed_from:ident, $role:literal) => {
+        pub(super) fn $function(
+            series: &Y,
+            first: Option<$first>,
+        ) -> PyResult<Config<kind::$kind>> {
+            if !series.collection() {
+                let first = first.ok_or_else(|| {
+                    PyTypeError::new_err("generated-position mode requires a column collection")
+                })?;
+                let values = series.native_numeric($role)?;
+                return match series {
+                    Y::NdSelected { .. } | Y::NdDirect { .. } => Ok(families::from_nd(
+                        nd::$kind::new(first, values).map_err(super::nd_error)?,
+                    )),
+                    Y::PlSelected { .. } | Y::PlDirect { .. } => Ok(families::from_pl(
+                        pl::$kind::new(first, values).map_err(super::pl_error)?,
+                    )),
+                };
+            }
             match series {
                 Y::NdSelected { selected, columns } => columns.with_projection(|projection| {
                     let adapter = if let Some(first) = first {
-                        if selected.collection {
-                            nd::$kind::from_data(projection, first, selected.indices.as_slice())
-                        } else {
-                            nd::$kind::from_data(projection, first, selected.indices[0])
-                        }
+                        nd::$kind::from_data(projection, first, selected.indices.as_slice())
                     } else {
                         nd::$kind::$indexed_from(projection, selected.indices.as_slice())
                     }
@@ -35,57 +48,36 @@ macro_rules! wide_config {
                 }),
                 Y::NdDirect {
                     values,
-                    rank,
                     names,
-                    identity,
-                } => {
-                    if let Some(identity) = identity {
-                        return binding::with_nd_identity(&values.view(), identity, |projection| {
-                            let first = first.ok_or_else(|| {
-                                PyTypeError::new_err(
-                                    "generated-position mode requires a column collection",
-                                )
-                            })?;
-                            Ok(families::from_nd(
-                                nd::$kind::from_data(projection, first, 0usize)
-                                    .map_err(super::nd_error)?,
-                            ))
-                        });
-                    }
+                    origin,
+                    ..
+                } => binding::with_direct_projection(values, origin, |projection| {
                     let adapter = if let Some(first) = first {
-                        if *rank == 1 {
-                            nd::$kind::new(first, array::column_values(values))
-                        } else {
-                            nd::$kind::new(first, values.view())
-                        }
+                        nd::$kind::new(first, &projection)
                     } else {
-                        nd::$kind::$indexed(values.view())
+                        nd::$kind::$indexed(&projection)
                     }
                     .map_err(super::nd_error)?;
-                    let adapter = if *rank == 2 {
+                    Ok(families::from_nd(
                         adapter
                             .column_labels(names.clone())
-                            .map_err(super::nd_error)?
-                    } else {
-                        adapter
-                    };
-                    Ok(families::from_nd(adapter))
-                }
+                            .map_err(super::nd_error)?,
+                    ))
+                }),
                 Y::PlSelected {
-                    selected,
                     columns,
                     rows,
                     names,
+                    origin,
+                    ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
+                        .map_err(super::pl_error)?
+                        .with_origin(origin)
                         .map_err(super::pl_error)?;
                     let adapter = if let Some(first) = first {
-                        if selected.collection {
-                            pl::$kind::new(first, &projection)
-                        } else {
-                            pl::$kind::new(first, &columns[0])
-                        }
+                        pl::$kind::new(first, &projection)
                     } else {
                         pl::$kind::$indexed(&projection)
                     }
@@ -94,19 +86,18 @@ macro_rules! wide_config {
                 }
                 Y::PlDirect {
                     columns,
-                    rank,
                     names,
                     polars_frame_rows,
+                    origin,
+                    ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection =
-                        binding::pl_direct_projection(*polars_frame_rows, &names, columns)?;
+                        binding::pl_direct_projection(*polars_frame_rows, &names, columns)?
+                            .with_origin(origin)
+                            .map_err(super::pl_error)?;
                     let adapter = if let Some(first) = first {
-                        if *rank == 1 {
-                            pl::$kind::new(first, &columns[0])
-                        } else {
-                            pl::$kind::new(first, &projection)
-                        }
+                        pl::$kind::new(first, &projection)
                     } else {
                         pl::$kind::$indexed(&projection)
                     }
@@ -117,27 +108,45 @@ macro_rules! wide_config {
         }
     };
 }
-wide_config!(line_config, Line, NumericValues, indexed, indexed_from_data);
+wide_config!(
+    scatter_config,
+    Scatter,
+    NumericValues,
+    indexed,
+    indexed_from_data,
+    "y"
+);
+wide_config!(
+    line_config,
+    Line,
+    NumericValues,
+    indexed,
+    indexed_from_data,
+    "y"
+);
 wide_config!(
     boxplot_config,
     Boxplot,
     CategoryValues,
     columns,
-    columns_from_data
+    columns_from_data,
+    "value"
 );
 wide_config!(
     violin_config,
     Violin,
     CategoryValues,
     columns,
-    columns_from_data
+    columns_from_data,
+    "value"
 );
 wide_config!(
     raincloud_config,
     Raincloud,
     CategoryValues,
     columns,
-    columns_from_data
+    columns_from_data,
+    "value"
 );
 
 fn mode(
@@ -228,10 +237,10 @@ pub(crate) fn line(
     }
     let mut prepared = families::finish(config, roots, aliases);
     if let Some(value) = args.hue.filter(|value| !value.is_none()) {
-        prepared = super::hue(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
     }
     if let Some(value) = args.group.filter(|value| !value.is_none()) {
-        prepared = super::group(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_group(&prepared.config, &prepared.roots, value)?;
     }
     Ok(prepared)
 }
@@ -317,16 +326,10 @@ fn distribution_samples<K: kind::Series>(
         )
     };
     let config = if core {
-        let matrix = values.numeric_matrix()?;
         Config {
             native: native(
                 category.expect("ordinary sample form"),
-                nd::binding::NumericInput::bind_numeric(
-                    array::column_values(&matrix),
-                    None,
-                    "value",
-                )
-                .map_err(super::nd_error)?,
+                values.native_numeric("value")?,
             ),
             origin: Origin::Core,
         }
@@ -338,7 +341,7 @@ fn distribution_samples<K: kind::Series>(
     }
     let mut prepared = families::finish(config, roots, aliases);
     if let Some(value) = series.filter(|value| !value.is_none()) {
-        prepared = super::series(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_series(&prepared.config, &prepared.roots, value)?;
     }
     Ok(prepared)
 }
@@ -392,21 +395,29 @@ macro_rules! collection_config {
                         adapter.$labels(names).map_err(super::nd_error)?,
                     ))
                 }),
-                Y::NdDirect { values, names, .. } => {
-                    let adapter = nd::$kind::new(values.view())
+                Y::NdDirect {
+                    values,
+                    names,
+                    origin,
+                    ..
+                } => binding::with_direct_projection(values, origin, |projection| {
+                    let adapter = nd::$kind::new(&projection)
                         .map_err(super::nd_error)?
                         .$labels(names.clone())
                         .map_err(super::nd_error)?;
                     Ok(families::from_nd(adapter))
-                }
+                }),
                 Y::PlSelected {
                     columns,
                     rows,
                     names,
+                    origin,
                     ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
+                        .map_err(super::pl_error)?
+                        .with_origin(origin)
                         .map_err(super::pl_error)?;
                     Ok(families::from_pl(
                         pl::$kind::new(&projection).map_err(super::pl_error)?,
@@ -416,11 +427,14 @@ macro_rules! collection_config {
                     columns,
                     names,
                     polars_frame_rows,
+                    origin,
                     ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection =
-                        binding::pl_direct_projection(*polars_frame_rows, &names, columns)?;
+                        binding::pl_direct_projection(*polars_frame_rows, &names, columns)?
+                            .with_origin(origin)
+                            .map_err(super::pl_error)?;
                     Ok(families::from_pl(
                         pl::$kind::new(&projection).map_err(super::pl_error)?,
                     ))
@@ -560,10 +574,10 @@ pub(crate) fn matrix(
     }
     let mut prepared = families::finish(config, roots, aliases);
     if let Some(value) = args.hue.filter(|value| !value.is_none()) {
-        prepared = super::hue(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
     }
     if let Some(value) = args.group.filter(|value| !value.is_none()) {
-        prepared = super::group(&prepared.config, &prepared.roots, value)?;
+        prepared = super::channels::initial_group(&prepared.config, &prepared.roots, value)?;
     }
     Ok(prepared)
 }
@@ -582,67 +596,40 @@ pub(crate) fn line_band(
     lower.copies_for("lower")?;
     let mut upper = binding::fresh_series(&mut roots, upper, polars, &mut aliases, "upper")?;
     upper.copies_for("upper")?;
-    let lower_many = lower.collection();
-    let upper_many = upper.collection();
-    let lower = lower.numeric_matrix()?;
-    let upper = upper.numeric_matrix()?;
+    let expected = match &config.origin {
+        Origin::Core => None,
+        Origin::Nd(metadata) => metadata.wide_shape(),
+        Origin::Polars(metadata) => metadata.wide_shape(),
+    };
+    for bound in [&lower, &upper] {
+        let actual = if bound.collection() {
+            let shape = bound.origin().selected_shape();
+            Some((shape[0], shape[1]))
+        } else {
+            None
+        };
+        if actual != expected {
+            return Err(crate::DataError::new_err(
+                "bounds must match the line's single-variable or selected-column shape",
+            ));
+        }
+    }
+    let lower = lower.native_numeric("lower")?;
+    let upper = upper.native_numeric("upper")?;
     let config = match &config.origin {
-        Origin::Core => {
-            if lower_many || upper_many {
-                return Err(crate::DataError::new_err(
-                    "bounds must match the line's single-variable shape",
-                ));
-            }
-            let lower = nd::binding::NumericInput::bind_numeric(
-                array::column_values(&lower),
-                None,
-                "lower",
-            )
-            .map_err(super::nd_error)?;
-            let upper = nd::binding::NumericInput::bind_numeric(
-                array::column_values(&upper),
-                None,
-                "upper",
-            )
-            .map_err(super::nd_error)?;
-            config
-                .clone()
-                .map_native(|native| native.band(core::data::Bounds::new(lower, upper)))
-        }
-        Origin::Nd(metadata) => {
-            let adapter = nd::Line::from_parts(config.native.clone(), metadata.clone());
-            let adapter = match (lower_many, upper_many) {
-                (false, false) => {
-                    adapter.band(array::column_values(&lower), array::column_values(&upper))
-                }
-                (true, false) => adapter.band(lower.view(), array::column_values(&upper)),
-                (false, true) => adapter.band(array::column_values(&lower), upper.view()),
-                (true, true) => adapter.band(lower.view(), upper.view()),
-            }
-            .map_err(super::nd_error)?;
-            families::from_nd(adapter)
-        }
-        Origin::Polars(metadata) => {
-            let lower_names = (0..lower.ncols())
-                .map(|index| format!("lower_{index}"))
-                .collect::<Vec<_>>();
-            let upper_names = (0..upper.ncols())
-                .map(|index| format!("upper_{index}"))
-                .collect::<Vec<_>>();
-            let lower = array::Scratch::F64(lower).columns(&lower_names);
-            let upper = array::Scratch::F64(upper).columns(&upper_names);
-            let lower_refs = lower.iter().collect::<Vec<_>>();
-            let upper_refs = upper.iter().collect::<Vec<_>>();
-            let adapter = pl::Line::from_parts(config.native.clone(), metadata.clone());
-            let adapter = match (lower_many, upper_many) {
-                (false, false) => adapter.band(&lower[0], &upper[0]),
-                (true, false) => adapter.band(lower_refs.as_slice(), &upper[0]),
-                (false, true) => adapter.band(&lower[0], upper_refs.as_slice()),
-                (true, true) => adapter.band(lower_refs.as_slice(), upper_refs.as_slice()),
-            }
-            .map_err(super::pl_error)?;
-            families::from_pl(adapter)
-        }
+        Origin::Core => config
+            .clone()
+            .map_native(|native| native.band(core::data::Bounds::new(lower, upper))),
+        Origin::Nd(metadata) => families::from_nd(
+            nd::Line::from_parts(config.native.clone(), metadata.clone())
+                .band(lower, upper)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => families::from_pl(
+            pl::Line::from_parts(config.native.clone(), metadata.clone())
+                .band(lower, upper)
+                .map_err(super::pl_error)?,
+        ),
     };
     Ok(families::finish(config, roots, aliases))
 }

@@ -42,6 +42,7 @@ pub struct ColumnProjection<'columns> {
     source_shape: (usize, usize),
     columns: &'columns [(usize, &'columns dyn ArraySource)],
     identities: Option<&'columns [(usize, &'columns str)]>,
+    origin: Option<&'columns crate::data::DataSourceInfo>,
 }
 
 impl<'columns> ColumnProjection<'columns> {
@@ -58,6 +59,7 @@ impl<'columns> ColumnProjection<'columns> {
             source_shape,
             columns,
             identities: None,
+            origin: None,
         };
         projection.validate()?;
         Ok(projection)
@@ -80,6 +82,7 @@ impl<'columns> ColumnProjection<'columns> {
             source_shape,
             columns: &[],
             identities: Some(identities),
+            origin: None,
         };
         projection.validate()?;
         Ok(projection)
@@ -103,6 +106,38 @@ impl<'columns> ColumnProjection<'columns> {
     ) -> std::result::Result<Self, AdapterError> {
         self.validate_identities(identities)?;
         self.identities = Some(identities);
+        Ok(self)
+    }
+
+    /// Preserve an actual immutable host binding before its projection is discarded.
+    #[doc(hidden)]
+    pub fn with_origin(
+        mut self,
+        origin: &'columns crate::data::DataSourceInfo,
+    ) -> Result<Self, AdapterError> {
+        let rows = self.source_shape.0;
+        let indices = self
+            .columns
+            .iter()
+            .map(|(index, _)| *index)
+            .collect::<Vec<_>>();
+        let expected = if origin.selected_shape().len() == 1 && indices.len() == 1 {
+            vec![rows]
+        } else {
+            vec![rows, indices.len()]
+        };
+        if origin.source_shape() != [rows, self.source_shape.1]
+            || origin.selected_shape() != expected
+            || origin
+                .selected_indices()
+                .is_some_and(|selected| selected != indices)
+        {
+            return Err(binding(
+                "column projection",
+                "captured source selection does not match the projection",
+            ));
+        }
+        self.origin = Some(origin);
         Ok(self)
     }
 
@@ -176,6 +211,10 @@ fn original_column(error: AdapterError, index: usize) -> AdapterError {
 }
 
 impl sealed::Sealed for ColumnProjection<'_> {
+    fn binding_origin(&self) -> Option<&crate::data::DataSourceInfo> {
+        self.origin
+    }
+
     fn column_identities(&self) -> Option<&[(usize, &str)]> {
         self.identities
     }
@@ -261,5 +300,39 @@ impl ArraySource for ColumnProjection<'_> {
                 )?))
             }
         }
+    }
+}
+
+impl sealed::Sealed for &ColumnProjection<'_> {
+    fn binding_origin(&self) -> Option<&crate::data::DataSourceInfo> {
+        self.origin
+    }
+}
+
+impl crate::binding::ColumnsInput for &ColumnProjection<'_> {
+    fn local_identities(&self) -> bool {
+        self.origin
+            .is_some_and(|origin| origin.selector().is_none())
+    }
+
+    fn bind_columns(self, _: Option<&dyn ArraySource>) -> BindingResult<crate::input::Columns> {
+        let indices = self
+            .columns
+            .iter()
+            .map(|(index, _)| *index)
+            .collect::<Vec<_>>();
+        crate::input::selected(Some(self), &indices)
+    }
+}
+
+impl crate::binding::NumericSeriesInput for &ColumnProjection<'_> {
+    fn bind_series(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+    ) -> BindingResult<crate::input::SeriesBinding> {
+        use crate::binding::ColumnsInput;
+        let local = self.local_identities();
+        crate::input::multiple(self.bind_columns(source)?, local, role)
     }
 }

@@ -9,13 +9,13 @@ use lichtung_plot_polars as pl;
 use pyo3::prelude::*;
 
 use super::array::Role;
-use super::channels::{no_input, one_category};
+use super::channels::{no_input, one_category, CategoryScope};
 use super::columns::Scalar;
 use super::families::{self, from_nd, from_pl};
 use super::{Config, InputRoots, Origin, Prepared};
 
 macro_rules! one_facet {
-    ($function:ident, $native:ident) => {
+    ($function:ident, $native:ident, $scope:ident) => {
         pub(crate) fn $function<K: kind::Facet>(
             config: &Config<K>,
             roots: &InputRoots,
@@ -26,22 +26,21 @@ macro_rules! one_facet {
                 roots,
                 value,
                 stringify!($function),
-                |plot, values| {
-                    Ok(plot.facet(FacetSpec::$native(values.category(stringify!($function))?)))
-                },
+                CategoryScope::$scope,
+                |plot, values| Ok(plot.facet(FacetSpec::$native(values))),
                 |adapter, input| adapter.$function(input),
                 |adapter, input| adapter.$function(input),
             )
         }
     };
 }
-one_facet!(facet_row, row);
-one_facet!(facet_column, column);
-one_facet!(facet_row_cells, row);
-one_facet!(facet_column_cells, column);
+one_facet!(facet_row, row, Rows);
+one_facet!(facet_column, column, Rows);
+one_facet!(facet_row_cells, row, Cells);
+one_facet!(facet_column_cells, column, Cells);
 
 macro_rules! wrapped_facet {
-    ($function:ident) => {
+    ($function:ident, $scope:ident) => {
         pub(crate) fn $function<K: kind::Facet>(
             config: &Config<K>,
             roots: &InputRoots,
@@ -53,11 +52,9 @@ macro_rules! wrapped_facet {
                 roots,
                 value,
                 "facet wrap",
+                CategoryScope::$scope,
                 |plot, values| {
-                    Ok(plot.facet(
-                        FacetSpec::wrap(values.category("facet wrap")?, columns)
-                            .map_err(crate::native_error)?,
-                    ))
+                    Ok(plot.facet(FacetSpec::wrap(values, columns).map_err(crate::native_error)?))
                 },
                 |adapter, input| adapter.$function(input, columns),
                 |adapter, input| adapter.$function(input, columns),
@@ -65,8 +62,8 @@ macro_rules! wrapped_facet {
         }
     };
 }
-wrapped_facet!(facet_wrap);
-wrapped_facet!(facet_wrap_cells);
+wrapped_facet!(facet_wrap, Rows);
+wrapped_facet!(facet_wrap_cells, Cells);
 
 #[derive(Clone, Copy)]
 enum GridScope {
@@ -111,89 +108,35 @@ fn grid<K: kind::Facet>(
         "facet column",
         &mut aliases,
     )?;
+    let copies = config.row_copies();
+    let polars = matches!(&config.origin, Origin::Polars(_));
+    let row_copies = if matches!(scope, GridScope::Rows | GridScope::ColumnCells) {
+        copies
+    } else {
+        1
+    };
+    let column_copies = if matches!(scope, GridScope::Rows | GridScope::RowCells) {
+        copies
+    } else {
+        1
+    };
+    let row = row.category_on_route("facet row", row_copies, polars)?;
+    let column = column.category_on_route("facet column", column_copies, polars)?;
     let config = match &config.origin {
         Origin::Core => {
-            let facet =
-                FacetSpec::grid(row.category("facet row")?, column.category("facet column")?)
-                    .map_err(crate::native_error)?;
+            let facet = FacetSpec::grid(row, column).map_err(crate::native_error)?;
             config.clone().map_native(|native| native.facet(facet))
         }
-        Origin::Nd(metadata) => match scope {
-            GridScope::Rows => {
-                // Both row-scoped columns have the same actual observation
-                // domain. Projection validation rejects unequal shapes; it
-                // never invents a padded column or infers expanded scope.
-                let row_view = row.values.view();
-                let column_view = column.values.view();
-                let entries = [(0, row_view.as_ref()), (1, column_view.as_ref())];
-                let identities = [(0, row.name.as_str()), (1, column.name.as_str())];
-                let projection =
-                    nd::binding::ColumnProjection::new((row.values.shape().0, 2), &entries)
-                        .map_err(super::nd_error)?
-                        .with_identities(&identities)
-                        .map_err(super::nd_error)?;
-                let adapter = nd::PlotAdapter::from_parts_with_data(
-                    config.native.clone(),
-                    metadata.clone(),
-                    projection,
-                )
-                .map_err(super::nd_error)?
-                .facet_grid(0usize, 1usize)
-                .map_err(super::nd_error)?;
-                from_nd(adapter)
-            }
-            GridScope::RowCells => {
-                // Only the explicitly cell-scoped side is prebound. The
-                // row-scoped side still enters the original repeat producer
-                // as an ordinary selector, never native_slots=true.
-                let row = row.category("facet row")?;
-                column.with_nd(|projection| {
-                    Ok(from_nd(
-                        nd::PlotAdapter::from_parts_with_data(
-                            config.native.clone(),
-                            metadata.clone(),
-                            projection,
-                        )
-                        .map_err(super::nd_error)?
-                        .facet_grid_row_cells(row, 0usize)
-                        .map_err(super::nd_error)?,
-                    ))
-                })?
-            }
-            GridScope::ColumnCells => {
-                let column = column.category("facet column")?;
-                row.with_nd(|projection| {
-                    Ok(from_nd(
-                        nd::PlotAdapter::from_parts_with_data(
-                            config.native.clone(),
-                            metadata.clone(),
-                            projection,
-                        )
-                        .map_err(super::nd_error)?
-                        .facet_grid_column_cells(0usize, column)
-                        .map_err(super::nd_error)?,
-                    ))
-                })?
-            }
-            GridScope::Cells => from_nd(
-                nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                    .facet_grid_cells(row.category("facet row")?, column.category("facet column")?)
-                    .map_err(super::nd_error)?,
-            ),
-        },
-        Origin::Polars(metadata) => {
-            let row = row.column();
-            let column = column.column();
-            let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
-            let adapter = match scope {
-                GridScope::Rows => adapter.facet_grid(&row, &column),
-                GridScope::RowCells => adapter.facet_grid_row_cells(&row, &column),
-                GridScope::ColumnCells => adapter.facet_grid_column_cells(&row, &column),
-                GridScope::Cells => adapter.facet_grid_cells(&row, &column),
-            }
-            .map_err(super::pl_error)?;
-            from_pl(adapter)
-        }
+        Origin::Nd(metadata) => from_nd(
+            nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                .facet_grid(row, column)
+                .map_err(super::nd_error)?,
+        ),
+        Origin::Polars(metadata) => from_pl(
+            pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                .facet_grid(row, column)
+                .map_err(super::pl_error)?,
+        ),
     };
     Ok(families::finish(config, roots, aliases))
 }
@@ -236,7 +179,7 @@ pub(crate) fn facet_columns_wrap<K: kind::Facet>(
 }
 
 macro_rules! generated_grid {
-    ($function:ident) => {
+    ($function:ident, $scope:ident) => {
         pub(crate) fn $function<K: kind::Facet>(
             config: &Config<K>,
             roots: &InputRoots,
@@ -252,6 +195,7 @@ macro_rules! generated_grid {
                 roots,
                 other,
                 "facet",
+                CategoryScope::$scope,
                 |_, _| {
                     Err(crate::DataError::new_err(
                         "this plot has no generated wide-column dimension",
@@ -263,10 +207,10 @@ macro_rules! generated_grid {
         }
     };
 }
-generated_grid!(facet_grid_columns_row);
-generated_grid!(facet_grid_columns_column);
-generated_grid!(facet_grid_columns_row_cells);
-generated_grid!(facet_grid_columns_column_cells);
+generated_grid!(facet_grid_columns_row, Rows);
+generated_grid!(facet_grid_columns_column, Rows);
+generated_grid!(facet_grid_columns_row_cells, Cells);
+generated_grid!(facet_grid_columns_column_cells, Cells);
 
 pub(crate) fn facet_scales<K: kind::Facet>(
     config: &Config<K>,

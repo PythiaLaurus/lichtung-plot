@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use lichtung_plot::{
-    data::{AxisValues, BindingSelector, DataSourceInfo, RawKey},
+    data::{AxisValues, DataSourceInfo, RawKey},
     CategoryValues, NumericValues,
 };
 use lichtung_plot_ndarray as nd;
@@ -21,7 +21,7 @@ pub(super) struct Scalar {
     pub(super) name: String,
     pub(super) named: bool,
     pub(super) field: Option<Arc<(RawKey, String)>>,
-    pub(super) source: Arc<DataSourceInfo>,
+    pub(super) source: DataSourceInfo,
 }
 
 impl Scalar {
@@ -53,25 +53,20 @@ impl Scalar {
         direct.bind_name(value.py(), roots, aliases)?;
         let named = direct.pandas_name.is_some() || matches!(&direct.data, Data::Polars(_));
         let name = direct.names[0].clone();
-        let field = if direct.pandas_name.is_some() {
-            roots.field_keys.get(&name).cloned()
-        } else if named {
-            Some(Arc::new((RawKey::from(name.as_str()), name.clone())))
-        } else {
-            None
-        };
+        let origin = direct.origin(roots)?;
+        let field = origin.field(0).map(Arc::new);
         let values = match direct.data {
             Data::Nd(values) => values,
             Data::Polars(columns) => array::from_polars(&columns[0], role)?,
             Data::NdColumns(_) => unreachable!("scalar direct input has rank one"),
         };
-        let source = Arc::new(DataSourceInfo::direct(vec![values.shape().0]));
+
         Ok(Self {
             values,
             name,
             named,
             field,
-            source,
+            source: origin,
         })
     }
 
@@ -99,38 +94,14 @@ impl Scalar {
         roots: &mut InputRoots,
         aliases: &mut Vec<(String, String)>,
     ) -> PyResult<Self> {
-        let index = selected.indices[0];
-        let name = match source {
-            Source::Numpy { .. } => format!("Column {}", index + 1),
-            Source::Pandas(table) => binding::key_identity(table, index, roots, aliases)?,
-            Source::Polars { names, .. } => names[index].clone(),
-        };
-        let field = match source {
-            Source::Numpy { .. } => None,
-            Source::Pandas(_) => roots.field_keys.get(&name).cloned(),
-            Source::Polars { .. } => Some(Arc::new((RawKey::from(name.as_str()), name.clone()))),
-        };
-        let mut selector = selected.selector.clone();
-        if matches!(selector.get_key(), Some(RawKey::Unavailable(_))) {
-            if let Some((key @ RawKey::Unavailable(_), _)) = field.as_deref() {
-                selector = BindingSelector::Key(key.clone());
-            }
-        }
-        let shape = source.shape();
-        let captured = DataSourceInfo::selected(
-            roots.capture_source(),
-            selector,
-            field.as_deref().map(|(key, _)| vec![key.clone()]),
-            vec![index],
-            vec![shape.0, shape.1],
-            vec![shape.0],
-        );
+        let (mut names, origin) = source.capture_selection(selected, roots, aliases)?;
+        let field = origin.field(0).map(Arc::new);
         Ok(Self {
             values,
-            name,
+            name: names.remove(0),
             named: true,
             field,
-            source: Arc::new(captured),
+            source: origin,
         })
     }
 
@@ -174,7 +145,7 @@ impl Scalar {
         values: NumericValues,
         copies: usize,
     ) -> lichtung_plot::Result<NumericValues> {
-        let values = values.with_repeated_source(self.source.as_ref().clone(), copies)?;
+        let values = values.with_repeated_source(self.source.clone(), copies)?;
         Ok(if let Some((key, name)) = self.field.as_deref() {
             values.with_field_key(key.clone(), name.clone())
         } else {
@@ -187,12 +158,50 @@ impl Scalar {
         values: CategoryValues,
         copies: usize,
     ) -> lichtung_plot::Result<CategoryValues> {
-        let values = values.with_repeated_source(self.source.as_ref().clone(), copies)?;
+        let values = values.with_repeated_source(self.source.clone(), copies)?;
         Ok(if let Some((key, name)) = self.field.as_deref() {
             values.with_field_key(key.clone(), name.clone())
         } else {
             values
         })
+    }
+
+    pub(super) fn numeric_on_route(
+        &self,
+        role: &'static str,
+        copies: usize,
+        polars: bool,
+    ) -> PyResult<NumericValues> {
+        if polars {
+            let column = self.column();
+            let values = lichtung_plot_polars::binding::NumericInput::bind_numeric_repeated(
+                &column, None, role, copies,
+            )
+            .map_err(super::pl_error)?;
+            self.retain_numeric(values, copies)
+                .map_err(crate::native_error)
+        } else {
+            self.numeric_repeated(role, copies)
+        }
+    }
+
+    pub(super) fn category_on_route(
+        &self,
+        role: &'static str,
+        copies: usize,
+        polars: bool,
+    ) -> PyResult<CategoryValues> {
+        if polars {
+            let column = self.column();
+            let values = lichtung_plot_polars::binding::CategoryInput::bind_category_repeated(
+                &column, None, role, copies,
+            )
+            .map_err(super::pl_error)?;
+            self.retain_category(values, copies)
+                .map_err(crate::native_error)
+        } else {
+            self.category_repeated(role, copies)
+        }
     }
 
     pub(super) fn numeric(&self, role: &'static str) -> PyResult<NumericValues> {
@@ -349,7 +358,10 @@ pub(super) fn axis(
                 RawKey::from(column.name().as_str()),
                 column.name().to_string(),
             ))),
-            source: Arc::new(DataSourceInfo::direct(vec![column.len()])),
+            source: DataSourceInfo::direct_fields(
+                vec![column.len()],
+                Some(vec![RawKey::from(column.name().as_str())]),
+            ),
         };
         return axis_values(&values, false);
     }

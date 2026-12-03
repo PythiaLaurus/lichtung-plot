@@ -134,12 +134,10 @@ impl<'source> Capture<'source> {
     }
 
     fn field(info: &DataSourceInfo) -> Option<(RawKey, String)> {
-        if info.selected_shape().len() != 1 {
-            return None;
-        }
-        match info.selected_keys()?.first()? {
-            RawKey::String(name) => Some((RawKey::from(name.as_str()), name.clone())),
-            _ => None,
+        if info.selected_shape().len() == 1 {
+            info.field(0)
+        } else {
+            None
         }
     }
 

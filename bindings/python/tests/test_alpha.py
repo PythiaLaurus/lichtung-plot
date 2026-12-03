@@ -399,3 +399,50 @@ def test_mapped_alpha_reads_original_bound_field_before_and_after_selection(tmp_
     category = plot.get_point_alpha().get_observations().get_category_source()
     assert category.name == "grade"
     assert tuple(category) == ("A", "B", "A")
+
+
+def test_direct_coefficients_preserve_current_exact_field_and_old_capture():
+    pd = pytest.importorskip("pandas")
+    table = pd.DataFrame(
+        [[0., 1., 2., -0.], [1., 3., 4., 0.75]],
+        columns=pd.Index(["x", "B", "A", 17], dtype=object),
+    )
+    plot = lp.scatter(table, x="x", y=lp.cols["B", "A"])
+    plot.point_alpha(lp.col[17])
+    previous = plot.get_point_alpha().values
+    assert previous.values == (0., 0., 0.75, 0.75)
+    original = previous.get_numeric_source()
+    assert original.name == "17"
+    assert math.copysign(1., original[1]) == -1.
+    assert original[2] == 0.75
+    table.columns = pd.Index(["x", "B", "A", 17.0], dtype=object)
+    plot.point_alpha(lp.col[17.0])
+    assert plot.get_point_alpha().values.get_numeric_source().name == "17.0"
+    assert previous.get_numeric_source().name == "17"
+
+
+def test_generated_column_keys_preserve_nested_unavailable_identity():
+    pd = pytest.importorskip("pandas")
+
+    class Key:
+        def __hash__(self):
+            return 27
+
+        def __eq__(self, other):
+            return isinstance(other, Key)
+
+        def __str__(self):
+            return "custom"
+
+    key = ("nested", Key())
+    table = pd.DataFrame({"x": [0., 1.], key: [1., 2.], "other": [3., 4.]})
+    plot = lp.line(table, x="x", y=lp.cols[key, "other"])
+    for _ in range(2):
+        plot.line_alpha(Alpha.columns([0.25, 0.75], column_key=[key, "other"], data=None))
+        captured = plot.get_line_alpha().get_keyed()[0].columns[0].values[0]
+        if _ == 0:
+            original = captured
+        else:
+            assert captured == original
+    assert captured[0] == "nested"
+    assert captured[1].reason

@@ -36,6 +36,9 @@ pub(crate) mod sealed {
         fn selected_columns(&self) -> Option<&[usize]> {
             None
         }
+        fn binding_origin(&self) -> Option<&crate::data::DataSourceInfo> {
+            None
+        }
         fn column_identities(&self) -> Option<&[(usize, &str)]> {
             None
         }
