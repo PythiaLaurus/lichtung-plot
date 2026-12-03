@@ -232,9 +232,9 @@ pub fn quantile(samples: &[f64], q: f64) -> Result<f64, crate::Error> {
         return Err(Error::Data("quantile: samples is empty".into()));
     }
     if !q.is_finite() || !(0.0..=1.0).contains(&q) {
-        return Err(Error::Data(format!(
-            "quantile: q must be finite and in [0, 1], got {q}"
-        )));
+        return Err(Error::Data(
+            format!("quantile: q must be finite and in [0, 1], got {q}").into(),
+        ));
     }
     if let Some((index, value)) = samples
         .iter()
@@ -242,9 +242,9 @@ pub fn quantile(samples: &[f64], q: f64) -> Result<f64, crate::Error> {
         .enumerate()
         .find(|(_, value)| !value.is_finite())
     {
-        return Err(Error::Data(format!(
-            "quantile: sample at index {index} must be finite, got {value}"
-        )));
+        return Err(Error::Data(
+            format!("quantile: sample at index {index} must be finite, got {value}").into(),
+        ));
     }
     let mut sorted = samples.to_vec();
     sorted.sort_by(f64::total_cmp);
@@ -343,9 +343,12 @@ pub fn standard_normal_quantile(probability: f64) -> Result<f64, crate::Error> {
     const UPPER: f64 = 1.0 - LOWER;
 
     if !probability.is_finite() || probability <= 0.0 || probability >= 1.0 {
-        return Err(Error::Data(format!(
+        return Err(Error::Data(
+            format!(
             "standard normal quantile: probability must be finite and in (0, 1), got {probability}"
-        )));
+        )
+            .into(),
+        ));
     }
 
     let quantile = if probability < LOWER {

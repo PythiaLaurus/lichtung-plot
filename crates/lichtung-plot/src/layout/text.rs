@@ -497,7 +497,7 @@ impl ResolvedTextPlan {
                         stack_source: theme
                             .get_stack()
                             .css()
-                            .map_err(|error| crate::Error::Render(error.to_string()))?,
+                            .map_err(|error| crate::Error::Render(error.to_string().into()))?,
                         stack: theme.get_stack().clone(),
                         weight: theme.get_weight(),
                         font_size: theme.get_font_size(),
@@ -1022,6 +1022,16 @@ pub(crate) enum TextPlanError {
     MissingPreparedPair,
     #[error("prepared text census does not contain scalar U+{0:04X}")]
     MissingPreparedScalar(u32),
+}
+
+impl From<TextPlanError> for crate::Error {
+    fn from(error: TextPlanError) -> Self {
+        match error {
+            TextPlanError::Spacing(error) => error,
+            TextPlanError::Font(error) => error.into(),
+            error => crate::Error::Render(error.to_string().into()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

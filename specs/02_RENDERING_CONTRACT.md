@@ -553,11 +553,23 @@ mutating retained scene/font/path sources. No retry at another layout/width.
 
 ## Errors And Storage
 
-Public operations return the crate Result: Error::Io for filesystem failure,
-Error::Data for invalid data/data-bound options, Error::Render for layout/font/
-backend/rasterization/publication failures. No alternate renderer or output path
-is attempted after failure. Fit misses are typed layout outcomes; real arithmetic,
-allocation, I/O, font and invariant errors are immediately fatal.
+Public operations return the crate Result: Error::Io retains the original OS
+failure; Error::Data and Error::Render own immutable errors::Diagnostic values
+for invalid data/data-bound options and preparation/layout/backend/publication
+failures. A diagnostic has a typed kind, actual available context and a human
+message. A caller-authored string is a Message diagnostic. Original member
+addresses, raw keys, role/value types, domain shapes, stale references and
+measured fit reasons remain typed through adapter and callback-context boundaries.
+No alternate renderer or output path is attempted after failure. Fit misses
+are typed layout outcomes; arithmetic, allocation, I/O, font and invariant
+errors are immediately fatal. Layout exhaustion and observed cycles are
+distinct from known fit conflicts.
+
+Python DataError and RenderError retain the diagnostic, and original key/index
+and typed-value queries use KeyError, IndexError and TypeError with the same
+typed details. Application callback exceptions are returned unchanged.
+The error chain of OperationFailure includes the actual effect when an
+operation has crossed an externally observable boundary.
 
 Project-owned lengths/products/indices/capacities/spatial conversions are checked;
 known first-party extents reserve fallibly, unknown input grows fallibly from

@@ -99,7 +99,7 @@ fn actual_source_metrics_not_unused_primary_or_candidates_bound_fit() {
         font("Used", &[' ', 'A'], Some((800, 0)), (900, -300)),
         font("Unused", &['B'], Some((0, 0)), (0, 0)),
     ]);
-    text.fonts.set(Ok(environment.clone())).unwrap();
+    text.fonts.set(environment.clone()).unwrap();
     let theme = crate::text::TextRequestContext::new(&appearance, &text);
     let style = theme
         .typography
@@ -179,7 +179,7 @@ fn hyphen_and_reached_marker_do_not_inherit_an_unproven_source_floor() {
         font("Used", &['A'], Some((800, 0)), (900, -300)),
         font("Hyphen", &['-'], Some((0, 0)), (0, 0)),
     ]);
-    text.fonts.set(Ok(environment.clone())).unwrap();
+    text.fonts.set(environment.clone()).unwrap();
     let theme = crate::text::TextRequestContext::new(&appearance, &text);
     let style = theme
         .typography
@@ -215,7 +215,7 @@ fn hyphen_and_reached_marker_do_not_inherit_an_unproven_source_floor() {
         font("Tall", &['A'], Some((3000, -1000)), (900, -300)),
         font("Marker", &['\u{2026}'], Some((0, 0)), (0, 0)),
     ]);
-    text.fonts.set(Ok(environment.clone())).unwrap();
+    text.fonts.set(environment.clone()).unwrap();
     let theme = crate::text::TextRequestContext::new(&appearance, &text);
     let style = style.stack(named_stack(&["Tall", "Marker"])).unwrap();
     let request = request

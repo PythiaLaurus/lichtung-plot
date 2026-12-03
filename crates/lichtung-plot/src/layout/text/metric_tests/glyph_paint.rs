@@ -236,6 +236,11 @@ fn selected_color_layers_without_base_outline_fail_at_use() {
         TextPlanError::Font(FontError::UnsupportedGlyphPaint {
             identity, glyph_id: 3, paint: canonical::GlyphPaint::ColorLayers
         }) if identity == pair.primary));
+    let native = crate::Error::from(error);
+    assert!(matches!(native.diagnostic().unwrap().kind(),
+        crate::errors::DiagnosticKind::Unrepresentable {
+            face_sha256, face_index, glyph_id: 3, paint: canonical::GlyphPaint::ColorLayers,
+        } if *face_sha256 == pair.primary.sha256 && *face_index == pair.primary.face_index));
     let mut outline = OutlineCount::default();
     assert!(
         matches!(environment.outline_glyph(pair.primary, 3, &mut outline),

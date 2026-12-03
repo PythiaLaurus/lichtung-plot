@@ -184,7 +184,9 @@ impl DecimalBuffer {
         buffer
             .text
             .try_reserve_exact(output_bytes)
-            .map_err(|error| Error::Render(format!("numeric presentation output: {error}")))?;
+            .map_err(|error| {
+                Error::Render(format!("numeric presentation output: {error}").into())
+            })?;
         Ok(buffer)
     }
 
@@ -635,10 +637,9 @@ impl RoundedDecimal {
         .try_fold(0_usize, usize::checked_add)
         .filter(|length| isize::try_from(*length).is_ok())
         .ok_or_else(arithmetic_error)?;
-        buffer
-            .text
-            .try_reserve_exact(length)
-            .map_err(|error| Error::Render(format!("numeric presentation output: {error}")))?;
+        buffer.text.try_reserve_exact(length).map_err(|error| {
+            Error::Render(format!("numeric presentation output: {error}").into())
+        })?;
         let text = &mut buffer.text;
         text.push_str(prefix);
         if negative {
@@ -690,7 +691,7 @@ impl RoundedDecimal {
         let mut digits = Vec::new();
         digits
             .try_reserve_exact(bits)
-            .map_err(|error| Error::Render(format!("numeric radix digits: {error}")))?;
+            .map_err(|error| Error::Render(format!("numeric radix digits: {error}").into()))?;
         let mut magnitude = &self.coefficient * BigUint::from(10_u8).pow(power);
         let alphabet = if radix == NumericRadix::HexUpper {
             b"0123456789ABCDEF"
@@ -715,7 +716,7 @@ impl RoundedDecimal {
         buffer
             .text
             .try_reserve_exact(length)
-            .map_err(|error| Error::Render(format!("numeric radix output: {error}")))?;
+            .map_err(|error| Error::Render(format!("numeric radix output: {error}").into()))?;
         buffer.text.push_str(format.prefix.unwrap_or_default());
         if negative {
             buffer.text.push('-');

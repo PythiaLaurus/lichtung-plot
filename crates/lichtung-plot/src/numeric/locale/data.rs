@@ -121,7 +121,7 @@ catalog![
 pub(super) fn named(id: &str) -> Result<NumericLocale> {
     let index = IDS
         .binary_search(&id)
-        .map_err(|_| Error::Data(format!("unknown numeric locale '{id}'")))?;
+        .map_err(|_| Error::Data(format!("unknown numeric locale '{id}'").into()))?;
     let (_, decimal, separator, sizes, prefix, suffix, arabic, percent) = DATA[index];
     let digits = if arabic {
         "٠١٢٣٤٥٦٧٨٩"

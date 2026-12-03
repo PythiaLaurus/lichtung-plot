@@ -279,9 +279,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         }
         let svg = crate::render::svg_backend::SvgStorage::prepare(
             size,
-            self.verifier
-                .retain_fonts()
-                .map_err(|error| Error::Render(error.to_string()))?,
+            self.verifier.retain_fonts().map_err(Error::from)?,
             crate::render::svg_backend::SvgStorageRequirements { scopes },
             self.final_stage,
             |serializer| {
@@ -322,7 +320,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
 
     fn copy_string(&mut self, source: &str, payload: &str) -> Result<String, Error> {
         String::from_utf8(self.copy_slice(source.as_bytes(), payload)?)
-            .map_err(|error| Error::Render(format!("{payload}: {error}")))
+            .map_err(|error| Error::Render(format!("{payload}: {error}").into()))
     }
 
     fn reserve_call(&mut self) -> Result<(), Error> {
@@ -483,7 +481,7 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
     ) -> Result<(), Error> {
         self.verifier
             .validate_measured(plan)
-            .map_err(|error| Error::Render(format!("frozen text capture: {error}")))?;
+            .map_err(|error| Error::from(error).with_prefix("frozen text capture"))?;
         self.reserve_call()?;
         let canonical =
             CanonicalPlannedText::new(placement, plan, self.height, Some(self.final_stage))?;
@@ -524,7 +522,7 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         let plan = &call.label.plan;
         self.verifier
             .validate_measured(plan)
-            .map_err(|error| Error::Render(format!("frozen bracket capture: {error}")))?;
+            .map_err(|error| Error::from(error).with_prefix("frozen bracket capture"))?;
         self.reserve_call()?;
         let canonical = CanonicalPlannedBracket::new(call, self.height, Some(self.final_stage))?;
         self.calls
@@ -572,9 +570,9 @@ impl ValidationRecorder {
             if self.fixed {
                 return Err(Error::Render("Null exceeded reserved scopes".into()));
             }
-            self.scopes
-                .try_reserve(1)
-                .map_err(|error| Error::Render(format!("Null scope reservation: {error}")))?;
+            self.scopes.try_reserve(1).map_err(|error| {
+                Error::Render(format!("Null scope reservation: {error}").into())
+            })?;
         }
         self.scopes.push(scope);
         Ok(())
@@ -583,9 +581,9 @@ impl ValidationRecorder {
         if self.state == NullCanvasState::Open {
             Ok(())
         } else {
-            Err(Error::Render(format!(
-                "null backend {operation} called outside begin/end"
-            )))
+            Err(Error::Render(
+                format!("null backend {operation} called outside begin/end").into(),
+            ))
         }
     }
 }
@@ -828,10 +826,13 @@ impl Backend for ValidationRecorder {
     fn end(&mut self) -> Result<(), Error> {
         self.ensure_open("end")?;
         if !self.scopes.is_empty() {
-            return Err(Error::Render(format!(
-                "null backend ended with {} unclosed layer/clip scopes",
-                self.scopes.len()
-            )));
+            return Err(Error::Render(
+                format!(
+                    "null backend ended with {} unclosed layer/clip scopes",
+                    self.scopes.len()
+                )
+                .into(),
+            ));
         }
         self.state = NullCanvasState::Closed;
         Ok(())

@@ -58,14 +58,14 @@ pub(crate) fn prepare_scoped(
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let x_column = chart
         .x_col()
-        .ok_or_else(|| Error::Data(format!("{family}: x column not set")))?;
+        .ok_or_else(|| Error::Data(format!("{family}: x column not set").into()))?;
     let y_column = chart
         .y_col()
-        .ok_or_else(|| Error::Data(format!("{family}: y column not set")))?;
+        .ok_or_else(|| Error::Data(format!("{family}: y column not set").into()))?;
     let x_values = crate::data::strict_strings(data, x_column, family)?;
     let y_values = crate::data::strict_finite_f64(data, y_column, family)?;
     if x_values.len() != y_values.len() {
-        return Err(Error::Data(format!("{family}: x/y length mismatch")));
+        return Err(Error::Data(format!("{family}: x/y length mismatch").into()));
     }
     let channels = crate::data::collective_channels(
         data,
@@ -128,9 +128,9 @@ pub(crate) fn prepare_scoped(
             .unwrap_or(0);
         if let Some(hue) = &hue_label {
             if !hue_levels.iter().any(|level| level == hue) {
-                return Err(Error::Data(format!(
-                    "{family}: hue {hue:?} is absent from the resolved domain"
-                )));
+                return Err(Error::Data(
+                    format!("{family}: hue {hue:?} is absent from the resolved domain").into(),
+                ));
             }
         }
         let mut observations = Vec::new();
@@ -152,7 +152,7 @@ pub(crate) fn prepare_scoped(
         });
     }
     if groups.is_empty() {
-        return Err(Error::Data(format!("{family}: no groups")));
+        return Err(Error::Data(format!("{family}: no groups").into()));
     }
     let category = data.column(x_column)?.name();
     let mut fields = Vec::new();

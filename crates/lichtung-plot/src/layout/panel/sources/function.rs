@@ -32,10 +32,13 @@ pub(super) fn plan(
         TickPositions::Data(values) => (values, false),
         TickPositions::Log10Exponents(values) if log => (values, true),
         TickPositions::Log10Exponents(_) => {
-            return Err(Error::Data(format!(
-                "position exponents require a Log10 axis for {:?}",
-                request.binding.owner
-            ))
+            return Err(Error::Data(
+                format!(
+                    "position exponents require a Log10 axis for {:?}",
+                    request.binding.owner
+                )
+                .into(),
+            )
             .into())
         }
     };
@@ -49,10 +52,13 @@ pub(super) fn plan(
         }
     }
     if count > request.generation.get_maximum_count().unwrap_or(usize::MAX) {
-        return Err(Error::Render(format!(
-            "position count exceeds configured maximum for {:?}",
-            request.binding.owner
-        ))
+        return Err(Error::Render(
+            format!(
+                "position count exceeds configured maximum for {:?}",
+                request.binding.owner
+            )
+            .into(),
+        )
         .into());
     }
     let source = TickSource {
@@ -125,18 +131,18 @@ fn coordinate(
     owner: &crate::numeric::context::OwnerInfo,
 ) -> Result<Option<f64>, Error> {
     if !value.is_finite() {
-        return Err(Error::Render(format!(
-            "unprojectable position for {owner:?}"
-        )));
+        return Err(Error::Render(
+            format!("unprojectable position for {owner:?}").into(),
+        ));
     }
     if log && !power && value <= 0.0 {
         return Ok(None);
     }
     let position = if log && !power { value.log10() } else { value };
     if !position.is_finite() {
-        return Err(Error::Render(format!(
-            "unprojectable position for {owner:?}"
-        )));
+        return Err(Error::Render(
+            format!("unprojectable position for {owner:?}").into(),
+        ));
     }
     Ok((position >= range.0 && position <= range.1).then_some(position))
 }

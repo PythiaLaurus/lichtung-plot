@@ -13,7 +13,9 @@ use super::{Color, LocalMetric, OutlineTheme, RelativeSpacing};
 
 fn positive(value: &RelativeSpacing, field: &str) -> Result<()> {
     if value.is_zero() {
-        Err(Error::Data(format!("guide {field} must be positive")))
+        Err(Error::Data(
+            format!("guide {field} must be positive").into(),
+        ))
     } else {
         Ok(())
     }

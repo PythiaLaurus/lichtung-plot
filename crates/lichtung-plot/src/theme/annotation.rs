@@ -96,7 +96,7 @@ impl EffectiveSignificance {
             label_color: label.style.paint,
             font_family: label
                 .copy_stack()
-                .map_err(|error| crate::Error::Render(error.to_string()))?,
+                .map_err(|error| crate::Error::Render(error.to_string().into()))?,
             font_size: label.style.font_size,
             line_height: label.line_height(),
             weight: label.style.weight,

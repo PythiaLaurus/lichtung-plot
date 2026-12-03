@@ -408,7 +408,7 @@ fn separate_source(
         GuideEncoding::UnsupportedPair { group, hue } => return Err(Error::Render(format!(
             "unsupported discrete guide factorization for {:?} at {:?}: group {:?} and hue {:?}, raw identity {identity:?}, have no configured group-style channel",
             source.producer, source.contributor_address, group.as_str(), hue.as_str(),
-        ))),
+        ).into())),
         GuideEncoding::IndependentPair { group, hue } => {
             let GuideEntryIdentity::Pair { group_value, hue_value, .. } = identity else {
                 return Err(Error::Render("independent guide source lost its pair identity".into()));

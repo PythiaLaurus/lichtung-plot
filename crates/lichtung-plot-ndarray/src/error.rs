@@ -58,10 +58,18 @@ pub(crate) fn length(
     actual: usize,
 ) -> BindingResult<()> {
     if actual != expected {
-        return Err(binding(
-            role,
-            format!("{name:?}: expected {expected} slots, got {actual}"),
-        ));
+        use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+        return Err(crate::Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::ShapeMismatch {
+                    expected: vec![expected],
+                    actual: vec![actual],
+                },
+                format!("{role}: {name:?}: expected {expected} slots, got {actual}"),
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Bind)),
+        )
+        .into());
     }
     Ok(())
 }

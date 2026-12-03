@@ -287,7 +287,7 @@ fn blank_line_ellipsis_and_fit_reuse_the_same_total_height_rule() {
         )]);
         let appearance = crate::Theme::publication().resolve().unwrap();
         let text = TextService::default();
-        text.fonts.set(Ok(environment.clone())).unwrap();
+        text.fonts.set(environment.clone()).unwrap();
         let context = TextRequestContext::new(&appearance, &text);
         let stack = canonical::named_stack(&["Zero"]);
         let style = context

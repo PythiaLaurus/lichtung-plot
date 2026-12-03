@@ -10,7 +10,7 @@ use lichtung_plot::{
     BooleanValues, CategoryValues, NumericValues,
 };
 use pyo3::{
-    exceptions::{PyIndexError, PyTypeError},
+    exceptions::PyTypeError,
     prelude::*,
     types::{PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple},
 };
@@ -22,17 +22,17 @@ fn index(value: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
     if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err("value index must be an integer"));
     }
-    let index = value
+    let original = value
         .extract::<isize>()
-        .map_err(|_| PyIndexError::new_err("value index out of bounds"))?;
-    let index = if index < 0 {
-        length.checked_sub(index.unsigned_abs())
+        .map_err(|_| crate::errors::index_error(value, vec![length]))?;
+    let index = if original < 0 {
+        length.checked_sub(original.unsigned_abs())
     } else {
-        usize::try_from(index).ok()
+        usize::try_from(original).ok()
     };
     index
         .filter(|&index| index < length)
-        .ok_or_else(|| PyIndexError::new_err("value index out of bounds"))
+        .ok_or_else(|| crate::errors::index_error(value, vec![length]))
 }
 
 macro_rules! column_value {
@@ -198,10 +198,7 @@ impl PyKeyColumns {
     }
     fn get(&self, key: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
         let key_value = capture_key(key)?;
-        let value = self
-            .native
-            .get(&key_value)
-            .map_err(|_| pyo3::exceptions::PyKeyError::new_err("no such key column"))?;
+        let value = self.native.get(&key_value).map_err(crate::native_error)?;
         key_values_object(key.py(), value)
     }
 }
@@ -423,7 +420,7 @@ impl PyUnavailableKey {
     }
 }
 
-fn integer_object(py: Python<'_>, integer: &ExactInteger) -> PyResult<Py<PyAny>> {
+pub(crate) fn integer_object(py: Python<'_>, integer: &ExactInteger) -> PyResult<Py<PyAny>> {
     let value = py.get_type::<PyInt>().call_method1(
         "from_bytes",
         (PyBytes::new(py, integer.magnitude_be()), "big"),
@@ -442,7 +439,7 @@ fn date_object(py: Python<'_>, date: Date) -> PyResult<Py<PyAny>> {
         .unbind())
 }
 
-pub(super) fn key_object(py: Python<'_>, key: &RawKey) -> PyResult<Py<PyAny>> {
+pub(crate) fn key_object(py: Python<'_>, key: &RawKey) -> PyResult<Py<PyAny>> {
     Ok(match key {
         RawKey::String(value) => PyString::new(py, value).into_any().unbind(),
         RawKey::Integer(value) => return integer_object(py, value),
@@ -724,7 +721,7 @@ pub(super) fn enum_value(value: &Bound<'_, PyAny>, module: &str, name: &str) -> 
     value.getattr("value")?.extract()
 }
 
-pub(super) fn enum_member(
+pub(crate) fn enum_member(
     py: Python<'_>,
     module: &str,
     name: &str,
@@ -945,11 +942,11 @@ fn array_cells<T>(
             .iter()
             .try_fold(1usize, |count, &extent| count.checked_mul(extent))
     }
-    .ok_or_else(|| crate::DataError::new_err("array shape exceeds supported element count"))?;
+    .ok_or_else(|| crate::data_error("array shape exceeds supported element count"))?;
     let mut captured = Vec::new();
     for value in values.try_iter()? {
         if captured.len() == count {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "too many values for the actual array shape",
             ));
         }
@@ -1113,15 +1110,38 @@ fn array_indices(shape: &[usize], at: &Bound<'_, PyAny>) -> PyResult<Vec<usize>>
     let tuple = at
         .cast::<PyTuple>()
         .map_err(|_| PyTypeError::new_err("array index must be a full-rank integer tuple"))?;
-    if tuple.len() != shape.len() {
-        return Err(PyIndexError::new_err(
-            "array index rank does not match shape",
-        ));
+    let original = tuple
+        .iter()
+        .map(|part| {
+            if !part.is_instance_of::<PyInt>() || part.is_instance_of::<PyBool>() {
+                return Err(PyTypeError::new_err("value index must be an integer"));
+            }
+            exact_integer(&part)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let out_of_bounds = || {
+        crate::errors::index_failure(
+            original.clone(),
+            shape.to_vec(),
+            lichtung_plot::errors::OperationPhase::Check,
+            "array index is outside its actual rank or shape",
+        )
+    };
+    if original.len() != shape.len() {
+        return Err(out_of_bounds());
     }
-    tuple
+    original
         .iter()
         .zip(shape)
-        .map(|(part, &extent)| index(&part, extent))
+        .map(|(index, &extent)| {
+            let signed = index.to_i128().ok_or_else(&out_of_bounds)?;
+            let extent = i128::try_from(extent).map_err(|_| out_of_bounds())?;
+            let index = if signed < 0 { signed + extent } else { signed };
+            if !(0..extent).contains(&index) {
+                return Err(out_of_bounds());
+            }
+            usize::try_from(index).map_err(|_| out_of_bounds())
+        })
         .collect()
 }
 

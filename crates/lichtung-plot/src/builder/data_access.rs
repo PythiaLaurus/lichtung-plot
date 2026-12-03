@@ -9,6 +9,7 @@ use crate::{
         KeyValues, RawKey, BAR_UNITS,
     },
     elements::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerDeclaration, LayerSlot},
+    errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
     input::PlotInput,
     layout::{PanelPath, PanelStep},
     plots::{HistogramComposite, HistogramGeometry, RaincloudGeometry},
@@ -66,10 +67,9 @@ impl PlotDescription {
             _ => false,
         };
         if !valid {
-            return Err(Error::Data(format!(
-                "no actual panel at {:?}",
-                PanelPath::from_steps(steps)
-            )));
+            return Err(Error::Data(
+                format!("no actual panel at {:?}", PanelPath::from_steps(steps)).into(),
+            ));
         }
         Ok(())
     }
@@ -764,12 +764,46 @@ fn key_components(keys: &data::KeyColumns, components: &mut Vec<DataComponentInf
 
 pub(crate) fn unique_element(mut references: Vec<ElementRef>) -> Result<ElementRef> {
     if references.len() != 1 {
-        return Err(Error::Data(format!(
-            "expected one actual layer, found {}",
-            references.len()
-        )));
+        let count = references.len();
+        let kind = if count == 0 {
+            DiagnosticKind::UnknownKey { key: None }
+        } else {
+            DiagnosticKind::Ambiguous {
+                candidates: references
+                    .into_iter()
+                    .map(DiagnosticReference::Element)
+                    .collect(),
+            }
+        };
+        return Err(Error::Data(
+            Diagnostic::new(kind, format!("expected one actual layer, found {count}"))
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+        ));
     }
     Ok(references.pop().expect("one element"))
+}
+
+pub(crate) fn check_element_reference(
+    reference: &ElementRef,
+    current: Option<ElementRef>,
+) -> Result<()> {
+    if current.as_ref() == Some(reference) {
+        return Ok(());
+    }
+    Err(Error::Data(
+        Diagnostic::new(
+            DiagnosticKind::StaleReference {
+                reference: Box::new(DiagnosticReference::Element(reference.clone())),
+                current: current.map(|reference| Box::new(DiagnosticReference::Element(reference))),
+            },
+            "element reference is foreign or no longer bound",
+        )
+        .with_context(
+            ErrorContext::new()
+                .with_operation(OperationPhase::Check)
+                .with_element(reference.clone()),
+        ),
+    ))
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
@@ -794,16 +828,15 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Read one actual owning layer at its original address.
     pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
-        let expected = self.element_ref(
-            ElementQuery::root()
-                .slot(reference.layer_slot())
-                .panel(reference.panel().clone()),
-        )?;
-        if &expected != reference {
-            return Err(Error::Data(
-                "element reference is foreign or no longer bound".into(),
-            ));
-        }
+        let expected = self
+            .elements(
+                ElementQuery::root()
+                    .slot(reference.layer_slot())
+                    .panel(reference.panel().clone()),
+            )
+            .ok()
+            .and_then(|references| references.into_iter().next());
+        check_element_reference(reference, expected)?;
         Ok(self.description.layer_snapshot(reference))
     }
 

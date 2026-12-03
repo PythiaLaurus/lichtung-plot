@@ -363,9 +363,12 @@ impl Bootstrap {
     /// Set the positive resample count, up to one million.
     pub fn resamples(mut self, resamples: usize) -> Result<Self, Error> {
         if !(1..=MAX_RESAMPLES).contains(&resamples) {
-            return Err(Error::Data(format!(
-                "bootstrap resamples must be between 1 and {MAX_RESAMPLES}, got {resamples}"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "bootstrap resamples must be between 1 and {MAX_RESAMPLES}, got {resamples}"
+                )
+                .into(),
+            ));
         }
         self.resamples = resamples;
         Ok(self)
@@ -394,18 +397,19 @@ impl Default for Bootstrap {
 
 fn validate_level(level: f64) -> Result<(), Error> {
     if !level.is_finite() || level <= 0.0 || level >= 1.0 {
-        return Err(Error::Data(format!(
-            "error-bar level must be finite and strictly between 0 and 1, got {level}"
-        )));
+        return Err(Error::Data(
+            format!("error-bar level must be finite and strictly between 0 and 1, got {level}")
+                .into(),
+        ));
     }
     Ok(())
 }
 
 fn validate_positive_finite(value: f64, role: &str) -> Result<(), Error> {
     if !value.is_finite() || value <= 0.0 {
-        return Err(Error::Data(format!(
-            "{role} must be finite and greater than zero, got {value}"
-        )));
+        return Err(Error::Data(
+            format!("{role} must be finite and greater than zero, got {value}").into(),
+        ));
     }
     Ok(())
 }

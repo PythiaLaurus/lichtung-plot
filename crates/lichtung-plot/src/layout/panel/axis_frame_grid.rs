@@ -23,9 +23,12 @@ impl AuthoredAxisSpec {
     pub(crate) fn validate(&self, axis: &str) -> Result<(), Error> {
         if let Some((minimum, maximum)) = self.window.map(super::RawWindow::pair) {
             if !minimum.is_finite() || !maximum.is_finite() || minimum >= maximum {
-                return Err(Error::Data(format!(
+                return Err(Error::Data(
+                    format!(
                     "{axis} limits must be finite and strictly ascending; got {minimum}..{maximum}"
-                )));
+                )
+                    .into(),
+                ));
             }
         }
         if let Some(ticks) = &self.exact_ticks {
@@ -527,30 +530,34 @@ impl Axis {
         axis: &str,
     ) -> Result<(), Error> {
         if ticks.raw.is_empty() {
-            return Err(Error::Data(format!(
-                "{axis} explicit numeric ticks must not be empty"
-            )));
+            return Err(Error::Data(
+                format!("{axis} explicit numeric ticks must not be empty").into(),
+            ));
         }
         for index in 0..ticks.raw.len() {
             let (position, label) = ticks.tick(index)?;
             crate::text::validate_for(label, axis)?;
             if !position.is_finite() {
-                return Err(Error::Data(format!(
-                    "{axis} explicit tick {index} position must be finite; got {position}"
-                )));
+                return Err(Error::Data(
+                    format!("{axis} explicit tick {index} position must be finite; got {position}")
+                        .into(),
+                ));
             }
             if let Some(range) = range {
                 if position < range.0 || position > range.1 {
-                    return Err(Error::Data(format!(
+                    return Err(Error::Data(
+                        format!(
                         "{axis} explicit tick {index} position {} is outside resolved range {}..{}",
                         position, range.0, range.1
-                    )));
+                    )
+                        .into(),
+                    ));
                 }
             }
             if index > 0 && ticks.tick(index - 1)?.0 >= position {
-                return Err(Error::Data(format!(
-                    "{axis} explicit tick positions must be strictly ascending"
-                )));
+                return Err(Error::Data(
+                    format!("{axis} explicit tick positions must be strictly ascending").into(),
+                ));
             }
         }
         Ok(())

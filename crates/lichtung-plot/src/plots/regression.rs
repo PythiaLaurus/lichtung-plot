@@ -234,10 +234,13 @@ impl PreparedRegression {
             RegressionBand::Hidden => 2,
         };
         if x.len() < minimum {
-            return Err(Error::Data(format!(
-                "regression: {band:?} requires at least {minimum} points, got {}",
-                x.len()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "regression: {band:?} requires at least {minimum} points, got {}",
+                    x.len()
+                )
+                .into(),
+            ));
         }
 
         let fit = OlsFit::new(&x, &y)?;

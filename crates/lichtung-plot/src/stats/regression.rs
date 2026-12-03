@@ -31,17 +31,14 @@ impl OlsFit {
     )]
     pub(crate) fn new(x: &[f64], y: &[f64]) -> Result<Self, Error> {
         if x.len() != y.len() {
-            return Err(Error::Data(format!(
-                "ols: x.len() ({}) != y.len() ({})",
-                x.len(),
-                y.len()
-            )));
+            return Err(Error::Data(
+                format!("ols: x.len() ({}) != y.len() ({})", x.len(), y.len()).into(),
+            ));
         }
         if x.len() < 2 {
-            return Err(Error::Data(format!(
-                "ols: need at least 2 points, got {}",
-                x.len()
-            )));
+            return Err(Error::Data(
+                format!("ols: need at least 2 points, got {}", x.len()).into(),
+            ));
         }
         if x.iter().chain(y).any(|value| !value.is_finite()) {
             return Err(Error::Data(
@@ -141,7 +138,7 @@ impl OlsFit {
             return Err(Error::Data(format!(
                 "regression: a pointwise mean-response Student-t band requires at least 3 points, got {}",
                 self.n
-            )));
+            ).into()));
         }
         if !x.is_finite() {
             return Err(Error::Data(
@@ -150,7 +147,7 @@ impl OlsFit {
         }
         let residual_df = self.n - 2;
         let critical = super::student_t_critical_975(residual_df)
-            .map_err(|reason| Error::Data(format!("regression: {reason}")))?;
+            .map_err(|reason| Error::Data(format!("regression: {reason}").into()))?;
         let x_scaled = x / self.x_scale;
         let leverage =
             1.0 / self.n as f64 + (x_scaled - self.x_mean_scaled).powi(2) / self.sxx_scaled;

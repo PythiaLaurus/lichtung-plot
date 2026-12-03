@@ -196,9 +196,9 @@ pub(crate) fn panel<'a>(
     if let Some(registered) = registered {
         return Ok(&registered.family);
     }
-    Err(Error::Render(format!(
-        "{owner} primary-mark scope is not prepared"
-    )))
+    Err(Error::Render(
+        format!("{owner} primary-mark scope is not prepared").into(),
+    ))
 }
 
 fn ceil_sqrt(value: u128) -> Result<u32, Error> {
@@ -233,16 +233,14 @@ pub(crate) fn mark_preference(
     macro_rules! standard {
         ($owner:literal, $pattern:pat => $marks:ident) => {{
             if registered.is_none() {
-                return Err(Error::Render(format!(
-                    "{} mark preference lacks preparation",
-                    $owner
-                )));
+                return Err(Error::Render(
+                    format!("{} mark preference lacks preparation", $owner).into(),
+                ));
             }
             let $pattern = panel(registered, $owner)? else {
-                return Err(Error::Render(format!(
-                    "{} mark preference lacks preparation",
-                    $owner
-                )));
+                return Err(Error::Render(
+                    format!("{} mark preference lacks preparation", $owner).into(),
+                ));
             };
             $marks
         }};

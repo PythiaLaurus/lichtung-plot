@@ -413,7 +413,7 @@ fn reduce(numerator: BigUint, denominator: BigUint) -> Rational {
 }
 
 fn invalid(message: &str) -> Error {
-    Error::Render(format!("relative spacing: {message}"))
+    Error::Render(format!("relative spacing: {message}").into())
 }
 
 #[cfg(test)]

@@ -148,7 +148,9 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
         .unwrap();
     assert!(matches!(
         adapted.clone().point_alpha_linear(array![1., 2.].view(), (0., 255.), (0.0, 1.0)),
-        Err(AdapterError::Binding { role: "alpha", detail }) if detail.contains("expected 3 slots, got 2")
+        Err(AdapterError::Native(crate::Error::Data(detail)))
+            if matches!(detail.kind(), crate::errors::DiagnosticKind::ShapeMismatch { expected, actual }
+                if expected == &[3] && actual == &[2])
     ));
     // The primary string table must not silently become the numeric points source.
     assert!(matches!(

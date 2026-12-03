@@ -84,6 +84,8 @@ mod canvas;
 pub mod data;
 mod decorations;
 mod error;
+/// Typed failure reasons and operation effects.
+pub mod errors;
 mod font;
 mod geometry;
 mod input;

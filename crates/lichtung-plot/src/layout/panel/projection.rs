@@ -80,7 +80,7 @@ impl Projection {
         {
             return Err(crate::Error::Render(format!(
                 "{context}: nonzero span endpoints collapse at 1/1024 CSS-pixel coordinate precision"
-            )));
+            ).into()));
         }
         Ok(())
     }

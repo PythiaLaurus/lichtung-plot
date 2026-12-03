@@ -26,9 +26,10 @@ impl SignificanceMark {
     pub(crate) fn glyph(self) -> Result<&'static str, Error> {
         match self {
             Self::PValue(value) if !value.is_finite() || !(0.0..=1.0).contains(&value) => {
-                Err(Error::Data(format!(
-                    "significance p-value must be finite and in [0, 1]; got {value}"
-                )))
+                Err(Error::Data(
+                    format!("significance p-value must be finite and in [0, 1]; got {value}")
+                        .into(),
+                ))
             }
             Self::PValue(value) if value >= 0.05 => Ok("ns"),
             Self::PValue(value) if value < 0.0001 => Ok("****"),
@@ -451,9 +452,12 @@ fn validate_target(target: &SignificanceTarget) -> Result<(), Error> {
 
 fn validate_text(role: &str, value: &str) -> Result<(), Error> {
     if value.trim().is_empty() || value.trim() != value || value.chars().any(char::is_control) {
-        return Err(Error::Data(format!(
-            "significance {role} must be nonempty, trimmed, and free of control characters"
-        )));
+        return Err(Error::Data(
+            format!(
+                "significance {role} must be nonempty, trimmed, and free of control characters"
+            )
+            .into(),
+        ));
     }
     Ok(())
 }

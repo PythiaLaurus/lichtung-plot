@@ -99,10 +99,13 @@ impl CategoryKey {
             _ => None,
         };
         color.ok_or_else(|| {
-            Error::Data(format!(
-                "categorical color map has no color for used raw key {:?}",
-                self.value.key()
-            ))
+            Error::Data(
+                format!(
+                    "categorical color map has no color for used raw key {:?}",
+                    self.value.key()
+                )
+                .into(),
+            )
         })
     }
 
@@ -141,10 +144,13 @@ impl CategoryDomain {
         for level in levels {
             let key = CategoryKey::from_raw(field.clone(), values.raw_category(level.as_ref())?);
             if ordered.contains(&key) {
-                return Err(Error::Data(format!(
-                    "resolved categorical domain repeats raw key {:?}",
-                    key.value.key()
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "resolved categorical domain repeats raw key {:?}",
+                        key.value.key()
+                    )
+                    .into(),
+                ));
             }
             super::source::reserve_source(&mut ordered, 1)?;
             ordered.push(key);

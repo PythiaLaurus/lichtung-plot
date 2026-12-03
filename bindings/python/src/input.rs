@@ -232,21 +232,47 @@ pub(crate) fn native_sequence(value: &Bound<'_, PyAny>) -> bool {
 
 fn nd_error(error: lichtung_plot_ndarray::AdapterError) -> PyErr {
     use lichtung_plot_ndarray::AdapterError;
+    let message = error.to_string();
     match error {
         AdapterError::Native(error) => crate::native_error(error),
+        AdapterError::Shape {
+            expected, actual, ..
+        } => crate::errors::shape_error(expected, actual, message),
+        AdapterError::Column { index, columns, .. } => crate::errors::index_failure(
+            vec![index.into()],
+            vec![columns],
+            lichtung_plot::errors::OperationPhase::Bind,
+            &message,
+        ),
         error @ AdapterError::UnsupportedElement { .. } => PyTypeError::new_err(error.to_string()),
-        error => crate::DataError::new_err(error.to_string()),
+        _ => crate::data_error(message),
     }
 }
 
 fn pl_error(error: lichtung_plot_polars::AdapterError) -> PyErr {
     use lichtung_plot_polars::AdapterError;
+    let message = error.to_string();
     match error {
         AdapterError::Native { source, .. } | AdapterError::Plot(source) => {
             crate::native_error(source)
         }
+        AdapterError::Length {
+            expected, actual, ..
+        } => crate::errors::shape_error(vec![expected], vec![actual], message),
+        AdapterError::Lookup { name, .. } => {
+            use lichtung_plot::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+            crate::native_error(lichtung_plot::Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::UnknownKey {
+                        key: Some(name.into()),
+                    },
+                    message,
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Bind)),
+            ))
+        }
         error @ AdapterError::UnsupportedDtype { .. } => PyTypeError::new_err(error.to_string()),
-        error => crate::DataError::new_err(error.to_string()),
+        _ => crate::data_error(message),
     }
 }
 

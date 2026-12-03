@@ -116,7 +116,7 @@ pub(crate) fn reserve_source_string(value: &mut String, additional: usize) -> Re
         .ok_or_else(|| Error::Render("source string length overflow".into()))?;
     value
         .try_reserve_exact(additional)
-        .map_err(|error| Error::Render(format!("source string reservation: {error}")))
+        .map_err(|error| Error::Render(format!("source string reservation: {error}").into()))
 }
 
 pub(crate) fn source_arc<T>(value: T) -> Result<std::sync::Arc<T>, Error> {
@@ -139,7 +139,7 @@ pub(crate) fn copy_font_stack(
 ) -> Result<crate::font::canonical::FontStack, Error> {
     source
         .try_copy()
-        .map_err(|error| Error::Render(format!("font stack retention: {error}")))
+        .map_err(|error| Error::from(error).with_prefix("font stack retention"))
 }
 
 pub(crate) fn source_levels(values: &[String]) -> Result<Vec<String>, Error> {
@@ -170,7 +170,7 @@ pub(crate) fn reserve_source<T>(values: &mut Vec<T>, additional: usize) -> Resul
         .ok_or_else(|| Error::Render("source storage length overflow".into()))?;
     values
         .try_reserve_exact(additional)
-        .map_err(|error| Error::Render(format!("source reservation: {error}")))
+        .map_err(|error| Error::Render(format!("source reservation: {error}").into()))
 }
 
 pub(crate) fn collect_source<T>(

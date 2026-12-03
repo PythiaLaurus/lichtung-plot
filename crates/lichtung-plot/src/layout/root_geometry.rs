@@ -247,17 +247,44 @@ impl RootSize {
     }
 
     pub(crate) fn validate_raster_source(self, max_axis: u32, max_pixels: u32) -> Result<()> {
+        use crate::errors::{
+            BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase,
+        };
         let [x, y] = self.exact_lengths()?;
+        let ceiling = |numerator: &BigUint, denominator: &BigUint| -> Result<u128> {
+            u128::try_from((numerator + denominator - 1_u32) / denominator).map_err(|_| {
+                Error::Render("PNG source extent exceeds integer resource accounting".into())
+            })
+        };
+        let refused = |resource, required, limit, message| {
+            Error::Render(
+                Diagnostic::new(
+                    DiagnosticKind::BudgetExceeded {
+                        resource,
+                        required,
+                        limit,
+                    },
+                    message,
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Write)),
+            )
+        };
         if x.numerator > &x.denominator * max_axis || y.numerator > &y.denominator * max_axis {
             let (width, height) = self.dimensions()?;
-            return Err(Error::Render(format!(
-                "PNG scene dimensions {width}x{height} exceed the {max_axis}-pixel conversion limit"
-            )));
+            let required =
+                ceiling(&x.numerator, &x.denominator)?.max(ceiling(&y.numerator, &y.denominator)?);
+            return Err(refused(BudgetResource::RasterDimension, required, u128::from(max_axis),
+                format!("PNG scene dimensions {width}x{height} exceed the {max_axis}-pixel conversion limit")));
         }
-        if &x.numerator * &y.numerator > &x.denominator * &y.denominator * max_pixels {
-            return Err(Error::Render(format!(
-                "PNG scene work exceeds the {max_pixels}-pixel conversion limit"
-            )));
+        let numerator = &x.numerator * &y.numerator;
+        let denominator = &x.denominator * &y.denominator;
+        if numerator > &denominator * max_pixels {
+            return Err(refused(
+                BudgetResource::Pixels,
+                ceiling(&numerator, &denominator)?,
+                u128::from(max_pixels),
+                format!("PNG scene work exceeds the {max_pixels}-pixel conversion limit"),
+            ));
         }
         Ok(())
     }

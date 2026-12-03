@@ -144,12 +144,5 @@ impl PositionTable {
 
 fn contextual(error: crate::Error, view: &View) -> crate::Error {
     let context = format!("{:?} position function for {:?}", view.axis, view.owner);
-    match error {
-        crate::Error::Data(message) => crate::Error::Data(format!("{context}: {message}")),
-        crate::Error::Render(message) => crate::Error::Render(format!("{context}: {message}")),
-        crate::Error::Io(error) => crate::Error::Io(std::io::Error::new(
-            error.kind(),
-            format!("{context}: {error}"),
-        )),
-    }
+    error.with_prefix(&context)
 }

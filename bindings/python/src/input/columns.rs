@@ -322,7 +322,7 @@ pub(super) fn axis(
             aliases,
         )?;
         if object != pandas_object_axis(source, Some(selected), value, roots)? {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas x dtype changed during axis admission",
             ));
         }
@@ -369,7 +369,7 @@ pub(super) fn axis(
     // numeric dtypes. The native ArraySource axis method distinguishes both.
     let values = Scalar::prepare(None, value, Role::Category, "x", roots, aliases)?;
     if object != pandas_object_axis(None, None, value, roots)? {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "pandas x dtype changed during axis admission",
         ));
     }

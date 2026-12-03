@@ -4,6 +4,7 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 mod callbacks;
+mod errors;
 mod input;
 mod output;
 mod owner;
@@ -12,19 +13,20 @@ mod values;
 pyo3::create_exception!(lichtung_plot, DataError, PyValueError);
 pyo3::create_exception!(lichtung_plot, RenderError, PyRuntimeError);
 
-/// Preserve the renderer's three error domains at the Python boundary.
+/// Translate one original native failure at the Python boundary.
 pub(crate) fn native_error(error: lichtung_plot::Error) -> PyErr {
-    match error {
-        lichtung_plot::Error::Io(error) => error.into(),
-        lichtung_plot::Error::Data(message) => DataError::new_err(message),
-        lichtung_plot::Error::Render(message) => RenderError::new_err(message),
-    }
+    errors::into_python_error(error)
+}
+
+pub(crate) fn data_error(message: impl Into<String>) -> PyErr {
+    native_error(lichtung_plot::Error::Data(message.into().into()))
 }
 
 #[pymodule(gil_used = true)]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("DataError", module.py().get_type::<DataError>())?;
     module.add("RenderError", module.py().get_type::<RenderError>())?;
+    errors::register(module)?;
     callbacks::register(module)?;
     owner::register(module)?;
     output::register(module)?;

@@ -77,6 +77,7 @@ fn exact_root_prepares_measures_and_finalizes_once_with_assigned_dimensions() {
 
 #[test]
 fn feedback_cycles_exhaustion_and_unchanged_misses_never_finalize() {
+    use crate::errors::{BudgetResource, DiagnosticKind, NonConvergenceReason};
     for policy in 0..3 {
         let address = ComponentAddress::root();
         let mut calls = 0;
@@ -111,15 +112,28 @@ fn feedback_cycles_exhaustion_and_unchanged_misses_never_finalize() {
             },
             |(), _, (), _| -> Result<(), Error> { panic!("miss finalized") },
         );
-        let error = result.err().unwrap().to_string();
+        let error = result.err().unwrap();
+        let diagnostic = error.diagnostic().unwrap();
         match policy {
-            0 => assert!(error.contains("cycle")),
+            0 => assert!(matches!(diagnostic.kind(), DiagnosticKind::NonConvergence {
+                iterations, reason: NonConvergenceReason::Cycle, ..
+            } if *iterations == calls)),
             1 => {
-                assert!(error.contains("eight rounds"));
+                assert!(matches!(
+                    diagnostic.kind(),
+                    DiagnosticKind::BudgetExceeded {
+                        resource: BudgetResource::LayoutRounds,
+                        required: 9,
+                        limit: 8
+                    }
+                ));
                 assert_eq!(calls, 8);
             }
             _ => {
-                assert!(error.contains("unchanged gutter"));
+                assert!(
+                    matches!(diagnostic.kind(), DiagnosticKind::LayoutConflict { reason }
+                    if reason.kind == FitKind::Tick && reason.address == address)
+                );
                 assert_eq!(calls, 2);
             }
         }

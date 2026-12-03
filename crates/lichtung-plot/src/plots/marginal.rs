@@ -1106,10 +1106,13 @@ fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<Margina
             if !matches!(error, Error::Data(_)) {
                 return error;
             }
-            Error::Data(format!(
-                "marginal: x distribution for {}: {error}",
-                group.identity.description(group.collapsed)
-            ))
+            Error::Data(
+                format!(
+                    "marginal: x distribution for {}: {error}",
+                    group.identity.description(group.collapsed)
+                )
+                .into(),
+            )
         })
     }))?;
     let mut y_densities = crate::data::source::collect_source(groups.iter().map(|group| {
@@ -1117,10 +1120,13 @@ fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<Margina
             if !matches!(error, Error::Data(_)) {
                 return error;
             }
-            Error::Data(format!(
-                "marginal: y distribution for {}: {error}",
-                group.identity.description(group.collapsed)
-            ))
+            Error::Data(
+                format!(
+                    "marginal: y distribution for {}: {error}",
+                    group.identity.description(group.collapsed)
+                )
+                .into(),
+            )
         })
     }))?;
 
@@ -1168,7 +1174,7 @@ fn validate_marginal_range<'a>(
     );
     Err(Error::Data(format!(
         "marginal: {channel} distribution for {group}: support/grid is not representable at this numeric scale"
-    )))
+    ).into()))
 }
 
 fn ranges_from_groups(
@@ -1258,22 +1264,28 @@ fn build_groups(
         }
 
         let x_bandwidth = strict_scott_bandwidth(&x).map_err(|reason| {
-            Error::Data(format!(
-                "marginal: x distribution for {} {reason}",
-                identity.description(channels.collapsed)
-            ))
+            Error::Data(
+                format!(
+                    "marginal: x distribution for {} {reason}",
+                    identity.description(channels.collapsed)
+                )
+                .into(),
+            )
         })?;
         let y_bandwidth = strict_scott_bandwidth(&y).map_err(|reason| {
-            Error::Data(format!(
-                "marginal: y distribution for {} {reason}",
-                identity.description(channels.collapsed)
-            ))
+            Error::Data(
+                format!(
+                    "marginal: y distribution for {} {reason}",
+                    identity.description(channels.collapsed)
+                )
+                .into(),
+            )
         })?;
         if let Some(hue) = &identity.hue {
             if !hue_levels.contains(hue) {
-                return Err(Error::Data(format!(
-                    "marginal: hue {hue:?} is absent from the prepared domain"
-                )));
+                return Err(Error::Data(
+                    format!("marginal: hue {hue:?} is absent from the prepared domain").into(),
+                ));
             }
         }
         groups.push(HueGroup {

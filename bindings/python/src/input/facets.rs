@@ -186,7 +186,7 @@ macro_rules! generated_grid {
             other: &Bound<'_, PyAny>,
         ) -> PyResult<Prepared<K>> {
             if config.is_core() {
-                return Err(crate::DataError::new_err(
+                return Err(crate::data_error(
                     "this plot has no generated wide-column dimension",
                 ));
             }
@@ -197,7 +197,7 @@ macro_rules! generated_grid {
                 "facet",
                 CategoryScope::$scope,
                 |_, _| {
-                    Err(crate::DataError::new_err(
+                    Err(crate::data_error(
                         "this plot has no generated wide-column dimension",
                     ))
                 },
@@ -225,7 +225,7 @@ pub(crate) fn facet_scales<K: kind::Facet>(
                 .native
                 .get_facet()
                 .ok_or_else(|| {
-                    crate::DataError::new_err("select a facet layout before setting its scales")
+                    crate::data_error("select a facet layout before setting its scales")
                 })?
                 .clone()
                 .scales(scales);

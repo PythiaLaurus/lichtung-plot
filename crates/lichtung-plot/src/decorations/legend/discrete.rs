@@ -162,7 +162,7 @@ impl PreparedGuide {
                 false,
                 stage.as_deref_mut(),
             )
-            .map_err(|error| Error::Render(error.to_string()))?;
+            .map_err(|error| Error::Render(error.to_string().into()))?;
             let eligible =
                 crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
             for (index, entry) in section.entries().iter().enumerate() {
@@ -184,7 +184,7 @@ impl PreparedGuide {
                     false,
                     stage.as_deref_mut(),
                 )
-                .map_err(|error| Error::Render(error.to_string()))?;
+                .map_err(|error| Error::Render(error.to_string().into()))?;
             }
             if let GuideSectionBody::ContinuousColor(color) = &section.body {
                 let eligible =
@@ -206,7 +206,7 @@ impl PreparedGuide {
                         theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                         stage.as_deref_mut(),
                     )
-                    .map_err(|error| Error::Render(error.to_string()))?;
+                    .map_err(|error| Error::Render(error.to_string().into()))?;
                 }
                 PreparedTextRequirement::push_authored(
                     requirements,
@@ -218,7 +218,7 @@ impl PreparedGuide {
                     false,
                     stage.as_deref_mut(),
                 )
-                .map_err(|error| Error::Render(error.to_string()))?;
+                .map_err(|error| Error::Render(error.to_string().into()))?;
                 if let Some(missing) = &color.missing {
                     PreparedTextRequirement::push_into(
                         requirements,
@@ -230,7 +230,7 @@ impl PreparedGuide {
                         theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                         stage.as_deref_mut(),
                     )
-                    .map_err(|error| Error::Render(error.to_string()))?;
+                    .map_err(|error| Error::Render(error.to_string().into()))?;
                 }
             }
         }
@@ -245,7 +245,7 @@ fn add(target: &mut u32, value: u32) -> Result<()> {
 }
 
 fn incompatible(context: &str) -> Error {
-    Error::Render(format!("{context} requires compatible semantic titles, labels, and styles; glyphs must match exactly"))
+    Error::Render(format!("{context} requires compatible semantic titles, labels, and styles; glyphs must match exactly").into())
 }
 
 fn merge_entry(
@@ -259,13 +259,13 @@ fn merge_entry(
                 return Err(Error::Render(format!(
                     "{context} requires compatible semantic titles, labels, and styles: conflicting labels for raw identity {:?}",
                     entry.identity
-                )));
+                ).into()));
             }
             if existing.key != entry.key {
                 return Err(Error::Render(format!(
                     "{context} requires compatible semantic titles, labels, and styles: raw identity {:?} from {:?} has incompatible {}; glyphs must match exactly",
                     entry.identity, entry.sources.first(), existing.key.mismatched_component(&entry.key),
-                )));
+                ).into()));
             }
             let length = existing
                 .sources

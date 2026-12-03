@@ -147,9 +147,10 @@ impl PreparedQq {
             .prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Single, &[])?
             .single()?;
         if let Some(hue) = chart.hue_col() {
-            return Err(Error::Data(format!(
-                "Q-Q plot: hue column {hue:?} is not supported; render separate Q-Q plots"
-            )));
+            return Err(Error::Data(
+                format!("Q-Q plot: hue column {hue:?} is not supported; render separate Q-Q plots")
+                    .into(),
+            ));
         }
         let column = chart
             .x_col()
@@ -360,7 +361,7 @@ pub(super) fn qq_display_range(
         return Err(Error::Data(format!(
             "Q-Q plot: constant value {} cannot produce a finite representable automatic {axis} range; set explicit limits",
             data_range.0
-        )));
+        ).into()));
     }
     let display = crate::layout::continuous_auto_range(
         data_range,
@@ -371,9 +372,12 @@ pub(super) fn qq_display_range(
     } else if data_range.0.is_finite() && data_range.1.is_finite() && data_range.0 < data_range.1 {
         Ok(data_range)
     } else {
-        Err(Error::Data(format!(
-            "Q-Q plot: automatic {axis} range is not finite and ascending; set explicit limits"
-        )))
+        Err(Error::Data(
+            format!(
+                "Q-Q plot: automatic {axis} range is not finite and ascending; set explicit limits"
+            )
+            .into(),
+        ))
     }
 }
 
@@ -476,10 +480,13 @@ fn reference_clip_error() -> Error {
 
 fn prepare_qq(values: &[f64], line_mode: QqLine) -> Result<PreparedQq, Error> {
     if values.len() < 2 {
-        return Err(Error::Data(format!(
-            "Q-Q plot: at least 2 finite observations are required, got {}",
-            values.len()
-        )));
+        return Err(Error::Data(
+            format!(
+                "Q-Q plot: at least 2 finite observations are required, got {}",
+                values.len()
+            )
+            .into(),
+        ));
     }
 
     if values.iter().any(|value| !value.is_finite()) {

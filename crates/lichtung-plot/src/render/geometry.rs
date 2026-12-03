@@ -795,16 +795,16 @@ impl GeometryBackend {
                 },
                 exact_override: false,
             })
-            .map_err(|error| Error::Render(format!("{owner} text planning: {error}")))
+            .map_err(|error| Error::from(error).with_prefix(&format!("{owner} text planning")))
     }
 
     fn ensure_open(&self, operation: &str) -> Result<(), Error> {
         if self.state == GeometryCanvasState::Open {
             Ok(())
         } else {
-            Err(Error::Render(format!(
-                "geometry backend {operation} called outside begin/end"
-            )))
+            Err(Error::Render(
+                format!("geometry backend {operation} called outside begin/end").into(),
+            ))
         }
     }
 
@@ -1684,10 +1684,13 @@ impl Backend for GeometryBackend {
     fn end(&mut self) -> Result<(), Error> {
         self.ensure_open("end")?;
         if !self.scopes.is_empty() {
-            return Err(Error::Render(format!(
-                "geometry backend ended with {} unclosed layer/clip scopes",
-                self.scopes.len()
-            )));
+            return Err(Error::Render(
+                format!(
+                    "geometry backend ended with {} unclosed layer/clip scopes",
+                    self.scopes.len()
+                )
+                .into(),
+            ));
         }
         self.state = GeometryCanvasState::Closed;
         Ok(())

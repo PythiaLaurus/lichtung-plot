@@ -189,7 +189,7 @@ fn upper_seed_count(span: f64, ch_quanta: i64) -> Result<usize, Error> {
         .ok_or_else(|| Error::Render("6ch pitch overflow".into()))?
         .max(1);
     Ok(1 + usize::try_from((span / pitch).clamp(1, 9_999))
-        .map_err(|error| Error::Render(error.to_string()))?)
+        .map_err(|error| Error::Render(error.to_string().into()))?)
 }
 
 fn measured_seed(
@@ -221,7 +221,8 @@ pub(super) fn span_quanta(span: f64) -> Result<i64, Error> {
     if span < 1.0 / 1024.0 {
         return Ok(0);
     }
-    crate::layout::maximum_width_quanta(span).map_err(|error| Error::Render(error.to_string()))
+    crate::layout::maximum_width_quanta(span)
+        .map_err(|error| Error::Render(error.to_string().into()))
 }
 
 struct Sources {
@@ -653,7 +654,7 @@ impl NumericTickPlan {
                     None,
                 )
                 .map_err(|error| {
-                    Error::Render(format!("numeric explanation admission: {error}"))
+                    Error::Render(format!("numeric explanation admission: {error}").into())
                 })?;
         }
         Ok(Some(Self {
@@ -858,7 +859,7 @@ pub(super) fn labels_fit(
                     None,
                 )
                 .map_err(|error| {
-                    Error::Render(format!("numeric axis candidate text admission: {error}"))
+                    Error::Render(format!("numeric axis candidate text admission: {error}").into())
                 })?;
         }
     }
@@ -902,7 +903,7 @@ pub(super) fn labels_fit(
                 } else {
                     cell.capacity()
                 })
-                .map_err(|error| Error::Render(error.to_string()))?,
+                .map_err(|error| Error::Render(error.to_string().into()))?,
                 PhysicalTextAlignment::Center,
                 "x-axis tick label",
             ),

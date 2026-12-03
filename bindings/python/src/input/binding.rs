@@ -10,7 +10,7 @@ use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use ndarray::Array2;
 use polars_core::prelude::{Column, DataFrame, DataType};
-use pyo3::exceptions::{PyKeyError, PyTypeError};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyString};
 
@@ -64,9 +64,7 @@ impl<'py> Source<'py> {
             let shape = object.getattr("shape")?.extract::<(usize, usize)>()?;
             let names = object.getattr("columns")?.extract::<Vec<String>>()?;
             if shape.1 != names.len() {
-                return Err(crate::DataError::new_err(
-                    "Polars columns and shape disagree",
-                ));
+                return Err(crate::data_error("Polars columns and shape disagree"));
             }
             Ok(Self::Polars {
                 object: object.clone(),
@@ -91,9 +89,7 @@ impl<'py> Source<'py> {
         match self {
             Self::Numpy { object, shape } => {
                 if array::shape(object)? != (shape.0, shape.1, 2) {
-                    return Err(crate::DataError::new_err(
-                        "NumPy shape changed during preparation",
-                    ));
+                    return Err(crate::data_error("NumPy shape changed during preparation"));
                 }
             }
             Self::Pandas(table) => table.verify()?,
@@ -105,7 +101,7 @@ impl<'py> Source<'py> {
                 if object.getattr("shape")?.extract::<(usize, usize)>()? != *shape
                     || object.getattr("columns")?.extract::<Vec<String>>()? != *names
                 {
-                    return Err(crate::DataError::new_err(
+                    return Err(crate::data_error(
                         "Polars schema changed during preparation",
                     ));
                 }
@@ -128,7 +124,13 @@ impl<'py> Source<'py> {
                 names
                     .iter()
                     .position(|candidate| *candidate == name)
-                    .ok_or_else(|| PyKeyError::new_err(name))?
+                    .ok_or_else(|| {
+                        crate::errors::key_error(
+                            key,
+                            lichtung_plot::errors::OperationPhase::Bind,
+                            "no exact Polars column",
+                        )
+                    })?
             }
             Self::Numpy { .. } => unreachable!("positional source was handled above"),
         };
@@ -194,9 +196,7 @@ impl<'py> Source<'py> {
                 if let Self::Pandas(table) = self {
                     for &index in &indices {
                         if table.require(&table.keys[index])? != index {
-                            return Err(crate::DataError::new_err(
-                                "pandas positional key is ambiguous",
-                            ));
+                            return Err(crate::data_error("pandas positional key is ambiguous"));
                         }
                     }
                 }
@@ -287,7 +287,7 @@ impl<'py> Source<'py> {
             Self::Polars { .. } => array::from_polars(&self.polars_column(index, role)?, role)?,
         };
         if column.shape() != (self.shape().0, 1) {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "selected column does not retain its original shape",
             ));
         }
@@ -311,7 +311,7 @@ impl<'py> Source<'py> {
         let column = super::polars::import_series(&series, role_name(role))?;
         self.verify()?;
         if column.len() != shape.0 || column.name().as_str() != names[index] {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "Polars imported a different column or height",
             ));
         }
@@ -610,7 +610,7 @@ fn local_names(width: usize, rank: usize, role: &str) -> Vec<String> {
 fn combine<T: Clone>(columns: &[Array2<T>], rows: usize) -> PyResult<Array2<T>> {
     let width = columns.iter().map(Array2::ncols).sum();
     if columns.iter().any(|column| column.nrows() != rows) {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "direct columns have different row counts",
         ));
     }
@@ -621,7 +621,7 @@ fn combine<T: Clone>(columns: &[Array2<T>], rows: usize) -> PyResult<Array2<T>> 
         }
     }
     Array2::from_shape_vec((rows, width), values)
-        .map_err(|error| crate::DataError::new_err(error.to_string()))
+        .map_err(|error| crate::data_error(error.to_string()))
 }
 
 pub(super) fn key_identity(
@@ -672,7 +672,7 @@ pub(super) fn registered_key(
     }
     let id = NEXT_KEY
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .map_err(|_| crate::DataError::new_err("Python key identity space exhausted"))?;
+        .map_err(|_| crate::data_error("Python key identity space exhausted"))?;
     let raw = format!("__lichtung_python_key_{id}");
     let display = key.str()?.extract::<String>()?;
     let original = crate::values::data::capture_key(key)?;
@@ -1122,7 +1122,7 @@ fn selected_series(
                     .iter()
                     .any(|(candidate, dtype)| *candidate == *index && dtype != column.dtype())
                 {
-                    return Err(crate::DataError::new_err(
+                    return Err(crate::data_error(
                         "Polars discovery logical dtype changed during import",
                     ));
                 }
@@ -1131,13 +1131,13 @@ fn selected_series(
             .collect::<PyResult<Vec<_>>>()?;
         if discovery {
             let frame = DataFrame::new(shape.0, columns.clone())
-                .map_err(|error| crate::DataError::new_err(error.to_string()))?;
+                .map_err(|error| crate::data_error(error.to_string()))?;
             let expected = columns
                 .iter()
                 .map(|column| column.name().as_str())
                 .collect::<Vec<_>>();
             if pl::binding::ColumnProjection::numeric_names(&frame) != expected {
-                return Err(crate::DataError::new_err(
+                return Err(crate::data_error(
                     "Polars discovery dtype changed during import",
                 ));
             }
@@ -1360,7 +1360,7 @@ fn capture_ids_nd(columns: &[Scratch]) -> PyResult<SourceRows> {
     for data in columns {
         let (height, width) = data.shape();
         if rows.is_some_and(|rows| rows != height) {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "source ID columns must have the same height",
             ));
         }
@@ -1375,7 +1375,7 @@ fn capture_ids_nd(columns: &[Scratch]) -> PyResult<SourceRows> {
         }
     }
     if vectors.is_empty() {
-        return Err(crate::DataError::new_err("select at least one ID column"));
+        return Err(crate::data_error("select at least one ID column"));
     }
     SourceRows::new(
         (0..rows.unwrap_or(0)).flat_map(|row| vectors.iter().map(move |column| column[row])),
@@ -1409,12 +1409,12 @@ fn validate_id_scope<K: kind::SourceRows>(
             Origin::Polars(metadata) => metadata.cell_shape(),
         };
         if expected != Some((*rows, *columns)) {
-            return Err(crate::DataError::new_err(format!(
+            return Err(crate::data_error(format!(
                 "source rows require cell shape {expected:?}, got ({rows}, {columns})"
             )));
         }
     } else if !cells && config.row_copies() != 1 {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "provide unique per-cell IDs, not repeated row IDs",
         ));
     }

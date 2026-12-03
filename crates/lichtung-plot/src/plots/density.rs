@@ -500,22 +500,28 @@ fn density_support(
     description: impl Fn() -> String,
 ) -> Result<(f64, f64, f64), Error> {
     if samples.len() < 2 {
-        return Err(Error::Data(format!(
-            "density: {} requires at least 2 observations, got {}",
-            description(),
-            samples.len()
-        )));
+        return Err(Error::Data(
+            format!(
+                "density: {} requires at least 2 observations, got {}",
+                description(),
+                samples.len()
+            )
+            .into(),
+        ));
     }
     let bandwidth = strict_scott_bandwidth(samples)
-        .map_err(|reason| Error::Data(format!("density: {} {reason}", description())))?;
+        .map_err(|reason| Error::Data(format!("density: {} {reason}", description()).into()))?;
     let (minimum, maximum) = crate::data::min_max(samples.iter().copied(), "density")?;
     let low = minimum - SUPPORT_BANDWIDTHS * bandwidth;
     let high = maximum + SUPPORT_BANDWIDTHS * bandwidth;
     if !low.is_finite() || !high.is_finite() || low >= high {
-        return Err(Error::Data(format!(
-            "density: {} cannot produce finite KDE support",
-            description()
-        )));
+        return Err(Error::Data(
+            format!(
+                "density: {} cannot produce finite KDE support",
+                description()
+            )
+            .into(),
+        ));
     }
     Ok((low, high, bandwidth))
 }
@@ -578,10 +584,13 @@ fn prepare_density_ordered(
         support_high = support_high.max(high);
         let span_in_bandwidths = scaled_difference_ratio(high, low, bandwidth);
         if !span_in_bandwidths.is_finite() && !span_in_bandwidths.is_infinite() {
-            return Err(Error::Data(format!(
-                "density: {} grid not representable at this numeric scale",
-                description()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "density: {} grid not representable at this numeric scale",
+                    description()
+                )
+                .into(),
+            ));
         }
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         let interval_count = (span_in_bandwidths * POINTS_PER_BANDWIDTH)
@@ -590,10 +599,13 @@ fn prepare_density_ordered(
             as usize;
         let step = scaled_difference_ratio(high, low, interval_count as f64);
         if !step.is_finite() || step <= 0.0 {
-            return Err(Error::Data(format!(
-                "density: {} grid not representable at this numeric scale",
-                description()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "density: {} grid not representable at this numeric scale",
+                    description()
+                )
+                .into(),
+            ));
         }
         let mut grid = Vec::new();
         crate::data::source::reserve_source(&mut grid, interval_count + 1)?;
@@ -605,14 +617,19 @@ fn prepare_density_ordered(
         if grid.iter().any(|coordinate| !coordinate.is_finite())
             || grid.windows(2).any(|pair| pair[0] >= pair[1])
         {
-            return Err(Error::Data(format!(
-                "density: {} grid not representable at this numeric scale",
-                description()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "density: {} grid not representable at this numeric scale",
+                    description()
+                )
+                .into(),
+            ));
         }
         let densities = crate::stats::distribution::gaussian_kde(&samples, &grid, bandwidth)
             .map_err(|error| match error {
-                Error::Data(_) => Error::Data(format!("density: {}: {error}", description())),
+                Error::Data(_) => {
+                    Error::Data(format!("density: {}: {error}", description()).into())
+                }
                 error => error,
             })?;
 

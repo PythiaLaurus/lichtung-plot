@@ -258,9 +258,7 @@ fn factors(value: &core::formatting::NumericFactors<'_>) -> OwnedFactors {
 }
 
 fn unsupported_view(name: &str) -> core::Error {
-    core::Error::Render(format!(
-        "unsupported native {name} in Python callback context"
-    ))
+    core::Error::Render(format!("unsupported native {name} in Python callback context").into())
 }
 
 fn invalid_selection() -> core::Error {

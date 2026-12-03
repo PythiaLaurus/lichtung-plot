@@ -24,7 +24,7 @@ impl ExactInteger {
         let mut magnitude = Vec::new();
         magnitude
             .try_reserve_exact(bytes.len())
-            .map_err(|error| Error::Data(format!("integer magnitude storage: {error}")))?;
+            .map_err(|error| Error::Data(format!("integer magnitude storage: {error}").into()))?;
         magnitude.extend_from_slice(bytes);
         Ok(Self {
             negative: negative && !magnitude.is_empty(),

@@ -187,9 +187,9 @@ impl<S: SvgSink> SvgSerializer<S> {
             if self.fixed {
                 return Err(Error::Render("SVG exceeded reserved replacements".into()));
             }
-            self.text_replacements
-                .try_reserve(1)
-                .map_err(|error| Error::Render(format!("SVG replacement reservation: {error}")))?;
+            self.text_replacements.try_reserve(1).map_err(|error| {
+                Error::Render(format!("SVG replacement reservation: {error}").into())
+            })?;
         }
         self.text_replacements.push(TextReplacement {
             buffer,
@@ -206,7 +206,7 @@ impl<S: SvgSink> SvgSerializer<S> {
             }
             self.group_stack
                 .try_reserve(1)
-                .map_err(|error| Error::Render(format!("SVG scope reservation: {error}")))?;
+                .map_err(|error| Error::Render(format!("SVG scope reservation: {error}").into()))?;
         }
         self.group_stack.push(group);
         Ok(())
@@ -234,9 +234,9 @@ impl<S: SvgSink> SvgSerializer<S> {
         if self.state == SvgCanvasState::Open {
             Ok(())
         } else {
-            Err(Error::Render(format!(
-                "svg backend {operation} called outside begin/end"
-            )))
+            Err(Error::Render(
+                format!("svg backend {operation} called outside begin/end").into(),
+            ))
         }
     }
 }
@@ -263,7 +263,9 @@ impl SvgBackend {
                 let mut builder = SvgGlyphPath::<S>::default();
                 let (metrics, retained_ink) = fonts
                     .outline_glyph(glyph.face, glyph.glyph_id, &mut builder)
-                    .map_err(|error| Error::Render(format!("planned glyph outlining: {error}")))?;
+                    .map_err(|error| {
+                        Error::Render(format!("planned glyph outlining: {error}").into())
+                    })?;
                 if metrics.units_per_em != run.units_per_em
                     || metrics.ascender != run.design_ascender
                     || metrics.descender != run.design_descender
@@ -495,12 +497,14 @@ impl SvgOutlinePlan {
         &self,
         size: crate::layout::RootSize,
         limit: usize,
-    ) -> Result<usize, String> {
+    ) -> Result<usize, Error> {
         let mut count = CountBuffer {
             limit: Some(limit),
             ..CountBuffer::default()
         };
-        self.emit(&mut count, size)?;
+        let emitted = self.emit(&mut count, size);
+        count.check()?;
+        emitted.map_err(|message| Error::Render(message.into()))?;
         Ok(count.len())
     }
 
@@ -810,7 +814,7 @@ impl WriteBuffer {
         let mut storage = Vec::new();
         reserve_storage(stage, &mut storage, bytes, payload)?;
         let text = String::from_utf8(storage)
-            .map_err(|error| Error::Render(format!("{payload}: {error}")))?;
+            .map_err(|error| Error::Render(format!("{payload}: {error}").into()))?;
         Ok(Self {
             text,
             fixed: true,
@@ -876,7 +880,7 @@ pub(crate) struct CountBuffer {
     bytes: usize,
     failed: bool,
     limit: Option<usize>,
-    limit_exceeded: bool,
+    limit_exceeded: Option<usize>,
 }
 
 impl fmt::Write for CountBuffer {
@@ -897,7 +901,7 @@ impl CountBuffer {
             return Err(fmt::Error);
         };
         if self.limit.is_some_and(|limit| total > limit) {
-            self.limit_exceeded = true;
+            self.limit_exceeded.get_or_insert(total);
             return Err(fmt::Error);
         }
         self.bytes = total;
@@ -915,7 +919,7 @@ impl SvgSerializer<CountBuffer> {
             if injections != 0 || self.replacement_count == 0 {
                 return;
             }
-            assert!(self.body.bytes > 0 && !self.body.failed && !self.body.limit_exceeded);
+            assert!(self.body.bytes > 0 && !self.body.failed && self.body.limit_exceeded.is_none());
             state.set(Some((self.body.bytes, 1)));
             // Leave failure latching to the next captured call's original write.
             self.body.bytes = usize::MAX;
@@ -929,11 +933,22 @@ impl SvgSink for CountBuffer {
         self.bytes
     }
     fn check(&self) -> Result<(), Error> {
-        if self.limit_exceeded {
-            return Err(Error::Render(format!(
-                "PNG SVG parser input size exceeds the {}-byte conversion limit",
-                self.limit.unwrap_or(usize::MAX)
-            )));
+        if let Some(required) = self.limit_exceeded {
+            use crate::errors::{
+                BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase,
+            };
+            let limit = self.limit.expect("bounded token count");
+            return Err(Error::Render(
+                Diagnostic::new(
+                    DiagnosticKind::BudgetExceeded {
+                        resource: BudgetResource::Bytes,
+                        required: required as u128,
+                        limit: limit as u128,
+                    },
+                    format!("PNG SVG parser input size exceeds the {limit}-byte conversion limit"),
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Write)),
+            ));
         }
         if self.failed {
             Err(Error::Render("SVG token count overflow".into()))
@@ -1060,7 +1075,7 @@ pub(crate) fn rasterize_svg_bytes_to_png(
         ));
     }
     let tree = resvg::usvg::Tree::from_data(svg_data, &resvg::usvg::Options::default())
-        .map_err(|e| Error::Render(format!("parse svg for png rasterization: {e}")))?;
+        .map_err(|e| Error::Render(format!("parse svg for png rasterization: {e}").into()))?;
     let source_size = tree.size();
     let (width, height) = plan.source.dimensions()?;
     // The SVG reader stores lengths in binary32 and converts physical units
@@ -1108,7 +1123,7 @@ impl PngTargetPlan {
         PNG_TARGET_PLAN_CALLS.with(|calls| calls.set(calls.get() + 1));
         validate_png_options(options)?;
         let (width, height) = source.raster_dimensions(options.sizing)?;
-        crate::scene::validate_png_target_dimensions(f64::from(width), f64::from(height))?;
+        crate::scene::validate_png_target_dimensions(width, height)?;
         let target_size = resvg::tiny_skia::IntSize::from_wh(width, height)
             .ok_or_else(|| Error::Render("computed zero-sized png output".into()))?;
         let dpi = match options.sizing {
@@ -1137,9 +1152,9 @@ fn ensure_positive_finite(value: f64, label: &str) -> Result<(), Error> {
     if value.is_finite() && value > 0.0 {
         Ok(())
     } else {
-        Err(Error::Render(format!(
-            "{label} must be positive and finite; got {value}"
-        )))
+        Err(Error::Render(
+            format!("{label} must be positive and finite; got {value}").into(),
+        ))
     }
 }
 
@@ -1147,7 +1162,7 @@ fn ensure_positive_dimension(value: u32, label: &str) -> Result<(), Error> {
     if value > 0 {
         Ok(())
     } else {
-        Err(Error::Render(format!("{label} must be positive")))
+        Err(Error::Render(format!("{label} must be positive").into()))
     }
 }
 
@@ -1204,13 +1219,13 @@ fn encode_png(
 
         let mut writer = encoder
             .write_header()
-            .map_err(|e| Error::Render(format!("write png header: {e}")))?;
+            .map_err(|e| Error::Render(format!("write png header: {e}").into()))?;
         writer
             .write_image_data(samples)
-            .map_err(|e| Error::Render(format!("write png data: {e}")))?;
+            .map_err(|e| Error::Render(format!("write png data: {e}").into()))?;
         writer
             .finish()
-            .map_err(|e| Error::Render(format!("finish png: {e}")))?;
+            .map_err(|e| Error::Render(format!("finish png: {e}").into()))?;
     }
     Ok(bytes.0)
 }
@@ -1232,20 +1247,20 @@ fn map_png_compression(compression: PngCompression) -> png::Compression {
 fn dpi_to_pixels_per_meter(dpi: f32) -> Result<u32, Error> {
     let pixels_per_meter = f64::from(dpi) / 0.0254;
     if !(pixels_per_meter.is_finite() && pixels_per_meter > 0.0) {
-        return Err(Error::Render(format!(
-            "png dpi must be positive and finite; got {dpi}"
-        )));
+        return Err(Error::Render(
+            format!("png dpi must be positive and finite; got {dpi}").into(),
+        ));
     }
     let pixels_per_meter = pixels_per_meter.round();
     if pixels_per_meter < 1.0 {
-        return Err(Error::Render(format!(
-            "png dpi is too small to encode: {dpi}"
-        )));
+        return Err(Error::Render(
+            format!("png dpi is too small to encode: {dpi}").into(),
+        ));
     }
     if pixels_per_meter > f64::from(u32::MAX) {
-        return Err(Error::Render(format!(
-            "png dpi is too large to encode: {dpi}"
-        )));
+        return Err(Error::Render(
+            format!("png dpi is too large to encode: {dpi}").into(),
+        ));
     }
     Ok(pixels_per_meter as u32)
 }
@@ -1848,7 +1863,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                 "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{weight}{preserve_space} {fill} text-anchor=\"{anchor}\" dominant-baseline=\"middle\" transform=\"rotate({},{},{})\">{escaped}</text>",
                 x,
                 y,
-                Self::escape_text(&style.font_family.css().map_err(|error| Error::Render(error.to_string()))?),
+                Self::escape_text(&style.font_family.css().map_err(|error| Error::Render(error.to_string().into()))?),
                 style.font_size,
                 canonical.rotation,
                 x,
@@ -1860,7 +1875,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                 "<text x=\"{}\" y=\"{}\" font-family=\"{}\" font-size=\"{}\"{weight}{preserve_space} {fill} text-anchor=\"{anchor}\" dominant-baseline=\"middle\">{escaped}</text>",
                 x,
                 y,
-                Self::escape_text(&style.font_family.css().map_err(|error| Error::Render(error.to_string()))?),
+                Self::escape_text(&style.font_family.css().map_err(|error| Error::Render(error.to_string().into()))?),
                 style.font_size
             );
         }
@@ -1896,7 +1911,7 @@ impl<S: SvgSink> SvgSerializer<S> {
         let css = style
             .font_family
             .css()
-            .map_err(|error| Error::Render(error.to_string()))?;
+            .map_err(|error| Error::Render(error.to_string().into()))?;
         let font_family = Self::escape_text(&css);
         let weight = FontWeight(style.weight);
         let height = self.height;
@@ -1994,10 +2009,13 @@ impl SvgBackend {
             return Err(Error::Render("svg backend ended before begin".into()));
         }
         if !self.group_stack.is_empty() {
-            return Err(Error::Render(format!(
-                "svg backend ended with {} unclosed layer/clip scopes",
-                self.group_stack.len()
-            )));
+            return Err(Error::Render(
+                format!(
+                    "svg backend ended with {} unclosed layer/clip scopes",
+                    self.group_stack.len()
+                )
+                .into(),
+            ));
         }
         self.check_buffers()?;
         let mut svg = WriteBuffer {
@@ -2128,7 +2146,7 @@ mod tests {
                     Some(stage),
                     Some(&mut presence),
                 )
-                .map_err(|error| Error::Render(error.to_string()))?;
+                .map_err(|error| Error::Render(error.to_string().into()))?;
                 text.prepare_font_environment_from_census(&mut census, presence, stage)?;
                 assert!(text
                     .prepared_font_environment()?

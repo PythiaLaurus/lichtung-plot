@@ -74,11 +74,14 @@ impl InteriorRoute {
 
     pub(crate) fn validate(self, plot: &crate::builder::PlotDescription) -> Result<(), Error> {
         if self.kind() != plot.kind() {
-            return Err(Error::Data(format!(
-                "interior route {:?} does not match prepared plot {:?}",
-                self.kind(),
-                plot.kind()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "interior route {:?} does not match prepared plot {:?}",
+                    self.kind(),
+                    plot.kind()
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -217,10 +220,13 @@ impl CompositionChildPolicy {
                 "a faceted chart cannot be nested inside a composed canvas".into(),
             )),
             Self::Facet if matches!(plot.kind(), PlotKind::Matrix | PlotKind::Marginal) => {
-                Err(Error::Render(format!(
-                    "{:?} manages its own panels and cannot be nested in generic faceting",
-                    plot.kind()
-                )))
+                Err(Error::Render(
+                    format!(
+                        "{:?} manages its own panels and cannot be nested in generic faceting",
+                        plot.kind()
+                    )
+                    .into(),
+                ))
             }
             Self::Canvas | Self::Facet => Ok(()),
         }

@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use super::RawKey;
-use crate::{Error, NumericValues, Result};
+use crate::{
+    errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
+    Error, NumericValues, Result,
+};
 
 /// One actual variable and its original scientific identity.
 #[derive(Debug, Clone)]
@@ -41,14 +44,42 @@ impl VariableValues {
 
     /// Read a variable by original key, rejecting duplicate declarations.
     pub fn get(&self, key: &RawKey) -> Result<&NumericValues> {
-        let mut matches = self.0.iter().filter(|variable| &variable.key == key);
-        let value = matches
-            .next()
-            .ok_or_else(|| Error::Data(format!("no matrix variable {key:?}")))?;
-        if matches.next().is_some() {
-            return Err(Error::Data(format!("ambiguous matrix variable {key:?}")));
+        let matches: Vec<_> = self
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, variable)| &variable.key == key)
+            .collect();
+        let context = ErrorContext::new()
+            .with_operation(OperationPhase::Check)
+            .with_binding(key.clone());
+        match matches.as_slice() {
+            [] => Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::UnknownKey {
+                        key: Some(key.clone()),
+                    },
+                    format!("no matrix variable {key:?}"),
+                )
+                .with_context(context),
+            )),
+            [(_, value)] => Ok(&value.values),
+            _ => Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::Ambiguous {
+                        candidates: matches
+                            .into_iter()
+                            .map(|(slot, _)| DiagnosticReference::Member {
+                                domain: None,
+                                address: super::MemberAddress::Slot(slot),
+                            })
+                            .collect(),
+                    },
+                    format!("ambiguous matrix variable {key:?}"),
+                )
+                .with_context(context),
+            )),
         }
-        Ok(&value.values)
     }
 
     /// Read a variable by its actual declaration position.

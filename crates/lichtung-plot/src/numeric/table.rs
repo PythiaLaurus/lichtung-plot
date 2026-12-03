@@ -71,12 +71,15 @@ impl NumericFormat {
             let (labels, explanation, precision) =
                 self.call_function(&info, &values, &result, require_distinct)?;
             if labels.len() != values.len() {
-                return Err(Error::Data(format!(
-                    "{:?} numeric function returned {} labels for {} occurrences",
-                    info.role,
-                    labels.len(),
-                    values.len()
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "{:?} numeric function returned {} labels for {} occurrences",
+                        info.role,
+                        labels.len(),
+                        values.len()
+                    )
+                    .into(),
+                ));
             }
             for (index, label) in labels.iter().enumerate() {
                 crate::text::validate_for(
@@ -178,12 +181,5 @@ fn contextual(error: Error, info: &ContextInfo) -> Error {
         "{:?} numeric function for {:?} ({:?})",
         info.role, info.owner, info.purpose
     );
-    match error {
-        Error::Data(message) => Error::Data(format!("{context}: {message}")),
-        Error::Render(message) => Error::Render(format!("{context}: {message}")),
-        Error::Io(error) => Error::Io(std::io::Error::new(
-            error.kind(),
-            format!("{context}: {error}"),
-        )),
-    }
+    error.with_prefix(&context)
 }

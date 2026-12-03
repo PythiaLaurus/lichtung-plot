@@ -25,21 +25,27 @@ fn domain(domain: (f64, f64)) -> Result<(f64, f64)> {
 fn numeric_members(source: &NumericValues, positive: bool) -> Result<Vec<u64>> {
     collect_source((0..source.len()).map(|index| {
         let value = source.get(index).flatten().ok_or_else(|| {
-            Error::Data(format!(
-                "alpha source {:?} is missing at index {index}",
-                source.name()
-            ))
+            Error::Data(
+                format!(
+                    "alpha source {:?} is missing at index {index}",
+                    source.name()
+                )
+                .into(),
+            )
         })?;
         if !value.is_finite() || (positive && value <= 0.0) {
-            return Err(Error::Data(format!(
-                "alpha source {:?} at index {index} must be {}finite",
-                source.name(),
-                if positive {
-                    "strictly positive and "
-                } else {
-                    ""
-                },
-            )));
+            return Err(Error::Data(
+                format!(
+                    "alpha source {:?} at index {index} must be {}finite",
+                    source.name(),
+                    if positive {
+                        "strictly positive and "
+                    } else {
+                        ""
+                    },
+                )
+                .into(),
+            ));
         }
         Ok(numeric_key(value))
     }))
@@ -258,13 +264,15 @@ pub(super) fn categorical(
     // Validate the complete source before invoking any application function.
     let raw = collect_source((0..source.len()).map(|index| {
         source.get(index).flatten().ok_or_else(|| {
-            Error::Data(format!("alpha source {name:?} is missing at index {index}"))
+            Error::Data(format!("alpha source {name:?} is missing at index {index}").into())
         })
     }))?;
     let mut indices = std::collections::HashMap::new();
     indices
         .try_reserve(source.levels().len())
-        .map_err(|error| Error::Render(format!("alpha category index reservation: {error}")))?;
+        .map_err(|error| {
+            Error::Render(format!("alpha category index reservation: {error}").into())
+        })?;
     for (index, category) in source.levels().iter().enumerate() {
         indices.insert(category.as_str(), index);
     }

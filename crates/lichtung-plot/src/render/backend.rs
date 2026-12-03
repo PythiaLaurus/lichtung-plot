@@ -653,19 +653,25 @@ pub(crate) fn validate_line_style(style: &LineStyle) -> Result<(), Error> {
     if style.width.is_finite() && style.width >= 0.0 {
         Ok(())
     } else {
-        Err(Error::Render(format!(
-            "line width must be finite and non-negative; got {}",
-            style.width
-        )))
+        Err(Error::Render(
+            format!(
+                "line width must be finite and non-negative; got {}",
+                style.width
+            )
+            .into(),
+        ))
     }
 }
 
 pub(crate) fn validate_fill_style(style: &FillStyle) -> Result<(), Error> {
     if !style.stroke_width.is_finite() || style.stroke_width < 0.0 {
-        return Err(Error::Render(format!(
-            "fill stroke width must be finite and non-negative; got {}",
-            style.stroke_width
-        )));
+        return Err(Error::Render(
+            format!(
+                "fill stroke width must be finite and non-negative; got {}",
+                style.stroke_width
+            )
+            .into(),
+        ));
     }
     Ok(())
 }
@@ -683,10 +689,9 @@ pub(crate) fn validate_text_style(style: &TextStyle) -> Result<(), Error> {
     if style.rotation.is_finite() {
         Ok(())
     } else {
-        Err(Error::Render(format!(
-            "text rotation must be finite; got {}",
-            style.rotation
-        )))
+        Err(Error::Render(
+            format!("text rotation must be finite; got {}", style.rotation).into(),
+        ))
     }
 }
 
@@ -707,7 +712,7 @@ pub(crate) fn planned_text_style(
         color: plan.style.paint,
         font_family: plan
             .copy_stack()
-            .map_err(|error| Error::Render(error.to_string()))?,
+            .map_err(|error| Error::Render(error.to_string().into()))?,
         font_size: plan.style.font_size,
         weight: plan.style.weight,
         anchor: placement.anchor,
@@ -878,10 +883,13 @@ pub(crate) fn validate_bracket(
     style: &BracketStyle,
 ) -> Result<CanonicalBracket, Error> {
     if !style.width.is_finite() || style.width < 0.0 {
-        return Err(Error::Render(format!(
-            "bracket width must be finite and non-negative; got {}",
-            style.width
-        )));
+        return Err(Error::Render(
+            format!(
+                "bracket width must be finite and non-negative; got {}",
+                style.width
+            )
+            .into(),
+        ));
     }
     if !style.font_size.is_finite()
         || style.font_size <= 0.0
@@ -988,9 +996,11 @@ pub(crate) fn finish_scope<T>(
     match (primary, cleanup) {
         (Ok(value), Ok(())) => Ok(value),
         (Err(primary), Ok(())) => Err(primary),
-        (Ok(_), Err(cleanup)) => Err(Error::Render(format!("failed to close {scope}: {cleanup}"))),
-        (Err(primary), Err(cleanup)) => Err(Error::Render(format!(
-            "{primary}; additionally failed to close {scope}: {cleanup}"
-        ))),
+        (Ok(_), Err(cleanup)) => Err(Error::Render(
+            format!("failed to close {scope}: {cleanup}").into(),
+        )),
+        (Err(primary), Err(cleanup)) => Err(Error::Render(
+            format!("{primary}; additionally failed to close {scope}: {cleanup}").into(),
+        )),
     }
 }

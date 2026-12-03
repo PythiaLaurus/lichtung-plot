@@ -132,90 +132,169 @@ impl LayoutScalar {
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[repr(u16)]
-pub(crate) enum AddressRole {
+/// Role of a component in the actual measured layout.
+#[non_exhaustive]
+pub enum AddressRole {
+    /// Root component.
     Root,
+    /// Root title component.
     RootTitle,
+    /// Root subtitle component.
     RootSubtitle,
+    /// Root body component.
     RootBody,
+    /// Root caption component.
     RootCaption,
+    /// Plot body component.
     PlotBody,
+    /// Canvas body component.
     CanvasBody,
+    /// Canvas grid component.
     CanvasGrid,
+    /// Facet grid component.
     FacetGrid,
+    /// Canvas shared legend component.
     CanvasSharedLegend,
+    /// Canvas header component.
     CanvasHeader,
+    /// Canvas row title component.
     CanvasRowTitle,
+    /// Canvas range group component.
     CanvasRangeGroup,
+    /// Canvas cell component.
     CanvasCell,
+    /// Facet header component.
     FacetHeader,
+    /// Facet row title component.
     FacetRowTitle,
+    /// Facet range group component.
     FacetRangeGroup,
+    /// Facet cell component.
     FacetCell,
+    /// Data panel component.
     DataPanel,
+    /// Panel interior component.
     PanelInterior,
+    /// Specialized interior component.
     SpecializedInterior,
+    /// Mark layer component.
     MarkLayer,
+    /// Mark item component.
     MarkItem,
+    /// Heatmap cell component.
     HeatmapCell,
+    /// Heatmap merged row component.
     HeatmapMergedRow,
+    /// Heatmap value label component.
     HeatmapValueLabel,
+    /// Heatmap highlight component.
     HeatmapHighlight,
+    /// Beeswarm category component.
     BeeswarmCategory,
+    /// Beeswarm point component.
     BeeswarmPoint,
+    /// Marginal central component.
     MarginalCentral,
+    /// Marginal top component.
     MarginalTop,
+    /// Marginal right component.
     MarginalRight,
+    /// Matrix cell component.
     MatrixCell,
+    /// Matrix mark component.
     MatrixMark,
+    /// Categorical category component.
     CategoricalCategory,
+    /// Categorical series slot component.
     CategoricalSeriesSlot,
+    /// Categorical body mark component.
     CategoricalBodyMark,
+    /// Categorical interval component.
     CategoricalInterval,
+    /// Categorical value label component.
     CategoricalValueLabel,
+    /// Waterfall bar component.
     WaterfallBar,
+    /// Waterfall connector component.
     WaterfallConnector,
+    /// Waterfall base label component.
     WaterfallBaseLabel,
+    /// Waterfall terminal label component.
     WaterfallTerminalLabel,
+    /// Legend section component.
     LegendSection,
+    /// Legend title component.
     LegendTitle,
+    /// Legend entry component.
     LegendEntry,
+    /// Legend key component.
     LegendKey,
+    /// Legend label component.
     LegendLabel,
+    /// Guide title component.
     GuideTitle,
+    /// Guide gradient component.
     GuideGradient,
+    /// Guide label component.
     GuideLabel,
+    /// Guide missing block component.
     GuideMissingBlock,
+    /// Surface component.
     Surface,
+    /// Text panel content component.
     TextPanelContent,
+    /// Text panel title component.
     TextPanelTitle,
+    /// Text panel body component.
     TextPanelBody,
+    /// Inside guide component.
     InsideGuide,
+    /// Annotation component.
     Annotation,
+    /// Annotation target component.
     AnnotationTarget,
+    /// Other overlay component.
     OtherOverlay,
+    /// Axis top component.
     AxisTop,
+    /// Axis right component.
     AxisRight,
+    /// Axis bottom component.
     AxisBottom,
+    /// Axis left component.
     AxisLeft,
+    /// Axis title component.
     AxisTitle,
+    /// Outside guide top component.
     OutsideGuideTop,
+    /// Outside guide right component.
     OutsideGuideRight,
+    /// Outside guide bottom component.
     OutsideGuideBottom,
+    /// Outside guide left component.
     OutsideGuideLeft,
+    /// Outside guide auto component.
     OutsideGuideAuto,
+    /// Preference metric component.
     PreferenceMetric,
+    /// Text component.
     Text,
+    /// Glyph component.
     Glyph,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct AddressSegment {
-    pub(crate) role: AddressRole,
-    pub(crate) slot_index: u32,
+/// One real structural address segment.
+pub struct AddressSegment {
+    /// Actual component role.
+    pub role: AddressRole,
+    /// Zero-based slot within that role.
+    pub slot_index: u32,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ComponentAddress {
+/// Address of a measured component within its native root.
+pub struct ComponentAddress {
     root: AddressSegment,
     descendants: Option<std::sync::Arc<Vec<AddressSegment>>>,
 }
@@ -231,6 +310,11 @@ impl std::fmt::Debug for ComponentAddress {
 }
 
 impl ComponentAddress {
+    /// Ordered structural address of this measured component, beginning at root.
+    pub fn segments(&self) -> impl Iterator<Item = AddressSegment> + '_ {
+        std::iter::once(self.root).chain(self.descendants().iter().copied())
+    }
+
     fn descendants(&self) -> &[AddressSegment] {
         self.descendants.as_deref().map_or(&[], Vec::as_slice)
     }
@@ -280,9 +364,9 @@ impl ComponentAddress {
 
         let mut descendants = Vec::new();
         descendants.try_reserve_exact(count).map_err(|error| {
-            Error::Render(format!(
-                "layout could not reserve canonical component address: {error}"
-            ))
+            Error::Render(
+                format!("layout could not reserve canonical component address: {error}").into(),
+            )
         })?;
         descendants.extend_from_slice(self.descendants());
         descendants.push(AddressSegment { role, slot_index });
@@ -390,7 +474,7 @@ impl FinalStage<'_> {
         let needed = values
             .len()
             .checked_add(additional)
-            .ok_or_else(|| Error::Render(format!("{payload}: capture length overflow")))?;
+            .ok_or_else(|| Error::Render(format!("{payload}: capture length overflow").into()))?;
         if needed <= values.capacity() {
             return Ok(());
         }
@@ -453,10 +537,13 @@ impl ReservationDriver {
 
     fn enter(&mut self, stage: ReservationStage, payload: &str) -> Result<(), Error> {
         if self.phase != stage {
-            return Err(Error::Render(format!(
-                "layout reservation stage {} was requested out of order",
-                stage.number()
-            )));
+            return Err(Error::Render(
+                format!(
+                    "layout reservation stage {} was requested out of order",
+                    stage.number()
+                )
+                .into(),
+            ));
         }
         #[cfg(test)]
         if FORCED_RESERVATION_FAILURE.with(|forced| {
@@ -479,10 +566,13 @@ fn reservation_error(
     payload: &str,
     error: impl std::fmt::Display,
 ) -> Error {
-    Error::Render(format!(
-        "layout reservation stage {} could not reserve {payload}: {error}",
-        stage.number()
-    ))
+    Error::Render(
+        format!(
+            "layout reservation stage {} could not reserve {payload}: {error}",
+            stage.number()
+        )
+        .into(),
+    )
 }
 
 /// One private root request; measurement resolves both dimensions before freeze.
@@ -652,6 +742,10 @@ pub(crate) fn root_dimension(value: f64) -> Result<u32, Error> {
 }
 
 /// Prepare once, coordinate at most eight complete rounds, then freeze once.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
+)]
 pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     request: RootRequest,
     prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
@@ -711,11 +805,35 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
             break result;
         }
         if state.repeats_history(&history) {
-            return Err(Error::Render("layout root feedback cycle detected".into()));
+            use crate::errors::{
+                Diagnostic, DiagnosticKind, ErrorContext, NonConvergenceReason, OperationPhase,
+            };
+            return Err(Error::Render(
+                Diagnostic::new(
+                    DiagnosticKind::NonConvergence {
+                        algorithm: "root layout feedback",
+                        iterations: history.len() + 1,
+                        reason: NonConvergenceReason::Cycle,
+                    },
+                    "layout root feedback cycle detected",
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
+            ));
         }
         if history.len() == 7 {
+            use crate::errors::{
+                BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase,
+            };
             return Err(Error::Render(
-                "layout root feedback exhausted eight rounds".into(),
+                Diagnostic::new(
+                    DiagnosticKind::BudgetExceeded {
+                        resource: BudgetResource::LayoutRounds,
+                        required: 9,
+                        limit: 8,
+                    },
+                    "layout root feedback exhausted eight rounds",
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
             ));
         }
         reservations.reserve_additional(
@@ -730,7 +848,7 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
 
     resources
         .seal_fonts()
-        .map_err(|error| Error::Render(format!("accepted root font sealing: {error}")))?;
+        .map_err(|error| Error::from(error).with_prefix("accepted root font sealing"))?;
     reservations.phase = ReservationStage::Final;
     let mut allocation = Vec::new();
     let mut final_stage = FinalStage {

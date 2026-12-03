@@ -471,7 +471,7 @@ mod tests {
             font("Ink", &['0', 'A'], Some((0, 0)), (0, 0)),
             font("Unused", &['B'], Some((0, 0)), (0, 0)),
         ]);
-        text.fonts.set(Ok(environment.clone())).unwrap();
+        text.fonts.set(environment.clone()).unwrap();
         let theme = crate::text::TextRequestContext::new(&resolved, &text);
         let style = theme
             .typography

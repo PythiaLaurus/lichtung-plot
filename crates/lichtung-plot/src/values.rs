@@ -19,9 +19,9 @@ impl SourceRows {
         let rows = rows.into_iter().collect::<Vec<_>>();
         let mut seen = HashSet::with_capacity(rows.len());
         if let Some(duplicate) = rows.iter().copied().find(|row| !seen.insert(*row)) {
-            return Err(Error::Data(format!(
-                "source-row identities must be unique; found duplicate {duplicate}"
-            )));
+            return Err(Error::Data(
+                format!("source-row identities must be unique; found duplicate {duplicate}").into(),
+            ));
         }
         Ok(Self {
             source: VectorSource::direct(rows.len()),
@@ -358,9 +358,12 @@ impl CategoryValues {
                 code
             } else {
                 let code = u32::try_from(levels.len()).map_err(|_| {
-                    Error::Data(format!(
-                        "categorical values {name:?} exceed the supported distinct-level count"
-                    ))
+                    Error::Data(
+                        format!(
+                            "categorical values {name:?} exceed the supported distinct-level count"
+                        )
+                        .into(),
+                    )
                 })?;
                 indices.insert(value.clone(), code);
                 levels.push(value);
@@ -639,7 +642,7 @@ impl CategoryValues {
     ) -> crate::Result<crate::data::category::RawCategory> {
         use crate::data::category::{shared_text, RawCategory};
         let key = self.key_for_level(level).ok_or_else(|| {
-            Error::Render(format!("guide level {level:?} has no original category"))
+            Error::Render(format!("guide level {level:?} has no original category").into())
         })?;
         if matches!(&key, RawKey::String(value) if value == level) {
             RawCategory::new(level)

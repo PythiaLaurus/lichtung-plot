@@ -3,6 +3,7 @@
 from . import coordinates as coordinates
 from . import data as data
 from . import elements as elements
+from . import errors as errors
 from . import formatting as formatting
 from . import layout as layout
 from . import plots as plots
@@ -75,6 +76,7 @@ __all__ = [
     "density",
     "dumbbell",
     "elements",
+    "errors",
     "forest",
     "formatting",
     "heatmap",

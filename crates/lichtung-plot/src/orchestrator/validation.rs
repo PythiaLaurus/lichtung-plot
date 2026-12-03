@@ -29,17 +29,20 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!(
                 "significance annotations are not supported for {kind:?}; use a supported categorical family or remove the annotations"
-            )));
+            ).into()));
         }
         if kind != PlotKind::Heatmap && self.heatmap_layout_spec() != HeatmapLayout::Cartesian {
-            return Err(Error::Data(format!(
-                "{kind:?}: non-Cartesian HeatmapLayout is supported only by PlotKind::Heatmap"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "{kind:?}: non-Cartesian HeatmapLayout is supported only by PlotKind::Heatmap"
+                )
+                .into(),
+            ));
         }
         if kind != PlotKind::Heatmap && !self.heatmap_null_row_annotations_spec().is_empty() {
             return Err(Error::Data(format!(
                 "{kind:?}: fully-null heatmap row annotations are supported only by PlotKind::Heatmap"
-            )));
+            ).into()));
         }
         if self.raincloud_geometry_input().is_some() && self.group_col().is_some() {
             return Err(Error::Data(
@@ -58,16 +61,20 @@ impl PlotDescription {
             let condition = self
                 .x_col()
                 .ok_or_else(|| Error::Data("trajectory: condition column not set".into()))?;
-            let crate::data::DataColumn::Category(values) = self
-                .data_column(condition)
-                .ok_or_else(|| Error::Data(format!("unknown semantic value {condition:?}")))?
+            let crate::data::DataColumn::Category(values) =
+                self.data_column(condition).ok_or_else(|| {
+                    Error::Data(format!("unknown semantic value {condition:?}").into())
+                })?
             else {
-                return Err(Error::Data(format!(
-                    "trajectory: value {:?} must be categorical",
-                    self.data_column(condition)
-                        .expect("resolved condition")
-                        .name()
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "trajectory: value {:?} must be categorical",
+                        self.data_column(condition)
+                            .expect("resolved condition")
+                            .name()
+                    )
+                    .into(),
+                ));
             };
             strict_source_normalized_strings(values, None, "trajectory", "condition")?;
         }
@@ -95,17 +102,20 @@ impl PlotDescription {
                     | PlotKind::Dumbbell
             )
         {
-            return Err(Error::Data(format!(
-                "{kind:?}: primary category ordering is not supported"
-            )));
+            return Err(Error::Data(
+                format!("{kind:?}: primary category ordering is not supported").into(),
+            ));
         }
         if kind != PlotKind::Heatmap
             && (!matches!(self.x_category_order_spec(), CategoryOrder::Observed)
                 || !matches!(self.y_category_order_spec(), CategoryOrder::Observed))
         {
-            return Err(Error::Data(format!(
-                "{kind:?}: x_category_order and y_category_order are supported only by Heatmap"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "{kind:?}: x_category_order and y_category_order are supported only by Heatmap"
+                )
+                .into(),
+            ));
         }
         if self.has_facets() && matches!(self.category_order_spec(), CategoryOrder::Value(_)) {
             return Err(Error::Data(
@@ -129,14 +139,18 @@ impl PlotDescription {
                 let column = self
                     .x_col()
                     .ok_or_else(|| Error::Data("bar: category column not set".into()))?;
-                let crate::data::DataColumn::Category(values) = self
-                    .data_column(column)
-                    .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}")))?
+                let crate::data::DataColumn::Category(values) =
+                    self.data_column(column).ok_or_else(|| {
+                        Error::Data(format!("unknown semantic value {column:?}").into())
+                    })?
                 else {
-                    return Err(Error::Data(format!(
-                        "faceted bar category order: value {:?} must be categorical",
-                        self.data_column(column).expect("resolved category").name()
-                    )));
+                    return Err(Error::Data(
+                        format!(
+                            "faceted bar category order: value {:?} must be categorical",
+                            self.data_column(column).expect("resolved category").name()
+                        )
+                        .into(),
+                    ));
                 };
                 let observed = crate::data::stable_levels(&strict_source_strings(
                     values,
@@ -154,14 +168,18 @@ impl PlotDescription {
                 let column = self
                     .y_col()
                     .ok_or_else(|| Error::Data("point_interval: category column not set".into()))?;
-                let crate::data::DataColumn::Category(values) = self
-                    .data_column(column)
-                    .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}")))?
+                let crate::data::DataColumn::Category(values) =
+                    self.data_column(column).ok_or_else(|| {
+                        Error::Data(format!("unknown semantic value {column:?}").into())
+                    })?
                 else {
-                    return Err(Error::Data(format!(
-                        "faceted point_interval category order: value {:?} must be categorical",
-                        self.data_column(column).expect("resolved category").name()
-                    )));
+                    return Err(Error::Data(
+                        format!(
+                            "faceted point_interval category order: value {:?} must be categorical",
+                            self.data_column(column).expect("resolved category").name()
+                        )
+                        .into(),
+                    ));
                 };
                 let observed = crate::data::stable_levels(&strict_source_normalized_strings(
                     values,
@@ -196,12 +214,15 @@ impl PlotDescription {
             .ok_or_else(|| Error::Data("heatmap: y category column not set".into()))?;
         let crate::data::DataColumn::Category(x_values) = self
             .data_column(x_column)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {x_column:?}")))?
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {x_column:?}").into()))?
         else {
-            return Err(Error::Data(format!(
-                "faceted heatmap category order: value {:?} must be categorical",
-                self.data_column(x_column).expect("resolved x").name()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "faceted heatmap category order: value {:?} must be categorical",
+                    self.data_column(x_column).expect("resolved x").name()
+                )
+                .into(),
+            ));
         };
         let x_observed = crate::data::stable_levels(&strict_source_normalized_strings(
             x_values,
@@ -211,12 +232,15 @@ impl PlotDescription {
         )?);
         let crate::data::DataColumn::Category(y_values) = self
             .data_column(y_column)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {y_column:?}")))?
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {y_column:?}").into()))?
         else {
-            return Err(Error::Data(format!(
-                "faceted heatmap category order: value {:?} must be categorical",
-                self.data_column(y_column).expect("resolved y").name()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "faceted heatmap category order: value {:?} must be categorical",
+                    self.data_column(y_column).expect("resolved y").name()
+                )
+                .into(),
+            ));
         };
         let y_observed = crate::data::stable_levels(&strict_source_normalized_strings(
             y_values,
@@ -262,30 +286,63 @@ impl PlotDescription {
     }
 
     pub(crate) fn validate_value_alignment(&self) -> Result<(), Error> {
+        use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
         let expected = self.row_count();
+        let mismatch = |actual, message, context: ErrorContext| {
+            Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::ShapeMismatch {
+                        expected: vec![expected],
+                        actual: vec![actual],
+                    },
+                    message,
+                )
+                .with_context(context.with_operation(OperationPhase::Prepare)),
+            )
+        };
         for values in self.aligned_columns() {
             if values.len() != expected {
-                return Err(Error::Data(format!(
-                    "plot value {:?} has length {}, expected {expected}",
-                    values.name(),
-                    values.len()
-                )));
+                let key = match values {
+                    crate::data::DataColumn::Numeric(values) => values.field_key(),
+                    crate::data::DataColumn::Category(values) => values.field_key(),
+                    crate::data::DataColumn::Boolean(values) => values.field_key(),
+                };
+                return Err(mismatch(
+                    values.len(),
+                    format!(
+                        "plot value {:?} has length {}, expected {expected}",
+                        values.name(),
+                        values.len()
+                    ),
+                    ErrorContext::new().with_binding(
+                        key.cloned()
+                            .unwrap_or_else(|| crate::data::RawKey::from(values.name())),
+                    ),
+                ));
             }
         }
         if let Some(statuses) = self.estimate_status_values() {
             if statuses.len() != expected {
-                return Err(Error::Data(format!(
-                    "plot estimate status values have length {}, expected {expected}",
-                    statuses.len()
-                )));
+                return Err(mismatch(
+                    statuses.len(),
+                    format!(
+                        "plot estimate status values have length {}, expected {expected}",
+                        statuses.len()
+                    ),
+                    ErrorContext::new().with_role(crate::data::DataRole::EstimateStatus),
+                ));
             }
         }
         if let Some(rows) = self.source_row_map() {
             if rows.len() != expected {
-                return Err(Error::Data(format!(
-                    "plot source-row map has length {}, expected {expected}",
-                    rows.len()
-                )));
+                return Err(mismatch(
+                    rows.len(),
+                    format!(
+                        "plot source-row map has length {}, expected {expected}",
+                        rows.len()
+                    ),
+                    ErrorContext::new(),
+                ));
             }
         }
         Ok(())
@@ -319,31 +376,31 @@ impl PlotDescription {
 
     pub(crate) fn validate_interval_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         if self.line_band_configured() && kind != PlotKind::Line {
-            return Err(Error::Data(format!(
-                "{kind:?}: band is supported only by Line"
-            )));
+            return Err(Error::Data(
+                format!("{kind:?}: band is supported only by Line").into(),
+            ));
         }
         if matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar) {
             if self.interval_bound_cols().is_some() {
                 return Err(Error::Data(format!(
                     "{kind:?} does not consume line bands; use BarInput::estimates_with_error_bars for precomputed bar bounds"
-                )));
+                ).into()));
             }
             return crate::plots::bar_data::validate_cells(self);
         }
         if matches!(kind, PlotKind::StackedBar | PlotKind::StackedHorizontalBar)
             && self.interval_bound_cols().is_some()
         {
-            return Err(Error::Data(format!(
-                "line bands are not consumed by {kind:?}"
-            )));
+            return Err(Error::Data(
+                format!("line bands are not consumed by {kind:?}").into(),
+            ));
         }
         if kind != PlotKind::Regression
             && self.regression_band_spec() != RegressionBand::PointwiseMean95
         {
-            return Err(Error::Data(format!(
-                "RegressionBand is supported only by Regression, not {kind:?}"
-            )));
+            return Err(Error::Data(
+                format!("RegressionBand is supported only by Regression, not {kind:?}").into(),
+            ));
         }
         Ok(())
     }
@@ -362,7 +419,7 @@ impl PlotDescription {
             if kind != PlotKind::Histogram {
                 return Err(Error::Data(format!(
                     "plot kind {kind:?}: precomputed histogram composite geometry is supported only by Histogram"
-                )));
+                ).into()));
             }
             if self.has_facets() {
                 return Err(Error::Data(
@@ -407,7 +464,7 @@ impl PlotDescription {
             if kind != PlotKind::Raincloud {
                 return Err(Error::Data(format!(
                     "plot kind {kind:?}: precomputed raincloud geometry is supported only by Raincloud"
-                )));
+                ).into()));
             }
             if self.has_facets() {
                 return Err(Error::Data(
@@ -438,9 +495,12 @@ impl PlotDescription {
         }
         if self.histogram_composite_spec().is_enabled() {
             if kind != PlotKind::Histogram {
-                return Err(Error::Data(format!(
-                    "plot kind {kind:?}: HistogramComposite is supported only by Histogram"
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "plot kind {kind:?}: HistogramComposite is supported only by Histogram"
+                    )
+                    .into(),
+                ));
             }
             if self.histogram_stat_spec() != HistogramStat::Density {
                 return Err(Error::Data(
@@ -452,9 +512,12 @@ impl PlotDescription {
         if self.raw_overlay_spec().is_visible()
             && !matches!(kind, PlotKind::Boxplot | PlotKind::Violin)
         {
-            return Err(Error::Data(format!(
+            return Err(Error::Data(
+                format!(
                 "plot kind {kind:?}: visible RawOverlay is supported only by Boxplot and Violin"
-            )));
+            )
+                .into(),
+            ));
         }
         if kind == PlotKind::Trajectory {
             if self.group_col().is_none() {
@@ -469,9 +532,10 @@ impl PlotDescription {
         }
         if self.line_path_style_spec() != LinePathStyle::Neutral {
             if kind != PlotKind::LinePath {
-                return Err(Error::Data(format!(
-                    "plot kind {kind:?}: LinePathStyle::Hue is supported only by LinePath"
-                )));
+                return Err(Error::Data(
+                    format!("plot kind {kind:?}: LinePathStyle::Hue is supported only by LinePath")
+                        .into(),
+                ));
             }
             if self.hue_col().is_none() {
                 return Err(Error::Data(
@@ -501,11 +565,11 @@ impl PlotDescription {
             if kind == PlotKind::Histogram {
                 return Err(Error::Data(format!(
                     "histogram: hue column {column:?} is not supported yet; render separate single-series histograms"
-                )));
+                ).into()));
             }
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: hue column {column:?} is not supported"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: hue column {column:?} is not supported").into(),
+            ));
         }
         let supports_group = matches!(
             kind,
@@ -526,9 +590,10 @@ impl PlotDescription {
                 | PlotKind::Dumbbell
         );
         if let Some(column) = self.group_col().filter(|_| !supports_group) {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: graphical group column {column:?} is not supported"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: graphical group column {column:?} is not supported")
+                    .into(),
+            ));
         }
         if matches!(
             kind,
@@ -538,15 +603,19 @@ impl PlotDescription {
                 | PlotKind::StackedHorizontalBar
         ) && self.group_col().is_none()
         {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: an explicit graphical group column is required"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: an explicit graphical group column is required")
+                    .into(),
+            ));
         }
         if self.interaction_styles_spec().is_some() {
             if kind != PlotKind::Interaction {
-                return Err(Error::Data(format!(
-                    "plot kind {kind:?}: interaction styles are supported only by Interaction"
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "plot kind {kind:?}: interaction styles are supported only by Interaction"
+                    )
+                    .into(),
+                ));
             }
             if !self.markers_visible() {
                 return Err(Error::Data(
@@ -556,9 +625,10 @@ impl PlotDescription {
         }
         if let Some(connectors) = self.interaction_connectors_spec() {
             if kind != PlotKind::Interaction {
-                return Err(Error::Data(format!(
-                    "plot kind {kind:?}: connectors is supported only by Interaction"
-                )));
+                return Err(Error::Data(
+                    format!("plot kind {kind:?}: connectors is supported only by Interaction")
+                        .into(),
+                ));
             }
             if !connectors && self.interaction_styles_spec().is_some() {
                 return Err(Error::Data(
@@ -581,41 +651,51 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: hue must use a different column from the x category; a redundant hue channel is not silently ignored"
-            )));
+            ).into()));
         }
 
         let supports_color = matches!(kind, PlotKind::Heatmap | PlotKind::Beeswarm);
         if let Some(column) = self.color_col().filter(|_| !supports_color) {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: continuous color column {column:?} is not supported"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: continuous color column {column:?} is not supported")
+                    .into(),
+            ));
         }
         if (self.color_label_text().is_some() || self.color_label_format_spec().is_some())
             && self.color_col().is_none()
         {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: a continuous color label requires a numeric color binding"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: a continuous color label requires a numeric color binding"
+                )
+                .into(),
+            ));
         }
         if self.continuous_color_scale_spec().is_some() && self.color_col().is_none() {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: a continuous color scale requires a numeric color binding"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: a continuous color scale requires a numeric color binding"
+                )
+                .into(),
+            ));
         }
         if self.highlight_cells_col().is_some() && kind != PlotKind::Heatmap {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: a heatmap highlight column is not supported"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: a heatmap highlight column is not supported").into(),
+            ));
         }
         if self.estimate_labels_spec().is_some() && kind != PlotKind::Coefficient {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: numeric estimate labels are supported only by Coefficient"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "plot kind {kind:?}: numeric estimate labels are supported only by Coefficient"
+                )
+                .into(),
+            ));
         }
         if self.coefficient_reference_line_value().is_some() && kind != PlotKind::Coefficient {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: reference_line is supported only by Coefficient; Forest receives its reference in Plot::forest"
-            )));
+            ).into()));
         }
         if self.estimate_status_values().is_some()
             && !matches!(
@@ -625,7 +705,7 @@ impl PlotDescription {
         {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: estimate status is supported only by PointInterval, Coefficient, and Forest"
-            )));
+            ).into()));
         }
         let supports_bounds = matches!(
             kind,
@@ -636,14 +716,17 @@ impl PlotDescription {
                 | PlotKind::Forest
         );
         if self.interval_bound_cols().is_some() && !supports_bounds {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: interval bound columns are not supported"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: interval bound columns are not supported").into(),
+            ));
         }
         if self.waterfall_labels_spec().is_some() && kind != PlotKind::Waterfall {
-            return Err(Error::Data(format!(
+            return Err(Error::Data(
+                format!(
                 "plot kind {kind:?}: waterfall annotation labels are supported only by Waterfall"
-            )));
+            )
+                .into(),
+            ));
         }
         if kind == PlotKind::Matrix {
             self.validate_matrix_variables()?;
@@ -651,9 +734,9 @@ impl PlotDescription {
             .matrix_variables()
             .is_some_and(|variables| !variables.is_empty())
         {
-            return Err(Error::Data(format!(
-                "plot kind {kind:?}: matrix variables are not supported"
-            )));
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: matrix variables are not supported").into(),
+            ));
         }
         Ok(())
     }
@@ -680,9 +763,9 @@ impl PlotDescription {
                 ));
             }
             if !seen.insert(variable) {
-                return Err(Error::Data(format!(
-                    "matrix: duplicate variable name {variable:?}"
-                )));
+                return Err(Error::Data(
+                    format!("matrix: duplicate variable name {variable:?}").into(),
+                ));
             }
         }
         Ok(())
@@ -694,8 +777,10 @@ impl PlotDescription {
         };
         let source = self
             .data_column(x_column)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {x_column:?}")))
-            .map_err(|error| Error::Data(format!("trajectory: column {x_column:?}: {error}")))?;
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {x_column:?}").into()))
+            .map_err(|error| {
+                Error::Data(format!("trajectory: column {x_column:?}: {error}").into())
+            })?;
         if source.is_numeric() {
             return Ok(());
         }
@@ -713,8 +798,10 @@ impl PlotDescription {
         };
         let source = self
             .data_column(x_column)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {x_column:?}")))
-            .map_err(|error| Error::Data(format!("line path: column {x_column:?}: {error}")))?;
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {x_column:?}").into()))
+            .map_err(|error| {
+                Error::Data(format!("line path: column {x_column:?}: {error}").into())
+            })?;
         if source.is_numeric() {
             Ok(())
         } else {

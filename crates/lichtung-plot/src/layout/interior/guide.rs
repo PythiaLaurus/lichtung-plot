@@ -141,9 +141,7 @@ fn family_marks<'a, T>(
 ) -> Result<&'a T, Error> {
     select(family).ok_or_else(|| {
         let scope = scope.render_name.as_deref();
-        Error::Render(format!(
-            "{kind:?} guide is missing prepared semantics for {scope:?}"
-        ))
+        Error::Render(format!("{kind:?} guide is missing prepared semantics for {scope:?}").into())
     })
 }
 

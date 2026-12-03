@@ -492,14 +492,14 @@ impl PreparedLine {
         };
         let x_col = chart
             .x_col()
-            .ok_or_else(|| Error::Data(format!("{family}: x column not set")))?;
+            .ok_or_else(|| Error::Data(format!("{family}: x column not set").into()))?;
         let y_col = chart
             .y_col()
-            .ok_or_else(|| Error::Data(format!("{family}: y column not set")))?;
+            .ok_or_else(|| Error::Data(format!("{family}: y column not set").into()))?;
         if kind == PlotKind::Trajectory && chart.group_col().is_none() {
-            return Err(Error::Data(format!(
-                "{family}: explicit graphical group column not set"
-            )));
+            return Err(Error::Data(
+                format!("{family}: explicit graphical group column not set").into(),
+            ));
         }
         let channels = crate::data::observed_collectives(
             data,
@@ -533,20 +533,21 @@ impl PreparedLine {
             let positions = crate::data::source::collect_source(labels.iter().map(|label| {
                 let index = crate::data::source::source_position(&levels, |level| level == label)
                     .ok_or_else(|| {
-                    Error::Data(format!(
-                        "trajectory: condition {label:?} is absent from global order"
-                    ))
+                    Error::Data(
+                        format!("trajectory: condition {label:?} is absent from global order")
+                            .into(),
+                    )
                 })?;
                 Ok(categorical_index(index)? + 0.5)
             }))?;
             (positions, Some(levels))
         } else {
-            return Err(Error::Data(format!("{family}: x must be numeric")));
+            return Err(Error::Data(format!("{family}: x must be numeric").into()));
         };
         if x.is_empty() || x.len() != y.len() || channels.rows.len() != x.len() {
-            return Err(Error::Data(format!(
-                "{family}: aligned columns must have equal non-zero lengths"
-            )));
+            return Err(Error::Data(
+                format!("{family}: aligned columns must have equal non-zero lengths").into(),
+            ));
         }
         let bounds = if kind == PlotKind::Line {
             chart
@@ -591,10 +592,13 @@ impl PreparedLine {
                 .map(|pair| pair[1])
                 .min()
             {
-                return Err(Error::Data(format!(
-                    "trajectory: duplicate normalized (group, condition) at source row {}",
-                    data.source_row(row)
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "trajectory: duplicate normalized (group, condition) at source row {}",
+                        data.source_row(row)
+                    )
+                    .into(),
+                ));
             }
         }
         let count = if collective {
@@ -643,10 +647,13 @@ impl PreparedLine {
                 } else {
                     "points"
                 };
-                return Err(Error::Data(format!(
-                    "{family}: {} requires at least two retained {units}",
-                    identity.description(channels.collapsed)
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "{family}: {} requires at least two retained {units}",
+                        identity.description(channels.collapsed)
+                    )
+                    .into(),
+                ));
             }
             let hue_present = identity
                 .hue
@@ -662,10 +669,13 @@ impl PreparedLine {
                 let interval = if let Some((lower, upper)) = &bounds {
                     let (lower, upper) = (lower[row], upper[row]);
                     if lower > y[row] || y[row] > upper {
-                        return Err(Error::Data(format!(
-                            "line: source row {} must satisfy lower <= y <= upper",
-                            data.source_row(row)
-                        )));
+                        return Err(Error::Data(
+                            format!(
+                                "line: source row {} must satisfy lower <= y <= upper",
+                                data.source_row(row)
+                            )
+                            .into(),
+                        ));
                     }
                     Some((lower, upper))
                 } else {
@@ -686,10 +696,13 @@ impl PreparedLine {
                 crate::data::source::sort_source_by(&mut points, |a, b| a.x.total_cmp(&b.x));
 
                 if kind == PlotKind::Line && points.windows(2).any(|pair| pair[0].x == pair[1].x) {
-                    return Err(Error::Data(format!(
-                        "line: duplicate x value within series {}",
-                        identity.description(channels.collapsed)
-                    )));
+                    return Err(Error::Data(
+                        format!(
+                            "line: duplicate x value within series {}",
+                            identity.description(channels.collapsed)
+                        )
+                        .into(),
+                    ));
                 }
             }
             groups.push(LineGroup {
@@ -725,9 +738,9 @@ impl PreparedLine {
             if let Some(values) = labels {
                 for row in 0..values.len() {
                     if values.get(row).flatten().is_none() {
-                        return Err(Error::Data(format!(
-                            "{context}: label contains null at source row {row}"
-                        )));
+                        return Err(Error::Data(
+                            format!("{context}: label contains null at source row {row}").into(),
+                        ));
                     }
                 }
             }

@@ -10,7 +10,7 @@ use lichtung_plot::{
     layout::{FacetCell, MarginalRegion, PanelPath},
 };
 use pyo3::{
-    exceptions::{PyIndexError, PyKeyError, PyTypeError},
+    exceptions::{PyIndexError, PyTypeError},
     prelude::*,
     types::{PyBool, PyInt, PyString, PyTuple},
 };
@@ -339,23 +339,10 @@ impl PyLayer {
     }
 
     pub(crate) fn read(&self, selector: DataSelector) -> PyResult<PyDataValue> {
-        let result = self.native.values(selector.clone());
-        match result {
-            Ok(native) => Ok(PyDataValue { native }),
-            Err(error) => match selector {
-                DataSelector::Named(name) => Err(PyKeyError::new_err(name)),
-                DataSelector::Role(role)
-                    if !self
-                        .native
-                        .data_roles()
-                        .iter()
-                        .any(|info| info.role() == Some(role)) =>
-                {
-                    Err(PyKeyError::new_err(role.as_str()))
-                }
-                _ => Err(crate::native_error(error)),
-            },
-        }
+        self.native
+            .values(selector)
+            .map(|native| PyDataValue { native })
+            .map_err(crate::native_error)
     }
 }
 
@@ -904,14 +891,6 @@ impl PyVariableValues {
     }
     fn get(&self, key: &Bound<'_, PyAny>) -> PyResult<PyNumericValues> {
         let raw = capture_key(key)?;
-        if !self
-            .native
-            .variables()
-            .iter()
-            .any(|variable| variable.key == raw)
-        {
-            return Err(PyKeyError::new_err(key.clone().unbind()));
-        }
         Ok(PyNumericValues {
             native: self.native.get(&raw).map_err(crate::native_error)?.clone(),
         })
@@ -1041,34 +1020,22 @@ impl PyDataValue {
     }
     fn numeric(&self) -> PyResult<PyNumericValues> {
         Ok(PyNumericValues {
-            native: self
-                .native
-                .numeric()
-                .map_err(|error| PyTypeError::new_err(error.to_string()))?,
+            native: self.native.numeric().map_err(crate::native_error)?,
         })
     }
     fn category(&self) -> PyResult<PyCategoryValues> {
         Ok(PyCategoryValues {
-            native: self
-                .native
-                .category()
-                .map_err(|error| PyTypeError::new_err(error.to_string()))?,
+            native: self.native.category().map_err(crate::native_error)?,
         })
     }
     fn boolean(&self) -> PyResult<PyBooleanValues> {
         Ok(PyBooleanValues {
-            native: self
-                .native
-                .boolean()
-                .map_err(|error| PyTypeError::new_err(error.to_string()))?,
+            native: self.native.boolean().map_err(crate::native_error)?,
         })
     }
     fn axis(&self) -> PyResult<PyAxisValues> {
         Ok(PyAxisValues {
-            native: self
-                .native
-                .axis()
-                .map_err(|error| PyTypeError::new_err(error.to_string()))?,
+            native: self.native.axis().map_err(crate::native_error)?,
         })
     }
     fn __len__(&self, py: Python<'_>) -> PyResult<usize> {
@@ -1112,18 +1079,6 @@ impl PyDataValue {
         at: &Bound<'_, PyAny>,
         domain: Option<&PyDataDomainRef>,
     ) -> PyResult<Option<PySourceMembers>> {
-        let reference = domain
-            .as_ref()
-            .map(|domain| &domain.native)
-            .or_else(|| self.native.info().domain())
-            .ok_or_else(|| crate::DataError::new_err("select one actual original domain"))?;
-        let domain = self
-            .native
-            .info()
-            .domains()
-            .iter()
-            .find(|domain| domain.reference() == reference)
-            .ok_or_else(|| crate::DataError::new_err("foreign or no longer bound member domain"))?;
         let address = if let Ok(address) = at.extract::<PyRef<'_, PyMemberAddress>>() {
             address.native.clone()
         } else if at.is_instance_of::<PyTuple>() {
@@ -1131,54 +1086,13 @@ impl PyDataValue {
         } else {
             MemberAddress::Slot(nonnegative_index(at)?)
         };
-        check_address(domain, &address)?;
-        Ok(self
-            .native
-            .members_in(reference, address)
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
             .map_err(crate::native_error)?
             .map(|native| PySourceMembers { native }))
-    }
-}
-
-fn check_address(domain: &DataDomainInfo, address: &MemberAddress) -> PyResult<()> {
-    match address {
-        MemberAddress::Slot(slot) if domain.shape().len() != 1 || *slot >= domain.shape()[0] => {
-            Err(PyIndexError::new_err(
-                "slot is outside the actual member domain",
-            ))
-        }
-        MemberAddress::Index(indices)
-            if indices.len() != domain.shape().len()
-                || indices
-                    .iter()
-                    .zip(domain.shape())
-                    .any(|(index, extent)| index >= extent) =>
-        {
-            Err(PyIndexError::new_err(
-                "index is outside the actual member domain",
-            ))
-        }
-        MemberAddress::RowId(id) => {
-            let rows = domain.source_rows().ok_or_else(|| {
-                crate::DataError::new_err("member domain has no explicit row IDs")
-            })?;
-            if rows.iter().any(|row| row == *id) {
-                Ok(())
-            } else {
-                Err(PyKeyError::new_err(*id))
-            }
-        }
-        MemberAddress::Key(key) => {
-            let keys = domain.keys().ok_or_else(|| {
-                crate::DataError::new_err("member domain has no explicit member keys")
-            })?;
-            match keys.iter().filter(|value| *value == Some(key)).count() {
-                0 => Err(PyKeyError::new_err(format!("{key:?}"))),
-                1 => Ok(()),
-                _ => Err(crate::DataError::new_err("ambiguous original member key")),
-            }
-        }
-        _ => Ok(()),
     }
 }
 

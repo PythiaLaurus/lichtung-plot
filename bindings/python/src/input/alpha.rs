@@ -431,8 +431,7 @@ struct Variable<'py> {
 }
 
 fn shaped<T>(rows: usize, values: Vec<Option<T>>) -> PyResult<Array2<Option<T>>> {
-    Array2::from_shape_vec((rows, 1), values)
-        .map_err(|error| crate::DataError::new_err(error.to_string()))
+    Array2::from_shape_vec((rows, 1), values).map_err(|error| crate::data_error(error.to_string()))
 }
 
 fn scalar(

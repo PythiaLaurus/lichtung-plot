@@ -371,14 +371,17 @@ pub(crate) fn prepare(
 
     for row in 0..x.len() {
         if lower[row] > estimate[row] || estimate[row] > upper[row] {
-            return Err(Error::Data(format!(
-                "interaction: source row {} must satisfy lower <= estimate <= upper",
-                data.source_row(row)
-            )));
+            return Err(Error::Data(
+                format!(
+                    "interaction: source row {} must satisfy lower <= estimate <= upper",
+                    data.source_row(row)
+                )
+                .into(),
+            ));
         }
 
         if (0..row).any(|prior| x[prior] == x[row] && channels.rows[prior] == channels.rows[row]) {
-            return Err(Error::Data(format!("interaction: duplicate (condition, group, hue) cell ({:?}, {:?}, {:?}) at source row {}", x[row], channels.rows[row].group, channels.rows[row].hue, data.source_row(row))));
+            return Err(Error::Data(format!("interaction: duplicate (condition, group, hue) cell ({:?}, {:?}, {:?}) at source row {}", x[row], channels.rows[row].group, channels.rows[row].hue, data.source_row(row)).into()));
         }
     }
     let mut traces = Vec::new();
@@ -395,15 +398,18 @@ pub(crate) fn prepare(
             .iter()
             .position(|level| level == group)
             .ok_or_else(|| {
-                Error::Data(format!(
-                    "interaction: graphical group {group:?} is absent from the resolved order"
-                ))
+                Error::Data(
+                    format!(
+                        "interaction: graphical group {group:?} is absent from the resolved order"
+                    )
+                    .into(),
+                )
             })?;
         if let Some(hue) = &identity.hue {
             if !hues.contains(hue) {
-                return Err(Error::Data(format!(
-                    "interaction: hue {hue:?} is absent from the resolved order"
-                )));
+                return Err(Error::Data(
+                    format!("interaction: hue {hue:?} is absent from the resolved order").into(),
+                ));
             }
         }
         let mut cells = Vec::new();
@@ -673,16 +679,22 @@ fn resolve_trace_styles(
         let index =
             crate::data::source::source_position(levels, |level| level == configured.group())
                 .ok_or_else(|| {
-                    Error::Data(format!(
-                        "interaction: style references unknown graphical group {:?}",
-                        configured.group()
-                    ))
+                    Error::Data(
+                        format!(
+                            "interaction: style references unknown graphical group {:?}",
+                            configured.group()
+                        )
+                        .into(),
+                    )
                 })?;
         if styles[index].is_some() {
-            return Err(Error::Data(format!(
-                "interaction: graphical group {:?} has more than one configured style",
-                configured.group()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "interaction: graphical group {:?} has more than one configured style",
+                    configured.group()
+                )
+                .into(),
+            ));
         }
         styles[index] = Some(TraceStyle {
             point_shape: configured.get_point_shape(),
@@ -691,9 +703,9 @@ fn resolve_trace_styles(
     }
     crate::data::source::collect_source(styles.into_iter().zip(levels).map(|(style, trace)| {
         style.ok_or_else(|| {
-            Error::Data(format!(
-                "interaction: graphical group {trace:?} has no configured style"
-            ))
+            Error::Data(
+                format!("interaction: graphical group {trace:?} has no configured style").into(),
+            )
         })
     }))
     .map(Some)

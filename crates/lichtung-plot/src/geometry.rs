@@ -99,7 +99,7 @@ fn category_equal(left: &CategoryValues, right: &CategoryValues) -> bool {
 
 fn dimension(value: &str, role: &str) -> Result<(), Error> {
     if value.trim().is_empty() {
-        Err(Error::Data(format!("{role} must be nonempty")))
+        Err(Error::Data(format!("{role} must be nonempty").into()))
     } else {
         Ok(())
     }
@@ -108,9 +108,17 @@ fn dimension(value: &str, role: &str) -> Result<(), Error> {
 fn aligned(domain: &str, expected: usize, columns: &[(&str, usize)]) -> Result<(), Error> {
     for &(name, actual) in columns {
         if actual != expected {
-            return Err(Error::Data(format!(
-                "{domain} column {name:?} has {actual} rows; expected {expected}"
-            )));
+            use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+            return Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::ShapeMismatch {
+                        expected: vec![expected],
+                        actual: vec![actual],
+                    },
+                    format!("{domain} column {name:?} has {actual} rows; expected {expected}"),
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Bind)),
+            ));
         }
     }
     Ok(())
@@ -122,10 +130,13 @@ pub(crate) fn finite(values: &NumericValues, row: usize, role: &str) -> Result<f
         .flatten()
         .filter(|value| value.is_finite())
         .ok_or_else(|| {
-            Error::Data(format!(
-                "{role} column {:?} requires a present finite value at row {row}",
-                values.name()
-            ))
+            Error::Data(
+                format!(
+                    "{role} column {:?} requires a present finite value at row {row}",
+                    values.name()
+                )
+                .into(),
+            )
         })
 }
 
@@ -135,10 +146,13 @@ pub(crate) fn category_value<'a>(
     role: &str,
 ) -> Result<&'a str, Error> {
     let value = values.get(row).flatten().ok_or_else(|| {
-        Error::Data(format!(
-            "{role} column {:?} has a missing key at row {row}",
-            values.name()
-        ))
+        Error::Data(
+            format!(
+                "{role} column {:?} has a missing key at row {row}",
+                values.name()
+            )
+            .into(),
+        )
     })?;
     dimension(value, role)?;
     Ok(value)

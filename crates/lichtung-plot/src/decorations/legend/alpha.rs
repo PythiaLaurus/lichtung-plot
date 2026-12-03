@@ -190,7 +190,7 @@ impl PreparedAlphaSection {
     pub(super) fn merge(&self, other: &Self, context: &str) -> Result<Arc<Self>> {
         if !self.declaration.same_declaration(&other.declaration) || !compatible_glyphs(self, other)
         {
-            return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha declarations and complete projected glyphs must match")));
+            return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha declarations and complete projected glyphs must match").into()));
         }
         let mut entries = collect_source(self.entries.iter().cloned().map(Ok))?;
         for entry in other.entries.iter() {
@@ -199,7 +199,7 @@ impl PreparedAlphaSection {
                 .find(|existing| existing.identity == entry.identity)
             {
                 if existing.display_label != entry.display_label || existing.key != entry.key {
-                    return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha member labels and glyphs must match")));
+                    return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha member labels and glyphs must match").into()));
                 }
             } else {
                 reserve_source(&mut entries, 1)?;

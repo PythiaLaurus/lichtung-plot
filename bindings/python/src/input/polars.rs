@@ -219,7 +219,7 @@ impl ImportError {
         let context = format!("{role} field {name:?}: Polars Arrow import");
         match self {
             Self::Incompatible(message) => PyTypeError::new_err(format!("{context}: {message}")),
-            Self::Polars(error) => crate::DataError::new_err(format!("{context}: {error}")),
+            Self::Polars(error) => crate::data_error(format!("{context}: {error}")),
             Self::Allocation(error) => PyMemoryError::new_err(format!("{context}: {error}")),
         }
     }

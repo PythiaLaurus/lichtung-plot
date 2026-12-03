@@ -128,9 +128,9 @@ pub(crate) fn format_census_source(
     }
     #[cfg(not(test))]
     if prepared_stage.is_none() {
-        return Err(FontError::Reservation(
+        return Err(FontError::Reservation(crate::Error::Render(
             "production census formatting requires the root prepared stage".into(),
-        ));
+        )));
     }
     let mut count = CensusFormatCount::default();
     count
@@ -165,7 +165,7 @@ pub(crate) enum FontError {
     #[error("font preflight allocation refused for {0}")]
     Allocation(&'static str),
     #[error("{0}")]
-    Reservation(String),
+    Reservation(crate::Error),
     #[error("{operation} '{path}': {source}")]
     Io {
         operation: &'static str,
@@ -185,6 +185,7 @@ pub(crate) enum FontError {
     #[error("{context}: {source}")]
     Admission {
         context: String,
+        stack: Option<FontStack>,
         #[source]
         source: Box<Self>,
     },
@@ -225,6 +226,69 @@ pub(crate) enum FontError {
     },
     #[error("canonical font environment synchronization was poisoned")]
     Synchronization,
+}
+
+impl From<FontError> for crate::Error {
+    fn from(error: FontError) -> Self {
+        error.into_native(None)
+    }
+}
+
+impl FontError {
+    fn into_native(self, requested: Option<FontStack>) -> crate::Error {
+        use crate::errors::{
+            Diagnostic, DiagnosticKind, ErrorContext, MissingResource, OperationPhase,
+        };
+        let message = self.to_string();
+        let resource = match self {
+            Self::Reservation(error) => return error,
+            Self::Io { source, .. } => return crate::Error::Io(source),
+            Self::Admission {
+                context,
+                stack,
+                source,
+            } => {
+                return source
+                    .into_native(stack.or(requested))
+                    .with_prefix(&context)
+            }
+            Self::MissingFamily { pair_ordinal } => MissingResource::FontFamily {
+                pair_ordinal,
+                requested,
+            },
+            Self::MissingGlyph {
+                pair_ordinal,
+                scalar,
+            } => MissingResource::FontGlyph {
+                pair_ordinal,
+                scalar,
+                requested,
+            },
+            Self::UnsupportedGlyphPaint {
+                identity,
+                glyph_id,
+                paint,
+            } => {
+                return crate::Error::Render(
+                    Diagnostic::new(
+                        DiagnosticKind::Unrepresentable {
+                            face_sha256: identity.sha256,
+                            face_index: identity.face_index,
+                            glyph_id,
+                            paint,
+                        },
+                        message,
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                );
+            }
+            _ => return crate::Error::Render(message.into()),
+        };
+        crate::Error::Render(
+            Diagnostic::new(DiagnosticKind::MissingResource(resource), message)
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+        )
+    }
 }
 
 impl FontError {
@@ -936,7 +1000,7 @@ impl ResolvedFontPair {
                         unit.source.len(),
                         "font unit source copy",
                     )
-                    .map_err(|error| FontError::Reservation(error.to_string()))?;
+                    .map_err(FontError::Reservation)?;
             } else {
                 source
                     .try_reserve_exact(unit.source.len())
@@ -1035,9 +1099,14 @@ impl From<ShapingDirection> for rustybuzz::Direction {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum GlyphPaint {
+/// The actual paint representation required by a selected glyph.
+#[non_exhaustive]
+pub enum GlyphPaint {
+    /// Embedded raster image.
     RasterImage,
+    /// Embedded SVG image.
     SvgImage,
+    /// Layered color vector glyph.
     ColorLayers,
 }
 
@@ -1485,7 +1554,7 @@ impl PreparedFontEnvironment {
         if let Some(stage) = stage.as_deref_mut() {
             stage
                 .reserve_prepared_string(&mut retained, source.len(), "admitted text source")
-                .map_err(|error| FontError::Reservation(error.to_string()))?;
+                .map_err(FontError::Reservation)?;
         } else {
             retained
                 .try_reserve_exact(source.len())
@@ -1714,7 +1783,7 @@ impl CanonicalFontCore {
             if let Some(stage) = prepared_stage.as_deref_mut() {
                 stage
                     .reserve_prepared_string(&mut retained, unit.len(), "font unit source")
-                    .map_err(|error| FontError::Reservation(error.to_string()))?;
+                    .map_err(FontError::Reservation)?;
             } else {
                 retained
                     .try_reserve_exact(unit.len())
@@ -2498,6 +2567,7 @@ impl FrozenFontRegistry {
         match context {
             Ok(context) => FontError::Admission {
                 context,
+                stack: stack.cloned(),
                 source: Box::new(error),
             },
             Err(error) => error,
@@ -3475,7 +3545,7 @@ fn reserve_prepared_or_local<T>(
     if let Some(stage) = prepared_stage {
         stage
             .reserve_prepared(values, additional, resource)
-            .map_err(|error| FontError::Reservation(error.to_string()))
+            .map_err(FontError::Reservation)
     } else {
         try_reserve_exact(values, additional, resource)
     }
@@ -3490,7 +3560,7 @@ fn reserve_string_prepared_or_local(
     if let Some(stage) = prepared_stage {
         stage
             .reserve_prepared_string(value, additional, resource)
-            .map_err(|error| FontError::Reservation(error.to_string()))
+            .map_err(FontError::Reservation)
     } else {
         value
             .try_reserve_exact(additional)
@@ -3517,7 +3587,7 @@ fn reserve_family_stack_names(
                                 name.len(),
                                 "prepared font family name",
                             )
-                            .map_err(|error| FontError::Reservation(error.to_string()))?;
+                            .map_err(FontError::Reservation)?;
                     } else {
                         reserved
                             .try_reserve_exact(name.len())

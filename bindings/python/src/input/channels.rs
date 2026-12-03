@@ -119,7 +119,7 @@ pub(super) fn no_input<K: kind::Marker>(
 ) -> PyResult<Prepared<K>> {
     let roots = roots.stage(py)?;
     let config = match &config.origin {
-        Origin::Core => return Err(crate::DataError::new_err(core_error.to_owned())),
+        Origin::Core => return Err(crate::data_error(core_error.to_owned())),
         Origin::Nd(metadata) => from_nd(
             ndarray(nd::PlotAdapter::from_parts(
                 config.native.clone(),
@@ -213,7 +213,7 @@ pub(crate) fn y_labels(
         "row labels",
         CategoryScope::Cells,
         |_, _| {
-            Err(crate::DataError::new_err(
+            Err(crate::data_error(
                 "axis metadata requires a rectangular heatmap",
             ))
         },
@@ -291,7 +291,7 @@ impl Booleans {
                     vec![entry]
                 };
                 if cells.len() != width {
-                    return Err(crate::DataError::new_err(
+                    return Err(crate::data_error(
                         "Boolean matrix rows must have equal widths",
                     ));
                 }
@@ -306,7 +306,7 @@ impl Booleans {
                 }
             }
             let values = Array2::from_shape_vec((rows, width), values)
-                .map_err(|error| crate::DataError::new_err(error.to_string()))?;
+                .map_err(|error| crate::data_error(error.to_string()))?;
             let shape = if matrix {
                 vec![rows, width]
             } else {
@@ -395,7 +395,7 @@ impl Booleans {
                 ));
             };
             if values.nrows() != rows {
-                return Err(crate::DataError::new_err(
+                return Err(crate::data_error(
                     "Boolean columns have different row counts",
                 ));
             }
@@ -409,7 +409,7 @@ impl Booleans {
             }
         }
         let values = Array2::from_shape_vec((rows, width), cells)
-            .map_err(|error| crate::DataError::new_err(error.to_string()))?;
+            .map_err(|error| crate::data_error(error.to_string()))?;
         Ok(Self {
             values: Scratch::Bool(values),
             rank,
@@ -453,7 +453,7 @@ pub(crate) fn highlight_cells(
             Origin::Polars(metadata) => metadata.cell_shape(),
         };
         if expected != Some(values.bools().dim()) {
-            return Err(crate::DataError::new_err(format!(
+            return Err(crate::data_error(format!(
                 "heatmap highlights require cell shape {expected:?}, got {:?}",
                 values.bools().dim(),
             )));

@@ -48,11 +48,14 @@ impl PlotDescription {
     pub(crate) fn configured_source_rows(&self) -> Result<Option<&crate::data::SourceRows>, Error> {
         if let Some(rows) = self.source_row_map() {
             if rows.len() != self.row_count() {
-                return Err(Error::Data(format!(
-                    "chart source-row map has length {}, but chart data has {} rows",
-                    rows.len(),
-                    self.row_count()
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "chart source-row map has length {}, but chart data has {} rows",
+                        rows.len(),
+                        self.row_count()
+                    )
+                    .into(),
+                ));
             }
         }
         Ok(self.source_row_map())
@@ -244,6 +247,67 @@ impl PlotDescription {
                     _ => None,
                 }),
         }
+    }
+
+    // Resolve the renderer's private input slot through its actual family
+    // declaration. These are the original scientific roles, not axis aliases.
+    pub(crate) fn column_role(&self, key: &str) -> Option<crate::data::DataRole> {
+        use crate::data::DataRole as Role;
+        use crate::plots::PlotKind;
+        Some(match key {
+            X => match self.kind() {
+                PlotKind::Histogram => Role::Samples,
+                PlotKind::Density | PlotKind::Qq | PlotKind::Beeswarm => Role::Value,
+                PlotKind::PointInterval | PlotKind::Forest | PlotKind::Coefficient => {
+                    Role::Estimate
+                }
+                PlotKind::Interaction => Role::Condition,
+                PlotKind::Dumbbell
+                | PlotKind::Bar
+                | PlotKind::HorizontalBar
+                | PlotKind::StackedBar
+                | PlotKind::StackedHorizontalBar
+                | PlotKind::Boxplot
+                | PlotKind::Violin
+                | PlotKind::Raincloud
+                | PlotKind::Waterfall => Role::Category,
+                _ => Role::X,
+            },
+            Y => match self.kind() {
+                PlotKind::PointInterval | PlotKind::Beeswarm => Role::Category,
+                PlotKind::Forest | PlotKind::Coefficient => Role::Term,
+                PlotKind::Interaction => Role::Estimate,
+                PlotKind::Dumbbell => Role::Left,
+                PlotKind::Bar | PlotKind::HorizontalBar => {
+                    if self.bar_input()?.is_samples() {
+                        Role::Samples
+                    } else {
+                        Role::Estimate
+                    }
+                }
+                PlotKind::StackedBar
+                | PlotKind::StackedHorizontalBar
+                | PlotKind::Boxplot
+                | PlotKind::Violin
+                | PlotKind::Raincloud => Role::Value,
+                PlotKind::Waterfall => Role::Delta,
+                _ => Role::Y,
+            },
+            HUE => Role::Hue,
+            GROUP => Role::Group,
+            SERIES => Role::Series,
+            COLOR if self.kind() == PlotKind::Heatmap => Role::Fill,
+            COLOR => Role::Color,
+            HIGHLIGHT_CELLS => Role::HighlightCells,
+            INTERVAL_LOWER | BAR_INTERVAL_LOWER => Role::Lower,
+            INTERVAL_UPPER | BAR_INTERVAL_UPPER => Role::Upper,
+            BAR_UNITS => Role::SamplingUnits,
+            DUMBBELL_RIGHT => Role::Right,
+            FACET_ROW => Role::FacetRow,
+            FACET_COLUMN => Role::FacetColumn,
+            FACET_WRAP => Role::FacetWrap,
+            _ => return None,
+        })
     }
 
     fn x_data_column(&self) -> Option<DataColumn<'_>> {
@@ -582,7 +646,7 @@ impl PlotDescription {
             }
         };
         let context = |error| match error {
-            crate::Error::Data(message) => crate::Error::Data(format!("{family}: {message}")),
+            crate::Error::Data(message) => crate::Error::Data(message.with_prefix(family)),
             error => error,
         };
         let default;

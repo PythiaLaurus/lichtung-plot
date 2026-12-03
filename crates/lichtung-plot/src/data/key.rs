@@ -11,7 +11,10 @@ use std::{
 use super::{
     binding::VectorSource, DataSourceInfo, Date, Duration, ExactInteger, LocalTimestamp, Timestamp,
 };
-use crate::{CategoryValues, Error, Result};
+use crate::{
+    errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
+    CategoryValues, Error, Result,
+};
 
 /// The original identity of a bound external or native key.
 #[derive(Debug, Clone)]
@@ -214,14 +217,14 @@ impl RawKeyValues {
                 return Ok(Some(index));
             }
             let index = u32::try_from(levels.len()).map_err(|_| {
-                Error::Data(format!(
-                    "raw key column {name:?} exceeds the distinct-key limit"
-                ))
+                Error::Data(
+                    format!("raw key column {name:?} exceeds the distinct-key limit").into(),
+                )
             })?;
             super::source::reserve_source(&mut levels, 1)?;
-            indices
-                .try_reserve(1)
-                .map_err(|error| Error::Data(format!("raw key dictionary storage: {error}")))?;
+            indices.try_reserve(1).map_err(|error| {
+                Error::Data(format!("raw key dictionary storage: {error}").into())
+            })?;
             indices.insert(value.clone(), index);
             levels.push(value);
             Ok(Some(index))
@@ -412,7 +415,20 @@ impl KeyColumns {
         let mut fields = std::collections::HashSet::new();
         for column in &columns {
             if column.values.len() != length {
-                return Err(Error::Data("key columns must have the same length".into()));
+                return Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::ShapeMismatch {
+                            expected: vec![length],
+                            actual: vec![column.values.len()],
+                        },
+                        "key columns must have the same length",
+                    )
+                    .with_context(
+                        ErrorContext::new()
+                            .with_operation(OperationPhase::Bind)
+                            .with_binding(column.key.clone()),
+                    ),
+                ));
             }
             if !fields.insert(&column.key) {
                 return Err(Error::Data("duplicate key column identity".into()));
@@ -448,6 +464,16 @@ impl KeyColumns {
             .iter()
             .find(|column| &column.key == key)
             .map(|column| &column.values)
-            .ok_or_else(|| Error::Data(format!("no key column {key:?}")))
+            .ok_or_else(|| {
+                Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::UnknownKey {
+                            key: Some(key.clone()),
+                        },
+                        format!("no key column {key:?}"),
+                    )
+                    .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+                )
+            })
     }
 }

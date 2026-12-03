@@ -145,10 +145,13 @@ pub(crate) fn prepare_facet_scopes<'src>(
     if !source.significance_annotations().is_empty()
         && !source.kind().supports_significance_annotations()
     {
-        return Err(Error::Data(format!(
-            "significance annotations are not supported for {:?}",
-            source.kind()
-        )));
+        return Err(Error::Data(
+            format!(
+                "significance annotations are not supported for {:?}",
+                source.kind()
+            )
+            .into(),
+        ));
     }
     let selectors = data::facet_selectors(source)?;
     let (mut shell, panels) = data::extract_facet_rows(source, selectors)?;
@@ -270,9 +273,9 @@ impl OwnedFacetPlan {
         if !source.significance_annotations().is_empty()
             && !kind.supports_significance_annotations()
         {
-            return Err(Error::Data(format!(
-                "significance annotations are not supported for {kind:?}"
-            ))
+            return Err(Error::Data(
+                format!("significance annotations are not supported for {kind:?}").into(),
+            )
             .into());
         }
 

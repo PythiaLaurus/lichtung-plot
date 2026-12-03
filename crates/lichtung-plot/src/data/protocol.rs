@@ -8,8 +8,10 @@ use super::{
     InstanceId, KeyValues, RawKey, RawKeyValues, SourceRows,
 };
 use crate::{
-    elements::ElementRef, plots::PlotKind, BooleanValues, CategoryValues, Error, NumericValues,
-    Result,
+    elements::ElementRef,
+    errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
+    plots::PlotKind,
+    BooleanValues, CategoryValues, Error, NumericValues, Result,
 };
 
 /// Select a fixed role, an explicitly named input, or an actual bound reference.
@@ -93,6 +95,20 @@ impl DataDomainRef {
             slot,
             revision: revision.clone(),
         })
+    }
+
+    fn same_position(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (
+                DomainIdentity::Bound { owner, slot, .. },
+                DomainIdentity::Bound {
+                    owner: other_owner,
+                    slot: other_slot,
+                    ..
+                },
+            ) => owner == other_owner && slot == other_slot,
+            _ => self == other,
+        }
     }
 
     /// The actual declaring layer, absent for an independent original source.
@@ -390,50 +406,123 @@ impl DataDomainInfo {
         &self.components
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the original member address resolves once with its exact typed failure"
+    )]
     fn resolve(&self, address: &MemberAddress) -> Result<usize> {
-        let slot = match address {
-            MemberAddress::Slot(slot) if self.shape.len() == 1 => Some(*slot),
-            MemberAddress::Index(indices) if indices.len() == self.shape.len() => {
-                if indices
-                    .iter()
-                    .zip(self.shape.iter())
-                    .any(|(index, extent)| index >= extent)
-                {
-                    None
+        let mut context = ErrorContext::new()
+            .with_operation(OperationPhase::Check)
+            .with_member(address.clone());
+        if let Some(owner) = self.reference.owner() {
+            context = context.with_element(owner.clone());
+        }
+        let invalid_index = |index: Vec<super::ExactInteger>| {
+            Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::IndexOutOfBounds {
+                        index,
+                        shape: self.shape.to_vec(),
+                    },
+                    format!(
+                        "invalid member address {address:?} for domain {:?}",
+                        self.shape
+                    ),
+                )
+                .with_context(context.clone()),
+            )
+        };
+        let unknown_key = |key: RawKey| {
+            Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::UnknownKey { key: Some(key) },
+                    format!(
+                        "unknown member address {address:?} for domain {:?}",
+                        self.shape
+                    ),
+                )
+                .with_context(context.clone()),
+            )
+        };
+        let absent_keys = |constraint: &str| {
+            Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::InvalidValue {
+                        value: None,
+                        constraint: constraint.to_owned(),
+                    },
+                    constraint,
+                )
+                .with_context(context.clone()),
+            )
+        };
+        match address {
+            MemberAddress::Slot(slot) => {
+                if self.shape.len() == 1 && *slot < self.shape[0] {
+                    Ok(*slot)
                 } else {
-                    indices
-                        .iter()
-                        .zip(self.shape.iter())
-                        .try_fold(0usize, |slot, (index, extent)| {
-                            slot.checked_mul(*extent)?.checked_add(*index)
-                        })
+                    Err(invalid_index(vec![(*slot).into()]))
                 }
             }
-            MemberAddress::RowId(id) => self
-                .source_rows
-                .as_ref()
-                .and_then(|rows| rows.iter().position(|row| row == *id)),
-            MemberAddress::Key(key) => self.keys.as_ref().and_then(|keys| {
-                let mut matches = keys
+            MemberAddress::Index(indices) => {
+                if indices.len() != self.shape.len()
+                    || indices
+                        .iter()
+                        .zip(self.shape.iter())
+                        .any(|(index, extent)| index >= extent)
+                {
+                    return Err(invalid_index(
+                        indices.iter().copied().map(Into::into).collect(),
+                    ));
+                }
+                indices
+                    .iter()
+                    .zip(self.shape.iter())
+                    .try_fold(0usize, |slot, (index, extent)| {
+                        slot.checked_mul(*extent)?.checked_add(*index)
+                    })
+                    .ok_or_else(|| invalid_index(indices.iter().copied().map(Into::into).collect()))
+            }
+            MemberAddress::RowId(id) => {
+                let rows = self
+                    .source_rows
+                    .as_ref()
+                    .ok_or_else(|| absent_keys("member domain has no explicit row IDs"))?;
+                rows.iter()
+                    .position(|row| row == *id)
+                    .ok_or_else(|| unknown_key(RawKey::Integer((*id).into())))
+            }
+            MemberAddress::Key(key) => {
+                let keys = self
+                    .keys
+                    .as_ref()
+                    .ok_or_else(|| absent_keys("member domain has no explicit member keys"))?;
+                let slots: Vec<_> = keys
                     .iter()
                     .enumerate()
-                    .filter(|(_, value)| *value == Some(key));
-                let index = matches.next()?.0;
-                matches.next().is_none().then_some(index)
-            }),
-            _ => None,
-        };
-        let size = self
-            .shape
-            .iter()
-            .try_fold(1usize, |n, extent| n.checked_mul(*extent));
-        slot.filter(|slot| size.is_some_and(|size| *slot < size))
-            .ok_or_else(|| {
-                Error::Data(format!(
-                    "invalid member address {address:?} for domain {:?}",
-                    self.shape
-                ))
-            })
+                    .filter_map(|(slot, value)| (value == Some(key)).then_some(slot))
+                    .collect();
+                match slots.as_slice() {
+                    [] => Err(unknown_key(key.clone())),
+                    [slot] => Ok(*slot),
+                    _ => Err(Error::Data(
+                        Diagnostic::new(
+                            DiagnosticKind::Ambiguous {
+                                candidates: slots
+                                    .into_iter()
+                                    .map(|slot| DiagnosticReference::Member {
+                                        domain: Some(self.reference.clone()),
+                                        address: MemberAddress::Slot(slot),
+                                    })
+                                    .collect(),
+                            },
+                            "ambiguous original member key",
+                        )
+                        .with_context(context),
+                    )),
+                }
+            }
+        }
     }
 
     fn members(&self, slot: usize) -> Option<SourceMembers> {
@@ -607,9 +696,9 @@ impl DataValue {
                     .values()
                     .and_then(crate::scales::AlphaValues::get_numeric_source)
                     .cloned()
-                    .ok_or_else(|| self.incompatible("numeric"))
+                    .ok_or_else(|| self.incompatible(DataValueType::Numeric))
             }
-            _ => Err(self.incompatible("numeric")),
+            _ => Err(self.incompatible(DataValueType::Numeric)),
         }
     }
 
@@ -627,9 +716,9 @@ impl DataValue {
                     .and_then(crate::scales::AlphaValues::get_category_source)
                     .and_then(KeyValues::get_strings)
                     .cloned()
-                    .ok_or_else(|| self.incompatible("category"))
+                    .ok_or_else(|| self.incompatible(DataValueType::Category))
             }
-            _ => Err(self.incompatible("category")),
+            _ => Err(self.incompatible(DataValueType::Category)),
         }
     }
 
@@ -637,7 +726,7 @@ impl DataValue {
     pub fn boolean(&self) -> Result<BooleanValues> {
         match self.value() {
             DataPayload::Boolean(values) => Ok(values.clone()),
-            _ => Err(self.incompatible("boolean")),
+            _ => Err(self.incompatible(DataValueType::Boolean)),
         }
     }
 
@@ -648,17 +737,34 @@ impl DataValue {
             DataPayload::Numeric(values) => Ok(AxisValues::Numeric(values.clone())),
             DataPayload::Category(values) => Ok(AxisValues::Category(values.clone())),
             DataPayload::RawKeys(values) => Ok(AxisValues::Keys(values.clone())),
-            _ => Err(self.incompatible("axis")),
+            _ => Err(self.incompatible(DataValueType::Axis)),
         }
     }
 
-    fn incompatible(&self, expected: &str) -> Error {
-        Error::Data(format!(
-            "role {:?} at {:?} contains {:?}, not a unique {expected} value",
-            self.info.role(),
-            self.info.reference.owner(),
-            self.info.value_type
-        ))
+    fn context(&self) -> ErrorContext {
+        ErrorContext::new()
+            .with_operation(OperationPhase::Check)
+            .with_element(self.info.reference.owner().expect("bound role").clone())
+            .with_role(self.info.reference.role().expect("fixed role"))
+    }
+
+    fn incompatible(&self, expected: DataValueType) -> Error {
+        Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::WrongType {
+                    expected,
+                    actual: self.info.value_type,
+                },
+                format!(
+                    "role {:?} at {:?} contains {:?}, not a unique {} value",
+                    self.info.role(),
+                    self.info.reference.owner(),
+                    self.info.value_type,
+                    expected.as_str()
+                ),
+            )
+            .with_context(self.context()),
+        )
     }
 
     /// Explicit unique row IDs of the value's unique alignment domain.
@@ -670,7 +776,20 @@ impl DataValue {
     /// Read actual original members in this role's unique domain.
     pub fn members(&self, address: impl Into<MemberAddress>) -> Result<Option<SourceMembers>> {
         let domain = self.info.domain().ok_or_else(|| {
-            Error::Data("role has no unique member domain; select an actual domain".into())
+            Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::Ambiguous {
+                        candidates: self
+                            .info
+                            .domains
+                            .iter()
+                            .map(|domain| DiagnosticReference::Domain(domain.reference.clone()))
+                            .collect(),
+                    },
+                    "role has no unique member domain; select an actual domain",
+                )
+                .with_context(self.context()),
+            )
         })?;
         self.members_in(domain, address)
     }
@@ -686,7 +805,24 @@ impl DataValue {
             .domains
             .iter()
             .find(|info| info.reference() == domain)
-            .ok_or_else(|| Error::Data("member domain is foreign or no longer bound".into()))?;
+            .ok_or_else(|| {
+                let current = self
+                    .info
+                    .domains
+                    .iter()
+                    .find(|info| info.reference.same_position(domain))
+                    .map(|info| Box::new(DiagnosticReference::Domain(info.reference.clone())));
+                Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::StaleReference {
+                            reference: Box::new(DiagnosticReference::Domain(domain.clone())),
+                            current,
+                        },
+                        "member domain is foreign or no longer bound",
+                    )
+                    .with_context(self.context()),
+                )
+            })?;
         let slot = domain.resolve(&address.into())?;
         Ok(domain.members(slot))
     }
@@ -924,28 +1060,87 @@ impl DataComponentInfo {
     }
 }
 
-pub(crate) fn select_value(values: Vec<DataValue>, selector: DataSelector) -> Result<DataValue> {
+pub(crate) fn select_value(values: &[DataValue], selector: DataSelector) -> Result<DataValue> {
     match selector {
         DataSelector::Role(role) => {
-            let mut matches = values
-                .iter()
-                .filter(|value| value.info.role() == Some(role));
-            let found = matches
-                .next()
-                .ok_or_else(|| Error::Data(format!("role {role:?} is not bound")))?;
-            if matches.next().is_some() {
-                return Err(Error::Data(format!(
-                    "role {role:?} is ambiguous; use its actual reference"
-                )));
+            let mut context = ErrorContext::new()
+                .with_operation(OperationPhase::Check)
+                .with_role(role);
+            if let Some(owner) = values
+                .first()
+                .and_then(|value| value.info.reference.owner())
+            {
+                context = context.with_element(owner.clone());
             }
-            Ok(found.clone())
+            let matches: Vec<_> = values
+                .iter()
+                .filter(|value| value.info.role() == Some(role))
+                .collect();
+            match matches.as_slice() {
+                [] => Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::UnknownKey { key: None },
+                        format!("role {role:?} is not bound"),
+                    )
+                    .with_context(context),
+                )),
+                [found] => Ok((*found).clone()),
+                _ => Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::Ambiguous {
+                            candidates: matches
+                                .into_iter()
+                                .map(|value| {
+                                    DiagnosticReference::Role(value.info.reference.clone())
+                                })
+                                .collect(),
+                        },
+                        format!("role {role:?} is ambiguous; use its actual reference"),
+                    )
+                    .with_context(context),
+                )),
+            }
         }
-        DataSelector::Reference(reference) => values
-            .into_iter()
-            .find(|value| value.info.reference == reference)
-            .ok_or_else(|| Error::Data("data role reference is foreign or no longer bound".into())),
-        DataSelector::Named(name) => Err(Error::Data(format!(
-            "no explicitly declared named input {name:?}"
-        ))),
+        DataSelector::Reference(reference) => {
+            if let Some(value) = values
+                .iter()
+                .find(|value| value.info.reference == reference)
+            {
+                return Ok(value.clone());
+            }
+            let current = values
+                .iter()
+                .find(|value| {
+                    value.info.reference.owner == reference.owner
+                        && value.info.reference.role == reference.role
+                })
+                .map(|value| Box::new(DiagnosticReference::Role(value.info.reference.clone())));
+            let context = ErrorContext::new()
+                .with_operation(OperationPhase::Check)
+                .with_element(reference.owner.clone())
+                .with_role(reference.role);
+            Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::StaleReference {
+                        reference: Box::new(DiagnosticReference::Role(reference)),
+                        current,
+                    },
+                    "data role reference is foreign or no longer bound",
+                )
+                .with_context(context),
+            ))
+        }
+        DataSelector::Named(name) => {
+            let message = format!("no explicitly declared named input {name:?}");
+            Err(Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::UnknownKey {
+                        key: Some(name.into()),
+                    },
+                    message,
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+            ))
+        }
     }
 }

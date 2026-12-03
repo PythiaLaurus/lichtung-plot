@@ -347,10 +347,13 @@ pub(crate) fn x_range(
     seed: Option<(f64, f64)>,
 ) -> Result<(f64, f64), Error> {
     seed.ok_or_else(|| {
-        Error::Data(format!(
-            "{}: all rows are not_estimable; set explicit x-axis limits",
-            family(kind)
-        ))
+        Error::Data(
+            format!(
+                "{}: all rows are not_estimable; set explicit x-axis limits",
+                family(kind)
+            )
+            .into(),
+        )
     })
 }
 
@@ -444,6 +447,10 @@ pub(crate) struct EstimateTuple {
     pub(crate) nonzero_interval: bool,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one aligned estimate validation pass over the complete original slots"
+)]
 pub(crate) fn prepare_estimate_tuples(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
@@ -453,13 +460,13 @@ pub(crate) fn prepare_estimate_tuples(
     use crate::data::source::collect_source;
     let estimate_col = chart
         .x_col()
-        .ok_or_else(|| Error::Data(format!("{family}: estimate column not set")))?;
+        .ok_or_else(|| Error::Data(format!("{family}: estimate column not set").into()))?;
     let interval_cols = match chart.interval_bound_cols() {
         Some(columns) => Some(columns),
         None if require_intervals => {
-            return Err(Error::Data(format!(
-                "{family}: complete interval columns are required"
-            )))
+            return Err(Error::Data(
+                format!("{family}: complete interval columns are required").into(),
+            ))
         }
         None => None,
     };
@@ -476,9 +483,9 @@ pub(crate) fn prepare_estimate_tuples(
         if intervals.as_ref().is_some_and(|(lower, upper)| {
             lower.len() != estimates.len() || upper.len() != estimates.len()
         }) {
-            return Err(Error::Data(format!(
-                "{family}: estimate and interval columns must have equal lengths"
-            )));
+            return Err(Error::Data(
+                format!("{family}: estimate and interval columns must have equal lengths").into(),
+            ));
         }
         return collect_source(estimates.into_iter().enumerate().map(|(index, estimate)| {
             let (lower, upper) = intervals.as_ref().map_or((None, None), |(lower, upper)| {
@@ -507,9 +514,10 @@ pub(crate) fn prepare_estimate_tuples(
             lower.len() != estimates.len() || upper.len() != estimates.len()
         })
     {
-        return Err(Error::Data(format!(
-            "{family}: status, estimate, and interval columns must have equal lengths"
-        )));
+        return Err(Error::Data(
+            format!("{family}: status, estimate, and interval columns must have equal lengths")
+                .into(),
+        ));
     }
 
     collect_source(statuses
@@ -527,13 +535,13 @@ pub(crate) fn prepare_estimate_tuples(
                         return Err(Error::Data(format!(
                             "{family}: EstimateStatus::Estimated requires a complete non-null finite estimate tuple at source row {}",
                             data.source_row(index)
-                        )));
+                        ).into()));
                     };
                     if interval_cols.is_some() && (lower.is_none() || upper.is_none()) {
                         return Err(Error::Data(format!(
                             "{family}: EstimateStatus::Estimated requires a complete non-null finite estimate tuple at source row {}",
                             data.source_row(index)
-                        )));
+                        ).into()));
                     }
                     Ok(Some(EstimateTuple {
                         estimate,
@@ -550,7 +558,7 @@ pub(crate) fn prepare_estimate_tuples(
                 EstimateStatus::NotEstimable => Err(Error::Data(format!(
                     "{family}: EstimateStatus::NotEstimable requires the complete estimate tuple to be null at source row {}",
                     data.source_row(index)
-                ))),
+                ).into())),
             }
         }))
 }
@@ -685,13 +693,13 @@ pub(crate) fn axis_categories(
 ) -> Result<Vec<String>, Error> {
     let column = chart
         .y_col()
-        .ok_or_else(|| Error::Data(format!("{family}: term/label column not set")))?;
+        .ok_or_else(|| Error::Data(format!("{family}: term/label column not set").into()))?;
     let labels = crate::data::strict_strings(data, column, family)?;
     for (index, label) in labels.iter().enumerate() {
         if labels[..index].contains(label) {
-            return Err(Error::Data(format!(
-                "{family}: term/label values must be unique"
-            )));
+            return Err(Error::Data(
+                format!("{family}: term/label values must be unique").into(),
+            ));
         }
     }
     Ok(labels)
@@ -728,9 +736,9 @@ fn prepare_model<'a>(
         chart.coefficient_reference_line_value().unwrap_or(0.0)
     };
     if chart.hue_col().is_some() || chart.color_col().is_some() {
-        return Err(Error::Data(format!(
-            "{family}: hue and continuous color channels are not supported"
-        ))
+        return Err(Error::Data(
+            format!("{family}: hue and continuous color channels are not supported").into(),
+        )
         .into());
     }
     let labels = axis_categories(chart, data, family)?;
@@ -739,7 +747,7 @@ fn prepare_model<'a>(
     if chart.estimate_labels_spec().is_some() && has_intervals {
         return Err(Error::Data(format!(
             "{family}: numeric estimate labels are supported only for point-only displays without intervals"
-        )).into());
+        ).into()).into());
     }
     let mut coefficient_significance =
         crate::data::source::collect_source((0..labels.len()).map(|_| Ok(None)))?;
@@ -761,17 +769,23 @@ fn prepare_model<'a>(
             .iter()
             .position(|label| label == target.get_category())
             .ok_or_else(|| {
-                Error::Data(format!(
+                Error::Data(
+                    format!(
                     "coefficient significance references unknown term {:?}; available terms: {}",
                     target.get_category(),
                     labels.join(", ")
-                ))
+                )
+                    .into(),
+                )
             })?;
         if coefficient_significance[index].is_some() {
-            return Err(Error::Data(format!(
-                "coefficient significance target {:?} is annotated more than once",
-                target.get_category()
-            ))
+            return Err(Error::Data(
+                format!(
+                    "coefficient significance target {:?} is annotated more than once",
+                    target.get_category()
+                )
+                .into(),
+            )
             .into());
         }
         coefficient_significance[index] = Some(crate::data::source::copy_source_string(
@@ -779,15 +793,18 @@ fn prepare_model<'a>(
         )?);
     }
     if !reference.is_finite() {
-        return Err(Error::Data(format!(
-            "{family}: reference value must be finite, got {reference}"
-        ))
+        return Err(Error::Data(
+            format!("{family}: reference value must be finite, got {reference}").into(),
+        )
         .into());
     }
     if labels.is_empty() || labels.len() != estimates.len() {
-        return Err(Error::Data(format!(
-            "{family}: label, estimate, and interval columns must have equal non-zero lengths"
-        ))
+        return Err(Error::Data(
+            format!(
+                "{family}: label, estimate, and interval columns must have equal non-zero lengths"
+            )
+            .into(),
+        )
         .into());
     }
     for (index, estimate) in estimates.iter().enumerate() {
@@ -798,16 +815,22 @@ fn prepare_model<'a>(
                 .is_some_and(|(lower, upper)| lower > tuple.estimate || tuple.estimate > upper)
         }) {
             let source_row = data.source_row(index);
-            return Err(Error::Data(format!(
-                "{family}: source row {source_row} must satisfy lower <= estimate <= upper"
-            ))
+            return Err(Error::Data(
+                format!(
+                    "{family}: source row {source_row} must satisfy lower <= estimate <= upper"
+                )
+                .into(),
+            )
             .into());
         }
         if estimate.is_none() && coefficient_significance[index].is_some() {
-            return Err(Error::Data(format!(
-                "coefficient: not_estimable source row {} cannot carry a significance mark",
-                data.source_row(index)
-            ))
+            return Err(Error::Data(
+                format!(
+                    "coefficient: not_estimable source row {} cannot carry a significance mark",
+                    data.source_row(index)
+                )
+                .into(),
+            )
             .into());
         }
     }
@@ -818,7 +841,7 @@ fn prepare_model<'a>(
             AxisScale::Log10 if value > 0.0 => crate::numeric::log10(value),
             AxisScale::Log10 => Err(Error::Data(format!(
                 "{family}: logarithmic scale requires strictly positive estimates, bounds, and reference values"
-            ))),
+            ).into())),
         }
     };
     let transformed_estimates =
@@ -843,7 +866,7 @@ fn prepare_model<'a>(
     {
         let limits = (transform(lower)?, transform(upper)?);
         if limits.0 >= limits.1 {
-            return Err(Error::Data(format!("{family}: logarithmic x-axis limits must remain distinguishable after transformation")).into());
+            return Err(Error::Data(format!("{family}: logarithmic x-axis limits must remain distinguishable after transformation").into()).into());
         }
         Some(limits)
     } else {

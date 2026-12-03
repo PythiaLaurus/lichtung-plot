@@ -56,8 +56,7 @@ impl Dtype {
 }
 
 fn shaped<T>(shape: (usize, usize), values: Vec<T>) -> PyResult<Array2<T>> {
-    Array2::from_shape_vec(shape, values)
-        .map_err(|error| crate::DataError::new_err(error.to_string()))
+    Array2::from_shape_vec(shape, values).map_err(|error| crate::data_error(error.to_string()))
 }
 
 impl Scratch {
@@ -100,7 +99,7 @@ impl Scratch {
             for row in entries {
                 let row = super::entries(&row, "matrix row")?;
                 if row.len() != shape.1 {
-                    return Err(crate::DataError::new_err(
+                    return Err(crate::data_error(
                         "direct matrix rows must have equal widths",
                     ));
                 }
@@ -201,7 +200,7 @@ fn copy<T: Element + Copy>(
     };
     verify_shape(&actual_shape, expected_shape)?;
     if values.len() != missing.len() {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "data and validity shapes changed during binding",
         ));
     }
@@ -217,7 +216,9 @@ fn copy<T: Element + Copy>(
 
 fn verify_shape(actual: &[usize], expected: &[usize]) -> PyResult<()> {
     if actual != expected {
-        return Err(crate::DataError::new_err(
+        return Err(crate::errors::shape_error(
+            expected.to_vec(),
+            actual.to_vec(),
             "NumPy payload/validity rank or shape changed during binding",
         ));
     }
@@ -250,7 +251,7 @@ pub(super) fn numpy_series(
     verify_shape(value.cast::<PyUntypedArray>()?.shape(), &[rows])?;
     let (values, rank) = numpy_with_dtype(value, Some(declared_dtype))?;
     if rank != 1 || values.shape() != (rows, 1) {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "pandas Series carrier must retain its original one-dimensional shape",
         ));
     }
@@ -281,7 +282,7 @@ fn numpy_with_dtype(
         vec![rows, columns]
     };
     if untyped.shape() != expected_shape.as_slice() {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "NumPy rank/shape metadata changed during preparation",
         ));
     }
@@ -301,11 +302,11 @@ fn numpy_with_dtype(
     }
     let count = rows
         .checked_mul(columns)
-        .ok_or_else(|| crate::DataError::new_err("array slot count is too large"))?;
+        .ok_or_else(|| crate::data_error("array slot count is too large"))?;
     let mask = if masked {
         let mask = ma.getattr("getmaskarray")?.call1((value,))?;
         if mask.cast::<PyUntypedArray>()?.shape() != expected_shape.as_slice() {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "masked data and mask must have the same shape",
             ));
         }
@@ -408,9 +409,7 @@ pub(super) fn boxed(
     dtype: Dtype,
 ) -> PyResult<Scratch> {
     if values.len() != missing.len() {
-        return Err(crate::DataError::new_err(
-            "payload and validity lengths differ",
-        ));
+        return Err(crate::data_error("payload and validity lengths differ"));
     }
     macro_rules! extract {
         ($variant:ident, $ty:ty, $allowed:expr) => {{
@@ -468,7 +467,7 @@ pub(super) fn from_polars(column: &Column, role: Role) -> PyResult<Scratch> {
                 (column.len(), 1),
                 column
                     .$accessor()
-                    .map_err(|error| crate::DataError::new_err(error.to_string()))?
+                    .map_err(|error| crate::data_error(error.to_string()))?
                     .iter()
                     .collect(),
             )?)
@@ -493,7 +492,7 @@ pub(super) fn from_polars(column: &Column, role: Role) -> PyResult<Scratch> {
             (column.len(), 1),
             series
                 .f16()
-                .map_err(|error| crate::DataError::new_err(error.to_string()))?
+                .map_err(|error| crate::data_error(error.to_string()))?
                 .iter()
                 .map(|value| value.map(f64::from))
                 .collect(),
@@ -504,12 +503,12 @@ pub(super) fn from_polars(column: &Column, role: Role) -> PyResult<Scratch> {
                 .map_err(super::pl_error)?;
             let decoded = column
                 .cast(&DataType::String)
-                .map_err(|error| crate::DataError::new_err(error.to_string()))?;
+                .map_err(|error| crate::data_error(error.to_string()))?;
             Scratch::String(shaped(
                 (column.len(), 1),
                 decoded
                     .str()
-                    .map_err(|error| crate::DataError::new_err(error.to_string()))?
+                    .map_err(|error| crate::data_error(error.to_string()))?
                     .iter()
                     .map(|value| value.map(str::to_owned))
                     .collect(),
@@ -536,11 +535,11 @@ pub(super) fn single_column<'py>(
     index: usize,
 ) -> PyResult<Bound<'py, PyAny>> {
     let rows = pyo3::types::PySlice::full(value.py());
-    let start = isize::try_from(index)
-        .map_err(|_| crate::DataError::new_err("column index is too large"))?;
+    let start =
+        isize::try_from(index).map_err(|_| crate::data_error("column index is too large"))?;
     let stop = start
         .checked_add(1)
-        .ok_or_else(|| crate::DataError::new_err("column index is too large"))?;
+        .ok_or_else(|| crate::data_error("column index is too large"))?;
     let column = pyo3::types::PySlice::new(value.py(), start, stop, 1);
     value.get_item((rows, column))
 }

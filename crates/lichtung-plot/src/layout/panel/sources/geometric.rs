@@ -46,9 +46,12 @@ fn positions(
             .last()
             .is_some_and(|previous| *previous >= coordinate)
         {
-            return Err(Error::Render(format!(
-                "multiplicative occurrence {offset} collapses at binary64 coordinate precision"
-            )));
+            return Err(Error::Render(
+                format!(
+                    "multiplicative occurrence {offset} collapses at binary64 coordinate precision"
+                )
+                .into(),
+            ));
         }
         coordinates.push(coordinate);
         operands.push(Operand::Multiplicative(crate::data::source::source_arc(

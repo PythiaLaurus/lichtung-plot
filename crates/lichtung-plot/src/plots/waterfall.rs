@@ -186,7 +186,7 @@ mod geometry_tests {
                         assert!(matches!(
                             error,
                             Error::Render(message)
-                                if message == "row source belongs to a different source or operation"
+                                if message.message() == "row source belongs to a different source or operation"
                         ));
                         assert_eq!(ANNOTATION_PLAN_CALLS.with(Cell::get), before + 1);
                         assert!(std::ptr::eq(value.get().unwrap().as_ref(), cached));
@@ -420,7 +420,7 @@ pub(crate) fn natural_body_height(
         .text
         .prepared_font_environment()?
         .operation()
-        .map_err(|error| Error::Render(error.to_string()))?;
+        .map_err(|error| Error::Render(error.to_string().into()))?;
     if registered.is_none() {
         return Err(Error::Render("natural Waterfall rows missing".into()));
     }
@@ -554,10 +554,13 @@ fn prepare_spans(
     for (index, delta) in deltas.iter().enumerate() {
         let next = running + delta;
         if !next.is_finite() {
-            return Err(Error::Data(format!(
-                "waterfall: cumulative endpoint is non-finite at source row {}",
-                data.source_row(index)
-            )));
+            return Err(Error::Data(
+                format!(
+                    "waterfall: cumulative endpoint is non-finite at source row {}",
+                    data.source_row(index)
+                )
+                .into(),
+            ));
         }
         range.0 = range.0.min(next);
         range.1 = range.1.max(next);

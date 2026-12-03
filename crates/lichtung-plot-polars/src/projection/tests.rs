@@ -123,6 +123,6 @@ fn direct_namespace_keeps_local_ordinals_and_cell_authorities() {
     assert!(matches!(
         native.preflight(),
         Err(crate::Error::Data(detail))
-            if detail.contains("null") && detail.contains("source row 102")
+            if detail.message().contains("null") && detail.message().contains("source row 102")
     ));
 }

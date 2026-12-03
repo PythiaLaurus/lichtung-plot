@@ -79,9 +79,9 @@ impl GuideStyle {
 
 fn validate_guide_width(width: f32) -> Result<(), Error> {
     if !width.is_finite() || width <= 0.0 {
-        return Err(Error::Data(format!(
-            "guide width must be finite and strictly positive; got {width}"
-        )));
+        return Err(Error::Data(
+            format!("guide width must be finite and strictly positive; got {width}").into(),
+        ));
     }
     Ok(())
 }
@@ -518,9 +518,9 @@ impl PointLayer {
 
 fn validate_point_radius(role: &str, radius: u32) -> Result<(), Error> {
     if radius == 0 {
-        return Err(Error::Data(format!(
-            "{role} radius must be greater than zero"
-        )));
+        return Err(Error::Data(
+            format!("{role} radius must be greater than zero").into(),
+        ));
     }
     Ok(())
 }

@@ -738,7 +738,9 @@ pub(crate) fn prepare_plot<'src>(
                 .map(|column| {
                     source
                         .data_column(column)
-                        .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}")))
+                        .ok_or_else(|| {
+                            Error::Data(format!("unknown semantic value {column:?}").into())
+                        })
                         .map(|column| !column.is_numeric())
                 })
                 .transpose()?
@@ -1130,12 +1132,11 @@ fn facet_source_strings(
 ) -> Result<Vec<String>, Error> {
     let column = source
         .data_column(key)
-        .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}")))?;
+        .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))?;
     let crate::data::DataColumn::Category(values) = column else {
-        return Err(Error::Data(format!(
-            "{context}: value {:?} must be categorical",
-            column.name()
-        )));
+        return Err(Error::Data(
+            format!("{context}: value {:?} must be categorical", column.name()).into(),
+        ));
     };
     normalized_role.map_or_else(
         || crate::data::strict_source_strings(values, rows, context),
@@ -1277,7 +1278,7 @@ pub(crate) fn complete_shared_bases(
                                 tick.position
                             };
                             if !position.is_finite() || position < shared.0 || position > shared.1 {
-                                return Err(Error::Data(format!("x-axis explicit tick position {} is outside resolved shared range {}..{}", tick.position, shared.0, shared.1)));
+                                return Err(Error::Data(format!("x-axis explicit tick position {} is outside resolved shared range {}..{}", tick.position, shared.0, shared.1).into()));
                             }
                         }
                     }
@@ -1338,7 +1339,7 @@ fn reconcile_facet_axis(
             _ => false,
         };
         if !same {
-            return Err(Error::Render(format!("fixed facet {} axis requires identical categorical levels and ordering in every panel; use a free scale or provide complete panel data", if side == 0 { "x" } else { "y" })));
+            return Err(Error::Render(format!("fixed facet {} axis requires identical categorical levels and ordering in every panel; use a free scale or provide complete panel data", if side == 0 { "x" } else { "y" }).into()));
         }
     }
     if first.categories(side).is_none() {
@@ -1664,16 +1665,22 @@ fn prepare(
         }
         if let Some(levels) = categories[side].take() {
             if specs[side].format.is_some() {
-                return Err(Error::Data(format!(
-                    "{}-axis categories do not support a numeric tick format",
-                    if side == 0 { "x" } else { "y" },
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "{}-axis categories do not support a numeric tick format",
+                        if side == 0 { "x" } else { "y" },
+                    )
+                    .into(),
+                ));
             }
             if !specs[side].generation.is_automatic() {
-                return Err(Error::Data(format!(
-                    "{}-axis categories do not support numeric tick generation",
-                    if side == 0 { "x" } else { "y" },
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "{}-axis categories do not support numeric tick generation",
+                        if side == 0 { "x" } else { "y" },
+                    )
+                    .into(),
+                ));
             }
             let domain = if side == 0 {
                 "x-axis categories"

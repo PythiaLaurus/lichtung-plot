@@ -187,7 +187,7 @@ impl Text {
 
     pub(crate) fn required_source(&self, role: &str) -> crate::Result<&str> {
         let source = self.source.as_ref().ok_or_else(|| {
-            crate::Error::Render(format!("{role}: required text source is unset"))
+            crate::Error::Render(format!("{role}: required text source is unset").into())
         })?;
         validate_for(source, role)?;
         Ok(source)

@@ -2,7 +2,7 @@
 
 use super::Canvas;
 use crate::{
-    builder::data_access::unique_element,
+    builder::data_access::{check_element_reference, unique_element},
     data::{DataRoleInfo, DataSelector, DataValue},
     elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot},
     layout::{PanelPath, PanelStep},
@@ -21,7 +21,9 @@ impl Canvas {
                 return Ok(index);
             }
         }
-        Err(Error::Data(format!("no actual plot anchor at {panel:?}")))
+        Err(Error::Data(
+            format!("no actual plot anchor at {panel:?}").into(),
+        ))
     }
 
     fn placed_layers(
@@ -71,17 +73,14 @@ impl Canvas {
 
     /// Read the owning declaration at its actual placed address.
     pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
-        let index = self.panel_index(reference.panel())?;
-        let expected = unique_element(self.placed_layers(
-            index,
-            reference.panel(),
-            Some(reference.layer_slot()),
-        ))?;
-        if &expected != reference {
-            return Err(Error::Data(
-                "element reference is foreign or no longer bound".into(),
-            ));
-        }
+        let index = self.panel_index(reference.panel()).ok();
+        let current = index.and_then(|index| {
+            self.placed_layers(index, reference.panel(), Some(reference.layer_slot()))
+                .into_iter()
+                .next()
+        });
+        check_element_reference(reference, current)?;
+        let index = index.expect("current placed layer");
         Ok(self
             .placements
             .plot(index)

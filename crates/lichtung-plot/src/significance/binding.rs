@@ -141,16 +141,17 @@ fn length(role: &str, expected: usize, actual: usize) -> Result<()> {
     if expected == actual {
         Ok(())
     } else {
-        Err(Error::Data(format!(
-            "{role}: expected {expected} result slots, got {actual}"
-        )))
+        Err(Error::Data(
+            format!("{role}: expected {expected} result slots, got {actual}").into(),
+        ))
     }
 }
 
 fn categories(values: &CategoryValues, role: &str) -> Result<Vec<String>> {
     crate::data::source::collect_source(values.iter().enumerate().map(|(slot, value)| {
-        let value =
-            value.ok_or_else(|| Error::Data(format!("{role}: missing category at slot {slot}")))?;
+        let value = value.ok_or_else(|| {
+            Error::Data(format!("{role}: missing category at slot {slot}").into())
+        })?;
         crate::data::source::copy_source_string(value)
     }))
 }
@@ -190,9 +191,9 @@ impl SignificanceMarkInput {
             Self::PValues(values) => Sequence::many(crate::data::source::collect_source(
                 values.iter().enumerate().map(|(slot, value)| {
                     value.map(SignificanceMark::PValue).ok_or_else(|| {
-                        Error::Data(format!(
-                            "significance p-values: missing value at slot {slot}"
-                        ))
+                        Error::Data(
+                            format!("significance p-values: missing value at slot {slot}").into(),
+                        )
                     })
                 }),
             )?),
@@ -204,13 +205,15 @@ impl SignificanceMarkInput {
                         let mark = matches
                             .next()
                             .ok_or_else(|| {
-                                Error::Data(format!("significance marks: unmapped key {value:?}"))
+                                Error::Data(
+                                    format!("significance marks: unmapped key {value:?}").into(),
+                                )
                             })?
                             .1;
                         if matches.next().is_some() {
-                            return Err(Error::Data(format!(
-                                "significance marks: duplicate map key {value:?}"
-                            )));
+                            return Err(Error::Data(
+                                format!("significance marks: duplicate map key {value:?}").into(),
+                            ));
                         }
                         Ok(mark)
                     },
@@ -228,7 +231,7 @@ fn raw_keys(values: &KeyValues, role: &str) -> Result<Vec<RawKey>> {
             KeyValues::Strings(values) => values.get(slot).flatten().map(RawKey::from),
             KeyValues::Raw(values) => values.get(slot).flatten().cloned(),
         };
-        key.ok_or_else(|| Error::Data(format!("{role}: missing category at slot {slot}")))
+        key.ok_or_else(|| Error::Data(format!("{role}: missing category at slot {slot}").into()))
     }))
 }
 

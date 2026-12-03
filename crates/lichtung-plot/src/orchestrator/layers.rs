@@ -30,47 +30,51 @@ impl PlotDescription {
 
         let (numeric_x, numeric_y) = numeric_axes(self, kind);
         if self.explicit_x_ticks().is_some() && !numeric_x {
-            return Err(Error::Data(format!(
-                "{kind:?}: explicit numeric x ticks require a numeric x axis"
-            )));
+            return Err(Error::Data(
+                format!("{kind:?}: explicit numeric x ticks require a numeric x axis").into(),
+            ));
         }
         if self.explicit_y_ticks().is_some() && !numeric_y {
-            return Err(Error::Data(format!(
-                "{kind:?}: explicit numeric y ticks require a numeric y axis"
-            )));
+            return Err(Error::Data(
+                format!("{kind:?}: explicit numeric y ticks require a numeric y axis").into(),
+            ));
         }
         for guide in self.guides() {
             match guide.geometry() {
                 GuideGeometry::Horizontal { .. } if !numeric_y => {
-                    return Err(Error::Data(format!(
-                        "{kind:?}: a horizontal guide requires a numeric y axis"
-                    )));
+                    return Err(Error::Data(
+                        format!("{kind:?}: a horizontal guide requires a numeric y axis").into(),
+                    ));
                 }
                 GuideGeometry::Vertical { .. } if !numeric_x => {
-                    return Err(Error::Data(format!(
-                        "{kind:?}: a vertical guide requires a numeric x axis"
-                    )));
+                    return Err(Error::Data(
+                        format!("{kind:?}: a vertical guide requires a numeric x axis").into(),
+                    ));
                 }
                 GuideGeometry::Segment { .. } if !numeric_x || !numeric_y => {
-                    return Err(Error::Data(format!(
-                        "{kind:?}: a finite segment guide requires numeric x and y axes"
-                    )));
+                    return Err(Error::Data(
+                        format!("{kind:?}: a finite segment guide requires numeric x and y axes")
+                            .into(),
+                    ));
                 }
                 _ => {}
             }
         }
 
         if !self.point_layers().is_empty() && kind != PlotKind::Line {
-            return Err(Error::Data(format!(
-                "{kind:?}: borrowed point layers are supported only by Line"
-            )));
+            return Err(Error::Data(
+                format!("{kind:?}: borrowed point layers are supported only by Line").into(),
+            ));
         }
         if !self.bar_point_layers().is_empty()
             && !matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar)
         {
-            return Err(Error::Data(format!(
+            return Err(Error::Data(
+                format!(
                 "{kind:?}: bar point layers are supported only by ordinary Bar and HorizontalBar"
-            )));
+            )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -150,7 +154,7 @@ fn projected_x_ticks(chart: &PlotDescription, ticks: &[AxisTick]) -> Result<Vec<
                 return Err(Error::Data(format!(
                     "x-axis explicit tick {index} position must be strictly positive on a logarithmic scale; got {}",
                     tick.position
-                )));
+                ).into()));
                 }
                 crate::numeric::log10(tick.position)?
             };
@@ -189,15 +193,18 @@ fn guide_endpoints(
 ) -> Result<Segment, Error> {
     let transform_x = |x: f64| {
         if !x.is_finite() {
-            return Err(Error::Data(format!(
-                "guide {index} requires finite x coordinates"
-            )));
+            return Err(Error::Data(
+                format!("guide {index} requires finite x coordinates").into(),
+            ));
         }
         if chart.axis_scale_spec() == AxisScale::Log10 {
             if x <= 0.0 {
-                return Err(Error::Data(format!(
+                return Err(Error::Data(
+                    format!(
                     "guide {index} x coordinate must be strictly positive on a logarithmic scale"
-                )));
+                )
+                    .into(),
+                ));
             }
             crate::numeric::log10(x)
         } else {
@@ -219,16 +226,16 @@ fn guide_endpoints(
         .iter()
         .any(|&(x, y)| !x.is_finite() || !y.is_finite())
     {
-        return Err(Error::Data(format!(
-            "guide {index} endpoints must contain finite coordinates"
-        )));
+        return Err(Error::Data(
+            format!("guide {index} endpoints must contain finite coordinates").into(),
+        ));
     }
     if same_coordinate(endpoints[0].0, endpoints[1].0)
         && same_coordinate(endpoints[0].1, endpoints[1].1)
     {
-        return Err(Error::Data(format!(
-            "guide {index} endpoints must be distinct"
-        )));
+        return Err(Error::Data(
+            format!("guide {index} endpoints must be distinct").into(),
+        ));
     }
     Ok(endpoints)
 }

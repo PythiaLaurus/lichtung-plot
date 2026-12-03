@@ -137,7 +137,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
                 assert!(matches!(
                     numeric.check_data(other_data),
                     Err(Error::Render(message))
-                        if message == "row source belongs to a different source or operation"
+                        if message.message() == "row source belongs to a different source or operation"
                 ));
                 let alpha = &panel.guide.alpha.sources[0];
                 assert_eq!(alpha.owner, panel.scope.address);
@@ -163,7 +163,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
                         assert!(matches!(
                             panel.numeric_binding(&foreign),
                             Err(Error::Render(message))
-                                if message == "row source belongs to a different source or operation"
+                                if message.message() == "row source belongs to a different source or operation"
                         ));
                     }
                     Ok(())

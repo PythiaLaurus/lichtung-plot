@@ -114,7 +114,7 @@ impl Default for Presentation {
 
 pub(super) fn append(out: &mut String, text: &str) -> Result<()> {
     out.try_reserve(text.len())
-        .map_err(|e| Error::Render(format!("numeric text allocation: {e}")))?;
+        .map_err(|e| Error::Render(format!("numeric text allocation: {e}").into()))?;
     out.push_str(text);
     Ok(())
 }
@@ -124,7 +124,7 @@ fn fill(out: &mut String, scalar: char, count: usize) -> Result<()> {
         .checked_mul(scalar.len_utf8())
         .ok_or_else(length_error)?;
     out.try_reserve_exact(bytes)
-        .map_err(|e| Error::Render(format!("numeric field allocation: {e}")))?;
+        .map_err(|e| Error::Render(format!("numeric field allocation: {e}").into()))?;
     out.extend(std::iter::repeat_n(scalar, count));
     Ok(())
 }
@@ -247,7 +247,7 @@ fn integer_text(
         .ok_or_else(length_error)?;
     output
         .try_reserve_exact(bytes)
-        .map_err(|e| Error::Render(format!("numeric integer tokens: {e}")))?;
+        .map_err(|e| Error::Render(format!("numeric integer tokens: {e}").into()))?;
     for index in 0..total {
         if cuts.last() == Some(&index) {
             append(&mut output, grouping.expect("grouped cut").separator())?;

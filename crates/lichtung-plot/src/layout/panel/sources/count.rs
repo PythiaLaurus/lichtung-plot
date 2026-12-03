@@ -70,7 +70,7 @@ pub(crate) fn positions(
                 .last()
                 .is_some_and(|previous| *previous >= coordinate)
         {
-            return Err(Error::Render(format!("exact-count position {index} is outside its domain or collapses at binary64 precision")));
+            return Err(Error::Render(format!("exact-count position {index} is outside its domain or collapses at binary64 precision").into()));
         }
         coordinates.push(coordinate);
         if let Some(data) = &mut data {

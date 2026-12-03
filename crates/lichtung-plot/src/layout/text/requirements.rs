@@ -94,7 +94,7 @@ impl PreparedTextRequirement {
                 appearance,
                 Some(stage),
             )
-            .map_err(|error| Error::Render(format!("preference metric census: {error}")))?;
+            .map_err(|error| Error::from(error).with_prefix("preference metric census"))?;
         }
         Ok(())
     }
@@ -206,7 +206,7 @@ impl PreparedTextRequirement {
                 if let Some(stage) = prepared_stage.as_deref_mut().filter(|_| !formatted) {
                     stage
                         .reserve_prepared_string(&mut source, 0, "prepared semantic text source")
-                        .map_err(|error| PreparedTextCensusError::Reservation(error.to_string()))?;
+                        .map_err(PreparedTextCensusError::Reservation)?;
                 }
                 source
             }
@@ -505,7 +505,7 @@ impl PreparedTextCensus {
                         *unique_count,
                         "required pair scalars",
                     )
-                    .map_err(|error| PreparedTextCensusError::Reservation(error.to_string()))?;
+                    .map_err(PreparedTextCensusError::Reservation)?;
             } else {
                 pair.required_scalars
                     .try_reserve_exact(*unique_count)
@@ -590,7 +590,7 @@ fn reserve_census_vec<T>(
     if let Some(stage) = prepared_stage {
         stage
             .reserve_prepared(values, additional, payload)
-            .map_err(|error| PreparedTextCensusError::Reservation(error.to_string()))
+            .map_err(PreparedTextCensusError::Reservation)
     } else {
         values
             .try_reserve_exact(additional)
@@ -607,7 +607,7 @@ fn reserve_census_string(
     if let Some(stage) = prepared_stage {
         stage
             .reserve_prepared_string(value, additional, payload)
-            .map_err(|error| PreparedTextCensusError::Reservation(error.to_string()))
+            .map_err(PreparedTextCensusError::Reservation)
     } else {
         value
             .try_reserve_exact(additional)
@@ -683,8 +683,13 @@ fn prepared_address_child(
     slot_index: u32,
     prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<ComponentAddress, Error> {
-    prepared_stage
-        .ok_or_else(|| Error::Render(PreparedTextCensusError::MissingPreparedStage.to_string()))?;
+    prepared_stage.ok_or_else(|| {
+        Error::Render(
+            PreparedTextCensusError::MissingPreparedStage
+                .to_string()
+                .into(),
+        )
+    })?;
     base.child(role, slot_index)
 }
 
@@ -746,7 +751,9 @@ impl PreparedTextRequirement {
 
         if prepared_stage.is_none() {
             return Err(Error::Render(
-                PreparedTextCensusError::MissingPreparedStage.to_string(),
+                PreparedTextCensusError::MissingPreparedStage
+                    .to_string()
+                    .into(),
             ));
         }
         let title_address = prepared_address_child(
@@ -1659,7 +1666,7 @@ fn push_owned<'a, 'b>(
         appearance,
         prepared_stage,
     )
-    .map_err(|error| Error::Render(format!("prepared text census: {error}")))
+    .map_err(|error| Error::from(error).with_prefix("prepared text census"))
 }
 
 fn visit_pair_scalars(
@@ -1705,7 +1712,17 @@ pub(crate) enum PreparedTextCensusError {
     #[error("prepared text census could not reserve {0}")]
     Allocation(&'static str),
     #[error("{0}")]
-    Reservation(String),
+    Reservation(crate::Error),
+}
+
+impl From<PreparedTextCensusError> for Error {
+    fn from(error: PreparedTextCensusError) -> Self {
+        match error {
+            PreparedTextCensusError::Font(error) => error.into(),
+            PreparedTextCensusError::Reservation(error) => error,
+            error => Error::Render(error.to_string().into()),
+        }
+    }
 }
 
 #[cfg(test)]

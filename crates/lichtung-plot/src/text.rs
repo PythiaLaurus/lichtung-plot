@@ -284,23 +284,44 @@ impl TextAlignment {
 #[error("display text contains unsupported control character U+{scalar:04X}")]
 pub(crate) struct UnsupportedControl {
     pub(crate) scalar: u32,
+    start: usize,
+    end: usize,
 }
 
 /// Validate content without trimming, rewriting or treating empty text as absence.
 pub(crate) fn validate(source: &str) -> Result<(), UnsupportedControl> {
     match source
-        .chars()
-        .find(|&scalar| is_unsupported_control(scalar))
+        .char_indices()
+        .find(|(_, scalar)| is_unsupported_control(*scalar))
     {
-        Some(scalar) => Err(UnsupportedControl {
+        Some((start, scalar)) => Err(UnsupportedControl {
             scalar: scalar as u32,
+            start,
+            end: start + scalar.len_utf8(),
         }),
         None => Ok(()),
     }
 }
 
 pub(crate) fn validate_for(source: &str, role: &str) -> crate::Result<()> {
-    validate(source).map_err(|error| crate::Error::Data(format!("{role}: {error}")))
+    if let Err(error) = validate(source) {
+        use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, TextSpan};
+        return Err(crate::Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::InvalidValue {
+                    value: Some(crate::data::RawKey::from(&source[error.start..error.end])),
+                    constraint: "supported text scalar".to_owned(),
+                },
+                format!("{role}: {error}"),
+            )
+            .with_context(ErrorContext::new().with_span(TextSpan::new(
+                source,
+                error.start,
+                error.end,
+            )?)),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn is_unsupported_control(scalar: char) -> bool {

@@ -194,15 +194,15 @@ pub(super) fn measure_current(
                 .quanta())
         };
         let size = appearance.theme.get_font_size();
-        let h = padding(size, true).map_err(|error| Error::Render(error.to_string()))?;
-        let v = padding(size, false).map_err(|error| Error::Render(error.to_string()))?;
+        let h = padding(size, true).map_err(Error::from)?;
+        let v = padding(size, false).map_err(Error::from)?;
         if let Some(trace) = &theme.trial.size_trace {
             trace
                 .observe(h, |size| padding(size, true))
-                .map_err(|error| Error::Render(error.to_string()))?;
+                .map_err(Error::from)?;
             trace
                 .observe(v, |size| padding(size, false))
-                .map_err(|error| Error::Render(error.to_string()))?;
+                .map_err(Error::from)?;
         }
         width = width.saturating_sub(h).max(0);
         assigned_height = assigned_height.map(|height| height.saturating_sub(v).max(0));
@@ -417,7 +417,7 @@ pub(super) fn measure_current(
 }
 
 fn capacity(value: f64) -> Result<i64, Error> {
-    super::maximum_width_quanta(value).map_err(|error| Error::Render(error.to_string()))
+    super::maximum_width_quanta(value).map_err(Error::from)
 }
 
 #[expect(

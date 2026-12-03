@@ -308,9 +308,12 @@ impl PreparedScatter {
                 if let Some(label) = &group.label {
                     if let Some(parent) = binding.parent.as_deref() {
                         return parent.values().position(|key| key == label).ok_or_else(|| {
-                            Error::Data(format!(
+                            Error::Data(
+                                format!(
                                 "scatter hue {label:?} is missing from the prepared parent domain"
-                            ))
+                            )
+                                .into(),
+                            )
                         });
                     }
                 }

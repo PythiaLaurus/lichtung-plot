@@ -1117,11 +1117,14 @@ fn apply_attached_significance<'a>(
             .iter()
             .position(|category| category == target.get_category())
             .ok_or_else(|| {
-                Error::Data(format!(
+                Error::Data(
+                    format!(
                     "bar significance references unknown category {:?}; available categories: {}",
                     target.get_category(),
                     categories.join(", ")
-                ))
+                )
+                    .into(),
+                )
             })?;
         let series_index = target
             .get_series()
@@ -1133,7 +1136,7 @@ fn apply_attached_significance<'a>(
                         Error::Data(format!(
                             "bar significance references unknown series {series:?}; available series: {}",
                             series_order.join(", ")
-                        ))
+                        ).into())
                     })
             })
             .transpose()?;
@@ -1147,10 +1150,13 @@ fn apply_attached_significance<'a>(
             .iter()
             .any(|mark| mark.category_index == category_index && mark.series_index == series_index)
         {
-            return Err(Error::Data(format!(
-                "bar significance target {:?} is annotated more than once",
-                target.get_category()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "bar significance target {:?} is annotated more than once",
+                    target.get_category()
+                )
+                .into(),
+            ));
         }
         let bars = prepared.bars.iter().filter(|bar| {
             bar.category_index == category_index
@@ -1242,7 +1248,7 @@ fn apply_precomputed_bounds(
             return Err(Error::Data(format!(
                 "bar estimate bounds row {row} requires finite lower <= value <= upper; got {} <= {} <= {}",
                 lower[row], bar.end, upper[row]
-            )));
+            ).into()));
         }
         bar.interval = Some((lower[row], upper[row]));
     }
@@ -1251,6 +1257,10 @@ fn apply_precomputed_bounds(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one native supplemental layer validation and preparation pass"
+)]
 fn prepare_point_layers(
     source: &crate::builder::PlotDescription,
     prepared: &PreparedBars,
@@ -1272,20 +1282,23 @@ fn prepare_point_layers(
     for (layer_index, layer) in source.bar_point_layers().iter().enumerate() {
         let context = format!("bar point layer {layer_index}");
         if layer.series_values().is_some() != has_series {
-            return Err(Error::Data(format!(
-                "{context}: layer series configuration must match the bar chart"
-            )));
+            return Err(Error::Data(
+                format!("{context}: layer series configuration must match the bar chart").into(),
+            ));
         }
         let category_values = |values: &crate::CategoryValues| {
-            crate::data::source::collect_source((0..values.len()).map(
-                |row| match values.get(row) {
+            crate::data::source::collect_source((0..values.len()).map(|row| {
+                match values.get(row) {
                     Some(Some(value)) => crate::data::source::copy_source_string(value),
-                    _ => Err(Error::Data(format!(
-                        "{context}: value {:?} contains null at source row {row}",
-                        values.name()
-                    ))),
-                },
-            ))
+                    _ => Err(Error::Data(
+                        format!(
+                            "{context}: value {:?} contains null at source row {row}",
+                            values.name()
+                        )
+                        .into(),
+                    )),
+                }
+            }))
         };
         let layer_categories = category_values(layer.category_values())?;
         let series = layer.series_values().map(category_values).transpose()?;
@@ -1294,17 +1307,18 @@ fn prepare_point_layers(
                 .map(|row| crate::data::strict_numeric_value(layer.values(), row, &context)),
         )?;
         if layer_categories.is_empty() || layer_categories.len() != values.len() {
-            return Err(Error::Data(format!(
-                "{context}: category and value columns must have equal non-zero lengths"
-            )));
+            return Err(Error::Data(
+                format!("{context}: category and value columns must have equal non-zero lengths")
+                    .into(),
+            ));
         }
         if series
             .as_ref()
             .is_some_and(|series| series.len() != values.len())
         {
-            return Err(Error::Data(format!(
-                "{context}: series and value columns must have equal lengths"
-            )));
+            return Err(Error::Data(
+                format!("{context}: series and value columns must have equal lengths").into(),
+            ));
         }
         let style = layer.point_style(theme);
         for row in 0..values.len() {
@@ -1312,10 +1326,13 @@ fn prepare_point_layers(
                 .iter()
                 .position(|value| value == &layer_categories[row])
                 .ok_or_else(|| {
-                    Error::Data(format!(
-                        "{context}: unknown category {:?} at row {row}",
-                        layer_categories[row]
-                    ))
+                    Error::Data(
+                        format!(
+                            "{context}: unknown category {:?} at row {row}",
+                            layer_categories[row]
+                        )
+                        .into(),
+                    )
                 })?;
             let series_index = series
                 .as_ref()
@@ -1324,10 +1341,13 @@ fn prepare_point_layers(
                         .iter()
                         .position(|value| value == &series_values[row])
                         .ok_or_else(|| {
-                            Error::Data(format!(
-                                "{context}: unknown series {:?} at row {row}",
-                                series_values[row]
-                            ))
+                            Error::Data(
+                                format!(
+                                    "{context}: unknown series {:?} at row {row}",
+                                    series_values[row]
+                                )
+                                .into(),
+                            )
                         })
                 })
                 .transpose()?;
@@ -1338,7 +1358,7 @@ fn prepare_point_layers(
             {
                 return Err(Error::Data(format!(
                     "{context}: category/series at row {row} does not resolve to a prepared bar cell"
-                )));
+                ).into()));
             }
             crate::data::source::reserve_source(&mut points, 1)?;
             points.push(PreparedBarPoint {
@@ -1361,25 +1381,23 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
     let column = |key: &str| {
         chart
             .data_column(key)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}")))
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))
     };
     let strings = |key: &str, context: &str| {
         let column = column(key)?;
         let crate::data::DataColumn::Category(values) = column else {
-            return Err(Error::Data(format!(
-                "{context}: value {:?} must be categorical",
-                column.name()
-            )));
+            return Err(Error::Data(
+                format!("{context}: value {:?} must be categorical", column.name()).into(),
+            ));
         };
         crate::data::strict_source_strings(values, None, context)
     };
     let numbers = |key: &str, context: &str| {
         let column = column(key)?;
         let crate::data::DataColumn::Numeric(values) = column else {
-            return Err(Error::Data(format!(
-                "{context}: value {:?} must be numeric",
-                column.name()
-            )));
+            return Err(Error::Data(
+                format!("{context}: value {:?} must be numeric", column.name()).into(),
+            ));
         };
         crate::data::strict_source_f64(values, None, context)
     };
@@ -1470,7 +1488,7 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
                 return Err(Error::Data(format!(
                     "bar estimate bounds row {row} requires finite lower <= value <= upper; got {} <= {} <= {}",
                     lower[row], values[row], upper[row]
-                )));
+                ).into()));
             }
         }
     }
@@ -1487,9 +1505,12 @@ pub(crate) fn validate_cells(chart: &crate::builder::PlotDescription) -> Result<
         }
         let cell = labels.join(", ");
         if !input.is_samples() && rows != 1 {
-            return Err(Error::Data(format!(
+            return Err(Error::Data(
+                format!(
                 "bar estimate cell `{cell}` has {rows} finite observations; exactly one is required"
-            )));
+            )
+                .into(),
+            ));
         }
     }
     Ok(())
@@ -1521,7 +1542,7 @@ fn apply_category_order(
                     .ok_or_else(|| {
                         Error::Render(format!(
                             "bar category {label:?} was lost while applying explicit order"
-                        ))
+                        ).into())
                     })?;
             }
             Ok(())
@@ -1886,10 +1907,13 @@ fn prepare_stacked(
             stable_sum(&values).map_or_else(
                 |error| {
                     Err(match error {
-                        Error::Data(reason) => Error::Data(format!(
-                            "bar: stacked category {:?}, series {:?} {reason}",
-                            category_levels[category_index], series_levels[series_index]
-                        )),
+                        Error::Data(reason) => Error::Data(
+                            format!(
+                                "bar: stacked category {:?}, series {:?} {reason}",
+                                category_levels[category_index], series_levels[series_index]
+                            )
+                            .into(),
+                        ),
                         error => error,
                     })
                 },
@@ -1916,20 +1940,26 @@ fn prepare_stacked(
                 let start = positive_offsets[category_index];
                 positive_offsets[category_index] += value;
                 if !positive_offsets[category_index].is_finite() {
-                    return Err(Error::Data(format!(
-                        "bar: positive stack geometry for category {:?} is not representable",
-                        category_levels[category_index]
-                    )));
+                    return Err(Error::Data(
+                        format!(
+                            "bar: positive stack geometry for category {:?} is not representable",
+                            category_levels[category_index]
+                        )
+                        .into(),
+                    ));
                 }
                 (start, positive_offsets[category_index])
             } else {
                 let start = negative_offsets[category_index];
                 negative_offsets[category_index] += value;
                 if !negative_offsets[category_index].is_finite() {
-                    return Err(Error::Data(format!(
-                        "bar: negative stack geometry for category {:?} is not representable",
-                        category_levels[category_index]
-                    )));
+                    return Err(Error::Data(
+                        format!(
+                            "bar: negative stack geometry for category {:?} is not representable",
+                            category_levels[category_index]
+                        )
+                        .into(),
+                    ));
                 }
                 (start, negative_offsets[category_index])
             };
@@ -2004,7 +2034,7 @@ fn summarize(
     summary: BarSummaryInput<'_>,
 ) -> Result<(f64, Option<(f64, f64)>), Error> {
     let contextualize = |error| match error {
-        Error::Data(reason) => Error::Data(format!("bar: {} {reason}", context())),
+        Error::Data(reason) => Error::Data(format!("bar: {} {reason}", context()).into()),
         error => error,
     };
     match &summary.input.source {
@@ -2024,11 +2054,14 @@ fn summarize(
         }
         BarSource::Estimates { .. } => match values {
             [value] if value.is_finite() => Ok((*value, None)),
-            _ => Err(Error::Data(format!(
-                "bar: {} precomputed estimates require exactly one finite value, got {}",
-                context(),
-                values.len()
-            ))),
+            _ => Err(Error::Data(
+                format!(
+                    "bar: {} precomputed estimates require exactly one finite value, got {}",
+                    context(),
+                    values.len()
+                )
+                .into(),
+            )),
         },
     }
 }
@@ -2097,7 +2130,7 @@ fn symmetric_interval(mean: f64, half_width: f64) -> Result<Option<(f64, f64)>, 
 }
 
 fn stat_error(reason: &str) -> Error {
-    Error::Data(reason.to_owned())
+    Error::Data(reason.to_owned().into())
 }
 
 fn sample_standard_deviation(values: &[f64]) -> Result<f64, Error> {

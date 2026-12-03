@@ -302,7 +302,7 @@ impl ComposedInputs {
             let mut value = String::new();
             value
                 .try_reserve_exact(source.len())
-                .map_err(|error| crate::Error::Render(error.to_string()))?;
+                .map_err(|error| crate::Error::Render(error.to_string().into()))?;
             value.push_str(source);
             Ok(value)
         };

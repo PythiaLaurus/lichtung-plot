@@ -154,22 +154,25 @@ fn integer<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
 
 pub(super) fn position(value: &Bound<'_, PyAny>, columns: usize) -> PyResult<(usize, isize)> {
     let value = integer(value)?;
-    let n = i128::try_from(columns).map_err(|_| PyIndexError::new_err("too many columns"))?;
-    let mut index = value
-        .extract::<i128>()
-        .map_err(|_| PyIndexError::new_err("column index is out of bounds"))?;
-    let original = index;
-    if index < 0 {
-        index += n;
-    }
+    let original = crate::values::data::exact_integer(&value)?;
+    let out_of_bounds = || {
+        crate::errors::index_failure(
+            vec![original.clone()],
+            vec![columns],
+            lichtung_plot::errors::OperationPhase::Bind,
+            "column index is out of bounds",
+        )
+    };
+    let n = i128::try_from(columns).map_err(|_| out_of_bounds())?;
+    let signed = original.to_i128().ok_or_else(&out_of_bounds)?;
+    let index = if signed < 0 { signed + n } else { signed };
     if !(0..n).contains(&index) {
-        return Err(PyIndexError::new_err("column index is out of bounds"));
+        return Err(out_of_bounds());
     }
-    let index = usize::try_from(index)
-        .map_err(|_| PyIndexError::new_err("column index is out of bounds"))?;
-    let original = isize::try_from(original)
-        .map_err(|_| PyIndexError::new_err("original column index is out of bounds"))?;
-    Ok((index, original))
+    Ok((
+        usize::try_from(index).map_err(|_| out_of_bounds())?,
+        isize::try_from(signed).map_err(|_| out_of_bounds())?,
+    ))
 }
 
 fn endpoint(

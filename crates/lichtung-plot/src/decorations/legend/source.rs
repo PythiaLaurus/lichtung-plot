@@ -696,5 +696,5 @@ fn bind_alpha(
 }
 
 fn invalid(detail: &str) -> Error {
-    Error::Render(format!("invalid discrete guide provenance: {detail}"))
+    Error::Render(format!("invalid discrete guide provenance: {detail}").into())
 }

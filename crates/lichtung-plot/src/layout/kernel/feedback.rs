@@ -157,7 +157,9 @@ fn reserve<T>(values: &mut Vec<T>, count: usize) -> Result<(), Error> {
 
     values
         .try_reserve_exact(capacity - values.len())
-        .map_err(|error| Error::Render(format!("layout feedback allocation failed: {error}")))
+        .map_err(|error| {
+            Error::Render(format!("layout feedback allocation failed: {error}").into())
+        })
 }
 
 /// Search stops at the first matching entry.
@@ -356,7 +358,7 @@ impl FeedbackRound {
         }
         if let Some((_, used, current)) = found {
             if *used >= maximum {
-                return Err(Error::Render(format!("guide planning limit of {maximum} edge/flow trials per owner per root round exceeded")));
+                return Err(Error::Render(format!("guide planning limit of {maximum} edge/flow trials per owner per root round exceeded").into()));
             }
             *used += 1;
             *current = ordinal;
@@ -620,8 +622,9 @@ impl FeedbackRound {
     pub(crate) fn observe_string(&mut self, value: &str) -> Result<(), Error> {
         self.reserve_observation()?;
         let mut text = String::new();
-        text.try_reserve_exact(value.len())
-            .map_err(|error| Error::Render(format!("feedback string allocation: {error}")))?;
+        text.try_reserve_exact(value.len()).map_err(|error| {
+            Error::Render(format!("feedback string allocation: {error}").into())
+        })?;
         text.push_str(value);
         self.state
             .observations
@@ -998,7 +1001,7 @@ impl RoundState {
         let index = find_index(&self.misses, |miss| {
             include_provisional || miss.feedback.is_empty()
         });
-        index.map(|index| Error::Render(self.misses[index].failure.to_string()))
+        index.map(|index| self.misses[index].failure.clone().into_error())
     }
 
     pub(super) fn repeats_history(&self, history: &[Self]) -> bool {

@@ -45,9 +45,9 @@ impl HistogramBinsData {
             ],
         )?;
         if self.lower.is_empty() || self.lower.len() > MAX_BINS {
-            return Err(Error::Data(format!(
-                "histogram geometry requires 1..={MAX_BINS} bins"
-            )));
+            return Err(Error::Data(
+                format!("histogram geometry requires 1..={MAX_BINS} bins").into(),
+            ));
         }
         let mut previous = None;
         for row in 0..self.lower.len() {
@@ -55,16 +55,17 @@ impl HistogramBinsData {
             let upper = finite(&self.upper, row, "histogram bin upper")?;
             let height = finite(&self.height, row, "histogram bin height")?;
             if lower >= upper || height < 0.0 {
-                return Err(Error::Data(format!(
-                    "histogram bin {row} requires lower < upper and nonnegative height"
-                )));
+                return Err(Error::Data(
+                    format!("histogram bin {row} requires lower < upper and nonnegative height")
+                        .into(),
+                ));
             }
             if previous.is_some_and(|previous| {
                 lower.partial_cmp(&previous) != Some(std::cmp::Ordering::Equal)
             }) {
-                return Err(Error::Data(format!(
-                    "histogram bins must be ordered and contiguous at bin {row}"
-                )));
+                return Err(Error::Data(
+                    format!("histogram bins must be ordered and contiguous at bin {row}").into(),
+                ));
             }
             previous = Some(upper);
         }
@@ -109,18 +110,21 @@ impl HistogramRugData {
             ],
         )?;
         if self.x.is_empty() || self.x.len() > MAX_RUGS {
-            return Err(Error::Data(format!(
-                "histogram supplied rug requires 1..={MAX_RUGS} segments"
-            )));
+            return Err(Error::Data(
+                format!("histogram supplied rug requires 1..={MAX_RUGS} segments").into(),
+            ));
         }
         for row in 0..self.x.len() {
             let x = finite(&self.x, row, "histogram rug x")?;
             let baseline = finite(&self.baseline, row, "histogram rug baseline")?;
             let top = finite(&self.top, row, "histogram rug top")?;
             if !(range.0..=range.1).contains(&x) || baseline < 0.0 || baseline >= top {
-                return Err(Error::Data(format!(
-                    "histogram rug {row} requires x within bin support and 0 <= baseline < top"
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "histogram rug {row} requires x within bin support and 0 <= baseline < top"
+                    )
+                    .into(),
+                ));
             }
         }
         Ok(())
@@ -268,9 +272,10 @@ impl HistogramGeometry {
                 .get_precomputed()
                 .expect("supplied curve always owns its columns");
             if x.len() > MAX_KDE_POINTS {
-                return Err(Error::Data(format!(
-                    "histogram supplied KDE exceeds its {MAX_KDE_POINTS} point limit"
-                )));
+                return Err(Error::Data(
+                    format!("histogram supplied KDE exceeds its {MAX_KDE_POINTS} point limit")
+                        .into(),
+                ));
             }
             validate_kde(x, y, range)?;
         }
@@ -298,12 +303,15 @@ pub(crate) fn validate_kde(
         let x = finite(x, row, "histogram KDE finite x")?;
         let y = finite(y, row, "histogram KDE nonnegative finite density")?;
         if y < 0.0 {
-            return Err(Error::Data(format!(
-                "histogram KDE: precomputed point {row} requires nonnegative finite density"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "histogram KDE: precomputed point {row} requires nonnegative finite density"
+                )
+                .into(),
+            ));
         }
         if !(range.0..=range.1).contains(&x) {
-            return Err(Error::Data(format!("histogram KDE: precomputed x {x} at point {row} lies outside histogram bin range {}..{}", range.0, range.1)));
+            return Err(Error::Data(format!("histogram KDE: precomputed x {x} at point {row} lies outside histogram bin range {}..{}", range.0, range.1).into()));
         }
         if previous.is_some_and(|previous| x <= previous) {
             return Err(Error::Data(

@@ -1044,7 +1044,7 @@ fn matrix_ticks<'a>(
     let environment = theme.text.prepared_font_environment()?;
     let operation = environment
         .operation()
-        .map_err(|error| Error::Render(error.to_string()))?;
+        .map_err(|error| Error::Render(error.to_string().into()))?;
 
     let range_bits = [range.0.to_bits(), range.1.to_bits()];
     let panel = projection.panel_box();
@@ -1178,7 +1178,7 @@ fn prepare_density(
         let mut weighted = gaussian_kde(&g.columns[col_idx], &grid_pts, g.bandwidths[col_idx])
             .map_err(|error| {
                 let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), g);
-                Error::Data(format!("matrix: {context}: {error}"))
+                Error::Data(format!("matrix: {context}: {error}").into())
             })?;
         #[allow(clippy::cast_precision_loss)]
         let weight = g.columns[col_idx].len() as f64 / n_total;
@@ -1189,9 +1189,9 @@ fn prepare_density(
 
         if weighted.iter().any(|density| !density.is_finite()) {
             let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), g);
-            return Err(Error::Data(format!(
-                "matrix: {context} produced non-finite weighted KDE density"
-            )));
+            return Err(Error::Data(
+                format!("matrix: {context} produced non-finite weighted KDE density").into(),
+            ));
         }
         Ok(weighted)
     }))?;
@@ -1203,9 +1203,9 @@ fn prepare_density(
         .flat_map(|d| d.iter())
         .fold(0.0_f64, |a, &v| a.max(v));
     if !d_max.is_finite() || d_max <= 0.0 {
-        return Err(Error::Data(format!(
-            "matrix: column {column:?} produced no positive finite KDE density"
-        )));
+        return Err(Error::Data(
+            format!("matrix: column {column:?} produced no positive finite KDE density").into(),
+        ));
     }
 
     Ok((
@@ -1333,9 +1333,9 @@ fn build_groups(
 
         if let Some(hue) = &identity.hue {
             if !hue_levels.contains(hue) {
-                return Err(Error::Data(format!(
-                    "matrix: hue {hue:?} is absent from the prepared domain"
-                )));
+                return Err(Error::Data(
+                    format!("matrix: hue {hue:?} is absent from the prepared domain").into(),
+                ));
             }
         }
         groups.push(HueGroup {
@@ -1369,10 +1369,13 @@ fn validate_group_kdes(
         group.bandwidths = crate::data::source::collect_source(
             group.columns.iter().zip(columns).map(|(samples, column)| {
                 strict_scott_bandwidth(samples).map_err(|reason| {
-                    Error::Data(format!(
-                        "matrix: {} {reason}",
-                        matrix_group_context(column, group_column, hue_column, group)
-                    ))
+                    Error::Data(
+                        format!(
+                            "matrix: {} {reason}",
+                            matrix_group_context(column, group_column, hue_column, group)
+                        )
+                        .into(),
+                    )
                 })
             }),
         )?;
@@ -1398,9 +1401,9 @@ fn matrix_support_range(
         let high = maximum + 3.0 * bandwidth;
         if !low.is_finite() || !high.is_finite() || low >= high {
             let context = matrix_group_context(column, group_column, hue_column, group);
-            return Err(Error::Data(format!(
-                "matrix: {context} cannot produce finite KDE support"
-            )));
+            return Err(Error::Data(
+                format!("matrix: {context} cannot produce finite KDE support").into(),
+            ));
         }
         support_low = support_low.min(low);
         support_high = support_high.max(high);
@@ -1427,9 +1430,9 @@ fn matrix_support_range(
             }
             (None, None) => format!("column {column:?}"),
         };
-        return Err(Error::Data(format!(
-            "matrix: {context} cannot produce a finite shared KDE support range"
-        )));
+        return Err(Error::Data(
+            format!("matrix: {context} cannot produce a finite shared KDE support range").into(),
+        ));
     }
     Ok(range)
 }

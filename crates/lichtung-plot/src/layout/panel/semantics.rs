@@ -117,7 +117,7 @@ impl CoordinateLayoutInputs {
             let stack = source
                 .stack
                 .try_copy()
-                .map_err(|error| crate::Error::Render(error.to_string()))?;
+                .map_err(|error| crate::Error::Render(error.to_string().into()))?;
             crate::theme::TextTheme::new(
                 stack,
                 source.get_color(),

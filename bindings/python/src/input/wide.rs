@@ -609,7 +609,7 @@ pub(crate) fn line_band(
             None
         };
         if actual != expected {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "bounds must match the line's single-variable or selected-column shape",
             ));
         }

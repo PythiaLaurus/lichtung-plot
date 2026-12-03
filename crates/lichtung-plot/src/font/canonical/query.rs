@@ -199,10 +199,6 @@ pub struct FontFamilyReport {
     pub reason: Option<String>,
 }
 
-fn query_error(error: &FontError) -> crate::Error {
-    crate::Error::Render(error.to_string())
-}
-
 fn catalog(include_variants: bool) -> Result<CanonicalFontCore, FontError> {
     let sources = platform_sources(None)?;
     let files = discover_indexed_files_for(&sources.roots, None, include_variants)?;
@@ -229,14 +225,14 @@ pub(super) fn families(core: &CanonicalFontCore) -> BTreeMap<String, FontFamily>
 /// List the actual selectable literal families discovered on the current host.
 /// This performs discovery only, without glyph probes or font admission.
 pub fn font_families() -> crate::Result<Vec<String>> {
-    let core = catalog(false).map_err(|error| query_error(&error))?;
+    let core = catalog(false).map_err(crate::Error::from)?;
     if let Some(reason) = core
         .index
         .iter()
         .find_map(|file| file.failure.as_ref().map(|failure| &failure.reason))
     {
         // A list has no source-issue channel for an incomplete discovery.
-        return Err(crate::Error::Render(reason.clone()));
+        return Err(crate::Error::Render(reason.clone().into()));
     }
     Ok(families(&core)
         .into_values()
@@ -258,7 +254,7 @@ where
             "font check requires at least one selected family".into(),
         ));
     }
-    let mut core = catalog(true).map_err(|error| query_error(&error))?;
+    let mut core = catalog(true).map_err(crate::Error::from)?;
     check_catalog(&mut core, scope)
 }
 
@@ -276,7 +272,7 @@ pub(super) fn check_catalog(
                     .iter()
                     .find_map(|file| file.failure.as_ref().map(|failure| &failure.reason))
                 {
-                    return Err(crate::Error::Render(reason.clone()));
+                    return Err(crate::Error::Render(reason.clone().into()));
                 }
             }
             names.values().cloned().collect()
@@ -294,18 +290,18 @@ pub(super) fn check_catalog(
             &mut core.preparation,
             None,
         )
-        .map_err(|error| query_error(&error))?;
+        .map_err(crate::Error::from)?;
         resolved.push(name.pop().ok_or_else(|| {
             crate::Error::Render("font resolution returned no family identity".into())
         })?);
     }
     core.materialize_matching(&resolved, None)
-        .map_err(|error| query_error(&error))?;
+        .map_err(crate::Error::from)?;
     selected
         .iter()
         .zip(&resolved)
         .map(|(request, name)| {
-            family_report(core, request, name, names.get(name)).map_err(|error| query_error(&error))
+            family_report(core, request, name, names.get(name)).map_err(crate::Error::from)
         })
         .collect()
 }

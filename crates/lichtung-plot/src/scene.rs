@@ -84,9 +84,9 @@ impl RenderedScene {
     pub(crate) fn svg_with_text_as_paths(&self) -> Result<Vec<u8>, Error> {
         let outlined = self.outlined_svg_bytes()?;
         let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(outlined.len())
-            .map_err(|error| Error::Render(format!("outlined SVG copy reservation: {error}")))?;
+        bytes.try_reserve_exact(outlined.len()).map_err(|error| {
+            Error::Render(format!("outlined SVG copy reservation: {error}").into())
+        })?;
         bytes.extend_from_slice(outlined);
         Ok(bytes)
     }
@@ -110,18 +110,17 @@ impl RenderedScene {
         let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options)?;
         let bytes = match self.outlined_svg.get() {
             Some(Ok(bytes)) => bytes.len(),
-            Some(Err(error)) => return Err(Error::Render(error.clone())),
+            Some(Err(error)) => return Err(Error::Render(error.clone().into())),
             None => self
                 .outline_plan
-                .count_parser_bytes(self.size, parser_limit)
-                .map_err(Error::Render)?,
+                .count_parser_bytes(self.size, parser_limit)?,
         };
         validate_parser_bytes(bytes, parser_limit)?;
         let outlined = self
             .outlined_svg
             .get_or_init(|| self.outline_plan.derive_counted(self.size, bytes))
             .as_deref()
-            .map_err(|error| Error::Render(error.clone()))?;
+            .map_err(|error| Error::Render(error.clone().into()))?;
         crate::render::svg_backend::rasterize_svg_bytes_to_png(outlined, target, options)
     }
 
@@ -134,7 +133,7 @@ impl RenderedScene {
         self.outlined_svg
             .get_or_init(|| self.outline_plan.derive(self.size))
             .as_deref()
-            .map_err(|error| Error::Render(error.clone()))
+            .map_err(|error| Error::Render(error.clone().into()))
     }
 }
 
@@ -144,30 +143,59 @@ pub(crate) fn validate_png_parser_bytes(bytes: usize) -> Result<(), Error> {
 
 fn validate_parser_bytes(bytes: usize, limit: usize) -> Result<(), Error> {
     if bytes > limit {
-        return Err(Error::Render(format!(
-            "PNG SVG parser input size exceeds the {limit}-byte conversion limit"
-        )));
+        use crate::errors::{
+            BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase,
+        };
+        return Err(Error::Render(
+            Diagnostic::new(
+                DiagnosticKind::BudgetExceeded {
+                    resource: BudgetResource::Bytes,
+                    required: bytes as u128,
+                    limit: limit as u128,
+                },
+                format!("PNG SVG parser input size exceeds the {limit}-byte conversion limit"),
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Write)),
+        ));
     }
     Ok(())
 }
 
-pub(crate) fn validate_png_target_dimensions(width: f64, height: f64) -> Result<(), Error> {
+pub(crate) fn validate_png_target_dimensions(width: u32, height: u32) -> Result<(), Error> {
+    use crate::errors::{BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
     #[cfg(test)]
     PNG_TARGET_VALIDATION_CALLS.with(|calls| calls.set(calls.get() + 1));
-    if !(width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0) {
-        return Err(Error::Render(format!(
-            "computed PNG dimensions must be positive and finite; got {width}x{height}"
-        )));
+    if width == 0 || height == 0 {
+        return Err(Error::Render(
+            format!("computed PNG dimensions must be positive and finite; got {width}x{height}")
+                .into(),
+        ));
     }
-    if width > f64::from(MAX_EXPORT_DIMENSION) || height > f64::from(MAX_EXPORT_DIMENSION) {
-        return Err(Error::Render(format!(
-            "computed PNG dimensions {width}x{height} exceed the {MAX_EXPORT_DIMENSION}-pixel conversion limit"
-        )));
+    let budget = |resource, required, limit, message| {
+        Error::Render(
+            Diagnostic::new(
+                DiagnosticKind::BudgetExceeded {
+                    resource,
+                    required,
+                    limit,
+                },
+                message,
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Write)),
+        )
+    };
+    if width.max(height) > MAX_EXPORT_DIMENSION {
+        return Err(budget(BudgetResource::RasterDimension, u128::from(width.max(height)), u128::from(MAX_EXPORT_DIMENSION),
+            format!("computed PNG dimensions {width}x{height} exceed the {MAX_EXPORT_DIMENSION}-pixel conversion limit")));
     }
-    if width * height > f64::from(MAX_EXPORT_PIXELS) {
-        return Err(Error::Render(format!(
-            "computed PNG work exceeds the {MAX_EXPORT_PIXELS}-pixel conversion limit"
-        )));
+    let pixels = u128::from(width) * u128::from(height);
+    if pixels > u128::from(MAX_EXPORT_PIXELS) {
+        return Err(budget(
+            BudgetResource::Pixels,
+            pixels,
+            u128::from(MAX_EXPORT_PIXELS),
+            format!("computed PNG work exceeds the {MAX_EXPORT_PIXELS}-pixel conversion limit"),
+        ));
     }
     Ok(())
 }

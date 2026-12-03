@@ -27,9 +27,7 @@ impl<'py> Table<'py> {
             .iter()
             .collect::<Vec<_>>();
         if keys.len() != shape.1 {
-            return Err(crate::DataError::new_err(
-                "pandas columns and shape disagree",
-            ));
+            return Err(crate::data_error("pandas columns and shape disagree"));
         }
         Ok(Self {
             object: object.clone(),
@@ -47,7 +45,7 @@ impl<'py> Table<'py> {
                 .call_method1("equals", (&self.columns,))?
                 .extract::<bool>()?
         {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas schema changed during input preparation",
             ));
         }
@@ -95,7 +93,7 @@ impl<'py> Table<'py> {
         }
         let index = loc.extract::<usize>()?;
         let Some(canonical) = self.keys.get(index) else {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas returned an out-of-bounds column locator",
             ));
         };
@@ -108,8 +106,13 @@ impl<'py> Table<'py> {
     pub(super) fn require(&self, query: &Bound<'_, PyAny>) -> PyResult<usize> {
         // Preserve pandas/user exception context on the actual requested key.
         // Registry probes alone interpret get_loc's missing-key protocol.
-        self.locate(query, false)?
-            .ok_or_else(|| PyKeyError::new_err("expected one exact complete pandas column label"))
+        self.locate(query, false)?.ok_or_else(|| {
+            crate::errors::key_error(
+                query,
+                lichtung_plot::errors::OperationPhase::Bind,
+                "expected one exact complete pandas column label",
+            )
+        })
     }
 
     fn verify_column(&self, index: usize) -> PyResult<()> {
@@ -119,7 +122,7 @@ impl<'py> Table<'py> {
         // before/after iloc; unused duplicate labels remain metadata-only.
         let current = Self::new(&self.object)?;
         if current.exact(&self.keys[index])? != Some(index) {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas bound column identity changed during input preparation",
             ));
         }
@@ -134,7 +137,7 @@ impl<'py> Table<'py> {
             .getattr("iloc")?
             .get_item((PySlice::full(self.object.py()), index))?;
         if !complete_equal(&series.getattr("name")?, &self.keys[index])? {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas selected a different column during preparation",
             ));
         }
@@ -146,7 +149,7 @@ impl<'py> Table<'py> {
         let data = series_values(&series, role)?;
         self.verify_column(index)?;
         if data.shape() != (self.shape.0, 1) {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas selected column has changed shape",
             ));
         }
@@ -160,9 +163,7 @@ impl<'py> Table<'py> {
         let keys = series_keys(&series)?;
         self.verify_column(index)?;
         if keys.len() != self.shape.0 {
-            return Err(crate::DataError::new_err(
-                "selected key column changed length",
-            ));
+            return Err(crate::data_error("selected key column changed length"));
         }
         Ok(keys)
     }
@@ -172,7 +173,7 @@ impl<'py> Table<'py> {
         let dtypes = self.object.getattr("dtypes")?.call_method0("to_list")?;
         let dtypes = dtypes.cast::<PyList>()?;
         if dtypes.len() != self.shape.1 {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas dtype metadata changed during preparation",
             ));
         }
@@ -305,7 +306,7 @@ pub(super) fn series_keys<'py>(series: &Bound<'py, PyAny>) -> PyResult<Vec<Bound
     let missing = series.getattr("array")?.call_method0("isna")?;
     let missing = array::missing(&missing, &[rows])?;
     if keys.len() != rows || series.len()? != rows || !series.getattr("dtype")?.eq(&dtype)? {
-        return Err(crate::DataError::new_err(
+        return Err(crate::data_error(
             "pandas key variable changed during preparation",
         ));
     }
@@ -344,7 +345,7 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
         let carrier = series.call_method("to_numpy", (), Some(&kwargs))?;
         let values = array::numpy_series(&carrier, rows, &dtype)?;
         if series.len()? != rows {
-            return Err(crate::DataError::new_err(
+            return Err(crate::data_error(
                 "pandas Series length changed during input preparation",
             ));
         }

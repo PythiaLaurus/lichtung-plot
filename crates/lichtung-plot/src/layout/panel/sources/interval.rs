@@ -112,9 +112,12 @@ pub(super) fn positions(
             return if requirement == TickRequirement::Preferred {
                 Ok(None)
             } else {
-                Err(Error::Render(format!(
-                    "interval occurrence {offset} collapses or leaves its represented domain"
-                )))
+                Err(Error::Render(
+                    format!(
+                        "interval occurrence {offset} collapses or leaves its represented domain"
+                    )
+                    .into(),
+                ))
             };
         }
         coordinates.push(coordinate);

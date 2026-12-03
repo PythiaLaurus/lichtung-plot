@@ -51,7 +51,7 @@ fn copy_failure(failure: &FitFailure) -> Result<FitFailure, Error> {
     message
         .try_reserve_exact(failure.message.len())
         .map_err(|error| {
-            Error::Render(format!("guide fit diagnostic allocation failed: {error}"))
+            Error::Render(format!("guide fit diagnostic allocation failed: {error}").into())
         })?;
     message.push_str(&failure.message);
     Ok(FitFailure {
@@ -143,9 +143,7 @@ pub(super) fn measure_assigned(
         .lock()
         .map_err(|_| Error::Render("guide measurement cache lock poisoned".into()))?;
     cache.entries.try_reserve(1).map_err(|error| {
-        Error::Render(format!(
-            "guide measurement cache allocation failed: {error}"
-        ))
+        Error::Render(format!("guide measurement cache allocation failed: {error}").into())
     })?;
     cache.entries.push(cached);
     Ok(outcome)

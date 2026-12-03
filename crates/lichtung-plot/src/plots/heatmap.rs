@@ -1609,7 +1609,7 @@ pub(crate) fn prepare(
     if cell_count > MAX_CELLS {
         return Err(Error::Data(format!(
             "heatmap: observed grid has {cell_count} cells, exceeding the safety limit of {MAX_CELLS}"
-        )));
+        ).into()));
     }
 
     let explicit_triangular_order = heatmap_layout != HeatmapLayout::Cartesian
@@ -1653,13 +1653,13 @@ pub(crate) fn prepare(
             let source_row = data.source_row(row);
             return Err(Error::Data(format!(
                 "heatmap: duplicate normalized (x, y) pair ({x:?}, {y:?}) at source row {source_row}"
-            )));
+            ).into()));
         }
         if !active_cell(heatmap_layout, x_index, y_index) {
             let source_row = data.source_row(row);
             return Err(Error::Data(format!(
                 "heatmap: normalized (x, y) pair ({x:?}, {y:?}) at source row {source_row} is outside the active {heatmap_layout:?} layout"
-            )));
+            ).into()));
         }
         cells[y_index * x_levels.len() + x_index] = *fill;
         if fill.is_some() {
@@ -1833,9 +1833,10 @@ fn validate_options(chart: &crate::builder::PlotDescription) -> Result<(), Error
         ));
     }
     if let Some(hue_col) = chart.hue_col() {
-        return Err(Error::Data(format!(
-            "heatmap: hue column {hue_col:?} is not supported; use color for numeric fill"
-        )));
+        return Err(Error::Data(
+            format!("heatmap: hue column {hue_col:?} is not supported; use color for numeric fill")
+                .into(),
+        ));
     }
     if !matches!(chart.category_order_spec(), CategoryOrder::Observed) {
         return Err(Error::Data(
@@ -1850,7 +1851,7 @@ fn validate_options(chart: &crate::builder::PlotDescription) -> Result<(), Error
         if let CategoryOrder::Value(sort) = order {
             return Err(Error::Data(format!(
                 "heatmap: {axis} categories cannot use ValueSort::{sort:?}; each category maps to multiple cells, so supply an explicit order"
-            )));
+            ).into()));
         }
     }
     Ok(())
@@ -1883,7 +1884,7 @@ fn resolve_null_row_annotations(
         if seen.contains(&row_label) {
             return Err(Error::Data(format!(
                 "heatmap: duplicate fully-null row annotation for normalized y category {row_label:?}"
-            )));
+            ).into()));
         }
 
         let y_index = y_levels
@@ -1892,14 +1893,14 @@ fn resolve_null_row_annotations(
             .ok_or_else(|| {
                 Error::Data(format!(
                     "heatmap: fully-null row annotation targets unknown normalized y category {row_label:?}"
-                ))
+                ).into())
             })?;
         let row = &cells[y_index * x_count..(y_index + 1) * x_count];
 
         if row.iter().any(Option::is_some) {
             return Err(Error::Data(format!(
                 "heatmap: row {row_label:?} must be fully null before it can receive a merged row annotation"
-            )));
+            ).into()));
         }
 
         if highlighted[y_index * x_count..(y_index + 1) * x_count]
@@ -1908,7 +1909,7 @@ fn resolve_null_row_annotations(
         {
             return Err(Error::Data(format!(
                 "heatmap: fully-null row {row_label:?} cannot combine a merged annotation with true cell highlights"
-            )));
+            ).into()));
         }
         resolved[y_index] = Some(annotation.content().try_copy()?);
         seen.push(row_label);
@@ -1929,9 +1930,12 @@ fn normalized_categories(
                 let normalized = crate::data::source::normalize_source_string(&value)?;
                 if normalized.is_empty() {
                     let source_row = data.source_row(row);
-                    Err(Error::Data(format!(
-                        "heatmap: {axis} category label is empty at source row {source_row}"
-                    )))
+                    Err(Error::Data(
+                        format!(
+                            "heatmap: {axis} category label is empty at source row {source_row}"
+                        )
+                        .into(),
+                    ))
                 } else {
                     Ok(normalized)
                 }
@@ -1953,7 +1957,7 @@ fn resolve_axis_order(
             if requested.iter().any(String::is_empty) {
                 return Err(Error::Data(format!(
                     "heatmap: explicit {axis} category order contains an empty normalized level"
-                )));
+                ).into()));
             }
             crate::data::explicit_category_order(
                 observed,
@@ -1964,7 +1968,7 @@ fn resolve_axis_order(
         }
         CategoryOrder::Value(sort) => Err(Error::Data(format!(
             "heatmap: {axis} categories cannot use ValueSort::{sort:?}; each category maps to multiple cells, so supply an explicit order"
-        ))),
+        ).into())),
     }
 }
 
@@ -2403,7 +2407,7 @@ fn measure_annotations(
                 crate::text::TextAppearance::from(appearance)
                     .layout(theme.text_layouts.value.as_ref()),
                 crate::layout::maximum_width_quanta(cell_width)
-                    .map_err(|error| Error::Render(error.to_string()))?,
+                    .map_err(|error| Error::Render(error.to_string().into()))?,
                 PhysicalTextAlignment::Center,
                 owner,
                 &cell_scope,
@@ -2450,7 +2454,7 @@ fn measure_annotations(
                 annotation.as_str(),
                 appearance,
                 crate::layout::maximum_width_quanta(columns[columns.len() - 1] - columns[0])
-                    .map_err(|error| Error::Render(error.to_string()))?,
+                    .map_err(|error| Error::Render(error.to_string().into()))?,
                 annotation
                     .resolved_alignment(crate::text::TextAlignment::Center)
                     .into(),

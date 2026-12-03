@@ -34,10 +34,13 @@ impl<T, const D: usize> NdArray<T, D> {
         let count = count
             .ok_or_else(|| Error::Data("array shape exceeds supported element count".into()))?;
         if count != values.len() {
-            return Err(Error::Data(format!(
-                "array shape {shape:?} requires {count} values, got {}",
-                values.len()
-            )));
+            return Err(Error::Data(
+                format!(
+                    "array shape {shape:?} requires {count} values, got {}",
+                    values.len()
+                )
+                .into(),
+            ));
         }
         Ok(Self {
             shape,

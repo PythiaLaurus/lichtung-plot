@@ -28,14 +28,14 @@ pub(crate) fn prepare(
         ));
     }
     if let Some(hue_col) = chart.hue_col() {
-        return Err(Error::Data(format!(
-            "point_interval: hue column {hue_col:?} is not supported"
-        )));
+        return Err(Error::Data(
+            format!("point_interval: hue column {hue_col:?} is not supported").into(),
+        ));
     }
     if let Some(color_col) = chart.color_col() {
-        return Err(Error::Data(format!(
-            "point_interval: color column {color_col:?} is not supported"
-        )));
+        return Err(Error::Data(
+            format!("point_interval: color column {color_col:?} is not supported").into(),
+        ));
     }
     let category_col = chart
         .y_col()
@@ -61,15 +61,16 @@ pub(crate) fn prepare(
         let label = crate::data::source::normalize_source_string(&label)?;
         let source_row = data.source_row(index);
         if label.is_empty() {
-            return Err(Error::Data(format!(
-                "point_interval: category label is empty at source row {source_row}"
-            )));
+            return Err(Error::Data(
+                format!("point_interval: category label is empty at source row {source_row}")
+                    .into(),
+            ));
         }
 
         if rows.iter().any(|row| row.label == label) {
             return Err(Error::Data(format!(
                 "point_interval: duplicate rendered category label {label:?} at source row {source_row}"
-            )));
+            ).into()));
         }
         if let Some(tuple) = estimate {
             let lower = tuple.lower.ok_or_else(|| {
@@ -82,7 +83,7 @@ pub(crate) fn prepare(
                 return Err(Error::Data(format!(
                     "point_interval: source row {source_row} must satisfy lower <= estimate <= upper; got {lower} <= {} <= {upper}",
                     tuple.estimate
-                )));
+                ).into()));
             }
         }
         rows.push(PointIntervalRow {
@@ -112,16 +113,16 @@ fn apply_category_order(
             )?;
             for (index, label) in requested.iter().enumerate() {
                 if requested[..index].contains(label) {
-                    return Err(Error::Data(format!("point_interval category order: explicit category order contains duplicate level {label:?}")));
+                    return Err(Error::Data(format!("point_interval category order: explicit category order contains duplicate level {label:?}").into()));
                 }
 
                 if data.is_full_plot() && !rows.iter().any(|row| &row.label == label) {
-                    return Err(Error::Data(format!("point_interval category order: explicit category order contains unknown level {label:?}")));
+                    return Err(Error::Data(format!("point_interval category order: explicit category order contains unknown level {label:?}").into()));
                 }
             }
             let mut order = crate::data::source::collect_source(rows.iter().enumerate().map(|(index, row)| {
 
-                let rank = requested.iter().position(|label| label == &row.label).ok_or_else(|| Error::Data(format!("point_interval category order: explicit category order omits observed level {:?}", row.label)))?;
+                let rank = requested.iter().position(|label| label == &row.label).ok_or_else(|| Error::Data(format!("point_interval category order: explicit category order omits observed level {:?}", row.label).into()))?;
                 Ok((rank, index))
             }))?;
             sort_rows(rows, &mut order);
@@ -213,7 +214,7 @@ pub(crate) fn point_interval_display_range(
         return Err(Error::Data(format!(
             "point_interval: constant value {} cannot produce a finite representable automatic x-axis range; set explicit limits",
             data_range.0
-        )));
+        ).into()));
     }
     if data_range.0.is_finite() && data_range.1.is_finite() && data_range.0 < data_range.1 {
         Ok(data_range)

@@ -62,9 +62,9 @@ impl CategoricalColorMap {
                 return Err(Error::Data("categorical color labels must be non-empty and contain no surrounding whitespace or control characters".into()));
             }
             if entries.iter().any(|(previous, _)| previous == &key) {
-                return Err(Error::Data(format!(
-                    "categorical color label {key:?} is duplicated"
-                )));
+                return Err(Error::Data(
+                    format!("categorical color label {key:?} is duplicated").into(),
+                ));
             }
             entries
                 .len()

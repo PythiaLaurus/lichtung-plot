@@ -271,7 +271,7 @@ fn storage<T>(
     } else {
         values
             .try_reserve_exact(count)
-            .map_err(|error| Error::Render(format!("{payload} reservation: {error}")))?;
+            .map_err(|error| Error::Render(format!("{payload} reservation: {error}").into()))?;
     }
     Ok(values)
 }

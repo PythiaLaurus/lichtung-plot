@@ -54,9 +54,12 @@ pub(crate) fn resolve(
                         .categories(side)
                         .and_then(|categories| categories.raw.iter().position(|label| label == raw))
                         .ok_or_else(|| {
-                            Error::Data(format!(
-                                "annotation category {raw:?} is absent from the actual axis"
-                            ))
+                            Error::Data(
+                                format!(
+                                    "annotation category {raw:?} is absent from the actual axis"
+                                )
+                                .into(),
+                            )
                         })?;
                     let selected = if side == 0 {
                         &layout.x_axis
@@ -146,9 +149,9 @@ pub(crate) fn data(
                     .map(|index| categories.ticks[index].position)
             })
             .ok_or_else(|| {
-                Error::Data(format!(
-                    "annotation category {raw:?} is absent from the actual axis"
-                ))
+                Error::Data(
+                    format!("annotation category {raw:?} is absent from the actual axis").into(),
+                )
             }),
         DataValue::Series(category, series) => {
             if categories.is_none() {

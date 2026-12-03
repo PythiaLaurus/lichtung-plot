@@ -225,10 +225,13 @@ fn canvas_header(
     role: &str,
 ) -> Result<CanvasHeader, Error> {
     if span == 0 || start.checked_add(span).is_none_or(|end| end > limit) {
-        return Err(Error::Data(format!(
-            "canvas {role} header range {start}..{} is outside 0..{limit}",
-            start.saturating_add(span)
-        )));
+        return Err(Error::Data(
+            format!(
+                "canvas {role} header range {start}..{} is outside 0..{limit}",
+                start.saturating_add(span)
+            )
+            .into(),
+        ));
     }
     text.required_source(&format!("canvas {role} header"))?;
     Ok(CanvasHeader { start, span, text })
@@ -244,9 +247,9 @@ fn validate_header_overlap(
         let other_end = header.start + header.span;
         candidate.start < other_end && header.start < end
     }) {
-        return Err(Error::Data(format!(
-            "canvas {role} headers must not overlap"
-        )));
+        return Err(Error::Data(
+            format!("canvas {role} headers must not overlap").into(),
+        ));
     }
     Ok(())
 }
@@ -304,7 +307,7 @@ fn push_text_requirement(
         appearance,
         Some(prepared_stage),
     )
-    .map_err(|error| Error::Render(format!("prepared canvas text census: {error}")))
+    .map_err(|error| Error::from(error).with_prefix("prepared canvas text census"))
 }
 
 impl Canvas {
@@ -690,10 +693,13 @@ impl Canvas {
         let mut indices = Vec::new();
         for (row, column) in cells {
             if row >= self.rows || column >= self.columns {
-                return Err(Error::Data(format!(
-                    "canvas x-range group cell ({row}, {column}) is outside {}x{} grid",
-                    self.rows, self.columns
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "canvas x-range group cell ({row}, {column}) is outside {}x{} grid",
+                        self.rows, self.columns
+                    )
+                    .into(),
+                ));
             }
             let index = row * self.columns + column;
             if indices.contains(&index)
@@ -702,9 +708,9 @@ impl Canvas {
                     .iter()
                     .any(|group| group.contains(&index))
             {
-                return Err(Error::Data(format!(
-                    "canvas x-range group repeats panel ({row}, {column})"
-                )));
+                return Err(Error::Data(
+                    format!("canvas x-range group repeats panel ({row}, {column})").into(),
+                ));
             }
             indices.push(index);
         }
@@ -953,22 +959,24 @@ impl Canvas {
         for group in &self.x_range_groups {
             for &index in group {
                 let plot = self.placements.plot(index).ok_or_else(|| {
-                    Error::Data(format!(
-                        "canvas x-range group references unconfigured panel {index}"
-                    ))
+                    Error::Data(
+                        format!("canvas x-range group references unconfigured panel {index}")
+                            .into(),
+                    )
                 })?;
                 if plot.x_axis_spec().window.is_some() {
-                    return Err(Error::Data(format!(
-                        "canvas x-range group panel {index} has explicit x limits"
-                    )));
+                    return Err(Error::Data(
+                        format!("canvas x-range group panel {index} has explicit x limits").into(),
+                    ));
                 }
                 if plot
                     .automatic_axis_category_values(plot.kind(), true)
                     .is_some()
                 {
-                    return Err(Error::Data(format!(
-                        "canvas x-range group panel {index} has a categorical x axis"
-                    )));
+                    return Err(Error::Data(
+                        format!("canvas x-range group panel {index} has a categorical x axis")
+                            .into(),
+                    ));
                 }
             }
         }
@@ -987,10 +995,13 @@ impl Canvas {
                 if footprint.row == title.start
                     && (plot.title_text().is_some() || plot.subtitle_text().is_some())
                 {
-                    return Err(Error::Data(format!(
+                    return Err(Error::Data(
+                        format!(
                         "canvas row title cannot coexist with a panel title or subtitle in row {}",
                         title.start
-                    )));
+                    )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -1455,7 +1466,7 @@ impl Canvas {
                 let mut scope = String::new();
                 crate::data::source::reserve_source_string(&mut scope, scope_bytes)?;
                 std::fmt::Write::write_fmt(&mut scope, format_args!("panel-{index}"))
-                    .map_err(|error| Error::Render(format!("Canvas scope: {error}")))?;
+                    .map_err(|error| Error::Render(format!("Canvas scope: {error}").into()))?;
                 panel.scope.set_render_name(scope)?;
                 crate::plots::shared_x::prepare_reference_plot(
                     plot,
@@ -1963,19 +1974,19 @@ impl Canvas {
         }
         let text_topology =
             crate::layout::PreparedTextCensus::structural_address_count(&requirements)
-                .map_err(|error| Error::Render(format!("prepared canvas text census: {error}")))?;
+                .map_err(|error| Error::from(error).with_prefix("prepared canvas text census"))?;
         let mut scalar_presence = prepared_stage.reserve_scalar_presence_map()?;
         let census = crate::layout::PreparedTextCensus::materialize(
             requirements,
             Some(prepared_stage),
             Some(&mut scalar_presence),
         )
-        .map_err(|error| Error::Render(format!("prepared canvas text census: {error}")))?;
+        .map_err(|error| Error::from(error).with_prefix("prepared canvas text census"))?;
         if census.counts.structural_addresses != text_topology {
             return Err(Error::Render(format!(
                 "prepared canvas text topology counted {text_topology} addresses but materialized {}",
                 census.counts.structural_addresses
-            )));
+            ).into()));
         }
         Ok((census, scalar_presence))
     }
@@ -2485,9 +2496,10 @@ impl Canvas {
                         round,
                     )? != expected
                     {
-                        return Err(Error::Data(format!(
-                            "canvas row {row} category domains differ across panels"
-                        )));
+                        return Err(Error::Data(
+                            format!("canvas row {row} category domains differ across panels")
+                                .into(),
+                        ));
                     }
                 }
             }

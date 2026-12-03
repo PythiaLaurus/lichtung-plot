@@ -61,7 +61,7 @@ pub(crate) fn layout_axis_ticks<'a>(
             let mut label = String::new();
             label
                 .try_reserve_exact(source.len())
-                .map_err(|error| Error::Render(error.to_string()))?;
+                .map_err(|error| Error::Render(error.to_string().into()))?;
             label.push_str(source);
             retained.push(AxisTick::new(position, label));
         }

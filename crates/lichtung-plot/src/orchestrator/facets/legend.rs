@@ -38,12 +38,11 @@ pub(super) fn prepare_discrete_guide(
             crate::layout::interior::guide::observed_color_levels(source, &inputs.panels)?;
         let raw = source
             .data_column(column)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}")))?;
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}").into()))?;
         let crate::data::DataColumn::Category(values) = raw else {
-            return Err(Error::Data(format!(
-                "facet hue: value {:?} must be categorical",
-                raw.name()
-            )));
+            return Err(Error::Data(
+                format!("facet hue: value {:?} must be categorical", raw.name()).into(),
+            ));
         };
         let values = crate::data::strict_source_strings(values, None, "facet hue")?;
         let levels = crate::data::source::source_levels(&values)?;
@@ -260,7 +259,7 @@ pub(super) fn resolve_shared_facet_axis(
                 return Err(Error::Render(format!(
                     "fixed facet {} axis requires identical categorical levels and ordering in every panel; use a free scale or provide complete panel data",
                     if x_axis { "x" } else { "y" }
-                )));
+                ).into()));
             }
         }
         return Ok(None);

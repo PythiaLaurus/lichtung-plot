@@ -433,7 +433,7 @@ pub(crate) fn prepare(
                 categories[index],
                 group,
                 source_row
-            )));
+            ).into()));
         }
 
         let category_index =
@@ -491,7 +491,7 @@ fn resolved_level_index(
         .ok_or_else(|| {
             Error::Data(format!(
                 "dumbbell: normalized {dimension} {value:?} at source row {source_row} is absent from the resolved {dimension} order"
-            ))
+            ).into())
         })
 }
 

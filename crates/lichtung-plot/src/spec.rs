@@ -304,7 +304,7 @@ fn validate_heatmap_annotation_label(value: &str, role: &str) -> Result<(), crat
     if value.is_empty() || value.trim() != value || value.chars().any(char::is_control) {
         return Err(crate::Error::Data(format!(
             "heatmap fully-null row annotation {role} must be nonempty, trimmed, and contain no control characters"
-        )));
+        ).into()));
     }
     Ok(())
 }

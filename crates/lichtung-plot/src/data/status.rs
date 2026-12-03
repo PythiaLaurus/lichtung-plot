@@ -36,7 +36,9 @@ impl EstimateStatusBinding {
             |(slot, value)| match value {
                 Some(true) => Ok(EstimateStatus::Estimated),
                 Some(false) => Ok(EstimateStatus::NotEstimable),
-                None => Err(Error::Data(format!("missing Boolean at slot {slot}"))),
+                None => Err(Error::Data(
+                    format!("missing Boolean at slot {slot}").into(),
+                )),
             },
         ))?;
         Ok(Self {
@@ -56,17 +58,18 @@ impl EstimateStatusBinding {
             }))?;
         let statuses =
             super::source::collect_source(values.iter().enumerate().map(|(slot, value)| {
-                let key =
-                    value.ok_or_else(|| Error::Data(format!("missing category at slot {slot}")))?;
+                let key = value.ok_or_else(|| {
+                    Error::Data(format!("missing category at slot {slot}").into())
+                })?;
                 let mut matches = mapping.iter().filter(|(raw, _)| raw == key);
                 let status = matches
                     .next()
                     .ok_or_else(|| {
-                        Error::Data(format!("unmapped category {key:?} at slot {slot}"))
+                        Error::Data(format!("unmapped category {key:?} at slot {slot}").into())
                     })?
                     .1;
                 if matches.next().is_some() {
-                    return Err(Error::Data(format!("duplicate mapping for {key:?}")));
+                    return Err(Error::Data(format!("duplicate mapping for {key:?}").into()));
                 }
                 Ok(status)
             }))?;

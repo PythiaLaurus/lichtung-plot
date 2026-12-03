@@ -46,14 +46,15 @@ impl RaincloudGeometry {
         self.validate_columns()?;
         let mut index = HashMap::new();
         index.try_reserve(self.category.len()).map_err(|error| {
-            Error::Render(format!("raincloud group index reservation: {error}"))
+            Error::Render(format!("raincloud group index reservation: {error}").into())
         })?;
         let mut groups = collect_source((0..self.category.len()).map(|row| {
             let key = group_key(&self.category, self.hue.as_ref(), row)?;
             if index.insert(key, row).is_some() {
-                return Err(Error::Data(format!(
-                    "raincloud geometry contains duplicate category-hue identity {key:?}"
-                )));
+                return Err(Error::Data(
+                    format!("raincloud geometry contains duplicate category-hue identity {key:?}")
+                        .into(),
+                ));
             }
             Ok(RaincloudRows {
                 density: Vec::new(),
@@ -63,18 +64,20 @@ impl RaincloudGeometry {
         for row in 0..self.density_category.len() {
             let key = group_key(&self.density_category, self.density_hue.as_ref(), row)?;
             let group = index.get(&key).ok_or_else(|| {
-                Error::Data(format!(
-                    "raincloud density row {row} names an unknown summary group {key:?}"
-                ))
+                Error::Data(
+                    format!("raincloud density row {row} names an unknown summary group {key:?}")
+                        .into(),
+                )
             })?;
             retain_row(&mut groups[*group].density, row)?;
         }
         for row in 0..self.point_category.len() {
             let key = group_key(&self.point_category, self.point_hue.as_ref(), row)?;
             let group = index.get(&key).ok_or_else(|| {
-                Error::Data(format!(
-                    "raincloud point row {row} names an unknown summary group {key:?}"
-                ))
+                Error::Data(
+                    format!("raincloud point row {row} names an unknown summary group {key:?}")
+                        .into(),
+                )
             })?;
             retain_row(&mut groups[*group].points, row)?;
         }
@@ -141,9 +144,9 @@ impl RaincloudGeometry {
             }
         }
         if self.category.is_empty() || self.category.len() > MAX_GROUPS {
-            return Err(Error::Data(format!(
-                "raincloud geometry requires 1..={MAX_GROUPS} summary groups"
-            )));
+            return Err(Error::Data(
+                format!("raincloud geometry requires 1..={MAX_GROUPS} summary groups").into(),
+            ));
         }
         if self.density_category.len() > MAX_DENSITY || self.point_category.len() > MAX_POINTS {
             return Err(Error::Data(
@@ -155,7 +158,7 @@ impl RaincloudGeometry {
 
     fn validate_group(&self, row: usize, group: &RaincloudRows) -> Result<(f64, f64), Error> {
         if group.density.len() < 2 || group.density.len() > MAX_DENSITY_PER_GROUP {
-            return Err(Error::Data(format!("raincloud geometry group {row} requires 2..={MAX_DENSITY_PER_GROUP} density points")));
+            return Err(Error::Data(format!("raincloud geometry group {row} requires 2..={MAX_DENSITY_PER_GROUP} density points").into()));
         }
         let mut previous = None;
         let mut positive = false;
@@ -163,20 +166,21 @@ impl RaincloudGeometry {
             let y = finite(&self.density_y, point, "raincloud density y")?;
             let width = finite(&self.normalized_width, point, "raincloud density width")?;
             if !(0.0..=1.0).contains(&width) {
-                return Err(Error::Data(format!(
-                    "raincloud geometry group {row} requires normalized width in [0, 1]"
-                )));
+                return Err(Error::Data(
+                    format!("raincloud geometry group {row} requires normalized width in [0, 1]")
+                        .into(),
+                ));
             }
             if previous.is_some_and(|previous| y <= previous) {
-                return Err(Error::Data(format!("raincloud geometry group {row} density y coordinates must be strictly increasing")));
+                return Err(Error::Data(format!("raincloud geometry group {row} density y coordinates must be strictly increasing").into()));
             }
             previous = Some(y);
             positive |= width > 0.0;
         }
         if !positive {
-            return Err(Error::Data(format!(
-                "raincloud geometry group {row} requires a positive density width"
-            )));
+            return Err(Error::Data(
+                format!("raincloud geometry group {row} requires a positive density width").into(),
+            ));
         }
         let q1 = finite(&self.q1, row, "raincloud q1")?;
         let median = finite(&self.median, row, "raincloud median")?;
@@ -190,14 +194,17 @@ impl RaincloudGeometry {
             )?,
         );
         if q1 > median || median > q3 || q1 < support.0 || q3 > support.1 {
-            return Err(Error::Data(format!(
+            return Err(Error::Data(
+                format!(
                 "raincloud geometry group {row} requires q1 <= median <= q3 within density support"
-            )));
+            )
+                .into(),
+            ));
         }
         if group.points.is_empty() {
-            return Err(Error::Data(format!(
-                "raincloud geometry group {row} requires at least one raw point"
-            )));
+            return Err(Error::Data(
+                format!("raincloud geometry group {row} requires at least one raw point").into(),
+            ));
         }
         for &point in &group.points {
             let y = finite(&self.point_y, point, "raincloud point y")?;
@@ -207,14 +214,20 @@ impl RaincloudGeometry {
                 "raincloud normalized strip coordinate",
             )?;
             if !(0.0..=1.0).contains(&strip) {
-                return Err(Error::Data(format!(
+                return Err(Error::Data(
+                    format!(
                     "raincloud geometry group {row} requires normalized strip coordinate in [0, 1]"
-                )));
+                )
+                    .into(),
+                ));
             }
             if !(support.0..=support.1).contains(&y) {
-                return Err(Error::Data(format!(
+                return Err(Error::Data(
+                    format!(
                     "raincloud geometry group {row} raw point {point} lies outside density support"
-                )));
+                )
+                    .into(),
+                ));
             }
         }
         Ok(support)

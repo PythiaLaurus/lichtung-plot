@@ -81,7 +81,7 @@ impl CanonicalCoordinate {
     pub(crate) fn nonnegative_length(value: f64, context: &str) -> Result<Self, Error> {
         let length = Self::from_f64(value, CoordinatePrecision::CssQuantum, context)?;
         if value < 0.0 || (value > 0.0 && length.units() == 0) {
-            return Err(Error::Render(format!("{context} must be nonnegative and its positive extent must not collapse at 1/1024 CSS-pixel coordinate precision")));
+            return Err(Error::Render(format!("{context} must be nonnegative and its positive extent must not collapse at 1/1024 CSS-pixel coordinate precision").into()));
         }
         Ok(length)
     }
@@ -96,15 +96,15 @@ impl CanonicalCoordinate {
             SPATIAL_CONVERSIONS.with(|count| count.set(count.get() + 1));
             return Ok(Self {
                 units: crate::layout::kernel::nearest_spatial_quanta(value)
-                    .map_err(|error| Error::Render(format!("{context}: {error}")))?,
+                    .map_err(|error| Error::Render(format!("{context}: {error}").into()))?,
                 precision,
                 negative_zero: false,
             });
         }
         if !value.is_finite() {
-            return Err(Error::Render(format!(
-                "{context} must be finite; got {value}"
-            )));
+            return Err(Error::Render(
+                format!("{context} must be finite; got {value}").into(),
+            ));
         }
 
         let decimals = precision.decimals();
@@ -114,53 +114,63 @@ impl CanonicalCoordinate {
             len: 0,
         };
         write!(scratch, "{value:.decimals$}")
-            .map_err(|_| Error::Render(format!("{context} coordinate spelling overflow")))?;
-        let spelling = std::str::from_utf8(&scratch.bytes[..scratch.len])
-            .map_err(|_| Error::Render(format!("{context} coordinate spelling is not UTF-8")))?;
+            .map_err(|_| Error::Render(format!("{context} coordinate spelling overflow").into()))?;
+        let spelling = std::str::from_utf8(&scratch.bytes[..scratch.len]).map_err(|_| {
+            Error::Render(format!("{context} coordinate spelling is not UTF-8").into())
+        })?;
         let negative = spelling.starts_with('-');
         let unsigned = spelling.strip_prefix('-').unwrap_or(spelling);
         let (whole, fraction) = if decimals == 0 {
             (unsigned, "")
         } else {
             unsigned.split_once('.').ok_or_else(|| {
-                Error::Render(format!(
+                Error::Render(
+                    format!(
                     "{context} is not representable at {decimals}-decimal precision; got {value}"
-                ))
+                )
+                    .into(),
+                )
             })?
         };
         if fraction.len() != decimals {
-            return Err(Error::Render(format!(
-                "{context} is not representable at {decimals}-decimal precision; got {value}"
-            )));
+            return Err(Error::Render(
+                format!(
+                    "{context} is not representable at {decimals}-decimal precision; got {value}"
+                )
+                .into(),
+            ));
         }
 
         let whole = whole.parse::<i128>().map_err(|_| {
-            Error::Render(format!(
-                "{context} exceeds the signed coordinate range; got {value}"
-            ))
+            Error::Render(
+                format!("{context} exceeds the signed coordinate range; got {value}").into(),
+            )
         })?;
         let fraction = if fraction.is_empty() {
             0
         } else {
             fraction.parse::<i128>().map_err(|_| {
-                Error::Render(format!(
+                Error::Render(
+                    format!(
                     "{context} is not representable at {decimals}-decimal precision; got {value}"
-                ))
+                )
+                    .into(),
+                )
             })?
         };
         let magnitude = whole
             .checked_mul(i128::from(precision.scale()))
             .and_then(|units| units.checked_add(fraction))
             .ok_or_else(|| {
-                Error::Render(format!(
-                    "{context} exceeds the signed coordinate range; got {value}"
-                ))
+                Error::Render(
+                    format!("{context} exceeds the signed coordinate range; got {value}").into(),
+                )
             })?;
         let signed = if negative { -magnitude } else { magnitude };
         let units = i64::try_from(signed).map_err(|_| {
-            Error::Render(format!(
-                "{context} exceeds the signed coordinate range; got {value}"
-            ))
+            Error::Render(
+                format!("{context} exceeds the signed coordinate range; got {value}").into(),
+            )
         })?;
 
         Self::from_units(units, precision, units == 0 && negative, context)
@@ -175,7 +185,7 @@ impl CanonicalCoordinate {
         let canvas_reserve = i64::from(u32::MAX)
             .checked_mul(precision.scale())
             .ok_or_else(|| {
-                Error::Render(format!("{context} exceeds the signed coordinate range"))
+                Error::Render(format!("{context} exceeds the signed coordinate range").into())
             })?;
         let limit = MAX_EXACT_UNITS - canvas_reserve;
         Self::from_units_with_limit(units, precision, negative_zero, context, limit)
@@ -204,9 +214,10 @@ impl CanonicalCoordinate {
         limit: i64,
     ) -> Result<Self, Error> {
         if units.unsigned_abs() > limit.unsigned_abs() {
-            return Err(Error::Render(format!(
-                "{context} exceeds the exactly representable signed coordinate range"
-            )));
+            return Err(Error::Render(
+                format!("{context} exceeds the exactly representable signed coordinate range")
+                    .into(),
+            ));
         }
         Ok(Self {
             units,
@@ -259,13 +270,15 @@ impl CanonicalCoordinate {
         operation: fn(i128, i128) -> Option<i128>,
     ) -> Result<Self, Error> {
         if self.precision != other.precision {
-            return Err(Error::Render(format!(
-                "{context} mixes incompatible coordinate precision"
-            )));
+            return Err(Error::Render(
+                format!("{context} mixes incompatible coordinate precision").into(),
+            ));
         }
         let units = operation(i128::from(self.units), i128::from(other.units))
             .and_then(|units| i64::try_from(units).ok())
-            .ok_or_else(|| Error::Render(format!("{context} exceeds signed coordinate range")))?;
+            .ok_or_else(|| {
+                Error::Render(format!("{context} exceeds signed coordinate range").into())
+            })?;
         Self::from_derived_units(units, self.precision, context)
     }
 }
@@ -343,7 +356,7 @@ pub(crate) fn canonical_points(
     let mut converted = Vec::new();
     converted
         .try_reserve_exact(points.len())
-        .map_err(|error| Error::Render(format!("{context} point reservation: {error}")))?;
+        .map_err(|error| Error::Render(format!("{context} point reservation: {error}").into()))?;
     for point in canonical_points_iter(points, context) {
         converted.push(point?);
     }
@@ -360,10 +373,13 @@ pub(crate) fn canonical_points_iter<'a>(
         .enumerate()
         .map(move |(index, point)| {
             if !point.x.is_finite() || !point.y.is_finite() {
-                return Err(Error::Render(format!(
-                    "{context} point {index} must contain finite coordinates; got ({}, {})",
-                    point.x, point.y
-                )));
+                return Err(Error::Render(
+                    format!(
+                        "{context} point {index} must contain finite coordinates; got ({}, {})",
+                        point.x, point.y
+                    )
+                    .into(),
+                ));
             }
             CanonicalPoint::from_raw(
                 point,
@@ -378,7 +394,7 @@ pub(crate) fn canonical_line_points(points: &[Point2D]) -> Result<Vec<CanonicalP
     let mut indices = Vec::new();
     indices
         .try_reserve_exact(points.len())
-        .map_err(|error| Error::Render(format!("line validation reservation: {error}")))?;
+        .map_err(|error| Error::Render(format!("line validation reservation: {error}").into()))?;
     indices.extend(0..points.len());
     validate_line_geometry(points, &converted, &mut indices)?;
     Ok(converted)
@@ -406,7 +422,7 @@ pub(crate) fn validate_line_geometry(
     if let Some(pair) = conflict {
         let (first_index, second_index) = (pair[0], pair[1]);
         let (first, second) = (points[first_index], points[second_index]);
-        return Err(Error::Render(format!("line distinct points {first_index} ({}, {}) and {second_index} ({}, {}) collapse at 1/1024 CSS-pixel coordinate precision", first.x, first.y, second.x, second.y)));
+        return Err(Error::Render(format!("line distinct points {first_index} ({}, {}) and {second_index} ({}, {}) collapse at 1/1024 CSS-pixel coordinate precision", first.x, first.y, second.x, second.y).into()));
     }
     Ok(())
 }
@@ -435,7 +451,7 @@ pub(crate) fn validate_polygon_geometry(
             return Err(Error::Render(format!(
                 "polygon distinct adjacent points {index} ({}, {}) and {next} ({}, {}) collapse at 1/1024 CSS-pixel coordinate precision",
                 points[index].x, points[index].y, points[next].x, points[next].y
-            )));
+            ).into()));
         }
     }
     let raw_distinct = distinct_up_to_three(
@@ -479,7 +495,7 @@ pub(crate) fn canonical_triangles(
     let mut converted = Vec::new();
     converted
         .try_reserve_exact(points.len())
-        .map_err(|error| Error::Render(format!("triangle reservation: {error}")))?;
+        .map_err(|error| Error::Render(format!("triangle reservation: {error}").into()))?;
     for (index, point) in points.iter().copied().enumerate() {
         converted.push(canonical_triangle(point, radius, index)?);
     }
@@ -513,7 +529,7 @@ pub(crate) fn canonical_triangle(
             if !same_finite_point(raw[i], raw[j]) && result[i].same_position(result[j]) {
                 return Err(Error::Render(format!(
                     "triangle {index} distinct points collapse at 1/1024 CSS-pixel coordinate precision"
-                )));
+                ).into()));
             }
         }
     }
@@ -618,7 +634,7 @@ fn canonical_panel_rect(
     {
         return Err(Error::Render(format!(
             "{context} must have finite coordinates and finite positive width and height; got {region:?}"
-        )));
+        ).into()));
     }
     canonical_rect(
         region.x0, region.y1, width, height, precision, context, true,
@@ -646,14 +662,17 @@ fn canonical_rect(
         || (require_positive && (width.units() <= 0 || height.units() <= 0))
         || (!require_positive && (width.units() < 0 || height.units() < 0))
     {
-        return Err(Error::Render(format!(
-            "{context} positive extent collapses at {} coordinate precision",
-            if precision == CoordinatePrecision::CssQuantum {
-                "1/1024 CSS-pixel".into()
-            } else {
-                format!("{}-decimal", precision.decimals())
-            }
-        )));
+        return Err(Error::Render(
+            format!(
+                "{context} positive extent collapses at {} coordinate precision",
+                if precision == CoordinatePrecision::CssQuantum {
+                    "1/1024 CSS-pixel".into()
+                } else {
+                    format!("{}-decimal", precision.decimals())
+                }
+            )
+            .into(),
+        ));
     }
     let right = left.checked_add(width, format_args!("{context} right edge"))?;
     let bottom = top.checked_sub(height, format_args!("{context} bottom edge"))?;
@@ -690,7 +709,7 @@ pub(crate) fn canonical_gradient(
     let mut converted_stops = Vec::new();
     converted_stops
         .try_reserve_exact(stops.len())
-        .map_err(|error| Error::Render(format!("gradient stop reservation: {error}")))?;
+        .map_err(|error| Error::Render(format!("gradient stop reservation: {error}").into()))?;
     let (bounds, start, end) = visit_canonical_gradient(bounds, start, end, stops, |stop| {
         converted_stops.push(stop);
     })?;
@@ -736,27 +755,36 @@ pub(crate) fn visit_canonical_gradient(
         ));
     }
     if stops.len() < 2 {
-        return Err(Error::Render(format!(
-            "linear gradient requires at least two stops; got {}",
-            stops.len()
-        )));
+        return Err(Error::Render(
+            format!(
+                "linear gradient requires at least two stops; got {}",
+                stops.len()
+            )
+            .into(),
+        ));
     }
     for (index, stop) in stops.iter().enumerate() {
         if !stop.offset.is_finite() || !(0.0..=1.0).contains(&stop.offset) {
-            return Err(Error::Render(format!(
-                "linear gradient stop {index} offset must be finite and in [0, 1]; got {}",
-                stop.offset
-            )));
+            return Err(Error::Render(
+                format!(
+                    "linear gradient stop {index} offset must be finite and in [0, 1]; got {}",
+                    stop.offset
+                )
+                .into(),
+            ));
         }
     }
     if stops[0].offset.to_bits() != 0.0_f64.to_bits()
         || stops[stops.len() - 1].offset.to_bits() != 1.0_f64.to_bits()
     {
-        return Err(Error::Render(format!(
-            "linear gradient stops must begin at 0 and end at 1; got {}..{}",
-            stops[0].offset,
-            stops[stops.len() - 1].offset
-        )));
+        return Err(Error::Render(
+            format!(
+                "linear gradient stops must begin at 0 and end at 1; got {}..{}",
+                stops[0].offset,
+                stops[stops.len() - 1].offset
+            )
+            .into(),
+        ));
     }
     for (index, pair) in stops.windows(2).enumerate() {
         if pair[0].offset >= pair[1].offset {
@@ -765,7 +793,7 @@ pub(crate) fn visit_canonical_gradient(
                 index + 1,
                 pair[0].offset,
                 pair[1].offset
-            )));
+            ).into()));
         }
     }
 
@@ -855,23 +883,26 @@ pub(crate) fn canonical_rounded_rect(
     {
         return Err(Error::Render(format!(
             "rounded rectangle must contain finite geometry; got ({x}, {y}, {width}, {height}, {radius})"
-        )));
+        ).into()));
     }
     if width < 0.0 || height < 0.0 || radius < 0.0 {
         return Err(Error::Render(format!(
             "rounded rectangle dimensions and radius must be non-negative; got ({width}, {height}, {radius})"
-        )));
+        ).into()));
     }
     let top = y + height;
     if !(x + width).is_finite() || !top.is_finite() {
-        return Err(Error::Render(format!(
-            "rounded rectangle far edges must be finite; got ({x}, {y}, {width}, {height})"
-        )));
+        return Err(Error::Render(
+            format!(
+                "rounded rectangle far edges must be finite; got ({x}, {y}, {width}, {height})"
+            )
+            .into(),
+        ));
     }
     if radius > width / 2.0 || radius > height / 2.0 {
         return Err(Error::Render(format!(
             "rounded rectangle radius must not exceed half either extent; got radius {radius} for {width}x{height}"
-        )));
+        ).into()));
     }
 
     let rect = canonical_rect(
@@ -919,10 +950,13 @@ pub(crate) fn canonical_bracket(
     .iter()
     .any(|value| !value.is_finite())
     {
-        return Err(Error::Render(format!(
-            "significance bracket must contain finite coordinates; got ({}, {}, {})",
-            bracket.x_left, bracket.x_right, bracket.y
-        )));
+        return Err(Error::Render(
+            format!(
+                "significance bracket must contain finite coordinates; got ({}, {}, {})",
+                bracket.x_left, bracket.x_right, bracket.y
+            )
+            .into(),
+        ));
     }
     if same_finite_coordinate(bracket.x_left, bracket.x_right) {
         return Err(Error::Render(

@@ -133,7 +133,7 @@ impl Layer {
 
     /// Read the actual original value of a bound role.
     pub fn values(&self, selector: impl Into<DataSelector>) -> Result<DataValue> {
-        data::select_value(self.data_values(), selector.into())
+        data::select_value(&self.data_values(), selector.into())
     }
 
     /// Read an actual unique numeric vector.

@@ -143,9 +143,9 @@ fn hex_channels(value: &str, alpha_allowed: bool) -> Result<[u8; 4]> {
         } else {
             "#RRGGBB"
         };
-        return Err(Error::Data(format!(
-            "color must be ASCII hex in exactly {syntax} form; got {value:?}"
-        )));
+        return Err(Error::Data(
+            format!("color must be ASCII hex in exactly {syntax} form; got {value:?}").into(),
+        ));
     }
     let mut channels = [0, 0, 0, 255];
     for (channel, digits) in channels.iter_mut().zip(bytes[1..].chunks_exact(2)) {

@@ -377,9 +377,9 @@ pub(crate) fn prepare(
             .map(|pair| pair[1])
             .min_by_key(|(_, index)| *index)
         {
-            return Err(Error::Data(format!(
-                "raincloud: duplicate source-row identity {row}"
-            )));
+            return Err(Error::Data(
+                format!("raincloud: duplicate source-row identity {row}").into(),
+            ));
         }
     }
 
@@ -396,9 +396,9 @@ pub(crate) fn prepare(
             (lo.min(v), hi.max(v))
         });
     if data_y_min >= data_y_max {
-        return Err(Error::Data(format!(
-            "{family}: data has zero variance (all y values are equal)"
-        )));
+        return Err(Error::Data(
+            format!("{family}: data has zero variance (all y values are equal)").into(),
+        ));
     }
 
     let extent_groups = crate::data::source::collect_source(sample.groups.iter().map(|group| {
@@ -406,7 +406,7 @@ pub(crate) fn prepare(
     }))?;
 
     let support_range = kde_support_range(extent_groups.iter().map(Vec::as_slice), 2.0)
-        .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support")))?;
+        .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support").into()))?;
     let grid = crate::data::source::collect_source((0..64).map(|k| {
         // The zero-density seam must share the exact retained support end,
         // including when the parent assigns that end as a display limit.

@@ -143,7 +143,7 @@ fn source_free_pair_outlives_source_and_restores_validated_lookup() {
         Scatter::from_parts_with_data(plot.clone(), metadata.clone(), longer.view()).unwrap();
     assert!(matches!(
         restored.hue(0usize),
-        Err(AdapterError::Binding { role: "hue", .. })
+        Err(AdapterError::Native(crate::Error::Data(_)))
     ));
     let lookup = array![["a"], ["b"]];
     let restored = Scatter::from_parts_with_data(plot, metadata, lookup.view())
@@ -190,7 +190,7 @@ fn restored_policy_caches_keep_replacements_and_native_validation() {
     // generated one. Nullable facet applicability remains a native error.
     let native: Plot<kind::Line> = adapted.into();
     assert!(
-        matches!(native.preflight(), Err(crate::Error::Data(detail)) if detail.contains("facet") && detail.contains("null"))
+        matches!(native.preflight(), Err(crate::Error::Data(detail)) if detail.message().contains("facet") && detail.message().contains("null"))
     );
 }
 

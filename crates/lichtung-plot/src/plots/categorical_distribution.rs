@@ -85,12 +85,15 @@ impl PreparedDistribution {
             })?;
             let source = chart
                 .data_column(column)
-                .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}")))?;
+                .ok_or_else(|| Error::Data(format!("unknown semantic value {column:?}").into()))?;
             let crate::data::DataColumn::Category(values) = source else {
-                return Err(Error::Data(format!(
-                    "distribution color domain: value {:?} must be categorical",
-                    source.name()
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "distribution color domain: value {:?} must be categorical",
+                        source.name()
+                    )
+                    .into(),
+                ));
             };
             let raw =
                 crate::data::strict_source_strings(values, None, "distribution color domain")?;

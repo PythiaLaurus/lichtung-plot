@@ -197,9 +197,7 @@ pub(crate) fn measure(
             if let FitOutcome::Measured(plan) = outcome {
                 return finish(plan);
             }
-            let lower = trace
-                .lower()
-                .map_err(|error| Error::Render(error.to_string()))?;
+            let lower = trace.lower().map_err(Error::from)?;
             if lower <= minimum {
                 break;
             }
@@ -464,12 +462,8 @@ fn nominal_height_evidence(
     }
     Ok(metric.unwrap_or(ExactRational::ZERO))
 }
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Result::map_err adapter consumes the failed metric"
-)]
 fn metric_error(error: TextPlanError) -> Error {
-    Error::Render(format!("font fit metric evidence: {error}"))
+    Error::from(error).with_prefix("font fit metric evidence")
 }
 
 #[expect(

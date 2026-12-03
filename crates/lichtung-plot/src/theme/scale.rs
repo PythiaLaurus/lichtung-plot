@@ -56,7 +56,7 @@ impl ContinuousColorScale {
                 center - *value
             };
             if !distance.is_finite() {
-                return Err(Error::Data(format!("{family}: cannot form a finite symmetric diverging domain around center {center}; set explicit color limits containing the center")));
+                return Err(Error::Data(format!("{family}: cannot form a finite symmetric diverging domain around center {center}; set explicit color limits containing the center").into()));
             }
             radius = radius.max(distance);
         }
@@ -66,7 +66,7 @@ impl ContinuousColorScale {
         let minimum = center - radius;
         let maximum = center + radius;
         if !minimum.is_finite() || !maximum.is_finite() || minimum >= center || maximum <= center {
-            return Err(Error::Data(format!("{family}: symmetric diverging domain around center {center} exceeds finite f64 bounds; set explicit color limits containing the center")));
+            return Err(Error::Data(format!("{family}: symmetric diverging domain around center {center} exceeds finite f64 bounds; set explicit color limits containing the center").into()));
         }
         ColorDomain::exact(minimum, maximum)
     }
@@ -86,10 +86,13 @@ struct CachedPalette {
 impl QualitativePalette {
     pub(crate) fn validate_capacity(&self, required: usize) -> Result<(), Error> {
         if self.capacity() == PaletteCapacity::Fixed && self.colors().len() < required {
-            return Err(Error::Data(format!(
-                "fixed categorical palette has {} colors for {required} used identities",
-                self.colors().len(),
-            )));
+            return Err(Error::Data(
+                format!(
+                    "fixed categorical palette has {} colors for {required} used identities",
+                    self.colors().len(),
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -195,9 +198,12 @@ impl CategoryColors {
                 return Ok(self.colors[index].as_rgb());
             }
         }
-        Err(Error::Data(format!(
+        Err(Error::Data(
+            format!(
             "used categorical color identity {raw_identity:?} is absent from the prepared domain"
-        )))
+        )
+            .into(),
+        ))
     }
 
     #[cfg(test)]

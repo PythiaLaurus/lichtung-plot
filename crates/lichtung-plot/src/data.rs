@@ -263,6 +263,7 @@ pub(crate) struct PlotData<'src, 'op> {
     rows: Option<&'op [usize]>,
     diagnostic_rows: DiagnosticRows<'src, 'op>,
     numeric_facet: Option<&'op crate::layout::FacetCell>,
+    scope: &'op crate::orchestrator::registration::Scope,
     operation: &'op crate::font::canonical::OperationContext,
     row_source: &'op source::RowSourceContext<'src>,
 }
@@ -300,6 +301,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
             rows,
             diagnostic_rows,
             numeric_facet: scope.numeric_owner.facet.as_ref(),
+            scope,
             operation,
             row_source,
         })
@@ -338,7 +340,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
         SOURCE_COLUMN_READS.with(|calls| calls.set(calls.get() + 1));
         self.source
             .data_column(key)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}")))
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))
     }
 
     pub(crate) fn height(self) -> usize {
@@ -348,6 +350,41 @@ impl<'src, 'op> PlotData<'src, 'op> {
 
     pub(crate) const fn is_full_plot(self) -> bool {
         self.rows.is_none()
+    }
+
+    fn member_context(
+        self,
+        row: usize,
+        binding: RawKey,
+        column: &str,
+    ) -> crate::errors::ErrorContext {
+        use crate::{
+            elements::LayerSlot,
+            errors::{ErrorContext, OperationPhase},
+            layout::PanelPath,
+        };
+        let mut panel = PanelPath::root();
+        if let Some((row, column)) = self.scope.numeric_owner.canvas {
+            panel = panel.panel(row, column);
+        }
+        if let Some(facet) = self.numeric_facet {
+            panel = panel.facet(facet.clone());
+        }
+        let member = if self.source.source_row_map().is_some() {
+            MemberAddress::RowId(self.source_row(row))
+        } else {
+            MemberAddress::Slot(self.row_index(row))
+        };
+        let mut context = ErrorContext::new()
+            .with_operation(OperationPhase::Prepare)
+            .with_panel(panel)
+            .with_layer(LayerSlot::Primary)
+            .with_member(member)
+            .with_binding(binding);
+        if let Some(role) = self.source.column_role(column) {
+            context = context.with_role(role);
+        }
+        context
     }
 
     pub(crate) fn source_row(self, local_row: usize) -> usize {
@@ -373,7 +410,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
                     Error::Data(format!(
                         "estimate status values are shorter than the aligned plot input at source row {}",
                         self.source_row(row)
-                    ))
+                    ).into())
                 })
             }))
             .map(Some)
@@ -393,9 +430,9 @@ impl<'src, 'op> PlotData<'src, 'op> {
         local_row: usize,
     ) -> Result<Option<crate::alpha::ResolvedAlpha>, Error> {
         if local_row >= self.height() {
-            return Err(Error::Data(format!(
-                "alpha local row {local_row} is outside the selected input"
-            )));
+            return Err(Error::Data(
+                format!("alpha local row {local_row} is outside the selected input").into(),
+            ));
         }
         alpha.observation(self.row_index(local_row), self.source_row(local_row))
     }
@@ -445,24 +482,42 @@ pub(crate) fn strict_finite_f64(
     plot: &str,
 ) -> Result<Vec<f64>, Error> {
     let DataColumn::Numeric(values) = data.column(column)? else {
-        return Err(Error::Data(format!(
-            "{plot}: value {:?} must be numeric",
-            data.column(column)?.name()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: value {:?} must be numeric",
+                data.column(column)?.name()
+            )
+            .into(),
+        ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
         match values.get(data.row_index(row)) {
             Some(Some(value)) if value.is_finite() => Ok(value),
-            Some(Some(value)) => Err(Error::Data(format!(
-                "{plot}: value {:?} contains non-finite value {value} at source row {}",
-                values.name(),
-                data.source_row(row)
-            ))),
-            Some(None) => Err(Error::Data(format!(
-                "{plot}: value {:?} contains null at source row {}",
-                values.name(),
-                data.source_row(row)
-            ))),
+            Some(value) => {
+                use crate::errors::{Diagnostic, DiagnosticKind};
+                let status = value.map_or_else(
+                    || "null".to_owned(),
+                    |value| format!("non-finite value {value}"),
+                );
+                let binding = values
+                    .field_key()
+                    .cloned()
+                    .unwrap_or_else(|| RawKey::from(values.name()));
+                Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::InvalidValue {
+                            value: value.map(RawKey::Float),
+                            constraint: "present finite numeric value".to_owned(),
+                        },
+                        format!(
+                            "{plot}: value {:?} contains {status} at source row {}",
+                            values.name(),
+                            data.source_row(row)
+                        ),
+                    )
+                    .with_context(data.member_context(row, binding, column)),
+                ))
+            }
             None => Err(length_error(plot, values.name(), row)),
         }
     }))
@@ -480,16 +535,22 @@ pub(crate) fn strict_numeric_value(
 ) -> Result<f64, Error> {
     match values.get(row) {
         Some(Some(value)) if value.is_finite() => Ok(value),
-        Some(Some(value)) => Err(Error::Data(format!(
-            "{plot}: value {:?} contains non-finite value {value} at source row {}",
-            values.name(),
-            row
-        ))),
-        Some(None) => Err(Error::Data(format!(
-            "{plot}: value {:?} contains null at source row {}",
-            values.name(),
-            row
-        ))),
+        Some(Some(value)) => Err(Error::Data(
+            format!(
+                "{plot}: value {:?} contains non-finite value {value} at source row {}",
+                values.name(),
+                row
+            )
+            .into(),
+        )),
+        Some(None) => Err(Error::Data(
+            format!(
+                "{plot}: value {:?} contains null at source row {}",
+                values.name(),
+                row
+            )
+            .into(),
+        )),
         None => unreachable!("row is bounded by NumericValues::len"),
     }
 }
@@ -502,10 +563,13 @@ pub(crate) fn strict_category_at<'a>(
 ) -> Result<&'a str, Error> {
     match values.get(input_slot) {
         Some(Some(value)) => Ok(value),
-        Some(None) => Err(Error::Data(format!(
-            "{context}: value {:?} contains null at source row {diagnostic_row}",
-            values.name()
-        ))),
+        Some(None) => Err(Error::Data(
+            format!(
+                "{context}: value {:?} contains null at source row {diagnostic_row}",
+                values.name()
+            )
+            .into(),
+        )),
         None => Err(length_error(context, values.name(), input_slot)),
     }
 }
@@ -521,11 +585,11 @@ pub(crate) fn strict_numeric_at(
         Some(Some(value)) => Err(Error::Data(format!(
             "{context}: value {:?} contains non-finite value {value} at source row {diagnostic_row}",
             values.name()
-        ))),
+        ).into())),
         Some(None) => Err(Error::Data(format!(
             "{context}: value {:?} contains null at source row {diagnostic_row}",
             values.name()
-        ))),
+        ).into())),
         None => Err(length_error(context, values.name(), input_slot)),
     }
 }
@@ -568,7 +632,7 @@ pub(crate) fn strict_source_normalized_strings(
         let normalized = source::normalize_source_string(&value)?;
         if normalized.is_empty() {
             let diagnostic = rows.and_then(|rows| rows.as_slice().get(slot)).copied().unwrap_or(slot);
-            Err(Error::Data(format!("{context}: {role} label is empty after whitespace normalization at source row {diagnostic}")))
+            Err(Error::Data(format!("{context}: {role} label is empty after whitespace normalization at source row {diagnostic}").into()))
         } else {
             Ok(normalized)
         }
@@ -581,19 +645,25 @@ pub(crate) fn nullable_finite_f64(
     plot: &str,
 ) -> Result<Vec<Option<f64>>, Error> {
     let DataColumn::Numeric(values) = data.column(column)? else {
-        return Err(Error::Data(format!(
-            "{plot}: value {:?} must be numeric",
-            data.column(column)?.name()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: value {:?} must be numeric",
+                data.column(column)?.name()
+            )
+            .into(),
+        ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
         match values.get(data.row_index(row)) {
             Some(Some(value)) if value.is_finite() => Ok(Some(value)),
-            Some(Some(value)) => Err(Error::Data(format!(
-                "{plot}: value {:?} contains non-finite value {value} at source row {}",
-                values.name(),
-                data.source_row(row)
-            ))),
+            Some(Some(value)) => Err(Error::Data(
+                format!(
+                    "{plot}: value {:?} contains non-finite value {value} at source row {}",
+                    values.name(),
+                    data.source_row(row)
+                )
+                .into(),
+            )),
             Some(None) => Ok(None),
             None => Err(length_error(plot, values.name(), row)),
         }
@@ -606,19 +676,25 @@ pub(crate) fn strict_bool(
     plot: &str,
 ) -> Result<Vec<bool>, Error> {
     let DataColumn::Boolean(values) = data.column(column)? else {
-        return Err(Error::Data(format!(
-            "{plot}: value {:?} must be Boolean",
-            data.column(column)?.name()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: value {:?} must be Boolean",
+                data.column(column)?.name()
+            )
+            .into(),
+        ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
         match values.get(data.row_index(row)) {
             Some(Some(value)) => Ok(value),
-            Some(None) => Err(Error::Data(format!(
-                "{plot}: value {:?} contains null at source row {}",
-                values.name(),
-                data.source_row(row)
-            ))),
+            Some(None) => Err(Error::Data(
+                format!(
+                    "{plot}: value {:?} contains null at source row {}",
+                    values.name(),
+                    data.source_row(row)
+                )
+                .into(),
+            )),
             None => Err(length_error(plot, values.name(), row)),
         }
     }))
@@ -633,11 +709,14 @@ pub(crate) fn aligned_finite_rows(
     let x = optional_finite_f64(data, x_column, plot)?;
     let y = optional_finite_f64(data, y_column, plot)?;
     if x.len() != y.len() {
-        return Err(Error::Data(format!(
-            "{plot}: aligned value length mismatch {} vs {}",
-            x.len(),
-            y.len()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: aligned value length mismatch {} vs {}",
+                x.len(),
+                y.len()
+            )
+            .into(),
+        ));
     }
     let mut rows = Vec::new();
     crate::data::source::reserve_source(&mut rows, x.len())?;
@@ -657,18 +736,24 @@ fn optional_finite_f64(
     plot: &str,
 ) -> Result<Vec<Option<f64>>, Error> {
     let DataColumn::Numeric(values) = data.column(column)? else {
-        return Err(Error::Data(format!(
-            "{plot}: value {:?} must be numeric",
-            data.column(column)?.name()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: value {:?} must be numeric",
+                data.column(column)?.name()
+            )
+            .into(),
+        ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
         match values.get(data.row_index(row)) {
-            Some(Some(value)) if value.is_infinite() => Err(Error::Data(format!(
-                "{plot}: value {:?} contains infinite value {value} at source row {}",
-                values.name(),
-                data.source_row(row)
-            ))),
+            Some(Some(value)) if value.is_infinite() => Err(Error::Data(
+                format!(
+                    "{plot}: value {:?} contains infinite value {value} at source row {}",
+                    values.name(),
+                    data.source_row(row)
+                )
+                .into(),
+            )),
             Some(Some(value)) if value.is_nan() => Ok(None),
             Some(value) => Ok(value),
             None => Err(length_error(plot, values.name(), row)),
@@ -764,9 +849,12 @@ fn finish_observed_collectives(
         let group = source.legend_group_values().expect("actual group field");
         let hue = source.legend_hue_values().expect("actual hue field");
         let (Some(groups), Some(hues)) = (groups.as_ref(), hues.as_ref()) else {
-            return Err(Error::Data(format!(
-                "{plot}: equal graphical group and hue names require both categorical channels"
-            )));
+            return Err(Error::Data(
+                format!(
+                    "{plot}: equal graphical group and hue names require both categorical channels"
+                )
+                .into(),
+            ));
         };
         if let Some(index) = groups
             .iter()
@@ -777,7 +865,7 @@ fn finish_observed_collectives(
                 "{plot}: graphical group and hue share semantic name {:?} but differ at source row {}",
                 group.original_name(),
                 diagnostic_row(index)
-            )));
+            ).into()));
         }
     }
 
@@ -841,22 +929,28 @@ fn strict_strings_for_rows(
     plot: &str,
 ) -> Result<Vec<String>, Error> {
     let DataColumn::Category(values) = data.column(column)? else {
-        return Err(Error::Data(format!(
-            "{plot}: value {:?} must be categorical",
-            data.column(column)?.name()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: value {:?} must be categorical",
+                data.column(column)?.name()
+            )
+            .into(),
+        ));
     };
-    crate::data::source::collect_source(rows.iter().map(
-        |row| match values.get(data.row_index(*row)) {
+    crate::data::source::collect_source(rows.iter().map(|row| {
+        match values.get(data.row_index(*row)) {
             Some(Some(value)) => crate::data::source::copy_source_string(value),
-            Some(None) => Err(Error::Data(format!(
-                "{plot}: value {:?} contains null at source row {}",
-                values.name(),
-                data.source_row(*row)
-            ))),
+            Some(None) => Err(Error::Data(
+                format!(
+                    "{plot}: value {:?} contains null at source row {}",
+                    values.name(),
+                    data.source_row(*row)
+                )
+                .into(),
+            )),
             None => Err(length_error(plot, values.name(), *row)),
-        },
-    ))
+        }
+    }))
 }
 
 pub(crate) fn collective_channels(
@@ -899,9 +993,12 @@ pub(crate) fn finish_collective_channels(
             .is_some_and(|values| values.len() != row_count)
         || cells.is_some_and(|values| values.len() != row_count)
     {
-        return Err(Error::Data(format!(
-            "{plot}: graphical group, hue, and mark-cell values must align with the plot input"
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: graphical group, hue, and mark-cell values must align with the plot input"
+            )
+            .into(),
+        ));
     }
 
     if let Some(hues_ref) = hues.as_ref() {
@@ -921,7 +1018,7 @@ pub(crate) fn finish_collective_channels(
                     return Err(Error::Data(format!(
                         "{plot}: each collective mark must have exactly one hue; found {seen_hue:?} and {hue:?} at source row {}",
                         diagnostic_row(row)
-                    )));
+                    ).into()));
                 }
             } else {
                 marks.push((cell, group, hue));
@@ -951,12 +1048,11 @@ pub(crate) fn source_collective_channels(
     let strings = |key: &str| {
         let column = source
             .data_column(key)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}")))?;
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))?;
         let DataColumn::Category(values) = column else {
-            return Err(Error::Data(format!(
-                "{context}: value {:?} must be categorical",
-                column.name()
-            )));
+            return Err(Error::Data(
+                format!("{context}: value {:?} must be categorical", column.name()).into(),
+            ));
         };
         strict_source_strings(values, None, context)
     };
@@ -976,12 +1072,11 @@ pub(crate) fn observed_source_collectives(
     let strings = |key: &str| {
         let column = source
             .data_column(key)
-            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}")))?;
+            .ok_or_else(|| Error::Data(format!("unknown semantic value {key:?}").into()))?;
         let DataColumn::Category(values) = column else {
-            return Err(Error::Data(format!(
-                "{context}: value {:?} must be categorical",
-                column.name()
-            )));
+            return Err(Error::Data(
+                format!("{context}: value {:?} must be categorical", column.name()).into(),
+            ));
         };
         strict_source_strings(values, rows, context)
     };
@@ -1022,23 +1117,25 @@ pub(crate) fn explicit_category_order(
     crate::data::source::reserve_source(&mut seen, requested.len())?;
     for level in requested {
         if seen.contains(level) {
-            return Err(Error::Data(format!(
-                "{context}: explicit category order contains duplicate level {level:?}"
-            )));
+            return Err(Error::Data(
+                format!("{context}: explicit category order contains duplicate level {level:?}")
+                    .into(),
+            ));
         }
 
         if !allow_unobserved && !observed.contains(level) {
-            return Err(Error::Data(format!(
-                "{context}: explicit category order contains unknown level {level:?}"
-            )));
+            return Err(Error::Data(
+                format!("{context}: explicit category order contains unknown level {level:?}")
+                    .into(),
+            ));
         }
         seen.push(crate::data::source::copy_source_string(level)?);
     }
     for level in observed {
         if !seen.contains(level) {
-            return Err(Error::Data(format!(
-                "{context}: explicit category order omits observed level {level:?}"
-            )));
+            return Err(Error::Data(
+                format!("{context}: explicit category order omits observed level {level:?}").into(),
+            ));
         }
     }
     if allow_unobserved {
@@ -1053,19 +1150,38 @@ pub(crate) fn strict_strings(
     plot: &str,
 ) -> Result<Vec<String>, Error> {
     let DataColumn::Category(values) = data.column(column)? else {
-        return Err(Error::Data(format!(
-            "{plot}: value {:?} must be categorical",
-            data.column(column)?.name()
-        )));
+        return Err(Error::Data(
+            format!(
+                "{plot}: value {:?} must be categorical",
+                data.column(column)?.name()
+            )
+            .into(),
+        ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
         match values.get(data.row_index(row)) {
             Some(Some(value)) => crate::data::source::copy_source_string(value),
-            Some(None) => Err(Error::Data(format!(
-                "{plot}: value {:?} contains null at source row {}",
-                values.name(),
-                data.source_row(row)
-            ))),
+            Some(None) => {
+                use crate::errors::{Diagnostic, DiagnosticKind};
+                let binding = values
+                    .field_key()
+                    .cloned()
+                    .unwrap_or_else(|| RawKey::from(values.name()));
+                Err(Error::Data(
+                    Diagnostic::new(
+                        DiagnosticKind::InvalidValue {
+                            value: None,
+                            constraint: "present category".to_owned(),
+                        },
+                        format!(
+                            "{plot}: value {:?} contains null at source row {}",
+                            values.name(),
+                            data.source_row(row)
+                        ),
+                    )
+                    .with_context(data.member_context(row, binding, column)),
+                ))
+            }
             None => Err(length_error(plot, values.name(), row)),
         }
     }))
@@ -1084,10 +1200,13 @@ pub(crate) fn strict_normalized_strings(
             .map(|(row, value)| {
                 let normalized = crate::data::source::normalize_source_string(&value)?;
                 if normalized.is_empty() {
-                    Err(Error::Data(format!(
+                    Err(Error::Data(
+                        format!(
                     "{plot}: {role} label is empty after whitespace normalization at source row {}",
                     data.source_row(row)
-                )))
+                )
+                        .into(),
+                    ))
                 } else {
                     Ok(normalized)
                 }
@@ -1106,19 +1225,20 @@ pub(crate) fn min_max(
     let mut range: Option<(f64, f64)> = None;
     for value in values {
         if !value.is_finite() {
-            return Err(Error::Data(format!(
-                "{plot}: cannot compute range from non-finite value {value}"
-            )));
+            return Err(Error::Data(
+                format!("{plot}: cannot compute range from non-finite value {value}").into(),
+            ));
         }
         range = Some(range.map_or((value, value), |(lo, hi)| (lo.min(value), hi.max(value))));
     }
-    range.ok_or_else(|| Error::Data(format!("{plot}: cannot compute range from no values")))
+    range.ok_or_else(|| Error::Data(format!("{plot}: cannot compute range from no values").into()))
 }
 
 fn length_error(plot: &str, name: &str, row: usize) -> Error {
-    Error::Data(format!(
-        "{plot}: value {name:?} is shorter than the aligned plot input at row {row}"
-    ))
+    Error::Data(
+        format!("{plot}: value {name:?} is shorter than the aligned plot input at row {row}")
+            .into(),
+    )
 }
 
 #[cfg(test)]

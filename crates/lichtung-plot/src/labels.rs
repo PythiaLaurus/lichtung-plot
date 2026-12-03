@@ -150,7 +150,7 @@ impl Labels {
                 };
                 return Err(Error::Render(format!(
                     "label collision in {domain}: raw identities {previous:?} and {raw:?} both resolve to {display:?}; {alias_guidance}"
-                )));
+                ).into()));
             }
             identities.push(raw);
             resolved.push(display);

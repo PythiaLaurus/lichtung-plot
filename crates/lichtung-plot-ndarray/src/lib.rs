@@ -50,8 +50,8 @@ pub use frontend::{
     Waterfall,
 };
 pub use lichtung_plot::{
-    coordinates, data, formatting, guides, kind, layout, output, plots, scales, stats, style, text,
-    theme, BooleanValues, Canvas, CategoryValues, Color, Error, Layer, NumericFormat,
+    coordinates, data, errors, formatting, guides, kind, layout, output, plots, scales, stats,
+    style, text, theme, BooleanValues, Canvas, CategoryValues, Color, Error, Layer, NumericFormat,
     NumericValues, Output, Plot, Result, Text, Theme,
 };
 

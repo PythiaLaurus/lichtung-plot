@@ -494,7 +494,7 @@ impl ResolvedTheme {
 /// One operation's font preparation and optional text/guide memo tables.
 #[derive(Debug, Default)]
 pub(crate) struct TextService {
-    pub(crate) fonts: OnceLock<Result<PreparedFontEnvironment, String>>,
+    pub(crate) fonts: OnceLock<PreparedFontEnvironment>,
     queries: Mutex<TextQueryCache>,
     pub(crate) guides: Mutex<crate::decorations::legend::GuideMeasurements>,
 }
@@ -511,31 +511,28 @@ impl TextService {
         presence: Vec<u64>,
         prepared_stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<(), Error> {
-        self.fonts
-            .get_or_init(|| {
-                census
-                    .prepare_system_fonts(presence, prepared_stage)
-                    .map_err(|error| error.to_string())
-            })
-            .as_ref()
-            .map(|_| ())
-            .map_err(|error| Error::Render(format!("font preflight: {error}")))
+        if self.fonts.get().is_none() {
+            let environment = census
+                .prepare_system_fonts(presence, prepared_stage)
+                .map_err(|error| Error::from(error).with_prefix("font preflight"))?;
+            self.fonts
+                .set(environment)
+                .map_err(|_| Error::Render("font environment already prepared".into()))?;
+        }
+        Ok(())
     }
 
     /// Borrow this operation's prepared canonical font environment.
     pub(crate) fn prepared_font_environment(&self) -> Result<&PreparedFontEnvironment, Error> {
         #[cfg(test)]
         if self.fonts.get().is_none() {
-            self.fonts.get_or_init(|| {
-                PreparedFontEnvironment::discover_system().map_err(|error| error.to_string())
-            });
+            let environment = PreparedFontEnvironment::discover_system()
+                .map_err(|error| Error::from(error).with_prefix("font preflight"))?;
+            let _ = self.fonts.set(environment);
         }
-        let prepared = self.fonts.get().ok_or_else(|| {
+        self.fonts.get().ok_or_else(|| {
             Error::Render("font environment was requested before canonical text preparation".into())
-        })?;
-        prepared
-            .as_ref()
-            .map_err(|error| Error::Render(format!("font preflight: {error}")))
+        })
     }
 }
 
@@ -570,12 +567,12 @@ impl crate::text::TextRequestContext<'_, '_> {
         exact_override: bool,
     ) -> Result<ResolvedTextPlan, Error> {
         if !maximum_width.is_finite() || maximum_width <= 0.0 {
-            return Err(Error::Render(format!(
-                "{owner} has no positive finite width available for text layout"
-            )));
+            return Err(Error::Render(
+                format!("{owner} has no positive finite width available for text layout").into(),
+            ));
         }
         let maximum_width_quanta = crate::layout::maximum_width_quanta(maximum_width)
-            .map_err(|error| Error::Render(format!("{owner} text planning: {error}")))?;
+            .map_err(|error| Error::from(error).with_prefix(&format!("{owner} text planning")))?;
         self.plan_text_quanta(
             source,
             appearance,
@@ -601,11 +598,11 @@ impl crate::text::TextRequestContext<'_, '_> {
 
         let appearance = self.typography.get_axes().get_tick_label();
         let height = crate::layout::maximum_width_quanta(available_height)
-            .map_err(|error| crate::Error::Render(format!("axis row height: {error}")))?;
+            .map_err(|error| crate::Error::Render(format!("axis row height: {error}").into()))?;
         let count = i64::try_from(labels.clone().count().max(1))
             .map_err(|_| crate::Error::Render("axis row count overflowed".into()))?;
         let pitch = crate::layout::maximum_width_quanta(appearance.line_pitch_pixels())
-            .map_err(|error| crate::Error::Render(format!("axis row pitch: {error}")))?;
+            .map_err(|error| crate::Error::Render(format!("axis row pitch: {error}").into()))?;
         if height < 0 || pitch <= 0 {
             return Err(crate::Error::Render(
                 "axis row allocation requires nonnegative height and positive text pitch".into(),
@@ -637,7 +634,7 @@ impl crate::text::TextRequestContext<'_, '_> {
             input.provenance.pair_ordinal = environment
                 .admit_text(&appearance.stack, appearance.weight.into(), source, None)
                 .map_err(|error| {
-                    Error::Render(format!("axis intrinsic text admission: {error}"))
+                    Error::Render(format!("axis intrinsic text admission: {error}").into())
                 })?;
 
             let (cached, query_key) = self.cached_text_query(&input, Some(preferred_lines))?;
@@ -648,7 +645,9 @@ impl crate::text::TextRequestContext<'_, '_> {
                     plan
                 } else {
                     let plan = environment.plan_text(input.clone()).map_err(|error| {
-                        crate::Error::Render(format!("axis intrinsic text analysis: {error}"))
+                        crate::Error::Render(
+                            format!("axis intrinsic text analysis: {error}").into(),
+                        )
                     })?;
                     self.cache_text_query(
                         &input,
@@ -671,9 +670,9 @@ impl crate::text::TextRequestContext<'_, '_> {
                     analysis
                         .intrinsic_from_analysis(preferred_lines)
                         .map_err(|error| {
-                            crate::Error::Render(format!(
-                                "axis intrinsic text requirements: {error}"
-                            ))
+                            crate::Error::Render(
+                                format!("axis intrinsic text requirements: {error}").into(),
+                            )
                         })?;
                 self.cache_text_query(
                     &input,
@@ -770,7 +769,7 @@ impl crate::text::TextRequestContext<'_, '_> {
                 source,
                 None,
             )
-            .map_err(|error| Error::Render(format!("{owner} text admission: {error}")))?;
+            .map_err(|error| Error::from(error).with_prefix(&format!("{owner} text admission")))?;
 
         // Size trials are deliberately not optional-cache entries: failed glyph
         // arrays and their certificates die with this local candidate.
@@ -782,9 +781,9 @@ impl crate::text::TextRequestContext<'_, '_> {
                         format!("{owner} text planning: {miss}"),
                     )
                     .into(),
-                error => crate::layout::fit::PlanError::Fatal(Error::Render(format!(
-                    "{owner} text planning: {error}"
-                ))),
+                error => crate::layout::fit::PlanError::Fatal(
+                    Error::from(error).with_prefix(&format!("{owner} text planning")),
+                ),
             });
         }
         let (cached, query_key) = self.cached_text_query(&input, None)?;
@@ -794,7 +793,7 @@ impl crate::text::TextRequestContext<'_, '_> {
             Some(CachedTextResult::Reflow(plan)) => {
                 let (source, stack) = plan
                     .analysis_profile()
-                    .map_err(|error| Error::Render(error.to_string()))?;
+                    .map_err(|error| Error::Render(error.to_string().into()))?;
                 plan.reflow(TextPlanInput {
                     source,
                     stack,
@@ -810,9 +809,9 @@ impl crate::text::TextRequestContext<'_, '_> {
                     format!("{owner} text planning: {miss}"),
                 )
                 .into(),
-            error => crate::layout::fit::PlanError::Fatal(Error::Render(format!(
-                "{owner} text planning: {error}"
-            ))),
+            error => crate::layout::fit::PlanError::Fatal(
+                Error::from(error).with_prefix(&format!("{owner} text planning")),
+            ),
         })?;
         self.cache_text_query(
             &input,
@@ -974,9 +973,9 @@ impl crate::text::TextRequestContext<'_, '_> {
             shaping_entry: query_key.shaping_entry.unwrap_or(exact_record.entry),
             shaping_state: query_key.shaping_state,
             unwrapped_width: match &result {
-                CachedTextResult::Plan(plan) => plan
-                    .unwrapped_fit_width()
-                    .map_err(|error| Error::Render(format!("cached paragraph fit: {error}")))?,
+                CachedTextResult::Plan(plan) => plan.unwrapped_fit_width().map_err(|error| {
+                    Error::Render(format!("cached paragraph fit: {error}").into())
+                })?,
                 CachedTextResult::PreferredWidth(_) | CachedTextResult::Reflow(_) => None,
             },
             source,
@@ -1193,7 +1192,7 @@ impl TextTheme {
         Self::new(
             self.stack
                 .try_copy()
-                .map_err(|error| Error::Render(error.to_string()))?,
+                .map_err(|error| Error::Render(error.to_string().into()))?,
             self.get_color(),
             self.get_font_size(),
             self.get_weight(),
@@ -1463,7 +1462,7 @@ mod tests {
         let root = crate::text::TextRequestContext::new(&root, &text);
         root.text
             .fonts
-            .set(Ok(PreparedFontEnvironment::synthetic()))
+            .set(PreparedFontEnvironment::synthetic())
             .unwrap();
         let environment = root.text.prepared_font_environment().unwrap();
         let resources = environment.operation().unwrap();
@@ -1584,10 +1583,10 @@ mod tests {
         theme
             .text
             .fonts
-            .set(Ok(PreparedFontEnvironment::synthetic_faces(&[(
+            .set(PreparedFontEnvironment::synthetic_faces(&[(
                 "Literal",
                 &['A', 'X'],
-            )])))
+            )]))
             .unwrap();
         let appearance = TextTheme {
             stack: crate::font::canonical::named_stack(&["Literal"]),
@@ -1632,10 +1631,10 @@ mod tests {
         theme
             .text
             .fonts
-            .set(Ok(PreparedFontEnvironment::synthetic_faces(&[
+            .set(PreparedFontEnvironment::synthetic_faces(&[
                 ("Base", &['A']),
                 ("Complete", &['A', '\u{301}']),
-            ])))
+            ]))
             .unwrap();
         let appearance = TextTheme {
             stack: crate::font::canonical::named_stack(&["Base", "Complete"]),
@@ -1681,7 +1680,7 @@ mod tests {
         let root = crate::text::TextRequestContext::new(&root, &text);
         root.text
             .fonts
-            .set(Ok(PreparedFontEnvironment::synthetic()))
+            .set(PreparedFontEnvironment::synthetic())
             .unwrap();
         let mut appearance = root.typography.root.caption.clone();
         appearance.stack = crate::font::canonical::named_stack(&["Test Sans"]);

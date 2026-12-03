@@ -69,7 +69,7 @@ fn malformed_exact_tick_sources_fail_before_font_discovery_and_backend_begin() {
             let mut backend = RecordingBackend::default();
             let error = plot.render_with_backend(&mut backend).unwrap_err();
             assert!(
-                matches!(&error, crate::Error::Data(message) if message.contains(expected)),
+                matches!(&error, crate::Error::Data(message) if message.message().contains(expected)),
                 "{error}"
             );
             assert_eq!(

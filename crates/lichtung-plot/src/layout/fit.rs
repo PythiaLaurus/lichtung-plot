@@ -9,25 +9,39 @@ use crate::Error;
     reason = "the complete canonical diagnostic order is shared by migrated and native owners"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum FitKind {
+/// Reason a particular layout component could not fit.
+#[non_exhaustive]
+pub enum FitKind {
+    /// Constraint component.
     Constraint,
+    /// Text component.
     Text,
+    /// Tick component.
     Tick,
+    /// Legend or guide component.
     LegendOrGuide,
+    /// Track or residual component.
     TrackOrResidual,
+    /// Overlay collision component.
     OverlayCollision,
+    /// Specialized geometry component.
     SpecializedGeometry,
+    /// Assigned child component.
     AssignedChild,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct FitReason {
-    pub(crate) kind: FitKind,
-    pub(crate) address: ComponentAddress,
-    pub(crate) ordinal: u32,
+/// Typed reason and actual component location for an unsuccessful layout.
+pub struct FitReason {
+    /// Kind of constraint that failed.
+    pub kind: FitKind,
+    /// Actual failed component.
+    pub address: ComponentAddress,
+    /// Failure ordinal within the component.
+    pub ordinal: u32,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FitFailure {
     pub(crate) reason: FitReason,
     pub(crate) message: String,
@@ -41,7 +55,17 @@ impl std::fmt::Display for FitFailure {
 
 impl FitFailure {
     pub(crate) fn into_error(self) -> Error {
-        Error::Render(self.to_string())
+        use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+        let message = self.to_string();
+        Error::Render(
+            Diagnostic::new(
+                DiagnosticKind::LayoutConflict {
+                    reason: self.reason,
+                },
+                message,
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Layout)),
+        )
     }
 
     pub(crate) fn retain_least(slot: &mut Option<Self>, failure: Self) {
@@ -179,7 +203,7 @@ pub(crate) fn single_text<'a>(
 pub(crate) fn reserve<T>(values: &mut Vec<T>, count: usize, owner: &str) -> Result<(), Error> {
     values
         .try_reserve_exact(count)
-        .map_err(|error| Error::Render(format!("{owner} allocation: {error}")))
+        .map_err(|error| Error::Render(format!("{owner} allocation: {error}").into()))
 }
 
 /// Complete constructible siblings before choosing their least recoverable miss.
@@ -189,9 +213,7 @@ pub(crate) fn collect<T>(
 ) -> Result<Vec<T>, PlanError> {
     let mut output = Vec::new();
     let count = values.size_hint().1.ok_or_else(|| {
-        Error::Render(format!(
-            "{owner}: sibling collection has no finite admission bound"
-        ))
+        Error::Render(format!("{owner}: sibling collection has no finite admission bound").into())
     })?;
     reserve(&mut output, count, owner)?;
     let mut miss = None;
@@ -231,7 +253,7 @@ pub(crate) fn intrinsic_widths<'a>(
     )?;
     let requirements = unwrapped
         .intrinsic_from_analysis(1)
-        .map_err(|error| Error::Render(format!("{owner}: {error}")))?;
+        .map_err(|error| Error::Render(format!("{owner}: {error}").into()))?;
     let floor_appearance = appearance
         .layout
         .and_then(|request| request.instructions().fit)
@@ -251,7 +273,7 @@ pub(crate) fn intrinsic_widths<'a>(
                 appearance.exact_override,
             )?
             .intrinsic_from_analysis(1)
-            .map_err(|error| Error::Render(format!("{owner}: {error}")))?
+            .map_err(|error| Error::Render(format!("{owner}: {error}").into()))?
     } else {
         requirements
     };

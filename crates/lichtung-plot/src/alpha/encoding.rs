@@ -233,9 +233,12 @@ impl AlphaEncoding {
                 (Some(low), Some(high)) if low.is_finite() && high.is_finite() && low < high => {
                     Ok([numeric_key(low), numeric_key(high)])
                 }
-                _ => Err(Error::Data(format!(
+                _ => Err(Error::Data(
+                    format!(
                     "alpha bin at index {index} requires finite nonmissing lower < upper bounds"
-                ))),
+                )
+                    .into(),
+                )),
             }
         }))?;
         let mut order = collect_source((0..values.len()).map(Ok))?;
@@ -371,10 +374,11 @@ impl AlphaEncoding {
             Binding::Theme | Binding::Fixed(_) | Binding::Single(_) => {}
             Binding::Observations(values) if unit == AlphaUnitKind::Observation => {
                 if values.len() != original_len {
-                    return Err(Error::Data(format!(
-                        "observation alpha {:?} has length {}, expected all {original_len} original input slots",
-                        values.name(), values.len(),
-                    )));
+                    use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+                    return Err(Error::Data(Diagnostic::new(DiagnosticKind::ShapeMismatch {
+                        expected: vec![original_len], actual: vec![values.len()],
+                    }, format!("observation alpha {:?} has length {}, expected all {original_len} original input slots", values.name(), values.len()))
+                        .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare))));
                 }
             }
             Binding::Keyed(table, _)
@@ -386,9 +390,9 @@ impl AlphaEncoding {
                 table.facets.validate_schema(&[], facet_fields)?;
             }
             _ => {
-                return Err(Error::Data(format!(
-                    "alpha binding does not support {unit:?} units"
-                )))
+                return Err(Error::Data(
+                    format!("alpha binding does not support {unit:?} units").into(),
+                ))
             }
         }
         Ok(PreparedAlpha {
@@ -411,11 +415,14 @@ impl SelectorTable {
         sort_source_by(&mut keys, |a, b| a.name().cmp(b.name()));
         let fields = collect_source(keys.iter().map(|column| {
             if column.len() != len {
-                return Err(Error::Data(format!(
-                    "alpha selector {:?} has length {}, expected {len}",
-                    column.name(),
-                    column.len()
-                )));
+                return Err(Error::Data(
+                    format!(
+                        "alpha selector {:?} has length {}, expected {len}",
+                        column.name(),
+                        column.len()
+                    )
+                    .into(),
+                ));
             }
             validated_name(copy_source_string(column.name())?)
         }))?;
@@ -427,10 +434,13 @@ impl SelectorTable {
         let rows = collect_source((0..len).map(|index| {
             collect_source(keys.iter().map(|column| {
                 let raw = column.get(index).flatten().ok_or_else(|| {
-                    Error::Data(format!(
-                        "alpha selector {:?} is missing at index {index}",
-                        column.name()
-                    ))
+                    Error::Data(
+                        format!(
+                            "alpha selector {:?} is missing at index {index}",
+                            column.name()
+                        )
+                        .into(),
+                    )
                 })?;
                 copy_source_string(raw)
             }))
@@ -449,16 +459,17 @@ impl SelectorTable {
     fn validate_schema(&self, required: &[&str], facets: &[&str]) -> Result<()> {
         for field in &self.fields {
             if !required.contains(&field.as_str()) && !facets.contains(&field.as_str()) {
-                return Err(Error::Data(format!(
-                    "alpha selector {field:?} is not an actual unit or owning facet field"
-                )));
+                return Err(Error::Data(
+                    format!("alpha selector {field:?} is not an actual unit or owning facet field")
+                        .into(),
+                ));
             }
         }
         for field in required {
             if !self.fields.iter().any(|name| name == field) {
-                return Err(Error::Data(format!(
-                    "alpha binding is missing required unit field {field:?}"
-                )));
+                return Err(Error::Data(
+                    format!("alpha binding is missing required unit field {field:?}").into(),
+                ));
             }
         }
         Ok(())
@@ -470,9 +481,10 @@ impl SelectorTable {
                 .iter()
                 .any(|&(other, raw)| other == field && raw != value)
             {
-                return Err(Error::Data(format!(
-                    "actual alpha unit has conflicting raw values for field {field:?}"
-                )));
+                return Err(Error::Data(
+                    format!("actual alpha unit has conflicting raw values for field {field:?}")
+                        .into(),
+                ));
             }
         }
         collect_source(self.fields.iter().map(|field| {
@@ -480,9 +492,10 @@ impl SelectorTable {
                 .find(|(name, _)| *name == field)
                 .map(|(_, raw)| *raw)
                 .ok_or_else(|| {
-                    Error::Data(format!(
-                        "actual alpha unit has no value for selector field {field:?}"
-                    ))
+                    Error::Data(
+                        format!("actual alpha unit has no value for selector field {field:?}")
+                            .into(),
+                    )
                 })
         }))
     }
@@ -520,10 +533,13 @@ impl PreparedAlpha {
                         alpha,
                     })
                     .ok_or_else(|| {
-                        Error::Data(format!(
-                            "alpha source {:?} has no original slot {index}",
-                            values.name()
-                        ))
+                        Error::Data(
+                            format!(
+                                "alpha source {:?} has no original slot {index}",
+                                values.name()
+                            )
+                            .into(),
+                        )
                     })
             })
             .transpose()
@@ -551,11 +567,13 @@ impl PreparedAlpha {
             return Err(Error::Data(format!(
                 "alpha original slot {index} is outside length {} at diagnostic source row {source_row}",
                 self.original_len,
-            )));
+            ).into()));
         }
         self.constant()
             .unwrap_or_else(|| self.resolved(index))
-            .map_err(|error| Error::Data(format!("{error} at diagnostic source row {source_row}")))
+            .map_err(|error| {
+                Error::Data(format!("{error} at diagnostic source row {source_row}").into())
+            })
     }
 
     pub(crate) fn single(&self) -> Result<Option<ResolvedAlpha>> {
@@ -582,9 +600,9 @@ impl PreparedAlpha {
             .order
             .binary_search_by(|&index| table.compare_row(index, &tuple))
             .map_err(|_| {
-                Error::Data(format!(
-                    "alpha binding has no value for actual raw unit {keys:?}"
-                ))
+                Error::Data(
+                    format!("alpha binding has no value for actual raw unit {keys:?}").into(),
+                )
             })?;
         self.resolved(table.order[position])
     }
@@ -619,9 +637,12 @@ impl PreparedAlpha {
                     .then(table.bounds[index].cmp(&key))
             })
             .map_err(|_| {
-                Error::Data(format!(
-                    "alpha binding has no value for exact actual bin {bounds:?} in {facets:?}"
-                ))
+                Error::Data(
+                    format!(
+                        "alpha binding has no value for exact actual bin {bounds:?} in {facets:?}"
+                    )
+                    .into(),
+                )
             })?;
         self.resolved(table.order[position])
     }

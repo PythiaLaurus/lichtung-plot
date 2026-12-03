@@ -1966,9 +1966,9 @@ fn clearance_finite(value: f64, operation: &str) -> Result<f64, Error> {
     if value.is_finite() {
         Ok(value)
     } else {
-        Err(Error::Render(format!(
-            "legend clearance arithmetic overflow in {operation}"
-        )))
+        Err(Error::Render(
+            format!("legend clearance arithmetic overflow in {operation}").into(),
+        ))
     }
 }
 

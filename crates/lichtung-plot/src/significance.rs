@@ -131,7 +131,7 @@ fn level_keys(values: Option<&CategoryValues>, levels: &[String]) -> Result<Vec<
         values
             .and_then(|values| values.key_for_level(level))
             .ok_or_else(|| {
-                Error::Render(format!("categorical level {level:?} has no original key"))
+                Error::Render(format!("categorical level {level:?} has no original key").into())
             })
     }))
 }
@@ -221,10 +221,13 @@ fn plan_comparisons_at_with_label<'a>(
         if anchor_positions.is_none() {
             validate_bracket(annotation, categories, anchor_targets)?;
         } else if endpoint_a == endpoint_b {
-            return Err(Error::Data(format!(
-                "significance comparison endpoints must be different; both were {:?}",
-                endpoint_a.get_category()
-            ))
+            return Err(Error::Data(
+                format!(
+                    "significance comparison endpoints must be different; both were {:?}",
+                    endpoint_a.get_category()
+                )
+                .into(),
+            )
             .into());
         }
         let index = |endpoint: &SignificanceTarget| {
@@ -232,9 +235,9 @@ fn plan_comparisons_at_with_label<'a>(
                 .iter()
                 .position(|target| target == endpoint)
                 .ok_or_else(|| {
-                    Error::Data(format!(
-                        "significance target {endpoint:?} has no rendered anchor"
-                    ))
+                    Error::Data(
+                        format!("significance target {endpoint:?} has no rendered anchor").into(),
+                    )
                 })
         };
         let (a, b) = (index(endpoint_a)?, index(endpoint_b)?);
@@ -243,14 +246,14 @@ fn plan_comparisons_at_with_label<'a>(
         {
             return Err(Error::Data(format!(
                 "significance comparison targets {endpoint_a:?} and {endpoint_b:?} resolve to the same rendered anchor"
-            )).into());
+            ).into()).into());
         }
         let pair = (a.min(b), a.max(b));
         if comparison_pairs.contains(&pair) {
             return Err(Error::Data(format!(
                 "duplicate significance comparison for {:?} and {:?}; each unordered category pair may appear only once",
                 categories[pair.0], categories[pair.1]
-            )).into());
+            ).into()).into());
         }
         comparison_pairs.push(pair);
         let source = annotation.mark().glyph()?.to_owned();
@@ -664,7 +667,7 @@ pub(crate) fn plan_horizontal<'a>(
         scope,
     )
     .map_err(|error| {
-        let orient = |message: String| {
+        let orient = |message: &str| {
             message
                 .replace("y_limits", "x_limits")
                 .replace("y_max", "x_max")
@@ -675,10 +678,10 @@ pub(crate) fn plan_horizontal<'a>(
         };
         match error {
             crate::layout::fit::PlanError::Fatal(Error::Render(message)) => {
-                Error::Render(orient(message)).into()
+                Error::Render(message.map_message(orient)).into()
             }
             crate::layout::fit::PlanError::Fit(mut failure) => {
-                failure.message = orient(failure.message);
+                failure.message = orient(&failure.message);
                 failure.into()
             }
             other @ crate::layout::fit::PlanError::Fatal(_) => other,
@@ -826,7 +829,7 @@ fn resolve_grouped_endpoint(
                 "significance comparison references unknown category {:?}; available categories: {:?}",
                 endpoint.get_category(),
                 categories
-            ))
+            ).into())
         })?;
     let group_index = if let Some(group) = endpoint.get_series() {
         let index = groups
@@ -835,7 +838,7 @@ fn resolve_grouped_endpoint(
             .ok_or_else(|| {
                 Error::Data(format!(
                 "significance comparison references unknown series {group:?}; available series: {groups:?}"
-            ))
+            ).into())
             })?;
         Some(index)
     } else {
@@ -843,11 +846,14 @@ fn resolve_grouped_endpoint(
     };
     if let Some(index) = group_index {
         if !rendered_maxima[category_index][index].is_finite() {
-            return Err(Error::Data(format!(
-                "significance target category {:?}, series {:?} has no rendered mark",
-                endpoint.get_category(),
-                groups[index]
-            )));
+            return Err(Error::Data(
+                format!(
+                    "significance target category {:?}, series {:?} has no rendered mark",
+                    endpoint.get_category(),
+                    groups[index]
+                )
+                .into(),
+            ));
         }
         Ok(())
     } else {
@@ -879,10 +885,13 @@ fn validate_bracket(
         return Ok(());
     };
     if endpoint_a == endpoint_b {
-        return Err(Error::Data(format!(
-            "significance comparison endpoints must be different; both were {:?}",
-            endpoint_a.get_category()
-        )));
+        return Err(Error::Data(
+            format!(
+                "significance comparison endpoints must be different; both were {:?}",
+                endpoint_a.get_category()
+            )
+            .into(),
+        ));
     }
     if endpoint_a.get_series().is_some() || endpoint_b.get_series().is_some() {
         return Err(Error::Data(
@@ -895,7 +904,7 @@ fn validate_bracket(
                 "significance comparison references unknown category {:?}; available categories: {}",
                 target.get_category(),
                 categories.join(", ")
-            )));
+            ).into()));
         }
     }
     annotation.mark().glyph()?;
@@ -1151,5 +1160,5 @@ pub(crate) fn render_selected(
 }
 
 fn render_error(message: impl Into<String>) -> Error {
-    Error::Render(message.into())
+    Error::Render(message.into().into())
 }

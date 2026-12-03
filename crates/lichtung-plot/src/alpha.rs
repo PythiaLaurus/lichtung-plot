@@ -17,7 +17,17 @@ pub(crate) use guide::AlphaExampleKey;
 
 pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
     if !(0.0..=1.0).contains(&value) {
-        return Err(Error::Data("alpha must be finite and within [0, 1]".into()));
+        use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+        return Err(Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::InvalidValue {
+                    value: Some(RawKey::Float(value)),
+                    constraint: "finite alpha in [0, 1]".to_owned(),
+                },
+                format!("alpha must be finite and in [0, 1], got {value}"),
+            )
+            .with_context(ErrorContext::new().with_operation(OperationPhase::Bind)),
+        ));
     }
     Ok(if value == 0.0 { 0.0 } else { value })
 }
@@ -294,11 +304,14 @@ impl AlphaValues {
         let indices = collect_input(indices)?;
         let values = collect_source(indices.iter().map(|&index| {
             self.get(index).ok_or_else(|| {
-                Error::Data(format!(
-                    "alpha values {:?} selection index {index} is outside length {}",
-                    self.name(),
-                    self.len(),
-                ))
+                Error::Data(
+                    format!(
+                        "alpha values {:?} selection index {index} is outside length {}",
+                        self.name(),
+                        self.len(),
+                    )
+                    .into(),
+                )
             })
         }))?;
         let members = match &self.data.members {
@@ -448,10 +461,10 @@ impl TryFrom<NumericValues> for AlphaValues {
         let name = validated_name(crate::data::source::copy_source_string(name)?)?;
         let values = collect_source((0..source.len()).map(|index| {
             let value = source.get(index).flatten().ok_or_else(|| {
-                Error::Data(format!("alpha source {name:?} is missing at index {index}"))
+                Error::Data(format!("alpha source {name:?} is missing at index {index}").into())
             })?;
             validated_alpha(value).map_err(|error| {
-                Error::Data(format!("alpha source {name:?} at index {index}: {error}"))
+                Error::Data(format!("alpha source {name:?} at index {index}: {error}").into())
             })
         }))?;
         Self::from_parts(

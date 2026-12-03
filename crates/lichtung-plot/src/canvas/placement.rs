@@ -131,9 +131,10 @@ impl Placements {
             for row in footprint.row..row_end {
                 for column in footprint.column..column_end {
                     if self.occupancy[row * self.columns + column].is_some() {
-                        return Err(Error::Data(format!(
-                            "Canvas footprint overlaps occupied cell ({row}, {column})"
-                        )));
+                        return Err(Error::Data(
+                            format!("Canvas footprint overlaps occupied cell ({row}, {column})")
+                                .into(),
+                        ));
                     }
                 }
             }

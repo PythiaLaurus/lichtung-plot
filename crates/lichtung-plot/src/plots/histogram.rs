@@ -189,7 +189,7 @@ impl HistogramSemantics {
             )
         } else {
             if let Some(hue) = source.hue_col() {
-                return Err(Error::Data(format!("histogram: hue column {hue:?} is not supported yet; render separate single-series histograms")));
+                return Err(Error::Data(format!("histogram: hue column {hue:?} is not supported yet; render separate single-series histograms").into()));
             }
             let column = source
                 .x_col()
@@ -489,13 +489,13 @@ fn prepare_density_curve(
     let curve = match kde {
         HistogramKde::Internal => {
             let bandwidth = crate::stats::distribution::strict_scott_bandwidth(values)
-                .map_err(|reason| Error::Data(format!("histogram KDE: {reason}")))?;
+                .map_err(|reason| Error::Data(format!("histogram KDE: {reason}").into()))?;
 
             let grid: [f64; KDE_GRID_POINTS] =
                 std::array::from_fn(|index| histogram_grid_coordinate(x_range, index));
             let densities = crate::stats::distribution::gaussian_kde(values, &grid, bandwidth)
                 .map_err(|error| match error {
-                    Error::Data(_) => Error::Data(format!("histogram KDE: {error}")),
+                    Error::Data(_) => Error::Data(format!("histogram KDE: {error}").into()),
                     error => error,
                 })?;
             let mut curve = Vec::new();
@@ -566,9 +566,9 @@ fn prepare_edges(values: &[f64], bins: HistogramBins) -> Result<Vec<f64>, Error>
 
     for (index, value) in values.iter().enumerate() {
         if !value.is_finite() {
-            return Err(Error::Data(format!(
-                "histogram: non-finite value {value} at row {index}"
-            )));
+            return Err(Error::Data(
+                format!("histogram: non-finite value {value} at row {index}").into(),
+            ));
         }
     }
     validate_bins(bins)?;
@@ -579,9 +579,10 @@ fn prepare_edges(values: &[f64], bins: HistogramBins) -> Result<Vec<f64>, Error>
     }
     let range = maximum - minimum;
     if !range.is_finite() || range <= 0.0 {
-        return Err(Error::Data(format!(
-            "histogram: numeric range {minimum}..{maximum} is too large to bin safely"
-        )));
+        return Err(Error::Data(
+            format!("histogram: numeric range {minimum}..{maximum} is too large to bin safely")
+                .into(),
+        ));
     }
 
     match bins {
@@ -599,11 +600,12 @@ fn validate_bins(bins: HistogramBins) -> Result<(), Error> {
         HistogramBins::Count(0) => Err(Error::Data(
             "histogram: bin count must be greater than zero".into(),
         )),
-        HistogramBins::Count(count) if count > MAX_EXPLICIT_BINS => Err(Error::Data(format!(
-            "histogram: bin count {count} exceeds the safety limit of {MAX_EXPLICIT_BINS}"
-        ))),
+        HistogramBins::Count(count) if count > MAX_EXPLICIT_BINS => Err(Error::Data(
+            format!("histogram: bin count {count} exceeds the safety limit of {MAX_EXPLICIT_BINS}")
+                .into(),
+        )),
         HistogramBins::Width(width) if !width.is_finite() || width <= 0.0 => Err(Error::Data(
-            format!("histogram: bin width must be positive and finite; got {width}"),
+            format!("histogram: bin width must be positive and finite; got {width}").into(),
         )),
         HistogramBins::Auto | HistogramBins::Count(_) | HistogramBins::Width(_) => Ok(()),
     }
@@ -657,7 +659,7 @@ fn constant_auto_edges(value: f64) -> Result<Vec<f64>, Error> {
     }
     Err(Error::Data(format!(
         "histogram: constant value {value} is too large to construct a finite centered automatic bin"
-    )))
+    ).into()))
 }
 
 fn constant_count_edges(value: f64, count: usize) -> Result<Vec<f64>, Error> {
@@ -675,7 +677,7 @@ fn constant_count_edges(value: f64, count: usize) -> Result<Vec<f64>, Error> {
     }
     Err(Error::Data(format!(
         "histogram: Count({count}) cannot produce distinct finite centered bins around constant value {value}; use fewer bins"
-    )))
+    ).into()))
 }
 
 fn constant_width_edges(value: f64, width: f64) -> Result<Vec<f64>, Error> {
@@ -689,7 +691,7 @@ fn constant_width_edges(value: f64, width: f64) -> Result<Vec<f64>, Error> {
     }
     Err(Error::Data(format!(
         "histogram: Width({width}) cannot produce distinct finite centered edges around constant value {value}; use a wider bin"
-    )))
+    ).into()))
 }
 
 fn equal_edges(lower: f64, upper: f64, count: usize) -> Result<Vec<f64>, Error> {
@@ -726,14 +728,14 @@ fn requested_width_edges(minimum: f64, maximum: f64, width: f64) -> Result<Vec<f
     if !first_upper.is_finite() || first_upper <= minimum {
         return Err(Error::Data(format!(
             "histogram: width {width} cannot produce a distinct finite edge above minimum {minimum}; use a wider bin or Count"
-        )));
+        ).into()));
     }
     let raw_count = range / width;
     if !raw_count.is_finite() || raw_count.ceil() > MAX_EXPLICIT_BINS as f64 + 1.0 {
         return Err(Error::Data(
             format!(
                 "histogram: width {width} would require too many bins for range {minimum}..{maximum}; use a larger width or Count"
-            ),
+            ).into(),
         ));
     }
     let mut count = raw_count.ceil().max(1.0) as usize;
@@ -751,7 +753,7 @@ fn requested_width_edges(minimum: f64, maximum: f64, width: f64) -> Result<Vec<f
         if !upper.is_finite() {
             return Err(Error::Data(format!(
                 "histogram: width {width} cannot produce a finite upper edge from minimum {minimum}; use a smaller width or Count"
-            )));
+            ).into()));
         }
         if upper >= maximum {
             break;
@@ -762,13 +764,13 @@ fn requested_width_edges(minimum: f64, maximum: f64, width: f64) -> Result<Vec<f
         if count > MAX_EXPLICIT_BINS {
             return Err(Error::Data(format!(
                 "histogram: width {width} requires more than {MAX_EXPLICIT_BINS} bins; use a larger width or Count"
-            )));
+            ).into()));
         }
     }
     if count > MAX_EXPLICIT_BINS {
         return Err(Error::Data(format!(
             "histogram: width {width} requires {count} bins, exceeding the safety limit of {MAX_EXPLICIT_BINS}"
-        )));
+        ).into()));
     }
 
     let mut edges = Vec::new();
@@ -780,7 +782,7 @@ fn requested_width_edges(minimum: f64, maximum: f64, width: f64) -> Result<Vec<f
     if !valid_edges(&edges) {
         return Err(Error::Data(format!(
             "histogram: width {width} cannot produce distinct finite edges at this numeric scale; use a wider bin or Count"
-        )));
+        ).into()));
     }
     Ok(edges)
 }
@@ -811,9 +813,10 @@ fn finish_histogram(
 
     for value in values {
         if *value < lower || *value > upper {
-            return Err(Error::Data(format!(
-                "histogram: value {value} falls outside computed edges {lower}..{upper}"
-            )));
+            return Err(Error::Data(
+                format!("histogram: value {value} falls outside computed edges {lower}..{upper}")
+                    .into(),
+            ));
         }
         let mut left = 0;
         let mut right = edges.len();
@@ -849,7 +852,7 @@ fn finish_histogram(
                     "histogram: normalized bin height is not finite".to_string()
                 }
             };
-            return Err(Error::Data(message));
+            return Err(Error::Data(message.into()));
         }
         heights.push(height);
     }

@@ -15,7 +15,7 @@ fn storage<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
     let mut result = Vec::new();
     result
         .try_reserve_exact(len)
-        .map_err(|error| Error::Render(format!("raster sample reservation: {error}")))?;
+        .map_err(|error| Error::Render(format!("raster sample reservation: {error}").into()))?;
     result.resize(len, value);
     Ok(result)
 }
