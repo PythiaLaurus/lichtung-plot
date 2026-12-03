@@ -20,6 +20,10 @@
   keywords, and `None` for reset. Use `scales.Alpha` for independent key/column/bin
   bindings and reusable native encodings. Replace Python wide-input suffix
   methods with `data.Wide.cells(values)` or `Wide.columns()`.
+- Python supplied significance results use one attached or pairwise setter,
+  with literal `facet`, per-result `split`, or paired
+  `split_row`/`split_column` scope keywords. The optional independent `data`
+  argument replaces the old facet/grid/from-data suffix methods.
 - Specialized Rust and Python types now live in their functional modules,
   including `coordinates`, `data`, `elements`, `formatting`, `layout`,
   `plots`, `scales`, `stats`, `style`, `text`, and `theme`.

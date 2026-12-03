@@ -263,12 +263,16 @@ category/value, optional positioned series and required complete Color/radius;
 they create no legend and have no separate alpha parameter. Each call appends one
 owned layer. Its `data=None` is direct-only, never parent lookup.
 
-Applicable families expose attached/pairwise significance methods and their
-facet/grid and independent-source forms. They consume caller-supplied p-values,
+Applicable families expose `significance_attached` and `significance_pairwise`.
+They consume caller-supplied p-values,
 literal marks or explicitly mapped categories; the renderer performs no tests or
-p-value adjustments. Ordinary result columns can use the retained main source.
-`_from_data(None, ...)` is direct-only. Explicit `target_value`/`left_value`/
-`right_value`, `mark` and `facet_value` select native scalar broadcasting;
+p-value adjustments. Omit `data` to use the retained main source, give an
+independent result table positionally or with `data=`, or use `data=None` for
+direct values only. Use `facet="site A"` or `facet=(row, column)` for one actual
+panel, `split=...` for per-result facet keys, or `split_row=..., split_column=...`
+for per-result grid keys. These scope forms are mutually exclusive.
+Explicit `target_value`/`left_value`/`right_value`, `mark` and `facet`
+select native scalar broadcasting;
 ordinary length-one variables stay vectors. Targets and facets use raw levels,
 not display aliases.
 

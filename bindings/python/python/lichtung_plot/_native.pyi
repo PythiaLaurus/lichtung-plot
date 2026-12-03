@@ -3386,65 +3386,15 @@ class _PlotOwner:
         radius: object, series: object,
     ) -> None: ...
     def significance_attached(
-        self, target: object, target_value: object, target_series: object,
-        marks: object, mapping: object, mark: object, unset: object,
-    ) -> None: ...
-    def significance_attached_from_data(
         self, data: object, target: object, target_value: object, target_series: object,
-        marks: object, mapping: object, mark: object, unset: object,
-    ) -> None: ...
-    def significance_attached_in_facet(
-        self, target: object, target_value: object, target_series: object,
-        marks: object, mapping: object, mark: object,
-        facet: object, facet_value: object, unset: object,
-    ) -> None: ...
-    def significance_attached_in_facet_from_data(
-        self, data: object, target: object, target_value: object, target_series: object,
-        marks: object, mapping: object, mark: object,
-        facet: object, facet_value: object, unset: object,
-    ) -> None: ...
-    def significance_attached_in_grid(
-        self, target: object, target_value: object, target_series: object,
-        marks: object, mapping: object, mark: object, facet_row: object,
-        facet_column: object, facet_value: object, unset: object,
-    ) -> None: ...
-    def significance_attached_in_grid_from_data(
-        self, data: object, target: object, target_value: object, target_series: object,
-        marks: object, mapping: object, mark: object, facet_row: object,
-        facet_column: object, facet_value: object, unset: object,
+        marks: object, mapping: object, mark: object, facet: object, split: object,
+        split_row: object, split_column: object, unset: object,
     ) -> None: ...
     def significance_pairwise(
-        self, left: object, right: object, left_value: object, right_value: object,
-        left_series: object, right_series: object, marks: object,
-        mapping: object, mark: object, unset: object,
-    ) -> None: ...
-    def significance_pairwise_from_data(
-        self, data: object, left: object, right: object, left_value: object,
-        right_value: object, left_series: object, right_series: object,
-        marks: object, mapping: object, mark: object, unset: object,
-    ) -> None: ...
-    def significance_pairwise_in_facet(
-        self, left: object, right: object, left_value: object, right_value: object,
+        self, data: object, left: object, right: object, left_value: object, right_value: object,
         left_series: object, right_series: object, marks: object, mapping: object,
-        mark: object, facet: object, facet_value: object, unset: object,
-    ) -> None: ...
-    def significance_pairwise_in_facet_from_data(
-        self, data: object, left: object, right: object, left_value: object,
-        right_value: object, left_series: object, right_series: object,
-        marks: object, mapping: object, mark: object,
-        facet: object, facet_value: object, unset: object,
-    ) -> None: ...
-    def significance_pairwise_in_grid(
-        self, left: object, right: object, left_value: object, right_value: object,
-        left_series: object, right_series: object, marks: object, mapping: object,
-        mark: object, facet_row: object, facet_column: object,
-        facet_value: object, unset: object,
-    ) -> None: ...
-    def significance_pairwise_in_grid_from_data(
-        self, data: object, left: object, right: object, left_value: object,
-        right_value: object, left_series: object, right_series: object,
-        marks: object, mapping: object, mark: object,
-        facet_row: object, facet_column: object, facet_value: object, unset: object,
+        mark: object, facet: object, split: object, split_row: object,
+        split_column: object, unset: object,
     ) -> None: ...
     def point_alpha(self, input: object) -> None: ...
     def point_alpha_cells(self, input: object) -> None: ...

@@ -90,11 +90,13 @@ Bar／HorizontalBar 则要求 category／value、完整 Color 和 u32 半径，�
 
 Attached 结果适用于 Bar、HorizontalBar、Coefficient；pairwise 适用于 Bar、
 HorizontalBar、StackedBar、StackedHorizontalBar、Boxplot、Violin、Raincloud。
-每种 placement 都有六种形式：普通与 `_from_data`、`_in_facet` 与
-`_in_facet_from_data`、`_in_grid` 与 `_in_grid_from_data`。
+统一使用 `significance_attached` 或 `significance_pairwise`。可选 `data` 可作第一实参
+或关键字；省略查保留的主源，给独立表只查询该表，显式 `None` 仅接直接值。
 目标可以是普通分类变量、可选 category／series 对，或显式
 `target_value`／`left_value`／`right_value` 字面值。只有显式字面分支设置 scalar 标记；
-普通长度为一的 target 仍是向量。`facet_value` 同样表示字面层级或网格二元组。
+普通长度为一的 target 仍是向量。`facet` 表示实际原始板键或网格二元组；
+`split` 逐结果绑定分面键，或同时给 `split_row` 与 `split_column` 绑定网格两维。
+这三种作用域形式互斥。
 
 Marks 有三种形式：数值 `marks` 且省略 mapping；分类 `marks` 加显式 `mapping`；
 或字面 `mark` 且另外两项均省略。字面 mark 是 p 值、`ns` 或一到四个星号。

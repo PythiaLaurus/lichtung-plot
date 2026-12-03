@@ -512,6 +512,14 @@ column fields/views. Both have source forms. Raw targets and facet identities ar
 not display aliases. Native p-value/target/facet/placement validation retains its
 normal timing. No tests, p-value adjustment, star-string inference or joins occur.
 
+Python exposes only `significance_attached` and `significance_pairwise` with
+literal target/mark keywords and optional independent `data`. Omission uses
+the retained source; explicit None is direct-only. `facet` selects one actual
+raw facet key (a string or grid pair). `split` binds a result-specific facet
+variable, and `split_row` with `split_column` binds the two grid dimensions.
+The three scope forms are exclusive; each bound column uses the same result
+source and all vector members must align.
+
 Functions in `elements` with these same semantic names/arguments return standard
 `Result<Vec<Significance<Placement>>, AdapterError>` for reusable native results,
 without retaining foreign sources. Original native `significance(iterator)` is

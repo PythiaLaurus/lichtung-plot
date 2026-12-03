@@ -113,12 +113,15 @@ alpha parameter. A layer's count and source do not inherit the primary plot's.
 
 Attached results belong to Bar, HorizontalBar and Coefficient. Pairwise results
 belong to Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin and
-Raincloud. Each placement has six forms: ordinary and `_from_data`, `_in_facet`
-and `_in_facet_from_data`, `_in_grid` and `_in_grid_from_data`.
+Raincloud. Use `significance_attached` or `significance_pairwise` with optional
+`data` (positional or keyword): omission uses the main source, a supplied table
+uses its own columns, and explicit `None` accepts direct values only.
 Targets are ordinary categorical variables, optional category/series pairs, or
 explicit `target_value`/`left_value`/`right_value` literals. Only explicit literal
 branches set scalar flags; an ordinary length-one target is still a vector.
-`facet_value` similarly selects a literal level or grid pair.
+`facet` selects a literal raw level or grid pair; `split` binds a per-result
+facet variable, or `split_row` and `split_column` bind both grid dimensions.
+Only one of these scope forms may be supplied.
 
 Marks are numeric `marks` with mapping omitted, categorical `marks` with explicit
 `mapping`, or literal `mark` with both omitted. Literal marks are p-values or

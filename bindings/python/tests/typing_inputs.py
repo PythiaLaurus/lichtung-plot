@@ -11,7 +11,7 @@ from __future__ import annotations
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, beeswarm, col, cols, heatmap, line_path, scatter
+from lichtung_plot import Canvas, Color, bar, beeswarm, col, cols, heatmap, line_path, scatter
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath
 from lichtung_plot.data import Wide
 from lichtung_plot.scales import Alpha, AlphaValues
@@ -78,3 +78,14 @@ def role_boundaries(
     plot.point_alpha(Alpha.keyed([0.5], keys=[("group", ["A"])], data=None))
     plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
     plot.point_alpha(frame)  # type: ignore[call-overload]
+    result_plot = bar(frame, category="category", estimate="mean")
+    result_plot.significance_attached(target="category", marks="p", split="facet")
+    result_plot.significance_pairwise(
+        frame, left_value="A", right="arm", marks="p", split_row="site", split_column="sex",
+    )
+    result_plot.significance_attached(data=None, target_value="A", mark="*", facet=("site", "sex"))
+    result_plot.significance_attached(target_value="A", mark="*", facet=frame)  # type: ignore[call-overload]
+    result_plot.significance_pairwise(
+        left_value="A", right_value="B", marks=["significant"],  # type: ignore[arg-type]
+    )
+    result_plot.significance_attached(target=["A"], mark="*", target_value="A")  # type: ignore[call-overload]

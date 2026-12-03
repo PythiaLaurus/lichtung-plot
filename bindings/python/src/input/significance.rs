@@ -23,6 +23,16 @@ pub(crate) enum ResultSourceArgs<'a, 'py> {
     Independent(Option<Input<'a, 'py>>),
 }
 
+impl<'a, 'py> ResultSourceArgs<'a, 'py> {
+    pub(crate) fn new(data: Input<'a, 'py>, unset: Input<'a, 'py>) -> Self {
+        if data.is(unset) {
+            Self::Main
+        } else {
+            Self::Independent((!data.is_none()).then_some(data))
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ResultTargetArgs<'a, 'py> {
     pub(crate) input: Input<'a, 'py>,
@@ -38,17 +48,11 @@ pub(crate) struct ResultMarksArgs<'a, 'py> {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ResultScopeArgs<'a, 'py> {
-    Unfaceted,
-    Facet {
-        facet: Input<'a, 'py>,
-        facet_value: Input<'a, 'py>,
-    },
-    Grid {
-        facet_row: Input<'a, 'py>,
-        facet_column: Input<'a, 'py>,
-        facet_value: Input<'a, 'py>,
-    },
+pub(crate) struct ResultScopeArgs<'a, 'py> {
+    pub(crate) facet: Input<'a, 'py>,
+    pub(crate) split: Input<'a, 'py>,
+    pub(crate) split_row: Input<'a, 'py>,
+    pub(crate) split_column: Input<'a, 'py>,
 }
 
 #[derive(Clone, Copy)]
@@ -148,44 +152,6 @@ fn validate_marks(args: &ResultMarksArgs<'_, '_>, unset: &Bound<'_, PyAny>) -> P
         if column { "marks" } else { "mark" },
         if column { args.marks } else { args.mark },
     )])
-}
-
-fn validate_scope(scope: &ResultScopeArgs<'_, '_>, unset: &Bound<'_, PyAny>) -> PyResult<()> {
-    match *scope {
-        ResultScopeArgs::Unfaceted => Ok(()),
-        ResultScopeArgs::Facet { facet, facet_value } => {
-            let column = !facet.is(unset);
-            let literal = !facet_value.is(unset);
-            if column == literal {
-                return Err(PyTypeError::new_err(
-                    "supply exactly one of facet or facet_value",
-                ));
-            }
-            families::required(&[(
-                if column { "facet" } else { "facet_value" },
-                if column { facet } else { facet_value },
-            )])
-        }
-        ResultScopeArgs::Grid {
-            facet_row,
-            facet_column,
-            facet_value,
-        } => {
-            let row = !facet_row.is(unset);
-            let column = !facet_column.is(unset);
-            let literal = !facet_value.is(unset);
-            if row != column || row == literal {
-                return Err(PyTypeError::new_err(
-                    "supply facet_row and facet_column together, or facet_value, exclusively",
-                ));
-            }
-            if literal {
-                families::required(&[("facet_value", facet_value)])
-            } else {
-                families::required(&[("facet_row", facet_row), ("facet_column", facet_column)])
-            }
-        }
-    }
 }
 
 fn literal_pair(value: &Bound<'_, PyAny>, name: &str) -> PyResult<(String, String)> {
@@ -296,29 +262,35 @@ fn scope_form<'a, 'py>(
     args: ResultScopeArgs<'a, 'py>,
     unset: &Bound<'py, PyAny>,
 ) -> PyResult<Scope<Input<'a, 'py>>> {
-    match args {
-        ResultScopeArgs::Unfaceted => Ok(Scope::Unfaceted),
-        ResultScopeArgs::Facet { facet, facet_value } => {
-            if facet_value.is(unset) {
-                Ok(Scope::Facet(facet))
-            } else {
-                Ok(Scope::Literal(core::layout::FacetCell::single(
-                    facet_value.extract::<String>()?,
-                )))
-            }
-        }
-        ResultScopeArgs::Grid {
-            facet_row,
-            facet_column,
-            facet_value,
-        } => {
-            if facet_value.is(unset) {
-                Ok(Scope::Grid(facet_row, facet_column))
-            } else {
-                let (row, column) = literal_pair(facet_value, "grid facet_value")?;
-                Ok(Scope::Literal(core::layout::FacetCell::grid(row, column)))
-            }
-        }
+    let facet = !args.facet.is(unset);
+    let split = !args.split.is(unset);
+    let row = !args.split_row.is(unset);
+    let column = !args.split_column.is(unset);
+    if row != column || usize::from(facet) + usize::from(split) + usize::from(row) > 1 {
+        return Err(PyTypeError::new_err(
+            "supply facet, split, or split_row and split_column together, exclusively",
+        ));
+    }
+    if facet {
+        families::required(&[("facet", args.facet)])?;
+        let cell = if args.facet.is_instance_of::<PyString>() {
+            core::layout::FacetCell::single(args.facet.extract::<String>()?)
+        } else {
+            let (row, column) = literal_pair(args.facet, "facet")?;
+            core::layout::FacetCell::grid(row, column)
+        };
+        Ok(Scope::Literal(cell))
+    } else if split {
+        families::required(&[("split", args.split)])?;
+        Ok(Scope::Facet(args.split))
+    } else if row {
+        families::required(&[
+            ("split_row", args.split_row),
+            ("split_column", args.split_column),
+        ])?;
+        Ok(Scope::Grid(args.split_row, args.split_column))
+    } else {
+        Ok(Scope::Unfaceted)
     }
 }
 
@@ -845,7 +817,6 @@ fn append_attached<'py, K: kind::Significance<core::elements::Attached>>(
     // result-column lookup.
     validate_target(&args.target, args.unset, "target")?;
     validate_marks(&args.marks, args.unset)?;
-    validate_scope(&args.scope, args.unset)?;
     let scope = scope_form(args.scope, args.unset)?;
     let target = target_form(args.target, args.unset)?;
     let marks = marks_form(args.marks, args.unset)?;
@@ -873,7 +844,6 @@ fn append_pairwise<'py, K: kind::Significance<core::elements::Pairwise>>(
     validate_target(&args.left, args.unset, "left")?;
     validate_target(&args.right, args.unset, "right")?;
     validate_marks(&args.marks, args.unset)?;
-    validate_scope(&args.scope, args.unset)?;
     let scope = scope_form(args.scope, args.unset)?;
     let left = target_form(args.left, args.unset)?;
     let right = target_form(args.right, args.unset)?;

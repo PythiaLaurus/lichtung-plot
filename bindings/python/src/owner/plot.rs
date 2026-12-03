@@ -524,164 +524,35 @@ owner_api! {
             data: (!data.is_none()).then_some(data), x, y, labels, color, radius, alpha,
             legend_label, legend_label_style, legend_label_layout, label_text_layout, unset,
         });
-        #[allow(clippy::too_many_arguments, reason = "exclusive attached target and mark forms retain all presence markers")]
+        #[allow(clippy::too_many_arguments, reason = "exclusive source, attached target, marks and facet bindings")]
         fn significance_attached(
-            target: &Bound<'_, PyAny>, target_value: &Bound<'_, PyAny>,
-            target_series: &Bound<'_, PyAny>, marks: &Bound<'_, PyAny>,
-            mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): AttachedSignificance => input::significance_attached(slf.py(), config, roots, AttachedArgs {
-            source: ResultSourceArgs::Main,
-            target: ResultTargetArgs { input: target, series: target_series, value: target_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Unfaceted, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "independent attached source, target and mark presence markers")]
-        fn significance_attached_from_data(
             data: &Bound<'_, PyAny>, target: &Bound<'_, PyAny>,
             target_value: &Bound<'_, PyAny>, target_series: &Bound<'_, PyAny>,
             marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
+            facet: &Bound<'_, PyAny>, split: &Bound<'_, PyAny>,
+            split_row: &Bound<'_, PyAny>, split_column: &Bound<'_, PyAny>,
             unset: &Bound<'_, PyAny>,
         ): AttachedSignificance => input::significance_attached(slf.py(), config, roots, AttachedArgs {
-            source: ResultSourceArgs::Independent((!data.is_none()).then_some(data)),
+            source: ResultSourceArgs::new(data, unset),
             target: ResultTargetArgs { input: target, series: target_series, value: target_value },
             marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Unfaceted, unset,
+            scope: ResultScopeArgs { facet, split, split_row, split_column }, unset,
         });
-        #[allow(clippy::too_many_arguments, reason = "attached target, marks and exclusive facet presence markers")]
-        fn significance_attached_in_facet(
-            target: &Bound<'_, PyAny>, target_value: &Bound<'_, PyAny>,
-            target_series: &Bound<'_, PyAny>, marks: &Bound<'_, PyAny>,
-            mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet: &Bound<'_, PyAny>, facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): AttachedSignificance => input::significance_attached(slf.py(), config, roots, AttachedArgs {
-            source: ResultSourceArgs::Main,
-            target: ResultTargetArgs { input: target, series: target_series, value: target_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Facet { facet, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "independent attached source, target, marks and facet presence markers")]
-        fn significance_attached_in_facet_from_data(
-            data: &Bound<'_, PyAny>, target: &Bound<'_, PyAny>,
-            target_value: &Bound<'_, PyAny>, target_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet: &Bound<'_, PyAny>, facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): AttachedSignificance => input::significance_attached(slf.py(), config, roots, AttachedArgs {
-            source: ResultSourceArgs::Independent((!data.is_none()).then_some(data)),
-            target: ResultTargetArgs { input: target, series: target_series, value: target_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Facet { facet, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "attached target, marks and exclusive grid presence markers")]
-        fn significance_attached_in_grid(
-            target: &Bound<'_, PyAny>, target_value: &Bound<'_, PyAny>,
-            target_series: &Bound<'_, PyAny>, marks: &Bound<'_, PyAny>,
-            mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet_row: &Bound<'_, PyAny>, facet_column: &Bound<'_, PyAny>,
-            facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): AttachedSignificance => input::significance_attached(slf.py(), config, roots, AttachedArgs {
-            source: ResultSourceArgs::Main,
-            target: ResultTargetArgs { input: target, series: target_series, value: target_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Grid { facet_row, facet_column, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "independent attached source, target, marks and grid presence markers")]
-        fn significance_attached_in_grid_from_data(
-            data: &Bound<'_, PyAny>, target: &Bound<'_, PyAny>,
-            target_value: &Bound<'_, PyAny>, target_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet_row: &Bound<'_, PyAny>, facet_column: &Bound<'_, PyAny>,
-            facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): AttachedSignificance => input::significance_attached(slf.py(), config, roots, AttachedArgs {
-            source: ResultSourceArgs::Independent((!data.is_none()).then_some(data)),
-            target: ResultTargetArgs { input: target, series: target_series, value: target_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Grid { facet_row, facet_column, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "exclusive pairwise targets and marks retain all presence markers")]
+        #[allow(clippy::too_many_arguments, reason = "exclusive source, pairwise targets, marks and facet bindings")]
         fn significance_pairwise(
-            left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
+            data: &Bound<'_, PyAny>, left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
             left_value: &Bound<'_, PyAny>, right_value: &Bound<'_, PyAny>,
             left_series: &Bound<'_, PyAny>, right_series: &Bound<'_, PyAny>,
             marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
+            facet: &Bound<'_, PyAny>, split: &Bound<'_, PyAny>,
+            split_row: &Bound<'_, PyAny>, split_column: &Bound<'_, PyAny>,
             unset: &Bound<'_, PyAny>,
         ): PairwiseSignificance => input::significance_pairwise(slf.py(), config, roots, PairwiseArgs {
-            source: ResultSourceArgs::Main,
+            source: ResultSourceArgs::new(data, unset),
             left: ResultTargetArgs { input: left, series: left_series, value: left_value },
             right: ResultTargetArgs { input: right, series: right_series, value: right_value },
             marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Unfaceted, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "independent pairwise source, targets and mark presence markers")]
-        fn significance_pairwise_from_data(
-            data: &Bound<'_, PyAny>, left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
-            left_value: &Bound<'_, PyAny>, right_value: &Bound<'_, PyAny>,
-            left_series: &Bound<'_, PyAny>, right_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            unset: &Bound<'_, PyAny>,
-        ): PairwiseSignificance => input::significance_pairwise(slf.py(), config, roots, PairwiseArgs {
-            source: ResultSourceArgs::Independent((!data.is_none()).then_some(data)),
-            left: ResultTargetArgs { input: left, series: left_series, value: left_value },
-            right: ResultTargetArgs { input: right, series: right_series, value: right_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Unfaceted, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "pairwise targets, marks and exclusive facet presence markers")]
-        fn significance_pairwise_in_facet(
-            left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
-            left_value: &Bound<'_, PyAny>, right_value: &Bound<'_, PyAny>,
-            left_series: &Bound<'_, PyAny>, right_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet: &Bound<'_, PyAny>, facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): PairwiseSignificance => input::significance_pairwise(slf.py(), config, roots, PairwiseArgs {
-            source: ResultSourceArgs::Main,
-            left: ResultTargetArgs { input: left, series: left_series, value: left_value },
-            right: ResultTargetArgs { input: right, series: right_series, value: right_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Facet { facet, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "independent pairwise source, targets, marks and facet presence markers")]
-        fn significance_pairwise_in_facet_from_data(
-            data: &Bound<'_, PyAny>, left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
-            left_value: &Bound<'_, PyAny>, right_value: &Bound<'_, PyAny>,
-            left_series: &Bound<'_, PyAny>, right_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet: &Bound<'_, PyAny>, facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): PairwiseSignificance => input::significance_pairwise(slf.py(), config, roots, PairwiseArgs {
-            source: ResultSourceArgs::Independent((!data.is_none()).then_some(data)),
-            left: ResultTargetArgs { input: left, series: left_series, value: left_value },
-            right: ResultTargetArgs { input: right, series: right_series, value: right_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Facet { facet, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "pairwise targets, marks and exclusive grid presence markers")]
-        fn significance_pairwise_in_grid(
-            left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
-            left_value: &Bound<'_, PyAny>, right_value: &Bound<'_, PyAny>,
-            left_series: &Bound<'_, PyAny>, right_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet_row: &Bound<'_, PyAny>, facet_column: &Bound<'_, PyAny>,
-            facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): PairwiseSignificance => input::significance_pairwise(slf.py(), config, roots, PairwiseArgs {
-            source: ResultSourceArgs::Main,
-            left: ResultTargetArgs { input: left, series: left_series, value: left_value },
-            right: ResultTargetArgs { input: right, series: right_series, value: right_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Grid { facet_row, facet_column, facet_value }, unset,
-        });
-        #[allow(clippy::too_many_arguments, reason = "independent pairwise source, targets, marks and grid presence markers")]
-        fn significance_pairwise_in_grid_from_data(
-            data: &Bound<'_, PyAny>, left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>,
-            left_value: &Bound<'_, PyAny>, right_value: &Bound<'_, PyAny>,
-            left_series: &Bound<'_, PyAny>, right_series: &Bound<'_, PyAny>,
-            marks: &Bound<'_, PyAny>, mapping: &Bound<'_, PyAny>, mark: &Bound<'_, PyAny>,
-            facet_row: &Bound<'_, PyAny>, facet_column: &Bound<'_, PyAny>,
-            facet_value: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): PairwiseSignificance => input::significance_pairwise(slf.py(), config, roots, PairwiseArgs {
-            source: ResultSourceArgs::Independent((!data.is_none()).then_some(data)),
-            left: ResultTargetArgs { input: left, series: left_series, value: left_value },
-            right: ResultTargetArgs { input: right, series: right_series, value: right_value },
-            marks: ResultMarksArgs { marks, mapping, mark },
-            scope: ResultScopeArgs::Grid { facet_row, facet_column, facet_value }, unset,
+            scope: ResultScopeArgs { facet, split, split_row, split_column }, unset,
         });
 
         // D receives the original values and presence markers, including opacity
