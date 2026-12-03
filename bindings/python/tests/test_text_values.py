@@ -1,5 +1,6 @@
 """Complete authored text programs through immutable values and real title slots."""
 
+from inspect import signature
 from xml.etree import ElementTree
 
 import pytest
@@ -23,6 +24,18 @@ from lichtung_plot import (
 )
 
 SVG_TEXT = "{http://www.w3.org/2000/svg}text"
+
+
+def test_ellipsis_constructor_signature_and_defaults():
+    parameters = signature(TextEllipsis).parameters
+    assert parameters["marker"].default == "…"
+    assert parameters["max_lines"].default == 1
+    assert parameters["distinct"].default is None
+    value = TextEllipsis("end")
+    assert value.marker == "…"
+    assert value.max_lines == 1
+    assert value.distinct is None
+    assert TextEllipsis("end", max_lines=None).max_lines is None
 
 
 def _title_view(plot, path):

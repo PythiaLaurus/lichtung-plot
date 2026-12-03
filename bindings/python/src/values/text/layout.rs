@@ -193,7 +193,10 @@ pub(super) struct PyTextEllipsis {
 #[pymethods]
 impl PyTextEllipsis {
     #[new]
-    #[pyo3(signature = (position, *, marker = "…", max_lines = Some(1), distinct = None))]
+    #[pyo3(
+        signature = (position, *, marker = "…", max_lines = Some(1), distinct = None),
+        text_signature = r#"(position, *, marker="\u2026", max_lines=1, distinct=None)"#
+    )]
     fn new(
         position: &str,
         marker: &str,

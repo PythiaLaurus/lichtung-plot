@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — Unreleased
+
+### Fixed
+
+- Python `inspect.signature(TextEllipsis)` now reports the actual Unicode
+  marker and one-line defaults.
+
 ## 0.1.0 — Unreleased
 
 The first coordinated Rust and Python release is in preparation. Registry
