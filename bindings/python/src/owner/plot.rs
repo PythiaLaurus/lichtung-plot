@@ -19,8 +19,9 @@ use crate::input::{
 use crate::output::{PyOutput, Terminal};
 use crate::values::numeric::{PyNumericFormat, PyTickGeneration};
 use crate::values::{
-    self, PyCategoricalColorScale, PyColor, PyContinuousColorScale, PyInteractionStyle, PyLabels,
-    PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
+    self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
+    PyInteractionStyle, PyLabels, PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme,
+    TextIntent,
 };
 
 // Typed input preparation has a separate boundary from pure native edits. Each
@@ -692,10 +693,6 @@ owner_api! {
         fn point_alpha_cells(input: &Bound<'_, PyAny>): PointAlpha =>
             input::point_alpha(slf.py(), config, roots,
                 AlphaRequestArgs::Cells(AlphaInputArgs::Raw(input)));
-        fn point_alpha_linear(
-            input: &Bound<'_, PyAny>, domain: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>,
-        ): PointAlpha => input::point_alpha(slf.py(), config, roots,
-            AlphaRequestArgs::Linear { input, domain, range });
         fn point_alpha_map(
             input: &Bound<'_, PyAny>, linear: &Bound<'_, PyAny>, log10: &Bound<'_, PyAny>,
             threshold: &Bound<'_, PyAny>, continuous: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
@@ -718,10 +715,9 @@ owner_api! {
             input: &Bound<'_, PyAny>, mapper: &Bound<'_, PyAny>,
         ): PointAlpha => input::point_alpha(slf.py(), config, roots,
             AlphaRequestArgs::Cells(AlphaInputArgs::Categories { input, mapper }));
-        fn point_alpha_single(
-            value: &Bound<'_, PyAny>, input: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): PointAlpha => input::point_alpha(slf.py(), config, roots,
-            AlphaRequestArgs::Single { value, input, unset });
+        fn point_alpha_single(input: &Bound<'_, PyAny>): PointAlpha =>
+            input::point_alpha(slf.py(), config, roots,
+                AlphaRequestArgs::Single(AlphaInputArgs::Raw(input)));
         fn point_alpha_single_map(
             input: &Bound<'_, PyAny>, linear: &Bound<'_, PyAny>, log10: &Bound<'_, PyAny>,
             threshold: &Bound<'_, PyAny>, continuous: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
@@ -850,10 +846,6 @@ owner_api! {
         fn line_alpha_cells(input: &Bound<'_, PyAny>): LineAlpha =>
             input::line_alpha(slf.py(), config, roots,
                 AlphaRequestArgs::Cells(AlphaInputArgs::Raw(input)));
-        fn line_alpha_linear(
-            input: &Bound<'_, PyAny>, domain: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>,
-        ): LineAlpha => input::line_alpha(slf.py(), config, roots,
-            AlphaRequestArgs::Linear { input, domain, range });
         fn line_alpha_map(
             input: &Bound<'_, PyAny>, linear: &Bound<'_, PyAny>, log10: &Bound<'_, PyAny>,
             threshold: &Bound<'_, PyAny>, continuous: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
@@ -876,10 +868,9 @@ owner_api! {
             input: &Bound<'_, PyAny>, mapper: &Bound<'_, PyAny>,
         ): LineAlpha => input::line_alpha(slf.py(), config, roots,
             AlphaRequestArgs::Cells(AlphaInputArgs::Categories { input, mapper }));
-        fn line_alpha_single(
-            value: &Bound<'_, PyAny>, input: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): LineAlpha => input::line_alpha(slf.py(), config, roots,
-            AlphaRequestArgs::Single { value, input, unset });
+        fn line_alpha_single(input: &Bound<'_, PyAny>): LineAlpha =>
+            input::line_alpha(slf.py(), config, roots,
+                AlphaRequestArgs::Single(AlphaInputArgs::Raw(input)));
         fn line_alpha_single_map(
             input: &Bound<'_, PyAny>, linear: &Bound<'_, PyAny>, log10: &Bound<'_, PyAny>,
             threshold: &Bound<'_, PyAny>, continuous: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
@@ -1008,10 +999,6 @@ owner_api! {
         fn fill_alpha_cells(input: &Bound<'_, PyAny>): FillAlpha =>
             input::fill_alpha(slf.py(), config, roots,
                 AlphaRequestArgs::Cells(AlphaInputArgs::Raw(input)));
-        fn fill_alpha_linear(
-            input: &Bound<'_, PyAny>, domain: &Bound<'_, PyAny>, range: &Bound<'_, PyAny>,
-        ): FillAlpha => input::fill_alpha(slf.py(), config, roots,
-            AlphaRequestArgs::Linear { input, domain, range });
         fn fill_alpha_map(
             input: &Bound<'_, PyAny>, linear: &Bound<'_, PyAny>, log10: &Bound<'_, PyAny>,
             threshold: &Bound<'_, PyAny>, continuous: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
@@ -1034,10 +1021,9 @@ owner_api! {
             input: &Bound<'_, PyAny>, mapper: &Bound<'_, PyAny>,
         ): FillAlpha => input::fill_alpha(slf.py(), config, roots,
             AlphaRequestArgs::Cells(AlphaInputArgs::Categories { input, mapper }));
-        fn fill_alpha_single(
-            value: &Bound<'_, PyAny>, input: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
-        ): FillAlpha => input::fill_alpha(slf.py(), config, roots,
-            AlphaRequestArgs::Single { value, input, unset });
+        fn fill_alpha_single(input: &Bound<'_, PyAny>): FillAlpha =>
+            input::fill_alpha(slf.py(), config, roots,
+                AlphaRequestArgs::Single(AlphaInputArgs::Raw(input)));
         fn fill_alpha_single_map(
             input: &Bound<'_, PyAny>, linear: &Bound<'_, PyAny>, log10: &Bound<'_, PyAny>,
             threshold: &Bound<'_, PyAny>, continuous: &Bound<'_, PyAny>, unset: &Bound<'_, PyAny>,
@@ -1300,25 +1286,49 @@ owner_api! {
         })
     }
 
-    fn point_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
+    fn point_alpha_encoding(slf: &Bound<'_, Self>, encoding: PyRef<'_, PyAlphaEncoding>) -> PyResult<()> {
+        let declared = encoding.native.clone();
+        drop(encoding);
         Self::update(slf, |native| {
             map_capability!(PointAlpha, native, plot =>
-                plot.point_alpha(core::scales::AlphaEncoding::theme()).expect("validated theme alpha"))
+                plot.point_alpha(declared).expect("validated native alpha encoding"))
         })
     }
 
-    fn line_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
+    fn get_point_alpha(&self) -> PyResult<PyAlphaEncoding> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            PyAlphaEncoding { native: config.native.get_point_alpha().clone() }))
+    }
+
+    fn line_alpha_encoding(slf: &Bound<'_, Self>, encoding: PyRef<'_, PyAlphaEncoding>) -> PyResult<()> {
+        let declared = encoding.native.clone();
+        drop(encoding);
         Self::update(slf, |native| {
             map_capability!(LineAlpha, native, plot =>
-                plot.line_alpha(core::scales::AlphaEncoding::theme()).expect("validated theme alpha"))
+                plot.line_alpha(declared).expect("validated native alpha encoding"))
         })
     }
 
-    fn fill_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
+    fn get_line_alpha(&self) -> PyResult<PyAlphaEncoding> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            PyAlphaEncoding { native: config.native.get_line_alpha().clone() }))
+    }
+
+    fn fill_alpha_encoding(slf: &Bound<'_, Self>, encoding: PyRef<'_, PyAlphaEncoding>) -> PyResult<()> {
+        let declared = encoding.native.clone();
+        drop(encoding);
         Self::update(slf, |native| {
             map_capability!(FillAlpha, native, plot =>
-                plot.fill_alpha(core::scales::AlphaEncoding::theme()).expect("validated theme alpha"))
+                plot.fill_alpha(declared).expect("validated native alpha encoding"))
         })
+    }
+
+    fn get_fill_alpha(&self) -> PyResult<PyAlphaEncoding> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            PyAlphaEncoding { native: config.native.get_fill_alpha().clone() }))
     }
 
     #[staticmethod]

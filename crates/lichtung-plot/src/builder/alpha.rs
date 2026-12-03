@@ -181,6 +181,25 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.payload_mut().alpha.set(target, encoding);
         self
     }
+
+    /// Inspect the authored point-fill encoding. An absent target has Theme
+    /// as its default declaration and no bound values.
+    #[must_use]
+    pub fn get_point_alpha(&self) -> &AlphaEncoding {
+        self.description.alpha_inputs().get(AlphaTarget::Point)
+    }
+
+    /// Inspect the authored scientific-stroke encoding.
+    #[must_use]
+    pub fn get_line_alpha(&self) -> &AlphaEncoding {
+        self.description.alpha_inputs().get(AlphaTarget::Line)
+    }
+
+    /// Inspect the authored area/body/cell fill encoding.
+    #[must_use]
+    pub fn get_fill_alpha(&self) -> &AlphaEncoding {
+        self.description.alpha_inputs().get(AlphaTarget::Fill)
+    }
 }
 
 impl PlotDescription {

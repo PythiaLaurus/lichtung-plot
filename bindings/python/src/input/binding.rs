@@ -487,7 +487,7 @@ pub(super) fn key_identity(
     )
 }
 
-fn registered_key(
+pub(super) fn registered_key(
     key: &Bound<'_, PyAny>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,

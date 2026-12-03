@@ -232,17 +232,22 @@ Its synthetic values and supplied bounds are illustrative, not inferential resul
 
 ## Alpha
 
-Applicable families expose native observation/cell, explicit Single, keyed and
-generated-column alpha scopes; Histogram also supports bin selectors. Native
-lists/tuples and numeric foreign variables contain checked coefficients in [0,1].
-Booleans, missing/nonfinite data and out-of-range coefficients reject. A length-one variable does not implicitly broadcast. Use the explicit
-`_single(value=...)` or `_single(input=...)` form, and `_theme()` to reset.
+Use the same finite [0,1] coefficient for Color, theme roles and scientific
+alpha. For example, `plot.point_alpha(fixed=0.5)`, `plot.point_alpha(values)`,
+`plot.point_alpha(single=col["quality"])`, or `plot.point_alpha(None)` to reset.
+A length-one variable does not automatically broadcast. Booleans, missing and
+nonfinite values and out-of-range coefficients reject.
 
-Numeric maps select one native linear, log10, threshold or continuous factory;
-categorical maps require a scalar mapper. Mappers run at binding time after
-foreign data loans end, retain native guide declarations and are not stored as
-render-time callbacks. Alpha never filters scientific membership. Independent
-`_from_data(None, ...)` calls are direct-only, not main-source fallback.
+`lichtung_plot.data.Wide.cells(values)` explicitly binds expanded cells;
+`Wide.columns()` uses actual generated column identities for hue, group, series
+and facets. Ordinary data still bind rows. For alpha use
+`lichtung_plot.scales.Alpha.keyed/columns/bins` to supply independent exact keys.
+Omitted `data` looks up the retained main table, while explicit `data=None`
+admits direct values only. Optional mapping keywords `linear`, `log10`,
+`threshold`, `continuous` or `categories` choose one materialization.
+All mappers run after source loans end; frozen drawing never repeats them.
+Read a prepared binding with `get_point_alpha()` (or the line/fill getter)
+and reuse that native Alpha value. Fixed inputs have no AlphaValues.
 Semantic key fields use plain raw strings or `col[original_key]` for an already
 bound pandas identity, never display labels.
 

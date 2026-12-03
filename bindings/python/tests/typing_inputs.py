@@ -13,6 +13,8 @@ import polars as pl
 
 from lichtung_plot import Canvas, Color, beeswarm, col, cols, heatmap, line_path, scatter
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath
+from lichtung_plot.data import Wide
+from lichtung_plot.scales import Alpha, AlphaValues
 
 
 def role_boundaries(
@@ -65,3 +67,14 @@ def role_boundaries(
     swarm.preflight()
     beeswarm(frame, category="group", value="value", color=Color.hex("#12345680"))
     beeswarm(frame, category="group", value="value", color=col["value"])
+    plot.hue(Wide.cells(["A", "B"]))
+    plot.hue(Wide.columns())
+    plot.facet_grid(Wide.columns(), Wide.cells(["A", "B"]))
+    plot.point_alpha(fixed=0.5)
+    plot.point_alpha(single=col["quality"])
+    plot.point_alpha(Wide.cells([0.0, 0.5]), linear=((0., 1.), (0.25, 1.)))
+    plot.point_alpha(Alpha.observations(AlphaValues("opacity", [0.5])))
+    plot.point_alpha(None)
+    plot.point_alpha(Alpha.keyed([0.5], keys=[("group", ["A"])], data=None))
+    plot.point_alpha(fixed=0.5, single=[0.5])  # type: ignore[call-overload]
+    plot.point_alpha(frame)  # type: ignore[call-overload]

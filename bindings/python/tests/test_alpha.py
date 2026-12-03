@@ -5,6 +5,8 @@ import xml.etree.ElementTree as ET
 import pytest
 
 import lichtung_plot as lp
+from lichtung_plot.data import Wide
+from lichtung_plot.scales import Alpha, AlphaValues
 
 SVG = "{http://www.w3.org/2000/svg}"
 
@@ -40,15 +42,15 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
         selector["gk"] = ["changed"]
         return 83 / 255 if value <= 0.5 else 171 / 255
 
-    plot.line_alpha_keyed_map_from_data(
-        selector, input=q, keys=[("hue", "hk"), ("group", "gk")],
+    plot.line_alpha(
+        Alpha.keyed(q, keys=[("hue", "hk"), ("group", "gk")], data=selector),
         continuous=((0.0, 1.0), mutate_sources),
     )
     plot.svg(tmp_path / "owned-before-mapper", preserve_text=True)
     assert 83 / 255 in alphas(tmp_path / "owned-before-mapper", "stroke")
 
     owner = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).legend("hidden")
-    owner.point_alpha_single(value=71 / 255)
+    owner.point_alpha(fixed=71 / 255)
     original = LookupError("original mapper exception")
     failed_calls = []
 
@@ -59,8 +61,8 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
 
     with pytest.raises(LookupError) as raised:
         # Missing expansion is a later producer error; it must not mask the PyErr.
-        owner.point_alpha_columns_map(
-            [0.5], column_key=[0], continuous=((0.0, 1.0), fail),
+        owner.point_alpha(
+            Alpha.columns([0.5], column_key=[0]), continuous=((0.0, 1.0), fail),
         )
     assert raised.value is original and len(failed_calls) == 1
 
@@ -69,7 +71,7 @@ def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_e
         return 200 / 255
 
     with pytest.raises(RuntimeError, match="stale"):
-        owner.point_alpha_map([0.5, 0.5], continuous=((0.0, 1.0), reenter))
+        owner.point_alpha([0.5, 0.5], continuous=((0.0, 1.0), reenter))
     owner.svg(tmp_path / "stale-safe-alpha", preserve_text=True)
     assert "Inner edit survives stale candidate" in texts(tmp_path / "stale-safe-alpha")
     assert alphas(tmp_path / "stale-safe-alpha", "fill", "circle") == [71 / 255, 71 / 255]
@@ -118,9 +120,170 @@ def test_opacity_coefficients_remain_exact_in_all_input_routes(tmp_path):
                 plot.point_alpha(bad)
         plot.svg(path, preserve_text=True)
         assert alphas(path, "fill", "circle") == values
-        plot.point_alpha_single(value=0.5)
+        plot.point_alpha(fixed=0.5)
         plot.svg(path, preserve_text=True)
         assert alphas(path, "fill", "circle") == [0.5] * 4
+        fixed = plot.get_point_alpha()
+        assert fixed.get_fixed() == 0.5 and fixed.values is None
+        plot.point_alpha(single=[0.5])
+        single = plot.get_point_alpha()
+        assert single.get_fixed() is None
+        assert single.get_single().values == (0.5,)
+        assert single.values.values == (0.5,)
         plot.point_alpha(np.array([0, 1, 0, 1], dtype=np.uint8))
         plot.svg(path, preserve_text=True)
         assert alphas(path, "fill", "circle") == [0.0, 1.0, 0.0, 1.0]
+        plot.point_alpha(fixed)
+        assert plot.get_point_alpha() == fixed
+        plot.point_alpha(None)
+        assert plot.get_point_alpha().is_theme()
+        with pytest.raises(TypeError):
+            plot.point_alpha(fixed=0.5, single=[0.5])
+        with pytest.raises(TypeError):
+            plot.point_alpha(fixed=0.5, linear=((0, 1), (0, 1)))
+        assert plot.get_point_alpha().is_theme()
+
+
+def test_wide_row_cell_and_column_bindings_use_real_expanded_members(tmp_path):
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    np = pytest.importorskip("numpy")
+    frame = pd.DataFrame({"t": [0., 1.], "A": [1., 2.], "B": [3., 4.]})
+    polars = pl.DataFrame(frame.to_dict(orient="list"))
+    matrix = frame.to_numpy()
+    for index, (data, x, ys, column_keys) in enumerate((
+        (frame, "t", lp.cols["A", "B"], ["A", "B"]),
+        (polars, "t", lp.cols["A", "B"], ["A", "B"]),
+        (matrix, 0, lp.cols[1, 2], [1, 2]),
+    )):
+        plot = lp.scatter(data, x=x, y=ys).legend("hidden").size(800, 500)
+        path = tmp_path / f"wide-{index}"
+
+        def points():
+            plot.svg(path, preserve_text=True)
+            root = ET.parse(path.with_suffix(".svg")).getroot()
+            return sorted(
+                list(root.iter(f"{SVG}circle")),
+                key=lambda node: (float(node.get("cx")), -float(node.get("cy"))),
+            )
+
+        plot.hue(["wet", "dry"]).point_alpha([0.25, 0.75])
+        original = points()
+        colors = [node.get("fill") for node in original]
+        assert len(colors) == 4 and colors[0] == colors[1] != colors[2] == colors[3]
+        assert [float(node.get("fill-opacity", "1")) for node in original] == [0.25, 0.25, 0.75, 0.75]
+        assert plot.get_point_alpha().values.values == (0.25, 0.25, 0.75, 0.75)
+
+        plot.hue(Wide.cells(["wet", "dry", "dry", "wet"])).point_alpha(
+            Wide.cells([0.0, 0.5, 0.75, 1.0])
+        )
+        expanded = points()
+        colors = [node.get("fill") for node in expanded]
+        assert colors[0] == colors[3] != colors[1] == colors[2]
+        assert [float(node.get("fill-opacity", "1")) for node in expanded] == [0.0, 0.5, 0.75, 1.0]
+
+        plot.hue(Wide.columns()).source_rows(Wide.cells([100, 101, 200, 201]))
+        colors = [node.get("fill") for node in points()]
+        assert colors[0] == colors[2] != colors[1] == colors[3]
+        assert not hasattr(plot, "hue_cells")
+        with pytest.raises((lp.DataError, TypeError)):
+            plot.facet_grid(Wide.columns(), Wide.columns())
+
+        path_plot = lp.line(data, x=x, y=ys).group(Wide.columns()).legend("hidden")
+        path_plot.line_alpha(Alpha.columns([0.25, 0.75], column_key=column_keys))
+        line_path = tmp_path / f"column-alpha-{index}"
+        path_plot.svg(line_path, preserve_text=True)
+        assert {0.25, 0.75}.issubset(alphas(line_path, "stroke", "polyline"))
+        assert path_plot.get_line_alpha().values.values == (0.25, 0.75)
+
+    plain = lp.scatter(x=[0., 1.], y=[0., 1.])
+    with pytest.raises(lp.DataError, match="generated"):
+        plain.hue(Wide.columns())
+    prepared = Alpha.observations(AlphaValues("opacity", [0.5, 128 / 255]))
+    plain.point_alpha(prepared)
+    assert plain.get_point_alpha().values.values == (0.5, 128 / 255)
+    with pytest.raises(TypeError):
+        plain.point_alpha(prepared, linear=((0, 1), (0, 1)))
+
+
+def test_wide_facet_axes_choose_scopes_independently(tmp_path):
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({"t": [0., 1.], "A": [1., 2.], "B": [3., 4.]})
+    rows = ["R0", "R1"]
+    columns = ["C0", "C1"]
+    row_cells = Wide.cells(["R0", "R1", "R1", "R0"])
+    column_cells = Wide.cells(["C0", "C1", "C1", "C0"])
+    generated = Wide.columns()
+    for row, column, expected in (
+        (rows, generated, [[0.1], [0.2], [0.3], [0.4]]),
+        (generated, rows, [[0.1], [0.3], [0.2], [0.4]]),
+        (row_cells, generated, [[0.1], [0.4], [0.3], [0.2]]),
+        (generated, row_cells, [[0.1], [0.3], [0.4], [0.2]]),
+        (row_cells, columns, [[0.1], [0.4], [0.2], [0.3]]),
+        (rows, column_cells, [[0.1], [0.2], [0.4], [0.3]]),
+        (row_cells, Wide.cells(["C0", "C0", "C1", "C1"]), [[0.1], [0.4], [0.2], [0.3]]),
+        (rows, columns, [[0.1, 0.2], [0.3, 0.4]]),
+    ):
+        plot = lp.scatter(frame, x="t", y=lp.cols["A", "B"]).legend("hidden").size(1000, 800)
+        path = tmp_path / "facets"
+        plot.facet_grid(row, column).point_alpha(Wide.cells([0.1, 0.2, 0.3, 0.4]))
+        plot.svg(path, preserve_text=True)
+        root = ET.parse(path.with_suffix(".svg")).getroot()
+        frames = sorted(
+            (tuple(float(node.get(key)) for key in ("x", "y", "width", "height"))
+             for node in root.findall(f"{SVG}rect") if node.get("x") is not None),
+            key=lambda frame: (frame[1], frame[0]),
+        )
+        actual = [
+            sorted(float(node.get("fill-opacity"))
+                   for node in root.iter(f"{SVG}circle")
+                   if x <= float(node.get("cx")) <= x + w and y <= float(node.get("cy")) <= y + h)
+            for x, y, w, h in frames
+        ]
+        assert actual == expected
+
+
+def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_path):
+    pd = pytest.importorskip("pandas")
+    # Distinguish an exact large integer and a tuple key from display aliases
+    # and from the positions of those keys in either source.
+    a, b = 2**80 + 1, ("group", "B")
+    frame = pd.DataFrame({"x": [0., 1.], a: [1., 2.], b: [3., 4.]})
+    plot = lp.line(frame, x="x", y=lp.cols[b, a]).legend("hidden")
+    supplied = pd.DataFrame({"quality": [0.25, 0.75], "keys": [a, b]})
+    calls = []
+
+    def map_alpha(value):
+        calls.append(value)
+        return value
+
+    plot.line_alpha(
+        Alpha.columns("quality", column_key="keys", data=supplied),
+        continuous=((0., 1.), map_alpha),
+    )
+    assert calls == [0., 0.25, 0.5, 0.75, 1.]
+    assert plot.get_line_alpha().values.values == (0.25, 0.75)
+    supplied["keys"] = ["different", "keys"]
+    supplied["quality"] = [0., 0.]
+    # The keys were resolved against the actual generated identities.
+    # Reordering the host's source must not change an existing binding.
+    frame.columns = ["x", "different", "keys"]
+    saved = plot.get_line_alpha()
+    path = tmp_path / "named-columns"
+
+    def strokes(owner):
+        owner.svg(path, preserve_text=True)
+        root = ET.parse(path.with_suffix(".svg")).getroot()
+        return [
+            float(node.get("stroke-opacity"))
+            for node in root.iter(f"{SVG}polyline") if node.get("stroke-opacity") is not None
+        ]
+
+    assert strokes(plot) == [0.75, 0.25]
+    assert strokes(plot.copy().line_alpha(saved)) == [0.75, 0.25]
+    assert calls == [0., 0.25, 0.5, 0.75, 1.]
+    with pytest.raises((TypeError, lp.DataError, KeyError)):
+        plot.line_alpha(Alpha.columns("quality", column_key=[a, b], data=None))
+    assert plot.get_line_alpha() == saved
+    plot.line_alpha(Alpha.columns([0.5, 0.25], column_key=[b, a], data=None))
+    assert strokes(plot) == [0.5, 0.25]

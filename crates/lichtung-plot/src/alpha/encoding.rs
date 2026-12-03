@@ -246,6 +246,24 @@ impl AlphaEncoding {
         }
     }
 
+    /// Inspect an observation-aligned native binding.
+    #[must_use]
+    pub const fn get_observations(&self) -> Option<&AlphaValues> {
+        match &self.binding {
+            Binding::Observations(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Inspect the one actual value of an explicitly broadcast binding.
+    #[must_use]
+    pub const fn get_single(&self) -> Option<&AlphaValues> {
+        match &self.binding {
+            Binding::Single(values) => Some(values),
+            _ => None,
+        }
+    }
+
     /// Validate even absent optional components' binding kind/schema before fonts.
     /// Actual producers resolve every consumed unit through the returned value.
     pub(crate) fn prepare(

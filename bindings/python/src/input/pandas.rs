@@ -127,7 +127,7 @@ impl<'py> Table<'py> {
         self.verify()
     }
 
-    pub(super) fn import(&self, index: usize, role: Role) -> PyResult<Scratch> {
+    fn selected_series(&self, index: usize) -> PyResult<Bound<'py, PyAny>> {
         self.verify_column(index)?;
         let series = self
             .object
@@ -138,6 +138,11 @@ impl<'py> Table<'py> {
                 "pandas selected a different column during preparation",
             ));
         }
+        Ok(series)
+    }
+
+    pub(super) fn import(&self, index: usize, role: Role) -> PyResult<Scratch> {
+        let series = self.selected_series(index)?;
         let data = series_values(&series, role)?;
         self.verify_column(index)?;
         if data.shape() != (self.shape.0, 1) {
@@ -146,6 +151,20 @@ impl<'py> Table<'py> {
             ));
         }
         Ok(data)
+    }
+
+    /// Snapshot actual external keys, without coercing them into string
+    /// categories or interpreting the source's positions as host-column keys.
+    pub(super) fn raw_key_column(&self, index: usize) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let series = self.selected_series(index)?;
+        let keys = series_keys(&series)?;
+        self.verify_column(index)?;
+        if keys.len() != self.shape.0 {
+            return Err(crate::DataError::new_err(
+                "selected key column changed length",
+            ));
+        }
+        Ok(keys)
     }
 
     pub(super) fn numeric_indices(&self) -> PyResult<Vec<usize>> {
@@ -277,6 +296,30 @@ pub(super) fn logical_dtype(dtype: &Bound<'_, PyAny>) -> PyResult<Option<Dtype>>
         }
     }
     Ok(None)
+}
+
+pub(super) fn series_keys<'py>(series: &Bound<'py, PyAny>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let rows = series.len()?;
+    let dtype = series.getattr("dtype")?;
+    let keys = series.call_method0("to_list")?.cast_into::<PyList>()?;
+    let missing = series.getattr("array")?.call_method0("isna")?;
+    let missing = array::missing(&missing, &[rows])?;
+    if keys.len() != rows || series.len()? != rows || !series.getattr("dtype")?.eq(&dtype)? {
+        return Err(crate::DataError::new_err(
+            "pandas key variable changed during preparation",
+        ));
+    }
+    Ok(keys
+        .iter()
+        .zip(missing)
+        .map(|(key, missing)| {
+            if missing {
+                series.py().None().into_bound(series.py())
+            } else {
+                key
+            }
+        })
+        .collect())
 }
 
 pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<Scratch> {

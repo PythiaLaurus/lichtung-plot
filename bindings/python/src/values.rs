@@ -1,5 +1,6 @@
 //! Immutable Python configuration values backed only by complete native values.
 
+mod alpha;
 mod labels;
 pub(crate) mod numeric;
 pub(crate) mod policy;
@@ -8,6 +9,7 @@ mod scientific;
 mod text;
 mod theme;
 
+pub(crate) use alpha::PyAlphaEncoding;
 pub(crate) use labels::PyLabels;
 pub(crate) use policy::{
     PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,
@@ -58,5 +60,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     numeric::register(m)?;
     scientific::register(m)?;
     policy::register(m)?;
+    alpha::register(m)?;
     position::register(m)
 }

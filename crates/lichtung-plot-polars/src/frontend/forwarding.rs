@@ -169,6 +169,21 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.get_default_theme()
     }
 
+    /// Inspect the authored point alpha encoding without ending source lookup.
+    pub fn get_point_alpha(&self) -> &crate::scales::AlphaEncoding {
+        self.plot.get_point_alpha()
+    }
+
+    /// Inspect the authored line alpha encoding without ending source lookup.
+    pub fn get_line_alpha(&self) -> &crate::scales::AlphaEncoding {
+        self.plot.get_line_alpha()
+    }
+
+    /// Inspect the authored fill alpha encoding without ending source lookup.
+    pub fn get_fill_alpha(&self) -> &crate::scales::AlphaEncoding {
+        self.plot.get_fill_alpha()
+    }
+
     /// Borrow the native authored label policy.
     #[must_use]
     pub fn get_labels(&self) -> &crate::formatting::Labels {

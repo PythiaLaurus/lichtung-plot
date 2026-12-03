@@ -14,7 +14,12 @@
 - Color, theme roles, and scientific alpha bindings retain finite opacity coefficients
   in [0, 1]. Rust Color and alpha setters validate these values and return Result;
   direct Rust fixed alpha values do not create a bound variable. Migrate old alpha
-  bytes explicitly by dividing by 255. SVG preserves the full coefficient.
+  bytes explicitly by dividing by 255. SVG preserves the full coefficient;
+  raster composition samples the completed pixel.
+- Python alpha setters accept direct values, `fixed=`, `single=`, mapping
+  keywords, and `None` for reset. Use `scales.Alpha` for independent key/column/bin
+  bindings and reusable native encodings. Replace Python wide-input suffix
+  methods with `data.Wide.cells(values)` or `Wide.columns()`.
 - Specialized Rust and Python types now live in their functional modules,
   including `coordinates`, `data`, `elements`, `formatting`, `layout`,
   `plots`, `scales`, `stats`, `style`, `text`, and `theme`.

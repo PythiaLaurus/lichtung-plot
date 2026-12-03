@@ -73,12 +73,12 @@ Coefficient 估计标签、Waterfall 合计及 x／y 刻度生成。
 ### Alpha、独立观测与给定结果
 
 Alpha 是有限的 `[0,1]` 不透明度系数。原生 list／tuple 和外部数值变量均采用同一尺度，
-拒绝 bool、缺值和非法系数。普通长度为一的变量不广播，
-需要广播时选择显式 `_single(...)` 形式；重置使用 `_theme()`，不是 `None`。
-数值映射在原生 `linear`、`log10`、`threshold`、`continuous` 工厂中选一个；
-分类映射使用标量 `mapper`。这些工厂保留原生图例声明及代表值，不只是最终比例。
+拒绝 bool、缺值和非法系数。固定画笔用 `point_alpha(fixed=0.5)`，逐条观测用
+`point_alpha(values)`，真实单项绑定广播用 `single=`，重置用 `point_alpha(None)`。
+线和填充使用各自 setter。展开格用 `Wide.cells(values)`，生成列身份用于类别／系列／分面时
+用 `Wide.columns()`。独立 alpha 键表、生成列或箱用 `Alpha.keyed/columns/bins`。
+映射只选 `linear`、`log10`、`threshold`、`continuous`、`categories` 之一。
 语义键使用原始身份，不使用展示别名。
-
 Alpha mapper 在绑定时、外部借用结束后执行，不作为第九个持久回调存储。
 Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆盖度示例](#python-alpha)。
 

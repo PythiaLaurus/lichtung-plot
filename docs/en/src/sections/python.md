@@ -91,13 +91,14 @@ may invoke callbacks again, while frozen Output publication does not.
 
 Alpha is a finite opacity coefficient in `[0,1]`. Native list/tuple members and
 foreign numeric variables use that same range, rejecting booleans and missing values.
-Ordinary length-one variables do not broadcast. Choose an explicit `_single(...)`
-form for that scope and `_theme()` for reset, not `None`.
-Numeric mapped forms select one native `linear`, `log10`, `threshold` or
-`continuous` factory; categorical forms use a scalar `mapper`. These factories
-retain native guide declarations and representatives, not just final coefficients.
-Semantic keys use raw identities, never display aliases.
-
+Use `point_alpha(fixed=0.5)` for one fixed paint, `point_alpha(values)` for
+observations, `single=` to broadcast one actual bound value and `point_alpha(None)`
+to reset. Line and fill scopes use their corresponding setters.
+Use `Wide.cells(values)` for expanded cells, `Wide.columns()` for generated
+category/series/facet identities, and `Alpha.keyed/columns/bins` for independent
+alpha bindings. Supply exactly one of `linear`, `log10`, `threshold`,
+`continuous` or `categories` for a map. Keys use raw identities rather than
+display aliases.
 Alpha mappers run at binding time after foreign loans end; they are not stored as
 a ninth persistent callback. Alpha does not filter observations, alter values or
 change scientific membership. See the [coverage example](#python-alpha).

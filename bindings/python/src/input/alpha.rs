@@ -53,16 +53,7 @@ pub(crate) enum AlphaInputArgs<'a, 'py> {
 pub(crate) enum AlphaRequestArgs<'a, 'py> {
     Row(AlphaInputArgs<'a, 'py>),
     Cells(AlphaInputArgs<'a, 'py>),
-    Linear {
-        input: Input<'a, 'py>,
-        domain: Input<'a, 'py>,
-        range: Input<'a, 'py>,
-    },
-    Single {
-        value: Input<'a, 'py>,
-        input: Input<'a, 'py>,
-        unset: Input<'a, 'py>,
-    },
+    Single(AlphaInputArgs<'a, 'py>),
     SingleMap {
         input: Input<'a, 'py>,
         map: AlphaMapArgs<'a, 'py>,
@@ -98,11 +89,7 @@ pub(crate) fn point_alpha<'py, K: kind::PointAlpha>(
     roots: &InputRoots,
     args: AlphaRequestArgs<'_, 'py>,
 ) -> PyResult<Prepared<K>> {
-    apply_point(
-        py,
-        config,
-        Call::prepare(py, roots, args, matches!(&config.origin, Origin::Nd(_)))?,
-    )
+    apply_point(py, config, Call::prepare(py, roots, args, &config.origin)?)
 }
 
 pub(crate) fn line_alpha<'py, K: kind::LineAlpha>(
@@ -111,11 +98,7 @@ pub(crate) fn line_alpha<'py, K: kind::LineAlpha>(
     roots: &InputRoots,
     args: AlphaRequestArgs<'_, 'py>,
 ) -> PyResult<Prepared<K>> {
-    apply_line(
-        py,
-        config,
-        Call::prepare(py, roots, args, matches!(&config.origin, Origin::Nd(_)))?,
-    )
+    apply_line(py, config, Call::prepare(py, roots, args, &config.origin)?)
 }
 
 pub(crate) fn fill_alpha<'py, K: kind::FillAlpha>(
@@ -124,11 +107,7 @@ pub(crate) fn fill_alpha<'py, K: kind::FillAlpha>(
     roots: &InputRoots,
     args: AlphaRequestArgs<'_, 'py>,
 ) -> PyResult<Prepared<K>> {
-    apply_fill(
-        py,
-        config,
-        Call::prepare(py, roots, args, matches!(&config.origin, Origin::Nd(_)))?,
-    )
+    apply_fill(py, config, Call::prepare(py, roots, args, &config.origin)?)
 }
 
 pub(crate) fn fill_alpha_bins<'py>(
@@ -342,9 +321,7 @@ impl<'py> Fields<'py> {
 enum ScopeArgs<'a, 'py> {
     Row,
     Cells,
-    Linear,
     Single,
-    Literal(f64),
     Keyed(FieldArgs<'py>),
     Columns {
         column_key: Input<'a, 'py>,
@@ -368,29 +345,7 @@ impl<'a, 'py> Request<'a, 'py> {
         match args {
             AlphaRequestArgs::Row(input) => Self::main(input, ScopeArgs::Row),
             AlphaRequestArgs::Cells(input) => Self::main(input, ScopeArgs::Cells),
-            AlphaRequestArgs::Linear {
-                input,
-                domain: limits,
-                range,
-            } => {
-                families::required(&[("alpha input", input)])?;
-                Ok(Self {
-                    source: AlphaSourceArgs::Main,
-                    input: Some(InputArgs {
-                        value: input,
-                        mapping: Mapping::Numeric(NumericFactory::Linear(
-                            domain(limits)?,
-                            alpha_range(range)?,
-                        )),
-                    }),
-                    scope: ScopeArgs::Linear,
-                })
-            }
-            AlphaRequestArgs::Single {
-                value,
-                input,
-                unset,
-            } => Self::single(value, input, unset),
+            AlphaRequestArgs::Single(input) => Self::main(input, ScopeArgs::Single),
             AlphaRequestArgs::SingleMap { input, map } => {
                 Self::main(AlphaInputArgs::Numeric { input, map }, ScopeArgs::Single)
             }
@@ -436,27 +391,6 @@ impl<'a, 'py> Request<'a, 'py> {
             input: Some(InputArgs::parse(input)?),
             scope,
         })
-    }
-
-    fn single(
-        value: Input<'a, 'py>,
-        input: Input<'a, 'py>,
-        unset: Input<'a, 'py>,
-    ) -> PyResult<Self> {
-        if value.is(unset) == input.is(unset) {
-            return Err(PyTypeError::new_err(
-                "single alpha requires exactly one of value or input",
-            ));
-        }
-        if input.is(unset) {
-            Ok(Self {
-                source: AlphaSourceArgs::Main,
-                input: None,
-                scope: ScopeArgs::Literal(alpha_number(value)?),
-            })
-        } else {
-            Self::main(AlphaInputArgs::Raw(input), ScopeArgs::Single)
-        }
     }
 
     fn bins(args: AlphaBinsArgs<'a, 'py>, fields: &Fields<'py>) -> PyResult<Self> {
@@ -677,6 +611,96 @@ impl Keys {
     }
 }
 
+fn raw_key_cells<'py>(py: Python<'py>, scratch: &Scratch) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    macro_rules! cells {
+        ($values:expr) => {
+            $values
+                .column(0)
+                .iter()
+                .map(|value| Ok(value.as_ref().into_pyobject(py)?.into_any()))
+                .collect()
+        };
+    }
+    match scratch {
+        Scratch::I8(values) => cells!(values),
+        Scratch::I16(values) => cells!(values),
+        Scratch::I32(values) => cells!(values),
+        Scratch::I64(values) => cells!(values),
+        Scratch::I128(values) => cells!(values),
+        Scratch::U8(values) => cells!(values),
+        Scratch::U16(values) => cells!(values),
+        Scratch::U32(values) => cells!(values),
+        Scratch::U64(values) => cells!(values),
+        Scratch::U128(values) => cells!(values),
+        Scratch::F32(values) => cells!(values),
+        Scratch::F64(values) => cells!(values),
+        Scratch::Bool(values) => cells!(values),
+        Scratch::String(values) => cells!(values),
+    }
+}
+
+/// A named pandas expansion already owns the actual generated field and its
+/// registered keys. Resolve supplied key cells in the same identity namespace.
+fn named_column_key(
+    field: &str,
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Scalar> {
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    let cells = if let Some(selected) = selected {
+        if selected.collection {
+            return Err(PyTypeError::new_err("column_key requires one variable"));
+        }
+        let source = source.expect("selected key variable has a source");
+        let index = selected.indices[0];
+        match source {
+            Source::Pandas(table) => table.raw_key_column(index)?,
+            _ => raw_key_cells(value.py(), &source.numpy_column(index, Role::Category)?)?,
+        }
+    } else if super::native_sequence(value) {
+        super::entries(value, "column alpha selector")?
+    } else if super::instance(value, "pandas", "Series")? {
+        pandas::series_keys(value)?
+    } else {
+        let scalar = Scalar::prepare(
+            None,
+            value,
+            Role::Category,
+            "column alpha selector",
+            roots,
+            aliases,
+        )?;
+        raw_key_cells(value.py(), &scalar.values)?
+    };
+    let keys = cells
+        .into_iter()
+        .map(|key| {
+            if key.is_none() {
+                return Ok(None);
+            }
+            key.hash()?;
+            binding::registered_key(
+                &key,
+                roots,
+                aliases,
+                |known| pandas::same_key(known, &key),
+                || Ok(()),
+            )
+            .map(Some)
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(Scalar {
+        name: field.to_owned(),
+        named: true,
+        values: Scratch::String(shaped(keys.len(), keys)?),
+    })
+}
+
 /// Raw typed cells and their original rank; no IDs or generated keys are resolved
 /// here. In particular, a same-product rectangle cannot become a scalar variable.
 struct ColumnKey {
@@ -832,9 +856,7 @@ impl Namespace {
 enum Scope {
     Row,
     Cells,
-    Linear,
     Single,
-    Literal(f64),
     Keyed(Keys),
     Columns {
         column_key: ColumnKey,
@@ -858,14 +880,34 @@ struct Call<'py> {
 }
 
 impl<'py> Call<'py> {
-    fn prepare(
+    fn prepare<K: kind::Marker>(
         py: Python<'py>,
         roots: &InputRoots,
         args: AlphaRequestArgs<'_, 'py>,
-        nd_namespace: bool,
+        origin: &Origin<K>,
     ) -> PyResult<Self> {
         let fields = Fields::new(py, roots)?;
-        Self::snapshot(py, roots, Request::parse(args, &fields)?, nd_namespace)
+        let named_column_field = match (origin, &roots.keys) {
+            (Origin::Nd(metadata), Some(registry)) => {
+                if let Some((field, keys)) = metadata.generated_columns() {
+                    let registered = keys
+                        .iter()
+                        .map(|key| registry.bind(py).contains(key))
+                        .collect::<PyResult<Vec<_>>>()?;
+                    registered.iter().all(|present| *present).then_some(field)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        Self::snapshot(
+            py,
+            roots,
+            Request::parse(args, &fields)?,
+            matches!(origin, Origin::Nd(_)) && named_column_field.is_none(),
+            named_column_field,
+        )
     }
 
     fn prepare_bins(
@@ -874,7 +916,7 @@ impl<'py> Call<'py> {
         args: AlphaBinsArgs<'_, 'py>,
     ) -> PyResult<Self> {
         let fields = Fields::new(py, roots)?;
-        Self::snapshot(py, roots, Request::bins(args, &fields)?, false)
+        Self::snapshot(py, roots, Request::bins(args, &fields)?, false, None)
     }
 
     fn snapshot(
@@ -882,6 +924,7 @@ impl<'py> Call<'py> {
         original: &InputRoots,
         request: Request<'_, 'py>,
         nd_namespace: bool,
+        named_column_field: Option<&str>,
     ) -> PyResult<Self> {
         let mut roots = original.stage(py)?;
         let mut aliases = Vec::new();
@@ -900,7 +943,13 @@ impl<'py> Call<'py> {
         } else {
             None
         };
-        let scope = prepare_scope(request.scope, source.as_ref(), &mut roots, &mut aliases)?;
+        let scope = prepare_scope(
+            request.scope,
+            source.as_ref(),
+            &mut roots,
+            &mut aliases,
+            named_column_field,
+        )?;
         if let Some(source) = &source {
             source.verify()?;
         }
@@ -934,21 +983,29 @@ fn prepare_scope(
     source: Option<&Source<'_>>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
+    named_column_field: Option<&str>,
 ) -> PyResult<Scope> {
     Ok(match args {
         ScopeArgs::Row => Scope::Row,
         ScopeArgs::Cells => Scope::Cells,
-        ScopeArgs::Linear => Scope::Linear,
         ScopeArgs::Single => Scope::Single,
-        ScopeArgs::Literal(value) => Scope::Literal(value),
         ScopeArgs::Keyed(keys) => Scope::Keyed(Keys::prepare(keys, source, roots, aliases)?),
         ScopeArgs::Columns {
             column_key,
             other_keys,
-        } => Scope::Columns {
-            column_key: ColumnKey::prepare(source, column_key, roots, aliases)?,
-            other_keys: Keys::prepare(other_keys, source, roots, aliases)?,
-        },
+        } => {
+            let mut keys = Keys::prepare(other_keys, source, roots, aliases)?;
+            if let Some(field) = named_column_field {
+                let column = named_column_key(field, source, column_key, roots, aliases)?;
+                keys.0.push((field.to_owned(), column));
+                Scope::Keyed(keys)
+            } else {
+                Scope::Columns {
+                    column_key: ColumnKey::prepare(source, column_key, roots, aliases)?,
+                    other_keys: keys,
+                }
+            }
+        }
         ScopeArgs::Bins {
             lower,
             upper,
@@ -1084,8 +1141,7 @@ fn no_generated_dimension() -> PyErr {
 
 fn core_encoding(call: &Call<'_>, failure: &mut Option<PyErr>) -> PyResult<AlphaEncoding> {
     match &call.scope {
-        Scope::Literal(value) => AlphaEncoding::fixed(*value).map_err(crate::native_error),
-        Scope::Row | Scope::Cells | Scope::Linear => Ok(AlphaEncoding::observations(
+        Scope::Row | Scope::Cells => Ok(AlphaEncoding::observations(
             call.variable().mapped(failure)?,
         )),
         Scope::Single => {
@@ -1226,7 +1282,7 @@ macro_rules! nd_columns_call {
 macro_rules! alpha_target {
     ($cap:ident, $apply:ident, $nd:ident, $nd_columns:ident,
         $pl:ident, $pl_keyed:ident, $pl_columns:ident,
-        $base:ident, $cells:ident, $linear:ident, $map:ident, $categories:ident,
+        $base:ident, $cells:ident, $map:ident, $categories:ident,
         $cells_map:ident, $cells_categories:ident,
         $single:ident, $single_map:ident, $single_categories:ident,
         $keyed:ident, $keyed_data:ident, $keyed_map:ident, $keyed_map_data:ident,
@@ -1267,13 +1323,6 @@ macro_rules! alpha_target {
                 unreachable!("ND dispatch retains its origin")
             };
             match &call.scope {
-                Scope::Literal(value) => {
-                    return Ok(from_nd(
-                        nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
-                            .$base(*value)
-                            .map_err(super::nd_error)?,
-                    ));
-                }
                 Scope::Columns { .. } => return $nd_columns(config, call, failure),
                 _ => {}
             }
@@ -1320,9 +1369,7 @@ macro_rules! alpha_target {
                     (Scope::Single, Mapping::Numeric(factory)) => {
                         adapter.$single_map(0usize, |values| factory.apply(values, failure))
                     }
-                    (Scope::Linear, Mapping::Numeric(NumericFactory::Linear(domain, range))) => {
-                        adapter.$linear(0usize, *domain, *range)
-                    }
+
                     (Scope::Row, Mapping::Categories(mapper)) => adapter
                         .$categories(0usize, |values| map_categories(mapper, values, failure)),
                     (Scope::Cells, Mapping::Categories(mapper)) => adapter
@@ -1425,9 +1472,6 @@ macro_rules! alpha_target {
             };
             let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
             match &call.scope {
-                Scope::Literal(value) => {
-                    return Ok(from_pl(adapter.$base(*value).map_err(super::pl_error)?));
-                }
                 Scope::Keyed(_) => return $pl_keyed(adapter, call, failure),
                 Scope::Columns { .. } => return $pl_columns(adapter, call, failure),
                 _ => {}
@@ -1447,9 +1491,7 @@ macro_rules! alpha_target {
                 (Scope::Single, Mapping::Numeric(factory)) => {
                     adapter.$single_map(&input, |values| factory.apply(values, failure))
                 }
-                (Scope::Linear, Mapping::Numeric(NumericFactory::Linear(domain, range))) => {
-                    adapter.$linear(&input, *domain, *range)
-                }
+
                 (Scope::Row, Mapping::Categories(mapper)) => {
                     adapter.$categories(&input, |values| map_categories(mapper, values, failure))
                 }
@@ -1569,7 +1611,6 @@ alpha_target!(
     point_pl_columns,
     point_alpha,
     point_alpha_cells,
-    point_alpha_linear,
     point_alpha_map,
     point_alpha_map_categories,
     point_alpha_cells_map,
@@ -1600,7 +1641,6 @@ alpha_target!(
     line_pl_columns,
     line_alpha,
     line_alpha_cells,
-    line_alpha_linear,
     line_alpha_map,
     line_alpha_map_categories,
     line_alpha_cells_map,
@@ -1631,7 +1671,6 @@ alpha_target!(
     fill_pl_columns,
     fill_alpha,
     fill_alpha_cells,
-    fill_alpha_linear,
     fill_alpha_map,
     fill_alpha_map_categories,
     fill_alpha_cells_map,

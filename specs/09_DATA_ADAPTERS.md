@@ -381,8 +381,14 @@ do not introduce reserved selector strings. Later setters replace native roles;
 the adapter never restores a replaced group/hue/series implicitly.
 
 Ordinary hue/group/series/facet and observation-alpha bindings are row-scoped and
-repeat by origin after expansion. `_cells` operations bind already-expanded slots,
-never infer scope from lengths. Generated dimension operations are
+repeat by origin after expansion. Python uses `data.Wide.cells(values)` for
+already-expanded slots and `data.Wide.columns()` for the actual generated column
+identity. The two arguments of `facet_grid` choose their scopes independently.
+Neither scope is inferred from lengths. For two rows and columns A and B, the
+expanded slots are (0,A), (0,B), (1,A), (1,B); the ordinary row binding repeats
+each row, cell binding consumes four values in that order, and column binding
+uses A, B, A, B. Rust adapters' typed `_cells` operations bind expanded slots.
+Their generated dimension operations are
 `hue_columns`, `group_columns`, `series_columns`, `facet_columns_row`,
 `facet_columns_column`, `facet_columns_wrap` and crossed
 `facet_grid_columns_row`/`facet_grid_columns_column` with their `_cells` variants.
@@ -394,7 +400,8 @@ row zero displays at the top. Missing fill retains coordinates. `highlight_cells
 accepts same-shape Boolean rectangles/views, ordered source-column selections,
 or explicit flattened cell variables; true adds a border independently of
 validity. Grid IDs are exact
-same-shape integer cells or `source_rows_cells` variables, one unique ID per
+same-shape integer cells or explicit cell variables (Python
+`source_rows(Wide.cells(ids))`, Rust adapters `source_rows_cells`), one unique ID per
 expanded record. Row IDs are never repeated across columns. Shapes check every
 dimension, including equal-product mismatches. Private metadata retains logical
 rows and selected source-column origins independently of labels. Record heatmaps
@@ -410,7 +417,7 @@ adapter calls do not resurrect replaced aliases. Native collision behavior remai
 
 ## Facets, Status And Independent Layers
 
-`facet_row`, `facet_column`, `facet_grid`, `facet_wrap` and explicit scope variants
+`facet_row`, `facet_column`, `facet_grid`, `facet_wrap` and the Rust adapters' explicit scope variants
 snapshot categorical bindings and construct native FacetSpec. `facet(native)`
 forwards and caches the complete supplied spec. `facet_scales(policy)` requires an
 existing facet and replaces its scales via the native method. Each new facet
@@ -436,7 +443,7 @@ Native Plot setters keep their original exact native arguments and family bounds
 
 ## Alpha And Independent Selector Tables
 
-`point_alpha`, `line_alpha`, `fill_alpha` accept a fixed f64 coefficient,
+`point_alpha`, `line_alpha`, `fill_alpha` on Rust adapters accept a fixed f64 coefficient,
 actual numeric observation values, or an unchanged native AlphaEncoding on
 the corresponding native target capability. Ordinary foreign values use row
 origins; `_cells` selects expanded slots. `_single` explicitly broadcasts
@@ -471,6 +478,22 @@ collections/matrices. Numeric/category mapped `_single_map`, `_cells_map`,
 independent keyed/column/bin forms end in `_from_data`. Native Theme reset remains
 `AlphaEncoding::theme()` in the ordinary one-argument method, not a compatibility
 reset wrapper. Alpha zero preserves scientific membership.
+
+Python uses one setter for each of the three targets: an ordinary observation
+binding, `Wide.cells(values)`, `fixed=coefficient`, `single=variable`, or
+`None` to restore theme opacity. Exactly one input form is required. For a bound
+variable, at most one of `linear`, `log10`, `threshold`, `continuous`, or
+`categories` may be supplied; fixed opacity and theme reset accept no mapping.
+`scales.Alpha.keyed(values, keys=...)`, `Alpha.columns(values, column_key=...,
+other_keys=...)`, and Histogram `Alpha.bins(values, lower=..., upper=...,
+facets=...)` declare the independent selector units of the corresponding
+native bindings. Each declaration also accepts `data`: omission looks up the
+plot's main source, while explicit `data=None` accepts only direct values.
+An independent source never falls back to the main source.
+`get_point_alpha`, `get_line_alpha`, and `get_fill_alpha` return owned native
+encodings, usable directly as another setter input without reevaluating a
+mapping or querying a source. `AlphaValues.values` exposes the retained
+materialized coefficients; Fixed and Theme have no bound values.
 
 ## Significance Results
 

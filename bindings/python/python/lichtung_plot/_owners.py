@@ -17,6 +17,8 @@ from typing import (
 )
 
 from . import _native
+from .data import Wide, _UNSET
+from .scales import Alpha, AlphaValues
 from ._native import (
     CategoricalColorScale,
     Color,
@@ -192,7 +194,6 @@ class _Handle:
 
 _P = TypeVar("_P", bound="Plot")
 _H = TypeVar("_H", bound=_Handle)
-_UNSET = object()
 
 
 class Plot(_Handle):
@@ -214,12 +215,8 @@ class Plot(_Handle):
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
 
-    def source_rows(self: _P, values: _SourceRowsInput) -> _P:
-        self._owner.source_rows(values)
-        return self
-
-    def source_rows_cells(self: _P, values: _SourceRowsInput) -> _P:
-        self._owner.source_rows_cells(values)
+    def source_rows(self: _P, values: _SourceRowsInput | Wide[_SourceRowsInput]) -> _P:
+        _apply_wide(self._owner, "source_rows", values)
         return self
 
     def column_labels(self: _P, labels: list[str] | tuple[str, ...]) -> _P:
@@ -474,129 +471,90 @@ class _NumericY(_Handle):
         return self
 
 
+def _apply_wide(
+    owner: _native._PlotOwner, method: str, values: object, *tail: object,
+) -> None:
+    if not isinstance(values, Wide):
+        getattr(owner, method)(values, *tail)
+    elif values._mode == "cells":
+        getattr(owner, method + "_cells")(values._value, *tail)
+    elif method == "source_rows":
+        raise TypeError("source row IDs require actual unique members, not generated columns")
+    else:
+        name = (
+            "facet_columns_" + method.removeprefix("facet_")
+            if method.startswith("facet_") else method + "_columns"
+        )
+        getattr(owner, name)(*tail)
+
+
 class _Hue(_Handle):
     __slots__ = ()
 
-    def hue(self: _H, values: _CategoryInput) -> _H:
-        self._owner.hue(values)
-        return self
-
-    def hue_cells(self: _H, values: _CategoryInput) -> _H:
-        self._owner.hue_cells(values)
-        return self
-
-    def hue_columns(self: _H) -> _H:
-        self._owner.hue_columns()
+    def hue(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+        _apply_wide(self._owner, "hue", values)
         return self
 
 
 class _Group(_Handle):
     __slots__ = ()
 
-    def group(self: _H, values: _CategoryInput) -> _H:
-        self._owner.group(values)
-        return self
-
-    def group_cells(self: _H, values: _CategoryInput) -> _H:
-        self._owner.group_cells(values)
-        return self
-
-    def group_columns(self: _H) -> _H:
-        self._owner.group_columns()
+    def group(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+        _apply_wide(self._owner, "group", values)
         return self
 
 
 class _SeriesRole(_Handle):
     __slots__ = ()
 
-    def series(self: _H, values: _CategoryInput) -> _H:
-        self._owner.series(values)
-        return self
-
-    def series_cells(self: _H, values: _CategoryInput) -> _H:
-        self._owner.series_cells(values)
-        return self
-
-    def series_columns(self: _H) -> _H:
-        self._owner.series_columns()
+    def series(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+        _apply_wide(self._owner, "series", values)
         return self
 
 
 class _Facet(_Handle):
     __slots__ = ()
 
-    def facet_row(self: _H, values: _CategoryInput) -> _H:
-        self._owner.facet_row(values)
+    def facet_row(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+        _apply_wide(self._owner, "facet_row", values)
         return self
 
-    def facet_column(self: _H, values: _CategoryInput) -> _H:
-        self._owner.facet_column(values)
+    def facet_column(self: _H, values: _CategoryInput | Wide[_CategoryInput]) -> _H:
+        _apply_wide(self._owner, "facet_column", values)
         return self
 
-    def facet_grid(self: _H, row: _CategoryInput, column: _CategoryInput) -> _H:
-        self._owner.facet_grid(row, column)
-        return self
-
-    def facet_wrap(self: _H, values: _CategoryInput, columns: int) -> _H:
-        self._owner.facet_wrap(values, columns)
-        return self
-
-    def facet_row_cells(self: _H, values: _CategoryInput) -> _H:
-        self._owner.facet_row_cells(values)
-        return self
-
-    def facet_column_cells(self: _H, values: _CategoryInput) -> _H:
-        self._owner.facet_column_cells(values)
-        return self
-
-    def facet_wrap_cells(self: _H, values: _CategoryInput, columns: int) -> _H:
-        self._owner.facet_wrap_cells(values, columns)
-        return self
-
-    def facet_grid_cells(
-        self: _H, row: _CategoryInput, column: _CategoryInput
+    def facet_grid(
+        self: _H, row: _CategoryInput | Wide[_CategoryInput],
+        column: _CategoryInput | Wide[_CategoryInput],
     ) -> _H:
-        self._owner.facet_grid_cells(row, column)
+        row_mode = row._mode if isinstance(row, Wide) else "rows"
+        column_mode = column._mode if isinstance(column, Wide) else "rows"
+        row_values = row._value if isinstance(row, Wide) else row
+        column_values = column._value if isinstance(column, Wide) else column
+        if row_mode == "columns" and column_mode == "columns":
+            raise TypeError("both facet axes cannot use the same generated column identity")
+        if row_mode == "columns":
+            if column_mode == "cells":
+                self._owner.facet_grid_columns_row_cells(column_values)
+            else:
+                self._owner.facet_grid_columns_row(column_values)
+        elif column_mode == "columns":
+            if row_mode == "cells":
+                self._owner.facet_grid_columns_column_cells(row_values)
+            else:
+                self._owner.facet_grid_columns_column(row_values)
+        elif row_mode == "cells" and column_mode == "cells":
+            self._owner.facet_grid_cells(row_values, column_values)
+        elif row_mode == "cells":
+            self._owner.facet_grid_row_cells(row_values, column_values)
+        elif column_mode == "cells":
+            self._owner.facet_grid_column_cells(row_values, column_values)
+        else:
+            self._owner.facet_grid(row_values, column_values)
         return self
 
-    def facet_grid_row_cells(
-        self: _H, row: _CategoryInput, column: _CategoryInput
-    ) -> _H:
-        self._owner.facet_grid_row_cells(row, column)
-        return self
-
-    def facet_grid_column_cells(
-        self: _H, row: _CategoryInput, column: _CategoryInput
-    ) -> _H:
-        self._owner.facet_grid_column_cells(row, column)
-        return self
-
-    def facet_columns_row(self: _H) -> _H:
-        self._owner.facet_columns_row()
-        return self
-
-    def facet_columns_column(self: _H) -> _H:
-        self._owner.facet_columns_column()
-        return self
-
-    def facet_columns_wrap(self: _H, columns: int) -> _H:
-        self._owner.facet_columns_wrap(columns)
-        return self
-
-    def facet_grid_columns_row(self: _H, column: _CategoryInput) -> _H:
-        self._owner.facet_grid_columns_row(column)
-        return self
-
-    def facet_grid_columns_column(self: _H, row: _CategoryInput) -> _H:
-        self._owner.facet_grid_columns_column(row)
-        return self
-
-    def facet_grid_columns_row_cells(self: _H, column: _CategoryInput) -> _H:
-        self._owner.facet_grid_columns_row_cells(column)
-        return self
-
-    def facet_grid_columns_column_cells(self: _H, row: _CategoryInput) -> _H:
-        self._owner.facet_grid_columns_column_cells(row)
+    def facet_wrap(self: _H, values: _CategoryInput | Wide[_CategoryInput], columns: int) -> _H:
+        _apply_wide(self._owner, "facet_wrap", values, columns)
         return self
 
     def facet_scales(self: _H, scales: Literal["fixed", "free_x", "free_y", "free"]) -> _H:
@@ -787,1099 +745,267 @@ class _EstimateStatusMethods(_Handle):
         return self
 
 
+def _apply_alpha(
+    owner: _native._PlotOwner, target: Literal["point", "line", "fill"],
+    value: object, fixed: object, single: object,
+    linear: object, log10: object, threshold: object, continuous: object,
+    categories: object,
+) -> None:
+    if sum(item is not _UNSET for item in (value, fixed, single)) != 1:
+        raise TypeError("supply exactly one of an alpha input, fixed= or single=")
+    maps = (linear, log10, threshold, continuous, categories)
+    mapping_count = sum(item is not _UNSET for item in maps)
+    if mapping_count > 1:
+        raise TypeError("supply at most one alpha mapping")
+    method = target + "_alpha"
+    scope = ""
+    if fixed is not _UNSET:
+        if mapping_count:
+            raise TypeError("fixed alpha does not accept a mapping")
+        value = Alpha.fixed(cast(float, fixed))
+    elif single is not _UNSET:
+        if isinstance(single, AlphaValues):
+            value = Alpha.single(single)
+        else:
+            scope = "_single"
+            value = single
+            if value is None or isinstance(value, (Wide, Alpha)):
+                raise TypeError("single= requires one actual bound alpha variable")
+    elif value is None:
+        value = Alpha.theme()
+    elif isinstance(value, AlphaValues):
+        value = Alpha.observations(value)
+
+    independent = False
+    source = _UNSET
+    keys: tuple[object, ...] = ()
+    if isinstance(value, Alpha):
+        declaration = value._declaration
+        if isinstance(declaration, _native._AlphaEncoding):
+            if mapping_count:
+                raise TypeError("an already materialized alpha encoding does not accept a mapping")
+            getattr(owner, method + "_encoding")(declaration)
+            return
+        if declaration.scope == "bins" and target != "fill":
+            raise TypeError("alpha bins belong to the Histogram fill target")
+        scope = "_" + declaration.scope
+        source = declaration.source
+        independent = source is not _UNSET
+        keys = declaration.keys
+        value = declaration.value
+    elif isinstance(value, Wide):
+        if value._mode != "cells":
+            raise TypeError("generated column alpha uses Alpha.columns(...)")
+        scope = "_cells"
+        value = value._value
+
+    args = (value, *keys)
+    suffix = scope
+    if categories is not _UNSET:
+        suffix += "_map_categories"
+        args = (*args, categories)
+    elif mapping_count:
+        suffix += "_map"
+        args = (*args, linear, log10, threshold, continuous, _UNSET)
+    if independent:
+        suffix += "_from_data"
+        args = (source, *args)
+    getattr(owner, method + suffix)(*args)
+
+
 class _PointAlpha(_Handle):
     __slots__ = ()
 
-    def point_alpha(self: _H, input: _AlphaInput) -> _H:
-        self._owner.point_alpha(input)
-        return self
-
-    def point_alpha_cells(self: _H, input: _AlphaInput) -> _H:
-        self._owner.point_alpha_cells(input)
-        return self
-
-    def point_alpha_linear(
-        self: _H, input: _NumericInput,
-        domain: tuple[float, float], range: tuple[float, float],
-    ) -> _H:
-        self._owner.point_alpha_linear(input, domain, range)
-        return self
+    @overload
+    def point_alpha(self: _H, input: _AlphaInput | Wide[_AlphaInput] | Alpha | AlphaValues | None) -> _H: ...
 
     @overload
-    def point_alpha_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
+    def point_alpha(self: _H, *, fixed: float) -> _H: ...
 
     @overload
-    def point_alpha_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
+    def point_alpha(self: _H, *, single: _AlphaInput | AlphaValues) -> _H: ...
 
     @overload
-    def point_alpha_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
+    def point_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, linear: _AlphaLinear) -> _H: ...
 
     @overload
-    def point_alpha_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
+    def point_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, log10: _AlphaLinear) -> _H: ...
 
-    def point_alpha_map(
-        self: _H, input: _NumericInput, *,
+    @overload
+    def point_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, threshold: _AlphaThreshold) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, continuous: _AlphaContinuous) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, *, single: _NumericInput, linear: _AlphaLinear) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, *, single: _NumericInput, log10: _AlphaLinear) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, *, single: _NumericInput, threshold: _AlphaThreshold) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, *, single: _NumericInput, continuous: _AlphaContinuous) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, input: _CategoryInput | Wide[_CategoryInput] | Alpha, *, categories: Callable[[str], float]) -> _H: ...
+
+    @overload
+    def point_alpha(self: _H, *, single: _CategoryInput, categories: Callable[[str], float]) -> _H: ...
+
+    def point_alpha(
+        self: _H,
+        input: _AlphaInput | _NumericInput | _CategoryInput | Wide[_NumericInput] | Wide[_CategoryInput] | Alpha | AlphaValues | None =
+            cast("_AlphaInput", _UNSET),
+        *,
+        fixed: float = cast(float, _UNSET),
+        single: _AlphaInput | _NumericInput | _CategoryInput | AlphaValues = cast("_AlphaInput", _UNSET),
         linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
         log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
         threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
         continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
+        categories: Callable[[str], float] = cast("Callable[[str], float]", _UNSET),
     ) -> _H:
-        self._owner.point_alpha_map(input, linear, log10, threshold, continuous, _UNSET)
-        return self
-
-    def point_alpha_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_map_categories(input, mapper)
-        return self
-
-    @overload
-    def point_alpha_cells_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_cells_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_cells_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_cells_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def point_alpha_cells_map(
-        self: _H, input: _NumericInput, *,
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_cells_map(
-            input, linear, log10, threshold, continuous, _UNSET
+        _apply_alpha(
+            self._owner, "point", input, fixed, single,
+            linear, log10, threshold, continuous, categories,
         )
         return self
 
-    def point_alpha_cells_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_cells_map_categories(input, mapper)
-        return self
-
-    @overload
-    def point_alpha_single(self: _H, *, value: float) -> _H: ...
-
-    @overload
-    def point_alpha_single(self: _H, *, input: _AlphaInput) -> _H: ...
-
-    def point_alpha_single(
-        self: _H, *, value: float = cast(int, _UNSET),
-        input: _AlphaInput = cast("_AlphaInput", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_single(value, input, _UNSET)
-        return self
-
-    @overload
-    def point_alpha_single_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_single_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_single_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_single_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def point_alpha_single_map(
-        self: _H, input: _NumericInput, *,
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_single_map(
-            input, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def point_alpha_single_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_single_map_categories(input, mapper)
-        return self
-
-    def point_alpha_keyed(
-        self: _H, input: _AlphaInput, *, keys: _AlphaKeys[_K],
-    ) -> _H:
-        self._owner.point_alpha_keyed(input, keys)
-        return self
-
-    @overload
-    def point_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def point_alpha_keyed_map(
-        self: _H, input: _NumericInput, *, keys: _AlphaKeys[_K],
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_keyed_map(
-            input, keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def point_alpha_keyed_map_categories(
-        self: _H, input: _CategoryInput, *,
-        keys: _AlphaKeys[_K], mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_keyed_map_categories(input, keys, mapper)
-        return self
-
-    def point_alpha_keyed_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _AlphaInput, keys: _AlphaKeys[_K],
-    ) -> _H:
-        self._owner.point_alpha_keyed_from_data(data, input, keys)
-        return self
-
-    @overload
-    def point_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def point_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K],
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_keyed_map_from_data(
-            data, input, keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def point_alpha_keyed_map_categories_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_keyed_map_categories_from_data(data, input, keys, mapper)
-        return self
-
-    def point_alpha_columns(
-        self: _H, input: _AlphaInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-    ) -> _H:
-        self._owner.point_alpha_columns(input, column_key, other_keys)
-        return self
-
-    @overload
-    def point_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def point_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_columns_map(
-            input, column_key, other_keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def point_alpha_columns_map_categories(
-        self: _H, input: _CategoryInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_columns_map_categories(
-            input, column_key, other_keys, mapper
-        )
-        return self
-
-    def point_alpha_columns_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _AlphaInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-    ) -> _H:
-        self._owner.point_alpha_columns_from_data(data, input, column_key, other_keys)
-        return self
-
-    @overload
-    def point_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def point_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def point_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.point_alpha_columns_map_from_data(
-            data, input, column_key, other_keys,
-            linear, log10, threshold, continuous, _UNSET,
-        )
-        return self
-
-    def point_alpha_columns_map_categories_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _CategoryInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.point_alpha_columns_map_categories_from_data(
-            data, input, column_key, other_keys, mapper
-        )
-        return self
-
-    def point_alpha_theme(self: _H) -> _H:
-        self._owner.point_alpha_theme()
-        return self
+    def get_point_alpha(self) -> Alpha:
+        return Alpha(self._owner.get_point_alpha())
 
 
 class _LineAlpha(_Handle):
     __slots__ = ()
 
-    def line_alpha(self: _H, input: _AlphaInput) -> _H:
-        self._owner.line_alpha(input)
-        return self
-
-    def line_alpha_cells(self: _H, input: _AlphaInput) -> _H:
-        self._owner.line_alpha_cells(input)
-        return self
-
-    def line_alpha_linear(
-        self: _H, input: _NumericInput,
-        domain: tuple[float, float], range: tuple[float, float],
-    ) -> _H:
-        self._owner.line_alpha_linear(input, domain, range)
-        return self
+    @overload
+    def line_alpha(self: _H, input: _AlphaInput | Wide[_AlphaInput] | Alpha | AlphaValues | None) -> _H: ...
 
     @overload
-    def line_alpha_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
+    def line_alpha(self: _H, *, fixed: float) -> _H: ...
 
     @overload
-    def line_alpha_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
+    def line_alpha(self: _H, *, single: _AlphaInput | AlphaValues) -> _H: ...
 
     @overload
-    def line_alpha_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
+    def line_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, linear: _AlphaLinear) -> _H: ...
 
     @overload
-    def line_alpha_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
+    def line_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, log10: _AlphaLinear) -> _H: ...
 
-    def line_alpha_map(
-        self: _H, input: _NumericInput, *,
+    @overload
+    def line_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, threshold: _AlphaThreshold) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, continuous: _AlphaContinuous) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, *, single: _NumericInput, linear: _AlphaLinear) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, *, single: _NumericInput, log10: _AlphaLinear) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, *, single: _NumericInput, threshold: _AlphaThreshold) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, *, single: _NumericInput, continuous: _AlphaContinuous) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, input: _CategoryInput | Wide[_CategoryInput] | Alpha, *, categories: Callable[[str], float]) -> _H: ...
+
+    @overload
+    def line_alpha(self: _H, *, single: _CategoryInput, categories: Callable[[str], float]) -> _H: ...
+
+    def line_alpha(
+        self: _H,
+        input: _AlphaInput | _NumericInput | _CategoryInput | Wide[_NumericInput] | Wide[_CategoryInput] | Alpha | AlphaValues | None =
+            cast("_AlphaInput", _UNSET),
+        *,
+        fixed: float = cast(float, _UNSET),
+        single: _AlphaInput | _NumericInput | _CategoryInput | AlphaValues = cast("_AlphaInput", _UNSET),
         linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
         log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
         threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
         continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
+        categories: Callable[[str], float] = cast("Callable[[str], float]", _UNSET),
     ) -> _H:
-        self._owner.line_alpha_map(input, linear, log10, threshold, continuous, _UNSET)
-        return self
-
-    def line_alpha_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_map_categories(input, mapper)
-        return self
-
-    @overload
-    def line_alpha_cells_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_cells_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_cells_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_cells_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def line_alpha_cells_map(
-        self: _H, input: _NumericInput, *,
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_cells_map(
-            input, linear, log10, threshold, continuous, _UNSET
+        _apply_alpha(
+            self._owner, "line", input, fixed, single,
+            linear, log10, threshold, continuous, categories,
         )
         return self
 
-    def line_alpha_cells_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_cells_map_categories(input, mapper)
-        return self
-
-    @overload
-    def line_alpha_single(self: _H, *, value: float) -> _H: ...
-
-    @overload
-    def line_alpha_single(self: _H, *, input: _AlphaInput) -> _H: ...
-
-    def line_alpha_single(
-        self: _H, *, value: float = cast(int, _UNSET),
-        input: _AlphaInput = cast("_AlphaInput", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_single(value, input, _UNSET)
-        return self
-
-    @overload
-    def line_alpha_single_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_single_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_single_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_single_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def line_alpha_single_map(
-        self: _H, input: _NumericInput, *,
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_single_map(
-            input, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def line_alpha_single_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_single_map_categories(input, mapper)
-        return self
-
-    def line_alpha_keyed(
-        self: _H, input: _AlphaInput, *, keys: _AlphaKeys[_K],
-    ) -> _H:
-        self._owner.line_alpha_keyed(input, keys)
-        return self
-
-    @overload
-    def line_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def line_alpha_keyed_map(
-        self: _H, input: _NumericInput, *, keys: _AlphaKeys[_K],
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_keyed_map(
-            input, keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def line_alpha_keyed_map_categories(
-        self: _H, input: _CategoryInput, *,
-        keys: _AlphaKeys[_K], mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_keyed_map_categories(input, keys, mapper)
-        return self
-
-    def line_alpha_keyed_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _AlphaInput, keys: _AlphaKeys[_K],
-    ) -> _H:
-        self._owner.line_alpha_keyed_from_data(data, input, keys)
-        return self
-
-    @overload
-    def line_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def line_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K],
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_keyed_map_from_data(
-            data, input, keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def line_alpha_keyed_map_categories_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_keyed_map_categories_from_data(data, input, keys, mapper)
-        return self
-
-    def line_alpha_columns(
-        self: _H, input: _AlphaInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-    ) -> _H:
-        self._owner.line_alpha_columns(input, column_key, other_keys)
-        return self
-
-    @overload
-    def line_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def line_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_columns_map(
-            input, column_key, other_keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def line_alpha_columns_map_categories(
-        self: _H, input: _CategoryInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_columns_map_categories(
-            input, column_key, other_keys, mapper
-        )
-        return self
-
-    def line_alpha_columns_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _AlphaInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-    ) -> _H:
-        self._owner.line_alpha_columns_from_data(data, input, column_key, other_keys)
-        return self
-
-    @overload
-    def line_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def line_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def line_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.line_alpha_columns_map_from_data(
-            data, input, column_key, other_keys,
-            linear, log10, threshold, continuous, _UNSET,
-        )
-        return self
-
-    def line_alpha_columns_map_categories_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _CategoryInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.line_alpha_columns_map_categories_from_data(
-            data, input, column_key, other_keys, mapper
-        )
-        return self
-
-    def line_alpha_theme(self: _H) -> _H:
-        self._owner.line_alpha_theme()
-        return self
+    def get_line_alpha(self) -> Alpha:
+        return Alpha(self._owner.get_line_alpha())
 
 
 class _FillAlpha(_Handle):
     __slots__ = ()
 
-    def fill_alpha(self: _H, input: _AlphaInput) -> _H:
-        self._owner.fill_alpha(input)
-        return self
-
-    def fill_alpha_cells(self: _H, input: _AlphaInput) -> _H:
-        self._owner.fill_alpha_cells(input)
-        return self
-
-    def fill_alpha_linear(
-        self: _H, input: _NumericInput,
-        domain: tuple[float, float], range: tuple[float, float],
-    ) -> _H:
-        self._owner.fill_alpha_linear(input, domain, range)
-        return self
+    @overload
+    def fill_alpha(self: _H, input: _AlphaInput | Wide[_AlphaInput] | Alpha | AlphaValues | None) -> _H: ...
 
     @overload
-    def fill_alpha_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
+    def fill_alpha(self: _H, *, fixed: float) -> _H: ...
 
     @overload
-    def fill_alpha_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
+    def fill_alpha(self: _H, *, single: _AlphaInput | AlphaValues) -> _H: ...
 
     @overload
-    def fill_alpha_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
+    def fill_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, linear: _AlphaLinear) -> _H: ...
 
     @overload
-    def fill_alpha_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
+    def fill_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, log10: _AlphaLinear) -> _H: ...
 
-    def fill_alpha_map(
-        self: _H, input: _NumericInput, *,
+    @overload
+    def fill_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, threshold: _AlphaThreshold) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, input: _NumericInput | Wide[_NumericInput] | Alpha, *, continuous: _AlphaContinuous) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, *, single: _NumericInput, linear: _AlphaLinear) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, *, single: _NumericInput, log10: _AlphaLinear) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, *, single: _NumericInput, threshold: _AlphaThreshold) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, *, single: _NumericInput, continuous: _AlphaContinuous) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, input: _CategoryInput | Wide[_CategoryInput] | Alpha, *, categories: Callable[[str], float]) -> _H: ...
+
+    @overload
+    def fill_alpha(self: _H, *, single: _CategoryInput, categories: Callable[[str], float]) -> _H: ...
+
+    def fill_alpha(
+        self: _H,
+        input: _AlphaInput | _NumericInput | _CategoryInput | Wide[_NumericInput] | Wide[_CategoryInput] | Alpha | AlphaValues | None =
+            cast("_AlphaInput", _UNSET),
+        *,
+        fixed: float = cast(float, _UNSET),
+        single: _AlphaInput | _NumericInput | _CategoryInput | AlphaValues = cast("_AlphaInput", _UNSET),
         linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
         log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
         threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
         continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
+        categories: Callable[[str], float] = cast("Callable[[str], float]", _UNSET),
     ) -> _H:
-        self._owner.fill_alpha_map(input, linear, log10, threshold, continuous, _UNSET)
-        return self
-
-    def fill_alpha_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_map_categories(input, mapper)
-        return self
-
-    @overload
-    def fill_alpha_cells_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_cells_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_cells_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_cells_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def fill_alpha_cells_map(
-        self: _H, input: _NumericInput, *,
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_cells_map(
-            input, linear, log10, threshold, continuous, _UNSET
+        _apply_alpha(
+            self._owner, "fill", input, fixed, single,
+            linear, log10, threshold, continuous, categories,
         )
         return self
 
-    def fill_alpha_cells_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_cells_map_categories(input, mapper)
-        return self
-
-    @overload
-    def fill_alpha_single(self: _H, *, value: float) -> _H: ...
-
-    @overload
-    def fill_alpha_single(self: _H, *, input: _AlphaInput) -> _H: ...
-
-    def fill_alpha_single(
-        self: _H, *, value: float = cast(int, _UNSET),
-        input: _AlphaInput = cast("_AlphaInput", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_single(value, input, _UNSET)
-        return self
-
-    @overload
-    def fill_alpha_single_map(
-        self: _H, input: _NumericInput, *, linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_single_map(
-        self: _H, input: _NumericInput, *, log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_single_map(
-        self: _H, input: _NumericInput, *, threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_single_map(
-        self: _H, input: _NumericInput, *, continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def fill_alpha_single_map(
-        self: _H, input: _NumericInput, *,
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_single_map(
-            input, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def fill_alpha_single_map_categories(
-        self: _H, input: _CategoryInput, *, mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_single_map_categories(input, mapper)
-        return self
-
-    def fill_alpha_keyed(
-        self: _H, input: _AlphaInput, *, keys: _AlphaKeys[_K],
-    ) -> _H:
-        self._owner.fill_alpha_keyed(input, keys)
-        return self
-
-    @overload
-    def fill_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_keyed_map(
-        self: _H, input: _NumericInput, *,
-        keys: _AlphaKeys[_K], continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def fill_alpha_keyed_map(
-        self: _H, input: _NumericInput, *, keys: _AlphaKeys[_K],
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_keyed_map(
-            input, keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def fill_alpha_keyed_map_categories(
-        self: _H, input: _CategoryInput, *,
-        keys: _AlphaKeys[_K], mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_keyed_map_categories(input, keys, mapper)
-        return self
-
-    def fill_alpha_keyed_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _AlphaInput, keys: _AlphaKeys[_K],
-    ) -> _H:
-        self._owner.fill_alpha_keyed_from_data(data, input, keys)
-        return self
-
-    @overload
-    def fill_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K], continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def fill_alpha_keyed_map_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _NumericInput, keys: _AlphaKeys[_K],
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_keyed_map_from_data(
-            data, input, keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def fill_alpha_keyed_map_categories_from_data(
-        self: _H, data: _DataSource | None = None, *,
-        input: _CategoryInput, keys: _AlphaKeys[_K], mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_keyed_map_categories_from_data(data, input, keys, mapper)
-        return self
-
-    def fill_alpha_columns(
-        self: _H, input: _AlphaInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-    ) -> _H:
-        self._owner.fill_alpha_columns(input, column_key, other_keys)
-        return self
-
-    @overload
-    def fill_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def fill_alpha_columns_map(
-        self: _H, input: _NumericInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_columns_map(
-            input, column_key, other_keys, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def fill_alpha_columns_map_categories(
-        self: _H, input: _CategoryInput, *,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_columns_map_categories(
-            input, column_key, other_keys, mapper
-        )
-        return self
-
-    def fill_alpha_columns_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _AlphaInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-    ) -> _H:
-        self._owner.fill_alpha_columns_from_data(data, input, column_key, other_keys)
-        return self
-
-    @overload
-    def fill_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> _H: ...
-
-    @overload
-    def fill_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> _H: ...
-
-    def fill_alpha_columns_map_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _NumericInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> _H:
-        self._owner.fill_alpha_columns_map_from_data(
-            data, input, column_key, other_keys,
-            linear, log10, threshold, continuous, _UNSET,
-        )
-        return self
-
-    def fill_alpha_columns_map_categories_from_data(
-        self: _H, data: _DataSource | None = None, *, input: _CategoryInput,
-        column_key: _CategoryInput | _IdInput, other_keys: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> _H:
-        self._owner.fill_alpha_columns_map_categories_from_data(
-            data, input, column_key, other_keys, mapper
-        )
-        return self
-
-    def fill_alpha_theme(self: _H) -> _H:
-        self._owner.fill_alpha_theme()
-        return self
+    def get_fill_alpha(self) -> Alpha:
+        return Alpha(self._owner.get_fill_alpha())
 
 
 class _BarPointLayer(_Handle):
@@ -3477,115 +2603,6 @@ class Histogram(
         self._owner.composite_precomputed_kde_from_data(data, x, y)
         return self
 
-    def fill_alpha_bins(
-        self, input: _AlphaInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (),
-    ) -> Histogram:
-        self._owner.fill_alpha_bins(input, lower, upper, facets)
-        return self
-
-    @overload
-    def fill_alpha_bins_map(
-        self, input: _NumericInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (), linear: _AlphaLinear,
-    ) -> Histogram: ...
-
-    @overload
-    def fill_alpha_bins_map(
-        self, input: _NumericInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (), log10: _AlphaLinear,
-    ) -> Histogram: ...
-
-    @overload
-    def fill_alpha_bins_map(
-        self, input: _NumericInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (), threshold: _AlphaThreshold,
-    ) -> Histogram: ...
-
-    @overload
-    def fill_alpha_bins_map(
-        self, input: _NumericInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (), continuous: _AlphaContinuous,
-    ) -> Histogram: ...
-
-    def fill_alpha_bins_map(
-        self, input: _NumericInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> Histogram:
-        self._owner.fill_alpha_bins_map(
-            input, lower, upper, facets, linear, log10, threshold, continuous, _UNSET
-        )
-        return self
-
-    def fill_alpha_bins_map_categories(
-        self, input: _CategoryInput, *, lower: _NumericInput, upper: _NumericInput,
-        facets: _AlphaKeys[_K] = (), mapper: Callable[[str], float],
-    ) -> Histogram:
-        self._owner.fill_alpha_bins_map_categories(input, lower, upper, facets, mapper)
-        return self
-
-    def fill_alpha_bins_from_data(
-        self, data: _DataSource | None = None, *, input: _AlphaInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-    ) -> Histogram:
-        self._owner.fill_alpha_bins_from_data(data, input, lower, upper, facets)
-        return self
-
-    @overload
-    def fill_alpha_bins_map_from_data(
-        self, data: _DataSource | None = None, *, input: _NumericInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear,
-    ) -> Histogram: ...
-
-    @overload
-    def fill_alpha_bins_map_from_data(
-        self, data: _DataSource | None = None, *, input: _NumericInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        log10: _AlphaLinear,
-    ) -> Histogram: ...
-
-    @overload
-    def fill_alpha_bins_map_from_data(
-        self, data: _DataSource | None = None, *, input: _NumericInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        threshold: _AlphaThreshold,
-    ) -> Histogram: ...
-
-    @overload
-    def fill_alpha_bins_map_from_data(
-        self, data: _DataSource | None = None, *, input: _NumericInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        continuous: _AlphaContinuous,
-    ) -> Histogram: ...
-
-    def fill_alpha_bins_map_from_data(
-        self, data: _DataSource | None = None, *, input: _NumericInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        linear: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        log10: _AlphaLinear = cast("_AlphaLinear", _UNSET),
-        threshold: _AlphaThreshold = cast("_AlphaThreshold", _UNSET),
-        continuous: _AlphaContinuous = cast("_AlphaContinuous", _UNSET),
-    ) -> Histogram:
-        self._owner.fill_alpha_bins_map_from_data(
-            data, input, lower, upper, facets,
-            linear, log10, threshold, continuous, _UNSET,
-        )
-        return self
-
-    def fill_alpha_bins_map_categories_from_data(
-        self, data: _DataSource | None = None, *, input: _CategoryInput,
-        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
-        mapper: Callable[[str], float],
-    ) -> Histogram:
-        self._owner.fill_alpha_bins_map_categories_from_data(
-            data, input, lower, upper, facets, mapper
-        )
-        return self
 
 
 class Density(

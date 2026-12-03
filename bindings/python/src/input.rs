@@ -195,7 +195,10 @@ fn pl_error(error: lichtung_plot_polars::AdapterError) -> PyErr {
 }
 
 /// Retain the actual sequence entries before conversions can run Python code.
-fn entries<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<Vec<Bound<'py, PyAny>>> {
+pub(crate) fn entries<'py>(
+    value: &Bound<'py, PyAny>,
+    role: &str,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
     if let Ok(values) = value.cast::<PyList>() {
         Ok(values.iter().collect())
     } else if let Ok(values) = value.cast::<PyTuple>() {

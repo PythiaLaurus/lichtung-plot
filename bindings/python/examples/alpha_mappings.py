@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from lichtung_plot import Canvas, NumericFormat, heatmap, scatter
+from lichtung_plot.data import Wide
 from lichtung_plot.formatting import NumericPrecision
 from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
@@ -19,9 +20,9 @@ def main(directory: Path) -> None:
             x=[0.0, 0.5, 1.0, 2.0, 4.0, 8.0],
             y=[0.1, 0.35, 0.6, 0.9, 1.1, 1.25],
         )
-        .point_alpha_map_categories(
+        .point_alpha(
             ["Complete", "Partial", "Complete", "Sparse", "Partial", "Complete"],
-            mapper=coverage_alpha,
+            categories=coverage_alpha,
         )
         .title("Response with supplied coverage classes")
         .x_label("Dose (micromolar)")
@@ -35,8 +36,8 @@ def main(directory: Path) -> None:
             ContinuousColorScale.diverging(0.0, domain=ColorDomain(-1.0, 1.0))
         )
         .annotations(NumericFormat(precision=NumericPrecision.fractional(1)))
-        .fill_alpha_cells_map(
-            [1.0, 0.8, 0.4, 0.6, 0.9, 1.0],
+        .fill_alpha(
+            Wide.cells([1.0, 0.8, 0.4, 0.6, 0.9, 1.0]),
             linear=((0.0, 1.0), (1 / 3, 1.0)),
         )
         .title("Cell signals with supplied coverage fractions")

@@ -1,5 +1,12 @@
 """Color palettes, gradients, and scale configuration."""
 
+from __future__ import annotations as _annotations
+
+from dataclasses import dataclass as _dataclass
+from typing import TYPE_CHECKING as _TYPE_CHECKING, Literal as _Literal, cast as _cast
+
+from .data import _UNSET
+from ._native import _AlphaEncoding, AlphaValues
 from ._native import (
     AccentPalette,
     CategoricalColorMap,
@@ -12,8 +19,102 @@ from ._native import (
     SequentialGradient,
 )
 
+if _TYPE_CHECKING:
+    from ._owners import (
+        _AlphaInput, _AlphaKeys, _CategoryInput, _DataSource, _IdInput,
+        _K, _NumericInput,
+    )
+
+
+@_dataclass(frozen=True, slots=True, eq=False)
+class _AlphaBinding:
+    scope: _Literal["keyed", "columns", "bins"]
+    value: object
+    keys: tuple[object, ...]
+    source: object
+
+
+@_dataclass(frozen=True, slots=True)
+class Alpha:
+    """An owned native opacity encoding, or a source binding to resolve at a setter.
+
+    Independent selector declarations retain the distinction between an omitted
+    source (the plot's main source) and explicit data=None (direct values only).
+    The encoding returned by a plot's alpha getter is already fully materialized.
+    """
+
+    _declaration: _AlphaEncoding | _AlphaBinding
+
+    @staticmethod
+    def theme() -> Alpha:
+        return Alpha(_AlphaEncoding.theme())
+
+    @staticmethod
+    def fixed(alpha: float) -> Alpha:
+        return Alpha(_AlphaEncoding.fixed(alpha))
+
+    @staticmethod
+    def observations(values: AlphaValues | list[float] | list[int] | tuple[float, ...]) -> Alpha:
+        native = values if isinstance(values, AlphaValues) else AlphaValues("Alpha", values)
+        return Alpha(_AlphaEncoding.observations(native))
+
+    @staticmethod
+    def single(values: AlphaValues | list[float] | list[int] | tuple[float, ...]) -> Alpha:
+        native = values if isinstance(values, AlphaValues) else AlphaValues("Alpha", values)
+        return Alpha(_AlphaEncoding.single(native))
+
+    @staticmethod
+    def keyed(
+        values: _NumericInput | _CategoryInput, *, keys: _AlphaKeys[_K],
+        data: _DataSource | None = _cast("_DataSource | None", _UNSET),
+    ) -> Alpha:
+        return Alpha(_AlphaBinding("keyed", values, (keys,), data))
+
+    @staticmethod
+    def columns(
+        values: _NumericInput | _CategoryInput, *,
+        column_key: _IdInput | _CategoryInput, other_keys: _AlphaKeys[_K] = (),
+        data: _DataSource | None = _cast("_DataSource | None", _UNSET),
+    ) -> Alpha:
+        return Alpha(_AlphaBinding("columns", values, (column_key, other_keys), data))
+
+    @staticmethod
+    def bins(
+        values: _NumericInput | _CategoryInput, *,
+        lower: _NumericInput, upper: _NumericInput, facets: _AlphaKeys[_K] = (),
+        data: _DataSource | None = _cast("_DataSource | None", _UNSET),
+    ) -> Alpha:
+        return Alpha(_AlphaBinding("bins", values, (lower, upper, facets), data))
+
+    @property
+    def values(self) -> AlphaValues | None:
+        if isinstance(self._declaration, _AlphaEncoding):
+            return self._declaration.values
+        return None
+
+    def get_fixed(self) -> float | None:
+        if isinstance(self._declaration, _AlphaEncoding):
+            return self._declaration.get_fixed()
+        return None
+
+    def get_observations(self) -> AlphaValues | None:
+        if isinstance(self._declaration, _AlphaEncoding):
+            return self._declaration.get_observations()
+        return None
+
+    def get_single(self) -> AlphaValues | None:
+        if isinstance(self._declaration, _AlphaEncoding):
+            return self._declaration.get_single()
+        return None
+
+    def is_theme(self) -> bool:
+        return isinstance(self._declaration, _AlphaEncoding) and self._declaration.is_theme()
+
+
 __all__ = [
     "AccentPalette",
+    "Alpha",
+    "AlphaValues",
     "CategoricalColorMap",
     "CategoricalColorScale",
     "ColorDomain",

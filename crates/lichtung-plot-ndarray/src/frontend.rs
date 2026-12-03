@@ -53,6 +53,17 @@ pub struct BindingMetadata<K: kind::Marker> {
     marker: PhantomData<K>,
 }
 
+impl<K: kind::Marker> BindingMetadata<K> {
+    /// The actual generated field and its retained, ordered column identities.
+    /// Binding bridges can resolve external keys without consulting a new source.
+    #[doc(hidden)]
+    pub fn generated_columns(&self) -> Option<(&str, &[String])> {
+        self.expansion
+            .as_ref()
+            .map(|expansion| (expansion.field.as_str(), expansion.keys.as_slice()))
+    }
+}
+
 /// A native exact-family plot and an optional safely borrowed array lookup context.
 /// Direct views are snapshotted and released at each binding; `.into()` releases
 /// the retained source and moves the owned native plot without rendering.
