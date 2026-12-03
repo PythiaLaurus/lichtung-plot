@@ -162,30 +162,24 @@ pub(super) fn strings(value: &Bound<'_, PyAny>, role: &str) -> PyResult<Vec<Stri
         .collect()
 }
 
-macro_rules! heatmap_labels {
-    ($function:ident) => {
-        pub(crate) fn $function(
-            config: &Config<kind::Heatmap>,
-            roots: &InputRoots,
-            labels: &Bound<'_, PyAny>,
-        ) -> PyResult<Prepared<kind::Heatmap>> {
-            let py = labels.py();
-            let labels = strings(labels, stringify!($function))?;
-            no_input(
-                config,
-                roots,
-                py,
-                |adapter| adapter.$function(labels.clone()),
-                |adapter| adapter.$function(labels.clone()),
-                "axis metadata requires a rectangular heatmap",
-            )
-        }
-    };
+pub(crate) fn x_labels(
+    config: &Config<kind::Heatmap>,
+    roots: &InputRoots,
+    labels: &Bound<'_, PyAny>,
+) -> PyResult<Prepared<kind::Heatmap>> {
+    let py = labels.py();
+    let labels = strings(labels, "x labels")?;
+    no_input(
+        config,
+        roots,
+        py,
+        |adapter| adapter.x_labels(labels.clone()),
+        |adapter| adapter.x_labels(labels.clone()),
+        "axis metadata requires a rectangular heatmap",
+    )
 }
-heatmap_labels!(x_labels);
-heatmap_labels!(y_labels);
 
-pub(crate) fn row_labels(
+pub(crate) fn y_labels(
     config: &Config<kind::Heatmap>,
     roots: &InputRoots,
     value: &Bound<'_, PyAny>,
@@ -383,7 +377,7 @@ impl Booleans {
     }
 }
 
-pub(crate) fn heatmap_highlight(
+pub(crate) fn highlight_cells(
     config: &Config<kind::Heatmap>,
     roots: &InputRoots,
     value: &Bound<'_, PyAny>,
@@ -402,14 +396,14 @@ pub(crate) fn heatmap_highlight(
                 core::BooleanValues::nullable(&values.name, values.bools().iter().copied());
             config
                 .clone()
-                .map_native(|native| native.heatmap_highlight(values))
+                .map_native(|native| native.highlight_cells(values))
         }
         Origin::Nd(metadata) => {
             let adapter = nd::Heatmap::from_parts(config.native.clone(), metadata.clone());
             let adapter = if values.rank == 1 {
-                adapter.heatmap_highlight(values.bools().column(0))
+                adapter.highlight_cells(values.bools().column(0))
             } else {
-                adapter.heatmap_highlight(values.bools().view())
+                adapter.highlight_cells(values.bools().view())
             }
             .map_err(super::nd_error)?;
             from_nd(adapter)
@@ -422,24 +416,15 @@ pub(crate) fn heatmap_highlight(
             let refs = columns.iter().collect::<Vec<_>>();
             let adapter = pl::Heatmap::from_parts(config.native.clone(), metadata.clone());
             let adapter = if values.rank == 1 {
-                adapter.heatmap_highlight(&columns[0])
+                adapter.highlight_cells(&columns[0])
             } else {
-                adapter.heatmap_highlight(refs.as_slice())
+                adapter.highlight_cells(refs.as_slice())
             }
             .map_err(super::pl_error)?;
             from_pl(adapter)
         }
     };
     Ok(families::finish(config, roots, aliases))
-}
-
-pub(crate) fn heatmap_highlight_cells(
-    config: &Config<kind::Heatmap>,
-    roots: &InputRoots,
-    value: &Bound<'_, PyAny>,
-) -> PyResult<Prepared<kind::Heatmap>> {
-    // Both native methods deliberately share the same grid-shape producer.
-    heatmap_highlight(config, roots, value)
 }
 
 fn status(value: &Bound<'_, PyAny>) -> PyResult<core::data::EstimateStatus> {

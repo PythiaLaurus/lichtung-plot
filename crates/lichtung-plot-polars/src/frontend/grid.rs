@@ -188,23 +188,15 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.y_labels(values)
     }
 
-    /// Bind explicitly flattened cell highlights, independently of source-row scope.
-    pub fn heatmap_highlight_cells(
-        self,
-        values: impl BooleanInput,
-    ) -> std::result::Result<Self, AdapterError> {
-        self.heatmap_highlight(values)
-    }
-
     /// Bind Boolean record highlights; true adds a border, not a validity mask.
-    pub fn heatmap_highlight(
+    pub fn highlight_cells(
         mut self,
         values: impl BooleanInput,
     ) -> std::result::Result<Self, AdapterError> {
         self.cell_shape(&values, "heatmap highlights")?;
         let values = values.bind_boolean(self.source, "heatmap highlights")?;
         self.aligned("heatmap highlights", values.name(), values.len())?;
-        self.plot = self.plot.heatmap_highlight(values);
+        self.plot = self.plot.highlight_cells(values);
         Ok(self)
     }
 }

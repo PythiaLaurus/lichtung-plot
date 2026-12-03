@@ -156,21 +156,14 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.y_labels(values)
     }
     /// Bind Boolean records or a same-shape cell grid; true highlights, not masks.
-    pub fn heatmap_highlight(
+    pub fn highlight_cells(
         mut self,
         values: impl BooleanInput,
     ) -> std::result::Result<Self, AdapterError> {
         self.cell_shape(&values, "heatmap highlights")?;
         let values = values.bind_boolean(self.source.as_deref(), "heatmap highlights")?;
         self.aligned("heatmap highlights", values.name(), values.len())?;
-        self.plot = self.plot.heatmap_highlight(values);
+        self.plot = self.plot.highlight_cells(values);
         Ok(self)
-    }
-    /// Bind explicitly expanded Boolean slots without row repetition.
-    pub fn heatmap_highlight_cells(
-        self,
-        values: impl BooleanInput,
-    ) -> std::result::Result<Self, AdapterError> {
-        self.heatmap_highlight(values)
     }
 }

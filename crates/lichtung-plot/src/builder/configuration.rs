@@ -105,11 +105,11 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Set a strict Boolean column whose true heatmap cells receive a prominent border.
     #[must_use]
-    pub fn heatmap_highlight(mut self, values: BooleanValues) -> Self
+    pub fn highlight_cells(mut self, values: BooleanValues) -> Self
     where
         K: crate::kind::HeatmapOptions,
     {
-        self.description.payload_mut().heatmap_highlight = Some(values);
+        self.description.payload_mut().highlight_cells = Some(values);
         self
     }
 

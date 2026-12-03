@@ -53,7 +53,7 @@ def main(directory: Path) -> None:
             ContinuousColorScale.diverging(0.0, domain=ColorDomain(-1.0, 1.0))
         )
         .annotations(NumericFormat(precision=NumericPrecision.fractional(1)))
-        .heatmap_highlight_cells([[True, False, False], [False, False, True]])
+        .highlight_cells([[True, False, False], [False, False, True]])
         .title("Supplied cell values")
         .x_label("Time point")
         .y_label("Process")

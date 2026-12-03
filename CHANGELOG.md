@@ -22,6 +22,9 @@
 - A single `style::LinePattern` serves all native stroke consumers. Migrate
   Rust `StrokePattern::LongDash` to `LinePattern::Dashed` and Python
   `"long_dash"` to `"dashed"`. The original dash lengths are preserved.
+- Replace both heatmap highlight setters with `highlight_cells` on all
+  frontends. Python `y_labels` now also accepts the former `row_labels`
+  input modes, retaining the original rectangular axis identities.
 - Plot, Canvas and both Rust adapters can freeze an Output using `render()`
   without writing a file. Python Plot and Canvas also expose `preflight()`.
 - Python `svg_preserve_text(path)` becomes `svg(path, preserve_text=True)`.

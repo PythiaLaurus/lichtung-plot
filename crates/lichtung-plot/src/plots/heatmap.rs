@@ -1580,7 +1580,7 @@ pub(crate) fn prepare(
     let y_values = normalized_categories(data, y_col, "y")?;
     let fills = crate::data::nullable_finite_f64(data, color_col, "heatmap")?;
     let highlights = chart
-        .heatmap_highlight_col()
+        .highlight_cells_col()
         .map(|column| crate::data::strict_bool(data, column, "heatmap"))
         .transpose()?;
     if x_values.is_empty() || x_values.len() != y_values.len() || x_values.len() != fills.len() {

@@ -22,8 +22,8 @@ pub(crate) use alpha::{
 pub(crate) use binding::{hue, scatter, source_rows, source_rows_cells};
 pub(crate) use channels::{
     column_labels, estimate_status, estimate_status_boolean, estimate_status_categorical, group,
-    group_cells, group_columns, heatmap_highlight, heatmap_highlight_cells, hue_cells, hue_columns,
-    row_labels, series, series_cells, series_columns, x_labels, y_labels,
+    group_cells, group_columns, highlight_cells, hue_cells, hue_columns, series, series_cells,
+    series_columns, x_labels, y_labels,
 };
 pub(crate) use columns::bootstrap_units;
 pub(crate) use facets::{

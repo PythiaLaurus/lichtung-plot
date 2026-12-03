@@ -488,9 +488,9 @@ owner_api! {
             input::estimate_status_categorical(config, roots, values, mapping);
         fn x_labels(labels: &Bound<'_, PyAny>): Heatmap => input::x_labels(config, roots, labels);
         fn y_labels(labels: &Bound<'_, PyAny>): Heatmap => input::y_labels(config, roots, labels);
-        fn row_labels(values: &Bound<'_, PyAny>): Heatmap => input::row_labels(config, roots, values);
-        fn heatmap_highlight(values: &Bound<'_, PyAny>): Heatmap => input::heatmap_highlight(config, roots, values);
-        fn heatmap_highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::heatmap_highlight_cells(config, roots, values);
+
+        fn highlight_cells(values: &Bound<'_, PyAny>): Heatmap => input::highlight_cells(config, roots, values);
+
         fn line_band(lower: &Bound<'_, PyAny>, upper: &Bound<'_, PyAny>): Line => input::line_band(config, roots, lower, upper);
         fn facet_row(values: &Bound<'_, PyAny>): Facet => input::facet_row(config, roots, values);
         fn facet_column(values: &Bound<'_, PyAny>): Facet => input::facet_column(config, roots, values);

@@ -139,7 +139,7 @@ fn grid_positions_and_per_cell_ids_keep_original_origins_and_two_dimensional_sha
     );
     let wrong = Array2::from_elem((3, 2), false);
     assert!(matches!(
-        a.clone().heatmap_highlight(wrong.view()),
+        a.clone().highlight_cells(wrong.view()),
         Err(AdapterError::Binding { detail, .. })
             if detail.contains("[7, 2, 4]") && detail.contains("(3, 2)")
     ));
@@ -153,5 +153,20 @@ fn grid_positions_and_per_cell_ids_keep_original_origins_and_two_dimensional_sha
         Err(AdapterError::Binding { detail, .. }) if detail.contains("not repeated row IDs")
     ));
     let a = a.source_rows([9, 8, 6]).unwrap();
+    let highlights = ndarray::array![[true, false, false], [false, true, false]];
+    a.clone()
+        .highlight_cells(highlights.view())
+        .unwrap()
+        .y_labels(["Top", "Bottom"])
+        .unwrap()
+        .size(900, 600)
+        .preflight()
+        .unwrap();
+    a.clone()
+        .highlight_cells(ndarray::array![true, false, false, false, true, false].view())
+        .unwrap()
+        .size(900, 600)
+        .preflight()
+        .unwrap();
     a.plot.size(900, 600).preflight().unwrap();
 }

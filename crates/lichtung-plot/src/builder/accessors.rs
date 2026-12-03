@@ -3,7 +3,7 @@ use crate::Error;
 use super::{Plot, PlotDescription};
 use crate::data::{
     DataColumn, BAR_INTERVAL_LOWER, BAR_INTERVAL_UPPER, BAR_UNITS, COLOR, DUMBBELL_RIGHT,
-    FACET_COLUMN, FACET_ROW, FACET_WRAP, GROUP, HEATMAP_HIGHLIGHT, HUE, INTERVAL_LOWER,
+    FACET_COLUMN, FACET_ROW, FACET_WRAP, GROUP, HIGHLIGHT_CELLS, HUE, INTERVAL_LOWER,
     INTERVAL_UPPER, SERIES, X, Y,
 };
 use crate::input::{AxisValues, PlotInput};
@@ -147,9 +147,9 @@ impl PlotDescription {
             GROUP => self.group_values().map(DataColumn::Category),
             SERIES => self.series_values().map(DataColumn::Category),
             COLOR => self.color_values().map(DataColumn::Numeric),
-            HEATMAP_HIGHLIGHT => self
+            HIGHLIGHT_CELLS => self
                 .payload
-                .heatmap_highlight
+                .highlight_cells
                 .as_ref()
                 .map(DataColumn::Boolean),
             INTERVAL_LOWER => self
@@ -497,12 +497,7 @@ impl PlotDescription {
             columns.push(DataColumn::Numeric(bounds.lower()));
             columns.push(DataColumn::Numeric(bounds.upper()));
         }
-        columns.extend(
-            self.payload
-                .heatmap_highlight
-                .iter()
-                .map(DataColumn::Boolean),
-        );
+        columns.extend(self.payload.highlight_cells.iter().map(DataColumn::Boolean));
         if let Some(facet) = &self.payload.facet {
             columns.extend(facet.values().map(DataColumn::Category));
         }
@@ -594,11 +589,11 @@ impl PlotDescription {
         &self.payload.heatmap_null_row_annotations
     }
 
-    pub(crate) fn heatmap_highlight_col(&self) -> Option<&'static str> {
+    pub(crate) fn highlight_cells_col(&self) -> Option<&'static str> {
         self.payload
-            .heatmap_highlight
+            .highlight_cells
             .as_ref()
-            .map(|_| HEATMAP_HIGHLIGHT)
+            .map(|_| HIGHLIGHT_CELLS)
     }
 
     /// Fixed numeric labels configured for point-only coefficient estimates.

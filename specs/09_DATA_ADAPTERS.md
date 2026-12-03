@@ -383,18 +383,19 @@ Cell facets include `facet_row_cells`, `facet_column_cells`, `facet_wrap_cells`,
 `facet_grid_row_cells`, `facet_grid_column_cells` and `facet_grid_cells`.
 
 Rectangular Heatmap cell `(r,c)` occupies slot `r*ncols+c`, x column c and y row r;
-row zero displays at the top. Missing fill retains coordinates. Grid highlights
-are exact same-shape Boolean rectangles/views, ordered source-column selections,
-or explicit flattened `_cells`
-variables; true adds a border independently of validity. Grid IDs are exact
+row zero displays at the top. Missing fill retains coordinates. `highlight_cells`
+accepts same-shape Boolean rectangles/views, ordered source-column selections,
+or explicit flattened cell variables; true adds a border independently of
+validity. Grid IDs are exact
 same-shape integer cells or `source_rows_cells` variables, one unique ID per
 expanded record. Row IDs are never repeated across columns. Shapes check every
 dimension, including equal-product mismatches. Private metadata retains logical
 rows and selected source-column origins independently of labels. Record heatmaps
 retain native categorical-coordinate and duplicate-cell rules.
 
-Grid `x_labels`, `y_labels` and field/view-bound `row_labels` change display only,
-without merging positions or becoming provenance. `column_labels` assigns labels
+Grid `x_labels`, `y_labels` and Rust field/view-bound `row_labels` change display
+only, without merging positions or becoming provenance. Python uses one
+`y_labels` setter for both literal and bound row metadata. `column_labels` assigns labels
 to selected/generated wide or Matrix variables without changing identity. Counts
 must match. Adapter aliases share one current native Labels policy; successive
 calls preserve each other, `.labels(...)` replaces it completely, and subsequent

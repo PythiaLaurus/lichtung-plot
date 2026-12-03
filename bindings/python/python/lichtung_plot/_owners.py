@@ -3776,20 +3776,12 @@ class Heatmap(
         self._owner.x_labels(labels)
         return self
 
-    def y_labels(self, labels: list[str] | tuple[str, ...]) -> Heatmap:
+    def y_labels(self, labels: _CategoryInput) -> Heatmap:
         self._owner.y_labels(labels)
         return self
 
-    def row_labels(self, values: _CategoryInput) -> Heatmap:
-        self._owner.row_labels(values)
-        return self
-
-    def heatmap_highlight(self, values: _BooleanInput) -> Heatmap:
-        self._owner.heatmap_highlight(values)
-        return self
-
-    def heatmap_highlight_cells(self, values: _BooleanInput) -> Heatmap:
-        self._owner.heatmap_highlight_cells(values)
+    def highlight_cells(self, values: _BooleanInput) -> Heatmap:
+        self._owner.highlight_cells(values)
         return self
 
     def value_text_layout(self, layout: TextLayout) -> Heatmap:

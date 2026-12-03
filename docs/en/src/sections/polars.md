@@ -95,7 +95,7 @@ facets and observation-alpha bindings repeat source-row values. `_cells` methods
 explicitly bind expanded slots, even when lengths coincide. Generated-column role
 and facet methods select the column dimension without magic reserved field names.
 Unique per-cell IDs are never made by repeating row IDs. Grid highlights/ID
-rectangles must match both dimensions; `heatmap_highlight_cells` and
+rectangles must match both dimensions; `highlight_cells` and
 `source_rows_cells` also accept explicit flattened vectors. True highlights add
 borders independently of null validity. Many-y Line bounds require matching column
 collections. Display label calls preserve one another; `.labels(...)` replaces the

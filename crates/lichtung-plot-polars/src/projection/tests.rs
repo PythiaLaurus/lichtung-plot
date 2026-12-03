@@ -69,7 +69,7 @@ fn direct_namespace_keeps_local_ordinals_and_cell_authorities() {
     ];
     let transposed = ColumnProjection::from_direct(&names, &transposed).unwrap();
     assert!(matches!(
-        grid.clone().heatmap_highlight(&transposed),
+        grid.clone().highlight_cells(&transposed),
         Err(AdapterError::Binding {
             role: "heatmap highlights",
             ..
@@ -114,7 +114,7 @@ fn direct_namespace_keeps_local_ordinals_and_cell_authorities() {
         SourceRows::new([101, 102, 103, 104, 105, 106]).unwrap()
     );
     let native: Plot<kind::Heatmap> = grid
-        .heatmap_highlight(&highlights)
+        .highlight_cells(&highlights)
         .unwrap()
         .source_rows(&ids)
         .unwrap()

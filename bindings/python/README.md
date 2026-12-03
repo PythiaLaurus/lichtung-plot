@@ -80,6 +80,11 @@ refreshing earlier snapshots. Display labels do not change
 scientific keys. Matrix and generic faceted plots require standalone publication;
 they cannot be nested inside Canvas.
 
+For rectangular heatmaps, `y_labels` accepts literal labels or a bound
+categorical column. `highlight_cells` accepts a flat cell-aligned Boolean
+variable or a matching rectangle; true adds a highlight outline and keeps the
+underlying value visible.
+
 Configuration methods mutate and return the same owner. Use `.copy()` for an
 independent configuration. Canvas captures the Plot's native configuration at
 insertion, without keeping the external Python Plot alive. `panel` takes

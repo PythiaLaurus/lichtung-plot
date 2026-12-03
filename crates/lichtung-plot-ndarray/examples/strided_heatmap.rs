@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [113, 114, 115, 116]
     ];
     let heatmap = nd::Heatmap::new((measurements.slice(s![.., ..;2]), present.view()))?
-        .heatmap_highlight(highlights.view())?
+        .highlight_cells(highlights.view())?
         .source_rows(cell_ids.view())?;
     // ANCHOR_END: strided-values
     // ANCHOR: strided-plot

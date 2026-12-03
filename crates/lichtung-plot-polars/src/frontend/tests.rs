@@ -200,7 +200,7 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
     let wrong = df!("a" => [true, false, true], "b" => [false, true, false]).unwrap();
     let names = ["a", "b", "c", "unimported"];
     let wrong = crate::binding::ColumnProjection::new(3, &names, wrong.columns()).unwrap();
-    match grid.clone().heatmap_highlight(&wrong) {
+    match grid.clone().highlight_cells(&wrong) {
         Err(crate::AdapterError::Binding {
             role: "heatmap highlights",
             message,
@@ -234,7 +234,7 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
         crate::data::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap()
     );
     let plot = grid
-        .heatmap_highlight(&highlight)
+        .highlight_cells(&highlight)
         .unwrap()
         .source_rows(&ids)
         .unwrap()
@@ -281,7 +281,7 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
             [Some(1.), Some(3.), Some(5.), None, Some(4.), Some(6.)],
         ),
     )
-    .heatmap_highlight(crate::BooleanValues::new(
+    .highlight_cells(crate::BooleanValues::new(
         "Highlights",
         [true, true, false, false, false, true],
     ))

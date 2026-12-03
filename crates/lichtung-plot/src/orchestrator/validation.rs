@@ -600,7 +600,7 @@ impl PlotDescription {
                 "plot kind {kind:?}: a continuous color scale is not supported"
             )));
         }
-        if self.heatmap_highlight_col().is_some() && kind != PlotKind::Heatmap {
+        if self.highlight_cells_col().is_some() && kind != PlotKind::Heatmap {
             return Err(Error::Data(format!(
                 "plot kind {kind:?}: a heatmap highlight column is not supported"
             )));
