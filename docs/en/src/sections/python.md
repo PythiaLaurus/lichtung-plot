@@ -107,9 +107,12 @@ Line `point_layer(data=None, *, x, y, ...)` binds independent points, with optio
 labels, Color, radius, opacity coefficients and complete-layer legend Text instructions.
 Optional `None` is absent, except explicit legend style/layout `None` clears that
 instruction; an instruction without a legend label is incomplete.
-Bar/HorizontalBar instead require category/value and complete Color/u32 radius,
-with optional positioned series: no point labels, legend, layout or independent
+Bar/HorizontalBar instead require category/value, with optional complete Color,
+positive radius and positioned series: no point labels, legend, layout or independent
 alpha parameter. A layer's count and source do not inherit the primary plot's.
+Their omitted point paint/radius follow the effective theme. Numeric reference
+guides also allow independent optional color, width and pattern overrides;
+off-window finite geometry is clipped without changing the data window.
 
 Attached results belong to Bar, HorizontalBar and Coefficient. Pairwise results
 belong to Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin and

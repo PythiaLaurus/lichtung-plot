@@ -574,22 +574,23 @@ class _Guides(_Handle):
     __slots__ = ()
 
     def guide_horizontal(
-        self: _H, y: float, *, color: Color, width: float,
-        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"],
+        self: _H, y: float, *, color: Color | None = None, width: float | None = None,
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
     ) -> _H:
         self._owner.guide_horizontal(y, color, width, pattern)
         return self
 
     def guide_vertical(
-        self: _H, x: float, *, color: Color, width: float,
-        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"],
+        self: _H, x: float, *, color: Color | None = None, width: float | None = None,
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
     ) -> _H:
         self._owner.guide_vertical(x, color, width, pattern)
         return self
 
     def guide_segment(
         self: _H, x_start: float, y_start: float, x_end: float, y_end: float,
-        *, color: Color, width: float, pattern: Literal["solid", "short_dash", "medium_dash", "dashed"],
+        *, color: Color | None = None, width: float | None = None,
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
     ) -> _H:
         self._owner.guide_segment(
             x_start, y_start, x_end, y_end, color, width, pattern
@@ -1013,7 +1014,8 @@ class _BarPointLayer(_Handle):
 
     def point_layer(
         self: _H, data: _DataSource | None = None, *,
-        category: _CategoryInput, value: _NumericInput, color: Color, radius: int,
+        category: _CategoryInput, value: _NumericInput,
+        color: Color | None = None, radius: int | None = None,
         series: _CategoryInput | None = None,
     ) -> _H:
         self._owner.bar_point_layer(data, category, value, color, radius, series)

@@ -23,7 +23,7 @@ use crate::{CategoryValues, Color, NumericValues};
 /// use lichtung_plot::{elements::GuideStyle, style::LinePattern};
 /// let _ = GuideStyle::new((20, 80, 140), 1.5, LinePattern::Solid);
 /// ```
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GuideStyle {
     color: Color,
     width: f32,
@@ -38,11 +38,7 @@ impl GuideStyle {
     ///
     /// Returns an error when `width` is not finite and strictly positive.
     pub fn new(color: Color, width: f32, pattern: LinePattern) -> Result<Self, Error> {
-        if !width.is_finite() || width <= 0.0 {
-            return Err(Error::Data(format!(
-                "guide width must be finite and strictly positive; got {width}"
-            )));
-        }
+        validate_guide_width(width)?;
         Ok(Self {
             color,
             width,
@@ -79,75 +75,146 @@ impl GuideStyle {
     pub fn pattern(self, pattern: LinePattern) -> Result<Self, Error> {
         Self::new(self.color, self.width, pattern)
     }
-
-    pub(crate) fn line_style(&self) -> crate::render::backend::LineStyle {
-        crate::render::backend::LineStyle {
-            color: self.color,
-            width: self.width,
-            pattern: self.pattern,
-        }
-    }
 }
 
-/// Supplemental numeric guide geometry.
-///
-/// Horizontal and vertical guides span the resolved panel range. A segment is
-/// finite and may be diagonal. Every coordinate must lie in the corresponding
-/// resolved numeric axis range.
-#[derive(Debug, Clone, PartialEq)]
-pub enum GuideSpec {
-    /// A horizontal guide spanning the numeric x range.
+fn validate_guide_width(width: f32) -> Result<(), Error> {
+    if !width.is_finite() || width <= 0.0 {
+        return Err(Error::Data(format!(
+            "guide width must be finite and strictly positive; got {width}"
+        )));
+    }
+    Ok(())
+}
+
+/// The scientific geometry of a supplemental reference line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum GuideGeometry {
+    /// A horizontal line across the resolved panel range.
     Horizontal {
-        /// Numeric y position.
+        /// Authored numeric y coordinate.
         y: f64,
-        /// Guide visual style.
-        style: GuideStyle,
     },
-    /// A vertical guide spanning the numeric y range.
+    /// A vertical line across the resolved panel range.
     Vertical {
-        /// Numeric x position.
+        /// Authored numeric x coordinate.
         x: f64,
-        /// Guide visual style.
-        style: GuideStyle,
     },
-    /// A finite segment between two numeric data-space endpoints.
+    /// A finite segment in scientific coordinates.
     Segment {
-        /// First `(x, y)` endpoint.
+        /// First endpoint.
         start: (f64, f64),
-        /// Second `(x, y)` endpoint.
+        /// Second endpoint.
         end: (f64, f64),
-        /// Guide visual style.
-        style: GuideStyle,
     },
+}
+
+/// An authored numeric guide, independent of its owner's effective theme.
+///
+/// Geometry never expands the scientific window. Finite off-window portions
+/// are clipped; omitted visual fields resolve at preparation against the
+/// effective theme's estimate-reference stroke.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuideSpec {
+    geometry: GuideGeometry,
+    color: Option<Color>,
+    width: Option<f32>,
+    pattern: Option<LinePattern>,
 }
 
 impl GuideSpec {
-    /// Construct a horizontal guide.
-    #[must_use]
-    pub const fn horizontal(y: f64, style: GuideStyle) -> Self {
-        Self::Horizontal { y, style }
+    const fn new(geometry: GuideGeometry) -> Self {
+        Self {
+            geometry,
+            color: None,
+            width: None,
+            pattern: None,
+        }
     }
 
-    /// Construct a vertical guide.
+    /// Construct a horizontal guide with theme styling.
     #[must_use]
-    pub const fn vertical(x: f64, style: GuideStyle) -> Self {
-        Self::Vertical { x, style }
+    pub const fn horizontal(y: f64) -> Self {
+        Self::new(GuideGeometry::Horizontal { y })
     }
 
-    /// Construct a finite segment, including a diagonal guide when both
-    /// coordinates differ between endpoints.
+    /// Construct a vertical guide with theme styling.
     #[must_use]
-    pub const fn segment(
-        x_start: f64,
-        y_start: f64,
-        x_end: f64,
-        y_end: f64,
-        style: GuideStyle,
-    ) -> Self {
-        Self::Segment {
+    pub const fn vertical(x: f64) -> Self {
+        Self::new(GuideGeometry::Vertical { x })
+    }
+
+    /// Construct a finite scientific segment with theme styling.
+    #[must_use]
+    pub const fn segment(x_start: f64, y_start: f64, x_end: f64, y_end: f64) -> Self {
+        Self::new(GuideGeometry::Segment {
             start: (x_start, y_start),
             end: (x_end, y_end),
-            style,
+        })
+    }
+
+    /// Borrow the original scientific geometry.
+    pub const fn geometry(&self) -> &GuideGeometry {
+        &self.geometry
+    }
+
+    /// Supply all three exact visual overrides.
+    #[must_use]
+    pub fn style(self, style: GuideStyle) -> Self {
+        Self {
+            geometry: self.geometry,
+            color: Some(style.color),
+            width: Some(style.width),
+            pattern: Some(style.pattern),
+        }
+    }
+
+    /// Override only the complete reference paint.
+    #[must_use]
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// Override only the positive finite CSS stroke width.
+    pub fn width(mut self, width: f32) -> Result<Self, Error> {
+        validate_guide_width(width)?;
+        self.width = Some(width);
+        Ok(self)
+    }
+
+    /// Override only the line pattern.
+    #[must_use]
+    pub fn pattern(mut self, pattern: LinePattern) -> Self {
+        self.pattern = Some(pattern);
+        self
+    }
+
+    /// The explicitly supplied paint, if any.
+    pub const fn get_color(&self) -> Option<Color> {
+        self.color
+    }
+
+    /// The explicitly supplied width, if any.
+    pub const fn get_width(&self) -> Option<f32> {
+        self.width
+    }
+
+    /// The explicitly supplied pattern, if any.
+    pub const fn get_pattern(&self) -> Option<LinePattern> {
+        self.pattern
+    }
+
+    pub(crate) fn line_style(&self, theme: &crate::Theme) -> crate::render::backend::LineStyle {
+        let defaults = theme
+            .marks
+            .get_strokes()
+            .get_references()
+            .get_estimate_reference();
+        crate::render::backend::LineStyle {
+            color: self.color.unwrap_or(defaults.get_color()),
+            width: self.width.unwrap_or(defaults.get_width()),
+            pattern: self.pattern.unwrap_or(defaults.get_pattern()),
         }
     }
 }
@@ -195,53 +262,58 @@ pub struct PointLayer {
 /// Category and optional series values resolve against the bar cells. Every row
 /// creates exactly one point and the layer creates no legend.
 ///
-/// The constructor's Color owns the complete paint, with no opacity argument:
+/// Each explicit Color owns its complete paint, including zero opacity:
 /// ```
 /// use lichtung_plot::{CategoryValues, Color, NumericValues, elements::BarPointLayer};
 /// let layer = BarPointLayer::new(
-///     CategoryValues::new("category", ["A"])?, None,
-///     NumericValues::new("value", [2.0]), Color::rgba(20, 80, 140, 0.0)?, 4,
-/// )?;
-/// assert_eq!(layer.color().get_alpha(), 0.0);
+///     CategoryValues::new("category", ["A"])?,
+///     NumericValues::new("value", [2.0]),
+/// ).color(Color::rgba(20, 80, 140, 0.0)?).radius(4)?;
+/// assert_eq!(layer.get_color().unwrap().get_alpha(), 0.0);
 /// # Ok::<(), lichtung_plot::Error>(())
-/// ```
-///
-/// ```compile_fail
-/// use lichtung_plot::{CategoryValues, Color, NumericValues, elements::BarPointLayer};
-/// let _ = BarPointLayer::new(
-///     CategoryValues::new("category", ["A"]).unwrap(), None,
-///     NumericValues::new("value", [2.0]), Color::rgb(20, 80, 140), 4, 0.5,
-/// );
 /// ```
 #[derive(Debug, Clone)]
 pub struct BarPointLayer {
     category: CategoryValues,
     series: Option<CategoryValues>,
     value: NumericValues,
-    color: Color,
-    radius: u32,
+    color: Option<Color>,
+    radius: Option<u32>,
 }
 
 impl BarPointLayer {
-    /// Construct an owned bar point layer with optional positioned series.
-    ///
-    /// Pass `None` for a single-series bar and `Some(column)` for a chart whose
-    /// ordinary bars use an explicit positioned series.
-    pub fn new(
-        category: CategoryValues,
-        series: Option<CategoryValues>,
-        value: NumericValues,
-        color: Color,
-        radius: u32,
-    ) -> Result<Self, Error> {
-        validate_point_radius("bar-point-layer", radius)?;
-        Ok(Self {
+    /// Construct independent observations at their native category slots.
+    /// Omitted paint and radius are resolved from the effective plot theme.
+    #[must_use]
+    pub fn new(category: CategoryValues, value: NumericValues) -> Self {
+        Self {
             category,
-            series,
+            series: None,
             value,
-            color,
-            radius,
-        })
+            color: None,
+            radius: None,
+        }
+    }
+
+    /// Bind positioned series independently of the main plot's source.
+    #[must_use]
+    pub fn series(mut self, series: CategoryValues) -> Self {
+        self.series = Some(series);
+        self
+    }
+
+    /// Supply a complete fixed point paint, with its original opacity.
+    #[must_use]
+    pub fn color(mut self, color: Color) -> Self {
+        self.color = Some(color);
+        self
+    }
+
+    /// Supply a fixed positive CSS point radius.
+    pub fn radius(mut self, radius: u32) -> Result<Self, Error> {
+        validate_point_radius("bar-point-layer", radius)?;
+        self.radius = Some(radius);
+        Ok(self)
     }
 
     /// Categories resolved against prepared bar categories.
@@ -262,22 +334,27 @@ impl BarPointLayer {
         &self.value
     }
 
-    /// Complete exact point paint, including alpha.
+    /// The explicit complete paint, or None for theme paint.
     #[must_use]
-    pub const fn color(&self) -> Color {
+    pub const fn get_color(&self) -> Option<Color> {
         self.color
     }
 
-    /// Fixed positive point radius.
+    /// The explicit radius, or None for the theme radius.
     #[must_use]
-    pub const fn radius(&self) -> u32 {
+    pub const fn get_radius(&self) -> Option<u32> {
         self.radius
     }
 
-    pub(crate) fn point_style(&self) -> crate::render::backend::PointStyle {
+    pub(crate) fn point_style(&self, theme: &crate::Theme) -> crate::render::backend::PointStyle {
+        let defaults = theme.marks.get_points().get_supplemental();
+        let color = self.color.unwrap_or_else(|| {
+            crate::theme::color_from_rgb(theme.marks.get_neutral_paints().get_path().as_rgb())
+                .with_alpha(defaults.get_fill_alpha())
+        });
         crate::render::backend::PointStyle {
-            color: self.color,
-            radius: self.radius,
+            color,
+            radius: self.radius.unwrap_or(defaults.get_radius()),
             outline: None,
             shape: crate::style::PointShape::Circle,
         }

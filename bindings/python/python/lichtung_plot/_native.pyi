@@ -3535,14 +3535,14 @@ class _PlotOwner:
     ) -> None: ...
     def total_labels(self, base: _Text, terminal: _Text, unset: object) -> None: ...
     def guide_horizontal(
-        self, y: float, color: Color, width: float, pattern: _LinePattern,
+        self, y: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
     ) -> None: ...
     def guide_vertical(
-        self, x: float, color: Color, width: float, pattern: _LinePattern,
+        self, x: float, color: Color | None, width: float | None, pattern: _LinePattern | None,
     ) -> None: ...
     def guide_segment(
         self, x_start: float, y_start: float, x_end: float, y_end: float,
-        color: Color, width: float, pattern: _LinePattern,
+        color: Color | None, width: float | None, pattern: _LinePattern | None,
     ) -> None: ...
     def text_annotation(
         self, position: TextPosition, text: _Text, style: object, layout: object, unset: object,

@@ -171,7 +171,12 @@ fn finish_selected_interior(
             }
         }
     }
-    let guides = layers::GuideSnapshot::measure(source, &result, &mut geometry)?;
+    let guides = layers::GuideSnapshot::measure(
+        source,
+        &result,
+        &context.registered.appearance,
+        &mut geometry,
+    )?;
     validate_frozen_axes_and_guides(Some(context.registered), &mut result)?;
     result.panel_text = crate::decorations::panel_text::measure_plans(
         context.registered,

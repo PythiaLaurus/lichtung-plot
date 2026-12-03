@@ -130,6 +130,12 @@ different content. BarPointLayer uses exact prepared category/series centers.
 Exact paint, alpha, radius, accent and label-position ownership are specified in
 [visual properties](04_VISUAL_PROPERTY_OWNERSHIP.md).
 
+Horizontal and vertical numeric guides span their actual panel in the other
+dimension. Reference guides do not enlarge the resolved data window. Finite
+off-window geometry is clipped in scientific coordinates before projecting;
+wholly invisible guides produce no marks. Nonfinite coordinates, undefined log
+coordinates and degenerate authored segments remain data errors.
+
 Dumbbell atomically consumes both endpoints and explicit distinct validated labels/
 complete Colors. Exact endpoint paint also supplies its literal key, independently
 of neutral connector and point outline.

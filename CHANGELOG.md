@@ -28,6 +28,9 @@
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`
   argument replaces the old facet/grid/from-data suffix methods.
+- Reference guides and ordinary bar point layers support independent optional
+  paint and dimension overrides. Finite off-window guide portions are clipped
+  before projection without expanding the scientific range.
 - Specialized Rust and Python types now live in their functional modules,
   including `coordinates`, `data`, `elements`, `formatting`, `layout`,
   `plots`, `scales`, `stats`, `style`, `text`, and `theme`.

@@ -436,8 +436,9 @@ PointLayerAdapter and BarPointLayerAdapter own direct `new` and independent
 layer, not with the main plot's count or source. Point-layer labels and bar-layer
 series resolve locally, without inherited hue/facets or SourceRows. Exact native
 paint, radius, alpha, legend identity, text layout and public accessors retain
-native behavior. Bar series replacement reconstructs the native layer through
-public constructors/getters. Layer conversion ends lookup and moves the native
+native behavior. Bar point-layer construction requires only category/value;
+its optional series, color and radius edits preserve independent source scope
+and explicit presence. Layer conversion ends lookup and moves the native
 layer; PlotAdapter `point_layer(impl Into<NativeLayer>)` also accepts native layers.
 Native Plot setters keep their original exact native arguments and family bounds.
 

@@ -189,6 +189,11 @@ LinePattern. Its consuming edits are `color(value)`, `width(value)` and
 `pattern(value)`, with paired `get_color()`, `get_width()` and `get_pattern()`
 readers retaining their const-call capability. Edits validate the complete style;
 its geometry remains owned by GuideSpec.
+GuideSpec owns a horizontal, vertical or segment geometry and three independent
+optional visual overrides. The geometry constructors need no paint. `style`
+supplies a complete GuideStyle, while color, width and pattern can be overridden
+separately. Omitted fields use the effective owner's estimate-reference stroke
+when preparing the scene; the getters retain explicit presence.
 
 An ordinary Line `PointLayer` has independent data and optional exact color, alpha
 and radius. Automatic marks use MarkTheme supplemental radius/alpha and stable
@@ -212,9 +217,12 @@ Use horizontal Start, vertical Middle, zero rotation and Start-aligned lines.
 Required visible labels contribute complete unclipped ink; do not clamp to root
 origin or reinterpret the nominal gap as a painted-edge minimum.
 
-`BarPointLayer` owns complete Color and positive radius at construction, uses
-prepared bar centers, plain circles/no outline and no layer legend. Its read-only
-paint and radius queries remain `color()` and `radius()`. Dumbbell
+`BarPointLayer` owns independent category/value observations and optional
+positioned series. Its explicit Color retains complete opacity, and its explicit
+radius is positive. Only omission selects the theme's neutral path color with
+supplemental alpha and the supplemental radius. It uses prepared bar centers,
+plain circles/no outline and no layer legend. `get_color()` and `get_radius()`
+return optional explicit values. Dumbbell
 endpoint labels/Colors are constructor-owned; each exact RGBA supplies its literal
 key, while Theme radius/shape/independent outline apply and the connector is separate.
 

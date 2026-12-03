@@ -53,6 +53,113 @@ def test_named_line_patterns_are_shared_by_theme_interaction_and_guides(tmp_path
     assert 'stroke-dasharray="3 2"' in path.with_suffix(".svg").read_text()
 
 
+def test_reference_guides_resolve_independent_theme_fields_and_exact_window(tmp_path):
+    import xml.etree.ElementTree as ET
+    base = lp.Theme.publication()
+    reference = lp.theme.StrokeTheme(color=lp.Color(35, 61, 87, alpha=0.3), width=2.25, pattern="medium_dash")
+    theme = base.copy_with(marks=base.marks.copy_with(
+        strokes=base.marks.strokes.copy_with(
+            references=base.marks.strokes.references.copy_with(estimate_reference=reference)
+        )
+    ))
+    plot = lp.scatter(x=[0.5, 1.5], y=[0.5, 1.5]).x_limits(0., 2.).y_limits(0., 2.).legend("hidden").size(800, 600).theme(theme)
+    plot.guide_horizontal(1.).guide_vertical(0.5, width=3.).guide_segment(
+        -sys.float_info.max, -sys.float_info.max, sys.float_info.max, sys.float_info.max,
+        color=lp.Color(19, 73, 121), pattern="solid",
+    )
+    path = tmp_path / "guides"
+    plot.svg(path, preserve_text=True)
+    svg = path.with_suffix(".svg").read_text()
+    root = ET.fromstring(svg)
+    ns = "{http://www.w3.org/2000/svg}"
+    references = [line for line in root.iter(ns + "polyline") if line.get("stroke") == "#233D57"]
+    assert len(references) == 2
+    assert {float(line.get("stroke-width")) for line in references} == {2.25, 3.}
+    assert all(float(line.get("stroke-opacity")) == 0.3 for line in references)
+    assert {line.get("stroke-dasharray") for line in references} == {"4 3"}
+    diagonal = next(line for line in root.iter(ns + "polyline") if line.get("stroke") == "#134979")
+    panel = next(node for node in root.findall(ns + "rect") if node.get("x") is not None)
+    x, y, w, h = (float(panel.get(key)) for key in ("x", "y", "width", "height"))
+    points = [tuple(map(float, pair.split(","))) for pair in diagonal.get("points").split()]
+    assert points == [(x, y + h), (x + w, y)]
+    plot.guide_horizontal(sys.float_info.max).guide_vertical(-sys.float_info.max)
+    plot.svg(path, preserve_text=True)
+    assert path.with_suffix(".svg").read_text() == svg
+    with pytest.raises(lp.DataError, match="finite"):
+        plot.copy().guide_horizontal(float("nan")).preflight()
+    with pytest.raises(lp.DataError):
+        plot.guide_horizontal(1., width=0.)
+    with pytest.raises(lp.DataError, match="numeric x"):
+        lp.trajectory(x=["A", "B"], y=[1., 2.], group=["G", "G"]).guide_vertical(1.).preflight()
+
+    forest = lp.forest(
+        term=["A", "B"], estimate=[2., 20.], lower=[1., 10.], upper=[3., 30.], reference=1.,
+    ).scale("log10").x_limits(1., 100.).size(800, 600).legend("hidden")
+    with pytest.raises(lp.DataError, match="strictly positive"):
+        forest.copy().guide_vertical(0.).preflight()
+    forest.guide_vertical(10., color=lp.Color(87, 65, 43)).svg(path, preserve_text=True)
+    root = ET.parse(path.with_suffix(".svg")).getroot()
+    panel = next(node for node in root.findall(ns + "rect") if node.get("x") is not None)
+    guide = next(node for node in root.iter(ns + "polyline") if node.get("stroke") == "#57412B")
+    middle = float(panel.get("x")) + float(panel.get("width")) / 2.
+    assert [float(pair.split(",")[0]) for pair in guide.get("points").split()] == [middle, middle]
+
+
+def test_ordinary_bar_point_layers_use_effective_theme_and_exact_series_centers(tmp_path):
+    import xml.etree.ElementTree as ET
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    base = lp.Theme.publication()
+    theme = base.copy_with(marks=base.marks.copy_with(
+        neutral_paints=base.marks.neutral_paints.copy_with(path=lp.style.OpaqueColor.hex("#113355")),
+        points=base.marks.points.copy_with(
+            supplemental=lp.theme.SupplementalPointTheme(radius=7, fill_alpha=0.33)
+        ),
+    ))
+    ns = "{http://www.w3.org/2000/svg}"
+    rows = {"key": ["A", "B"], "series": ["S2", "S1"], "value": [2.25, 3.25]}
+    for horizontal, constructor in ((False, lp.bar), (True, lp.horizontal_bar)):
+        for data in (None, pd.DataFrame(rows), pl.DataFrame(rows)):
+            plot = constructor(
+                category=["A", "A", "B", "B"], estimate=[1., 2., 3., 4.],
+            ).series(["S1", "S2", "S1", "S2"]).legend("hidden")
+            category, series, value = (
+                (rows["key"], rows["series"], rows["value"]) if data is None else ("key", "series", "value")
+            )
+            plot.point_layer(data, category=category, series=series, value=value)
+            plot.point_layer(
+                category=["A"], series=["S1"], value=[1.25],
+                color=lp.Color(61, 71, 81, alpha=0.), radius=3,
+            )
+            # Resolve absent paint at the actual Canvas parent, not at the layer setter.
+            path = tmp_path / "bar-points"
+            lp.Canvas.grid(1, 1).theme(theme).size(950, 700).panel(0, 0, plot).svg(path, preserve_text=True)
+            root = ET.parse(path.with_suffix(".svg")).getroot()
+            circles = list(root.iter(ns + "circle"))
+            assert len(circles) == 3
+            defaults = [node for node in circles if node.get("fill") == "#113355"]
+            assert len(defaults) == 2
+            assert all(float(node.get("r")) == 7. and float(node.get("fill-opacity")) == 0.33 for node in defaults)
+            exact = next(node for node in circles if node.get("fill") == "#3D4751")
+            assert float(exact.get("r")) == 3. and float(exact.get("fill-opacity")) == 0.
+            category_axis = 1 if horizontal else 0
+            centers = []
+            for polygon in root.iter(ns + "polygon"):
+                points = [tuple(map(float, pair.split(","))) for pair in polygon.get("points").split()]
+                if len(points) == 4:
+                    positions = [point[category_axis] for point in points]
+                    centers.append((min(positions) + max(positions)) / 2.)
+            assert len(centers) == 4
+            point_centers = [float(node.get("cy" if horizontal else "cx")) for node in defaults]
+            # The actual bars' slot centers follow source category/series order.
+            assert point_centers == pytest.approx([centers[1], centers[2]], abs=1/1024)
+            plot.legend("automatic").size(950, 700).theme(theme).svg(path, preserve_text=True)
+            root = ET.parse(path.with_suffix(".svg")).getroot()
+            assert len(list(root.iter(ns + "circle"))) == 3
+            texts = ["".join(node.itertext()).replace(" ", "") for node in root.iter(ns + "text")]
+            assert texts.count("S1") == texts.count("S2") == 1
+
+
 def test_builtin_frame_and_cell_defaults_can_be_restored():
     for factory in (lp.Theme.publication, lp.Theme.nature, lp.Theme.science, lp.Theme.chi):
         theme = factory()

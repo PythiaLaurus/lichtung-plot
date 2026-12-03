@@ -1,6 +1,6 @@
 //! Additional plot layers, annotations and significance declarations.
 
-pub use crate::layers::{BarPointLayer, GuideSpec, GuideStyle, PointLayer};
+pub use crate::layers::{BarPointLayer, GuideGeometry, GuideSpec, GuideStyle, PointLayer};
 pub use crate::significance::{
     Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget,
 };

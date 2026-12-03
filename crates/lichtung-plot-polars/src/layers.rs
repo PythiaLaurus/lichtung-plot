@@ -128,31 +128,25 @@ pub struct BarPointLayerAdapter<'source> {
 }
 
 impl<'source> BarPointLayerAdapter<'source> {
-    /// Bind direct category/value variables and an exact native paint/radius.
+    /// Bind direct category and value variables.
     pub fn new(
         category: impl CategoryInput,
         value: impl NumericInput,
-        color: Color,
-        radius: u32,
     ) -> std::result::Result<Self, AdapterError> {
-        Self::bind(None, category, value, color, radius)
+        Self::bind(None, category, value)
     }
     /// Bind this layer's own source, independently of parent bar observations.
     pub fn from_data(
         source: &'source DataFrame,
         category: impl CategoryInput,
         value: impl NumericInput,
-        color: Color,
-        radius: u32,
     ) -> std::result::Result<Self, AdapterError> {
-        Self::bind(Some(source), category, value, color, radius)
+        Self::bind(Some(source), category, value)
     }
     fn bind(
         source: Option<&'source DataFrame>,
         category: impl CategoryInput,
         value: impl NumericInput,
-        color: Color,
-        radius: u32,
     ) -> BindingResult<Self> {
         let category = category.bind_category(source, "bar point layer category")?;
         let value = value.bind_numeric(source, "bar point layer value")?;
@@ -163,11 +157,11 @@ impl<'source> BarPointLayerAdapter<'source> {
             value.len(),
         )?;
         Ok(Self {
-            layer: BarPointLayer::new(category, None, value, color, radius)?,
+            layer: BarPointLayer::new(category, value),
             source,
         })
     }
-    /// Bind positioned-series identity from this layer's source and rebuild natively.
+    /// Bind positioned-series identity from this layer's own source.
     pub fn series(mut self, series: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
         let series = series.bind_category(self.source, "bar point layer series")?;
         length(
@@ -176,13 +170,7 @@ impl<'source> BarPointLayerAdapter<'source> {
             self.layer.values().len(),
             series.len(),
         )?;
-        self.layer = BarPointLayer::new(
-            self.layer.category_values().clone(),
-            Some(series),
-            self.layer.values().clone(),
-            self.layer.color(),
-            self.layer.radius(),
-        )?;
+        self.layer = self.layer.series(series);
         Ok(self)
     }
     /// Inspect categories used to resolve prepared native bar cells.
@@ -197,18 +185,56 @@ impl<'source> BarPointLayerAdapter<'source> {
     pub fn values(&self) -> &NumericValues {
         self.layer.values()
     }
-    /// Inspect complete exact native paint.
-    pub fn color(&self) -> Color {
-        self.layer.color()
+    /// Override the complete fixed paint of this layer.
+    #[must_use]
+    pub fn color(mut self, color: Color) -> Self {
+        self.layer = self.layer.color(color);
+        self
     }
-    /// Inspect the fixed native radius.
-    pub fn radius(&self) -> u32 {
-        self.layer.radius()
+    /// Override the positive point radius.
+    pub fn radius(mut self, radius: u32) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.radius(radius)?;
+        Ok(self)
+    }
+    /// Read the explicit paint, if supplied.
+    pub fn get_color(&self) -> Option<Color> {
+        self.layer.get_color()
+    }
+    /// Read the explicit radius, if supplied.
+    pub fn get_radius(&self) -> Option<u32> {
+        self.layer.get_radius()
     }
 }
 
 impl From<BarPointLayerAdapter<'_>> for BarPointLayer {
     fn from(adapter: BarPointLayerAdapter<'_>) -> Self {
         adapter.layer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polars_core::df;
+
+    #[test]
+    fn bar_point_layer_keeps_optional_style_and_independent_lookup() {
+        let table =
+            df!("category" => ["A", "B"], "value" => [1.25, 2.25], "series" => ["S2", "S1"])
+                .unwrap();
+        let layer = BarPointLayerAdapter::from_data(&table, "category", "value").unwrap();
+        assert!(layer.get_color().is_none() && layer.get_radius().is_none());
+        let fixed = Color::rgba(23, 34, 45, 0.).unwrap();
+        let layer = layer
+            .color(fixed)
+            .radius(6)
+            .unwrap()
+            .series("series")
+            .unwrap();
+        assert_eq!(layer.get_color(), Some(fixed));
+        assert_eq!(layer.get_radius(), Some(6));
+        let native: BarPointLayer = layer.into();
+        assert_eq!(native.series_values().unwrap().get(0), Some(Some("S2")));
+        assert_eq!(native.values().get(1), Some(Some(2.25)));
     }
 }

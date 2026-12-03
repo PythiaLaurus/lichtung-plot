@@ -85,8 +85,10 @@ Alpha 不过滤观测、不改数值，也不改变科学成员关系，见[覆�
 Line 的 `point_layer(data=None, *, x, y, ...)` 独立绑定观测点，可附标签、Color、
 半径、alpha 系数 及整层 legend Text 指令。可选 `None` 表示未设置，
 但显式 legend style／layout `None` 会清除相应指令；无 legend label 却给指令是不完整形式。
-Bar／HorizontalBar 则要求 category／value、完整 Color 和 u32 半径，可选定位系列；
+Bar／HorizontalBar 则要求 category／value，可选完整 Color、正半径和定位系列；
 没有点标签、legend、layout 或独立 alpha 参数。图层的记录数和来源不继承主图。
+省略柱点颜色／半径时由有效主题决定。数值参考线的 color／width／pattern 也可独立省略；
+有限窗外几何只裁剪，不扩大数据窗。
 
 Attached 结果适用于 Bar、HorizontalBar、Coefficient；pairwise 适用于 Bar、
 HorizontalBar、StackedBar、StackedHorizontalBar、Boxplot、Violin、Raincloud。

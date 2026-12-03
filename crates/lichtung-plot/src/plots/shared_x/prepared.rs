@@ -250,6 +250,7 @@ pub(crate) fn prepare_plot_registration(
                 source,
                 data,
                 crate::plots::bar_data::mode(source),
+                &panel.appearance,
             )?;
             panel
                 .categorical
@@ -980,6 +981,7 @@ pub(crate) fn prepare_plot<'src>(
                         source,
                         data,
                         crate::plots::bar_data::mode(source),
+                        &panel.appearance,
                         Some(facet),
                         panel.significance_annotations(),
                     )?;

@@ -256,14 +256,17 @@ fn append_bar<'py, K: kind::Marker>(
     args: BarPointLayerArgs<'_, 'py>,
     append: fn(core::Plot<K>, core::elements::BarPointLayer) -> core::Plot<K>,
 ) -> PyResult<Prepared<K>> {
-    families::required(&[
-        ("category", args.category),
-        ("value", args.value),
-        ("color", args.color),
-        ("radius", args.radius),
-    ])?;
-    let color = args.color.extract::<PyRef<'_, PyColor>>()?.native;
-    let radius = radius(args.radius)?;
+    families::required(&[("category", args.category), ("value", args.value)])?;
+    let color = (!args.color.is_none())
+        .then(|| {
+            args.color
+                .extract::<PyRef<'_, PyColor>>()
+                .map(|color| color.native)
+        })
+        .transpose()?;
+    let radius = (!args.radius.is_none())
+        .then(|| radius(args.radius))
+        .transpose()?;
     let (source, mut local_roots) = families::context(args.data)?;
     let polars = columns::polars_route(source.as_ref(), &[args.category, args.value, args.series])?;
     let mut aliases = Vec::new();
@@ -286,8 +289,14 @@ fn append_bar<'py, K: kind::Marker>(
     let layer: core::elements::BarPointLayer = if polars {
         let category = category.column();
         let value = value.column();
-        let mut layer = pl::elements::BarPointLayerAdapter::new(&category, &value, color, radius)
-            .map_err(super::pl_error)?;
+        let mut layer =
+            pl::elements::BarPointLayerAdapter::new(&category, &value).map_err(super::pl_error)?;
+        if let Some(color) = color {
+            layer = layer.color(color);
+        }
+        if let Some(radius) = radius {
+            layer = layer.radius(radius).map_err(super::pl_error)?;
+        }
         if !args.series.is_none() {
             let series = Scalar::prepare(
                 source.as_ref(),
@@ -304,9 +313,14 @@ fn append_bar<'py, K: kind::Marker>(
     } else {
         let category = category.category("bar point layer category")?;
         let value = value.numeric("bar point layer value")?;
-        // The original constructor owns radius validation, before series binding.
-        let mut layer = nd::elements::BarPointLayerAdapter::new(category, value, color, radius)
-            .map_err(super::nd_error)?;
+        let mut layer =
+            nd::elements::BarPointLayerAdapter::new(category, value).map_err(super::nd_error)?;
+        if let Some(color) = color {
+            layer = layer.color(color);
+        }
+        if let Some(radius) = radius {
+            layer = layer.radius(radius).map_err(super::nd_error)?;
+        }
         if !args.series.is_none() {
             let series = Scalar::prepare(
                 source.as_ref(),

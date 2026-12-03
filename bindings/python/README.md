@@ -265,9 +265,12 @@ See the shipped declarations listed above for exact call forms.
 
 Line `point_layer(...)` accepts independent x/y, optional labels and native paint,
 radius, alpha and legend Text instructions. Bar/HorizontalBar layers accept
-category/value, optional positioned series and required complete Color/radius;
+category/value, optional positioned series, Color and positive radius;
 they create no legend and have no separate alpha parameter. Each call appends one
 owned layer. Its `data=None` is direct-only, never parent lookup.
+Omitted bar-layer paint and radius follow the plot's effective theme. Numeric
+`guide_horizontal`, `guide_vertical` and `guide_segment` similarly take optional
+independent color, width and pattern overrides and do not enlarge the data range.
 
 Applicable families expose `significance_attached` and `significance_pairwise`.
 They consume caller-supplied p-values,

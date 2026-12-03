@@ -1805,41 +1805,31 @@ owner_api! {
     }
 
     fn guide_horizontal(
-        slf: &Bound<'_, Self>, y: f64, color: PyRef<'_, PyColor>, width: f32, pattern: &str,
+        slf: &Bound<'_, Self>, y: f64,
+        color: Option<PyRef<'_, PyColor>>, width: Option<f32>, pattern: Option<&str>,
     ) -> PyResult<()> {
-        let native_color = color.native;
-        drop(color);
-        let style = core::elements::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
-            .map_err(crate::native_error)?;
-        let guide = core::elements::GuideSpec::horizontal(y, style);
+        let guide = guide_style(core::elements::GuideSpec::horizontal(y), color, width, pattern)?;
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
     }
 
     fn guide_vertical(
-        slf: &Bound<'_, Self>, x: f64, color: PyRef<'_, PyColor>, width: f32, pattern: &str,
+        slf: &Bound<'_, Self>, x: f64,
+        color: Option<PyRef<'_, PyColor>>, width: Option<f32>, pattern: Option<&str>,
     ) -> PyResult<()> {
-        let native_color = color.native;
-        drop(color);
-        let style = core::elements::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
-            .map_err(crate::native_error)?;
-        let guide = core::elements::GuideSpec::vertical(x, style);
+        let guide = guide_style(core::elements::GuideSpec::vertical(x), color, width, pattern)?;
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
     }
 
-    #[allow(clippy::too_many_arguments, reason = "flat endpoints and complete guide style are independent inputs")]
+    #[allow(clippy::too_many_arguments, reason = "scientific endpoints and independent visual overrides")]
     fn guide_segment(
         slf: &Bound<'_, Self>, x_start: f64, y_start: f64, x_end: f64, y_end: f64,
-        color: PyRef<'_, PyColor>, width: f32, pattern: &str,
+        color: Option<PyRef<'_, PyColor>>, width: Option<f32>, pattern: Option<&str>,
     ) -> PyResult<()> {
-        let native_color = color.native;
-        drop(color);
-        let style = core::elements::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
-            .map_err(crate::native_error)?;
-        let guide = core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end, style);
+        let guide = guide_style(core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end), color, width, pattern)?;
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
@@ -1919,4 +1909,22 @@ owner_api! {
         Ok(())
     }
     }
+}
+
+fn guide_style(
+    mut guide: core::elements::GuideSpec,
+    color: Option<PyRef<'_, PyColor>>,
+    width: Option<f32>,
+    pattern: Option<&str>,
+) -> PyResult<core::elements::GuideSpec> {
+    if let Some(color) = color {
+        guide = guide.color(color.native);
+    }
+    if let Some(width) = width {
+        guide = guide.width(width).map_err(crate::native_error)?;
+    }
+    if let Some(pattern) = pattern {
+        guide = guide.pattern(policy::line_pattern(pattern)?);
+    }
+    Ok(guide)
 }

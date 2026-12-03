@@ -894,14 +894,23 @@ pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
     mode: BarMode,
+    theme: &crate::Theme,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>), Error> {
-    prepare_scoped(chart, data, mode, None, chart.significance_annotations())
+    prepare_scoped(
+        chart,
+        data,
+        mode,
+        theme,
+        None,
+        chart.significance_annotations(),
+    )
 }
 
 pub(crate) fn prepare_scoped<'a>(
     chart: &crate::builder::PlotDescription,
     data: PlotData<'_, '_>,
     mode: BarMode,
+    theme: &crate::Theme,
     facet: Option<crate::data::FacetAxisSources<'_>>,
     annotations: impl IntoIterator<Item = &'a crate::significance::SignificanceAnnotation>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>), Error> {
@@ -944,7 +953,7 @@ pub(crate) fn prepare_scoped<'a>(
         }
     }
     apply_attached_significance(annotations, &mut prepared, &categories, &series, mode)?;
-    prepared.points = prepare_point_layers(chart, &prepared, mode, &categories, &series)?;
+    prepared.points = prepare_point_layers(chart, &prepared, mode, &categories, &series, theme)?;
     for point in &prepared.points {
         prepared.value_range.0 = prepared.value_range.0.min(point.value);
         prepared.value_range.1 = prepared.value_range.1.max(point.value);
@@ -1243,6 +1252,7 @@ fn prepare_point_layers(
     mode: BarMode,
     categories: &[String],
     series_order: &[String],
+    theme: &crate::Theme,
 ) -> Result<Vec<PreparedBarPoint>, Error> {
     if source.bar_point_layers().is_empty() {
         return Ok(Vec::new());
@@ -1283,6 +1293,15 @@ fn prepare_point_layers(
                 "{context}: category and value columns must have equal non-zero lengths"
             )));
         }
+        if series
+            .as_ref()
+            .is_some_and(|series| series.len() != values.len())
+        {
+            return Err(Error::Data(format!(
+                "{context}: series and value columns must have equal lengths"
+            )));
+        }
+        let style = layer.point_style(theme);
         for row in 0..values.len() {
             let category_index = categories
                 .iter()
@@ -1321,7 +1340,7 @@ fn prepare_point_layers(
                 category_index,
                 series_index,
                 value: values[row],
-                style: layer.point_style(),
+                style: style.clone(),
             });
         }
     }
