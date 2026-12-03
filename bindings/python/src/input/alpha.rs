@@ -11,7 +11,6 @@ use lichtung_plot::{
     CategoryValues, NumericValues,
 };
 use lichtung_plot_ndarray as nd;
-use ndarray::Array2;
 use polars_core::prelude::{Column, DataType, IntoColumn, Series};
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
@@ -430,10 +429,6 @@ struct Variable<'py> {
     mapping: Mapping<'py>,
 }
 
-fn shaped<T>(rows: usize, values: Vec<Option<T>>) -> PyResult<Array2<Option<T>>> {
-    Array2::from_shape_vec((rows, 1), values).map_err(|error| crate::data_error(error.to_string()))
-}
-
 fn scalar(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
@@ -464,7 +459,7 @@ fn numeric_scalar(
     let mut values = scalar(source, value, Role::Numeric, name, roots, aliases)?;
     // Ordinary numeric admission only: nulls and present nonfinite values survive
     // unchanged for the native factory/bounds producer. This is not AlphaValues.
-    values.values = Scratch::F64(values.values.numeric()?);
+    values.admit_numeric()?;
     Ok(values)
 }
 
@@ -478,8 +473,7 @@ fn category_scalar(
     let mut values = scalar(source, value, Role::Category, name, roots, aliases)?;
     // Decode the ordinary category role without checking alpha selector nulls,
     // lengths, duplicate fields/tuples, schemas or coverage.
-    let cells = values.values.category()?;
-    values.values = Scratch::String(shaped(cells.len(), cells)?);
+    values.admit_category()?;
     Ok(values)
 }
 
@@ -596,10 +590,7 @@ fn named_column_key(
             roots,
             aliases,
         )?;
-        (
-            array::raw_key_cells(value.py(), &scalar.values)?,
-            scalar.source,
-        )
+        (scalar.raw_key_cells(value.py())?, scalar.source)
     };
     let mut originals = Vec::with_capacity(cells.len());
     let keys = cells
@@ -802,6 +793,10 @@ impl Namespace {
     }
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "the short-lived bin request retains two independently captured native scalar bindings"
+)]
 enum Scope {
     Row,
     Cells,

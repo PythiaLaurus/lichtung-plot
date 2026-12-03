@@ -8,8 +8,8 @@ pub mod distribution;
 pub mod regression;
 pub(crate) mod results;
 pub use results::{
-    BinField, RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
-    StatResult,
+    BinField, DensityField, FitField, Kernel, RenderWithResults, ScientificResult,
+    ScientificResultEntry, StatField, StatFieldInfo, StatResult,
 };
 
 pub(crate) fn student_t_critical_975(df: usize) -> Result<f64, &'static str> {
@@ -40,4 +40,9 @@ pub(crate) fn student_t_critical(df: usize, level: f64) -> Result<f64, &'static 
 pub use crate::spec::{
     Bootstrap, ConfidenceInterval, ErrorBar, HistogramBins, HistogramStat, PercentileInterval,
     RegressionBand, StandardDeviation, StandardError,
+};
+
+pub use crate::plots::regression::result::{
+    Fit, FitCoefficients, FitDiagnostics, FitGroupResult, FitObservationRows, FitParameters,
+    FitPredictionRows, FitResponse, FitResult,
 };

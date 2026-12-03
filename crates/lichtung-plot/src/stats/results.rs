@@ -42,12 +42,32 @@ fields!(BinField {
     Frequency => "frequency", Percent => "percent", Density => "density",
 });
 
+fields!(DensityField {
+    X => "x", Density => "density", Group => "group", Hue => "hue",
+});
+
+fields!(FitField {
+    X => "x", Fitted => "fitted", Lower => "lower", Upper => "upper",
+});
+
+/// Kernel of the actual density computation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Kernel {
+    /// Gaussian kernel.
+    Gaussian,
+}
+
 /// A reference to a scientific output field, separate from original input roles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StatField {
     /// An actual histogram/bin field.
     Bin(BinField),
+    /// Actual one-dimensional density field.
+    Density(DensityField),
+    /// Actual prediction field from one fitted model.
+    Fit(FitField),
 }
 
 impl From<BinField> for StatField {
@@ -56,11 +76,25 @@ impl From<BinField> for StatField {
     }
 }
 
+impl From<DensityField> for StatField {
+    fn from(value: DensityField) -> Self {
+        Self::Density(value)
+    }
+}
+
+impl From<FitField> for StatField {
+    fn from(value: FitField) -> Self {
+        Self::Fit(value)
+    }
+}
+
 impl StatField {
     /// Field spelling within its own scientific family.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Bin(field) => field.name(),
+            Self::Density(field) => field.name(),
+            Self::Fit(field) => field.name(),
         }
     }
 }
@@ -108,22 +142,29 @@ impl ResultDomains {
         members: Vec<Option<SourceMembers>>,
     ) -> Result<DataDomainRef> {
         let reference = DataDomainRef::scientific(owner, group);
-        if components
-            .iter()
-            .any(|component| component.shape() != Some(&[members.len()]))
+        let info = DataDomainInfo::bound(reference, members.len(), None, components);
+        self.push_info(info, members)
+    }
+
+    pub(crate) fn push_info(
+        &mut self,
+        info: DataDomainInfo,
+        members: Vec<Option<SourceMembers>>,
+    ) -> Result<DataDomainRef> {
+        if info.shape() != [members.len()]
+            || info
+                .components()
+                .iter()
+                .any(|component| component.shape() != Some(&[members.len()]))
         {
             return Err(Error::Render(
                 "scientific result components do not align with their domain".into(),
             ));
         }
+        let reference = info.reference().clone();
         crate::data::source::reserve_source(&mut self.infos, 1)?;
         crate::data::source::reserve_source(&mut self.relations, 1)?;
-        self.infos.push(DataDomainInfo::bound(
-            reference.clone(),
-            members.len(),
-            None,
-            components,
-        ));
+        self.infos.push(info);
         self.relations.push(members.into());
         Ok(reference)
     }
@@ -149,6 +190,18 @@ impl ResultDomains {
                     .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
                 )
             })
+    }
+
+    pub(crate) fn relation(&self, domain: &DataDomainRef) -> Result<&[Option<SourceMembers>]> {
+        Ok(&self.relations[self.index(domain)?])
+    }
+
+    pub(crate) fn extend(&mut self, other: &Self) -> Result<()> {
+        crate::data::source::reserve_source(&mut self.infos, other.infos.len())?;
+        crate::data::source::reserve_source(&mut self.relations, other.relations.len())?;
+        self.infos.extend_from_slice(&other.infos);
+        self.relations.extend_from_slice(&other.relations);
+        Ok(())
     }
 
     pub(crate) fn members_in(
@@ -315,6 +368,12 @@ impl StatResult {
 pub enum ScientificResult {
     /// Actual prepared histogram bins and optional auxiliary geometry.
     Histogram(crate::plots::HistogramResult),
+    /// Actual evaluated one-dimensional density.
+    Density(crate::plots::DensityResult),
+    /// Actual probability-plot quantile pairs.
+    ProbabilityPlot(crate::plots::ProbabilityPlotResult),
+    /// Actual fitted model parameters, predictions and observation diagnostics.
+    Fit(crate::stats::FitResult),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

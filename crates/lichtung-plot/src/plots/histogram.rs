@@ -930,7 +930,9 @@ mod tests {
         assert_eq!(BIN_PREPARATIONS.with(std::cell::Cell::get), 1);
         let run = plot.render_with_results().unwrap();
         assert_eq!(BIN_PREPARATIONS.with(std::cell::Cell::get), 2);
-        let crate::stats::ScientificResult::Histogram(result) = run.results()[0].value();
+        let crate::stats::ScientificResult::Histogram(result) = run.results()[0].value() else {
+            panic!("histogram result")
+        };
         assert_eq!(result.geometry().get_bins(), first.geometry().get_bins());
         assert!(run.output().width() > 0.0);
         Plot::histogram(HistogramInput::geometry(result.geometry().clone()))

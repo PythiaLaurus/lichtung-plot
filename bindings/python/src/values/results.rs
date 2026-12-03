@@ -1,14 +1,17 @@
 //! Typed owning scientific results; all field values are the actual native payloads.
 
 use lichtung_plot::{
-    plots::HistogramResult,
+    plots::{DensityResult, HistogramResult, ProbabilityPlotResult},
     stats::{
-        BinField, RenderWithResults, ScientificResult, ScientificResultEntry, StatField,
-        StatFieldInfo, StatResult,
+        BinField, DensityField, Fit, FitCoefficients, FitDiagnostics, FitField, FitGroupResult,
+        FitObservationRows, FitParameters, FitPredictionRows, FitResponse, FitResult,
+        RenderWithResults, ScientificResult, ScientificResultEntry, StatField, StatFieldInfo,
+        StatResult,
     },
 };
 use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
 
+use super::data::{access::PyAxisValues, key_object, PyBooleanValues, PyBounds, PyNumericValues};
 use super::{
     data::{
         access::{
@@ -65,15 +68,29 @@ record!(
 );
 
 fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
-    let name = enum_value(value, STATS, "BinField")?;
-    BinField::from_name(&name)
-        .map(Into::into)
-        .ok_or_else(|| PyTypeError::new_err("unknown bin field"))
+    type FieldParser = fn(&str) -> Option<StatField>;
+    let module = PyModule::import(value.py(), STATS)?;
+    let parsers: [(&str, FieldParser); 3] = [
+        ("BinField", |name| BinField::from_name(name).map(Into::into)),
+        ("DensityField", |name| {
+            DensityField::from_name(name).map(Into::into)
+        }),
+        ("FitField", |name| FitField::from_name(name).map(Into::into)),
+    ];
+    for (class, parse) in parsers {
+        if value.is_instance(&module.getattr(class)?)? {
+            return parse(&enum_value(value, STATS, class)?)
+                .ok_or_else(|| PyTypeError::new_err("unknown scientific field"));
+        }
+    }
+    Err(PyTypeError::new_err("expected a typed scientific field"))
 }
 
 fn field_object(py: Python<'_>, field: StatField) -> PyResult<Py<PyAny>> {
     match field {
         StatField::Bin(field) => enum_member(py, STATS, "BinField", field.name()),
+        StatField::Density(field) => enum_member(py, STATS, "DensityField", field.name()),
+        StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
         _ => Err(PyTypeError::new_err("unsupported scientific field")),
     }
 }
@@ -83,6 +100,27 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
         ScientificResult::Histogram(native) => Ok(Py::new(
             py,
             PyHistogramResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Density(native) => Ok(Py::new(
+            py,
+            PyDensityResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::ProbabilityPlot(native) => Ok(Py::new(
+            py,
+            PyProbabilityPlotResult {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        ScientificResult::Fit(native) => Ok(Py::new(
+            py,
+            PyFitResult {
                 native: native.clone(),
             },
         )?
@@ -285,10 +323,435 @@ impl PyHistogramResult {
     }
 }
 
+record!(
+    PyDensityResult,
+    "DensityResult",
+    "lichtung_plot.plots",
+    DensityResult
+);
+record!(
+    PyProbabilityPlotResult,
+    "ProbabilityPlotResult",
+    "lichtung_plot.plots",
+    ProbabilityPlotResult
+);
+record!(PyFit, "Fit", "lichtung_plot.stats", Fit);
+record!(PyFitResult, "FitResult", "lichtung_plot.stats", FitResult);
+record!(
+    PyFitGroupResult,
+    "FitGroupResult",
+    "lichtung_plot.stats",
+    FitGroupResult
+);
+record!(
+    PyFitObservationRows,
+    "FitObservationRows",
+    "lichtung_plot.stats",
+    FitObservationRows
+);
+record!(
+    PyFitPredictionRows,
+    "FitPredictionRows",
+    "lichtung_plot.stats",
+    FitPredictionRows
+);
+record!(
+    PyFitParameters,
+    "FitParameters",
+    "lichtung_plot.stats",
+    FitParameters
+);
+record!(
+    PyFitCoefficients,
+    "FitCoefficients",
+    "lichtung_plot.stats",
+    FitCoefficients
+);
+record!(
+    PyFitDiagnostics,
+    "FitDiagnostics",
+    "lichtung_plot.stats",
+    FitDiagnostics
+);
+
+fn relation_tuple<'py>(
+    py: Python<'py>,
+    members: &[Option<lichtung_plot::data::SourceMembers>],
+) -> PyResult<Bound<'py, PyTuple>> {
+    PyTuple::new(
+        py,
+        members
+            .iter()
+            .cloned()
+            .map(|relation| relation.map(|native| PySourceMembers { native })),
+    )
+}
+
+#[pymethods]
+impl PyDensityResult {
+    #[getter]
+    fn fields(&self) -> PyStatResult {
+        PyStatResult {
+            native: self.native.fields().clone(),
+        }
+    }
+
+    #[getter]
+    fn bandwidth(&self) -> Option<f64> {
+        self.native.bandwidth()
+    }
+
+    #[getter]
+    fn denominator(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .denominator()
+            .map(|value| integer_object(py, value))
+            .transpose()
+    }
+
+    #[getter]
+    fn kernel(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match self.native.kernel() {
+            lichtung_plot::stats::Kernel::Gaussian => enum_member(py, STATS, "Kernel", "gaussian"),
+            _ => Err(PyTypeError::new_err("unsupported native density kernel")),
+        }
+    }
+
+    #[getter]
+    fn support(&self) -> (f64, f64) {
+        self.native.support()
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyProbabilityPlotResult {
+    #[getter]
+    fn plotting_positions(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.plotting_positions().clone(),
+        }
+    }
+    #[getter]
+    fn theoretical(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.theoretical().clone(),
+        }
+    }
+    #[getter]
+    fn observed(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.observed().clone(),
+        }
+    }
+    #[getter]
+    fn reference_line(&self) -> Option<(f64, f64)> {
+        self.native.reference_line()
+    }
+    #[getter]
+    fn reference_mode(&self) -> &'static str {
+        match self.native.reference_mode() {
+            lichtung_plot::plots::QqLine::Quartiles => "quartiles",
+            lichtung_plot::plots::QqLine::Identity => "identity",
+            lichtung_plot::plots::QqLine::Hidden => "hidden",
+        }
+    }
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyFit {
+    #[staticmethod]
+    fn ols() -> Self {
+        Self { native: Fit::ols() }
+    }
+    #[getter]
+    fn name(&self) -> PyResult<&'static str> {
+        match self.native {
+            Fit::Ols => Ok("ols"),
+            _ => Err(PyTypeError::new_err("unsupported native fit")),
+        }
+    }
+}
+
+#[pymethods]
+impl PyFitResult {
+    fn get_model(&self) -> PyFit {
+        PyFit {
+            native: self.native.get_model(),
+        }
+    }
+    fn groups<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .groups()
+                .iter()
+                .cloned()
+                .map(|native| PyFitGroupResult { native }),
+        )
+    }
+    fn stat_fields(&self) -> PyStatResult {
+        PyStatResult {
+            native: self.native.stat_fields().clone(),
+        }
+    }
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(native_error)?
+            .map(|native| PySourceMembers { native }))
+    }
+}
+
+#[pymethods]
+impl PyFitGroupResult {
+    #[getter]
+    fn panel(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.panel().clone(),
+        }
+    }
+    #[getter]
+    fn layer_slot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        super::data::access::layer_slot_object(py, self.native.layer_slot())
+    }
+    #[getter]
+    fn group_key(&self) -> Option<PyGroupKey> {
+        self.native
+            .group_key()
+            .cloned()
+            .map(|native| PyGroupKey { native })
+    }
+    #[getter]
+    fn observations(&self) -> PyFitObservationRows {
+        PyFitObservationRows {
+            native: self.native.observations().clone(),
+        }
+    }
+    #[getter]
+    fn predictions(&self) -> PyFitPredictionRows {
+        PyFitPredictionRows {
+            native: self.native.predictions().clone(),
+        }
+    }
+    #[getter]
+    fn parameters(&self) -> PyFitParameters {
+        PyFitParameters {
+            native: self.native.parameters().clone(),
+        }
+    }
+    #[getter]
+    fn diagnostics(&self) -> PyFitDiagnostics {
+        PyFitDiagnostics {
+            native: self.native.diagnostics().clone(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyFitObservationRows {
+    #[getter]
+    fn original_x(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.original_x().clone(),
+        }
+    }
+    #[getter]
+    fn original_y(&self) -> PyResult<PyNumericValues> {
+        match self.native.original_y() {
+            FitResponse::Numeric(native) => Ok(PyNumericValues {
+                native: native.clone(),
+            }),
+            _ => Err(PyTypeError::new_err("unsupported native fit response")),
+        }
+    }
+    #[getter]
+    fn used(&self) -> PyBooleanValues {
+        PyBooleanValues {
+            native: self.native.used().clone(),
+        }
+    }
+    #[getter]
+    fn fitted(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.fitted().clone(),
+        }
+    }
+    #[getter]
+    fn residual(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.residual().clone(),
+        }
+    }
+    #[getter]
+    fn original_slots<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.original_slots())
+    }
+    #[getter]
+    fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .source_rows()
+            .map(|rows| PyTuple::new(py, rows.iter()))
+            .transpose()
+    }
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        relation_tuple(py, self.native.members())
+    }
+}
+
+#[pymethods]
+impl PyFitPredictionRows {
+    #[getter]
+    fn x(&self) -> PyAxisValues {
+        PyAxisValues {
+            native: self.native.x().clone(),
+        }
+    }
+    #[getter]
+    fn fitted(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.fitted().clone(),
+        }
+    }
+    #[getter]
+    fn bounds(&self) -> Option<PyBounds> {
+        self.native
+            .bounds()
+            .cloned()
+            .map(|native| PyBounds { native })
+    }
+    #[getter]
+    fn members<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        relation_tuple(py, self.native.members())
+    }
+}
+
+#[pymethods]
+impl PyFitParameters {
+    fn get_coefficients(&self) -> Option<PyFitCoefficients> {
+        self.native
+            .get_coefficients()
+            .cloned()
+            .map(|native| PyFitCoefficients { native })
+    }
+}
+
+#[pymethods]
+impl PyFitCoefficients {
+    #[getter]
+    fn keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .keys()
+                .iter()
+                .map(|key| key_object(py, key))
+                .collect::<PyResult<Vec<_>>>()?,
+        )
+    }
+    #[getter]
+    fn values(&self) -> PyNumericValues {
+        PyNumericValues {
+            native: self.native.values().clone(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyFitDiagnostics {
+    #[getter]
+    fn rank(&self) -> Option<usize> {
+        self.native.rank()
+    }
+    #[getter]
+    fn df(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .df()
+            .map(|value| integer_object(py, value))
+            .transpose()
+    }
+    #[getter]
+    fn r_squared(&self) -> f64 {
+        self.native.r_squared()
+    }
+    #[getter]
+    fn residual_sum_squares(&self) -> Option<f64> {
+        self.native.residual_sum_squares()
+    }
+    fn get_leverage(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_leverage()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+}
+
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyRenderWithResults>()?;
     module.add_class::<PyScientificResultEntry>()?;
     module.add_class::<PyStatResult>()?;
     module.add_class::<PyStatFieldInfo>()?;
-    module.add_class::<PyHistogramResult>()
+    module.add_class::<PyHistogramResult>()?;
+    module.add_class::<PyDensityResult>()?;
+    module.add_class::<PyProbabilityPlotResult>()?;
+    module.add_class::<PyFit>()?;
+    module.add_class::<PyFitResult>()?;
+    module.add_class::<PyFitGroupResult>()?;
+    module.add_class::<PyFitObservationRows>()?;
+    module.add_class::<PyFitPredictionRows>()?;
+    module.add_class::<PyFitParameters>()?;
+    module.add_class::<PyFitCoefficients>()?;
+    module.add_class::<PyFitDiagnostics>()
 }

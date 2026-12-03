@@ -364,7 +364,14 @@ fn role_name(role: Role) -> &'static str {
 }
 
 fn direct_container(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    use crate::values::data::{
+        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    };
     Ok(super::native_sequence(value)
+        || value.is_instance_of::<PyNumericValues>()
+        || value.is_instance_of::<PyCategoryValues>()
+        || value.is_instance_of::<PyRawKeyValues>()
+        || value.is_instance_of::<PyAxisValues>()
         || super::instance(value, "numpy", "ndarray")?
         || super::instance(value, "pandas", "Series")?
         || super::instance(value, "pandas", "DataFrame")?
@@ -771,6 +778,10 @@ impl NdColumns {
 
 /// Owned call-local y transport, retaining its actual selected/direct origin.
 pub(super) enum Y {
+    Native {
+        values: NumericValues,
+        polars: bool,
+    },
     NdSelected {
         selected: Selected,
         columns: NdColumns,
@@ -801,6 +812,7 @@ pub(super) enum Y {
 impl Y {
     pub(super) fn origin(&self) -> &DataSourceInfo {
         match self {
+            Self::Native { values, .. } => values.get_source(),
             Self::NdSelected { columns, .. } => &columns.origin,
             Self::NdDirect { origin, .. }
             | Self::PlSelected { origin, .. }
@@ -809,11 +821,15 @@ impl Y {
     }
 
     pub(super) fn native_numeric(&self, role: &'static str) -> PyResult<NumericValues> {
+        if let Self::Native { values, .. } = self {
+            return Ok(values.clone());
+        }
         let matrix = self.numeric_matrix()?;
         let name = if self.collection() {
             role.to_owned()
         } else {
             match self {
+                Self::Native { .. } => unreachable!("native variable returned directly"),
                 Self::NdSelected { selected, columns } => {
                     columns.names(&selected.indices).remove(0)
                 }
@@ -843,6 +859,7 @@ impl Y {
 
     pub(super) fn collection(&self) -> bool {
         match self {
+            Self::Native { .. } => false,
             Self::NdSelected { selected, .. } | Self::PlSelected { selected, .. } => {
                 selected.collection
             }
@@ -860,6 +877,7 @@ impl Y {
 
     pub(super) fn copies_for(&mut self, role: &'static str) -> PyResult<usize> {
         match self {
+            Self::Native { .. } => Ok(1),
             Self::NdSelected { selected, columns } => columns.with_projection(|projection| {
                 let (_, shape) = if selected.collection {
                     nd::binding::NumericSeriesInput::bind_series(
@@ -936,6 +954,10 @@ impl Y {
 
     pub(super) fn numeric_matrix(&self) -> PyResult<Array2<Option<f64>>> {
         match self {
+            Self::Native { values, .. } => {
+                Array2::from_shape_vec((values.len(), 1), values.iter().collect())
+                    .map_err(|error| crate::data_error(error.to_string()))
+            }
             Self::NdDirect { values, .. } => Ok(values.clone()),
             Self::NdSelected { selected, columns } => {
                 let values = selected
@@ -1055,6 +1077,26 @@ pub(super) fn prepare_series(
     aliases: &mut Vec<(String, String)>,
     role: &'static str,
 ) -> PyResult<Y> {
+    if !discovery {
+        if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
+            return Ok(Y::Native {
+                values: values.native.clone(),
+                polars,
+            });
+        }
+        if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::access::PyAxisValues>>()
+        {
+            if let Some(values) = values.native.get_numeric() {
+                return Ok(Y::Native {
+                    values: values.clone(),
+                    polars,
+                });
+            }
+            return Err(PyTypeError::new_err(
+                "numeric series requires numeric native values",
+            ));
+        }
+    }
     let selected = if discovery {
         Some(source.expect("discovery requires data").discover()?)
     } else {
@@ -1201,6 +1243,16 @@ pub(super) fn defaults<K: kind::Marker>(
 }
 
 pub(super) fn flat_native(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    use crate::values::data::{
+        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    };
+    if value.is_instance_of::<PyNumericValues>()
+        || value.is_instance_of::<PyCategoryValues>()
+        || value.is_instance_of::<PyRawKeyValues>()
+        || value.is_instance_of::<PyAxisValues>()
+    {
+        return Ok(true);
+    }
     if !super::native_sequence(value) {
         return Ok(false);
     }

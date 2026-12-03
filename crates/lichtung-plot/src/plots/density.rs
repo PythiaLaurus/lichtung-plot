@@ -21,6 +21,9 @@ use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
 
+pub(crate) mod result;
+pub use result::DensityResult;
+
 const MIN_GRID_POINTS: usize = 128;
 const MAX_GRID_POINTS: usize = 2_048;
 const POINTS_PER_BANDWIDTH: f64 = 12.0;
@@ -33,6 +36,13 @@ struct DensityCurve {
     densities: Vec<f64>,
     line_alpha: Option<ResolvedAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
+    capture: Option<DensityCapture>,
+}
+
+#[derive(Debug)]
+struct DensityCapture {
+    bandwidth: f64,
+    slots: Vec<usize>,
 }
 
 #[derive(Debug)]
@@ -259,11 +269,20 @@ impl PreparedDensity {
         data: PlotData<'_, '_>,
         collectives: Option<&[crate::data::CollectivePair]>,
     ) -> Result<Self, Error> {
+        Self::new_selected(chart, data, collectives, None)
+    }
+
+    fn new_selected(
+        chart: &crate::builder::PlotDescription,
+        data: PlotData<'_, '_>,
+        collectives: Option<&[crate::data::CollectivePair]>,
+        group: Option<&crate::data::GroupKey>,
+    ) -> Result<Self, Error> {
         data.validate_row_source()?;
         let column = chart
             .x_col()
             .ok_or_else(|| Error::Data("density: value column not set".into()))?;
-        let mut prepared = prepare_density_for_chart(chart, data, column, collectives)?;
+        let mut prepared = prepare_density_for_chart(chart, data, column, collectives, group)?;
         let alpha = chart.prepare_collective_alpha(
             AlphaTarget::Line,
             AlphaUnitKind::Series,
@@ -492,7 +511,7 @@ fn prepare_density(
     group_col: Option<&str>,
     hue_col: Option<&str>,
 ) -> Result<PreparedDensity, Error> {
-    prepare_density_ordered(data, value_col, group_col, hue_col, None)
+    prepare_density_ordered(data, value_col, group_col, hue_col, None, None)
 }
 
 fn density_support(
@@ -531,6 +550,7 @@ fn prepare_density_for_chart(
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
     collectives: Option<&[crate::data::CollectivePair]>,
+    group: Option<&crate::data::GroupKey>,
 ) -> Result<PreparedDensity, Error> {
     prepare_density_ordered(
         data,
@@ -538,15 +558,21 @@ fn prepare_density_for_chart(
         chart.group_col(),
         chart.hue_col(),
         collectives,
+        group.map(|group| (chart, group)),
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "group sample selection, kernel preparation and grid validation share one scientific producer"
+)]
 fn prepare_density_ordered(
     data: crate::data::PlotData<'_, '_>,
     value_col: &str,
     group_col: Option<&str>,
     hue_col: Option<&str>,
     identity_order: Option<&[crate::data::CollectivePair]>,
+    selected: Option<(&crate::builder::PlotDescription, &crate::data::GroupKey)>,
 ) -> Result<PreparedDensity, Error> {
     let values = crate::data::strict_finite_f64(data, value_col, "density")?;
     let channels = crate::data::observed_collectives(data, group_col, hue_col, None, "density")?;
@@ -565,15 +591,31 @@ fn prepare_density_ordered(
     let mut samples = Vec::new();
     crate::data::source::reserve_source(&mut samples, values.len())?;
     for identity in ordered_identities {
+        if let Some((chart, group)) = selected {
+            if crate::data::group_key::CollectiveKeys::new(chart, identity)?
+                .key()
+                .as_ref()
+                != Some(group)
+            {
+                continue;
+            }
+        }
         samples.clear();
 
-        samples.extend(
-            channels
-                .rows
-                .iter()
-                .zip(&values)
-                .filter_map(|(row, value)| (row == identity).then_some(*value)),
-        );
+        let mut slots = data.source_resources().captures_results().then(Vec::new);
+        for (row, (observed, &value)) in channels.rows.iter().zip(&values).enumerate() {
+            crate::operation::work(1)?;
+            if observed != identity {
+                continue;
+            }
+            samples.push(value);
+            if let Some(slots) = &mut slots {
+                if slots.len() == slots.capacity() {
+                    crate::data::source::reserve_source(slots, slots.len().max(1))?;
+                }
+                slots.push(data.row_index(row));
+            }
+        }
         if samples.is_empty() {
             continue;
         }
@@ -635,9 +677,16 @@ fn prepare_density_ordered(
             densities,
             line_alpha: None,
             fill_alpha: None,
+            capture: slots.map(|slots| DensityCapture { bandwidth, slots }),
         });
     }
     if curves.is_empty() {
+        if selected.is_some() {
+            return Err(Error::Data(crate::errors::Diagnostic::new(
+                crate::errors::DiagnosticKind::UnknownKey { key: None },
+                "density has no result for the selected group",
+            )));
+        }
         return Err(Error::Data(
             "density: value column contains no observations".into(),
         ));
@@ -877,6 +926,22 @@ mod tests {
                 )
             },
         )?
+    }
+
+    #[test]
+    fn selected_and_same_request_density_evaluate_actual_groups_once() {
+        use crate::data::GroupKey;
+        use crate::stats::distribution::KDE_CALLS;
+        let plot = Plot::density(crate::NumericValues::new("value", [1., 10., 2., 20.]))
+            .group(crate::CategoryValues::new("arm", ["a", "b", "a", "b"]).unwrap());
+        KDE_CALLS.with(|count| count.set(0));
+        plot.stat_result_group(&crate::layout::PanelPath::root(), &GroupKey::single("a"))
+            .unwrap();
+        assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 1);
+        let run = plot.render_with_results().unwrap();
+        assert_eq!(run.results().len(), 2);
+        assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 3);
+        assert!(run.output().width() > 0.0);
     }
 
     #[test]

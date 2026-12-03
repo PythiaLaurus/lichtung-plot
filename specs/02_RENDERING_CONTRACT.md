@@ -602,6 +602,20 @@ denominators and estimated bandwidths are not inferred. Its source membership
 identifies the supplied rows. A returned HistogramGeometry can itself be
 supplied to another histogram without re-binning.
 
+Density results retain each actual group's evaluation grid, values, bandwidth,
+normalizing count and complete original group/hue keys. An explicit group
+selection computes only that group. Q-Q results retain the original plotting
+positions, paired theoretical and observed values, sorted member slots and
+the actual reference-line parameters. Simple OLS retains its fitted
+coefficients, predictions and optional band from the original fit, with a
+separate original observation domain (including excluded null and NaN rows)
+and an independent parameter domain. The prediction fields share the same
+native column buffers. No readback trains the model again.
+
+Owned native numeric/category/key columns can be supplied directly to subsequent
+bindings; their actual original values, source selection and raw key identities
+remain available.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.

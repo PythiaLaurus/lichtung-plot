@@ -59,19 +59,64 @@ pub(crate) fn collect(
         if let Some(facet) = &registered.scope.numeric_owner.facet {
             panel = panel.facet(facet.clone());
         }
-        if let PreparedFamily::Histogram(marks) = &registered.family {
-            let layer = primary(source, &panel)?;
-            let data = registered.data(operation)?;
-            let value = marks.scientific_result(registered.source, data, &layer)?;
-            crate::data::source::reserve_source(&mut results, 1)?;
-            results.push(ScientificResultEntry::new(
-                layer,
-                None,
-                ScientificResult::Histogram(value),
-            ));
+        match &registered.family {
+            PreparedFamily::Histogram(marks) => {
+                let layer = primary(source, &panel)?;
+                let data = registered.data(operation)?;
+                let value = marks.scientific_result(registered.source, data, &layer)?;
+                push_result(
+                    &mut results,
+                    layer,
+                    None,
+                    ScientificResult::Histogram(value),
+                )?;
+            }
+            PreparedFamily::Density(marks) => {
+                let layer = primary(source, &panel)?;
+                for value in marks.scientific_results(registered.source, &layer)? {
+                    let group = value.domains()[0].reference().group_key().cloned();
+                    push_result(
+                        &mut results,
+                        layer.clone(),
+                        group,
+                        ScientificResult::Density(value),
+                    )?;
+                }
+            }
+            PreparedFamily::Qq(marks) => {
+                let layer = primary(source, &panel)?;
+                let value = marks.scientific_result(registered.source, &layer)?;
+                push_result(
+                    &mut results,
+                    layer,
+                    None,
+                    ScientificResult::ProbabilityPlot(value),
+                )?;
+            }
+            PreparedFamily::Regression(marks) => {
+                let layer = primary(source, &panel)?;
+                let value = marks.scientific_result(
+                    registered.source,
+                    registered.data(operation)?,
+                    &layer,
+                )?;
+                push_result(&mut results, layer, None, ScientificResult::Fit(value))?;
+            }
+            _ => {}
         }
     }
     Ok(results.into())
+}
+
+fn push_result(
+    results: &mut Vec<ScientificResultEntry>,
+    layer: ElementRef,
+    group: Option<crate::data::GroupKey>,
+    value: ScientificResult,
+) -> Result<()> {
+    crate::data::source::reserve_source(results, 1)?;
+    results.push(ScientificResultEntry::new(layer, group, value));
+    Ok(())
 }
 
 /// Select the exact original scientific occurrence without a font environment,
@@ -119,3 +164,50 @@ pub(crate) fn with_scope<T>(
         Ok(value)
     })
 }
+
+/// Exact-family no-figure operations share the same occurrence selector.
+macro_rules! stat_result_api {
+    ($kind:ident, $result:ty, |$source:ident, $data:ident, $layer:ident| $compute:expr) => {
+        impl crate::Plot<crate::kind::$kind> {
+            /// Prepare actual scientific values without fonts, layout or a scene.
+            pub fn stat_result(&self) -> crate::Result<$result> {
+                self.stat_result_with_operation(&crate::operation::OperationOptions::default())
+            }
+
+            /// Prepare with explicit per-call resource options.
+            pub fn stat_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<$result> {
+                self.stat_result_in_with_operation(&crate::layout::PanelPath::root(), options)
+            }
+
+            /// Prepare the actual selected scientific panel.
+            pub fn stat_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<$result> {
+                self.stat_result_in_with_operation(
+                    panel,
+                    &crate::operation::OperationOptions::default(),
+                )
+            }
+
+            /// Prepare the selected panel with explicit per-call options.
+            pub fn stat_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<$result> {
+                let $source = self.description();
+                crate::orchestrator::science::with_scope(
+                    $source,
+                    panel,
+                    options,
+                    |$data, $layer| $compute,
+                )
+            }
+        }
+    };
+}
+pub(crate) use stat_result_api;

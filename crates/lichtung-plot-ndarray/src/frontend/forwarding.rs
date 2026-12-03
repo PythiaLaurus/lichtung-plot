@@ -376,31 +376,61 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     }
 }
 
-impl PlotAdapter<'_, kind::Histogram> {
-    /// Prepare the actual histogram science without rendering.
-    pub fn stat_result(&self) -> crate::Result<crate::plots::HistogramResult> {
-        self.plot.stat_result()
-    }
-    /// Prepare with native operation options.
-    pub fn stat_result_with_operation(
-        &self,
-        options: &crate::operation::OperationOptions,
-    ) -> crate::Result<crate::plots::HistogramResult> {
-        self.plot.stat_result_with_operation(options)
-    }
-    /// Prepare the actual selected panel's histogram science.
-    pub fn stat_result_in(
+macro_rules! stat_result {
+    ($kind:ident, $result:ty) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Prepare actual scientific values without rendering.
+            pub fn stat_result(&self) -> crate::Result<$result> {
+                self.plot.stat_result()
+            }
+            /// Prepare with native operation options.
+            pub fn stat_result_with_operation(
+                &self,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<$result> {
+                self.plot.stat_result_with_operation(options)
+            }
+            /// Prepare actual values for the selected scientific panel.
+            pub fn stat_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<$result> {
+                self.plot.stat_result_in(panel)
+            }
+            /// Prepare the selected panel with explicit operation options.
+            pub fn stat_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<$result> {
+                self.plot.stat_result_in_with_operation(panel, options)
+            }
+        }
+    };
+}
+stat_result!(Histogram, crate::plots::HistogramResult);
+stat_result!(Density, crate::plots::DensityResult);
+stat_result!(Qq, crate::plots::ProbabilityPlotResult);
+stat_result!(Regression, crate::stats::FitResult);
+
+impl PlotAdapter<'_, kind::Density> {
+    /// Prepare the actual selected original group of a density panel.
+    pub fn stat_result_group(
         &self,
         panel: &crate::layout::PanelPath,
-    ) -> crate::Result<crate::plots::HistogramResult> {
-        self.plot.stat_result_in(panel)
+        group: &crate::data::GroupKey,
+    ) -> crate::Result<crate::plots::DensityResult> {
+        self.plot.stat_result_group(panel, group)
     }
-    /// Prepare the selected panel with explicit operation options.
-    pub fn stat_result_in_with_operation(
+
+    /// Prepare an original density group with per-call resource options.
+    pub fn stat_result_group_with_operation(
         &self,
         panel: &crate::layout::PanelPath,
+        group: &crate::data::GroupKey,
         options: &crate::operation::OperationOptions,
-    ) -> crate::Result<crate::plots::HistogramResult> {
-        self.plot.stat_result_in_with_operation(panel, options)
+    ) -> crate::Result<crate::plots::DensityResult> {
+        self.plot
+            .stat_result_group_with_operation(panel, group, options)
     }
 }

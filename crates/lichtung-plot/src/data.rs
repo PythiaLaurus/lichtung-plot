@@ -36,7 +36,7 @@ use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 mod arrays;
 pub(crate) mod binding;
 pub(crate) mod category;
-mod group_key;
+pub(crate) mod group_key;
 mod identity;
 mod integer;
 mod key;

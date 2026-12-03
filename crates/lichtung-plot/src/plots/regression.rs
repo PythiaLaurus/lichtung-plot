@@ -23,6 +23,8 @@ use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D, 
 use crate::spec::{PlotMeasureContext, RegressionBand};
 use crate::stats::regression::OlsFit;
 
+pub(crate) mod result;
+
 const BAND_POINTS: usize = 40;
 
 #[derive(Debug)]
@@ -34,6 +36,13 @@ pub(crate) struct PreparedRegression {
     fill_alpha: Option<ResolvedAlpha>,
     pub(crate) fit_line: [(f64, f64); 2],
     band_values: Option<Vec<(f64, f64, f64)>>,
+    capture: Option<FitCapture>,
+}
+
+#[derive(Debug)]
+struct FitCapture {
+    fit: OlsFit,
+    predicted: Vec<f64>,
 }
 
 pub(crate) fn intrinsic_body_minimum(
@@ -243,7 +252,9 @@ impl PreparedRegression {
             ));
         }
 
-        let fit = OlsFit::new(&x, &y)?;
+        let capture = data.source_resources().captures_results();
+        let fit = OlsFit::with_observations(&x, &y, capture)?;
+        let mut predicted = Vec::new();
 
         let (x_min, x_max) = crate::data::min_max(x.iter().copied(), "regression")?;
 
@@ -253,12 +264,18 @@ impl PreparedRegression {
         let band_values = if band == RegressionBand::PointwiseMean95 {
             let mut values = Vec::new();
             crate::data::source::reserve_source(&mut values, BAND_POINTS)?;
+            if capture {
+                crate::data::source::reserve_source(&mut predicted, BAND_POINTS)?;
+            }
 
             for index in 0..BAND_POINTS {
                 let fraction = index as f64 / (BAND_POINTS - 1) as f64;
                 let x_value = x_min * (1.0 - fraction) + x_max * fraction;
                 let interval = fit.pointwise_mean_response_95(x_value)?;
                 values.push((x_value, interval.lower, interval.upper));
+                if capture {
+                    predicted.push(interval.estimate);
+                }
             }
             Some(values)
         } else {
@@ -303,6 +320,7 @@ impl PreparedRegression {
                 },
                 fit_line: [(x_min, y_fit_lo), (x_max, y_fit_hi)],
                 band_values,
+                capture: capture.then_some(FitCapture { fit, predicted }),
             },
             [x_range, y_range],
         ))

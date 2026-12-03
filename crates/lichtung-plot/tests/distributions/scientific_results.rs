@@ -161,3 +161,102 @@ fn same_request_results_use_actual_canvas_and_facet_owners() {
         Some(40)
     );
 }
+
+#[test]
+fn density_groups_and_probability_pairs_use_actual_member_slots() {
+    use lichtung_plot::{
+        data::GroupKey,
+        stats::{DensityField, FitField},
+    };
+    let plot = Plot::density(NumericValues::new("reading", [1., 10., 2., 12.]))
+        .group(CategoryValues::new("arm", ["a", "b", "a", "b"]).unwrap())
+        .source_rows(SourceRows::new([12, 8, 14, 10]).unwrap());
+    assert!(plot.stat_result().is_err());
+    let run = plot.render_with_results().unwrap();
+    assert_eq!(run.results().len(), 2);
+    let first = &run.results()[0];
+    let key = GroupKey::single("a");
+    assert_eq!(first.group(), Some(&key));
+    let ScientificResult::Density(result) = first.value() else {
+        panic!("density result")
+    };
+    let selected = plot.stat_result_group(&PanelPath::root(), &key).unwrap();
+    assert_eq!(result.support(), selected.support());
+    let DataPayload::Numeric(y) = result.fields().values(DensityField::Density).unwrap() else {
+        panic!("density field")
+    };
+    let DataPayload::Numeric(selected_y) = selected.fields().values(DensityField::Density).unwrap()
+    else {
+        panic!("density field")
+    };
+    assert_eq!(y, selected_y);
+    assert!(result.fields().values(FitField::X).is_err());
+    assert_eq!(
+        result.members(0).unwrap().unwrap().entries()[0]
+            .members()
+            .unwrap()
+            .iter()
+            .map(lichtung_plot::data::SourceMember::row_id)
+            .collect::<Vec<_>>(),
+        [Some(12), Some(14)]
+    );
+
+    let qq = Plot::qq(NumericValues::new("reading", [5., 1., 5., 3.]))
+        .source_rows(SourceRows::new([90, 4, 20, 6]).unwrap());
+    let result = qq.stat_result().unwrap();
+    assert_eq!(
+        result.observed(),
+        &NumericValues::new("reading", [1., 3., 5., 5.])
+    );
+    assert_eq!(
+        result.plotting_positions(),
+        &NumericValues::new("plotting_position", [0.125, 0.375, 0.625, 0.875])
+    );
+    assert_eq!(
+        result.members(2).unwrap().unwrap().entries()[0]
+            .members()
+            .unwrap()[0]
+            .row_id(),
+        Some(90)
+    );
+    assert_eq!(
+        result.members(3).unwrap().unwrap().entries()[0]
+            .members()
+            .unwrap()[0]
+            .row_id(),
+        Some(20)
+    );
+}
+
+#[test]
+fn fit_result_retains_actual_prediction_fields_and_filtered_original_rows() {
+    use lichtung_plot::stats::FitField;
+    let plot = Plot::regression(
+        NumericValues::new("x", [0., 1., 2., 3., 4.]),
+        NumericValues::nullable("y", [Some(1.), None, Some(5.), Some(f64::NAN), Some(10.)]),
+    )
+    .source_rows(SourceRows::new([10, 20, 30, 40, 50]).unwrap());
+    let result = plot.stat_result().unwrap();
+    let group = &result.groups()[0];
+    assert_eq!(
+        group.observations().used().iter().collect::<Vec<_>>(),
+        [Some(true), Some(false), Some(true), Some(false), Some(true)]
+    );
+    assert_eq!(group.observations().original_slots(), &[0, 1, 2, 3, 4]);
+    assert_eq!(group.observations().fitted().get(1), Some(None));
+    assert_eq!(
+        result.domains()[0].source_rows().unwrap().as_slice(),
+        &[10, 20, 30, 40, 50]
+    );
+    assert_eq!(result.domains()[1].shape(), &[40]);
+    let DataPayload::Numeric(predicted) = result.stat_fields().values(FitField::Fitted).unwrap()
+    else {
+        panic!("actual prediction")
+    };
+    assert_eq!(predicted, group.predictions().fitted());
+    let run = plot.render_with_results().unwrap();
+    let ScientificResult::Fit(same) = run.results()[0].value() else {
+        panic!("actual fit")
+    };
+    assert_eq!(same.groups()[0].predictions().fitted(), predicted);
+}

@@ -15,6 +15,17 @@ from ._native import (
     StatFieldInfo,
     StatResult,
     HistogramResult as _HistogramResult,
+    DensityResult as _DensityResult,
+    ProbabilityPlotResult as _ProbabilityPlotResult,
+    NumericValues as _NumericValues,
+    Fit,
+    FitResult,
+    FitGroupResult,
+    FitObservationRows,
+    FitPredictionRows,
+    FitParameters,
+    FitCoefficients,
+    FitDiagnostics,
 )
 
 class BinField(_Enum):
@@ -30,11 +41,43 @@ class BinField(_Enum):
     DENSITY = "density"
 
 
-StatField: _TypeAlias = BinField
-ScientificResult: _TypeAlias = _HistogramResult
+class DensityField(_Enum):
+    X = "x"
+    DENSITY = "density"
+    GROUP = "group"
+    HUE = "hue"
+
+
+class FitField(_Enum):
+    X = "x"
+    FITTED = "fitted"
+    LOWER = "lower"
+    UPPER = "upper"
+
+
+class Kernel(_Enum):
+    GAUSSIAN = "gaussian"
+
+
+StatField: _TypeAlias = BinField | DensityField | FitField
+FitResponse: _TypeAlias = _NumericValues
+ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult
 
 
 __all__ = [
+    "DensityField",
+    "FitField",
+    "Kernel",
+    "Fit",
+    "FitResult",
+    "FitResponse",
+    "FitGroupResult",
+    "FitObservationRows",
+    "FitPredictionRows",
+    "FitParameters",
+    "FitCoefficients",
+    "FitDiagnostics",
+
     "BinField",
     "StatField",
     "StatFieldInfo",

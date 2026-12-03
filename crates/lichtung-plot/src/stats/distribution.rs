@@ -108,6 +108,11 @@ pub(crate) fn kde_in_operation(
     gaussian_kde(samples, grid_points, h)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static KDE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Evaluate a Gaussian KDE with an already validated bandwidth.
 pub(crate) fn gaussian_kde(
     samples: &[f64],
@@ -115,6 +120,8 @@ pub(crate) fn gaussian_kde(
     bandwidth: f64,
 ) -> Result<Vec<f64>, crate::Error> {
     use crate::Error;
+    #[cfg(test)]
+    KDE_CALLS.with(|count| count.set(count.get() + 1));
     if samples.is_empty() || !bandwidth.is_finite() || bandwidth <= 0.0 {
         return Err(Error::Data(
             "kde: samples and a positive finite bandwidth are required".into(),

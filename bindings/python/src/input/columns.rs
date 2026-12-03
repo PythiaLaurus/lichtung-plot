@@ -16,8 +16,94 @@ use super::array::{self, Role, Scratch};
 use super::binding::{self, Data, Direct, Selected, Source};
 use super::{pandas, InputRoots};
 
+pub(super) enum ScalarValues {
+    Imported(Scratch),
+    Numeric(NumericValues),
+    Category(CategoryValues),
+}
+
+fn owned_scalar(
+    value: &Bound<'_, PyAny>,
+    role: Role,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<Option<Scalar>> {
+    use crate::values::data::{
+        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    };
+    let native = if let Ok(values) = value.extract::<PyRef<'_, PyNumericValues>>() {
+        AxisValues::Numeric(values.native.clone())
+    } else if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        AxisValues::Category(values.native.clone())
+    } else if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        AxisValues::Keys(values.native.clone())
+    } else if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        values.native.clone()
+    } else {
+        return Ok(None);
+    };
+    let values = match native {
+        AxisValues::Numeric(values) if role != Role::Ids => ScalarValues::Numeric(values),
+        AxisValues::Category(values) if role == Role::Category => ScalarValues::Category(values),
+        AxisValues::Keys(keys) if role == Role::Category => {
+            use crate::values::data::{capture_key, key_object};
+            let mut projection = Vec::with_capacity(keys.len());
+            // Reuse the ordinary raw-key registration, comparing exact captured keys.
+            // Equal display text never identifies two different original keys.
+            for key in keys.iter() {
+                projection.push(
+                    key.map(|key| {
+                        let object = key_object(value.py(), key)?;
+                        binding::registered_key(
+                            object.bind(value.py()),
+                            roots,
+                            aliases,
+                            |known| Ok(capture_key(known)? == *key),
+                            || Ok(()),
+                        )
+                    })
+                    .transpose()?,
+                );
+            }
+            let values = CategoryValues::nullable(keys.name(), projection)
+                .map_err(crate::native_error)?
+                .with_source_slots(
+                    keys.get_source().clone(),
+                    (0..keys.len())
+                        .map(|slot| keys.source_slot(slot).expect("actual original slot"))
+                        .collect(),
+                )
+                .map_err(crate::native_error)?
+                .with_key_values(lichtung_plot::data::KeyValues::Raw(keys))
+                .map_err(crate::native_error)?;
+            ScalarValues::Category(values)
+        }
+        _ => {
+            return Err(PyTypeError::new_err(
+                "owned variable has an incompatible native type for this role",
+            ))
+        }
+    };
+    let (name, source, field) = match &values {
+        ScalarValues::Numeric(values) => (values.name(), values.get_source(), values.field_key()),
+        ScalarValues::Category(values) => (
+            values.original_name(),
+            values.get_source(),
+            values.field_key(),
+        ),
+        ScalarValues::Imported(_) => unreachable!("owned variable"),
+    };
+    Ok(Some(Scalar {
+        name: name.to_owned(),
+        named: true,
+        source: source.clone(),
+        field: field.cloned().map(|key| Arc::new((key, name.to_owned()))),
+        values,
+    }))
+}
+
 pub(super) struct Scalar {
-    pub(super) values: Scratch,
+    pub(super) values: ScalarValues,
     pub(super) name: String,
     pub(super) named: bool,
     pub(super) field: Option<Arc<(RawKey, String)>>,
@@ -35,6 +121,9 @@ impl Scalar {
     ) -> PyResult<Self> {
         if value.is_none() {
             return Err(PyTypeError::new_err(format!("{name} cannot be None")));
+        }
+        if let Some(owned) = owned_scalar(value, role, roots, aliases)? {
+            return Ok(owned);
         }
         if let Some(selected) = source
             .map(|source| source.resolve(value))
@@ -62,7 +151,7 @@ impl Scalar {
         };
 
         Ok(Self {
-            values,
+            values: ScalarValues::Imported(values),
             name,
             named,
             field,
@@ -97,7 +186,7 @@ impl Scalar {
         let (mut names, origin) = source.capture_selection(selected, roots, aliases)?;
         let field = origin.field(0).map(Arc::new);
         Ok(Self {
-            values,
+            values: ScalarValues::Imported(values),
             name: names.remove(0),
             named: true,
             field,
@@ -119,17 +208,87 @@ impl Scalar {
         }
     }
 
-    pub(super) fn with_nd<R>(
+    fn with_nd<R>(
         &self,
         apply: impl FnOnce(nd::binding::ColumnProjection<'_>) -> PyResult<R>,
     ) -> PyResult<R> {
-        binding::with_nd_identity(self.values.view().as_ref(), &self.name, apply)
+        let ScalarValues::Imported(values) = &self.values else {
+            return Err(PyTypeError::new_err(
+                "owned native variables use direct binding",
+            ));
+        };
+        binding::with_nd_identity(values.view().as_ref(), &self.name, apply)
     }
 
-    pub(super) fn column(&self) -> Column {
-        self.values
-            .columns(std::slice::from_ref(&self.name))
-            .remove(0)
+    fn column(&self) -> PyResult<Column> {
+        let ScalarValues::Imported(values) = &self.values else {
+            return Err(PyTypeError::new_err(
+                "owned native variables use direct binding",
+            ));
+        };
+        Ok(values.columns(std::slice::from_ref(&self.name)).remove(0))
+    }
+
+    pub(super) fn admit_numeric(&mut self) -> PyResult<()> {
+        match &self.values {
+            ScalarValues::Imported(values) => {
+                self.values = ScalarValues::Imported(Scratch::F64(values.numeric()?));
+            }
+            ScalarValues::Numeric(_) => {}
+            ScalarValues::Category(_) => {
+                return Err(PyTypeError::new_err(
+                    "numeric variable requires native numeric values",
+                ))
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn admit_category(&mut self) -> PyResult<()> {
+        match &self.values {
+            ScalarValues::Imported(values) => {
+                let cells = values.category()?;
+                let matrix = ndarray::Array2::from_shape_vec((cells.len(), 1), cells)
+                    .map_err(|error| crate::data_error(error.to_string()))?;
+                self.values = ScalarValues::Imported(Scratch::String(matrix));
+            }
+            ScalarValues::Category(_) => {}
+            ScalarValues::Numeric(_) => {
+                return Err(PyTypeError::new_err(
+                    "category variable requires native category values",
+                ))
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn raw_key_cells<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        match &self.values {
+            ScalarValues::Imported(values) => array::raw_key_cells(py, values),
+            ScalarValues::Numeric(values) => values
+                .iter()
+                .map(|value| Ok(value.into_pyobject(py)?.into_any()))
+                .collect(),
+            ScalarValues::Category(values) => match values.key_values() {
+                lichtung_plot::data::KeyValues::Strings(values) => values
+                    .iter()
+                    .map(|value| Ok(value.into_pyobject(py)?.into_any()))
+                    .collect(),
+                lichtung_plot::data::KeyValues::Raw(values) => values
+                    .iter()
+                    .map(|value| {
+                        value.map_or_else(
+                            || Ok(py.None().into_bound(py)),
+                            |key| {
+                                crate::values::data::key_object(py, key)
+                                    .map(|key| key.into_bound(py))
+                            },
+                        )
+                    })
+                    .collect(),
+                _ => Err(PyTypeError::new_err("unsupported native category key type")),
+            },
+        }
     }
 
     pub(super) fn dimension(&self, fallback: &str) -> String {
@@ -172,8 +331,21 @@ impl Scalar {
         copies: usize,
         polars: bool,
     ) -> PyResult<NumericValues> {
+        if let ScalarValues::Numeric(values) = &self.values {
+            return if polars {
+                lichtung_plot_polars::binding::NumericInput::bind_numeric_repeated(
+                    values.clone(),
+                    None,
+                    role,
+                    copies,
+                )
+                .map_err(super::pl_error)
+            } else {
+                self.numeric_repeated(role, copies)
+            };
+        }
         if polars {
-            let column = self.column();
+            let column = self.column()?;
             let values = lichtung_plot_polars::binding::NumericInput::bind_numeric_repeated(
                 &column, None, role, copies,
             )
@@ -191,8 +363,21 @@ impl Scalar {
         copies: usize,
         polars: bool,
     ) -> PyResult<CategoryValues> {
+        if let ScalarValues::Category(values) = &self.values {
+            return if polars {
+                lichtung_plot_polars::binding::CategoryInput::bind_category_repeated(
+                    values.clone(),
+                    None,
+                    role,
+                    copies,
+                )
+                .map_err(super::pl_error)
+            } else {
+                self.category_repeated(role, copies)
+            };
+        }
         if polars {
-            let column = self.column();
+            let column = self.column()?;
             let values = lichtung_plot_polars::binding::CategoryInput::bind_category_repeated(
                 &column, None, role, copies,
             )
@@ -217,6 +402,15 @@ impl Scalar {
         role: &'static str,
         copies: usize,
     ) -> PyResult<CategoryValues> {
+        if let ScalarValues::Category(values) = &self.values {
+            return nd::binding::CategoryInput::bind_category_repeated(
+                values.clone(),
+                None,
+                role,
+                copies,
+            )
+            .map_err(super::nd_error);
+        }
         let values = self.with_nd(|projection| {
             nd::binding::CategoryInput::bind_category_repeated(
                 0usize,
@@ -235,6 +429,15 @@ impl Scalar {
         role: &'static str,
         copies: usize,
     ) -> PyResult<NumericValues> {
+        if let ScalarValues::Numeric(values) = &self.values {
+            return nd::binding::NumericInput::bind_numeric_repeated(
+                values.clone(),
+                None,
+                role,
+                copies,
+            )
+            .map_err(super::nd_error);
+        }
         let values = self.with_nd(|projection| {
             nd::binding::NumericInput::bind_numeric_repeated(
                 0usize,
@@ -352,7 +555,7 @@ pub(super) fn axis(
         }
         let values = Scalar {
             name: column.name().to_string(),
-            values: array::from_polars(&column, Role::Category)?,
+            values: ScalarValues::Imported(array::from_polars(&column, Role::Category)?),
             named: true,
             field: Some(Arc::new((
                 RawKey::from(column.name().as_str()),
@@ -402,8 +605,13 @@ fn pandas_object_axis(
 }
 
 fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
+    match &values.values {
+        ScalarValues::Numeric(values) => return Ok(AxisValues::Numeric(values.clone())),
+        ScalarValues::Category(values) => return Ok(AxisValues::Category(values.clone())),
+        ScalarValues::Imported(_) => {}
+    }
     if untyped_object
-        && matches!(&values.values, Scratch::String(values) if values.iter().all(Option::is_none))
+        && matches!(&values.values, ScalarValues::Imported(Scratch::String(values)) if values.iter().all(Option::is_none))
     {
         return Err(PyTypeError::new_err(
             "empty or all-missing object x is ambiguous; provide a typed variable",

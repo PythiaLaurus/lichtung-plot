@@ -448,3 +448,20 @@ fn histogram_result_preserves_bound_source_and_native_result_identity() {
         ScientificResult::Histogram(_)
     ));
 }
+
+#[test]
+fn native_density_probability_and_fit_results_forward_exact_types() {
+    let x = Series::new("x".into(), [1., 2., 3.]);
+    let y = Series::new("y".into(), [1., 2., 4.]);
+    let density: crate::plots::DensityResult =
+        crate::Density::new(&x).unwrap().stat_result().unwrap();
+    let qq: crate::plots::ProbabilityPlotResult =
+        crate::Qq::new(&y).unwrap().stat_result().unwrap();
+    let fit: crate::stats::FitResult = crate::Regression::new(&x, &y)
+        .unwrap()
+        .stat_result()
+        .unwrap();
+    assert!(density.bandwidth().is_some());
+    assert_eq!(qq.observed().len(), 3);
+    assert_eq!(fit.groups()[0].observations().original_slots(), &[0, 1, 2]);
+}

@@ -312,15 +312,19 @@ pub(crate) fn query(
     Ok(query)
 }
 
+pub(crate) fn layer_slot_object(py: Python<'_>, slot: LayerSlot) -> PyResult<Py<PyAny>> {
+    match slot {
+        LayerSlot::Primary => enum_member(py, ELEMENTS, "LayerSlot", "primary"),
+        LayerSlot::Added(index) => Ok(index.into_pyobject(py)?.into_any().unbind()),
+        _ => Err(PyTypeError::new_err("unsupported native layer slot")),
+    }
+}
+
 #[pymethods]
 impl PyElementRef {
     #[getter]
     fn layer_slot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        match self.native.layer_slot() {
-            LayerSlot::Primary => enum_member(py, ELEMENTS, "LayerSlot", "primary"),
-            LayerSlot::Added(index) => Ok(index.into_pyobject(py)?.into_any().unbind()),
-            _ => Err(PyTypeError::new_err("unsupported native layer slot")),
-        }
+        layer_slot_object(py, self.native.layer_slot())
     }
     #[getter]
     fn panel(&self) -> PyPanelPath {

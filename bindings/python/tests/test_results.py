@@ -453,3 +453,120 @@ def test_histogram_native_science_per_call_budget_and_panel_identity():
         plot.stat_result(panel=panel, work_limit=0)
     assert budget.value.diagnostic.kind == lp.errors.DiagnosticKind.BUDGET_EXCEEDED
     assert list(plot.stat_result(panel=panel).bins.values(BinField.COUNT)) == [2]
+
+def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_path):
+    from lichtung_plot.stats import DensityField, FitField, Kernel
+    import numpy as np
+
+    plot = lp.density(value=[1., 3., 2., 4., 10., 12.], group=["b", "a", "b", "a", "b", "a"])
+    plot.source_rows([21, 22, 23, 24, 25, 26])
+    with pytest.raises(lp.DataError):
+        plot.stat_result()
+    run = plot.render_with_results()
+    assert [e.group.keys for e in run.results] == [("b",), ("a",)]
+    for entry, ids in zip(run.results, ([21, 23, 25], [22, 24, 26])):
+        result = entry.value
+        assert isinstance(result, lp.plots.DensityResult)
+        assert result.kernel == Kernel.GAUSSIAN
+        assert result.denominator == 3 and result.bandwidth > 0.
+        assert result.domains()[0].reference.group_key == entry.group
+        x = result.fields.values(DensityField.X)
+        y = result.fields.values(DensityField.DENSITY)
+        assert result.support == (x[0], x[-1])
+        assert list(result.fields.values(DensityField.GROUP)) == [entry.group.keys[0]] * len(x)
+        assert [m.row_id for m in result.members(0).entries[0].members] == ids
+        assert [m.row_id for m in result.members(len(x) - 1).entries[0].members] == ids
+        standalone = plot.stat_result(group=entry.group)
+        assert list(standalone.fields.values(DensityField.DENSITY)) == list(y)
+        with pytest.raises(lp.DataError):
+            result.fields.values(FitField.X)
+        # Native result columns are directly usable as ordinary numeric inputs.
+        lp.line(x=x, y=y).svg(tmp_path / f"given-{ids[0]}")
+    qq = lp.qq(value=[3., 1., 3., 2.]).source_rows([11, 12, 13, 14])
+    result = qq.stat_result()
+    assert isinstance(result, lp.plots.ProbabilityPlotResult)
+    assert list(result.plotting_positions) == [.125, .375, .625, .875]
+    assert list(result.observed) == [1., 2., 3., 3.]
+    assert [result.members(i).entries[0].members[0].row_id for i in range(4)] == [12, 14, 11, 13]
+    observed = np.array(list(result.observed))
+    assert result.reference_line is not None
+    same = qq.render_with_results().results[0].value
+    np.testing.assert_array_equal(list(same.observed), observed)
+    assert same.reference_line == result.reference_line
+    assert qq.reference_line("hidden").stat_result().reference_line is None
+
+
+def test_fit_result_uses_actual_prediction_and_original_observation_domains(tmp_path):
+    from lichtung_plot.stats import FitField
+
+    plot = lp.regression(x=[0., 1., 2., 3., 4.],
+                         y=[1., None, 5., float("nan"), 10.]).source_rows([10, 50, 30, 70, 60])
+    result = plot.stat_result()
+    assert isinstance(result, lp.stats.FitResult)
+    assert result.get_model().name == "ols"
+    group, = result.groups()
+    assert group.group_key is None and group.layer_slot == lp.elements.LayerSlot.PRIMARY
+    obs = group.observations
+    assert obs.original_slots == (0, 1, 2, 3, 4)
+    assert obs.source_rows == (10, 50, 30, 70, 60)
+    assert list(obs.used) == [True, False, True, False, True]
+    assert obs.original_y[1] is None
+    assert obs.original_y[3] != obs.original_y[3]
+    assert obs.fitted[1] is None and obs.residual[3] is None
+    assert [obs.fitted[i] for i in (0, 2, 4)] == pytest.approx([5/6, 16/3, 59/6])
+    assert [obs.residual[i] for i in (0, 2, 4)] == pytest.approx([1/6, -1/3, 1/6])
+    assert group.diagnostics.rank == 2 and group.diagnostics.df == 1
+    assert group.diagnostics.r_squared == pytest.approx(243/244)
+    assert group.diagnostics.get_leverage()[1] is None
+    coefficients = group.parameters.get_coefficients()
+    assert coefficients.keys == ("intercept", "slope")
+    assert list(coefficients.values) == pytest.approx([5/6, 2.25])
+    pred = group.predictions
+    assert len(pred.x) == 40
+    assert pred.bounds is not None
+    assert list(result.stat_fields().values(FitField.FITTED)) == list(pred.fitted)
+    assert list(result.stat_fields().values(FitField.LOWER)) == list(pred.bounds.lower)
+    assert result.domains()[0].shape == (5,)
+    assert result.domains()[1].shape == (40,)
+    assert result.domains()[2].shape == (2,)
+    assert result.domains()[0].source_rows == obs.source_rows
+    used_members = pred.members[0]
+    assert all([m.row_id for m in entry.members] == [10, 30, 60] for entry in used_members.entries)
+    rel = result.members(lp.data.MemberAddress.row_id(50), domain=result.domains()[0].reference)
+    assert {m.row_id for entry in rel.entries for m in entry.members} == {50}
+    same = plot.render_with_results()
+    actual = same.results[0].value
+    assert list(actual.groups()[0].predictions.fitted) == list(pred.fitted)
+    plot.svg(tmp_path / "plain-fit", preserve_text=True)
+    same.output.svg(tmp_path / "same-fit", preserve_text=True)
+    assert (tmp_path / "plain-fit.svg").read_bytes() == (tmp_path / "same-fit.svg").read_bytes()
+    lp.line(x=pred.x.value, y=pred.fitted).band(lower=pred.bounds.lower, upper=pred.bounds.upper).preflight()
+    hidden = plot.band("hidden").stat_result()
+    assert hidden.groups()[0].predictions.bounds is None
+    assert list(hidden.stat_fields().values(FitField.X)) == [0., 4.]
+    with pytest.raises(lp.DataError):
+        hidden.stat_fields().values(FitField.LOWER)
+
+
+def test_supplied_native_result_columns_preserve_complete_group_keys_and_source():
+    import pandas as pd
+    from lichtung_plot.stats import DensityField
+
+    a, b = 2**80 + 1, ("sample", 2)
+    table = pd.DataFrame({"x": [0., 1., 2.], a: [1., 2., 4.], b: [6., 8., 9.]})
+    line = lp.line(table, x="x", y=lp.cols[a, b])
+    original = line.data(lp.data.DataRole.Y)
+    groups = line.data(lp.data.DataRole.GROUP).value
+    plot = lp.density(value=original.value, group=groups)
+    assert plot.data(lp.data.DataRole.VALUE).info.source == original.info.source
+    entries = plot.render_with_results().results
+    assert [entry.group.keys for entry in entries] == [(a,), (b,)]
+    for entry, key in zip(entries, (a, b)):
+        result = entry.value
+        keys = result.fields.values(DensityField.GROUP)
+        assert isinstance(keys, lp.data.RawKeyValues)
+        assert list(keys) == [key] * len(keys)
+        relation, = result.members(0).entries
+        assert relation.field_key == key
+        assert [member.address.value for member in relation.members] == [0, 1, 2]
+        assert list(plot.stat_result(group=lp.data.GroupKey.single(key)).fields.values(DensityField.GROUP)) == list(keys)

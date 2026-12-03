@@ -28,15 +28,22 @@ macro_rules! wide_config {
                 })?;
                 let values = series.native_numeric($role)?;
                 return match series {
-                    Y::NdSelected { .. } | Y::NdDirect { .. } => Ok(families::from_nd(
-                        nd::$kind::new(first, values).map_err(super::nd_error)?,
-                    )),
-                    Y::PlSelected { .. } | Y::PlDirect { .. } => Ok(families::from_pl(
-                        pl::$kind::new(first, values).map_err(super::pl_error)?,
-                    )),
+                    Y::Native { polars: false, .. } | Y::NdSelected { .. } | Y::NdDirect { .. } => {
+                        Ok(families::from_nd(
+                            nd::$kind::new(first, values).map_err(super::nd_error)?,
+                        ))
+                    }
+                    Y::Native { polars: true, .. } | Y::PlSelected { .. } | Y::PlDirect { .. } => {
+                        Ok(families::from_pl(
+                            pl::$kind::new(first, values).map_err(super::pl_error)?,
+                        ))
+                    }
                 };
             }
             match series {
+                Y::Native { .. } => Err(PyTypeError::new_err(
+                    "this mode requires a column collection",
+                )),
                 Y::NdSelected { selected, columns } => columns.with_projection(|projection| {
                     let adapter = if let Some(first) = first {
                         nd::$kind::from_data(projection, first, selected.indices.as_slice())
@@ -378,6 +385,9 @@ macro_rules! collection_config {
     ($function:ident, $kind:ident, $labels:ident) => {
         fn $function(series: &Y, aliases: &[(String, String)]) -> PyResult<Config<kind::$kind>> {
             match series {
+                Y::Native { .. } => Err(PyTypeError::new_err(
+                    "this mode requires a column collection",
+                )),
                 Y::NdSelected { selected, columns } => columns.with_projection(|projection| {
                     let adapter = nd::$kind::from_data(projection, selected.indices.as_slice())
                         .map_err(super::nd_error)?;

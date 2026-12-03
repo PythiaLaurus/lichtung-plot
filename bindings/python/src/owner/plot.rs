@@ -1983,19 +1983,28 @@ owner_api! {
         Ok(values::results::PyRenderWithResults { native })
     }
 
-    #[pyo3(signature = (*, panel=None, cancel=None, memory_limit_bytes=None, work_limit=None))]
-    fn histogram_stat_result(
+    #[pyo3(signature = (*, panel=None, group=None, cancel=None, memory_limit_bytes=None, work_limit=None))]
+    fn stat_result(
         slf: &Bound<'_, Self>, panel: Option<&values::data::access::PyPanelPath>,
+        group: Option<&values::data::access::PyGroupKey>,
         cancel: Option<PyRef<'_, PyCancelToken>>, memory_limit_bytes: Option<u64>, work_limit: Option<u64>,
-    ) -> PyResult<values::results::PyHistogramResult> {
+    ) -> PyResult<Py<PyAny>> {
+        use core::stats::ScientificResult;
         let panel = panel.map_or_else(core::layout::PanelPath::root, |panel| panel.native.clone());
-        let native = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), move |native, options| {
+        let group = group.map(|group| group.native.clone());
+        let result = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), move |native, options| {
             match native {
-                NativePlot::Histogram(config) => config.native.stat_result_in_with_operation(&panel, options),
-                _ => Err(core::Error::Data("this exact plot family does not produce histogram results".into())),
+                NativePlot::Density(config) => match group {
+                    Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
+                    None => config.native.stat_result_in_with_operation(&panel, options),
+                }.map(ScientificResult::Density),
+                NativePlot::Histogram(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Histogram),
+                NativePlot::Qq(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::ProbabilityPlot),
+                NativePlot::Regression(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Fit),
+                _ => Err(core::Error::Data("this exact plot family does not produce the selected scientific result".into())),
             }
         })?;
-        Ok(values::results::PyHistogramResult { native })
+        values::results::result_object(slf.py(), &result)
     }
 
     #[pyo3(signature = (path, *, preserve_text = false, cancel = None, memory_limit_bytes = None, work_limit = None))]

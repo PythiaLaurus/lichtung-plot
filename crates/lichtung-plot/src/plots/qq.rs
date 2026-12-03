@@ -17,6 +17,9 @@ use crate::stats::distribution::{sorted_quantile, standard_normal_quantile};
 #[cfg(test)]
 use crate::Plot;
 
+mod result;
+pub use result::ProbabilityPlotResult;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct LineGeometry {
     slope: f64,
@@ -26,6 +29,7 @@ struct LineGeometry {
 #[derive(Debug)]
 pub(crate) struct PreparedQq {
     theoretical: Vec<f64>,
+    positions: Option<Vec<f64>>,
     observed: Vec<f64>,
     alphas: Vec<ObservationAlpha>,
     line: Option<LineGeometry>,
@@ -156,7 +160,11 @@ impl PreparedQq {
             .x_col()
             .ok_or_else(|| Error::Data("Q-Q plot: value column not set".into()))?;
         let values = crate::data::strict_finite_f64(data, column, "Q-Q plot")?;
-        let mut prepared = prepare_qq(&values, chart.qq_line_spec())?;
+        let mut prepared = prepare_qq(
+            &values,
+            chart.qq_line_spec(),
+            data.source_resources().captures_results(),
+        )?;
         prepared.line_alpha = line_alpha;
         for source in &mut prepared.alphas {
             *source = ObservationAlpha::resolve(data, &alpha, source.slot)?;
@@ -478,7 +486,7 @@ fn reference_clip_error() -> Error {
     Error::Data("Q-Q plot: reference line cannot be clipped to the displayed finite range".into())
 }
 
-fn prepare_qq(values: &[f64], line_mode: QqLine) -> Result<PreparedQq, Error> {
+fn prepare_qq(values: &[f64], line_mode: QqLine, capture: bool) -> Result<PreparedQq, Error> {
     if values.len() < 2 {
         return Err(Error::Data(
             format!(
@@ -507,8 +515,16 @@ fn prepare_qq(values: &[f64], line_mode: QqLine) -> Result<PreparedQq, Error> {
     let mut theoretical = Vec::new();
     crate::data::source::reserve_source(&mut theoretical, observed.len())?;
 
+    let mut positions = capture.then(Vec::new);
+    if let Some(positions) = &mut positions {
+        crate::data::source::reserve_source(positions, observed.len())?;
+    }
     for index in 0..observed.len() {
-        theoretical.push(theoretical_quantile(index, observed.len())?);
+        let position = (index as f64 + 0.5) / observed.len() as f64;
+        theoretical.push(standard_normal_quantile(position)?);
+        if let Some(positions) = &mut positions {
+            positions.push(position);
+        }
     }
     let line = match line_mode {
         QqLine::Quartiles => {
@@ -534,15 +550,12 @@ fn prepare_qq(values: &[f64], line_mode: QqLine) -> Result<PreparedQq, Error> {
     };
     Ok(PreparedQq {
         theoretical,
+        positions,
         observed,
         alphas,
         line,
         line_alpha: None,
     })
-}
-
-fn theoretical_quantile(index: usize, count: usize) -> Result<f64, Error> {
-    standard_normal_quantile((index as f64 + 0.5) / count as f64)
 }
 
 fn finite_difference(high: f64, low: f64) -> Option<f64> {

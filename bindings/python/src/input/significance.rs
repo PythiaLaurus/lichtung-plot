@@ -446,11 +446,7 @@ impl<'py> Lookup<'py> {
                 .field
                 .as_deref()
                 .map_or_else(|| scalar.name.clone(), |(_, label)| label.clone());
-            (
-                array::raw_key_cells(py, &scalar.values)?,
-                name,
-                scalar.source,
-            )
+            (scalar.raw_key_cells(py)?, name, scalar.source)
         };
         let keys = cells
             .iter()

@@ -345,36 +345,12 @@ impl HistogramSemantics {
     }
 }
 
-impl crate::Plot<crate::kind::Histogram> {
-    /// Prepare scientific histogram bins without a figure, font or file.
-    pub fn stat_result(&self) -> Result<HistogramResult> {
-        self.stat_result_with_operation(&crate::operation::OperationOptions::default())
+crate::orchestrator::science::stat_result_api!(
+    Histogram,
+    HistogramResult,
+    |source, data, layer| {
+        let theme = source.resolve_theme()?;
+        let (marks, _) = HistogramSemantics::new(source, data, &theme)?;
+        marks.scientific_result(source, data, layer)
     }
-
-    /// Prepare the root scientific histogram with the supplied operation options.
-    pub fn stat_result_with_operation(
-        &self,
-        options: &crate::operation::OperationOptions,
-    ) -> Result<HistogramResult> {
-        self.stat_result_in_with_operation(&crate::layout::PanelPath::root(), options)
-    }
-
-    /// Prepare the histogram in an explicitly selected actual facet panel.
-    pub fn stat_result_in(&self, panel: &crate::layout::PanelPath) -> Result<HistogramResult> {
-        self.stat_result_in_with_operation(panel, &crate::operation::OperationOptions::default())
-    }
-
-    /// Prepare one actual panel's scientific result with per-call resource options.
-    pub fn stat_result_in_with_operation(
-        &self,
-        panel: &crate::layout::PanelPath,
-        options: &crate::operation::OperationOptions,
-    ) -> Result<HistogramResult> {
-        let source = self.description();
-        crate::orchestrator::science::with_scope(source, panel, options, |data, layer| {
-            let theme = source.resolve_theme()?;
-            let (marks, _) = HistogramSemantics::new(source, data, &theme)?;
-            marks.scientific_result(source, data, layer)
-        })
-    }
-}
+);

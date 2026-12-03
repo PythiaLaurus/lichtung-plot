@@ -22,14 +22,33 @@ pub(crate) struct OlsFit {
     intercept: f64,
     slope: f64,
     r_squared: f64,
+    observations: Option<Vec<OlsObservation>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OlsObservation {
+    pub(crate) fitted: f64,
+    pub(crate) residual: f64,
+    pub(crate) leverage: f64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static OLS_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl OlsFit {
+    pub(crate) fn new(x: &[f64], y: &[f64]) -> Result<Self, Error> {
+        Self::with_observations(x, y, false)
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "an in-memory sample cannot approach the first usize not exactly representable as f64"
     )]
-    pub(crate) fn new(x: &[f64], y: &[f64]) -> Result<Self, Error> {
+    pub(crate) fn with_observations(x: &[f64], y: &[f64], capture: bool) -> Result<Self, Error> {
+        #[cfg(test)]
+        OLS_CALLS.with(|count| count.set(count.get() + 1));
         if x.len() != y.len() {
             return Err(Error::Data(
                 format!("ols: x.len() ({}) != y.len() ({})", x.len(), y.len()).into(),
@@ -91,6 +110,10 @@ impl OlsFit {
         };
 
         let mut residual_sum_squares_scaled = CompensatedSum::default();
+        let mut observations = capture.then(Vec::new);
+        if let Some(values) = &mut observations {
+            crate::data::source::reserve_source(values, n)?;
+        }
         for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
@@ -100,6 +123,13 @@ impl OlsFit {
                 y_mean_scaled + slope_scaled * (x_value / x_scale - x_mean_scaled);
             let residual_scaled = y_value / y_scale - estimate_scaled;
             residual_sum_squares_scaled.add(residual_scaled * residual_scaled)?;
+            if let Some(values) = &mut observations {
+                values.push(OlsObservation {
+                    fitted: estimate_scaled * y_scale,
+                    residual: residual_scaled * y_scale,
+                    leverage: 1.0 / n_f + (x_value / x_scale - x_mean_scaled).powi(2) / denominator,
+                });
+            }
         }
 
         Ok(Self {
@@ -114,7 +144,17 @@ impl OlsFit {
             intercept,
             slope,
             r_squared,
+            observations,
         })
+    }
+
+    pub(crate) fn observations(&self) -> Option<&[OlsObservation]> {
+        self.observations.as_deref()
+    }
+
+    pub(crate) fn residual_sum_squares(&self) -> Option<f64> {
+        let value = (self.residual_sum_squares_scaled.sqrt() * self.y_scale).powi(2);
+        value.is_finite().then_some(value)
     }
 
     pub(crate) const fn coefficients(&self) -> (f64, f64, f64) {
@@ -280,6 +320,25 @@ mod tests {
             (actual - expected).abs() <= tolerance,
             "{actual} != {expected} within {tolerance}"
         );
+    }
+
+    #[test]
+    fn same_preparation_fit_does_not_train_twice() {
+        use super::OLS_CALLS;
+        let plot = crate::Plot::regression(
+            crate::NumericValues::new("x", [1., 2., 3.]),
+            crate::NumericValues::new("y", [1., 2., 4.]),
+        );
+        OLS_CALLS.with(|count| count.set(0));
+        plot.stat_result().unwrap();
+        assert_eq!(OLS_CALLS.with(std::cell::Cell::get), 1);
+        let run = plot.render_with_results().unwrap();
+        assert_eq!(OLS_CALLS.with(std::cell::Cell::get), 2);
+        assert!(run.output().width() > 0.0);
+        assert!(OlsFit::new(&[1., 2.], &[2., 3.])
+            .unwrap()
+            .observations()
+            .is_none());
     }
 
     #[test]

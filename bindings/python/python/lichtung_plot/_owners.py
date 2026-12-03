@@ -17,7 +17,7 @@ from typing import (
 )
 
 from . import _native
-from .data import DataRole, DataSelector, RawKey, Wide, _UNSET
+from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
 from .layout import FacetCell, PanelPath
 from .operation import CancelToken
@@ -31,6 +31,9 @@ from ._native import (
     ContinuousColorScale,
     HistogramGeometry,
     HistogramResult,
+    DensityResult,
+    ProbabilityPlotResult,
+    FitResult,
     RenderWithResults,
     InteractionStyle,
     Labels,
@@ -102,11 +105,11 @@ if TYPE_CHECKING:
     # Bare str/int are shorthand. Complete keys use col[Hashable]; a structural
     # index protocol would also admit tables with dynamic __getattr__.
     _SingleColumn: TypeAlias = str | int | _np.integer[Any] | ColumnSelector
-    _NumericInput: TypeAlias = _NativeNumericColumn | _Array | _Series | _SingleColumn
+    _NumericInput: TypeAlias = _NativeNumericColumn | _Array | _Series | _SingleColumn | _native.NumericValues | _native.AxisValues
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
-    _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn
+    _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
     _BooleanColumnInput: TypeAlias = (
         _NativeBooleanColumn | _Array | _Series | _SingleColumn
     )
@@ -1280,7 +1283,7 @@ class Histogram(
 
     def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> HistogramResult:
         """Prepare histogram science without fonts, layout, or rendering."""
-        return self._owner.histogram_stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        return cast(HistogramResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
 
     def get_geometry(self) -> HistogramGeometry | None:
         """Return owned supplied components, if this histogram uses supplied bins."""
@@ -1333,6 +1336,11 @@ class Density(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> DensityResult:
+        """Prepare the actual scientific result without rendering."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+
 
 class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
@@ -1340,6 +1348,10 @@ class Qq(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> ProbabilityPlotResult:
+        """Prepare the actual scientific result without rendering."""
+        return cast(ProbabilityPlotResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
 
     def reference_line(self, line: Literal["quartiles", "identity", "hidden"]) -> Qq:
         self._owner.qq_reference_line(line)
@@ -1634,6 +1646,10 @@ class Regression(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> FitResult:
+        """Prepare the actual scientific result without rendering."""
+        return cast(FitResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
 
     def band(self, band: Literal["pointwise_mean_95", "hidden"]) -> Regression:
         self._owner.regression_band(band)
