@@ -15,7 +15,7 @@ mod text;
 mod theme;
 
 pub(crate) use alpha::PyAlphaEncoding;
-pub(crate) use histogram::PyHistogramGeometry;
+pub(crate) use histogram::{PyHistogramGeometry, PyRaincloudGeometry};
 pub(crate) use labels::PyLabels;
 pub(crate) use policy::{
     PyCategoricalColorMap, PyCategoricalColorScale, PyColorDomain, PyContinuousColorScale,

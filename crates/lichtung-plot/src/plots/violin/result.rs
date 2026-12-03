@@ -103,6 +103,10 @@ struct ProfileData {
 }
 
 impl DensityProfiles {
+    pub(crate) fn result_domains(&self) -> &ResultDomains {
+        &self.0.domains
+    }
+
     /// Actual group key per ordered curve node.
     pub fn groups(&self) -> &GroupKeys {
         &self.0.groups

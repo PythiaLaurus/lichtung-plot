@@ -31,6 +31,7 @@ from ._native import (
     ContinuousColorScale,
     HistogramGeometry,
     BoxSummary,
+    RaincloudGeometry,
     DensityProfiles,
     HistogramResult,
     DensityResult,
@@ -1647,6 +1648,15 @@ class Raincloud(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> RaincloudGeometry:
+        """Prepare the actual raincloud geometry without rendering."""
+        return cast(RaincloudGeometry, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+
+    def get_geometry(self) -> RaincloudGeometry | None:
+        """Return the owned supplied geometry, if present."""
+        return self._owner.get_raincloud_geometry()
+
+
     def hue_label(
         self, text: TextInput, *,
         style: TextTheme | None = cast(TextTheme | None, _UNSET),
@@ -2177,6 +2187,14 @@ def violin(
 
 @overload
 def raincloud(
+    *, geometry: RaincloudGeometry,
+    category_label: TextInput = ..., value_label: TextInput = ...,
+    hue_label: TextInput = ...,
+) -> Raincloud: ...
+
+
+@overload
+def raincloud(
     data: _DataSource | None = None, *, category: _CategoryInput,
     value: _NumericInput | _NumericRectangle,
     series: _CategoryInput | None = None, by_column_name: Literal[False] = False,
@@ -2229,6 +2247,7 @@ def raincloud(
 
 def raincloud(
     data: _DataSource | None = None, *,
+    geometry: RaincloudGeometry | None = None,
     category: _CategoryInput = cast("_CategoryInput", _UNSET),
     value: _NumericInput | _NumericRectangle = cast("_NumericInput | _NumericRectangle", _UNSET),
     series: _CategoryInput | None = None, by_column_name: bool = False,
@@ -2250,7 +2269,7 @@ def raincloud(
     hue_label: TextInput = cast(TextInput, _UNSET),
 ) -> Raincloud:
     return Raincloud._from_owner(_native._PlotOwner.raincloud(
-        data, category=category, value=value, series=series,
+        data, geometry=geometry, category=category, value=value, series=series,
         by_column_name=by_column_name, numeric_only=numeric_only, q1=q1,
         median=median, q3=q3, density_category=density_category,
         density_y=density_y, normalized_width=normalized_width,

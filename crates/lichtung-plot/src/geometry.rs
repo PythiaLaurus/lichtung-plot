@@ -4,6 +4,7 @@ use crate::{CategoryValues, Error, NumericValues};
 
 mod histogram;
 mod raincloud;
+mod stats;
 
 pub(crate) use histogram::validate_kde;
 pub use histogram::{HistogramBinsData, HistogramGeometry, HistogramRugData};
@@ -14,56 +15,62 @@ pub use histogram::{HistogramBinsData, HistogramGeometry, HistogramRugData};
 /// summary group by raw category/hue strings and retain their relative order.
 #[derive(Debug, Clone)]
 pub struct RaincloudGeometry {
+    pub(crate) data: std::sync::Arc<RaincloudData>,
+    result: Option<std::sync::Arc<stats::RaincloudScience>>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RaincloudData {
     /// Scientific category dimension, also used for the inferred x-axis title.
-    pub category_dimension: String,
+    pub(crate) category_dimension: String,
     /// Scientific value dimension, also used for the inferred y-axis title.
-    pub value_dimension: String,
+    pub(crate) value_dimension: String,
     /// Scientific hue dimension; present together with all three hue columns.
-    pub hue_dimension: Option<String>,
+    pub(crate) hue_dimension: Option<String>,
     /// One category per summary row.
-    pub category: CategoryValues,
+    pub(crate) category: CategoryValues,
     /// One hue per summary row when hue is present.
-    pub hue: Option<CategoryValues>,
+    pub(crate) hue: Option<CategoryValues>,
     /// First quartiles aligned with summary categories.
-    pub q1: NumericValues,
+    pub(crate) q1: NumericValues,
     /// Medians aligned with summary categories.
-    pub median: NumericValues,
+    pub(crate) median: NumericValues,
     /// Third quartiles aligned with summary categories.
-    pub q3: NumericValues,
+    pub(crate) q3: NumericValues,
     /// Category keys for density rows.
-    pub density_category: CategoryValues,
+    pub(crate) density_category: CategoryValues,
     /// Hue keys for density rows when hue is present.
-    pub density_hue: Option<CategoryValues>,
+    pub(crate) density_hue: Option<CategoryValues>,
     /// Density support coordinates, strictly increasing within each group.
-    pub density_y: NumericValues,
+    pub(crate) density_y: NumericValues,
     /// Density widths in the inclusive range `[0, 1]`.
-    pub normalized_width: NumericValues,
+    pub(crate) normalized_width: NumericValues,
     /// Category keys for raw-point rows.
-    pub point_category: CategoryValues,
+    pub(crate) point_category: CategoryValues,
     /// Hue keys for raw-point rows when hue is present.
-    pub point_hue: Option<CategoryValues>,
+    pub(crate) point_hue: Option<CategoryValues>,
     /// Raw-point data-space coordinates.
-    pub point_y: NumericValues,
+    pub(crate) point_y: NumericValues,
     /// Raw-point strip coordinates in the inclusive range `[0, 1]`.
-    pub normalized_strip: NumericValues,
+    pub(crate) normalized_strip: NumericValues,
 }
 
 impl PartialEq for RaincloudGeometry {
     fn eq(&self, other: &Self) -> bool {
-        self.category_dimension == other.category_dimension
-            && self.value_dimension == other.value_dimension
-            && self.hue_dimension == other.hue_dimension
+        self.data.category_dimension == other.data.category_dimension
+            && self.data.value_dimension == other.data.value_dimension
+            && self.data.hue_dimension == other.data.hue_dimension
             && [
-                (&self.category, &other.category),
-                (&self.density_category, &other.density_category),
-                (&self.point_category, &other.point_category),
+                (&self.data.category, &other.data.category),
+                (&self.data.density_category, &other.data.density_category),
+                (&self.data.point_category, &other.data.point_category),
             ]
             .into_iter()
             .all(|(left, right)| category_equal(left, right))
             && [
-                (&self.hue, &other.hue),
-                (&self.density_hue, &other.density_hue),
-                (&self.point_hue, &other.point_hue),
+                (&self.data.hue, &other.data.hue),
+                (&self.data.density_hue, &other.data.density_hue),
+                (&self.data.point_hue, &other.data.point_hue),
             ]
             .into_iter()
             .all(|(left, right)| match (left, right) {
@@ -72,13 +79,13 @@ impl PartialEq for RaincloudGeometry {
                 _ => false,
             })
             && [
-                (&self.q1, &other.q1),
-                (&self.median, &other.median),
-                (&self.q3, &other.q3),
-                (&self.density_y, &other.density_y),
-                (&self.normalized_width, &other.normalized_width),
-                (&self.point_y, &other.point_y),
-                (&self.normalized_strip, &other.normalized_strip),
+                (&self.data.q1, &other.data.q1),
+                (&self.data.median, &other.data.median),
+                (&self.data.q3, &other.data.q3),
+                (&self.data.density_y, &other.data.density_y),
+                (&self.data.normalized_width, &other.data.normalized_width),
+                (&self.data.point_y, &other.data.point_y),
+                (&self.data.normalized_strip, &other.data.normalized_strip),
             ]
             .into_iter()
             .all(|(left, right)| numeric_equal(left, right))
@@ -92,9 +99,12 @@ pub(crate) fn numeric_equal(left: &NumericValues, right: &NumericValues) -> bool
 }
 
 fn category_equal(left: &CategoryValues, right: &CategoryValues) -> bool {
-    left.name() == right.name()
-        && left.len() == right.len()
-        && (0..left.len()).all(|row| left.get(row) == right.get(row))
+    if left.original_name() != right.original_name() || left.len() != right.len() {
+        return false;
+    }
+    let left = left.key_values();
+    let right = right.key_values();
+    (0..left.len()).all(|row| left.key_at(row) == right.key_at(row))
 }
 
 fn dimension(value: &str, role: &str) -> Result<(), Error> {

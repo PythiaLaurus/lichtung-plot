@@ -140,6 +140,15 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
         "cohort",
     )
     .unwrap();
+    let geometry: crate::plots::RaincloudGeometry = adapted.stat_result().unwrap();
+    assert!(geometry.get_profiles().is_none());
+    assert_eq!(geometry.domains().len(), 3);
+    assert_eq!(
+        Raincloud::from_geometry(geometry.clone())
+            .stat_result()
+            .unwrap(),
+        geometry
+    );
     drop(density);
     drop(points);
     let alpha = array![0., 230., 128.];

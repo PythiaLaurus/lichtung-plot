@@ -430,6 +430,8 @@ pub enum ScientificResult {
     Box(crate::plots::BoxSummary),
     /// Actual categorical density profiles and auxiliary domains.
     Profiles(crate::plots::DensityProfiles),
+    /// Actual raincloud geometry and independent original domains.
+    Raincloud(crate::plots::RaincloudGeometry),
 }
 
 /// A scientific value associated with its actual panel and consuming layers.

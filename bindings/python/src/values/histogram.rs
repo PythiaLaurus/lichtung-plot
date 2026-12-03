@@ -1,10 +1,15 @@
 //! Owned readback of supplied histogram components.
 
-use super::data::{PyCategoryValues, PyNumericValues};
+use super::data::{
+    access::{member_address, PyDataDomainRef, PySourceMembers},
+    key_values_object, PyNumericValues,
+};
+use super::results::{domains_object, PyDensityProfiles};
 use lichtung_plot::plots::{
     HistogramBinsData, HistogramGeometry, HistogramKde, HistogramRugData, RaincloudGeometry,
 };
 use pyo3::prelude::*;
+use pyo3::types::PyTuple;
 
 #[pyclass(
     name = "HistogramBinsData",
@@ -168,98 +173,132 @@ pub(crate) struct PyRaincloudGeometry {
 impl PyRaincloudGeometry {
     #[getter]
     fn category_dimension(&self) -> &str {
-        &self.native.category_dimension
+        self.native.category_dimension()
     }
 
     #[getter]
     fn value_dimension(&self) -> &str {
-        &self.native.value_dimension
+        self.native.value_dimension()
     }
 
     #[getter]
     fn hue_dimension(&self) -> Option<&str> {
-        self.native.hue_dimension.as_deref()
+        self.native.hue_dimension()
     }
+
     #[getter]
-    fn category(&self) -> PyCategoryValues {
-        PyCategoryValues {
-            native: self.native.category.clone(),
-        }
+    fn category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_values_object(py, &self.native.category())
     }
+
     #[getter]
-    fn density_category(&self) -> PyCategoryValues {
-        PyCategoryValues {
-            native: self.native.density_category.clone(),
-        }
+    fn density_category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_values_object(py, &self.native.density_category())
     }
+
     #[getter]
-    fn point_category(&self) -> PyCategoryValues {
-        PyCategoryValues {
-            native: self.native.point_category.clone(),
-        }
+    fn point_category(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        key_values_object(py, &self.native.point_category())
     }
+
     #[getter]
-    fn hue(&self) -> Option<PyCategoryValues> {
+    fn hue(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
-            .hue
-            .clone()
-            .map(|native| PyCategoryValues { native })
+            .hue()
+            .map(|keys| key_values_object(py, &keys))
+            .transpose()
     }
+
     #[getter]
-    fn density_hue(&self) -> Option<PyCategoryValues> {
+    fn density_hue(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
-            .density_hue
-            .clone()
-            .map(|native| PyCategoryValues { native })
+            .density_hue()
+            .map(|keys| key_values_object(py, &keys))
+            .transpose()
     }
+
     #[getter]
-    fn point_hue(&self) -> Option<PyCategoryValues> {
+    fn point_hue(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
         self.native
-            .point_hue
-            .clone()
-            .map(|native| PyCategoryValues { native })
+            .point_hue()
+            .map(|keys| key_values_object(py, &keys))
+            .transpose()
     }
+
     #[getter]
     fn q1(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.q1.clone(),
+            native: self.native.q1().clone(),
         }
     }
+
     #[getter]
     fn median(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.median.clone(),
+            native: self.native.median().clone(),
         }
     }
+
     #[getter]
     fn q3(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.q3.clone(),
+            native: self.native.q3().clone(),
         }
     }
+
     #[getter]
     fn density_y(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.density_y.clone(),
+            native: self.native.density_y().clone(),
         }
     }
+
     #[getter]
     fn normalized_width(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.normalized_width.clone(),
+            native: self.native.normalized_width().clone(),
         }
     }
+
     #[getter]
     fn point_y(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.point_y.clone(),
+            native: self.native.point_y().clone(),
         }
     }
+
     #[getter]
     fn normalized_strip(&self) -> PyNumericValues {
         PyNumericValues {
-            native: self.native.normalized_strip.clone(),
+            native: self.native.normalized_strip().clone(),
         }
+    }
+
+    fn get_profiles(&self) -> Option<PyDensityProfiles> {
+        self.native
+            .get_profiles()
+            .cloned()
+            .map(|native| PyDensityProfiles { native })
+    }
+
+    fn domains<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        domains_object(py, self.native.domains())
+    }
+
+    #[pyo3(signature = (at, *, domain=None))]
+    fn members(
+        &self,
+        at: &Bound<'_, PyAny>,
+        domain: Option<&PyDataDomainRef>,
+    ) -> PyResult<Option<PySourceMembers>> {
+        let address = member_address(at)?;
+        let members = match domain {
+            Some(domain) => self.native.members_in(&domain.native, address),
+            None => self.native.members(address),
+        };
+        Ok(members
+            .map_err(crate::native_error)?
+            .map(|native| PySourceMembers { native }))
     }
 }
 

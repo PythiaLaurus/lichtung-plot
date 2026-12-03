@@ -420,6 +420,7 @@ stat_result!(Interaction, crate::stats::StatResult);
 stat_result!(Waterfall, crate::stats::StatResult);
 stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
+stat_result!(Raincloud, crate::plots::RaincloudGeometry);
 
 impl PlotAdapter<'_, kind::Density> {
     /// Prepare the actual selected original group of a density panel.

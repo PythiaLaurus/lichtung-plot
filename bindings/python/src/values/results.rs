@@ -22,7 +22,7 @@ use super::{
         },
         enum_member, enum_value, integer_object,
     },
-    PyHistogramGeometry,
+    PyHistogramGeometry, PyRaincloudGeometry,
 };
 use crate::{native_error, output::PyOutput};
 
@@ -271,11 +271,18 @@ pub(crate) fn result_object(py: Python<'_>, value: &ScientificResult) -> PyResul
             },
         )?
         .into_any()),
+        ScientificResult::Raincloud(native) => Ok(Py::new(
+            py,
+            PyRaincloudGeometry {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
         _ => Err(PyTypeError::new_err("unsupported scientific result")),
     }
 }
 
-fn domains_object<'py>(
+pub(super) fn domains_object<'py>(
     py: Python<'py>,
     domains: &[lichtung_plot::data::DataDomainInfo],
 ) -> PyResult<Bound<'py, PyTuple>> {

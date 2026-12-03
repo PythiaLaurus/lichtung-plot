@@ -633,6 +633,14 @@ actual display maximum do not change scientific density values. Group counts,
 summaries and observations retain their own member domains and complete original
 category, series and applicable facet keys.
 
+Raincloud preserves its three separately aligned summary, density and point
+geometry domains, including the exact normalized strip and width operands.
+Sample-generated geometry provides its underlying unnormalized profiles;
+supplied widths alone never acquire a probability density or sample count.
+Owned geometry is directly admissible by the existing supplied renderer.
+Group matching across independently captured components uses complete original
+keys rather than their local rendering tokens.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.

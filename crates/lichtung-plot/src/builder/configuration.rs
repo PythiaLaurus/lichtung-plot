@@ -866,6 +866,13 @@ impl Plot<crate::kind::HorizontalBar> {
     }
 }
 
+impl Plot<crate::kind::Raincloud> {
+    /// Borrow the original supplied raincloud geometry, if present.
+    pub fn get_geometry(&self) -> Option<&crate::plots::RaincloudGeometry> {
+        self.description.raincloud_geometry_input()
+    }
+}
+
 impl Plot<crate::kind::Histogram> {
     /// Set the histogram bin-selection strategy.
     #[must_use]

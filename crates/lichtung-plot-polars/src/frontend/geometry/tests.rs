@@ -140,6 +140,15 @@ fn raincloud_geometry_decodes_independent_keys_and_keeps_original_point_alpha_sc
         "cohort",
     )
     .unwrap();
+    let geometry: crate::plots::RaincloudGeometry = adapted.stat_result().unwrap();
+    assert!(geometry.get_profiles().is_none());
+    assert_eq!(geometry.domains().len(), 3);
+    assert_eq!(
+        Raincloud::from_geometry(geometry.clone())
+            .stat_result()
+            .unwrap(),
+        geometry
+    );
     drop(density);
     drop(points);
     let adapted = adapted

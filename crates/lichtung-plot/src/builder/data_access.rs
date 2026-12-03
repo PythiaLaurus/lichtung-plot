@@ -630,45 +630,51 @@ impl<'a> RoleInventory<'a> {
 
     fn raincloud(&mut self, geometry: &RaincloudGeometry) {
         let mut summary = vec![
-            category_field("category", &geometry.category),
-            numeric_field("q1", &geometry.q1),
-            numeric_field("median", &geometry.median),
-            numeric_field("q3", &geometry.q3),
+            category_field("category", &geometry.data.category),
+            numeric_field("q1", &geometry.data.q1),
+            numeric_field("median", &geometry.data.median),
+            numeric_field("q3", &geometry.data.q3),
         ];
-        if let Some(hue) = &geometry.hue {
+        if let Some(hue) = &geometry.data.hue {
             summary.push(category_field("hue", hue));
         }
         let mut density = vec![
-            category_field("density_category", &geometry.density_category),
-            numeric_field("density_y", &geometry.density_y),
-            numeric_field("normalized_width", &geometry.normalized_width),
+            category_field("density_category", &geometry.data.density_category),
+            numeric_field("density_y", &geometry.data.density_y),
+            numeric_field("normalized_width", &geometry.data.normalized_width),
         ];
-        if let Some(hue) = &geometry.density_hue {
+        if let Some(hue) = &geometry.data.density_hue {
             density.push(category_field("density_hue", hue));
         }
         let mut points = vec![
-            category_field("point_category", &geometry.point_category),
-            numeric_field("point_y", &geometry.point_y),
-            numeric_field("normalized_strip", &geometry.normalized_strip),
+            category_field("point_category", &geometry.data.point_category),
+            numeric_field("point_y", &geometry.data.point_y),
+            numeric_field("normalized_strip", &geometry.data.normalized_strip),
         ];
-        if let Some(hue) = &geometry.point_hue {
+        if let Some(hue) = &geometry.data.point_hue {
             points.push(category_field("point_hue", hue));
         }
         let domains = vec![
             self.domain(
                 DomainSlot::RaincloudSummary,
-                geometry.category.len(),
+                geometry.data.category.len(),
                 summary,
             ),
             self.domain(
                 DomainSlot::RaincloudDensity,
-                geometry.density_category.len(),
+                geometry.data.density_category.len(),
                 density,
             ),
             self.domain(
                 DomainSlot::RaincloudPoints,
-                geometry.point_category.len(),
+                geometry.data.point_category.len(),
                 points,
+            )
+            .with_source_rows(
+                geometry
+                    .domains()
+                    .get(2)
+                    .and_then(DataDomainInfo::source_rows),
             ),
         ];
         self.push(
@@ -706,7 +712,7 @@ impl<'a> RoleInventory<'a> {
         if encoding.get_observations().is_some() {
             if let Some(geometry) = description.raincloud_geometry_input() {
                 domain_slot = DomainSlot::RaincloudPoints;
-                length = geometry.point_y.len();
+                length = geometry.point_y().len();
             } else {
                 domain_slot = DomainSlot::Observations;
                 length = self.length;

@@ -691,3 +691,71 @@ def test_distribution_result_group_keys_are_original_wide_keys():
     assert result.get_counts().groups.dimensions == ("category", lp.data.GroupDimension.SERIES)
     assert [key.keys for key in result.get_counts().groups.keys] == [("A", first), ("A", second)]
     assert isinstance(result.groups.columns[1].value, lp.data.RawKeyValues)
+
+
+def test_raincloud_geometry_from_actual_sample_preparation_can_be_supplied(tmp_path):
+    plot = lp.raincloud(category=["A", "A", "A", "B", "B", "B"],
+                        value=[1., 2., 4., 3., 5., 6.]).source_rows([40, 30, 20, 10, 50, 60])
+    run = plot.render_with_results()
+    geometry = run.results[0].value
+    assert isinstance(geometry, lp.plots.RaincloudGeometry)
+    assert [domain.shape for domain in geometry.domains()] == [(2,), (128,), (6,)]
+    assert list(geometry.category) == ["A", "B"]
+    assert list(geometry.median) == [2., 5.]
+    assert geometry.domains()[2].source_rows == (40, 30, 20, 10, 50, 60)
+    profiles = geometry.get_profiles()
+    assert list(profiles.get_counts().counts) == [3, 3]
+    assert list(geometry.density_y) == list(profiles.coordinate)
+    assert list(geometry.normalized_width) == list(profiles.normalized_width)
+    assert profiles.density[0] > 0.
+    assert geometry.normalized_width[0] == 0.
+    assert all(0. <= value <= 1. for value in geometry.normalized_strip)
+    again = plot.stat_result()
+    assert list(again.normalized_strip) == list(geometry.normalized_strip)
+    supplied = lp.raincloud(geometry=geometry)
+    assert list(supplied.get_geometry().point_y) == list(geometry.point_y)
+    assert supplied.data(lp.data.DataRole.GEOMETRY).info.domains[2].source_rows == geometry.domains()[2].source_rows
+    readback = supplied.stat_result()
+    assert readback.domains()[0].reference != geometry.domains()[0].reference
+    assert list(readback.normalized_width) == list(geometry.normalized_width)
+    supplied.render().svg(tmp_path / "resupplied.svg")
+    with pytest.raises(TypeError):
+        lp.raincloud(geometry=geometry, category=["A"], value=[1.])
+
+
+def test_supplied_raincloud_group_keys_join_independent_sources_without_estimation(tmp_path):
+    import pandas as pd
+    a, b = 2**80 + 1, ("group", 2)
+    # Independently captured generated keys, deliberately in different orders.
+    # Native RawKeyValues is the exact non-string categorical input protocol.
+    def keys(order, rows):
+        table = pd.DataFrame({"x": list(range(rows))})
+        for key in order:
+            table[key] = [float(i+1) for i in range(rows)]
+        line = lp.line(table, x="x", y=lp.cols[order[0], order[1]])
+        return line.data(lp.data.DataRole.GROUP).value
+
+    main = keys((a, b), 1)
+    density = keys((b, a), 3)
+    points = keys((b, a), 1)
+    plot = lp.raincloud(category=main, q1=[1., 3.], median=[2., 4.], q3=[3., 5.],
+                        density_category=density, density_y=[2., 0., 4., 2., 6., 4.],
+                        normalized_width=[0., 0., 1., 1., 0., 0.],
+                        point_category=points, point_y=[4., 2.], normalized_strip=[.25, .75])
+    geometry = plot.render_with_results().results[0].value
+    assert list(geometry.category) == [a, b]
+    assert list(geometry.density_category) == [b, a, b, a, b, a]
+    assert isinstance(geometry.category, lp.data.RawKeyValues)
+    assert geometry.get_profiles() is None
+    original_value = plot.data(lp.data.DataRole.GEOMETRY)
+    for actual, original in zip(geometry.domains(), original_value.info.domains):
+        assert actual.reference != original.reference
+        relation = geometry.members(0, domain=actual.reference)
+        expected = original_value.members(0, domain=original.reference)
+        assert {(entry.source.reference, entry.domain.reference, entry.field_key) for entry in relation.entries} == {
+            (entry.source.reference, entry.domain.reference, entry.field_key) for entry in expected.entries
+        }
+    lp.raincloud(geometry=geometry).svg(tmp_path / "supplied.svg", preserve_text=True)
+    labels = text_values(scene(tmp_path / "supplied"))
+    assert str(a) in labels
+    assert str(b) in labels

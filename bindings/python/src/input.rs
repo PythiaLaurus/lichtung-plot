@@ -41,7 +41,7 @@ pub(crate) use families::{
     RegressionArgs, StackedBarArgs, StackedHorizontalBarArgs, TrajectoryArgs, ViolinArgs,
     WaterfallArgs,
 };
-pub(crate) use geometry::{composite_precomputed_kde, histogram, raincloud};
+pub(crate) use geometry::{composite_precomputed_kde, histogram, owned_raincloud, raincloud};
 pub(crate) use layers::{
     bar_point_layer, horizontal_bar_point_layer, line_point_layer, BarPointLayerArgs,
     LinePointLayerArgs,

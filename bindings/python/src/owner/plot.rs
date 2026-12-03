@@ -22,8 +22,8 @@ use crate::output::{PyOutput, Terminal};
 use crate::values::numeric::{PyNumericFormat, PyTickGeneration};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
-    PyHistogramGeometry, PyInteractionStyle, PyLabels, PySignificanceMarkStyle, PyTextLayout,
-    PyTextPosition, PyTheme, TextIntent,
+    PyHistogramGeometry, PyInteractionStyle, PyLabels, PyRaincloudGeometry,
+    PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
 };
 
 // Typed input preparation has a separate boundary from pure native edits. Each
@@ -1390,14 +1390,23 @@ owner_api! {
         Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Histogram), default_theme))
     }
 
+    fn get_raincloud_geometry(&self) -> PyResult<Option<PyRaincloudGeometry>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Raincloud(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("raincloud geometry requires a Raincloud"));
+        };
+        Ok(config.native.get_geometry().cloned().map(|native| PyRaincloudGeometry { native }))
+    }
+
     #[staticmethod]
-    #[pyo3(signature = (data=None, *, category, value, series=None, by_column_name=false,
+    #[pyo3(signature = (data=None, *, geometry=None, category, value, series=None, by_column_name=false,
         numeric_only=false, q1, median, q3, density_category, density_y, normalized_width,
         point_category, point_y, normalized_strip, hue=None, density_hue=None, point_hue=None,
         density_data, point_data, category_label, value_label, hue_label, unset))]
     #[allow(clippy::too_many_arguments, reason = "complete flat sample/geometry forms retain three independent alignment domains")]
     fn raincloud(
         data: Option<&Bound<'_, PyAny>>,
+        geometry: Option<&PyRaincloudGeometry>,
         category: &Bound<'_, PyAny>,
         value: &Bound<'_, PyAny>,
         series: Option<&Bound<'_, PyAny>>,
@@ -1433,12 +1442,22 @@ owner_api! {
                 "constructor display labels belong to complete raincloud geometry",
             ));
         }
-        let mut prepared = input::raincloud(data, input::RaincloudArgs {
-            category, value, series, by_column_name, numeric_only, q1, median, q3,
-            density_data, density_category, density_y, normalized_width,
-            point_data, point_category, point_y, normalized_strip,
-            hue, density_hue, point_hue, unset,
-        })?;
+        let mut prepared = if let Some(geometry) = geometry {
+            if [data, density_data, point_data, series, hue, density_hue, point_hue].iter().any(|value| value.is_some_and(|value| !value.is_none()))
+                || [category, value, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip].iter().any(|value| !value.is(unset))
+                || by_column_name || numeric_only
+            {
+                return Err(PyTypeError::new_err("geometry is exclusive with raincloud samples and component inputs"));
+            }
+            input::owned_raincloud(category.py(), &geometry.native)?
+        } else {
+            input::raincloud(data, input::RaincloudArgs {
+                category, value, series, by_column_name, numeric_only, q1, median, q3,
+                density_data, density_category, density_y, normalized_width,
+                point_data, point_category, point_y, normalized_strip,
+                hue, density_hue, point_hue, unset,
+            })?
+        };
         prepared.config = prepared.config.map_native(|plot| {
             let plot = apply_label!(plot, category_label, x_label, clear_x_label_style, clear_x_label_layout);
             let plot = apply_label!(plot, value_label, y_label, clear_y_label_style, clear_y_label_layout);
@@ -2009,6 +2028,7 @@ owner_api! {
                 NativePlot::Waterfall(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Stat),
                 NativePlot::Boxplot(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Box),
                 NativePlot::Violin(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Profiles),
+                NativePlot::Raincloud(config) if group.is_none() => config.native.stat_result_in_with_operation(&panel, options).map(ScientificResult::Raincloud),
                 _ => Err(core::Error::Data("this exact plot family does not produce the selected scientific result".into())),
             }
         })?;

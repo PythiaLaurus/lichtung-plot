@@ -330,6 +330,13 @@ pub enum KeyValues {
     Raw(RawKeyValues),
 }
 impl KeyValues {
+    pub(crate) fn key_at(&self, slot: usize) -> Option<RawKey> {
+        match self {
+            Self::Strings(values) => values.get(slot).flatten().map(RawKey::from),
+            Self::Raw(values) => values.get(slot).flatten().cloned(),
+        }
+    }
+
     pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         Ok(match self {
             Self::Strings(values) => Self::Strings(values.select(indices)?),

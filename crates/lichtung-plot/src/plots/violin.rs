@@ -37,6 +37,7 @@ use crate::render::backend::Point2D;
 use crate::spec::PlotMeasureContext;
 use crate::stats::distribution::{kde_support_range, kde_with_bandwidth};
 
+pub(crate) mod raincloud_result;
 pub(crate) mod result;
 
 #[derive(Debug, PartialEq)]

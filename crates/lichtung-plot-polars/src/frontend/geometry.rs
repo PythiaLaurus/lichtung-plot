@@ -136,12 +136,7 @@ columnar_geometry!(Raincloud, geometry, geometry_from_data, raincloud_geometry,
  (points_source => point_category: CategoryInput => bind_category,
     point_y: NumericInput => bind_numeric, normalized_strip: NumericInput => bind_numeric)),
 (category_dimension, value_dimension), Some(point_y.len()),
-Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry {
-    category_dimension: category_dimension.into(), value_dimension: value_dimension.into(),
-    hue_dimension: None, category, hue: None, q1, median, q3,
-    density_category, density_hue: None, density_y, normalized_width,
-    point_category, point_hue: None, point_y, normalized_strip,
-})));
+Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry::new(category_dimension, value_dimension, category, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip))));
 
 columnar_geometry!(Raincloud, geometry_with_hue, geometry_with_hue_from_data, hued_raincloud_geometry,
 (category: CategoryInput => bind_category, hue: CategoryInput => bind_category,
@@ -151,12 +146,25 @@ columnar_geometry!(Raincloud, geometry_with_hue, geometry_with_hue_from_data, hu
  (points_source => point_category: CategoryInput => bind_category, point_hue: CategoryInput => bind_category,
     point_y: NumericInput => bind_numeric, normalized_strip: NumericInput => bind_numeric)),
 (category_dimension, value_dimension, hue_dimension), Some(point_y.len()),
-Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry {
-    category_dimension: category_dimension.into(), value_dimension: value_dimension.into(),
-    hue_dimension: Some(hue_dimension.into()), category, hue: Some(hue), q1, median, q3,
-    density_category, density_hue: Some(density_hue), density_y, normalized_width,
-    point_category, point_hue: Some(point_hue), point_y, normalized_strip,
-})));
+Plot::raincloud(RaincloudInput::geometry(RaincloudGeometry::new(category_dimension, value_dimension, category, q1, median, q3, density_category, density_y, normalized_width, point_category, point_y, normalized_strip).with_hue(hue_dimension, hue, density_hue, point_hue))));
+
+impl PlotAdapter<'_, kind::Raincloud> {
+    /// Consume an already owned native raincloud geometry directly.
+    pub fn from_geometry(geometry: RaincloudGeometry) -> Self {
+        let len = geometry.point_y().len();
+        Self::bound(
+            Plot::raincloud(RaincloudInput::geometry(geometry)),
+            None,
+            Some(len),
+            None,
+        )
+    }
+
+    /// Borrow the actual supplied raincloud geometry.
+    pub fn get_geometry(&self) -> Option<&RaincloudGeometry> {
+        self.plot.get_geometry()
+    }
+}
 
 impl PlotAdapter<'_, kind::Histogram> {
     /// Borrow the actual supplied geometry, if any.

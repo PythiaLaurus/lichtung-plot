@@ -449,6 +449,48 @@ pub(crate) fn raincloud(
     Ok(families::finish(config, roots, aliases))
 }
 
+pub(crate) fn owned_raincloud(
+    py: Python<'_>,
+    geometry: &core::plots::RaincloudGeometry,
+) -> PyResult<Prepared<kind::Raincloud>> {
+    let mut roots = InputRoots::default();
+    let mut aliases = Vec::new();
+    for column in geometry.label_columns() {
+        if let Some(field) = column.field_key() {
+            roots.field_keys.insert(
+                column.name().to_owned(),
+                std::sync::Arc::new((field.clone(), column.original_name().to_owned())),
+            );
+            aliases.push((column.name().to_owned(), column.original_name().to_owned()));
+        }
+        if let core::data::KeyValues::Raw(keys) = column.key_values() {
+            for (token, key) in column.iter().zip(keys.iter()) {
+                if let (Some(token), Some(key)) = (token, key) {
+                    if !roots.field_keys.contains_key(token) {
+                        let display = crate::values::data::key_object(py, key)?
+                            .bind(py)
+                            .str()?
+                            .extract::<String>()?;
+                        roots.field_keys.insert(
+                            token.to_owned(),
+                            std::sync::Arc::new((key.clone(), display.clone())),
+                        );
+                        aliases.push((token.to_owned(), display));
+                    }
+                }
+            }
+        }
+    }
+    Ok(families::finish(
+        Config {
+            native: Plot::raincloud(core::plots::RaincloudInput::geometry(geometry.clone())),
+            origin: Origin::Core,
+        },
+        roots,
+        aliases,
+    ))
+}
+
 pub(crate) fn composite_precomputed_kde(
     config: &Config<kind::Histogram>,
     roots: &InputRoots,

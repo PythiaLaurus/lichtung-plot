@@ -227,7 +227,7 @@ impl PlotDescription {
             facets.extend(facet.values().map(crate::CategoryValues::name));
         }
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
-            geometry.point_y.len()
+            geometry.data.point_y.len()
         } else {
             self.row_count()
         };

@@ -156,8 +156,16 @@ impl PreparedRaincloud {
         let point = chart
             .distribution_point_style(theme.marks.get_points().get_mandatory_strip(), (0, 0, 0));
         for group in &self.groups {
-            let category = (input.category_dimension.as_str(), group.category.as_str());
-            let unit = if let Some(hue) = input.hue_dimension.as_deref().zip(group.hue.as_deref()) {
+            let category = (
+                input.data.category_dimension.as_str(),
+                group.category.as_str(),
+            );
+            let unit = if let Some(hue) = input
+                .data
+                .hue_dimension
+                .as_deref()
+                .zip(group.hue.as_deref())
+            {
                 AlphaUnit::keyed(&[category, hue])?
             } else {
                 AlphaUnit::keyed(&[category])?
@@ -246,25 +254,27 @@ pub(crate) fn prepare(
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let mut fields = Vec::new();
     crate::data::source::reserve_source(&mut fields, 2)?;
-    fields.push(input.category_dimension.as_str());
-    fields.extend(input.hue_dimension.as_deref());
+    fields.push(input.data.category_dimension.as_str());
+    fields.extend(input.data.hue_dimension.as_deref());
     let line_alpha =
         chart.prepare_scoped_alpha(AlphaTarget::Line, AlphaUnitKind::Aggregate, &fields, None)?;
     let fill_alpha =
         chart.prepare_scoped_alpha(AlphaTarget::Fill, AlphaUnitKind::Aggregate, &fields, None)?;
-    let categories = crate::data::source::collect_source((0..input.category.len()).map(|row| {
-        crate::data::source::copy_source_string(category_value(
-            &input.category,
-            row,
-            "raincloud category",
-        )?)
-    }))?;
+    let categories =
+        crate::data::source::collect_source((0..input.data.category.len()).map(|row| {
+            crate::data::source::copy_source_string(category_value(
+                &input.data.category,
+                row,
+                "raincloud category",
+            )?)
+        }))?;
     let mut hues = Vec::new();
     let groups =
         crate::data::source::collect_source(membership.groups.into_iter().enumerate().map(
             |(row, rows)| {
                 let category = &categories[row];
                 let hue = input
+                    .data
                     .hue
                     .as_ref()
                     .map(|hue| category_value(hue, row, "raincloud hue"))
@@ -286,12 +296,12 @@ pub(crate) fn prepare(
                 Ok(PreparedRaincloudGroup {
                     alphas,
                     line_alpha: line_alpha.aggregate(
-                        (&input.category_dimension, category),
-                        input.hue_dimension.as_deref().zip(hue),
+                        (&input.data.category_dimension, category),
+                        input.data.hue_dimension.as_deref().zip(hue),
                     )?,
                     fill_alpha: fill_alpha.aggregate(
-                        (&input.category_dimension, category),
-                        input.hue_dimension.as_deref().zip(hue),
+                        (&input.data.category_dimension, category),
+                        input.data.hue_dimension.as_deref().zip(hue),
                     )?,
                     category: crate::data::source::copy_source_string(category)?,
                     hue: hue
@@ -300,18 +310,18 @@ pub(crate) fn prepare(
                     density: crate::data::source::collect_source(rows.density.iter().map(
                         |&row| {
                             Ok((
-                                finite(&input.density_y, row, "raincloud density y")?,
-                                finite(&input.normalized_width, row, "raincloud width")?,
+                                finite(&input.data.density_y, row, "raincloud density y")?,
+                                finite(&input.data.normalized_width, row, "raincloud width")?,
                             ))
                         },
                     ))?,
-                    q1: finite(&input.q1, row, "raincloud q1")?,
-                    median: finite(&input.median, row, "raincloud median")?,
-                    q3: finite(&input.q3, row, "raincloud q3")?,
+                    q1: finite(&input.data.q1, row, "raincloud q1")?,
+                    median: finite(&input.data.median, row, "raincloud median")?,
+                    q3: finite(&input.data.q3, row, "raincloud q3")?,
                     points: crate::data::source::collect_source(rows.points.iter().map(|&row| {
                         Ok((
-                            finite(&input.point_y, row, "raincloud point y")?,
-                            finite(&input.normalized_strip, row, "raincloud strip")?,
+                            finite(&input.data.point_y, row, "raincloud point y")?,
+                            finite(&input.data.normalized_strip, row, "raincloud strip")?,
                         ))
                     }))?,
                 })

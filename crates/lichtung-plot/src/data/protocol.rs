@@ -443,6 +443,13 @@ impl DataDomainInfo {
         }
     }
 
+    pub(crate) fn with_source_rows(mut self, rows: Option<&SourceRows>) -> Self {
+        self.source_rows = rows
+            .filter(|rows| self.shape.as_ref() == [rows.len()])
+            .cloned();
+        self
+    }
+
     pub(crate) fn with_keys(mut self, keys: &RawKeyValues) -> Self {
         self.keys = Some(keys.clone());
         self

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{aligned, category_value, dimension, finite};
+use super::{aligned, dimension, finite};
 use crate::data::source::{collect_source, reserve_source};
 use crate::{plots::RaincloudGeometry, CategoryValues, Error};
 
@@ -21,15 +21,19 @@ pub(crate) struct RaincloudMembership {
     pub(crate) groups: Vec<RaincloudRows>,
 }
 
-fn group_key<'a>(
-    category: &'a CategoryValues,
-    hue: Option<&'a CategoryValues>,
+fn group_key(
+    category: &crate::data::KeyValues,
+    hue: Option<&crate::data::KeyValues>,
     row: usize,
-) -> Result<(&'a str, Option<&'a str>), Error> {
+) -> Result<(crate::data::RawKey, Option<crate::data::RawKey>), Error> {
+    let key = |values: &crate::data::KeyValues, role| {
+        values
+            .key_at(row)
+            .ok_or_else(|| Error::Data(format!("raincloud {role} is missing at row {row}").into()))
+    };
     Ok((
-        category_value(category, row, "raincloud category")?,
-        hue.map(|hue| category_value(hue, row, "raincloud hue"))
-            .transpose()?,
+        key(category, "category")?,
+        hue.map(|hue| key(hue, "hue")).transpose()?,
     ))
 }
 
@@ -42,15 +46,159 @@ fn retain_row(rows: &mut Vec<usize>, row: usize) -> Result<(), Error> {
 }
 
 impl RaincloudGeometry {
+    /// Supply the three independent raincloud geometry domains.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each supplied column belongs to one explicit independent domain"
+    )]
+    pub fn new(
+        category_dimension: impl Into<String>,
+        value_dimension: impl Into<String>,
+        category: CategoryValues,
+        q1: crate::NumericValues,
+        median: crate::NumericValues,
+        q3: crate::NumericValues,
+        density_category: CategoryValues,
+        density_y: crate::NumericValues,
+        normalized_width: crate::NumericValues,
+        point_category: CategoryValues,
+        point_y: crate::NumericValues,
+        normalized_strip: crate::NumericValues,
+    ) -> Self {
+        Self {
+            data: std::sync::Arc::new(super::RaincloudData {
+                category_dimension: category_dimension.into(),
+                value_dimension: value_dimension.into(),
+                hue_dimension: None,
+                category,
+                hue: None,
+                q1,
+                median,
+                q3,
+                density_category,
+                density_hue: None,
+                density_y,
+                normalized_width,
+                point_category,
+                point_hue: None,
+                point_y,
+                normalized_strip,
+            }),
+            result: None,
+        }
+    }
+
+    /// Supply the original hue dimension in all three actual domains.
+    #[must_use]
+    pub fn with_hue(
+        mut self,
+        dimension: impl Into<String>,
+        summary: CategoryValues,
+        density: CategoryValues,
+        points: CategoryValues,
+    ) -> Self {
+        let data = std::sync::Arc::make_mut(&mut self.data);
+        data.hue_dimension = Some(dimension.into());
+        data.hue = Some(summary);
+        data.density_hue = Some(density);
+        data.point_hue = Some(points);
+        self.result = None;
+        self
+    }
+
+    /// Original scientific category dimension.
+    pub fn category_dimension(&self) -> &str {
+        &self.data.category_dimension
+    }
+    /// Original scientific value dimension.
+    pub fn value_dimension(&self) -> &str {
+        &self.data.value_dimension
+    }
+    /// Original scientific hue dimension, if present.
+    pub fn hue_dimension(&self) -> Option<&str> {
+        self.data.hue_dimension.as_deref()
+    }
+    /// Original category keys of the category domain.
+    pub fn category(&self) -> crate::data::KeyValues {
+        self.data.category.key_values()
+    }
+    /// Original category keys of the density domain.
+    pub fn density_category(&self) -> crate::data::KeyValues {
+        self.data.density_category.key_values()
+    }
+    /// Original category keys of the point domain.
+    pub fn point_category(&self) -> crate::data::KeyValues {
+        self.data.point_category.key_values()
+    }
+    /// Original hue keys of the hue domain, if supplied.
+    pub fn hue(&self) -> Option<crate::data::KeyValues> {
+        self.data
+            .hue
+            .as_ref()
+            .map(crate::CategoryValues::key_values)
+    }
+    /// Original hue keys of the density domain, if supplied.
+    pub fn density_hue(&self) -> Option<crate::data::KeyValues> {
+        self.data
+            .density_hue
+            .as_ref()
+            .map(crate::CategoryValues::key_values)
+    }
+    /// Original hue keys of the point domain, if supplied.
+    pub fn point_hue(&self) -> Option<crate::data::KeyValues> {
+        self.data
+            .point_hue
+            .as_ref()
+            .map(crate::CategoryValues::key_values)
+    }
+    /// Actual lower quartiles.
+    pub fn q1(&self) -> &crate::NumericValues {
+        &self.data.q1
+    }
+    /// Actual medians.
+    pub fn median(&self) -> &crate::NumericValues {
+        &self.data.median
+    }
+    /// Actual upper quartiles.
+    pub fn q3(&self) -> &crate::NumericValues {
+        &self.data.q3
+    }
+    /// Actual density support.
+    pub fn density_y(&self) -> &crate::NumericValues {
+        &self.data.density_y
+    }
+    /// Actual normalized profile widths.
+    pub fn normalized_width(&self) -> &crate::NumericValues {
+        &self.data.normalized_width
+    }
+    /// Original point values.
+    pub fn point_y(&self) -> &crate::NumericValues {
+        &self.data.point_y
+    }
+    /// Actual normalized strip coordinates.
+    pub fn normalized_strip(&self) -> &crate::NumericValues {
+        &self.data.normalized_strip
+    }
+
+    /// Actual renderer projections of the geometry's category and hue labels.
+    #[doc(hidden)]
+    pub fn label_columns(&self) -> impl Iterator<Item = &CategoryValues> {
+        std::iter::once(&self.data.category).chain(self.data.hue.as_ref())
+    }
+
     pub(crate) fn membership(&self) -> Result<RaincloudMembership, Error> {
         self.validate_columns()?;
         let mut index = HashMap::new();
-        index.try_reserve(self.category.len()).map_err(|error| {
-            Error::Render(format!("raincloud group index reservation: {error}").into())
-        })?;
-        let mut groups = collect_source((0..self.category.len()).map(|row| {
-            let key = group_key(&self.category, self.hue.as_ref(), row)?;
-            if index.insert(key, row).is_some() {
+        index
+            .try_reserve(self.data.category.len())
+            .map_err(|error| {
+                Error::Render(format!("raincloud group index reservation: {error}").into())
+            })?;
+        let category = self.category();
+        let hue = self.hue();
+        let mut groups = collect_source((0..self.data.category.len()).map(|row| {
+            let key = group_key(&category, hue.as_ref(), row)?;
+            if index.insert(key.clone(), row).is_some() {
                 return Err(Error::Data(
                     format!("raincloud geometry contains duplicate category-hue identity {key:?}")
                         .into(),
@@ -61,25 +209,36 @@ impl RaincloudGeometry {
                 points: Vec::new(),
             })
         }))?;
-        for row in 0..self.density_category.len() {
-            let key = group_key(&self.density_category, self.density_hue.as_ref(), row)?;
-            let group = index.get(&key).ok_or_else(|| {
-                Error::Data(
-                    format!("raincloud density row {row} names an unknown summary group {key:?}")
+        let density_category = self.density_category();
+        let density_hue = self.density_hue();
+        let point_category = self.point_category();
+        let point_hue = self.point_hue();
+        for (category, hue, is_density) in [
+            (&density_category, density_hue.as_ref(), true),
+            (&point_category, point_hue.as_ref(), false),
+        ] {
+            for row in 0..category.len() {
+                if row.is_multiple_of(1024) {
+                    crate::operation::checkpoint()?;
+                }
+                crate::operation::work(1)?;
+                let key = group_key(category, hue, row)?;
+                let group = index.get(&key).ok_or_else(|| {
+                    let domain = if is_density { "density" } else { "point" };
+                    Error::Data(
+                        format!(
+                            "raincloud {domain} row {row} names an unknown summary group {key:?}"
+                        )
                         .into(),
-                )
-            })?;
-            retain_row(&mut groups[*group].density, row)?;
-        }
-        for row in 0..self.point_category.len() {
-            let key = group_key(&self.point_category, self.point_hue.as_ref(), row)?;
-            let group = index.get(&key).ok_or_else(|| {
-                Error::Data(
-                    format!("raincloud point row {row} names an unknown summary group {key:?}")
-                        .into(),
-                )
-            })?;
-            retain_row(&mut groups[*group].points, row)?;
+                    )
+                })?;
+                let members = if is_density {
+                    &mut groups[*group].density
+                } else {
+                    &mut groups[*group].points
+                };
+                retain_row(members, row)?;
+            }
         }
         let mut range = (f64::INFINITY, f64::NEG_INFINITY);
         for (row, group) in groups.iter().enumerate() {
@@ -91,64 +250,73 @@ impl RaincloudGeometry {
     }
 
     fn validate_columns(&self) -> Result<(), Error> {
-        dimension(&self.category_dimension, "raincloud category dimension")?;
-        dimension(&self.value_dimension, "raincloud value dimension")?;
-        if let Some(hue) = &self.hue_dimension {
+        dimension(
+            &self.data.category_dimension,
+            "raincloud category dimension",
+        )?;
+        dimension(&self.data.value_dimension, "raincloud value dimension")?;
+        if let Some(hue) = &self.data.hue_dimension {
             dimension(hue, "raincloud hue dimension")?;
         }
-        for hue in [&self.hue, &self.density_hue, &self.point_hue] {
-            if hue.is_some() != self.hue_dimension.is_some() {
+        for hue in [&self.data.hue, &self.data.density_hue, &self.data.point_hue] {
+            if hue.is_some() != self.data.hue_dimension.is_some() {
                 return Err(Error::Data("raincloud hue dimension and all three hue columns must be present together or absent together".into()));
             }
         }
         aligned(
             "raincloud summary",
-            self.category.len(),
+            self.data.category.len(),
             &[
-                ("q1", self.q1.len()),
-                ("median", self.median.len()),
-                ("q3", self.q3.len()),
+                ("q1", self.data.q1.len()),
+                ("median", self.data.median.len()),
+                ("q3", self.data.q3.len()),
             ],
         )?;
         aligned(
             "raincloud density",
-            self.density_category.len(),
+            self.data.density_category.len(),
             &[
-                ("density_y", self.density_y.len()),
-                ("normalized_width", self.normalized_width.len()),
+                ("density_y", self.data.density_y.len()),
+                ("normalized_width", self.data.normalized_width.len()),
             ],
         )?;
         aligned(
             "raincloud points",
-            self.point_category.len(),
+            self.data.point_category.len(),
             &[
-                ("point_y", self.point_y.len()),
-                ("normalized_strip", self.normalized_strip.len()),
+                ("point_y", self.data.point_y.len()),
+                ("normalized_strip", self.data.normalized_strip.len()),
             ],
         )?;
         for (domain, len, hue) in [
-            ("raincloud summary", self.category.len(), self.hue.as_ref()),
+            (
+                "raincloud summary",
+                self.data.category.len(),
+                self.data.hue.as_ref(),
+            ),
             (
                 "raincloud density",
-                self.density_category.len(),
-                self.density_hue.as_ref(),
+                self.data.density_category.len(),
+                self.data.density_hue.as_ref(),
             ),
             (
                 "raincloud points",
-                self.point_category.len(),
-                self.point_hue.as_ref(),
+                self.data.point_category.len(),
+                self.data.point_hue.as_ref(),
             ),
         ] {
             if let Some(hue) = hue {
                 aligned(domain, len, &[(hue.name(), hue.len())])?;
             }
         }
-        if self.category.is_empty() || self.category.len() > MAX_GROUPS {
+        if self.data.category.is_empty() || self.data.category.len() > MAX_GROUPS {
             return Err(Error::Data(
                 format!("raincloud geometry requires 1..={MAX_GROUPS} summary groups").into(),
             ));
         }
-        if self.density_category.len() > MAX_DENSITY || self.point_category.len() > MAX_POINTS {
+        if self.data.density_category.len() > MAX_DENSITY
+            || self.data.point_category.len() > MAX_POINTS
+        {
             return Err(Error::Data(
                 "raincloud geometry exceeds its density/raw-point safety limit".into(),
             ));
@@ -163,8 +331,12 @@ impl RaincloudGeometry {
         let mut previous = None;
         let mut positive = false;
         for &point in &group.density {
-            let y = finite(&self.density_y, point, "raincloud density y")?;
-            let width = finite(&self.normalized_width, point, "raincloud density width")?;
+            let y = finite(&self.data.density_y, point, "raincloud density y")?;
+            let width = finite(
+                &self.data.normalized_width,
+                point,
+                "raincloud density width",
+            )?;
             if !(0.0..=1.0).contains(&width) {
                 return Err(Error::Data(
                     format!("raincloud geometry group {row} requires normalized width in [0, 1]")
@@ -182,13 +354,17 @@ impl RaincloudGeometry {
                 format!("raincloud geometry group {row} requires a positive density width").into(),
             ));
         }
-        let q1 = finite(&self.q1, row, "raincloud q1")?;
-        let median = finite(&self.median, row, "raincloud median")?;
-        let q3 = finite(&self.q3, row, "raincloud q3")?;
+        let q1 = finite(&self.data.q1, row, "raincloud q1")?;
+        let median = finite(&self.data.median, row, "raincloud median")?;
+        let q3 = finite(&self.data.q3, row, "raincloud q3")?;
         let support = (
-            finite(&self.density_y, group.density[0], "raincloud density y")?,
             finite(
-                &self.density_y,
+                &self.data.density_y,
+                group.density[0],
+                "raincloud density y",
+            )?,
+            finite(
+                &self.data.density_y,
                 group.density[group.density.len() - 1],
                 "raincloud density y",
             )?,
@@ -207,9 +383,9 @@ impl RaincloudGeometry {
             ));
         }
         for &point in &group.points {
-            let y = finite(&self.point_y, point, "raincloud point y")?;
+            let y = finite(&self.data.point_y, point, "raincloud point y")?;
             let strip = finite(
-                &self.normalized_strip,
+                &self.data.normalized_strip,
                 point,
                 "raincloud normalized strip coordinate",
             )?;

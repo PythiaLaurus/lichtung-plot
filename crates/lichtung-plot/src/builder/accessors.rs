@@ -601,7 +601,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn authored_raincloud_hue_title(&self) -> Option<(&str, &crate::Text)> {
-        let raw_hue = self.raincloud_geometry_input()?.hue_dimension.as_deref()?;
+        let raw_hue = self
+            .raincloud_geometry_input()?
+            .data
+            .hue_dimension
+            .as_deref()?;
         self.payload
             .raincloud_hue_label
             .provided()
@@ -1078,7 +1082,7 @@ impl PlotDescription {
                 .map_or_else(|| x_name, |input| Some((input.get_value_dimension(), true))),
             PlotKind::Raincloud => self.raincloud_geometry_input().map_or_else(
                 || x_name,
-                |input| Some((input.category_dimension.as_str(), true)),
+                |input| Some((input.data.category_dimension.as_str(), true)),
             ),
             PlotKind::Matrix => None,
             _ => x_name,
@@ -1099,7 +1103,7 @@ impl PlotDescription {
             ),
             PlotKind::Raincloud => self.raincloud_geometry_input().map_or_else(
                 || y_name,
-                |input| Some((input.value_dimension.as_str(), true)),
+                |input| Some((input.data.value_dimension.as_str(), true)),
             ),
             PlotKind::Density => Some(("Density", false)),
             PlotKind::Matrix => None,
@@ -1140,7 +1144,7 @@ impl PlotDescription {
 
     pub(crate) fn legend_hue_values(&self) -> Option<&crate::CategoryValues> {
         if let Some(input) = self.raincloud_geometry_input() {
-            return input.hue.as_ref();
+            return input.data.hue.as_ref();
         }
         if self.kind.uses_unified_series() {
             self.series_values()
@@ -1198,11 +1202,11 @@ impl PlotDescription {
     ) -> Result<crate::decorations::legend::GuideEntryIdentity, Error> {
         use crate::{data::category::RawField, decorations::legend::GuideEntryIdentity};
         if let Some(input) = self.raincloud_geometry_input() {
-            if input.hue_dimension.as_deref() == Some(field) {
-                let values = input
-                    .hue
-                    .as_ref()
-                    .ok_or_else(|| Error::Render("supplied hue dimension has no values".into()))?;
+            if input.data.hue_dimension.as_deref() == Some(field) {
+                let values =
+                    input.data.hue.as_ref().ok_or_else(|| {
+                        Error::Render("supplied hue dimension has no values".into())
+                    })?;
                 return Ok(GuideEntryIdentity::category(
                     RawField::new(field)?,
                     values.raw_category(label)?,
@@ -1241,7 +1245,7 @@ impl PlotDescription {
     pub(crate) fn hue_dimension_key(&self) -> Option<&str> {
         self.hue_name().or_else(|| {
             self.raincloud_geometry_input()
-                .and_then(|input| input.hue_dimension.as_deref())
+                .and_then(|input| input.data.hue_dimension.as_deref())
         })
     }
 
@@ -1276,7 +1280,10 @@ impl PlotDescription {
                     DataColumn::Category(values) => Some(values),
                     _ => None,
                 })
-                .or_else(|| self.raincloud_geometry_input().map(|input| &input.category)),
+                .or_else(|| {
+                    self.raincloud_geometry_input()
+                        .map(|input| &input.data.category)
+                }),
             _ => None,
         }
     }
@@ -1285,7 +1292,7 @@ impl PlotDescription {
         self.hue_field()
             .or_else(|| {
                 self.raincloud_geometry_input()
-                    .and_then(|input| input.hue_dimension.as_deref())
+                    .and_then(|input| input.data.hue_dimension.as_deref())
                     .map(|field| {
                         crate::data::category::RawField::from_shared(std::sync::Arc::from(field))
                     })
@@ -1311,7 +1318,7 @@ impl PlotDescription {
                         .or_else(|| {
                             self.raincloud_geometry_input().map(|input| {
                                 crate::data::category::RawField::from_shared(std::sync::Arc::from(
-                                    input.category_dimension.as_str(),
+                                    input.data.category_dimension.as_str(),
                                 ))
                             })
                         })

@@ -158,6 +158,35 @@ pub(crate) fn collect(
                 let value = marks.scientific_result(registered.source, &layer)?;
                 push_result(&mut results, layer, None, ScientificResult::Profiles(value))?;
             }
+            PreparedFamily::Distribution {
+                marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
+                ..
+            } => {
+                let layer = primary(source, &panel)?;
+                let value = marks.raincloud_result(registered.source, &layer)?;
+                push_result(
+                    &mut results,
+                    layer,
+                    None,
+                    ScientificResult::Raincloud(value),
+                )?;
+            }
+            PreparedFamily::Distribution {
+                marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(_),
+                ..
+            } => {
+                let layer = primary(source, &panel)?;
+                let value = crate::plots::violin::raincloud_result::supplied_result(
+                    registered.source,
+                    &layer,
+                )?;
+                push_result(
+                    &mut results,
+                    layer,
+                    None,
+                    ScientificResult::Raincloud(value),
+                )?;
+            }
             _ => {}
         }
     }

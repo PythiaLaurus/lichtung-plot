@@ -1610,7 +1610,8 @@ fn automatic_category_labels(
             return plot
                 .resolve_label_domain(
                     "x-axis categories",
-                    (0..input.category.len()).filter_map(|row| input.category.get(row).flatten()),
+                    (0..input.data.category.len())
+                        .filter_map(|row| input.data.category.get(row).flatten()),
                 )
                 .map(Some);
         }
