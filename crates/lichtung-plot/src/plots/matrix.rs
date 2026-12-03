@@ -45,6 +45,8 @@ use crate::stats::distribution::{gaussian_kde, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 
+pub(crate) mod result;
+
 /// One graphical group for the matrix plot.
 #[derive(Debug)]
 struct HueGroup {
@@ -307,7 +309,20 @@ impl PreparedMatrixAxes {
 #[derive(Debug)]
 struct MatrixDensity {
     positions: Vec<f64>,
-    densities: Vec<Vec<f64>>,
+    curves: Vec<MatrixCurve>,
+    count: usize,
+}
+
+#[derive(Debug)]
+struct MatrixCurve {
+    values: Vec<f64>,
+    weight: f64,
+}
+
+impl MatrixCurve {
+    fn weighted_values(&self) -> impl ExactSizeIterator<Item = f64> + '_ {
+        self.values.iter().map(|value| value * self.weight)
+    }
 }
 
 const KDE_POINTS: usize = 60;
@@ -1170,50 +1185,46 @@ fn prepare_density(
         (0..KDE_POINTS).map(|i| Ok(d_lo + (d_hi - d_lo) * (i as f64 / (KDE_POINTS - 1) as f64))),
     )?;
 
-    // Total sample count across all groups for common_norm scaling
-    // (matches seaborn pairplot default: area proportional to group size).
-
-    let n_total: f64 = groups.iter().map(|g| g.columns[col_idx].len() as f64).sum();
-
-    // Compute KDE for each group, scaled by group proportion (common_norm).
-    let densities_per_group = crate::data::source::collect_source(groups.iter().map(|g| {
-        let mut weighted = gaussian_kde(&g.columns[col_idx], &grid_pts, g.bandwidths[col_idx])
-            .map_err(|error| {
-                let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), g);
-                error.with_prefix(&format!("matrix: {context}"))
-            })?;
-        #[allow(clippy::cast_precision_loss)]
-        let weight = g.columns[col_idx].len() as f64 / n_total;
-
-        for density in &mut weighted {
-            *density *= weight;
-        }
-
-        if weighted.iter().any(|density| !density.is_finite()) {
-            let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), g);
+    // The actual common-normalization denominator spans all admitted groups.
+    let count = groups
+        .iter()
+        .map(|group| group.columns[col_idx].len())
+        .sum::<usize>();
+    let n_total = count as f64;
+    let curves = crate::data::source::collect_source(groups.iter().map(|group| {
+        let values = gaussian_kde(
+            &group.columns[col_idx],
+            &grid_pts,
+            group.bandwidths[col_idx],
+        )
+        .map_err(|error| {
+            let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), group);
+            error.with_prefix(&format!("matrix: {context}"))
+        })?;
+        let weight = group.columns[col_idx].len() as f64 / n_total;
+        let curve = MatrixCurve { values, weight };
+        if curve.weighted_values().any(|density| !density.is_finite()) {
+            let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), group);
             return Err(Error::Data(
                 format!("matrix: {context} produced non-finite weighted KDE density").into(),
             ));
         }
-        Ok(weighted)
+        Ok(curve)
     }))?;
-
-    // Shared max across all weighted densities.
-
-    let d_max = densities_per_group
+    let d_max = curves
         .iter()
-        .flat_map(|d| d.iter())
-        .fold(0.0_f64, |a, &v| a.max(v));
+        .flat_map(MatrixCurve::weighted_values)
+        .fold(0.0_f64, f64::max);
     if !d_max.is_finite() || d_max <= 0.0 {
         return Err(Error::Data(
             format!("matrix: column {column:?} produced no positive finite KDE density").into(),
         ));
     }
-
     Ok((
         MatrixDensity {
             positions: grid_pts,
-            densities: densities_per_group,
+            curves,
+            count,
         },
         d_max,
     ))
@@ -1249,21 +1260,26 @@ fn select_diagonal_kde(
     let (x0, y0) = projection.project(projection.x_range().0, 0.0);
     let (x1, _) = projection.project(projection.x_range().1, 0.0);
 
-    if density.densities.len() != group_colors.len() || groups.len() != group_colors.len() {
+    if density.curves.len() != group_colors.len() || groups.len() != group_colors.len() {
         return Err(Error::Render(
             "matrix density groups differ from mapped colors".into(),
         ));
     }
-    for ((densities, &color), group) in density.densities.iter().zip(group_colors).zip(groups) {
+    for ((curve, &color), group) in density.curves.iter().zip(group_colors).zip(groups) {
         let mut poly = Vec::new();
         crate::data::source::reserve_source(&mut poly, KDE_POINTS + 2)?;
         poly.push(Point2D::new(x0, y0));
-        for (i, (&x, &d)) in density.positions.iter().zip(densities).enumerate() {
+        for (i, (&x, d)) in density
+            .positions
+            .iter()
+            .zip(curve.weighted_values())
+            .enumerate()
+        {
             let (px, py) = projection.project(x, d);
             let point = Point2D::new(px, py);
             let closure = if i == 0 {
                 Some(Point2D::new(x0, y0))
-            } else if i + 1 == densities.len() {
+            } else if i + 1 == curve.values.len() {
                 Some(Point2D::new(x1, y0))
             } else {
                 None

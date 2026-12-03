@@ -434,24 +434,56 @@ stat_result!(Boxplot, crate::plots::BoxSummary);
 stat_result!(Violin, crate::plots::DensityProfiles);
 stat_result!(Raincloud, crate::plots::RaincloudGeometry);
 
-impl PlotAdapter<'_, kind::Density> {
-    /// Prepare the actual selected original group of a density panel.
-    pub fn stat_result_group(
-        &self,
-        panel: &crate::layout::PanelPath,
-        group: &crate::data::GroupKey,
-    ) -> crate::Result<crate::plots::DensityResult> {
-        self.plot.stat_result_group(panel, group)
-    }
+macro_rules! density_group_result {
+    ($kind:ident) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Prepare the actual selected original group of a density panel.
+            pub fn stat_result_group(
+                &self,
+                panel: &crate::layout::PanelPath,
+                group: &crate::data::GroupKey,
+            ) -> crate::Result<crate::plots::DensityResult> {
+                self.plot.stat_result_group(panel, group)
+            }
 
-    /// Prepare an original density group with per-call resource options.
-    pub fn stat_result_group_with_operation(
-        &self,
-        panel: &crate::layout::PanelPath,
-        group: &crate::data::GroupKey,
-        options: &crate::operation::OperationOptions,
-    ) -> crate::Result<crate::plots::DensityResult> {
-        self.plot
-            .stat_result_group_with_operation(panel, group, options)
-    }
+            /// Prepare an original density group with per-call resource options.
+            pub fn stat_result_group_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                group: &crate::data::GroupKey,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::plots::DensityResult> {
+                self.plot
+                    .stat_result_group_with_operation(panel, group, options)
+            }
+        }
+    };
 }
+density_group_result!(Density);
+density_group_result!(Marginal);
+density_group_result!(Matrix);
+
+macro_rules! regional_density_result {
+    ($kind:ident) => {
+        impl PlotAdapter<'_, kind::$kind> {
+            /// Prepare actual density values for the selected scientific region.
+            pub fn stat_result_in(
+                &self,
+                panel: &crate::layout::PanelPath,
+            ) -> crate::Result<crate::plots::DensityResult> {
+                self.plot.stat_result_in(panel)
+            }
+
+            /// Prepare the selected region with operation options.
+            pub fn stat_result_in_with_operation(
+                &self,
+                panel: &crate::layout::PanelPath,
+                options: &crate::operation::OperationOptions,
+            ) -> crate::Result<crate::plots::DensityResult> {
+                self.plot.stat_result_in_with_operation(panel, options)
+            }
+        }
+    };
+}
+regional_density_result!(Marginal);
+regional_density_result!(Matrix);

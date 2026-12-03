@@ -187,6 +187,52 @@ pub(crate) fn collect(
                     ScientificResult::Raincloud(value),
                 )?;
             }
+            PreparedFamily::Marginal(marks) => {
+                for (side, region) in [
+                    crate::layout::MarginalRegion::Top,
+                    crate::layout::MarginalRegion::Right,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let layer = primary(source, &panel.clone().marginal(region))?;
+                    for value in marks.scientific_results(registered.source, &layer, side)? {
+                        let group = value.domains()[0].reference().group_key().cloned();
+                        push_result(
+                            &mut results,
+                            layer.clone(),
+                            group,
+                            ScientificResult::Density(value),
+                        )?;
+                    }
+                }
+            }
+            PreparedFamily::Matrix(marks) => {
+                for (column, variable) in registered
+                    .source
+                    .matrix_variables()
+                    .expect("actual Matrix variables")
+                    .variables()
+                    .iter()
+                    .enumerate()
+                {
+                    let layer = primary(
+                        source,
+                        &panel
+                            .clone()
+                            .matrix(variable.key.clone(), variable.key.clone()),
+                    )?;
+                    for value in marks.scientific_results(registered.source, &layer, column)? {
+                        let group = value.domains()[0].reference().group_key().cloned();
+                        push_result(
+                            &mut results,
+                            layer.clone(),
+                            group,
+                            ScientificResult::Density(value),
+                        )?;
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -225,7 +271,12 @@ pub(crate) fn with_scope<T>(
             };
             (super::facets::scientific_rows(source, cell)?, Some(cell))
         } else {
-            if !panel.is_root() {
+            if !panel.is_root()
+                && !matches!(
+                    source.kind(),
+                    crate::plots::PlotKind::Marginal | crate::plots::PlotKind::Matrix
+                )
+            {
                 return Err(Error::Data(
                     "this scientific result belongs to the root panel".into(),
                 ));

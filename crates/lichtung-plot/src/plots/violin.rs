@@ -67,13 +67,7 @@ struct ViolinDensity {
 
 impl ViolinDensity {
     fn display_values(&self) -> impl DoubleEndedIterator<Item = f64> + ExactSizeIterator + '_ {
-        self.densities.iter().enumerate().map(|(index, &density)| {
-            if index == 0 || index == self.densities.len() - 1 {
-                0.
-            } else {
-                density
-            }
-        })
+        crate::stats::distribution::closed_density(&self.densities)
     }
 }
 

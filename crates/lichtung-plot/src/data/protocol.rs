@@ -455,6 +455,20 @@ impl DataDomainInfo {
         self
     }
 
+    pub(crate) fn with_component(mut self, component: DataComponentInfo) -> Result<Self> {
+        if component.shape() != Some(self.shape()) {
+            return Err(Error::Render(
+                "result component does not align with its domain".into(),
+            ));
+        }
+        let mut components =
+            super::source::collect_source(self.components.iter().cloned().map(Ok))?;
+        super::source::reserve_source(&mut components, 1)?;
+        components.push(component);
+        self.components = components.into();
+        Ok(self)
+    }
+
     /// The actual alignment identity.
     pub fn reference(&self) -> &DataDomainRef {
         &self.reference
@@ -988,8 +1002,17 @@ struct MemberAccumulator {
 
 impl MemberAccumulator {
     fn append(&mut self, domain: &DataDomainInfo, slot: usize) -> Result<()> {
+        self.append_components(domain, slot, domain.components().iter())
+    }
+
+    fn append_components<'a>(
+        &mut self,
+        domain: &DataDomainInfo,
+        slot: usize,
+        components: impl Iterator<Item = &'a DataComponentInfo>,
+    ) -> Result<()> {
         domain.resolve(&MemberAddress::Slot(slot))?;
-        for component in domain.components() {
+        for component in components {
             crate::operation::work(1)?;
             let Some(entry) = component.origin(domain, slot) else {
                 continue;
@@ -1058,6 +1081,21 @@ impl SourceMembers {
             for domain in domains {
                 accumulator.append(domain, slot)?;
             }
+        }
+        accumulator.finish()
+    }
+
+    pub(crate) fn from_component_slots(
+        domain: &DataDomainInfo,
+        component: &DataComponentInfo,
+        slots: impl IntoIterator<Item = usize>,
+    ) -> Result<Self> {
+        let mut accumulator = MemberAccumulator::default();
+        for (index, slot) in slots.into_iter().enumerate() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            accumulator.append_components(domain, slot, std::iter::once(component))?;
         }
         accumulator.finish()
     }

@@ -759,3 +759,55 @@ def test_supplied_raincloud_group_keys_join_independent_sources_without_estimati
     labels = text_values(scene(tmp_path / "supplied"))
     assert str(a) in labels
     assert str(b) in labels
+
+
+def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path):
+    import pandas as pd
+    from lichtung_plot.layout import PanelPath, MarginalRegion
+    from lichtung_plot.stats import DensityField as F
+
+    a, b = 2**80 + 1, ("measurement", 2)
+    table = pd.DataFrame({a: [0., 1., 3., 10., 12.], b: [3., 8., 9., 2., 4.], "arm": ["one", "one", "one", "two", "two"]})
+    marginal = lp.marginal(table, x=lp.col[a], y=lp.col[b], group="arm").source_rows([10, 20, 30, 40, 50])
+    top = PanelPath.root().marginal(MarginalRegion.TOP)
+    right = PanelPath.root().marginal(MarginalRegion.RIGHT)
+    run = marginal.render_with_results()
+    assert [entry.panel for entry in run.results] == [top, top, right, right]
+    for entry in run.results:
+        result = entry.value
+        assert result.group_weight is None
+        assert result.display_divisor > 0.
+        assert result.fields.values(F.DENSITY)[0] > 0.
+        assert result.get_display_density()[0] == result.get_display_density()[-1] == 0.
+        independent = marginal.stat_result(panel=entry.panel, group=entry.group)
+        assert list(independent.fields.values(F.DENSITY)) == list(result.fields.values(F.DENSITY))
+        assert independent.display_divisor == result.display_divisor
+        relation, = result.members(0).entries
+        assert relation.field_key == (a if entry.panel == top else b)
+        assert [member.row_id for member in relation.members] == ([10, 20, 30] if entry.group.keys == ("one",) else [40, 50])
+    with pytest.raises(lp.DataError):
+        marginal.stat_result(panel=top)
+    with pytest.raises(lp.DataError):
+        marginal.stat_result(panel=PanelPath.root().marginal(MarginalRegion.JOINT))
+
+    matrix = lp.matrix(table, variables=lp.cols[a, b], group="arm").source_rows([10, 20, 30, 40, 50]).size(1200, 1000)
+    run = matrix.render_with_results()
+    expected_panels = [PanelPath.root().matrix(key, key) for key in (a, b)]
+    assert [entry.panel for entry in run.results] == [expected_panels[0]] * 2 + [expected_panels[1]] * 2
+    for entry in run.results:
+        r = entry.value
+        assert r.common_norm_count == 5
+        assert r.group_weight == (0.6 if entry.group.keys == ("one",) else 0.4)
+        assert list(r.get_display_density()) == [value * r.group_weight for value in r.fields.values(F.DENSITY)]
+        assert r.display_divisor is None
+        source, = r.members(0).entries
+        assert source.field_key == (a if entry.panel == expected_panels[0] else b)
+        standalone = matrix.stat_result(panel=entry.panel, group=entry.group)
+        assert list(standalone.fields.values(F.DENSITY)) == list(r.fields.values(F.DENSITY))
+    with pytest.raises(lp.DataError):
+        matrix.stat_result(panel=PanelPath.root().matrix(a, b), group="one")
+    ordinary = tmp_path / "matrix.svg"
+    retained = tmp_path / "matrix-results.svg"
+    matrix.render().svg(ordinary)
+    run.output.svg(retained)
+    assert ordinary.read_bytes() == retained.read_bytes()

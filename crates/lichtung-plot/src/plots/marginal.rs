@@ -43,6 +43,8 @@ use crate::Error;
 #[cfg(test)]
 use crate::Plot;
 
+pub(crate) mod result;
+
 const MARGINAL_KDE_CUT: f64 = 3.0;
 const MARGINAL_KDE_GRID_POINTS: usize = 256;
 const MARGINAL_KDE_VISIBLE_FRACTION: f64 = 0.02;
@@ -282,6 +284,23 @@ struct MarginalCurves {
     y_grid: Vec<f64>,
     x_densities: Vec<Vec<f64>>,
     y_densities: Vec<Vec<f64>>,
+}
+
+impl MarginalCurves {
+    fn region(&self, side: usize) -> (&[f64], &[Vec<f64>]) {
+        if side == 0 {
+            (&self.x_grid, &self.x_densities)
+        } else {
+            (&self.y_grid, &self.y_densities)
+        }
+    }
+}
+
+fn display_maximum(densities: &[Vec<f64>]) -> f64 {
+    densities
+        .iter()
+        .flat_map(|density| crate::stats::distribution::closed_density(density))
+        .fold(0.0_f64, f64::max)
 }
 
 #[derive(Debug)]
@@ -720,16 +739,8 @@ pub(crate) fn measure(
     let y_grid = &curves.y_grid;
     let n_grid = curves.x_grid.len();
 
-    let x_dens_max = x_densities
-        .iter()
-        .flatten()
-        .copied()
-        .fold(0.0_f64, f64::max);
-    let y_dens_max = y_densities
-        .iter()
-        .flatten()
-        .copied()
-        .fold(0.0_f64, f64::max);
+    let x_dens_max = display_maximum(x_densities);
+    let y_dens_max = display_maximum(y_densities);
     if !x_dens_max.is_finite() || !y_dens_max.is_finite() || x_dens_max <= 0.0 || y_dens_max <= 0.0
     {
         return Err(context
@@ -846,10 +857,12 @@ pub(crate) fn measure(
         }
         top_poly.push(Point2D::new(top_start, baseline_y));
         right_poly.push(Point2D::new(baseline_x, right_start));
-        for i in 0..n_grid {
+        let x_display = crate::stats::distribution::closed_density(&x_densities[gi]);
+        let y_display = crate::stats::distribution::closed_density(&y_densities[gi]);
+        for (i, (dx, dy)) in x_display.zip(y_display).enumerate() {
             let (x, _) = panels[1].projection.project(curves.x_grid[i], 0.0);
             let y = baseline_y
-                + x_densities[gi][i] / x_dens_max
+                + dx / x_dens_max
                     * theme
                         .marks
                         .get_extents()
@@ -859,7 +872,7 @@ pub(crate) fn measure(
             top_poly.push(Point2D::new(x, y));
             let (_, y) = panels[2].projection.project(0.0, y_grid[i]);
             let x = baseline_x
-                + y_densities[gi][i] / y_dens_max
+                + dy / y_dens_max
                     * theme
                         .marks
                         .get_extents()
@@ -1090,49 +1103,40 @@ pub(crate) fn finish(
 }
 
 fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<MarginalCurves, Error> {
-    let [(x_low, x_high), (y_low, y_high)] = ranges;
-    // --- KDE grid (shared across groups) ---
-    let n_grid = 80;
-    let x_grid = crate::data::source::collect_source(
-        (0..n_grid).map(|i| Ok(x_low + (x_high - x_low) * (i as f64 / (n_grid - 1) as f64))),
-    )?;
-    let y_grid = crate::data::source::collect_source(
-        (0..n_grid).map(|i| Ok(y_low + (y_high - y_low) * (i as f64 / (n_grid - 1) as f64))),
-    )?;
-
-    // Compute per-group KDE densities to find the shared max.
-    let mut x_densities = crate::data::source::collect_source(groups.iter().map(|group| {
-        gaussian_kde(&group.x, &x_grid, group.x_bandwidth).map_err(|error| {
-            error.with_prefix(&format!(
-                "marginal: x distribution for {}",
-                group.identity.description(group.collapsed)
-            ))
-        })
-    }))?;
-    let mut y_densities = crate::data::source::collect_source(groups.iter().map(|group| {
-        gaussian_kde(&group.y, &y_grid, group.y_bandwidth).map_err(|error| {
-            error.with_prefix(&format!(
-                "marginal: y distribution for {}",
-                group.identity.description(group.collapsed)
-            ))
-        })
-    }))?;
-
-    for density in x_densities.iter_mut().chain(y_densities.iter_mut()) {
-        if let Some(first) = density.first_mut() {
-            *first = 0.0;
-        }
-        if let Some(last) = density.last_mut() {
-            *last = 0.0;
-        }
-    }
-
+    let (x_grid, x_densities) = region_curves(groups, ranges[0], 0)?;
+    let (y_grid, y_densities) = region_curves(groups, ranges[1], 1)?;
     Ok(MarginalCurves {
         x_grid,
         y_grid,
         x_densities,
         y_densities,
     })
+}
+
+fn region_curves(
+    groups: &[HueGroup],
+    range: (f64, f64),
+    side: usize,
+) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
+    let n_grid = 80;
+    let grid =
+        crate::data::source::collect_source((0..n_grid).map(|index| {
+            Ok(range.0 + (range.1 - range.0) * (index as f64 / (n_grid - 1) as f64))
+        }))?;
+    let densities = crate::data::source::collect_source(groups.iter().map(|group| {
+        let (samples, bandwidth, channel) = if side == 0 {
+            (&group.x, group.x_bandwidth, "x")
+        } else {
+            (&group.y, group.y_bandwidth, "y")
+        };
+        gaussian_kde(samples, &grid, bandwidth).map_err(|error| {
+            error.with_prefix(&format!(
+                "marginal: {channel} distribution for {}",
+                group.identity.description(group.collapsed)
+            ))
+        })
+    }))?;
+    Ok((grid, densities))
 }
 
 fn validate_marginal_range<'a>(
@@ -1166,35 +1170,39 @@ fn validate_marginal_range<'a>(
 }
 
 fn ranges_from_groups(
-    chart: &crate::builder::PlotDescription,
+    chart: &PlotDescription,
     groups: &[HueGroup],
 ) -> Result<[(f64, f64); 2], Error> {
-    let mut ranges = [(0.0, 1.0); 2];
-    for (index, spec) in [chart.x_axis_spec(), chart.y_axis_spec()]
-        .into_iter()
-        .enumerate()
-    {
-        let values: fn(&HueGroup) -> &[f64] = if index == 0 {
-            |group| &group.x
-        } else {
-            |group| &group.y
-        };
+    Ok([
+        range_from_groups(chart, groups, 0)?,
+        range_from_groups(chart, groups, 1)?,
+    ])
+}
 
-        let range = crate::data::min_max(
-            groups
-                .iter()
-                .flat_map(|group| values(group).iter().copied()),
-            "marginal",
-        )?;
-        ranges[index] = marginal_display_range(groups.iter().map(values), range, spec)?;
-        validate_marginal_range(
-            groups,
-            ranges[index],
-            values,
-            if index == 0 { "x" } else { "y" },
-        )?;
-    }
-    Ok(ranges)
+fn range_from_groups(
+    chart: &PlotDescription,
+    groups: &[HueGroup],
+    side: usize,
+) -> Result<(f64, f64), Error> {
+    let spec = if side == 0 {
+        chart.x_axis_spec()
+    } else {
+        chart.y_axis_spec()
+    };
+    let values: fn(&HueGroup) -> &[f64] = if side == 0 {
+        |group| &group.x
+    } else {
+        |group| &group.y
+    };
+    let range = crate::data::min_max(
+        groups
+            .iter()
+            .flat_map(|group| values(group).iter().copied()),
+        "marginal",
+    )?;
+    let range = marginal_display_range(groups.iter().map(values), range, spec)?;
+    validate_marginal_range(groups, range, values, if side == 0 { "x" } else { "y" })?;
+    Ok(range)
 }
 
 fn build_groups(

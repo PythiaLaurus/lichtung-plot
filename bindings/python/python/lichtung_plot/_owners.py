@@ -1690,7 +1690,17 @@ class Regression(
         return self
 
 
+class _RegionalDensity(_Handle):
+    __slots__ = ()
+
+    def stat_result(self, *, panel: PanelPath, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> DensityResult:
+        """Prepare density in the selected actual scientific region."""
+        key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
+        return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+
+
 class Marginal(
+    _RegionalDensity,
     _NumericX, _NumericY, _Hue, _Group, _Guides, _Annotations, _Outline,
     _CategoricalScale, _PointAlpha, _FillAlpha, Plot,
 ):
@@ -1698,7 +1708,7 @@ class Marginal(
     __slots__ = ()
 
 
-class Matrix(_Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
+class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 

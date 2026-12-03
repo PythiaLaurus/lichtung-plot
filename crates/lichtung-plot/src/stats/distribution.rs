@@ -174,6 +174,19 @@ pub(crate) fn gaussian_kde(
     Ok(densities)
 }
 
+/// The actual zero-valued endpoints of a closed painted density profile.
+pub(crate) fn closed_density(
+    values: &[f64],
+) -> impl DoubleEndedIterator<Item = f64> + ExactSizeIterator + '_ {
+    values.iter().enumerate().map(|(index, &density)| {
+        if index == 0 || index == values.len() - 1 {
+            0.
+        } else {
+            density
+        }
+    })
+}
+
 /// Strict, scale-robust Scott bandwidth for standalone density plots.
 #[allow(clippy::cast_precision_loss)]
 pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {

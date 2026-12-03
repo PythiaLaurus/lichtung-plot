@@ -348,3 +348,59 @@ fn box_and_violin_results_retain_fences_actual_densities_and_members() {
     run.output().svg(&b).unwrap();
     assert_eq!(std::fs::read(a).unwrap(), std::fs::read(b).unwrap());
 }
+
+#[test]
+fn marginal_and_matrix_results_use_actual_regional_density_domains() {
+    use lichtung_plot::{layout::MarginalRegion, stats::DensityField};
+    let x = NumericValues::new("x", [0., 1., 3., 10., 12.]);
+    let y = NumericValues::new("y", [3., 8., 9., 2., 4.]);
+    let groups = CategoryValues::new("arm", ["a", "a", "a", "b", "b"]).unwrap();
+    let marginal = Plot::marginal(x.clone(), y.clone()).group(groups.clone());
+    let top = PanelPath::root().marginal(MarginalRegion::Top);
+    let right = PanelPath::root().marginal(MarginalRegion::Right);
+    let run = marginal.render_with_results().unwrap();
+    assert_eq!(run.results().len(), 4);
+    for entry in run.results() {
+        assert!(entry.panel() == &top || entry.panel() == &right);
+        let ScientificResult::Density(result) = entry.value() else {
+            panic!("actual regional density")
+        };
+        let prepared = marginal
+            .stat_result_group(entry.panel(), entry.group().unwrap())
+            .unwrap();
+        let DataPayload::Numeric(density) = result.fields().values(DensityField::Density).unwrap()
+        else {
+            panic!("density")
+        };
+        assert!(density.get(0).unwrap().unwrap() > 0.);
+        assert_eq!(result.get_display_density().unwrap().get(0), Some(Some(0.)));
+        assert_eq!(result.display_divisor(), prepared.display_divisor());
+        assert!(result.group_weight().is_none());
+    }
+
+    let matrix = Plot::matrix(vec![x, y]).group(groups);
+    let run = matrix.render_with_results().unwrap();
+    assert_eq!(run.results().len(), 4);
+    for entry in run.results() {
+        assert!(
+            entry.panel() == &PanelPath::root().matrix("x", "x")
+                || entry.panel() == &PanelPath::root().matrix("y", "y")
+        );
+        let ScientificResult::Density(result) = entry.value() else {
+            panic!("actual diagonal density")
+        };
+        let weight = result.group_weight().unwrap();
+        let DataPayload::Numeric(density) = result.fields().values(DensityField::Density).unwrap()
+        else {
+            panic!("density")
+        };
+        assert!([0.6_f64.to_bits(), 0.4_f64.to_bits()].contains(&weight.to_bits()));
+        for (raw, shown) in density
+            .iter()
+            .zip(result.get_display_density().unwrap().iter())
+        {
+            assert_eq!((raw.unwrap() * weight).to_bits(), shown.unwrap().to_bits());
+        }
+        assert_eq!(result.members(0).unwrap().unwrap().entries().len(), 1);
+    }
+}

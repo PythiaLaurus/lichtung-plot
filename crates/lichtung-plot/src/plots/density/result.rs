@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::{
     data::{
-        DataDomainInfo, DataDomainRef, DataPayload, DataRole, ExactInteger, GroupKey,
-        MemberAddress, SourceMembers,
+        DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataRole, ExactInteger,
+        GroupKey, MemberAddress, SourceMembers,
     },
     elements::ElementRef,
     errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
@@ -23,6 +23,16 @@ struct DensityData {
     bandwidth: Option<f64>,
     denominator: Option<ExactInteger>,
     support: (f64, f64),
+    display: Option<DensityDisplayData>,
+}
+
+#[derive(Debug)]
+struct DensityDisplayData {
+    values: crate::NumericValues,
+    divisor: Option<f64>,
+    weight: Option<f64>,
+    common_count: Option<ExactInteger>,
+    domain: DataDomainInfo,
 }
 
 impl DensityResult {
@@ -46,9 +56,32 @@ impl DensityResult {
     pub fn support(&self) -> (f64, f64) {
         self.0.support
     }
+    /// Actual display density operands before projection or theme sizing.
+    /// Closure at zero and common-normalization weighting leave the raw density unchanged.
+    pub fn get_display_density(&self) -> Option<&crate::NumericValues> {
+        self.0.display.as_ref().map(|display| &display.values)
+    }
+    /// Actual shared maximum used as the marginal strip divisor, if applicable.
+    pub fn display_divisor(&self) -> Option<f64> {
+        self.0.display.as_ref().and_then(|display| display.divisor)
+    }
+    /// Actual group fraction used by Matrix common normalization, if applicable.
+    pub fn group_weight(&self) -> Option<f64> {
+        self.0.display.as_ref().and_then(|display| display.weight)
+    }
+    /// Exact total observation count used by common normalization, if applicable.
+    pub fn common_norm_count(&self) -> Option<&ExactInteger> {
+        self.0
+            .display
+            .as_ref()
+            .and_then(|display| display.common_count.as_ref())
+    }
     /// Actual independent scientific result domains.
     pub fn domains(&self) -> &[DataDomainInfo] {
-        self.0.fields.domains()
+        self.0.display.as_ref().map_or_else(
+            || self.0.fields.domains(),
+            |display| std::slice::from_ref(&display.domain),
+        )
     }
     /// Original members of an evaluation node.
     pub fn members(&self, address: impl Into<MemberAddress>) -> Result<Option<SourceMembers>> {
@@ -97,8 +130,29 @@ impl DensityResult {
             (0..values.grid.len()).map(|_| Ok(Some(members.clone()))),
         )?;
         let fields = StatResult::single_domain(owner, group.as_ref(), columns, relations)?;
+        let display = values
+            .display
+            .map(|display| {
+                let values = numeric_column("display_density", display.values.iter().copied())?;
+                let domain =
+                    fields.domains()[0]
+                        .clone()
+                        .with_component(DataComponentInfo::scientific(
+                            "get_display_density",
+                            &DataPayload::Numeric(values.clone()),
+                        )?)?;
+                Ok::<_, Error>(DensityDisplayData {
+                    values,
+                    divisor: display.divisor,
+                    weight: display.weight,
+                    common_count: display.common_count.map(ExactInteger::from),
+                    domain,
+                })
+            })
+            .transpose()?;
         Ok(Self(crate::data::source::source_arc(DensityData {
             fields,
+            display,
             bandwidth: Some(values.bandwidth),
             denominator: Some(values.denominator.into()),
             support: (
@@ -151,6 +205,15 @@ pub(crate) struct DensityValues<'a> {
     pub(crate) densities: &'a [f64],
     pub(crate) bandwidth: f64,
     pub(crate) denominator: usize,
+    pub(crate) display: Option<DensityDisplay<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct DensityDisplay<'a> {
+    pub(crate) values: &'a [f64],
+    pub(crate) divisor: Option<f64>,
+    pub(crate) weight: Option<f64>,
+    pub(crate) common_count: Option<usize>,
 }
 
 impl super::PreparedDensity {
@@ -172,6 +235,7 @@ impl super::PreparedDensity {
                     densities: &curve.densities,
                     bandwidth: capture.bandwidth,
                     denominator: capture.slots.len(),
+                    display: None,
                 },
                 chart,
                 owner,

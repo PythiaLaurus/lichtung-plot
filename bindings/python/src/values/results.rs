@@ -549,6 +549,31 @@ impl PyDensityResult {
         }
     }
 
+    fn get_display_density(&self) -> Option<PyNumericValues> {
+        self.native
+            .get_display_density()
+            .cloned()
+            .map(|native| PyNumericValues { native })
+    }
+
+    #[getter]
+    fn display_divisor(&self) -> Option<f64> {
+        self.native.display_divisor()
+    }
+
+    #[getter]
+    fn group_weight(&self) -> Option<f64> {
+        self.native.group_weight()
+    }
+
+    #[getter]
+    fn common_norm_count(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .common_norm_count()
+            .map(|value| integer_object(py, value))
+            .transpose()
+    }
+
     #[getter]
     fn bandwidth(&self) -> Option<f64> {
         self.native.bandwidth()

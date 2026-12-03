@@ -641,6 +641,14 @@ Owned geometry is directly admissible by the existing supplied renderer.
 Group matching across independently captured components uses complete original
 keys rather than their local rendering tokens.
 
+Marginal and Matrix density results belong to their actual top/right and
+diagonal regions, respectively. Each result retains only the actual variable's
+original member relation. The unmodified scientific density is distinct from
+the marginal closing seam and shared display divisor, and from Matrix's
+common-normalization group weight and weighted density. The independent
+scientific operation selects the actual density region and group; it does not
+require fonts or numeric label formatting.
+
 ### Per-operation cancellation and resource limits
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.
