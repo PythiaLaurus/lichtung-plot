@@ -38,6 +38,26 @@ the reduced mathematical ratio. Spacing resolves against the owning text role,
 not root dimensions or approximate `as_f64` inspection. A Shared guide's chrome
 uses Canvas, while source mark appearance remains Plot-owned.
 
+Built-in legends are frameless, and heatmap value cells and annotated missing
+rows omit their ordinary outlines. To restore the 0.1.0 appearance explicitly:
+
+```rust
+use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
+let base = Theme::publication();
+let frame = LegendFrameTheme::new(
+    Color::rgba(255, 255, 255, 204),
+    Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
+    RelativeSpacing::ratio(2, 11)?,
+)?;
+let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?;
+let cells = base.marks().get_cells().clone()
+    .cell_outline(Some(outline.clone()))?.missing_row_outline(Some(outline))?;
+let theme = base.customize()
+    .legend(base.legend().clone().frame(Some(frame))?)
+    .marks(base.marks().clone().cells(cells)?)
+    .build()?;
+```
+
 ### Color and exact paint
 
 Data mappings use opaque OpaqueColor; exact/role paint uses RGBA Color with

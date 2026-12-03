@@ -24,6 +24,106 @@ fn chart(data: &HeatmapData) -> Plot<lichtung_plot::kind::Heatmap> {
     Plot::heatmap(data.column.clone(), data.row.clone(), data.value.clone()).size(560, 360)
 }
 
+#[test]
+fn default_cell_and_merged_row_outlines_are_absent_but_highlights_and_missing_keys_remain() {
+    use lichtung_plot::{
+        plots::HeatmapNullRowAnnotation, theme::OutlineTheme, BooleanValues, Color, Theme,
+    };
+
+    let data = HeatmapData::new(
+        CategoryValues::new("column", ["A", "B", "C", "A", "B", "C"]).unwrap(),
+        CategoryValues::new(
+            "row",
+            [
+                "Observed", "Observed", "Observed", "Absent", "Absent", "Absent",
+            ],
+        )
+        .unwrap(),
+        NumericValues::nullable("value", [Some(1.0), Some(2.0), None, None, None, None]),
+    );
+    let configure = |plot: Plot<lichtung_plot::kind::Heatmap>| {
+        plot.size(800, 500)
+            .highlight_cells(BooleanValues::new(
+                "highlight",
+                [true, false, false, false, false, false],
+            ))
+            .heatmap_null_row_annotation(
+                HeatmapNullRowAnnotation::new("Absent", "No observations").unwrap(),
+            )
+    };
+    let default = render(&data, configure).unwrap();
+    let cells = |svg: &str| {
+        clipped_marks(svg)
+            .lines()
+            .filter(|line| line.starts_with("<polygon"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let default_cells = cells(&default);
+    assert_eq!(default_cells.len(), 4);
+    assert_eq!(
+        default_cells
+            .iter()
+            .filter(|line| line.contains("stroke-width=\"2.5\""))
+            .count(),
+        1
+    );
+    assert_eq!(
+        default_cells
+            .iter()
+            .filter(|line| line.contains("stroke-width=\"0.5\""))
+            .count(),
+        0
+    );
+    assert!(default.contains(">No observations</text>"));
+    assert!(default.contains(">Missing</text>"));
+    assert_eq!(
+        clipped_marks(&default)
+            .matches("stroke=\"#787878\"")
+            .count(),
+        2
+    );
+    assert!(default
+        .lines()
+        .any(|line| line.contains("fill=\"#E0E0E0\"") && line.contains("stroke=\"#787878\"")));
+
+    let theme = Theme::publication();
+    let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5).unwrap();
+    let marks = theme
+        .marks()
+        .clone()
+        .cells(
+            theme
+                .marks()
+                .get_cells()
+                .clone()
+                .cell_outline(Some(outline.clone()))
+                .unwrap()
+                .missing_row_outline(Some(outline))
+                .unwrap(),
+        )
+        .unwrap();
+    let restored = theme.customize().marks(marks).build().unwrap();
+    let svg = render(&data, |plot| configure(plot).theme(restored)).unwrap();
+    let restored_cells = cells(&svg);
+    assert_eq!(restored_cells.len(), 4);
+    assert_eq!(
+        restored_cells
+            .iter()
+            .filter(|line| line.contains("stroke-width=\"0.5\""))
+            .count(),
+        3
+    );
+    assert_eq!(
+        restored_cells
+            .iter()
+            .filter(|line| line.contains("stroke-width=\"2.5\""))
+            .count(),
+        1
+    );
+    assert_eq!(clipped_marks(&svg).matches("stroke=\"#787878\"").count(), 2);
+}
+
 fn render(
     data: &HeatmapData,
     configure: impl FnOnce(Plot<lichtung_plot::kind::Heatmap>) -> Plot<lichtung_plot::kind::Heatmap>,

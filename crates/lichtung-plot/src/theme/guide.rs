@@ -185,12 +185,7 @@ impl LegendTheme {
             RelativeSpacing::ratio(40, 11)?,
             RelativeSpacing::ratio(160, 11)?,
         )?;
-        let frame = LegendFrameTheme::new(
-            Color::rgba(255, 255, 255, 204),
-            Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
-            RelativeSpacing::ratio(2, 11)?,
-        )?;
-        Self::new(spacing, lengths, Some(frame))
+        Self::new(spacing, lengths, None)
     }
     /// Construct complete spacing, continuous lengths and an optional container frame.
     pub fn new(

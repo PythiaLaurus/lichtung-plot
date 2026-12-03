@@ -53,6 +53,32 @@ def test_named_line_patterns_are_shared_by_theme_interaction_and_guides(tmp_path
     assert 'stroke-dasharray="3 2"' in path.with_suffix(".svg").read_text()
 
 
+def test_builtin_frame_and_cell_defaults_can_be_restored():
+    for factory in (lp.Theme.publication, lp.Theme.nature, lp.Theme.science, lp.Theme.chi):
+        theme = factory()
+        assert theme.legend.frame is None
+        assert theme.marks.cells.cell_outline is None
+        assert theme.marks.cells.missing_row_outline is None
+        assert theme.marks.cells.missing_key_outline is not None
+    base = lp.Theme.publication()
+    outline = lp.theme.OutlineTheme(color=lp.Color(255, 255, 255), width=0.5)
+    frame = lp.theme.LegendFrameTheme(
+        fill=lp.Color(255, 255, 255, alpha=204),
+        outline=lp.theme.OutlineTheme(color=lp.Color(200, 200, 200), width=1.0),
+        radius=lp.layout.RelativeSpacing.ratio(2, 11),
+    )
+    restored = base.copy_with(
+        legend=base.legend.copy_with(frame=frame),
+        marks=base.marks.copy_with(cells=base.marks.cells.copy_with(
+            cell_outline=outline, missing_row_outline=outline,
+        )),
+    )
+    assert restored.legend.frame == frame
+    assert restored.marks.cells.cell_outline == outline
+    assert restored.marks.cells.missing_row_outline == outline
+    assert base.legend.frame is None
+
+
 def _holder_ids(value):
     return [
         id(root) for root in gc.get_referents(value)

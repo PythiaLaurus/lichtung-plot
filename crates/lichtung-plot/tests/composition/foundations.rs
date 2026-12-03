@@ -113,6 +113,71 @@ fn native_theme_scope_restores_on_unwind_and_is_thread_local() {
 }
 
 #[test]
+fn built_in_legends_are_frameless_and_explicit_frames_work_in_both_canvas_policies() {
+    use lichtung_plot::{
+        guides::CanvasLegendPolicy,
+        layout::RelativeSpacing,
+        theme::{LegendFrameTheme, OutlineTheme},
+        Color,
+    };
+
+    for theme in [
+        Theme::publication(),
+        Theme::nature(),
+        Theme::science(),
+        Theme::chi(),
+    ] {
+        assert!(theme.legend().get_frame().is_none());
+        assert!(theme.marks().get_cells().get_cell_outline().is_none());
+        assert!(theme
+            .marks()
+            .get_cells()
+            .get_missing_row_outline()
+            .is_none());
+        assert!(theme
+            .marks()
+            .get_cells()
+            .get_missing_key_outline()
+            .is_some());
+    }
+    let publication = Theme::publication();
+    let frame = LegendFrameTheme::new(
+        Color::rgb(231, 241, 251),
+        Some(OutlineTheme::new(Color::rgb(13, 17, 19), 1.0).unwrap()),
+        RelativeSpacing::ratio(2, 11).unwrap(),
+    )
+    .unwrap();
+    let framed = publication
+        .customize()
+        .legend(publication.legend().clone().frame(Some(frame)).unwrap())
+        .build()
+        .unwrap();
+    let plot =
+        context_plot().hue(CategoryValues::new("treatment", ["Control", "Treated"]).unwrap());
+    let page = Canvas::grid(1, 2)
+        .unwrap()
+        .size(1600, 700)
+        .panel(0, 0, plot.clone())
+        .unwrap()
+        .panel(0, 1, plot)
+        .unwrap();
+    for (policy, count) in [
+        (CanvasLegendPolicy::PerPlot, 2),
+        (CanvasLegendPolicy::Shared, 1),
+    ] {
+        let page = page.clone().legend_policy(policy);
+        let default = render_canvas(&page, "frameless").unwrap();
+        assert_eq!(default.matches(">Control</text>").count(), count);
+        assert_eq!(default.matches(">Treated</text>").count(), count);
+        assert!(!default.contains(" rx=\""));
+        let explicit = render_canvas(page.theme(framed.clone()), "explicit-frame").unwrap();
+        assert_eq!(explicit.matches(">Control</text>").count(), count);
+        assert_eq!(explicit.matches("fill=\"#E7F1FB\"").count(), count);
+        assert_eq!(explicit.matches("stroke=\"#0D1113\"").count(), count);
+    }
+}
+
+#[test]
 fn active_custom_font_roles_are_required_while_unused_preferences_are_not() {
     let base = Theme::publication();
     let title = base

@@ -150,6 +150,28 @@ theme = base.copy_with(
 )
 ```
 
+The four built-in themes now omit normal legend frames and heatmap cell and
+merged-missing-row outlines. Restore the 0.1.0 appearance explicitly:
+
+```python
+from lichtung_plot import Color, Theme
+from lichtung_plot.layout import RelativeSpacing
+from lichtung_plot.theme import LegendFrameTheme, OutlineTheme
+
+base = Theme.publication()
+frame = LegendFrameTheme(
+    fill=Color(255, 255, 255, alpha=204),
+    outline=OutlineTheme(color=Color(200, 200, 200), width=1.0),
+    radius=RelativeSpacing.ratio(2, 11),
+)
+outline = OutlineTheme(color=Color(255, 255, 255), width=0.5)
+cells = base.marks.cells.copy_with(cell_outline=outline, missing_row_outline=outline)
+theme = base.copy_with(
+    legend=base.legend.copy_with(frame=frame),
+    marks=base.marks.copy_with(cells=cells),
+)
+```
+
 Values derive through keyword-only `copy_with`, without mutable nested handles.
 Omission retains a field; `None` clears only fields that admit it. An optional
 branch reader, such as `DataOutlineTheme.fixed_stroke`, does not make that branch's

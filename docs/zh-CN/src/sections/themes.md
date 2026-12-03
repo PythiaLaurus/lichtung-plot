@@ -32,6 +32,26 @@ RelativeSpacing::new 保留精确二进制有理数，`ratio(u32,u32)` 保留约
 间距相对自己的文本角色解析，不依赖根尺寸或近似 `as_f64` 查看值。
 Shared 图例外框使用 Canvas，来源图元外观仍由 Plot 拥有。
 
+内置主题默认无图例外框，热图值格及已标注的整缺值行默认无普通描边。
+可显式恢复 0.1.0 的外观：
+
+```rust
+use lichtung_plot::{Color, Theme, layout::RelativeSpacing, theme::{LegendFrameTheme, OutlineTheme}};
+let base = Theme::publication();
+let frame = LegendFrameTheme::new(
+    Color::rgba(255, 255, 255, 204),
+    Some(OutlineTheme::new(Color::rgb(200, 200, 200), 1.0)?),
+    RelativeSpacing::ratio(2, 11)?,
+)?;
+let outline = OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?;
+let cells = base.marks().get_cells().clone()
+    .cell_outline(Some(outline.clone()))?.missing_row_outline(Some(outline))?;
+let theme = base.customize()
+    .legend(base.legend().clone().frame(Some(frame))?)
+    .marks(base.marks().clone().cells(cells)?)
+    .build()?;
+```
+
 ### 颜色映射与精确画笔
 
 数据映射使用不透明的 OpaqueColor；精确／角色画笔使用带独立 alpha 的 RGBA Color。

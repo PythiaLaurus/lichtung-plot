@@ -334,6 +334,9 @@ Inner summary is opaque white. Present neutral/fixed strokes and cell/missing
 paints are constructed explicitly in `crates/lichtung-plot/src/theme/resolved.rs`, not inferred late
 from another equal-valued component. Point/fill/stroke data-alpha attachments and
 their actual component census are specified in property ownership.
+Built-in heatmap value cells and annotated merged missing rows have no normal
+outline. Their independent highlight outline, missing-cell cross and missing-key
+outline remain present.
 
 ## Axis, Guide And Composition Components
 
@@ -384,9 +387,11 @@ Let P(p,m) denote exact represented binary64 p divided exactly by integer m.
 | title_gap | legend_title em | P(7.8,12) |
 | glyph_edge_padding | legend_label em | represented 0.2 |
 | GradientLengths minimum / preferred | legend_label em | 40/11 hard; 160/11 preference |
-| LegendFrameTheme radius | legend_label em | 2/11 |
+| LegendFrameTheme radius | legend_label em | explicit when a frame exists |
 
-Built-in frame fill is white/alpha 204 with opaque (200,200,200) outline width 1.
+The four built-in LegendThemes have no container frame or fill. Their measured
+padding and key/label relationships remain active for local and shared guides.
+Explicit LegendFrameTheme values retain complete independent fill and outline.
 Horizontal edge inset is padding; vertical inset is padding+glyph_edge_padding
 once per outer edge, never per section. Exact represented 8.8 plus represented 0.2
 times 11 has placement 11264 and hard 11265 quanta. Do not round its composite via

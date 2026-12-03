@@ -371,9 +371,9 @@ impl MarkTheme {
             )?,
             CellMarkRoles::new(
                 255,
-                Some(OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?),
+                None,
                 Color::rgb(224, 224, 224),
-                Some(OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?),
+                None,
                 Some(OutlineTheme::new(Color::rgb(120, 120, 120), 0.8)?),
                 StrokeTheme::new(Color::rgb(120, 120, 120), 1.0, LinePattern::Solid)?,
                 relative(0.16)?,

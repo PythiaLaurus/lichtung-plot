@@ -25,6 +25,9 @@
 - Replace both heatmap highlight setters with `highlight_cells` on all
   frontends. Python `y_labels` now also accepts the former `row_labels`
   input modes, retaining the original rectangular axis identities.
+- Built-in themes draw legends without a container background or outline, and
+  heatmap cells and annotated missing rows without normal outlines. Explicit
+  frames, outlines, highlights, missing keys and missing crosses stay available.
 - Plot, Canvas and both Rust adapters can freeze an Output using `render()`
   without writing a file. Python Plot and Canvas also expose `preflight()`.
 - Python `svg_preserve_text(path)` becomes `svg(path, preserve_text=True)`.
