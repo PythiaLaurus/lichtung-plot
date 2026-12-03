@@ -790,7 +790,7 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
     with pytest.raises(lp.DataError):
         marginal.stat_result(panel=PanelPath.root().marginal(MarginalRegion.JOINT))
 
-    matrix = lp.matrix(table, variables=lp.cols[a, b], group="arm").source_rows([10, 20, 30, 40, 50]).size(1200, 1000)
+    matrix = lp.matrix(table, variables=lp.cols[a, b], group="arm").source_rows([10, 20, 30, 40, 50])
     run = matrix.render_with_results()
     expected_panels = [PanelPath.root().matrix(key, key) for key in (a, b)]
     assert [entry.panel for entry in run.results] == [expected_panels[0]] * 2 + [expected_panels[1]] * 2
@@ -817,7 +817,7 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     from lichtung_plot.stats import SummaryField as F
     point = lp.point_interval(category=[" A ", "B"], estimate=[2., None],
                               lower=[1., None], upper=[4., None]).estimate_status(["estimated", "not_estimable"])
-    point.source_rows([80, 40]).category_order(["B", "A"]).size(600, 400)
+    point.source_rows([80, 40]).category_order(["B", "A"])
     result = point.stat_result()
     assert list(result.values(F.X)) == ["B", " A "]
     assert list(result.values(F.ESTIMATE)) == [None, 2.]
@@ -829,7 +829,7 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
 
     forest = lp.forest(term=["effect", "missing"], estimate=[2., None],
                        lower=[1., None], upper=[4., None], reference=1.).scale("log10")
-    forest.estimate_status(["estimated", "not_estimable"]).size(600, 400)
+    forest.estimate_status(["estimated", "not_estimable"])
     r = forest.render_with_results().results[0].value
     assert list(r.values(F.ESTIMATE)) == [2., None]
     assert list(r.values(F.LOWER)) == [1., None]

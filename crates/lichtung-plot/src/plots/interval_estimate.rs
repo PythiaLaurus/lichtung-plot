@@ -134,6 +134,75 @@ impl PreparedEstimate {
             .count() as u128
     }
 
+    fn unavailable_text(
+        &self,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+        detail_indices: &[usize],
+    ) -> Result<Option<ResolvedTextPlan>, Error> {
+        let appearance =
+            crate::text::TextAppearance::from(&theme.typography.annotations.estimate_detail)
+                .layout(theme.text_layouts.estimate.as_ref());
+        if !self
+            .estimates
+            .iter()
+            .enumerate()
+            .any(|(index, row)| row.is_none() && appearance.includes(index, detail_indices))
+        {
+            return Ok(None);
+        }
+        Ok(Some(theme.measure_appearance_text(
+            NOT_ESTIMABLE_TEXT,
+            appearance,
+            PhysicalTextAlignment::Center,
+            "estimate unavailable category intrinsic",
+        )?))
+    }
+
+    pub(crate) fn preferred_unavailable_width(
+        &self,
+        registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+        theme: &crate::text::TextRequestContext<'_, '_>,
+    ) -> Result<f64, Error> {
+        let indices = crate::data::source::collect_source(
+            self.text_occurrences()
+                .filter(|(_, _, significance)| !*significance)
+                .map(|(index, _, _)| Ok(index)),
+        )?;
+        let Some(text) = self.unavailable_text(theme, &indices)? else {
+            return Ok(0.);
+        };
+        if !requires_unavailable_clearance(&text) {
+            return Ok(0.);
+        }
+        let spacing = theme
+            .annotations
+            .get_estimates()
+            .lengths(theme.typography.annotations.estimate_detail.get_font_size())?;
+        let width = text.occupied_size().0;
+        let range = registered.axes.ranges()[0];
+        if self
+            .reference
+            .is_some_and(|value| (range.0..=range.1).contains(&value))
+        {
+            let guide_ink = crate::render::geometry::line_ink_width(&estimate_reference_style(
+                registered.source,
+                theme,
+            ))?;
+            if guide_ink > 0. {
+                // A natural preference gives either actual side sufficient
+                // room, even when automatic ticks move the reference during
+                // feedback. Fixed-size assignments still use the exact side fit.
+                return spacing
+                    .panel_inset
+                    .horizontal()
+                    .add_pixels(2. * width + guide_ink)?
+                    .add_length(&spacing.guide_clearance.times(2))
+                    .pixels_rounded(crate::layout::kernel::SpatialRounding::Ceil);
+            }
+        }
+        spacing.panel_inset.width_with_content(width)
+    }
+
     /// The category axis retains unavailable rows but does not fabricate a
     /// numeric estimate or painted interval for any such slot.
     #[expect(
@@ -153,15 +222,7 @@ impl PreparedEstimate {
             ));
         }
 
-        let mut available = false;
-        let mut unavailable = false;
-        for row in &self.estimates {
-            if row.is_some() {
-                available = true;
-            } else {
-                unavailable = true;
-            }
-        }
+        let available = self.estimates.iter().any(Option::is_some);
         let mut numeric = 0.0_f64;
         let mut pitch = 1.0_f64 / 1024.0;
         if available {
@@ -189,24 +250,17 @@ impl PreparedEstimate {
                 .filter(|(_, _, significance)| !*significance)
                 .map(|(index, _, _)| Ok(index)),
         )?;
-        if unavailable
-            && self.estimates.iter().enumerate().any(|(index, row)| {
-                row.is_none()
-                    && crate::text::TextAppearance::from(
-                        &theme.typography.annotations.estimate_detail,
-                    )
-                    .layout(theme.text_layouts.estimate.as_ref())
-                    .includes(index, &detail_indices)
-            })
-        {
-            let text = theme.measure_appearance_text(
-                NOT_ESTIMABLE_TEXT,
-                crate::text::TextAppearance::from(&theme.typography.annotations.estimate_detail)
-                    .layout(theme.text_layouts.estimate.as_ref()),
-                PhysicalTextAlignment::Center,
-                "estimate unavailable category intrinsic",
-            )?;
+        let mut unavailable_width = 0.;
+        if let Some(text) = self.unavailable_text(theme, &detail_indices)? {
             pitch = pitch.max(text.occupied_size().1);
+            if requires_unavailable_clearance(&text) {
+                unavailable_width = theme
+                    .annotations
+                    .get_estimates()
+                    .lengths(theme.typography.annotations.estimate_detail.get_font_size())?
+                    .panel_inset
+                    .width_with_content(text.occupied_size().0)?;
+            }
         }
         if !self.adjacent.is_empty() && self.adjacent.len() != self.estimates.len() {
             return Err(Error::Render(
@@ -273,11 +327,11 @@ impl PreparedEstimate {
             ));
         }
         Ok((
-            if registered.raw_windows()[0].is_none() {
+            unavailable_width.max(if registered.raw_windows()[0].is_none() {
                 numeric
             } else {
                 0.0
-            },
+            }),
             height,
         ))
     }
@@ -588,6 +642,30 @@ pub(crate) fn estimate_data_range<'a>(
         })
 }
 
+fn requires_unavailable_clearance(plan: &ResolvedTextPlan) -> bool {
+    !plan.lines.is_empty()
+        && !plan.request.as_ref().is_some_and(|request| {
+            request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
+                || request
+                    .instructions()
+                    .overflow
+                    .as_ref()
+                    .is_some_and(|overflow| overflow.failure != crate::text::TextFailure::Error)
+        })
+}
+
+fn estimate_reference_style(
+    chart: &PlotDescription,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+) -> LineStyle {
+    let references = theme.marks.get_strokes().get_references();
+    if chart.kind() == crate::plots::PlotKind::PointInterval {
+        references.get_point_interval_reference().backend_style()
+    } else {
+        references.get_estimate_reference().backend_style()
+    }
+}
+
 fn plan_not_estimable(
     theme: &crate::text::TextRequestContext<'_, '_>,
     appearance: &crate::theme::TextTheme,
@@ -609,16 +687,7 @@ fn plan_not_estimable(
             scope,
             occurrence,
         ))?;
-    if text_plan.lines.is_empty()
-        || text_plan.request.as_ref().is_some_and(|request| {
-            request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
-                || request
-                    .instructions()
-                    .overflow
-                    .as_ref()
-                    .is_some_and(|overflow| overflow.failure != crate::text::TextFailure::Error)
-        })
-    {
+    if !requires_unavailable_clearance(&text_plan) {
         return Ok((
             text_plan,
             f64::midpoint(
@@ -1014,21 +1083,7 @@ fn project(
         .filter(|value| *value >= x_range.0 && *value <= x_range.1)
         .map(|value| layout.projection.project(value, 0.0).0);
     let significance = theme.effective_significance(chart.significance_mark_style_override())?;
-    let reference_style = if point_interval {
-        theme
-            .marks
-            .get_strokes()
-            .get_references()
-            .get_point_interval_reference()
-            .backend_style()
-    } else {
-        theme
-            .marks
-            .get_strokes()
-            .get_references()
-            .get_estimate_reference()
-            .backend_style()
-    };
+    let reference_style = estimate_reference_style(chart, theme);
     let detail_role = &theme.typography.annotations.estimate_detail;
     let detail_label = crate::theme::TextTheme::new(
         crate::data::source::copy_font_stack(detail_role.get_stack())?,

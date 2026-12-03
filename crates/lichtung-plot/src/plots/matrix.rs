@@ -161,6 +161,37 @@ impl PreparedMatrixAxes {
     }
 }
 
+fn matrix_track_minimum(
+    label: &str,
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    point: (f64, f64),
+    ink: (f64, f64),
+) -> Result<(f64, f64), Error> {
+    let column = layout::fit::intrinsic_widths(
+        theme,
+        label,
+        crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
+            .layout(theme.text_layouts.matrix[1].as_ref()),
+        "matrix variable label",
+    )?
+    .0;
+    let row = layout::fit::intrinsic_widths(
+        theme,
+        label,
+        crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
+            .layout(theme.text_layouts.matrix[0].as_ref()),
+        "matrix row variable label",
+    )?
+    .0;
+    // Both axis titles and scientific marks occupy the inset projection,
+    // not the outer track. Reserve the same actual polygon outline clearance
+    // that measure() removes from each side.
+    Ok((
+        column.max(point.0).max(1.0 / 1024.0) + 2.0 * (ink.0 + 2.0 / 1024.0),
+        row.max(point.1).max(1.0 / 1024.0) + 2.0 * (ink.1 + 2.0 / 1024.0),
+    ))
+}
+
 /// Prepared variable count determines the number of cells, including empty
 /// off-diagonal cells. Painted primary points and diagonal density outlines
 /// determine the hard area of each variable's native tracks.
@@ -185,15 +216,8 @@ pub(crate) fn intrinsic_body_minimum(
         .expect("native Matrix axes")
         .0;
     let n = variables.len();
-    let (out_x, out_y) = prepared.density_ink(theme)?;
-    let mut cell = (
-        (2.0 * out_x).max(1.0 / 1024.0),
-        (2.0 * out_y).max(1.0 / 1024.0),
-    );
-
+    let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
-    cell.0 = cell.0.max(point.0);
-    cell.1 = cell.1.max(point.1);
     let mut width = 0.0;
     let mut height = 0.0;
     for source in variables {
@@ -202,24 +226,9 @@ pub(crate) fn intrinsic_body_minimum(
             .get()
             .expect("prepared variable label")
             .as_str();
-        let column = crate::layout::fit::intrinsic_widths(
-            theme,
-            label,
-            crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                .layout(theme.text_layouts.matrix[1].as_ref()),
-            "matrix variable label",
-        )?
-        .0;
-        let row = crate::layout::fit::intrinsic_widths(
-            theme,
-            label,
-            crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                .layout(theme.text_layouts.matrix[0].as_ref()),
-            "matrix row variable label",
-        )?
-        .0;
-        width += cell.0.max(column);
-        height += cell.1.max(row);
+        let (column, row) = matrix_track_minimum(label, theme, point, ink)?;
+        width += column;
+        height += row;
     }
     let gaps = theme.matrix_gaps()?;
     let count = n.saturating_sub(1) as f64;
@@ -607,30 +616,9 @@ pub(crate) fn measure(
             .get()
             .expect("prepared variable label")
             .as_str();
-        let hard = layout::fit::intrinsic_widths(
-            theme,
-            label,
-            crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                .layout(theme.text_layouts.matrix[1].as_ref()),
-            "matrix variable label",
-        )?
-        .0;
-        let x = layout::kernel::ceil_spatial_quanta(
-            hard.max(point.0).max(2.0 * ink.0).max(1.0 / 1024.0),
-        )?;
-        let y = layout::kernel::ceil_spatial_quanta(
-            layout::fit::intrinsic_widths(
-                theme,
-                label,
-                crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
-                    .layout(theme.text_layouts.matrix[0].as_ref()),
-                "matrix row variable label",
-            )?
-            .0
-            .max(point.1)
-            .max(2.0 * ink.1)
-            .max(1.0 / 1024.0),
-        )?;
+        let (width, height) = matrix_track_minimum(label, theme, point, ink)?;
+        let x = layout::kernel::ceil_spatial_quanta(width)?;
+        let y = layout::kernel::ceil_spatial_quanta(height)?;
         let preferred =
             layout::kernel::ceil_spatial_quanta(12.0 * theme.typography.axes.tick_label.font_size)?
                 .max(x)

@@ -57,9 +57,12 @@ pub(crate) fn categorical_preference(
             $marks
         }};
     }
+    let mut preferred_width = hard.0;
     let (axis, slots, primary_marks) = match plot.kind() {
         PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest => {
             let marks = family!("estimate preference lacks preparation", "Estimate", F::Estimate { marks, .. } => marks);
+            preferred_width =
+                preferred_width.max(marks.preferred_unavailable_width(registered, theme)?);
             (
                 crate::layout::AxisSide::Left,
                 registered
@@ -170,7 +173,8 @@ pub(crate) fn categorical_preference(
     } else {
         let height = i128::from(hard_y).max(category_span);
         (
-            i128::from(hard_x).max(i128::from(ceil_ratio(height * 4, 3)?)),
+            i128::from(crate::layout::kernel::ceil_spatial_quanta(preferred_width)?)
+                .max(i128::from(ceil_ratio(height * 4, 3)?)),
             height,
         )
     };
