@@ -1,19 +1,19 @@
 //! Typed caller-computed results through the original standalone producers.
 
-use lichtung_plot::{self as core, kind};
-use lichtung_plot_ndarray as nd;
-use lichtung_plot_polars as pl;
-use ndarray::{Array1, ArrayView1};
-use polars_core::prelude::{Column, DataFrame};
+use lichtung_plot::{
+    self as core,
+    data::{DataSourceInfo, KeyValues, RawKey, RawKeyValues},
+    kind,
+};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString, PyTuple};
 
-use super::array::Role;
-use super::binding::{self, Source};
+use super::array::{self, Role};
+use super::binding::{self, Selected, Source};
 use super::columns::{self, Scalar};
 use super::families;
-use super::{Config, InputRoots, Prepared};
+use super::{pandas, Config, InputRoots, Prepared};
 
 type Input<'a, 'py> = &'a Bound<'py, PyAny>;
 
@@ -154,28 +154,25 @@ fn validate_marks(args: &ResultMarksArgs<'_, '_>, unset: &Bound<'_, PyAny>) -> P
     )])
 }
 
-fn literal_pair(value: &Bound<'_, PyAny>, name: &str) -> PyResult<(String, String)> {
-    let pair = value
-        .cast::<PyTuple>()
-        .map_err(|_| PyTypeError::new_err(format!("{name} requires a pair of literal strings")))?;
-    if pair.len() != 2 {
-        return Err(PyTypeError::new_err(format!(
-            "{name} requires a pair of literal strings"
-        )));
-    }
-    Ok((pair.get_item(0)?.extract()?, pair.get_item(1)?.extract()?))
-}
-
 fn target_form<'a, 'py>(
     args: ResultTargetArgs<'a, 'py>,
     unset: &Bound<'py, PyAny>,
 ) -> PyResult<Target<Input<'a, 'py>>> {
     if !args.value.is(unset) {
-        let target = if args.value.is_instance_of::<PyString>() {
-            core::elements::SignificanceTarget::category(args.value.extract::<String>()?)
+        use crate::values::{data::capture_key, significance::PySignificanceTarget};
+        use core::elements::SignificanceTarget;
+        let target = if let Ok(target) = args.value.extract::<PyRef<'_, PySignificanceTarget>>() {
+            target.native.clone()
+        } else if let Ok(pair) = args.value.cast::<PyTuple>() {
+            if pair.len() != 2 {
+                return Err(PyTypeError::new_err("a category/series target requires a pair; use SignificanceTarget.category for a tuple key"));
+            }
+            SignificanceTarget::category_series(
+                capture_key(&pair.get_item(0)?)?,
+                capture_key(&pair.get_item(1)?)?,
+            )
         } else {
-            let (category, series) = literal_pair(args.value, "target value")?;
-            core::elements::SignificanceTarget::category_series(category, series)
+            SignificanceTarget::category(capture_key(args.value)?)
         };
         Ok(Target::Literal(target))
     } else if !args.series.is(unset) && !args.series.is_none() {
@@ -273,12 +270,7 @@ fn scope_form<'a, 'py>(
     }
     if facet {
         families::required(&[("facet", args.facet)])?;
-        let cell = if args.facet.is_instance_of::<PyString>() {
-            core::layout::FacetCell::single(args.facet.extract::<String>()?)
-        } else {
-            let (row, column) = literal_pair(args.facet, "facet")?;
-            core::layout::FacetCell::grid(row, column)
-        };
+        let cell = crate::values::data::access::parse_facet_cell(args.facet)?;
         Ok(Scope::Literal(cell))
     } else if split {
         families::required(&[("split", args.split)])?;
@@ -295,8 +287,16 @@ fn scope_form<'a, 'py>(
 }
 
 enum LookupSource<'py> {
-    Main,
+    Main(Option<Source<'py>>),
     Independent(Option<Source<'py>>),
+}
+
+impl<'py> LookupSource<'py> {
+    fn source(&self) -> Option<&Source<'py>> {
+        match self {
+            Self::Main(source) | Self::Independent(source) => source.as_ref(),
+        }
+    }
 }
 
 struct Variable {
@@ -312,7 +312,6 @@ struct Lookup<'py> {
     roots: InputRoots,
     aliases: Vec<(String, String)>,
     variables: Vec<Variable>,
-    source_fields: Vec<(usize, usize)>,
     source_polars: Option<bool>,
     direct_polars: bool,
 }
@@ -320,18 +319,7 @@ struct Lookup<'py> {
 impl<'py> Lookup<'py> {
     fn new(py: Python<'py>, args: ResultSourceArgs<'_, 'py>, roots: &InputRoots) -> PyResult<Self> {
         let (source, local_roots, source_polars) = match args {
-            ResultSourceArgs::Main => (
-                LookupSource::Main,
-                InputRoots {
-                    source: roots.source.as_ref().map(|source| source.clone_ref(py)),
-                    source_ref: roots
-                        .source_ref
-                        .as_ref()
-                        .map(lichtung_plot::data::DataSourceRef::recapture),
-                    ..InputRoots::default()
-                },
-                None,
-            ),
+            ResultSourceArgs::Main => (LookupSource::Main(None), roots.stage(py)?, None),
             ResultSourceArgs::Independent(data) => {
                 let (source, roots) = families::context(data)?;
                 let polars = source
@@ -345,10 +333,27 @@ impl<'py> Lookup<'py> {
             roots: local_roots,
             aliases: Vec::new(),
             variables: Vec::new(),
-            source_fields: Vec::new(),
             source_polars,
             direct_polars: false,
         })
+    }
+
+    fn select(&mut self, value: &Bound<'py, PyAny>) -> PyResult<Option<Selected>> {
+        match &mut self.source {
+            LookupSource::Main(slot @ None) => {
+                if let Some((source, selected)) = binding::fresh(&self.roots, value)? {
+                    self.source_polars = Some(matches!(&source, Source::Polars { .. }));
+                    *slot = Some(source);
+                    Ok(Some(selected))
+                } else {
+                    Ok(None)
+                }
+            }
+            LookupSource::Main(Some(source)) | LookupSource::Independent(Some(source)) => {
+                source.resolve(value)
+            }
+            LookupSource::Independent(None) => Ok(None),
+        }
     }
 
     fn scalar(
@@ -357,60 +362,130 @@ impl<'py> Lookup<'py> {
         role: Role,
         name: &'static str,
     ) -> PyResult<usize> {
-        let selected = match &self.source {
-            LookupSource::Main => {
-                // No retained-source discovery for direct variables or literals.
-                if let Some((source, selected)) = binding::fresh(&self.roots, value)? {
-                    self.source_polars = Some(matches!(&source, Source::Polars { .. }));
-                    Some((
-                        Scalar::selected(
-                            &source,
-                            &selected,
-                            role,
-                            name,
-                            &mut self.roots,
-                            &mut self.aliases,
-                        )?,
-                        None,
-                    ))
-                } else {
-                    None
-                }
-            }
-            LookupSource::Independent(Some(source)) => {
-                if let Some(selected) = source.resolve(value)? {
-                    let scalar = Scalar::selected(
-                        source,
-                        &selected,
-                        role,
-                        name,
-                        &mut self.roots,
-                        &mut self.aliases,
-                    )?;
-                    Some((scalar, Some(selected.indices[0])))
-                } else {
-                    None
-                }
-            }
-            LookupSource::Independent(None) => None,
+        let selected = if let Some(selected) = self.select(value)? {
+            Some(Scalar::selected(
+                self.source.source().expect("selected result source"),
+                &selected,
+                role,
+                name,
+                &mut self.roots,
+                &mut self.aliases,
+            )?)
+        } else {
+            None
         };
-        let (scalar, field) = if let Some(selected) = selected {
-            selected
+        let scalar = if let Some(scalar) = selected {
+            scalar
         } else {
             self.direct_polars |= columns::polars_route(None, &[value])?;
-            (
-                Scalar::prepare(None, value, role, name, &mut self.roots, &mut self.aliases)?,
-                None,
-            )
+            Scalar::prepare(None, value, role, name, &mut self.roots, &mut self.aliases)?
         };
         let slot = self.variables.len();
         self.variables.push(Variable { scalar, role, name });
-        if let Some(field) = field {
-            if !self.source_fields.iter().any(|&(known, _)| known == field) {
-                self.source_fields.push((field, slot));
-            }
-        }
         Ok(slot)
+    }
+
+    fn keys(&mut self, value: &Bound<'py, PyAny>, role: &'static str) -> PyResult<KeyValues> {
+        use crate::values::data::{capture_key, PyCategoryValues, PyRawKeyValues};
+        if let Ok(values) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+            return Ok(values.native.key_values());
+        }
+        if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+            return Ok(KeyValues::Raw(values.native.clone()));
+        }
+        let py = value.py();
+        self.direct_polars |= columns::polars_route(None, &[value])?;
+        let (cells, name, origin) = if let Some(selected) = self.select(value)? {
+            if selected.collection {
+                return Err(PyTypeError::new_err(format!(
+                    "{role} requires one variable"
+                )));
+            }
+            let source = self.source.source().expect("selected result source");
+            let index = selected.indices[0];
+            let cells = match source {
+                Source::Pandas(table) => table.raw_key_column(index)?,
+                _ => array::raw_key_cells(py, &source.numpy_column(index, Role::Category)?)?,
+            };
+            let (names, origin) =
+                source.capture_selection(&selected, &mut self.roots, &mut self.aliases)?;
+            let name = origin
+                .field(0)
+                .map_or_else(|| names[0].clone(), |(_, name)| name);
+            (cells, name, origin)
+        } else if super::native_sequence(value) {
+            let cells = super::entries(value, role)?;
+            let origin = DataSourceInfo::direct(vec![cells.len()]);
+            (cells, role.to_owned(), origin)
+        } else if super::instance(value, "pandas", "Series")? {
+            let cells = pandas::series_keys(value)?;
+            let name = value.getattr("name")?;
+            let (keys, names, label) = if name.is_none() {
+                (None, Vec::new(), role.to_owned())
+            } else {
+                let label = name.str()?.extract::<String>()?;
+                (Some(vec![capture_key(&name)?]), vec![label.clone()], label)
+            };
+            let mut origin = DataSourceInfo::direct_fields(vec![cells.len()], keys);
+            if !names.is_empty() {
+                origin = origin
+                    .with_selected_names(names)
+                    .map_err(crate::native_error)?;
+            }
+            (cells, label, origin)
+        } else {
+            let scalar = Scalar::prepare(
+                None,
+                value,
+                Role::Category,
+                role,
+                &mut self.roots,
+                &mut self.aliases,
+            )?;
+            let name = scalar
+                .field
+                .as_deref()
+                .map_or_else(|| scalar.name.clone(), |(_, label)| label.clone());
+            (
+                array::raw_key_cells(py, &scalar.values)?,
+                name,
+                scalar.source,
+            )
+        };
+        let keys = cells
+            .iter()
+            .map(|cell| {
+                if cell.is_none() {
+                    Ok(None)
+                } else {
+                    capture_key(cell).map(Some)
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        if keys
+            .iter()
+            .all(|key| matches!(key, None | Some(RawKey::String(_))))
+        {
+            Ok(KeyValues::Strings(
+                core::CategoryValues::nullable(
+                    name,
+                    keys.into_iter().map(|key| {
+                        key.map(|key| match key {
+                            RawKey::String(value) => value,
+                            _ => unreachable!("string key"),
+                        })
+                    }),
+                )
+                .and_then(|values| values.with_source(origin))
+                .map_err(crate::native_error)?,
+            ))
+        } else {
+            Ok(KeyValues::Raw(
+                RawKeyValues::nullable(name, keys)
+                    .and_then(|values| values.with_source(origin))
+                    .map_err(crate::native_error)?,
+            ))
+        }
     }
 
     fn polars(&self) -> bool {
@@ -418,78 +493,41 @@ impl<'py> Lookup<'py> {
     }
 
     fn verify(&self) -> PyResult<()> {
-        if let LookupSource::Independent(Some(source)) = &self.source {
+        if let LookupSource::Main(Some(source)) | LookupSource::Independent(Some(source)) =
+            &self.source
+        {
             source.verify()?;
         }
         Ok(())
     }
 
-    fn with_nd_source<R>(
-        &self,
-        apply: impl FnOnce(Option<nd::binding::ColumnProjection<'_>>) -> PyResult<R>,
-    ) -> PyResult<R> {
-        let LookupSource::Independent(Some(source)) = &self.source else {
-            return apply(None);
-        };
-        let views = self
-            .source_fields
-            .iter()
-            .map(|&(_, slot)| self.variables[slot].scalar.values.view())
-            .collect::<Vec<_>>();
-        let entries = self
-            .source_fields
-            .iter()
-            .zip(&views)
-            .map(|(&(index, _), view)| (index, view.as_ref()))
-            .collect::<Vec<_>>();
-        let identities = self
-            .source_fields
-            .iter()
-            .map(|&(index, slot)| (index, self.variables[slot].scalar.name.as_str()))
-            .collect::<Vec<_>>();
-        // Only actual selected source fields are projected. A literal/direct-only
-        // call needs no values, but still carries the independent source's shape.
-        let projection = if entries.is_empty() {
-            nd::binding::ColumnProjection::from_identities(source.shape(), &identities)
-        } else {
-            nd::binding::ColumnProjection::new(source.shape(), &entries)
-                .and_then(|projection| projection.with_identities(&identities))
-        }
-        .map_err(super::nd_error)?;
-        apply(Some(projection))
+    fn category(&self, slot: usize) -> PyResult<core::CategoryValues> {
+        let variable = &self.variables[slot];
+        debug_assert!(matches!(variable.role, Role::Category));
+        variable
+            .scalar
+            .category_on_route(variable.name, 1, self.polars())
     }
 
-    fn pl_source(&self, variables: &PlVariables) -> PyResult<Option<DataFrame>> {
-        let LookupSource::Independent(Some(source)) = &self.source else {
-            return Ok(None);
-        };
-        let columns = self
-            .source_fields
-            .iter()
-            .map(|&(_, slot)| variables.0[slot].clone())
-            .collect::<Vec<_>>();
-        let source = if columns.is_empty() {
-            DataFrame::empty_with_height(source.shape().0)
-        } else {
-            DataFrame::new(source.shape().0, columns)
-                .map_err(|error| crate::DataError::new_err(error.to_string()))?
-        };
-        Ok(Some(source))
+    fn numeric(&self, slot: usize) -> PyResult<core::NumericValues> {
+        let variable = &self.variables[slot];
+        debug_assert!(matches!(variable.role, Role::Numeric));
+        variable
+            .scalar
+            .numeric_on_route(variable.name, 1, self.polars())
     }
 }
 
 fn prepare_scope<'py>(
     scope: Scope<Input<'_, 'py>>,
     lookup: &mut Lookup<'py>,
-) -> PyResult<Scope<usize>> {
+) -> PyResult<Scope<KeyValues>> {
     Ok(match scope {
         Scope::Unfaceted => Scope::Unfaceted,
-        Scope::Facet(facet) => {
-            Scope::Facet(lookup.scalar(facet, Role::Category, "significance facet")?)
-        }
+        Scope::Facet(facet) => Scope::Facet(lookup.keys(facet, "significance facet")?),
         Scope::Grid(row, column) => Scope::Grid(
-            lookup.scalar(row, Role::Category, "significance facet row")?,
-            lookup.scalar(column, Role::Category, "significance facet column")?,
+            lookup.keys(row, "significance facet row")?,
+            lookup.keys(column, "significance facet column")?,
         ),
         Scope::Literal(facet) => Scope::Literal(facet),
     })
@@ -498,14 +536,12 @@ fn prepare_scope<'py>(
 fn prepare_target<'py>(
     target: Target<Input<'_, 'py>>,
     lookup: &mut Lookup<'py>,
-) -> PyResult<Target<usize>> {
+) -> PyResult<Target<KeyValues>> {
     Ok(match target {
-        Target::Column(category) => {
-            Target::Column(lookup.scalar(category, Role::Category, "significance target")?)
-        }
+        Target::Column(category) => Target::Column(lookup.keys(category, "significance target")?),
         Target::Series(category, series) => Target::Series(
-            lookup.scalar(category, Role::Category, "significance category")?,
-            lookup.scalar(series, Role::Category, "significance series")?,
+            lookup.keys(category, "significance category")?,
+            lookup.keys(series, "significance series")?,
         ),
         Target::Literal(target) => Target::Literal(target),
     })
@@ -527,287 +563,64 @@ fn prepare_marks<'py>(
     })
 }
 
-enum NdVariable {
-    Category(Array1<Option<String>>),
-    Numeric(Array1<Option<f64>>),
-}
-
-struct NdVariables(Vec<NdVariable>);
-
-impl NdVariables {
-    fn prepare(variables: &[Variable]) -> PyResult<Self> {
-        let variables = variables
-            .iter()
-            .map(|variable| {
-                let source = variable.scalar.values.view();
-                // Raw role extraction only: retain every missing slot and leave
-                // missing/category-pair lengths to the standalone producer.
-                Ok(match variable.role {
-                    Role::Category => NdVariable::Category(Array1::from(
-                        source
-                            .category_column(0, variable.name)
-                            .map_err(super::nd_error)?,
-                    )),
-                    Role::Numeric => NdVariable::Numeric(Array1::from(
-                        source
-                            .numeric_column(0, variable.name)
-                            .map_err(super::nd_error)?,
-                    )),
-                    Role::Ids => unreachable!("results have no source-row ID variables"),
-                })
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        Ok(Self(variables))
-    }
-
-    fn category(&self, slot: usize) -> ArrayView1<'_, Option<String>> {
-        match &self.0[slot] {
-            NdVariable::Category(values) => values.view(),
-            NdVariable::Numeric(_) => unreachable!("category role was prepared as numeric"),
-        }
-    }
-
-    fn numeric(&self, slot: usize) -> ArrayView1<'_, Option<f64>> {
-        match &self.0[slot] {
-            NdVariable::Numeric(values) => values.view(),
-            NdVariable::Category(_) => unreachable!("numeric role was prepared as category"),
-        }
+fn native_target(target: Target<KeyValues>) -> core::elements::SignificanceTargetInput {
+    use core::elements::SignificanceTargetInput as Input;
+    match target {
+        Target::Column(values) => Input::Column(values),
+        Target::Series(category, series) => Input::CategorySeries(category, series),
+        Target::Literal(target) => Input::Fixed(target),
     }
 }
 
-struct PlVariables(Vec<Column>);
+fn native_marks(
+    lookup: &Lookup<'_>,
+    marks: &Marks<usize>,
+) -> PyResult<core::elements::SignificanceMarkInput> {
+    use core::elements::SignificanceMarkInput as Input;
+    Ok(match marks {
+        Marks::Numeric(slot) => Input::PValues(lookup.numeric(*slot)?),
+        Marks::Categorical(slot, mapping) => Input::Categories {
+            values: lookup.category(*slot)?,
+            mapping: mapping.clone().into(),
+        },
+        Marks::Literal(mark) => Input::Fixed(*mark),
+    })
+}
 
-impl PlVariables {
-    fn prepare(variables: &[Variable]) -> Self {
-        Self(
-            variables
-                .iter()
-                .map(|variable| variable.scalar.column())
-                .collect(),
-        )
+fn native_scope(scope: Scope<KeyValues>) -> core::elements::SignificanceFacetInput {
+    use core::{elements::SignificanceFacetInput as Input, layout::FacetBinding};
+    match scope {
+        Scope::Unfaceted => Input::Unfaceted,
+        Scope::Literal(facet) => Input::Fixed(facet),
+        Scope::Facet(values) => Input::Split(FacetBinding::Wrap(values)),
+        Scope::Grid(row, column) => Input::Split(FacetBinding::Grid { row, column }),
     }
-
-    fn category(&self, slot: usize) -> &Column {
-        &self.0[slot]
-    }
-
-    fn numeric(&self, slot: usize) -> &Column {
-        &self.0[slot]
-    }
 }
-
-// Sealed native protocols require concrete argument types. These continuations
-// select only the closed column/pair/literal forms, never bind targets or count.
-macro_rules! with_target {
-    ($target:expr, $variables:expr, |$input:ident| $then:expr) => {
-        match $target {
-            Target::Column(slot) => {
-                let $input = ($variables).category(*slot);
-                $then
-            }
-            Target::Series(category, series) => {
-                let $input = (
-                    ($variables).category(*category),
-                    ($variables).category(*series),
-                );
-                $then
-            }
-            Target::Literal(target) => {
-                let $input = target.clone();
-                $then
-            }
-        }
-    };
-}
-
-macro_rules! with_marks {
-    ($marks:expr, $variables:expr, |$input:ident| $then:expr) => {
-        match $marks {
-            Marks::Numeric(slot) => {
-                let $input = ($variables).numeric(*slot);
-                $then
-            }
-            Marks::Categorical(slot, mapping) => {
-                let $input = (($variables).category(*slot), mapping.as_slice());
-                $then
-            }
-            Marks::Literal(mark) => {
-                let $input = *mark;
-                $then
-            }
-        }
-    };
-}
-
-macro_rules! produce_scoped {
-    (
-        $adapter:ident, $source:expr, $scope:expr, $variables:expr,
-        $base:ident, $from:ident, $facet:ident, $facet_from:ident,
-        $grid:ident, $grid_from:ident, ($($input:expr),+)
-    ) => {
-        match ($source, $scope) {
-            (None, Scope::Unfaceted) => $adapter::elements::$base($($input),+),
-            (Some(source), Scope::Unfaceted) => $adapter::elements::$from(source, $($input),+),
-            (None, Scope::Facet(slot)) => {
-                $adapter::elements::$facet($($input),+, ($variables).category(*slot))
-            }
-            (Some(source), Scope::Facet(slot)) => {
-                $adapter::elements::$facet_from(source, $($input),+, ($variables).category(*slot))
-            }
-            (None, Scope::Grid(row, column)) => {
-                $adapter::elements::$grid(
-                    $($input),+,
-                    ($variables).category(*row),
-                    ($variables).category(*column),
-                )
-            }
-            (Some(source), Scope::Grid(row, column)) => {
-                $adapter::elements::$grid_from(
-                    source, $($input),+,
-                    ($variables).category(*row),
-                    ($variables).category(*column),
-                )
-            }
-            // A literal grid FacetCell must take the scalar-capable facet path,
-            // not _in_grid's two ordinary, non-scalar category variables.
-            (None, Scope::Literal(facet)) => $adapter::elements::$facet($($input),+, facet.clone()),
-            (Some(source), Scope::Literal(facet)) => {
-                $adapter::elements::$facet_from(source, $($input),+, facet.clone())
-            }
-        }
-    };
-}
-
-macro_rules! route_producers {
-    ($adapter:ident, $source:ty, $variables:ty, $attached:ident, $pairwise:ident, $error:ident) => {
-        fn $attached<
-            T: $adapter::binding::SignificanceTargets,
-            M: $adapter::binding::SignificanceMarks,
-        >(
-            source: $source,
-            target: T,
-            marks: M,
-            scope: &Scope<usize>,
-            variables: &$variables,
-        ) -> PyResult<Vec<core::elements::Significance<core::elements::Attached>>> {
-            produce_scoped!(
-                $adapter,
-                source,
-                scope,
-                variables,
-                significance_attached,
-                significance_attached_from_data,
-                significance_attached_in_facet,
-                significance_attached_in_facet_from_data,
-                significance_attached_in_grid,
-                significance_attached_in_grid_from_data,
-                (target, marks)
-            )
-            .map_err(super::$error)
-        }
-
-        fn $pairwise<
-            L: $adapter::binding::SignificanceTargets,
-            R: $adapter::binding::SignificanceTargets,
-            M: $adapter::binding::SignificanceMarks,
-        >(
-            source: $source,
-            left: L,
-            right: R,
-            marks: M,
-            scope: &Scope<usize>,
-            variables: &$variables,
-        ) -> PyResult<Vec<core::elements::Significance<core::elements::Pairwise>>> {
-            produce_scoped!(
-                $adapter,
-                source,
-                scope,
-                variables,
-                significance_pairwise,
-                significance_pairwise_from_data,
-                significance_pairwise_in_facet,
-                significance_pairwise_in_facet_from_data,
-                significance_pairwise_in_grid,
-                significance_pairwise_in_grid_from_data,
-                (left, right, marks)
-            )
-            .map_err(super::$error)
-        }
-    };
-}
-
-route_producers!(
-    nd,
-    Option<nd::binding::ColumnProjection<'_>>,
-    NdVariables,
-    nd_attached,
-    nd_pairwise,
-    nd_error
-);
-route_producers!(
-    pl,
-    Option<&DataFrame>,
-    PlVariables,
-    pl_attached,
-    pl_pairwise,
-    pl_error
-);
 
 fn attached_results(
     lookup: &Lookup<'_>,
-    target: &Target<usize>,
+    target: Target<KeyValues>,
     marks: &Marks<usize>,
-    scope: &Scope<usize>,
+    scope: Scope<KeyValues>,
 ) -> PyResult<Vec<core::elements::Significance<core::elements::Attached>>> {
-    if lookup.polars() {
-        let variables = PlVariables::prepare(&lookup.variables);
-        let source = lookup.pl_source(&variables)?;
-        with_target!(target, variables, |target| {
-            with_marks!(marks, variables, |marks| {
-                pl_attached(source.as_ref(), target, marks, scope, &variables)
-            })
-        })
-    } else {
-        let variables = NdVariables::prepare(&lookup.variables)?;
-        lookup.with_nd_source(|source| {
-            with_target!(target, variables, |target| {
-                with_marks!(marks, variables, |marks| {
-                    nd_attached(source, target, marks, scope, &variables)
-                })
-            })
-        })
-    }
+    let facets = native_scope(scope);
+    let target = native_target(target);
+    let marks = native_marks(lookup, marks)?;
+    core::elements::significance_attached(target, marks, facets).map_err(crate::native_error)
 }
 
 fn pairwise_results(
     lookup: &Lookup<'_>,
-    left: &Target<usize>,
-    right: &Target<usize>,
+    left: Target<KeyValues>,
+    right: Target<KeyValues>,
     marks: &Marks<usize>,
-    scope: &Scope<usize>,
+    scope: Scope<KeyValues>,
 ) -> PyResult<Vec<core::elements::Significance<core::elements::Pairwise>>> {
-    if lookup.polars() {
-        let variables = PlVariables::prepare(&lookup.variables);
-        let source = lookup.pl_source(&variables)?;
-        with_target!(left, variables, |left| {
-            with_target!(right, variables, |right| {
-                with_marks!(marks, variables, |marks| {
-                    pl_pairwise(source.as_ref(), left, right, marks, scope, &variables)
-                })
-            })
-        })
-    } else {
-        let variables = NdVariables::prepare(&lookup.variables)?;
-        lookup.with_nd_source(|source| {
-            with_target!(left, variables, |left| {
-                with_target!(right, variables, |right| {
-                    with_marks!(marks, variables, |marks| {
-                        nd_pairwise(source, left, right, marks, scope, &variables)
-                    })
-                })
-            })
-        })
-    }
+    let facets = native_scope(scope);
+    let left = native_target(left);
+    let right = native_target(right);
+    let marks = native_marks(lookup, marks)?;
+    core::elements::significance_pairwise(left, right, marks, facets).map_err(crate::native_error)
 }
 
 fn append_attached<'py, K: kind::Significance<core::elements::Attached>>(
@@ -830,7 +643,7 @@ fn append_attached<'py, K: kind::Significance<core::elements::Attached>>(
     let marks = prepare_marks(marks, &mut lookup)?;
     lookup.verify()?;
     // Original producers bind facet(s), then target, marks and result count.
-    let values = attached_results(&lookup, &target, &marks, &scope)?;
+    let values = attached_results(&lookup, target, &marks, scope)?;
     Ok(Prepared {
         config: config
             .clone()
@@ -859,7 +672,7 @@ fn append_pairwise<'py, K: kind::Significance<core::elements::Pairwise>>(
     let marks = prepare_marks(marks, &mut lookup)?;
     lookup.verify()?;
     // No target materialization/broadcasting or scientific preflight here.
-    let values = pairwise_results(&lookup, &left, &right, &marks, &scope)?;
+    let values = pairwise_results(&lookup, left, right, &marks, scope)?;
     // All call-local sources, registries, foreign-backed imports and native
     // source projections die on return, outside the caller's paired commit.
     Ok(Prepared {

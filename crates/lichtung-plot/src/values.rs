@@ -574,6 +574,22 @@ impl CategoryValues {
         crate::data::KeyValues::Strings(values)
     }
 
+    /// Resolve a renderer level to its actual original category identity.
+    pub(crate) fn key_for_level(&self, level: &str) -> Option<RawKey> {
+        let Some(keys) = &self.original_keys else {
+            return self
+                .levels()
+                .iter()
+                .any(|value| value == level)
+                .then(|| RawKey::from(level));
+        };
+        let slot = self.iter().position(|value| value == Some(level))?;
+        match keys.as_ref() {
+            crate::data::KeyValues::Strings(values) => values.get(slot)?.map(RawKey::from),
+            crate::data::KeyValues::Raw(values) => values.get(slot)?.cloned(),
+        }
+    }
+
     pub(crate) fn raw_field(&self) -> crate::data::category::RawField {
         crate::data::category::RawField::from_shared(Arc::clone(&self.name))
     }

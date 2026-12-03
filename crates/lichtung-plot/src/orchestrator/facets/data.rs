@@ -348,7 +348,10 @@ pub(super) fn validate_significance_facet_anchors(
         }
         let mut anchored = false;
         for (_, panel, _) in panels {
-            if cell == panel {
+            if plot
+                .facet_spec()
+                .is_some_and(|facet| facet.matches_original_cell(panel, cell))
+            {
                 anchored = true;
                 break;
             }

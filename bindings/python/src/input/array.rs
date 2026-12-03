@@ -557,3 +557,34 @@ pub(super) fn list_payload<'py>(value: &Bound<'py, PyAny>) -> PyResult<Vec<Bound
 pub(super) fn column_values(values: &Array2<Option<f64>>) -> ndarray::ArrayView1<'_, Option<f64>> {
     values.index_axis(Axis(1), 0)
 }
+
+pub(super) fn raw_key_cells<'py>(
+    py: Python<'py>,
+    scratch: &Scratch,
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    macro_rules! cells {
+        ($values:expr) => {
+            $values
+                .column(0)
+                .iter()
+                .map(|value| Ok(value.as_ref().into_pyobject(py)?.into_any()))
+                .collect()
+        };
+    }
+    match scratch {
+        Scratch::I8(values) => cells!(values),
+        Scratch::I16(values) => cells!(values),
+        Scratch::I32(values) => cells!(values),
+        Scratch::I64(values) => cells!(values),
+        Scratch::I128(values) => cells!(values),
+        Scratch::U8(values) => cells!(values),
+        Scratch::U16(values) => cells!(values),
+        Scratch::U32(values) => cells!(values),
+        Scratch::U64(values) => cells!(values),
+        Scratch::U128(values) => cells!(values),
+        Scratch::F32(values) => cells!(values),
+        Scratch::F64(values) => cells!(values),
+        Scratch::Bool(values) => cells!(values),
+        Scratch::String(values) => cells!(values),
+    }
+}

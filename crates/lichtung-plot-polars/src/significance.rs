@@ -1,110 +1,123 @@
-//! Independent caller-computed results become ordinary native annotation collections.
-use crate::error::{binding, length, BindingResult};
-use crate::input::sealed;
+//! Caller-supplied result variables bind once into actual native annotation declarations.
+
 use crate::{
-    binding::ColumnInput,
-    elements::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget},
-    layout::FacetCell,
-    AdapterError,
+    binding::{CategoryInput, NumericInput},
+    capture::Capture,
+    data::DataSourceRef,
+    elements::{
+        Attached, Pairwise, Significance, SignificanceFacetInput, SignificanceMark,
+        SignificanceMarkInput, SignificanceTarget, SignificanceTargetInput,
+    },
+    error::BindingResult,
+    input::sealed,
+    layout::{FacetBinding, FacetCell},
+    AdapterError, CategoryValues, NumericValues,
 };
 use polars_core::prelude::{Column, DataFrame, Series};
 
-type Sequence<T> = (Vec<T>, bool);
-
-/// Category, category/series, explicitly native targets or an explicit native scalar.
+/// Category variables, category/series pairs and actual native target declarations.
 pub trait SignificanceTargets: sealed::Sealed {
     #[doc(hidden)]
     fn bind_targets(
         self,
         source: Option<&DataFrame>,
-    ) -> BindingResult<Sequence<SignificanceTarget>>;
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceTargetInput>;
 }
-/// Supplied p-values, typed native marks or an explicitly mapped categorical variable.
+
+/// Supplied p-values, typed marks or an explicit categorical mapping.
 pub trait SignificanceMarks: sealed::Sealed {
     #[doc(hidden)]
-    fn bind_marks(self, source: Option<&DataFrame>) -> BindingResult<Sequence<SignificanceMark>>;
+    fn bind_marks(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceMarkInput>;
 }
-/// A single-dimensional field, crossed fields, or an explicit native facet cell.
+
+/// An actual facet variable, crossed fields or explicitly native facet addresses.
 pub trait SignificanceFacets: sealed::Sealed {
     #[doc(hidden)]
-    fn bind_facets(self, source: Option<&DataFrame>) -> BindingResult<Sequence<FacetCell>>;
+    fn bind_facets(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceFacetInput>;
 }
 
-pub(crate) fn categories(
-    input: impl ColumnInput,
+fn category(
+    input: impl CategoryInput,
     source: Option<&DataFrame>,
+    reference: Option<&DataSourceRef>,
     role: &'static str,
-) -> BindingResult<Vec<String>> {
-    let column = input.bind_column(source, role)?;
-    crate::category::values(&column)?
-        .into_iter()
-        .enumerate()
-        .map(|(slot, value)| {
-            value.ok_or_else(|| binding(role, format!("missing category at slot {slot}")))
-        })
-        .collect()
+) -> BindingResult<CategoryValues> {
+    Capture::existing(source, reference)
+        .bind(input, 1, |input, source| input.bind_category(source, role))
 }
 
-macro_rules! foreign_inputs {
-    ($($ty:ty),+) => {$ (
+fn numeric(
+    input: impl NumericInput,
+    source: Option<&DataFrame>,
+    reference: Option<&DataSourceRef>,
+) -> BindingResult<SignificanceMarkInput> {
+    Ok(SignificanceMarkInput::PValues(
+        Capture::existing(source, reference).bind(input, 1, |input, source| {
+            input.bind_numeric(source, "significance p-values")
+        })?,
+    ))
+}
+
+macro_rules! category_input {
+    ($($ty:ty),+) => {$(
         impl SignificanceTargets for $ty {
-            fn bind_targets(self, source: Option<&DataFrame>) -> BindingResult<Sequence<SignificanceTarget>> { Ok((categories(self, source, "significance target")?.into_iter().map(SignificanceTarget::category).collect(), false)) }
-        }
-        impl SignificanceMarks for $ty {
-            fn bind_marks(self, source: Option<&DataFrame>) -> BindingResult<Sequence<SignificanceMark>> {
-                let column = self.bind_column(source, "significance p-values")?;
-                let values = crate::numeric::values(&column)?.into_iter().enumerate().map(|(slot,value)| value.map(SignificanceMark::PValue).ok_or_else(|| binding("significance p-values", format!("missing value at slot {slot}")))).collect::<BindingResult<_>>()?;
-                Ok((values, false))
+            fn bind_targets(self, source: Option<&DataFrame>, reference: Option<&DataSourceRef>) -> BindingResult<SignificanceTargetInput> {
+                Ok(SignificanceTargetInput::Column(category(self,source,reference,"significance target")?.key_values()))
             }
         }
         impl SignificanceFacets for $ty {
-            fn bind_facets(self, source: Option<&DataFrame>) -> BindingResult<Sequence<FacetCell>> { Ok((categories(self, source, "significance facet")?.into_iter().map(FacetCell::single).collect(), false)) }
+            fn bind_facets(self, source: Option<&DataFrame>, reference: Option<&DataSourceRef>) -> BindingResult<SignificanceFacetInput> {
+                Ok(SignificanceFacetInput::Split(FacetBinding::Wrap(category(self,source,reference,"significance facet")?.key_values())))
+            }
         }
     )+};
 }
-foreign_inputs!(&str, &String, &Column, &Series);
+macro_rules! numeric_input {
+    ($($ty:ty),+) => {$(
+        impl SignificanceMarks for $ty {
+            fn bind_marks(self, source: Option<&DataFrame>, reference: Option<&DataSourceRef>) -> BindingResult<SignificanceMarkInput> {
+                numeric(self,source,reference)
+            }
+        }
+    )+};
+}
+category_input!(&str, &String, &Column, &Series);
+numeric_input!(&str, &String, &Column, &Series);
+category_input!(CategoryValues);
+numeric_input!(NumericValues);
 
-impl<C: ColumnInput, S: ColumnInput> sealed::Sealed for (C, S) {}
-impl<C: ColumnInput, S: ColumnInput> SignificanceTargets for (C, S) {
+impl<C: CategoryInput, S: CategoryInput> sealed::Sealed for (C, S) {}
+impl<C: CategoryInput, S: CategoryInput> SignificanceTargets for (C, S) {
     fn bind_targets(
         self,
         source: Option<&DataFrame>,
-    ) -> BindingResult<Sequence<SignificanceTarget>> {
-        let category = categories(self.0, source, "significance category")?;
-        let series = categories(self.1, source, "significance series")?;
-        length(
-            "significance series",
-            "series",
-            category.len(),
-            series.len(),
-        )?;
-        Ok((
-            category
-                .into_iter()
-                .zip(series)
-                .map(|(category, series)| SignificanceTarget::category_series(category, series))
-                .collect(),
-            false,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceTargetInput> {
+        Ok(SignificanceTargetInput::CategorySeries(
+            category(self.0, source, reference, "significance category")?.key_values(),
+            category(self.1, source, reference, "significance series")?.key_values(),
         ))
     }
 }
-impl<C: ColumnInput, S: ColumnInput> SignificanceFacets for (C, S) {
-    fn bind_facets(self, source: Option<&DataFrame>) -> BindingResult<Sequence<FacetCell>> {
-        let row = categories(self.0, source, "significance facet row")?;
-        let column = categories(self.1, source, "significance facet column")?;
-        length(
-            "significance facet column",
-            "column",
-            row.len(),
-            column.len(),
-        )?;
-        Ok((
-            row.into_iter()
-                .zip(column)
-                .map(|(row, column)| FacetCell::grid(row, column))
-                .collect(),
-            false,
-        ))
+impl<C: CategoryInput, S: CategoryInput> SignificanceFacets for (C, S) {
+    fn bind_facets(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceFacetInput> {
+        Ok(SignificanceFacetInput::Split(FacetBinding::Grid {
+            row: category(self.0, source, reference, "significance facet row")?.key_values(),
+            column: category(self.1, source, reference, "significance facet column")?.key_values(),
+        }))
     }
 }
 
@@ -112,236 +125,299 @@ fn mapped_marks<B, I, S>(
     input: B,
     mapping: I,
     source: Option<&DataFrame>,
-) -> BindingResult<Sequence<SignificanceMark>>
+    reference: Option<&DataSourceRef>,
+) -> BindingResult<SignificanceMarkInput>
 where
-    B: ColumnInput,
+    B: CategoryInput,
     I: IntoIterator<Item = (S, SignificanceMark)>,
     S: AsRef<str>,
 {
     let mapping = mapping
         .into_iter()
         .map(|(key, mark)| (key.as_ref().to_owned(), mark))
-        .collect::<Vec<_>>();
-    let values = categories(input, source, "significance marks")?
-        .into_iter()
-        .map(|value| {
-            let mut matches = mapping.iter().filter(|(key, _)| key == &value);
-            let mark = matches
-                .next()
-                .ok_or_else(|| binding("significance marks", format!("unmapped key {value:?}")))?
-                .1;
-            if matches.next().is_some() {
-                return Err(binding(
-                    "significance marks",
-                    format!("duplicate map key {value:?}"),
-                ));
-            }
-            Ok(mark)
-        })
-        .collect::<BindingResult<_>>()?;
-    Ok((values, false))
+        .collect();
+    let values = category(input, source, reference, "significance marks")?;
+    Ok(SignificanceMarkInput::Categories { values, mapping })
 }
 
-macro_rules! mapped_arrays {
-    ($ty:ty) => {
-        impl<B: ColumnInput, const N: usize> sealed::Sealed for (B, [($ty, SignificanceMark); N]) {}
-        impl<B: ColumnInput, const N: usize> SignificanceMarks
-            for (B, [($ty, SignificanceMark); N])
-        {
-            fn bind_marks(
-                self,
-                source: Option<&DataFrame>,
-            ) -> BindingResult<Sequence<SignificanceMark>> {
-                mapped_marks(self.0, self.1, source)
-            }
-        }
-    };
+impl<B: CategoryInput, S: AsRef<str>, const N: usize> sealed::Sealed
+    for (B, [(S, SignificanceMark); N])
+{
 }
-mapped_arrays!(&str);
-mapped_arrays!(String);
-
-impl<B: ColumnInput, S: AsRef<str>> sealed::Sealed for (B, Vec<(S, SignificanceMark)>) {}
-impl<B: ColumnInput, S: AsRef<str>> SignificanceMarks for (B, Vec<(S, SignificanceMark)>) {
-    fn bind_marks(self, source: Option<&DataFrame>) -> BindingResult<Sequence<SignificanceMark>> {
-        mapped_marks(self.0, self.1, source)
+impl<B: CategoryInput, S: AsRef<str>, const N: usize> SignificanceMarks
+    for (B, [(S, SignificanceMark); N])
+{
+    fn bind_marks(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceMarkInput> {
+        mapped_marks(self.0, self.1, source, reference)
     }
 }
-impl<B: ColumnInput, S: AsRef<str>> sealed::Sealed for (B, &[(S, SignificanceMark)]) {}
-impl<B: ColumnInput, S: AsRef<str>> SignificanceMarks for (B, &[(S, SignificanceMark)]) {
-    fn bind_marks(self, source: Option<&DataFrame>) -> BindingResult<Sequence<SignificanceMark>> {
+impl<B: CategoryInput, S: AsRef<str>> sealed::Sealed for (B, Vec<(S, SignificanceMark)>) {}
+impl<B: CategoryInput, S: AsRef<str>> SignificanceMarks for (B, Vec<(S, SignificanceMark)>) {
+    fn bind_marks(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceMarkInput> {
+        mapped_marks(self.0, self.1, source, reference)
+    }
+}
+impl<B: CategoryInput, S: AsRef<str>> sealed::Sealed for (B, &[(S, SignificanceMark)]) {}
+impl<B: CategoryInput, S: AsRef<str>> SignificanceMarks for (B, &[(S, SignificanceMark)]) {
+    fn bind_marks(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<SignificanceMarkInput> {
         mapped_marks(
             self.0,
             self.1.iter().map(|(key, mark)| (key, *mark)),
             source,
+            reference,
         )
     }
 }
 
 macro_rules! native_sequence {
-    ($ty:ty, $trait:ident, $method:ident) => {
+    ($ty:ty, $trait:ident, $method:ident, $native:ident) => {
         impl sealed::Sealed for $ty {}
         impl $trait for $ty {
-            fn $method(self, _: Option<&DataFrame>) -> BindingResult<Sequence<$ty>> {
-                Ok((vec![self], true))
+            fn $method(
+                self,
+                _: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+            ) -> BindingResult<$native> {
+                Ok($native::Fixed(self))
             }
         }
         impl sealed::Sealed for Vec<$ty> {}
         impl $trait for Vec<$ty> {
-            fn $method(self, _: Option<&DataFrame>) -> BindingResult<Sequence<$ty>> {
-                Ok((self, false))
+            fn $method(
+                self,
+                _: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+            ) -> BindingResult<$native> {
+                Ok($native::Values(self.into()))
             }
         }
         impl sealed::Sealed for &[$ty] {}
         impl $trait for &[$ty] {
-            fn $method(self, _: Option<&DataFrame>) -> BindingResult<Sequence<$ty>> {
-                Ok((self.to_vec(), false))
+            fn $method(
+                self,
+                _: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+            ) -> BindingResult<$native> {
+                Ok($native::Values(self.to_vec().into()))
             }
         }
         impl<const N: usize> sealed::Sealed for [$ty; N] {}
         impl<const N: usize> $trait for [$ty; N] {
-            fn $method(self, _: Option<&DataFrame>) -> BindingResult<Sequence<$ty>> {
-                Ok((self.into(), false))
+            fn $method(
+                self,
+                _: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+            ) -> BindingResult<$native> {
+                Ok($native::Values(self.into()))
+            }
+        }
+        impl sealed::Sealed for $native {}
+        impl $trait for $native {
+            fn $method(
+                self,
+                _: Option<&DataFrame>,
+                _: Option<&DataSourceRef>,
+            ) -> BindingResult<$native> {
+                Ok(self)
             }
         }
     };
 }
-native_sequence!(SignificanceTarget, SignificanceTargets, bind_targets);
-native_sequence!(SignificanceMark, SignificanceMarks, bind_marks);
-native_sequence!(FacetCell, SignificanceFacets, bind_facets);
+native_sequence!(
+    SignificanceTarget,
+    SignificanceTargets,
+    bind_targets,
+    SignificanceTargetInput
+);
+native_sequence!(
+    SignificanceMark,
+    SignificanceMarks,
+    bind_marks,
+    SignificanceMarkInput
+);
+native_sequence!(
+    FacetCell,
+    SignificanceFacets,
+    bind_facets,
+    SignificanceFacetInput
+);
 
-fn count(parts: &[(usize, bool)]) -> BindingResult<usize> {
-    let len = parts
-        .iter()
-        .find(|(_, constant)| !constant)
-        .map_or(1, |(len, _)| *len);
-    for &(actual, constant) in parts {
-        if !constant {
-            length("significance", "result variable", len, actual)?;
-        }
-    }
-    Ok(len)
-}
-fn member<T: Clone>(values: &Sequence<T>, row: usize) -> T {
-    values.0[if values.1 { 0 } else { row }].clone()
-}
-
-pub(crate) fn pairwise(
+fn pairwise(
     source: Option<&DataFrame>,
+    reference: Option<&DataSourceRef>,
     left: impl SignificanceTargets,
     right: impl SignificanceTargets,
     marks: impl SignificanceMarks,
-    facets: Option<&Sequence<FacetCell>>,
+    facets: SignificanceFacetInput,
 ) -> BindingResult<Vec<Significance<Pairwise>>> {
-    let left = left.bind_targets(source)?;
-    let right = right.bind_targets(source)?;
-    let marks = marks.bind_marks(source)?;
-    let mut sizes = vec![
-        (left.0.len(), left.1),
-        (right.0.len(), right.1),
-        (marks.0.len(), marks.1),
-    ];
-    if let Some(facets) = &facets {
-        sizes.push((facets.0.len(), facets.1));
-    }
-    let len = count(&sizes)?;
-    let mut result = crate::snapshot::allocate(len, "significance")?;
-    for row in 0..len {
-        let mut value =
-            Significance::between(member(&left, row), member(&right, row), member(&marks, row));
-        if let Some(facets) = &facets {
-            value = value.facet(member(facets, row));
-        }
-        result.push(value);
-    }
-    Ok(result)
+    let left = left.bind_targets(source, reference)?;
+    let right = right.bind_targets(source, reference)?;
+    let marks = marks.bind_marks(source, reference)?;
+    Ok(lichtung_plot::elements::significance_pairwise(
+        left, right, marks, facets,
+    )?)
 }
-pub(crate) fn attached(
+fn attached(
     source: Option<&DataFrame>,
+    reference: Option<&DataSourceRef>,
     target: impl SignificanceTargets,
     marks: impl SignificanceMarks,
-    facets: Option<&Sequence<FacetCell>>,
+    facets: SignificanceFacetInput,
 ) -> BindingResult<Vec<Significance<Attached>>> {
-    let target = target.bind_targets(source)?;
-    let marks = marks.bind_marks(source)?;
-    let mut sizes = vec![(target.0.len(), target.1), (marks.0.len(), marks.1)];
-    if let Some(facets) = &facets {
-        sizes.push((facets.0.len(), facets.1));
-    }
-    let len = count(&sizes)?;
-    let mut result = crate::snapshot::allocate(len, "significance")?;
-    for row in 0..len {
-        let mut value = Significance::at(member(&target, row), member(&marks, row));
-        if let Some(facets) = &facets {
-            value = value.facet(member(facets, row));
-        }
-        result.push(value);
-    }
-    Ok(result)
+    let target = target.bind_targets(source, reference)?;
+    let marks = marks.bind_marks(source, reference)?;
+    Ok(lichtung_plot::elements::significance_attached(
+        target, marks, facets,
+    )?)
 }
 
-macro_rules! pairwise_api {
-    ($name:ident, $from:ident, ($($arg:ident:$ty:ident),*), $facets:expr) => {
-        /// Prepare reusable native pairwise annotations from direct result variables.
-        pub fn $name(left: impl SignificanceTargets, right: impl SignificanceTargets, marks: impl SignificanceMarks, $($arg: impl $ty),*) -> std::result::Result<Vec<Significance<Pairwise>>,AdapterError> { let source=None; pairwise(source,left,right,marks,($facets)(source,$($arg),*)?.as_ref()) }
-        /// Prepare reusable native pairwise annotations using an independent result source.
-        pub fn $from(source: &DataFrame, left: impl SignificanceTargets, right: impl SignificanceTargets, marks: impl SignificanceMarks, $($arg: impl $ty),*) -> std::result::Result<Vec<Significance<Pairwise>>,AdapterError> { let source=Some(source); pairwise(source,left,right,marks,($facets)(source,$($arg),*)?.as_ref()) }
-        impl<K: crate::kind::Significance<Pairwise>> crate::PlotAdapter<'_,K> {
-            /// Bind pairwise results and append their native annotations in supplied order.
-            pub fn $name(self,left:impl SignificanceTargets,right:impl SignificanceTargets,marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Self,AdapterError> { let values=pairwise(self.source,left,right,marks,($facets)(self.source,$($arg),*)?.as_ref())?; Ok(self.significance(values)) }
-            /// Append pairwise annotations from an independently bound result table.
-            pub fn $from(self,source:&DataFrame,left:impl SignificanceTargets,right:impl SignificanceTargets,marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Self,AdapterError> { Ok(self.significance($from(source,left,right,marks,$($arg),*)?)) }
-        }
-    };
-}
-#[allow(
+#[expect(
     clippy::unnecessary_wraps,
-    reason = "uniform fallible facet binder used by the API macros"
+    reason = "uniform fallible facet input in the adapter API"
 )]
-fn no_facet(_: Option<&DataFrame>) -> BindingResult<Option<Sequence<FacetCell>>> {
-    Ok(None)
+fn no_facet(
+    _: Option<&DataFrame>,
+    _: Option<&DataSourceRef>,
+) -> BindingResult<SignificanceFacetInput> {
+    Ok(SignificanceFacetInput::Unfaceted)
 }
 fn one_facet(
     source: Option<&DataFrame>,
+    reference: Option<&DataSourceRef>,
     facet: impl SignificanceFacets,
-) -> BindingResult<Option<Sequence<FacetCell>>> {
-    Ok(Some(facet.bind_facets(source)?))
+) -> BindingResult<SignificanceFacetInput> {
+    facet.bind_facets(source, reference)
 }
 fn grid_facet(
     source: Option<&DataFrame>,
-    row: impl ColumnInput,
-    column: impl ColumnInput,
-) -> BindingResult<Option<Sequence<FacetCell>>> {
-    Ok(Some((row, column).bind_facets(source)?))
+    reference: Option<&DataSourceRef>,
+    row: impl CategoryInput,
+    column: impl CategoryInput,
+) -> BindingResult<SignificanceFacetInput> {
+    (row, column).bind_facets(source, reference)
 }
-pairwise_api!(
-    significance_pairwise,
-    significance_pairwise_from_data,
-    (),
-    no_facet
-);
-pairwise_api!(significance_pairwise_in_facet,significance_pairwise_in_facet_from_data,(facet:SignificanceFacets),one_facet);
-pairwise_api!(significance_pairwise_in_grid,significance_pairwise_in_grid_from_data,(row:ColumnInput,column:ColumnInput),grid_facet);
 
-macro_rules! attached_api {
-    ($name:ident, $from:ident, ($($arg:ident:$ty:ident),*), $facets:expr) => {
-        /// Prepare reusable native attached annotations from direct result variables.
-        pub fn $name(target: impl SignificanceTargets, marks: impl SignificanceMarks, $($arg: impl $ty),*) -> std::result::Result<Vec<Significance<Attached>>,AdapterError> { let source=None; attached(source,target,marks,($facets)(source,$($arg),*)?.as_ref()) }
-        /// Prepare reusable native attached annotations from an independent result source.
-        pub fn $from(source: &DataFrame, target: impl SignificanceTargets, marks: impl SignificanceMarks, $($arg: impl $ty),*) -> std::result::Result<Vec<Significance<Attached>>,AdapterError> { let source=Some(source); attached(source,target,marks,($facets)(source,$($arg),*)?.as_ref()) }
-        impl<K: crate::kind::Significance<Attached>> crate::PlotAdapter<'_,K> {
-            /// Bind attached results and append their native annotations in supplied order.
-            pub fn $name(self,target:impl SignificanceTargets,marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Self,AdapterError> { let values=attached(self.source,target,marks,($facets)(self.source,$($arg),*)?.as_ref())?; Ok(self.significance(values)) }
-            /// Append attached annotations from an independently bound result table.
-            pub fn $from(self,source:&DataFrame,target:impl SignificanceTargets,marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Self,AdapterError> { Ok(self.significance($from(source,target,marks,$($arg),*)?)) }
+macro_rules! results_api {
+    ($placement:ident, $produce:ident, ($($field:ident),+), $name:ident, $from:ident, ($($arg:ident:$ty:ident),*), $facets:ident) => {
+        /// Bind reusable native significance results from direct supplied variables.
+        pub fn $name($($field:impl SignificanceTargets,)+ marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Vec<Significance<$placement>>,AdapterError> {
+            $produce(None,None,$($field,)+marks,$facets(None,None,$($arg),*)?)
+        }
+        /// Bind reusable results from an independent supplied source.
+        pub fn $from(source:&DataFrame, $($field:impl SignificanceTargets,)+ marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Vec<Significance<$placement>>,AdapterError> {
+            let source=Some(source);
+            let reference = Capture::new(source).reference();
+            $produce(source,reference.as_ref(),$($field,)+marks,$facets(source,reference.as_ref(),$($arg),*)?)
+        }
+        impl<K: crate::kind::Significance<$placement>> crate::PlotAdapter<'_,K> {
+            /// Bind results independently of the primary observation count and append in supplied order.
+            pub fn $name(self,$($field:impl SignificanceTargets,)+marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Self,AdapterError> {
+                let source = self.source;
+                let reference = self.capture().reference();
+                let values = $produce(source,reference.as_ref(),$($field,)+marks,$facets(source,reference.as_ref(),$($arg),*)?)?;
+                Ok(self.significance(values))
+            }
+            /// Append results from a separate actual source capture.
+            pub fn $from(self,source:&DataFrame, $($field:impl SignificanceTargets,)+marks:impl SignificanceMarks,$($arg:impl $ty),*) -> std::result::Result<Self,AdapterError> {
+                Ok(self.significance($from(source,$($field,)+marks,$($arg),*)?))
+            }
         }
     };
 }
-attached_api!(
+
+results_api!(
+    Attached,
+    attached,
+    (target),
     significance_attached,
     significance_attached_from_data,
     (),
     no_facet
 );
+results_api!(Attached,attached,(target),significance_attached_in_facet,significance_attached_in_facet_from_data,(facet:SignificanceFacets),one_facet);
+results_api!(Attached,attached,(target),significance_attached_in_grid,significance_attached_in_grid_from_data,(row:CategoryInput,column:CategoryInput),grid_facet);
+results_api!(
+    Pairwise,
+    pairwise,
+    (left, right),
+    significance_pairwise,
+    significance_pairwise_from_data,
+    (),
+    no_facet
+);
+results_api!(Pairwise,pairwise,(left,right),significance_pairwise_in_facet,significance_pairwise_in_facet_from_data,(facet:SignificanceFacets),one_facet);
+results_api!(Pairwise,pairwise,(left,right),significance_pairwise_in_grid,significance_pairwise_in_grid_from_data,(row:CategoryInput,column:CategoryInput),grid_facet);
 
-attached_api!(significance_attached_in_facet,significance_attached_in_facet_from_data,(facet:SignificanceFacets),one_facet);
-attached_api!(significance_attached_in_grid,significance_attached_in_grid_from_data,(row:ColumnInput,column:ColumnInput),grid_facet);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use polars_core::df;
+
+    #[test]
+    fn result_bindings_retain_actual_source_batches_and_ordered_mapping() {
+        let table =
+            df!("category"=>["A","B"], "site"=>["one","two"], "grade"=>["hit","miss"]).unwrap();
+        let values = significance_attached_in_facet_from_data(
+            &table,
+            "category",
+            (
+                "grade",
+                [
+                    ("unused", SignificanceMark::FourStars),
+                    ("hit", SignificanceMark::OneStar),
+                    ("miss", SignificanceMark::NotSignificant),
+                ],
+            ),
+            "site",
+        )
+        .unwrap();
+        let annotation = values[0].get_annotation();
+        let binding = annotation.binding().unwrap();
+        let SignificanceTargetInput::Column(category) = binding.get_attached().unwrap() else {
+            panic!("expected actual target column");
+        };
+        let category = category.get_strings().unwrap();
+        let SignificanceMarkInput::Categories {
+            values: grade,
+            mapping,
+        } = binding.marks()
+        else {
+            panic!("expected actual mapped category");
+        };
+        let facet = annotation
+            .get_significance_split()
+            .unwrap()
+            .get_wrap()
+            .unwrap()
+            .get_strings()
+            .unwrap();
+        assert_eq!(
+            category.get_source().reference(),
+            grade.get_source().reference()
+        );
+        assert_eq!(
+            category.get_source().reference(),
+            facet.get_source().reference()
+        );
+        assert_eq!(
+            grade.get_source().selected_keys().unwrap(),
+            &[crate::data::RawKey::from("grade")]
+        );
+        assert_eq!(mapping[0].0, "unused");
+        assert_eq!(annotation.mark(), SignificanceMark::OneStar);
+        drop(table);
+        assert_eq!(grade.get(1), Some(Some("miss")));
+    }
+}

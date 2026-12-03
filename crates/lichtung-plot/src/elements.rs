@@ -2,7 +2,9 @@
 
 pub use crate::layers::{BarPointLayer, GuideGeometry, GuideSpec, GuideStyle, PointLayer};
 pub use crate::significance::{
-    Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget,
+    significance_attached, significance_pairwise, Attached, Pairwise, Significance,
+    SignificanceAnnotation, SignificanceBinding, SignificanceFacetInput, SignificanceMark,
+    SignificanceMarkInput, SignificanceTarget, SignificanceTargetInput,
 };
 pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
 

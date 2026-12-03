@@ -743,6 +743,7 @@ fn prepare_model<'a>(
     }
     let mut coefficient_significance =
         crate::data::source::collect_source((0..labels.len()).map(|_| Ok(None)))?;
+    let category_keys = crate::significance::category_keys(chart, false, &labels)?;
     for annotation in annotations {
         let Some(target) = annotation.at_target() else {
             return Err(Error::Data(
@@ -750,26 +751,26 @@ fn prepare_model<'a>(
             )
             .into());
         };
-        if target.series_name().is_some() {
+        if target.get_series().is_some() {
             return Err(Error::Data(
                 "coefficient: series-qualified significance targets are not supported".into(),
             )
             .into());
         }
-        let index = labels
+        let index = category_keys
             .iter()
-            .position(|label| label == target.category_name())
+            .position(|label| label == target.get_category())
             .ok_or_else(|| {
                 Error::Data(format!(
                     "coefficient significance references unknown term {:?}; available terms: {}",
-                    target.category_name(),
+                    target.get_category(),
                     labels.join(", ")
                 ))
             })?;
         if coefficient_significance[index].is_some() {
             return Err(Error::Data(format!(
                 "coefficient significance target {:?} is annotated more than once",
-                target.category_name()
+                target.get_category()
             ))
             .into());
         }

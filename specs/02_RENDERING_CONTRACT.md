@@ -365,8 +365,9 @@ left-positioned block; selected title size owns its title gap.
 ## Significance
 
 Significance<Attached> and Significance<Pairwise> are caller-owned display data,
-constructed with `at` and `between`. Raw strings identify full categories;
-SignificanceTarget::category_series selects a positioned series. Sealed placement
+constructed with `at` and `between`. SignificanceTarget retains the original
+RawKey of a category; `category_series` identifies a positioned series by its
+original key. Sealed placement
 capabilities gate attachment. Bars/HorizontalBars/Coefficient admit attached
 marks; bar variants/Boxplot/Violin/sampled Raincloud admit pairwise brackets.
 Stacked series do not supply separate bracket anchors. Coefficient targets terms
@@ -380,7 +381,11 @@ familywise provenance and inferential interpretation remain caller-owned.
 
 Facet annotations identify every configured dimension exactly once via
 FacetCell::single/grid, without repeating variable names or silently replicating
-annotations. Resolve original category/series/facet identities before fonts.
+annotations. A tuple-valued single facet key is distinct from a crossed pair.
+Resolve original category/series/facet identities, including generated column
+keys, rather than their rendered labels or matching tokens.
+The owning `get_significance` query returns the original annotation sequence;
+`binding` and `binding_row` retain the actual supplied batch and result slot.
 Complete selected style, label, bracket and shelf fit remain mandatory.
 
 ## Root Sizing And Scene Lifecycle

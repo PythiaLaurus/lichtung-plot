@@ -17,9 +17,9 @@ from typing import (
 )
 
 from . import _native
-from .data import DataRole, DataSelector, Wide, _UNSET
-from .elements import LayerSlot
-from .layout import PanelPath
+from .data import DataRole, DataSelector, RawKey, Wide, _UNSET
+from .elements import LayerSlot, SignificanceTarget
+from .layout import FacetCell, PanelPath
 from .scales import Alpha, AlphaValues
 from ._native import (
     CategoricalColorScale,
@@ -132,7 +132,8 @@ if TYPE_CHECKING:
         list[int] | list[float] | tuple[float, ...], list[int] | list[float] | tuple[float, ...]
     ]
     _AlphaContinuous: TypeAlias = tuple[tuple[float, float], Callable[[float], float]]
-    _ResultTarget: TypeAlias = str | tuple[str, str]
+    _ResultTarget: TypeAlias = RawKey | SignificanceTarget
+    _ResultKeys: TypeAlias = _CategoryInput | Sequence[RawKey | None] | _native.CategoryValues | _native.RawKeyValues
     _ResultMark: TypeAlias = float | Literal["ns", "*", "**", "***", "****"]
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
@@ -233,6 +234,9 @@ class Plot(_Handle):
 
     def data(self, role: DataSelector, /) -> _native.DataValue:
         return self._owner.data(role)
+
+    def get_significance(self) -> tuple[_native.SignificanceAnnotation, ...] | None:
+        return self._owner.get_significance()
 
     def source_rows(self: _P, values: _SourceRowsInput | Wide[_SourceRowsInput]) -> _P:
         _apply_wide(self._owner, "source_rows", values)
@@ -1049,64 +1053,64 @@ class _AttachedSignificance(_Handle):
 
     @overload
     def significance_attached(
-        self: _H, data: _DataSource | None = ..., *, target: _CategoryInput, marks: _NumericInput,
-        target_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        self: _H, data: _DataSource | None = ..., *, target: _ResultKeys, marks: _NumericInput,
+        target_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_attached(
-        self: _H, data: _DataSource | None = ..., *, target: _CategoryInput, marks: _CategoryInput,
-        mapping: _ResultMapping[_M], target_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        self: _H, data: _DataSource | None = ..., *, target: _ResultKeys, marks: _CategoryInput,
+        mapping: _ResultMapping[_M], target_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_attached(
-        self: _H, data: _DataSource | None = ..., *, target: _CategoryInput, mark: _ResultMark,
-        target_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        self: _H, data: _DataSource | None = ..., *, target: _ResultKeys, mark: _ResultMark,
+        target_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target_value: _ResultTarget, marks: _NumericInput,
         target_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target_value: _ResultTarget, marks: _CategoryInput,
         mapping: _ResultMapping[_M], target_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_attached(
         self: _H, data: _DataSource | None = ..., *, target_value: _ResultTarget, mark: _ResultMark,
         target_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     def significance_attached(
         self: _H, data: _DataSource | None = cast("_DataSource | None", _UNSET), *,
-        target: _CategoryInput = cast("_CategoryInput", _UNSET),
+        target: _ResultKeys = cast("_ResultKeys", _UNSET),
         target_value: _ResultTarget = cast("_ResultTarget", _UNSET),
-        target_series: _CategoryInput | None = None,
+        target_series: _ResultKeys | None = None,
         marks: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
         mapping: _ResultMapping[_M] = cast("Mapping[str, _ResultMark]", _UNSET),
         mark: _ResultMark = cast("_ResultMark", _UNSET),
-        facet: _ResultTarget = cast("_ResultTarget", _UNSET),
-        split: _CategoryInput = cast("_CategoryInput", _UNSET),
-        split_row: _CategoryInput = cast("_CategoryInput", _UNSET),
-        split_column: _CategoryInput = cast("_CategoryInput", _UNSET),
+        facet: RawKey | FacetCell = cast("RawKey | FacetCell", _UNSET),
+        split: _ResultKeys = cast("_ResultKeys", _UNSET),
+        split_row: _ResultKeys = cast("_ResultKeys", _UNSET),
+        split_column: _ResultKeys = cast("_ResultKeys", _UNSET),
     ) -> _H:
         self._owner.significance_attached(
             data, target, target_value, target_series, marks, mapping, mark,
@@ -1120,92 +1124,92 @@ class _PairwiseSignificance(_Handle):
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left: _CategoryInput, right: _CategoryInput, marks: _NumericInput,
-        left_series: _CategoryInput | None = None,
-        right_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right: _ResultKeys, marks: _NumericInput,
+        left_series: _ResultKeys | None = None,
+        right_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left: _CategoryInput, right: _CategoryInput,
+        self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right: _ResultKeys,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
-        left_series: _CategoryInput | None = None,
-        right_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        left_series: _ResultKeys | None = None,
+        right_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left: _CategoryInput, right: _CategoryInput, mark: _ResultMark,
-        left_series: _CategoryInput | None = None,
-        right_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right: _ResultKeys, mark: _ResultMark,
+        left_series: _ResultKeys | None = None,
+        right_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _CategoryInput,
+        self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _ResultKeys,
         marks: _NumericInput, left_series: None = None,
-        right_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        right_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _CategoryInput,
+        self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _ResultKeys,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
-        left_series: None = None, right_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        left_series: None = None, right_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _CategoryInput,
+        self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right: _ResultKeys,
         mark: _ResultMark, left_series: None = None,
-        right_series: _CategoryInput | None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        right_series: _ResultKeys | None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left: _CategoryInput, right_value: _ResultTarget,
-        marks: _NumericInput, left_series: _CategoryInput | None = None,
+        self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right_value: _ResultTarget,
+        marks: _NumericInput, left_series: _ResultKeys | None = None,
         right_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left: _CategoryInput, right_value: _ResultTarget,
+        self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right_value: _ResultTarget,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
-        left_series: _CategoryInput | None = None, right_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        left_series: _ResultKeys | None = None, right_series: None = None,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
-        self: _H, data: _DataSource | None = ..., *, left: _CategoryInput, right_value: _ResultTarget,
-        mark: _ResultMark, left_series: _CategoryInput | None = None,
+        self: _H, data: _DataSource | None = ..., *, left: _ResultKeys, right_value: _ResultTarget,
+        mark: _ResultMark, left_series: _ResultKeys | None = None,
         right_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right_value: _ResultTarget,
         marks: _NumericInput, left_series: None = None, right_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
@@ -1213,33 +1217,33 @@ class _PairwiseSignificance(_Handle):
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right_value: _ResultTarget,
         marks: _CategoryInput, mapping: _ResultMapping[_M],
         left_series: None = None, right_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     @overload
     def significance_pairwise(
         self: _H, data: _DataSource | None = ..., *, left_value: _ResultTarget, right_value: _ResultTarget,
         mark: _ResultMark, left_series: None = None, right_series: None = None,
-        facet: _ResultTarget = ..., split: _CategoryInput = ...,
-        split_row: _CategoryInput = ..., split_column: _CategoryInput = ...,
+        facet: RawKey | FacetCell = ..., split: _ResultKeys = ...,
+        split_row: _ResultKeys = ..., split_column: _ResultKeys = ...,
     ) -> _H: ...
 
     def significance_pairwise(
         self: _H, data: _DataSource | None = cast("_DataSource | None", _UNSET), *,
-        left: _CategoryInput = cast("_CategoryInput", _UNSET),
-        right: _CategoryInput = cast("_CategoryInput", _UNSET),
+        left: _ResultKeys = cast("_ResultKeys", _UNSET),
+        right: _ResultKeys = cast("_ResultKeys", _UNSET),
         left_value: _ResultTarget = cast("_ResultTarget", _UNSET),
         right_value: _ResultTarget = cast("_ResultTarget", _UNSET),
-        left_series: _CategoryInput | None = None,
-        right_series: _CategoryInput | None = None,
+        left_series: _ResultKeys | None = None,
+        right_series: _ResultKeys | None = None,
         marks: _NumericInput | _CategoryInput = cast("_NumericInput | _CategoryInput", _UNSET),
         mapping: _ResultMapping[_M] = cast("Mapping[str, _ResultMark]", _UNSET),
         mark: _ResultMark = cast("_ResultMark", _UNSET),
-        facet: _ResultTarget = cast("_ResultTarget", _UNSET),
-        split: _CategoryInput = cast("_CategoryInput", _UNSET),
-        split_row: _CategoryInput = cast("_CategoryInput", _UNSET),
-        split_column: _CategoryInput = cast("_CategoryInput", _UNSET),
+        facet: RawKey | FacetCell = cast("RawKey | FacetCell", _UNSET),
+        split: _ResultKeys = cast("_ResultKeys", _UNSET),
+        split_row: _ResultKeys = cast("_ResultKeys", _UNSET),
+        split_column: _ResultKeys = cast("_ResultKeys", _UNSET),
     ) -> _H:
         self._owner.significance_pairwise(
             data, left, right, left_value, right_value, left_series, right_series,

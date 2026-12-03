@@ -259,6 +259,13 @@ impl RawKeyValues {
     pub fn is_valid(&self, index: usize) -> Option<bool> {
         self.codes.get(index).map(Option::is_some)
     }
+    /// Retain the actual original selected source of this key variable.
+    #[doc(hidden)]
+    pub fn with_source(mut self, source: DataSourceInfo) -> Result<Self> {
+        self.source = VectorSource::repeated(source, 1, self.len())?;
+        Ok(self)
+    }
+
     pub(crate) fn with_vector_source(mut self, source: VectorSource) -> Self {
         self.source = source;
         self

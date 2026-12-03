@@ -550,34 +550,6 @@ impl Keys {
     }
 }
 
-fn raw_key_cells<'py>(py: Python<'py>, scratch: &Scratch) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    macro_rules! cells {
-        ($values:expr) => {
-            $values
-                .column(0)
-                .iter()
-                .map(|value| Ok(value.as_ref().into_pyobject(py)?.into_any()))
-                .collect()
-        };
-    }
-    match scratch {
-        Scratch::I8(values) => cells!(values),
-        Scratch::I16(values) => cells!(values),
-        Scratch::I32(values) => cells!(values),
-        Scratch::I64(values) => cells!(values),
-        Scratch::I128(values) => cells!(values),
-        Scratch::U8(values) => cells!(values),
-        Scratch::U16(values) => cells!(values),
-        Scratch::U32(values) => cells!(values),
-        Scratch::U64(values) => cells!(values),
-        Scratch::U128(values) => cells!(values),
-        Scratch::F32(values) => cells!(values),
-        Scratch::F64(values) => cells!(values),
-        Scratch::Bool(values) => cells!(values),
-        Scratch::String(values) => cells!(values),
-    }
-}
-
 /// A named pandas expansion already owns the actual generated field and its
 /// registered keys. Resolve supplied key cells in the same identity namespace.
 fn named_column_key(
@@ -599,7 +571,7 @@ fn named_column_key(
         let index = selected.indices[0];
         let cells = match source {
             Source::Pandas(table) => table.raw_key_column(index)?,
-            _ => raw_key_cells(value.py(), &source.numpy_column(index, Role::Category)?)?,
+            _ => array::raw_key_cells(value.py(), &source.numpy_column(index, Role::Category)?)?,
         };
         let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
         (cells, origin)
@@ -625,7 +597,10 @@ fn named_column_key(
             roots,
             aliases,
         )?;
-        (raw_key_cells(value.py(), &scalar.values)?, scalar.source)
+        (
+            array::raw_key_cells(value.py(), &scalar.values)?,
+            scalar.source,
+        )
     };
     let mut originals = Vec::with_capacity(cells.len());
     let keys = cells

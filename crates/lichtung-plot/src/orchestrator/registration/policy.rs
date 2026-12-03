@@ -47,7 +47,11 @@ impl PlotScopePolicy {
                 .iter()
                 .enumerate()
                 .filter(|(_, annotation)| match facet {
-                    Some(facet) => annotation.facet_cell() == Some(facet),
+                    Some(facet) => annotation.facet_cell().is_some_and(|authored| {
+                        source
+                            .facet_spec()
+                            .is_some_and(|spec| spec.matches_original_cell(facet, authored))
+                    }),
                     None => true,
                 })
                 .map(|(index, _)| index)

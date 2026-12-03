@@ -230,7 +230,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         self.captured_category(&capture, values, role, self.row_copies())
     }
 
-    fn capture(&self) -> Capture<'_> {
+    pub(crate) fn capture(&self) -> Capture<'_> {
         Capture::recapture(self.source.as_deref(), self.bindings.source_ref.as_ref())
     }
 

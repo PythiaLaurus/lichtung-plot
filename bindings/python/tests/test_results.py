@@ -296,3 +296,82 @@ def test_result_scope_and_independent_lookup_use_raw_facet_keys(tmp_path):
     }
     assert not hasattr(plot, "significance_pairwise_in_facet")
     assert not hasattr(plot, "significance_attached_from_data")
+
+def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_path):
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.elements import LayerSlot, SignificanceTarget
+    from lichtung_plot.layout import FacetCell
+
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    for constructor in (pd.DataFrame, pl.DataFrame):
+        main = constructor({"category": ["A", "B"], "estimate": [2., 3.],
+                            "panel": ["one", "two"], "p": [0.04, 0.1]})
+        plot = lp.bar(main, category="category", estimate="estimate").facet_column("panel")
+        assert plot.get_significance() is None
+        plot.significance_attached(target="category", marks="p", split="panel")
+        original = plot.get_significance()
+        assert [annotation.mark for annotation in original] == [0.04, 0.1]
+        assert [annotation.binding_row for annotation in original] == [0, 1]
+        binding = original[0].binding
+        target = binding.get_attached()
+        assert list(target.get_column()) == ["A", "B"]
+        assert list(binding.marks.get_p_values()) == [0.04, 0.1]
+        split = original[0].get_significance_split()
+        assert list(split.get_wrap()) == ["one", "two"]
+        source = target.sources[0].reference
+        assert binding.marks.sources[0].reference == source
+        assert split.sources[0].reference == source
+        assert source.same_source(plot.data(DataRole.CATEGORY).info.source)
+        assert source != plot.data(DataRole.CATEGORY).info.source
+        assert target.sources[0].selected_keys == ("category",)
+        assert split.sources[0].selected_keys == ("panel",)
+        assert original[1].facet_cell.get_single() == "two"
+
+        supplied = constructor({"target": ["A", "B"], "grade": ["pass", "fail"], "where": ["one", "two"]})
+        supplied_ref = weakref.ref(supplied)
+        mapping = [("unused", "****"), ("pass", "*"), ("fail", 0.15)]
+        plot.significance_attached(supplied, target="target", marks="grade", mapping=mapping, split="where")
+        saved = plot.get_significance()
+        assert len(saved) == 4
+        new = saved[2].binding
+        marks, authored = new.marks.get_categories()
+        assert list(marks) == ["pass", "fail"]
+        assert authored == tuple(mapping)
+        assert saved[2].mark == "*" and saved[3].mark == 0.15
+        assert new.marks.sources[0].reference == new.get_attached().sources[0].reference
+        assert not new.marks.sources[0].reference.same_source(source)
+        assert new.marks.sources[0].selector.key == "grade"
+        assert saved[2].get_significance_split().sources[0].selected_keys == ("where",)
+        assert plot.read_element(plot.element_ref(LayerSlot.PRIMARY)).get_significance()[3].mark == 0.15
+        with pytest.raises(lp.DataError, match="unmapped key"):
+            plot.significance_attached(supplied, target="target", marks="grade", mapping=[("pass", "*")], split="where")
+        assert len(plot.get_significance()) == 4
+        del supplied
+        gc.collect()
+        assert supplied_ref() is None
+        assert list(saved[2].binding.marks.get_categories()[0]) == ["pass", "fail"]
+        assert DataRole.P_VALUES not in {info.role for info in plot.data_roles()}
+
+    # Generated facet keys keep their actual identity, including a complete tuple.
+    a, b = 2**80 + 1, ("sample", 2)
+    values = pd.DataFrame({"category": ["A", "B"], a: [1., 2.], b: [3., 4.]})
+    plot = lp.boxplot(values, category="category", value=lp.cols[a, b]).facet_column(lp.data.Wide.columns()).size(1000, 600)
+    plot.significance_pairwise(left_value="A", right_value="B", mark="*", facet=FacetCell.single(b))
+    assert plot.get_significance()[0].facet_cell.get_single() == b
+    assert plot.get_significance()[0].get_significance_split() is None
+    plot.svg(tmp_path / "raw-facet.svg", preserve_text=True)
+    assert panel_marks(scene(tmp_path / "raw-facet"), [a, b]) == {a: Counter(), b: Counter({"*": 1})}
+
+    comparison = lp.boxplot(values, value=lp.cols[a, b], by_column_name=True).size(900, 550)
+    comparison.significance_pairwise(left_value=a, right_value=SignificanceTarget.category(b), mark="**")
+    left, right = comparison.get_significance()[0].endpoints()
+    assert left.get_category() == a and right.get_category() == b
+    comparison.preflight()
+    results = pd.DataFrame({"end": [b], "panel": [b]})
+    second = lp.boxplot(values, category="category", value=lp.cols[a, b]).facet_column(lp.data.Wide.columns()).size(1000, 600)
+    second.significance_pairwise(results, left_value="A", right=["B"], mark="*", split="panel")
+    saved = second.get_significance()[0]
+    assert saved.facet_cell.get_single() == b
+    assert list(saved.get_significance_split().get_wrap()) == [b]
+    second.preflight()

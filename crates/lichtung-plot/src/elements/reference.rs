@@ -99,6 +99,17 @@ impl Layer {
         &self.reference
     }
 
+    /// Inspect the actual original significance annotations of this declaring layer.
+    pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
+        match &self.declaration {
+            LayerDeclaration::Primary(description) => {
+                let annotations = description.significance_annotations();
+                (!annotations.is_empty()).then_some(annotations)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn data_values(&self) -> Vec<DataValue> {
         let owner = self.reference.declaration();
         match &self.declaration {

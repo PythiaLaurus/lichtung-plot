@@ -5,6 +5,7 @@ from enum import Enum as _Enum
 from ._native import (
     PanelPath,
     FacetCell,
+    FacetBinding,
     FacetCellView,
     PhysicalSize,
     RelativeSpacing,
@@ -20,6 +21,7 @@ class MarginalRegion(_Enum):
 __all__ = [
     "PanelPath",
     "FacetCell",
+    "FacetBinding",
     "MarginalRegion",
     "FacetCellView",
     "PhysicalSize",

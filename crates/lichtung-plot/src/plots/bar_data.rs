@@ -952,7 +952,14 @@ pub(crate) fn prepare_scoped<'a>(
             bar.line_alpha = alpha.aggregate(key, series)?;
         }
     }
-    apply_attached_significance(annotations, &mut prepared, &categories, &series, mode)?;
+    apply_attached_significance(
+        chart,
+        annotations,
+        &mut prepared,
+        &categories,
+        &series,
+        mode,
+    )?;
     prepared.points = prepare_point_layers(chart, &prepared, mode, &categories, &series, theme)?;
     for point in &prepared.points {
         prepared.value_range.0 = prepared.value_range.0.min(point.value);
@@ -1097,31 +1104,41 @@ fn facet_identity(
 }
 
 fn apply_attached_significance<'a>(
+    chart: &crate::builder::PlotDescription,
     annotations: impl IntoIterator<Item = &'a crate::significance::SignificanceAnnotation>,
     prepared: &mut PreparedBars,
     categories: &[String],
     series_order: &[String],
     mode: BarMode,
 ) -> Result<(), Error> {
+    let category_keys = crate::significance::category_keys(
+        chart,
+        !matches!(
+            chart.kind(),
+            crate::spec::PlotKind::HorizontalBar | crate::spec::PlotKind::StackedHorizontalBar
+        ),
+        categories,
+    )?;
+    let series_keys = crate::significance::series_keys(chart, series_order)?;
     for (source_index, annotation) in annotations.into_iter().enumerate() {
         let Some(target) = annotation.at_target() else {
             continue;
         };
 
-        let category_index = categories
+        let category_index = category_keys
             .iter()
-            .position(|category| category == target.category_name())
+            .position(|category| category == target.get_category())
             .ok_or_else(|| {
                 Error::Data(format!(
                     "bar significance references unknown category {:?}; available categories: {}",
-                    target.category_name(),
+                    target.get_category(),
                     categories.join(", ")
                 ))
             })?;
         let series_index = target
-            .series_name()
+            .get_series()
             .map(|series| {
-                series_order
+                series_keys
                     .iter()
                     .position(|candidate| candidate == series)
                     .ok_or_else(|| {
@@ -1132,7 +1149,7 @@ fn apply_attached_significance<'a>(
                     })
             })
             .transpose()?;
-        if target.series_name().is_some() && mode == BarMode::Single {
+        if target.get_series().is_some() && mode == BarMode::Single {
             return Err(Error::Data(
                 "series-qualified significance target requires a configured bar series".into(),
             ));
@@ -1144,7 +1161,7 @@ fn apply_attached_significance<'a>(
         {
             return Err(Error::Data(format!(
                 "bar significance target {:?} is annotated more than once",
-                target.category_name()
+                target.get_category()
             )));
         }
         let bars = prepared.bars.iter().filter(|bar| {

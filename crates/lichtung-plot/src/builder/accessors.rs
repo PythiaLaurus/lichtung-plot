@@ -1268,6 +1268,12 @@ impl<K: crate::kind::Facet> Plot<K> {
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Inspect the original supplied significance annotations in declared order.
+    pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
+        let annotations = self.description.significance_annotations();
+        (!annotations.is_empty()).then_some(annotations)
+    }
+
     /// Borrow the explicitly selected local theme, if any.
     pub fn get_theme(&self) -> Option<&crate::Theme> {
         self.description.theme_spec()

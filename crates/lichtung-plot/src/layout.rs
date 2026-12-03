@@ -1,11 +1,13 @@
 //! Private plot and canvas layout modules.
 
 pub(crate) mod canvas;
+mod facet_binding;
 pub(crate) mod fit;
 pub(crate) mod interior;
 pub(crate) mod kernel;
 pub(crate) mod panel;
 mod path;
+pub use facet_binding::FacetBinding;
 mod root_geometry;
 pub(crate) use path::PanelStep;
 pub use path::{MarginalRegion, PanelPath};

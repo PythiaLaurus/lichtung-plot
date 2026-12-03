@@ -1,6 +1,7 @@
 //! Public significance display values.
 
-use std::marker::PhantomData;
+use super::{binding::SignificanceOrigin, SignificanceBinding, SignificanceFacetInput};
+use std::{marker::PhantomData, sync::Arc};
 
 use crate::{data::RawKey, Error};
 
@@ -46,39 +47,41 @@ impl SignificanceMark {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SignificanceTarget {
     /// A complete categorical axis level or category cluster.
-    Category(String),
+    Category(RawKey),
     /// One positioned series inside a category.
     CategorySeries {
         /// Categorical axis level.
-        category: String,
+        category: RawKey,
         /// Constructor-owned or configured plot-series level.
-        series: String,
+        series: RawKey,
     },
 }
 
 impl SignificanceTarget {
     /// Target a complete categorical axis level or category cluster.
     #[must_use]
-    pub fn category(value: impl Into<String>) -> Self {
+    pub fn category(value: impl Into<RawKey>) -> Self {
         Self::Category(value.into())
     }
 
     /// Target one positioned series inside a category.
     #[must_use]
-    pub fn category_series(category: impl Into<String>, series: impl Into<String>) -> Self {
+    pub fn category_series(category: impl Into<RawKey>, series: impl Into<RawKey>) -> Self {
         Self::CategorySeries {
             category: category.into(),
             series: series.into(),
         }
     }
 
-    pub(crate) fn category_name(&self) -> &str {
+    /// The supplied category key.
+    pub fn get_category(&self) -> &RawKey {
         match self {
             Self::Category(category) | Self::CategorySeries { category, .. } => category,
         }
     }
 
-    pub(crate) fn series_name(&self) -> Option<&str> {
+    /// The supplied positioned series, if present.
+    pub fn get_series(&self) -> Option<&RawKey> {
         match self {
             Self::Category(_) => None,
             Self::CategorySeries { series, .. } => Some(series),
@@ -88,13 +91,19 @@ impl SignificanceTarget {
 
 impl From<String> for SignificanceTarget {
     fn from(value: String) -> Self {
-        Self::Category(value)
+        Self::category(value)
     }
 }
 
 impl From<&str> for SignificanceTarget {
     fn from(value: &str) -> Self {
-        Self::Category(value.to_owned())
+        Self::category(value)
+    }
+}
+
+impl From<RawKey> for SignificanceTarget {
+    fn from(value: RawKey) -> Self {
+        Self::category(value)
     }
 }
 
@@ -224,18 +233,35 @@ pub struct Attached;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Pairwise;
 
+/// One actual original significance annotation and its optional supplied batch relation.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SignificanceAnnotation {
+#[non_exhaustive]
+pub enum SignificanceAnnotation {
+    /// One supplied attached mark.
+    #[non_exhaustive]
     Attached {
+        /// Original target.
         target: SignificanceTarget,
+        /// Actual supplied or mapped display mark.
         mark: SignificanceMark,
+        /// Actual facet restriction.
         facet: Option<FacetCell>,
+        /// Actual batch relation, if supplied from result variables.
+        origin: Option<SignificanceOrigin>,
     },
+    /// One supplied pairwise comparison.
+    #[non_exhaustive]
     Pairwise {
+        /// First supplied endpoint.
         endpoint_a: SignificanceTarget,
+        /// Second supplied endpoint.
         endpoint_b: SignificanceTarget,
+        /// Actual supplied or mapped display mark.
         mark: SignificanceMark,
+        /// Actual facet restriction.
         facet: Option<FacetCell>,
+        /// Actual batch relation, if supplied from result variables.
+        origin: Option<SignificanceOrigin>,
     },
 }
 
@@ -255,6 +281,7 @@ impl Significance<Attached> {
                 target: target.into(),
                 mark,
                 facet: None,
+                origin: None,
             },
             placement: PhantomData,
         }
@@ -275,6 +302,7 @@ impl Significance<Pairwise> {
                 endpoint_b: endpoint_b.into(),
                 mark,
                 facet: None,
+                origin: None,
             },
             placement: PhantomData,
         }
@@ -286,7 +314,24 @@ impl<P> Significance<P> {
     #[must_use]
     pub fn facet(mut self, cell: FacetCell) -> Self {
         *self.annotation.facet_mut() = Some(cell);
+        if let Some(origin) = self.annotation.origin_mut().as_mut() {
+            origin.facet_overridden = true;
+        }
         self
+    }
+
+    pub(crate) fn with_origin(mut self, binding: Arc<SignificanceBinding>, row: usize) -> Self {
+        *self.annotation.origin_mut() = Some(SignificanceOrigin {
+            binding,
+            row,
+            facet_overridden: false,
+        });
+        self
+    }
+
+    /// Inspect this actual original native annotation before it is attached.
+    pub fn get_annotation(&self) -> &SignificanceAnnotation {
+        &self.annotation
     }
 
     pub(crate) fn into_annotation(self) -> SignificanceAnnotation {
@@ -295,20 +340,23 @@ impl<P> Significance<P> {
 }
 
 impl SignificanceAnnotation {
-    pub(crate) const fn mark(&self) -> SignificanceMark {
+    /// Actual supplied or mapped mark, before conversion to a displayed glyph.
+    pub const fn mark(&self) -> SignificanceMark {
         match self {
             Self::Attached { mark, .. } | Self::Pairwise { mark, .. } => *mark,
         }
     }
 
-    pub(crate) fn at_target(&self) -> Option<&SignificanceTarget> {
+    /// Original attached target, if present.
+    pub fn at_target(&self) -> Option<&SignificanceTarget> {
         match self {
             Self::Attached { target, .. } => Some(target),
             Self::Pairwise { .. } => None,
         }
     }
 
-    pub(crate) fn endpoints(&self) -> Option<(&SignificanceTarget, &SignificanceTarget)> {
+    /// Original pairwise endpoints, if present.
+    pub fn endpoints(&self) -> Option<(&SignificanceTarget, &SignificanceTarget)> {
         match self {
             Self::Attached { .. } => None,
             Self::Pairwise {
@@ -319,9 +367,44 @@ impl SignificanceAnnotation {
         }
     }
 
-    pub(crate) const fn facet_cell(&self) -> Option<&FacetCell> {
+    /// Actual facet restriction.
+    pub const fn facet_cell(&self) -> Option<&FacetCell> {
         match self {
             Self::Attached { facet, .. } | Self::Pairwise { facet, .. } => facet.as_ref(),
+        }
+    }
+
+    /// The owning original source batch, when supplied through result variables.
+    pub fn binding(&self) -> Option<&SignificanceBinding> {
+        self.origin().map(|origin| origin.binding.as_ref())
+    }
+
+    /// The actual row of its original result batch.
+    pub fn binding_row(&self) -> Option<usize> {
+        self.origin().map(|origin| origin.row)
+    }
+
+    /// The active original per-result facet variable declaration, when present.
+    pub fn get_significance_split(&self) -> Option<&crate::layout::FacetBinding> {
+        let origin = self.origin()?;
+        if origin.facet_overridden {
+            return None;
+        }
+        match origin.binding.facets() {
+            SignificanceFacetInput::Split(binding) => Some(binding),
+            _ => None,
+        }
+    }
+
+    fn origin(&self) -> Option<&SignificanceOrigin> {
+        match self {
+            Self::Attached { origin, .. } | Self::Pairwise { origin, .. } => origin.as_ref(),
+        }
+    }
+
+    fn origin_mut(&mut self) -> &mut Option<SignificanceOrigin> {
+        match self {
+            Self::Attached { origin, .. } | Self::Pairwise { origin, .. } => origin,
         }
     }
 
@@ -357,8 +440,10 @@ impl SignificanceAnnotation {
 }
 
 fn validate_target(target: &SignificanceTarget) -> Result<(), Error> {
-    validate_text("target category", target.category_name())?;
-    if let Some(series) = target.series_name() {
+    if let RawKey::String(category) = target.get_category() {
+        validate_text("target category", category)?;
+    }
+    if let Some(RawKey::String(series)) = target.get_series() {
         validate_text("target series", series)?;
     }
     Ok(())

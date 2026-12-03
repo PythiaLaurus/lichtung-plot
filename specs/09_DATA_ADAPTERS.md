@@ -591,10 +591,19 @@ normal timing. No tests, p-value adjustment, star-string inference or joins occu
 Python exposes only `significance_attached` and `significance_pairwise` with
 literal target/mark keywords and optional independent `data`. Omission uses
 the retained source; explicit None is direct-only. `facet` selects one actual
-raw facet key (a string or grid pair). `split` binds a result-specific facet
+raw facet key (`FacetCell.single` disambiguates a tuple key from a grid pair).
+`split` binds a result-specific facet
 variable, and `split_row` with `split_column` binds the two grid dimensions.
 The three scope forms are exclusive; each bound column uses the same result
 source and all vector members must align.
+
+The common native batch retains the ordered original target and mark inputs,
+complete supplied categorical mapping, actual facet variables and source
+selections, with a shared capture for fields selected from the same result
+table in one operation. Independent direct fields and subsequent captures
+retain their own identities. `get_significance` reads the actual original
+annotations and their batch relations without running placement or borrowing a
+foreign table. These result columns are not primary-observation DataRoles.
 
 Functions in `elements` with these same semantic names/arguments return standard
 `Result<Vec<Significance<Placement>>, AdapterError>` for reusable native results,

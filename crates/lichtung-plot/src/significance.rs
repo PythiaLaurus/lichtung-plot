@@ -1,11 +1,16 @@
 //! Significance bracket planning and rendering for categorical plots.
 
+mod binding;
 mod spec;
+pub use binding::{
+    significance_attached, significance_pairwise, SignificanceBinding, SignificanceFacetInput,
+    SignificanceMarkInput, SignificanceTargetInput,
+};
 
-pub(crate) use spec::SignificanceAnnotation;
+pub use spec::SignificanceAnnotation;
 pub use spec::{Attached, FacetCell, Pairwise, Significance, SignificanceMark, SignificanceTarget};
 
-use crate::Error;
+use crate::{data::RawKey, CategoryValues, Error};
 
 use crate::layout::kernel::SpatialRounding;
 use crate::layout::{DeferredAnnotationTextPlan, PhysicalTextAlignment, PixelRect};
@@ -75,54 +80,60 @@ pub(crate) fn plan<'a>(
 ) -> Result<SignificancePlan, crate::layout::fit::PlanError> {
     let effective =
         theme.effective_significance(registered.source.significance_mark_style_override())?;
-    plan_comparisons_with_label(
+    let targets = category_keys(registered.source, true, categories)?
+        .into_iter()
+        .map(SignificanceTarget::category)
+        .collect::<Vec<_>>();
+    plan_comparisons_at_with_label(
         annotations,
         categories,
         rendered_maxima,
+        None,
+        &targets,
         y_range,
         registered.raw_windows()[0].map(|window| window.pair()),
         registered.raw_windows()[1].map(|window| window.pair()),
         panel,
         LegendAnnotationConstraint::NoObstacle,
+        false,
         &effective,
         theme,
         scope,
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the wrapper preserves the existing validated significance planner inputs"
-)]
-fn plan_comparisons_with_label<'a>(
-    annotations: impl Iterator<Item = &'a SignificanceAnnotation> + Clone,
-    categories: &[String],
-    rendered_maxima: &[f64],
-    y_range: (f64, f64),
-    categorical_x_override: Option<(f64, f64)>,
-    y_limits: Option<(f64, f64)>,
-    panel: PixelRect,
-    legend_constraint: LegendAnnotationConstraint,
-    effective: &EffectiveSignificance,
-    theme: &crate::text::TextRequestContext<'_, '_>,
-    scope: &crate::layout::fit::FitScope,
-) -> Result<SignificancePlan, crate::layout::fit::PlanError> {
-    plan_comparisons_at_with_label(
-        annotations,
-        categories,
-        rendered_maxima,
-        None,
-        None,
-        y_range,
-        categorical_x_override,
-        y_limits,
-        panel,
-        legend_constraint,
-        false,
-        effective,
-        theme,
-        scope,
+pub(crate) fn category_keys(
+    chart: &crate::builder::PlotDescription,
+    x_axis: bool,
+    levels: &[String],
+) -> Result<Vec<RawKey>, Error> {
+    level_keys(
+        chart.automatic_axis_category_values(chart.kind(), x_axis),
+        levels,
     )
+}
+
+pub(crate) fn series_keys(
+    chart: &crate::builder::PlotDescription,
+    levels: &[String],
+) -> Result<Vec<RawKey>, Error> {
+    let values = chart
+        .group_col()
+        .and_then(|column| match chart.data_column(column) {
+            Some(crate::data::DataColumn::Category(values)) => Some(values),
+            _ => None,
+        });
+    level_keys(values, levels)
+}
+
+fn level_keys(values: Option<&CategoryValues>, levels: &[String]) -> Result<Vec<RawKey>, Error> {
+    crate::data::source::collect_source(levels.iter().map(|level| {
+        values
+            .and_then(|values| values.key_for_level(level))
+            .ok_or_else(|| {
+                Error::Render(format!("categorical level {level:?} has no original key"))
+            })
+    }))
 }
 
 #[expect(
@@ -136,7 +147,7 @@ fn plan_comparisons_at_with_label<'a>(
     categories: &[String],
     rendered_maxima: &[f64],
     anchor_positions: Option<&[f64]>,
-    anchor_targets: Option<&[SignificanceTarget]>,
+    anchor_targets: &[SignificanceTarget],
     y_range: (f64, f64),
     categorical_x_override: Option<(f64, f64)>,
     y_limits: Option<(f64, f64)>,
@@ -150,7 +161,7 @@ fn plan_comparisons_at_with_label<'a>(
     validate_range(y_range, y_limits.is_some())?;
     if categories.len() != rendered_maxima.len()
         || anchor_positions.is_some_and(|positions| positions.len() != categories.len())
-        || anchor_targets.is_some_and(|targets| targets.len() != categories.len())
+        || anchor_targets.len() != categories.len()
         || categories.is_empty()
     {
         return Err(render_error(format!(
@@ -207,37 +218,26 @@ fn plan_comparisons_at_with_label<'a>(
         let Some((endpoint_a, endpoint_b)) = annotation.endpoints() else {
             continue;
         };
-        let (a, b) = if let Some(targets) = anchor_targets {
-            let index = |endpoint: &SignificanceTarget| {
-                targets
-                    .iter()
-                    .position(|target| target == endpoint)
-                    .ok_or_else(|| {
-                        Error::Data(format!(
-                            "significance target {endpoint:?} has no rendered anchor"
-                        ))
-                    })
-            };
-            if endpoint_a == endpoint_b {
-                return Err(Error::Data(format!(
-                    "significance comparison endpoints must be different; both were {:?}",
-                    endpoint_a.category_name()
-                ))
-                .into());
-            }
-            (index(endpoint_a)?, index(endpoint_b)?)
-        } else {
-            validate_bracket(annotation, categories)?;
-            let index = |endpoint: &SignificanceTarget| {
-                categories
-                    .iter()
-                    .position(|category| category == endpoint.category_name())
-                    .ok_or_else(|| {
-                        render_error("validated significance category unexpectedly disappeared")
-                    })
-            };
-            (index(endpoint_a)?, index(endpoint_b)?)
+        if anchor_positions.is_none() {
+            validate_bracket(annotation, categories, anchor_targets)?;
+        } else if endpoint_a == endpoint_b {
+            return Err(Error::Data(format!(
+                "significance comparison endpoints must be different; both were {:?}",
+                endpoint_a.get_category()
+            ))
+            .into());
+        }
+        let index = |endpoint: &SignificanceTarget| {
+            anchor_targets
+                .iter()
+                .position(|target| target == endpoint)
+                .ok_or_else(|| {
+                    Error::Data(format!(
+                        "significance target {endpoint:?} has no rendered anchor"
+                    ))
+                })
         };
+        let (a, b) = (index(endpoint_a)?, index(endpoint_b)?);
         if anchor_positions
             .is_some_and(|positions| positions[a].to_bits() == positions[b].to_bits())
         {
@@ -689,6 +689,7 @@ pub(crate) fn plan_horizontal<'a>(
 #[expect(
     clippy::too_many_arguments,
     clippy::cast_precision_loss,
+    clippy::too_many_lines,
     reason = "grouped vertical and horizontal planners share one exact-anchor implementation"
 )]
 fn plan_grouped_oriented<'a>(
@@ -717,14 +718,16 @@ fn plan_grouped_oriented<'a>(
         )
         .into());
     }
+    let category_keys = category_keys(registered.source, !horizontal, categories)?;
+    let group_keys = series_keys(registered.source, groups)?;
     let group_count = groups.len().max(1);
     let mut labels = Vec::new();
     let mut targets = Vec::new();
     let mut maxima = Vec::new();
     let mut positions = Vec::new();
-    for (category_index, category) in categories.iter().enumerate() {
+    for (category_index, category) in category_keys.iter().enumerate() {
         labels.push(format!("{category_index}-cluster"));
-        targets.push(SignificanceTarget::category(category));
+        targets.push(SignificanceTarget::category(category.clone()));
         maxima.push(
             rendered_maxima[category_index]
                 .iter()
@@ -732,12 +735,15 @@ fn plan_grouped_oriented<'a>(
                 .fold(f64::NEG_INFINITY, f64::max),
         );
         positions.push((category_index as f64 + 0.5) / categories.len() as f64);
-        for (group_index, group) in groups.iter().enumerate() {
+        for (group_index, group) in group_keys.iter().enumerate() {
             if !rendered_maxima[category_index][group_index].is_finite() {
                 continue;
             }
             labels.push(format!("{category_index}-series-{group_index}"));
-            targets.push(SignificanceTarget::category_series(category, group));
+            targets.push(SignificanceTarget::category_series(
+                category.clone(),
+                group.clone(),
+            ));
             maxima.push(rendered_maxima[category_index][group_index]);
             let center = category_index as f64
                 + 0.5
@@ -762,15 +768,14 @@ fn plan_grouped_oriented<'a>(
         .collect::<Vec<_>>();
     for annotation in annotations.clone() {
         if let Some((endpoint_a, endpoint_b)) = annotation.endpoints() {
-            if stacked && (endpoint_a.series_name().is_some() || endpoint_b.series_name().is_some())
-            {
+            if stacked && (endpoint_a.get_series().is_some() || endpoint_b.get_series().is_some()) {
                 return Err(Error::Data(
                     "series-qualified significance targets are ambiguous for stacked bars".into(),
                 )
                 .into());
             }
-            resolve_grouped_endpoint(endpoint_a, categories, groups, rendered_maxima)?;
-            resolve_grouped_endpoint(endpoint_b, categories, groups, rendered_maxima)?;
+            resolve_grouped_endpoint(endpoint_a, &category_keys, &group_keys, rendered_maxima)?;
+            resolve_grouped_endpoint(endpoint_b, &category_keys, &group_keys, rendered_maxima)?;
         }
     }
     let effective =
@@ -780,7 +785,7 @@ fn plan_grouped_oriented<'a>(
         &labels,
         &maxima,
         Some(&positions),
-        Some(&targets),
+        &targets,
         numeric_range,
         if horizontal {
             registered.raw_windows()[1].map(|window| window.pair())
@@ -809,28 +814,27 @@ fn plan_grouped_oriented<'a>(
 
 fn resolve_grouped_endpoint(
     endpoint: &SignificanceTarget,
-    categories: &[String],
-    groups: &[String],
+    categories: &[RawKey],
+    groups: &[RawKey],
     rendered_maxima: &[Vec<f64>],
 ) -> Result<(), Error> {
     let category_index = categories
         .iter()
-        .position(|category| category == endpoint.category_name())
+        .position(|category| category == endpoint.get_category())
         .ok_or_else(|| {
             Error::Data(format!(
-                "significance comparison references unknown category {:?}; available categories: {}",
-                endpoint.category_name(),
-                categories.join(", ")
+                "significance comparison references unknown category {:?}; available categories: {:?}",
+                endpoint.get_category(),
+                categories
             ))
         })?;
-    let group_index = if let Some(group) = endpoint.series_name() {
+    let group_index = if let Some(group) = endpoint.get_series() {
         let index = groups
             .iter()
             .position(|candidate| candidate == group)
             .ok_or_else(|| {
                 Error::Data(format!(
-                "significance comparison references unknown series {group:?}; available series: {}",
-                groups.join(", ")
+                "significance comparison references unknown series {group:?}; available series: {groups:?}"
             ))
             })?;
         Some(index)
@@ -841,7 +845,7 @@ fn resolve_grouped_endpoint(
         if !rendered_maxima[category_index][index].is_finite() {
             return Err(Error::Data(format!(
                 "significance target category {:?}, series {:?} has no rendered mark",
-                endpoint.category_name(),
+                endpoint.get_category(),
                 groups[index]
             )));
         }
@@ -869,6 +873,7 @@ fn validate_range(range: (f64, f64), explicit: bool) -> Result<(), Error> {
 fn validate_bracket(
     annotation: &SignificanceAnnotation,
     categories: &[String],
+    targets: &[SignificanceTarget],
 ) -> Result<(), Error> {
     let Some((endpoint_a, endpoint_b)) = annotation.endpoints() else {
         return Ok(());
@@ -876,22 +881,19 @@ fn validate_bracket(
     if endpoint_a == endpoint_b {
         return Err(Error::Data(format!(
             "significance comparison endpoints must be different; both were {:?}",
-            endpoint_a.category_name()
+            endpoint_a.get_category()
         )));
     }
-    if endpoint_a.series_name().is_some() || endpoint_b.series_name().is_some() {
+    if endpoint_a.get_series().is_some() || endpoint_b.get_series().is_some() {
         return Err(Error::Data(
             "series-qualified significance targets require rendered series anchors".into(),
         ));
     }
     for target in [endpoint_a, endpoint_b] {
-        if !categories
-            .iter()
-            .any(|category| category == target.category_name())
-        {
+        if !targets.contains(target) {
             return Err(Error::Data(format!(
                 "significance comparison references unknown category {:?}; available categories: {}",
-                target.category_name(),
+                target.get_category(),
                 categories.join(", ")
             )));
         }

@@ -93,6 +93,31 @@ impl FacetSpec {
         self
     }
 
+    pub(crate) fn matches_original_cell(
+        &self,
+        panel: &crate::layout::FacetCell,
+        authored: &crate::layout::FacetCell,
+    ) -> bool {
+        if let (Some((row, column)), Some((raw_row, raw_column))) =
+            (panel.grid_levels(), authored.get_grid())
+        {
+            return self
+                .row_values()
+                .is_some_and(|values| matches_key(values, row, raw_row))
+                && self
+                    .column_values()
+                    .is_some_and(|values| matches_key(values, column, raw_column));
+        }
+        if let (Some(level), Some(key)) = (panel.single_level(), authored.get_single()) {
+            let mut fields = self.values();
+            let field = fields.next();
+            if fields.next().is_none() {
+                return field.is_some_and(|values| matches_key(values, level, key));
+            }
+        }
+        false
+    }
+
     pub(crate) const fn scale_policy(&self) -> FacetScales {
         self.scales
     }
@@ -130,4 +155,8 @@ impl FacetSpec {
             .into_iter()
             .flatten()
     }
+}
+
+fn matches_key(values: &CategoryValues, token: &str, key: &crate::data::RawKey) -> bool {
+    values.key_for_level(token).as_ref() == Some(key)
 }

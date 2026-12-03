@@ -304,3 +304,10 @@ impl<K: crate::kind::Marker> PlotAdapter<'_, K> {
         Ok(self.plot.read_element(reference)?)
     }
 }
+
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Read actual supplied significance annotations.
+    pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
+        self.plot.get_significance()
+    }
+}

@@ -1248,6 +1248,13 @@ owner_api! {
         }).map_err(crate::native_error)?;
         values::data::access::PyLayer::snapshot(snapshot)?.read(selector)
     }
+    fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py,PyTuple>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        all_families!(call_configs,native.as_ref(),config => config.native.get_significance().map(|annotations| {
+            PyTuple::new(py,annotations.iter().cloned().map(|native| values::significance::PySignificanceAnnotation {native}))
+        }).transpose())
+    }
+
     fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {
         let native = native_snapshot(self.native.as_ref())?;
         Ok(all_families!(call_configs, native.as_ref(), config =>

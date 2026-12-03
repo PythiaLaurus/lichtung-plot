@@ -201,23 +201,8 @@ impl PyPanelPath {
         })
     }
     fn facet(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let cell = if let Ok(cell) = key.extract::<PyRef<'_, PyFacetCell>>() {
-            cell.native.clone()
-        } else if let Ok(pair) = key.cast::<PyTuple>() {
-            if pair.len() != 2 {
-                return Err(PyTypeError::new_err(
-                    "grid facet requires a pair; use FacetCell.single for a tuple key",
-                ));
-            }
-            FacetCell::grid(
-                capture_key(&pair.get_item(0)?)?,
-                capture_key(&pair.get_item(1)?)?,
-            )
-        } else {
-            FacetCell::single(capture_key(key)?)
-        };
         Ok(Self {
-            native: self.native.clone().facet(cell),
+            native: self.native.clone().facet(parse_facet_cell(key)?),
         })
     }
     fn matrix(&self, x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
@@ -236,6 +221,25 @@ impl PyPanelPath {
             native: self.native.clone().marginal(region),
         })
     }
+}
+
+pub(crate) fn parse_facet_cell(key: &Bound<'_, PyAny>) -> PyResult<FacetCell> {
+    let cell = if let Ok(cell) = key.extract::<PyRef<'_, PyFacetCell>>() {
+        cell.native.clone()
+    } else if let Ok(pair) = key.cast::<PyTuple>() {
+        if pair.len() != 2 {
+            return Err(PyTypeError::new_err(
+                "grid facet requires a pair; use FacetCell.single for a tuple key",
+            ));
+        }
+        FacetCell::grid(
+            capture_key(&pair.get_item(0)?)?,
+            capture_key(&pair.get_item(1)?)?,
+        )
+    } else {
+        FacetCell::single(capture_key(key)?)
+    };
+    Ok(cell)
 }
 
 fn layer_slot(value: &Bound<'_, PyAny>) -> PyResult<LayerSlot> {
@@ -362,6 +366,20 @@ impl PyLayer {
         PyElementRef {
             native: self.native.reference().clone(),
         }
+    }
+
+    fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        self.native
+            .get_significance()
+            .map(|annotations| {
+                PyTuple::new(
+                    py,
+                    annotations.iter().cloned().map(|native| {
+                        crate::values::significance::PySignificanceAnnotation { native }
+                    }),
+                )
+            })
+            .transpose()
     }
 
     #[pyo3(signature=(*, role=None))]
