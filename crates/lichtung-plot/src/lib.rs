@@ -6,8 +6,8 @@
 //! let _ = lichtung_plot::Theme::publication();
 //! ```
 //!
-//! Canvas owns one optional-to-call complete root theme. Unthemed child Plots inherit
-//! it, while an explicit Plot theme replaces it locally:
+//! Canvas selects a complete root theme from its explicit or construction-default
+//! slot. Child Plots without an explicit theme inherit that effective value:
 //! ```
 //! use lichtung_plot::{Canvas, NumericValues, Plot, Theme};
 //!

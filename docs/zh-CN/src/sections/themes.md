@@ -5,9 +5,14 @@
 
 Theme 是包含八个组件的完整不可变值：SurfaceTheme、TypographyTheme、AxisTheme、
 LegendTheme、CompositionTheme、MarkTheme、AnnotationTheme、ColorScales。
-`publication`、`nature`、`science`、`chi` 都是普通完整构造函数，不是全局状态。
-独立图省略主题时使用 Publication；Canvas 子图省略时继承根主题，显式 Plot Theme
-则完整替换继承值。分面不引入新的外观作用域。
+`publication`、`nature`、`science`、`chi` 都是普通完整构造函数。
+Plot 和 Canvas 分别保存显式 `theme` 与本地 `default_theme`。优先顺序为本地显式主题、
+实际父级的有效主题、本地缺省、Publication。分面不引入新的外观作用域。
+两槽各可用 `None` 清除，`get_theme()` 和 `get_default_theme()` 读取原声明。
+
+Rust 通过 `paper.with_context(|| ...)` 为同步闭包中新建的图设置构造缺省；
+Python 通过 `with Theme.context(paper): ...`，遵循 ContextVar 的任务传播规则。
+新对象捕获一次主题，复制或渲染已有配置不读取当前作用域。
 
 `Theme::new` 接收全部组件；`customize` 创建工作副本，ThemeBuilder::new 接收完整基值。
 组件的 `property(value)` 消费式编辑会验证完整值，配对读取器使用 `get_property()`。

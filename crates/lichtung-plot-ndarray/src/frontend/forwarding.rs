@@ -39,7 +39,8 @@ forward!(clear_color_label_style()=>ContinuousColor);
 forward!(clear_color_label_layout()=>ContinuousColor);
 forward!(title_alignment(alignment:TextAlignment));
 forward!(subtitle_alignment(alignment:TextAlignment));
-forward!(theme(theme:Theme));
+forward!(theme(theme:impl Into<Option<Theme>>));
+forward!(default_theme(theme: impl Into<Option<Theme>>));
 forward!(width(width:u32));
 forward!(max_width(maximum:u32));
 forward!(size(width:u32,height:u32));
@@ -137,6 +138,16 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
 }
 
 impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Borrow the explicitly selected local theme.
+    pub fn get_theme(&self) -> Option<&Theme> {
+        self.plot.get_theme()
+    }
+
+    /// Borrow the retained construction default.
+    pub fn get_default_theme(&self) -> Option<&Theme> {
+        self.plot.get_default_theme()
+    }
+
     /// Borrow the native authored label policy.
     #[must_use]
     pub fn get_labels(&self) -> &crate::Labels {

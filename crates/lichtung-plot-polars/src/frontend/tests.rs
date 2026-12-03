@@ -8,9 +8,15 @@ use crate::{kind, AlphaEncoding, AlphaValues, CategoryValues, NumericValues, Plo
 fn native_queries_preserve_source_lookup() {
     let frame = df!("x" => [0., 1.], "y" => [1., 2.], "group" => ["A", "B"]).unwrap();
     let labels = crate::Labels::raw().alias("x", "Time");
-    let adapted = crate::Scatter::from_data(&frame, "x", "y")
+    let theme = crate::Theme::nature();
+    let adapted = theme
+        .with_context(|| crate::Scatter::from_data(&frame, "x", "y"))
         .unwrap()
-        .labels(labels.clone());
+        .labels(labels.clone())
+        .theme(crate::Theme::science())
+        .theme(None);
+    assert!(adapted.get_theme().is_none());
+    assert_eq!(adapted.get_default_theme(), Some(&theme));
     assert_eq!(adapted.get_labels(), &labels);
     assert!(adapted.get_facet().is_none());
     let adapted = adapted.facet_column("group").unwrap();
@@ -23,6 +29,10 @@ fn native_queries_preserve_source_lookup() {
         adapted.clone().hue("missing"),
         Err(crate::AdapterError::Lookup { .. })
     ));
+    let (plot, metadata) = adapted.into_parts();
+    let adapted = crate::Theme::chi()
+        .with_context(|| crate::Scatter::from_parts_with_data(plot, metadata, &frame));
+    assert_eq!(adapted.get_default_theme(), Some(&theme));
     let adapted = adapted
         .size_with_unit(8.0, 6.0, crate::layout::SizeUnit::Inch)
         .unwrap()

@@ -2,7 +2,7 @@
 
 from typing_extensions import assert_type
 
-from lichtung_plot import Canvas, Output, Scatter, scatter
+from lichtung_plot import Canvas, Output, Scatter, Theme, scatter
 from lichtung_plot.layout import PhysicalSize
 
 
@@ -17,6 +17,11 @@ def owner_contract(destination: str) -> None:
         Canvas,
     )
     assert_type(canvas.copy(), Canvas)
+    with Theme.context(Theme.nature()):
+        assert_type(scatter(x=[0.0], y=[1.0]).get_default_theme(), Theme | None)
+    assert_type(plot.default_theme(Theme.nature()).theme(None), Scatter)
+    assert_type(canvas.theme(Theme.science()).default_theme(None), Canvas)
+    assert_type(canvas.get_theme(), Theme | None)
 
     assert_type(plot.preflight(), None)
     assert_type(canvas.preflight(), None)

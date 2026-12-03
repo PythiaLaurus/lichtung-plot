@@ -110,9 +110,13 @@ fallback expands them.
 - Closed inputs own required channels and sample-versus-supplied-geometry choices.
   A later setter cannot replace a constructor-required group or color source.
 - A Plot owns its complete scientific configuration, labels, annotations and
-  optional explicit complete Theme. Standalone theme omission selects Publication;
-  composed omission inherits the Canvas root; an explicit Plot Theme replaces it
-  completely. Facets introduce no Theme scope.
+  independent optional explicit and construction-default Themes. An explicit
+  local theme wins over the parent's effective theme; without a parent, the
+  local default wins over Publication. Facets introduce no Theme scope.
+- Construction defaults are captured in the new native owner from a synchronous
+  Rust scope or Python ContextVar. Existing owner copies and source restoration
+  preserve the slots; operation preparation never selects appearance from TLS
+  or Python context.
 - Canvas owns declared row-major topology, Plot/TextPanel cells, root appearance,
   root prose, headers, shared ranges and Shared-guide policy/chrome. Embedded Plot
   standalone sizing does not control cell allocation.

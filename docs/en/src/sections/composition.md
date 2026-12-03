@@ -35,7 +35,8 @@ FirstColumnPerRow does not guess correspondence between unequal bands. Parent
 geometry overrides embedded standalone sizing requests; declared tracks still
 position headers independently of owner rectangles.
 
-Canvas root defaults to Publication. Unthemed children inherit it; an explicit
+Canvas root selects its explicit theme, captured local default or Publication.
+Children without an explicit theme inherit the effective root; an explicit
 child theme replaces it completely. Root prose, headers, TextPanel and Shared-guide
 chrome use Canvas appearance, while scientific child marks/axes use Plot appearance.
 

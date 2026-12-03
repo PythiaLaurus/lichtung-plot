@@ -119,11 +119,14 @@ fn plot_at<'v, 'src>(
 }
 
 fn resolve_appearances(
-    root: &crate::theme::Theme,
+    root: Option<&crate::theme::Theme>,
     placements: &placement::Placements,
     guide_layouts: &[Option<crate::TextLayout>; 3],
 ) -> Result<(ResolvedTheme, Vec<Option<ResolvedTheme>>), Error> {
-    let mut root = root.resolve()?;
+    let mut root = match root {
+        Some(theme) => theme.resolve(),
+        None => Theme::publication().resolve(),
+    }?;
     root.text_layouts.guide.clone_from(guide_layouts);
     let plots = placements
         .plots()
@@ -256,7 +259,8 @@ pub struct Canvas {
     rows: usize,
     columns: usize,
     placements: Arc<placement::Placements>,
-    theme: Arc<crate::theme::Theme>,
+    theme: Option<Arc<Theme>>,
+    default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
     legend_composition: LegendComposition,
     root_size: crate::layout::RootRequest,
@@ -319,7 +323,8 @@ impl Canvas {
             guide_text_layouts: [None, None, None],
             columns,
             placements: Arc::new(placement::Placements::new(rows, columns)?),
-            theme: Arc::new(crate::theme::Theme::publication()),
+            theme: None,
+            default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
             legend_composition: LegendComposition::Combined,
             root_size: crate::layout::RootRequest::Natural,
@@ -805,16 +810,34 @@ impl Canvas {
     ///
     /// Plots without an explicit theme inherit this theme. A theme selected with
     /// [`Plot::theme`] completely replaces it for that Plot. If this method is
-    /// omitted, the Canvas root uses [`Theme::publication`].
+    /// omitted or cleared, the Canvas root uses its construction default or
+    /// [`Theme::publication`].
     #[must_use]
     ///
     /// Shared legend spacing is configured only in the complete theme:
     /// ```compile_fail
     /// let _ = lichtung_plot::Canvas::grid(1, 1).unwrap().shared_legend_gap(8.0);
     /// ```
-    pub fn theme(mut self, theme: Theme) -> Self {
-        self.theme = Arc::new(theme);
+    pub fn theme(mut self, theme: impl Into<Option<Theme>>) -> Self {
+        self.theme = theme.into().map(Arc::new);
         self
+    }
+
+    /// Set or clear the local construction default without changing the explicit slot.
+    #[must_use]
+    pub fn default_theme(mut self, theme: impl Into<Option<Theme>>) -> Self {
+        self.default_theme = theme.into().map(Arc::new);
+        self
+    }
+
+    /// Borrow the explicitly selected root theme, if any.
+    pub fn get_theme(&self) -> Option<&Theme> {
+        self.theme.as_deref()
+    }
+
+    /// Borrow the captured or explicitly set construction default, if any.
+    pub fn get_default_theme(&self) -> Option<&Theme> {
+        self.default_theme.as_deref()
     }
 
     #[cfg(test)]
@@ -1459,8 +1482,11 @@ impl Canvas {
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
     ) -> Result<Root<'src>, Error> {
-        let (root_appearance, appearances) =
-            resolve_appearances(&self.theme, &self.placements, &self.guide_text_layouts)?;
+        let (root_appearance, appearances) = resolve_appearances(
+            self.get_theme().or(self.get_default_theme()),
+            &self.placements,
+            &self.guide_text_layouts,
+        )?;
         let text = crate::text::TextService::default();
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;

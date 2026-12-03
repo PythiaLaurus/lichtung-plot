@@ -1,5 +1,7 @@
 """Focused native-data and reusable-owner contracts, not scene snapshots."""
 
+import asyncio
+from contextvars import copy_context
 import gc
 from pathlib import Path
 import struct
@@ -8,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import Canvas, Plot, RenderError, Scatter, Text, Theme, scatter
+from lichtung_plot import Canvas, Color, Plot, RenderError, Scatter, Text, Theme, scatter
 
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -237,3 +239,128 @@ def test_physical_root_preserves_original_request_and_exact_sampling(tmp_path):
     assert result.physical_size.unit == "in"
     assert plot.size(640, 480, unit="px").render().physical_size is None
     assert output.physical_size == physical
+
+
+def _surface_theme(root, panel):
+    theme = Theme.publication()
+    return theme.copy_with(surfaces=theme.surfaces.copy_with(
+        canvas_root=Color.hex(root), plot_panel=Color.hex(panel),
+    ))
+
+
+def _context_plot():
+    return scatter(x=[0., 1.], y=[1., 2.])
+
+
+def test_theme_context_captures_both_slots_and_preserves_frozen_parent_appearance(tmp_path):
+    paper = _surface_theme("#DEE9F4", "#D4DFEA")
+    detail = _surface_theme("#D3EADE", "#C9E0D4")
+    explicit = _surface_theme("#F4DEE9", "#EAD4DF")
+    manager = Theme.context(paper)
+    assert _context_plot().get_default_theme() is None
+    with manager:
+        left = _context_plot()
+        with Theme.context(detail):
+            child = _context_plot()
+        page = Canvas.grid(1, 2).panel(0, 0, child).panel(
+            0, 1, child.copy().theme(explicit),
+        )
+        assert left.get_default_theme() == paper
+        assert page.get_default_theme() == paper
+        assert page.get_theme() is None
+        with pytest.raises(TypeError):
+            Theme.context("not a Theme")
+        with pytest.raises(ValueError):
+            with Theme.context(detail):
+                raise ValueError("scope error")
+        assert _context_plot().get_default_theme() == paper
+    assert _context_plot().get_default_theme() is None
+    assert child.get_default_theme() == detail
+    assert child.get_theme() is None
+
+    with Theme.context(explicit):
+        copied = child.copy()
+        result = page.render()
+    assert copied.get_default_theme() == detail
+    result.svg(tmp_path / "captured", preserve_text=True)
+    svg = (tmp_path / "captured.svg").read_text()
+    assert "#DEE9F4" in svg and "#D4DFEA" in svg and "#EAD4DF" in svg
+    assert "#C9E0D4" not in svg and "#F4DEE9" not in svg
+    child.svg(tmp_path / "standalone", preserve_text=True)
+    assert "#C9E0D4" in (tmp_path / "standalone.svg").read_text()
+    child.theme(explicit).theme(None)
+    assert child.get_default_theme() == detail and child.get_theme() is None
+    child.default_theme(None)
+    assert child.get_default_theme() is None
+    page.theme(explicit).default_theme(None)
+    result.svg(tmp_path / "replay", preserve_text=True)
+    assert (tmp_path / "replay.svg").read_text() == svg
+
+
+def test_theme_context_is_task_local_and_obeys_thread_context_propagation():
+    paper = Theme.nature()
+    detail = Theme.science()
+
+    async def run():
+        paper_ready = asyncio.Event()
+        detail_ready = asyncio.Event()
+
+        async def worker(theme, ready, other_ready):
+            with Theme.context(theme):
+                first = _context_plot()
+                ready.set()
+                await other_ready.wait()
+                second = _context_plot()
+                assert first.get_default_theme() == second.get_default_theme() == theme
+            assert _context_plot().get_default_theme() is None
+
+        await asyncio.gather(
+            worker(paper, paper_ready, detail_ready),
+            worker(detail, detail_ready, paper_ready),
+        )
+        release = asyncio.Event()
+
+        async def child():
+            await release.wait()
+            return _context_plot().get_default_theme()
+
+        with Theme.context(paper):
+            task = asyncio.create_task(child())
+            assert await asyncio.to_thread(lambda: _context_plot().get_default_theme()) == paper
+            loop = asyncio.get_running_loop()
+            assert await loop.run_in_executor(None, lambda: _context_plot().get_default_theme()) is None
+            inherited = copy_context()
+            assert await loop.run_in_executor(
+                None, inherited.run, lambda: _context_plot().get_default_theme(),
+            ) == paper
+        release.set()
+        assert await task == paper
+        assert _context_plot().get_default_theme() is None
+
+    asyncio.run(run())
+
+
+def test_theme_context_is_captured_before_foreign_input_conversion():
+    pd = pytest.importorskip("pandas")
+    paper, detail = Theme.nature(), Theme.science()
+    entered = []
+
+    class ReentrantSeries(pd.Series):
+        def to_numpy(self, *args, **kwargs):
+            # Input conversion can execute arbitrary Python, including changing
+            # the caller's context and constructing another independent plot.
+            manager = Theme.context(detail)
+            manager.__enter__()
+            entered.append(manager)
+            assert _context_plot().get_default_theme() == detail
+            return super().to_numpy(*args, **kwargs)
+
+    with Theme.context(paper):
+        try:
+            plot = scatter(x=ReentrantSeries([0., 1.]), y=[2., 3.])
+            assert entered
+            assert plot.get_default_theme() == paper
+        finally:
+            for manager in reversed(entered):
+                manager.__exit__(None, None, None)
+        assert _context_plot().get_default_theme() == paper

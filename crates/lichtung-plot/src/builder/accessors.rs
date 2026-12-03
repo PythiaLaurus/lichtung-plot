@@ -29,7 +29,7 @@ impl PlotDescription {
     }
 
     pub(crate) fn resolve_theme(&self) -> Result<crate::theme::ResolvedTheme, Error> {
-        let mut theme = match self.theme_spec() {
+        let mut theme = match self.theme_spec().or(self.payload.default_theme.as_deref()) {
             Some(theme) => theme.resolve(),
             None => crate::theme::Theme::publication().resolve(),
         }?;
@@ -1239,6 +1239,16 @@ impl<K: crate::kind::Facet> Plot<K> {
 }
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Borrow the explicitly selected local theme, if any.
+    pub fn get_theme(&self) -> Option<&crate::Theme> {
+        self.description.theme_spec()
+    }
+
+    /// Borrow the captured or explicitly set construction default, if any.
+    pub fn get_default_theme(&self) -> Option<&crate::Theme> {
+        self.description.payload.default_theme.as_deref()
+    }
+
     /// Current authored label policy, without resolving or validating labels.
     #[must_use]
     pub fn get_labels(&self) -> &crate::Labels {

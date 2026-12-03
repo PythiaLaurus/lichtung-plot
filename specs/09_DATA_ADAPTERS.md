@@ -13,6 +13,9 @@ public native relative path, including descendants of `kind` and `stats`, retain
 its original definition, methods, bounds, errors and usage after only a crate-prefix
 substitution. Root Plot, Bounds, AxisValues, closed scientific inputs, native
 layers, Canvas, Theme, Output, Error and Result are not adapter wrappers. The
+construction-default and explicit theme slots belong to the native Plot; adapter
+constructors capture the same Rust scope and source restoration retains both.
+Adapter theme setters and getters forward the same native values. The
 native API is not a curated allowlist; future root-name collisions require a
 coordinated API decision, never silently shadowing the native item.
 

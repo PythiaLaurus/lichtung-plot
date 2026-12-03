@@ -60,7 +60,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
         |stage| {
             let operation = stage.operation();
             let (_, appearances) = resolve_appearances(
-                &canvas.theme,
+                canvas.get_theme().or(canvas.get_default_theme()),
                 &canvas.placements,
                 &canvas.guide_text_layouts,
             )?;

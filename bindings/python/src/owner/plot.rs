@@ -103,7 +103,7 @@ macro_rules! owner_api {
         constructors {
             $(
                 $(#[$attribute:meta])*
-                fn $constructor:ident($($argument:ident: $argument_type:ty),* $(,)?)
+                fn $constructor:ident($first:ident: $first_type:ty $(, $argument:ident: $argument_type:ty)* $(,)?)
                     => $kind:ident, $args:ident { $($field:ident),* $(,)? };
             )*
         }
@@ -125,10 +125,11 @@ macro_rules! owner_api {
                     $(#[$attribute])*
                     fn $constructor(
                         data: Option<&Bound<'_, PyAny>>,
-                        $($argument: $argument_type),*
+                        $first: $first_type $(, $argument: $argument_type)*
                     ) -> PyResult<Self> {
+                        let default_theme = PyTheme::capture_default($first.py())?;
                         let prepared = input::$constructor(data, input::$args { $($field),* })?;
-                        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::$kind)))
+                        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::$kind), default_theme))
                     }
                 )*
                 $(
@@ -203,9 +204,11 @@ impl PreparedPlot {
 }
 
 impl PyPlotOwner {
-    fn from_prepared(prepared: PreparedPlot) -> Self {
+    fn from_prepared(prepared: PreparedPlot, default_theme: Option<core::Theme>) -> Self {
+        let native =
+            all_families!(map_all, prepared.native, plot => plot.default_theme(default_theme));
         Self {
-            native: Some(Arc::new(prepared.native)),
+            native: Some(Arc::new(native)),
             roots: PlotRoots::default(),
             inputs: prepared.roots,
         }
@@ -1329,8 +1332,9 @@ owner_api! {
         numeric_only: bool,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(x.py())?;
         let prepared = input::scatter(data, x, y, hue, by_row_position, numeric_only, unset)?;
-        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Scatter)))
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Scatter), default_theme))
     }
 
     #[staticmethod]
@@ -1348,6 +1352,7 @@ owner_api! {
         right_color: PyRef<'_, PyColor>,
         group: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(category.py())?;
         let native_left_color = left_color.native;
         let native_right_color = right_color.native;
         drop(left_color);
@@ -1358,7 +1363,7 @@ owner_api! {
         let prepared = input::dumbbell(data, input::DumbbellArgs {
             category, left, right, endpoints, group,
         })?;
-        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Dumbbell)))
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Dumbbell), default_theme))
     }
 
     #[staticmethod]
@@ -1383,6 +1388,7 @@ owner_api! {
         density_label: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(samples.py())?;
         // Snapshot/validate authored content before D can touch any source.
         let value_label = geometry_label(value_label, unset)?;
         let density_label = geometry_label(density_label, unset)?;
@@ -1399,7 +1405,7 @@ owner_api! {
             let plot = apply_label!(plot, value_label, x_label, clear_x_label_style, clear_x_label_layout);
             apply_label!(plot, density_label, y_label, clear_y_label_style, clear_y_label_layout)
         });
-        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Histogram)))
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Histogram), default_theme))
     }
 
     #[staticmethod]
@@ -1434,6 +1440,7 @@ owner_api! {
         hue_label: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(category.py())?;
         let category_label = geometry_label(category_label, unset)?;
         let value_label = geometry_label(value_label, unset)?;
         let hue_label = geometry_label(hue_label, unset)?;
@@ -1457,7 +1464,7 @@ owner_api! {
             // alias or a replacement for raw hue dimension metadata.
             apply_label!(plot, hue_label, hue_label, clear_hue_label_style, clear_hue_label_layout)
         });
-        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Raincloud)))
+        Ok(Self::from_prepared(PreparedPlot::new(prepared, NativePlot::Raincloud), default_theme))
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {
@@ -1475,12 +1482,30 @@ owner_api! {
         })
     }
 
-    fn theme(slf: &Bound<'_, Self>, theme: PyRef<'_, PyTheme>) -> PyResult<()> {
-        let theme_native = theme.native.clone();
-        drop(theme);
+    fn theme(slf: &Bound<'_, Self>, theme: Option<PyRef<'_, PyTheme>>) -> PyResult<()> {
+        let native_theme = theme.map(|theme| theme.native.clone());
         Self::update(slf, |native| {
-            map_capability!(All, native, plot => plot.theme(theme_native))
+            map_capability!(All, native, plot => plot.theme(native_theme))
         })
+    }
+
+    fn get_theme(&self) -> PyResult<Option<PyTheme>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_theme().cloned().map(|native| PyTheme { native })))
+    }
+
+    fn default_theme(slf: &Bound<'_, Self>, theme: Option<PyRef<'_, PyTheme>>) -> PyResult<()> {
+        let native_theme = theme.map(|theme| theme.native.clone());
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.default_theme(native_theme))
+        })
+    }
+
+    fn get_default_theme(&self) -> PyResult<Option<PyTheme>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_default_theme().cloned().map(|native| PyTheme { native })))
     }
 
     fn labels(slf: &Bound<'_, Self>, labels: PyRef<'_, PyLabels>) -> PyResult<()> {

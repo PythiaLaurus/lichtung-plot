@@ -279,9 +279,19 @@ class Plot(_Handle):
         self._owner.y_label(text, style, layout, _UNSET)
         return self
 
-    def theme(self: _P, theme: Theme) -> _P:
+    def theme(self: _P, theme: Theme | None) -> _P:
         self._owner.theme(theme)
         return self
+
+    def default_theme(self: _P, theme: Theme | None) -> _P:
+        self._owner.default_theme(theme)
+        return self
+
+    def get_theme(self) -> Theme | None:
+        return self._owner.get_theme()
+
+    def get_default_theme(self) -> Theme | None:
+        return self._owner.get_default_theme()
 
     def width(self: _P, width: int) -> _P:
         self._owner.width(width)
@@ -4620,9 +4630,19 @@ class Canvas:
         self._owner.row_title(row, text, style, layout, _UNSET)
         return self
 
-    def theme(self, theme: Theme) -> Canvas:
+    def theme(self, theme: Theme | None) -> Canvas:
         self._owner.theme(theme)
         return self
+
+    def default_theme(self, theme: Theme | None) -> Canvas:
+        self._owner.default_theme(theme)
+        return self
+
+    def get_theme(self) -> Theme | None:
+        return self._owner.get_theme()
+
+    def get_default_theme(self) -> Theme | None:
+        return self._owner.get_default_theme()
 
     def width(self, width: int) -> Canvas:
         self._owner.width(width)

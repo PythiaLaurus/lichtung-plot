@@ -6,9 +6,16 @@
 Theme is a complete immutable value with eight components: SurfaceTheme,
 TypographyTheme, AxisTheme, LegendTheme, CompositionTheme, MarkTheme,
 AnnotationTheme and ColorScales. `publication`, `nature`, `science` and `chi` are
-ordinary complete constructors, not global state. Standalone omission selects
-Publication. An unthemed Canvas child inherits the root; explicit Plot Theme
-replaces that complete value. Facets add no appearance scope.
+ordinary complete constructors. Plot and Canvas have independent explicit
+`theme` and local `default_theme` slots. A local explicit theme wins over the
+parent's effective value, which wins over the local default, then Publication.
+Facets add no appearance scope. Clear either slot with `None`; inspect the
+authored slots through `get_theme()` and `get_default_theme()`.
+
+`paper.with_context(|| ...)` supplies the Rust construction default within a
+synchronous closure. Python uses `with Theme.context(paper): ...` and follows
+ContextVar task propagation. New owners capture the value once; copying and
+rendering existing configurations never select a new ambient default.
 
 `Theme::new` accepts all components. `customize` makes a working copy;
 ThemeBuilder::new accepts a complete base. Component `property(value)` edits

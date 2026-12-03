@@ -609,11 +609,19 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Set a complete explicit Plot theme.
     ///
-    /// If omitted, a standalone Plot uses [`Theme::publication`] and a Plot in
-    /// a [`crate::Canvas`] inherits the Canvas root theme.
+    /// Clearing this slot restores inheritance from a parent Canvas, or the
+    /// standalone construction default, or Publication.
     #[must_use]
-    pub fn theme(mut self, theme: Theme) -> Self {
-        self.description.payload_mut().theme = Some(std::sync::Arc::new(theme));
+    pub fn theme(mut self, theme: impl Into<Option<Theme>>) -> Self {
+        self.description.payload_mut().theme = theme.into().map(std::sync::Arc::new);
+        self
+    }
+
+    /// Replace or clear this Plot's local construction default independently of
+    /// its explicit theme. A real parent theme takes precedence over this default.
+    #[must_use]
+    pub fn default_theme(mut self, theme: impl Into<Option<Theme>>) -> Self {
+        self.description.payload_mut().default_theme = theme.into().map(std::sync::Arc::new);
         self
     }
 

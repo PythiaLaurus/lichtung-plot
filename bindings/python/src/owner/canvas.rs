@@ -147,10 +147,13 @@ impl PyCanvasOwner {
 #[pymethods]
 impl PyCanvasOwner {
     #[staticmethod]
-    fn grid(rows: usize, columns: usize) -> PyResult<Self> {
+    fn grid(py: Python<'_>, rows: usize, columns: usize) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
         Ok(Self {
             native: Some(Arc::new(
-                Canvas::grid(rows, columns).map_err(crate::native_error)?,
+                Canvas::grid(rows, columns)
+                    .map_err(crate::native_error)?
+                    .default_theme(default_theme),
             )),
             roots: Vec::new(),
         })
@@ -320,10 +323,27 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| canvas.row_title(row, text))
     }
 
-    fn theme(slf: &Bound<'_, Self>, theme: PyRef<'_, PyTheme>) -> PyResult<()> {
-        let native = theme.native.clone();
-        drop(theme);
+    fn theme(slf: &Bound<'_, Self>, theme: Option<PyRef<'_, PyTheme>>) -> PyResult<()> {
+        let native = theme.map(|theme| theme.native.clone());
         Self::update(slf, |canvas| Ok(canvas.theme(native)))
+    }
+
+    fn get_theme(&self) -> PyResult<Option<PyTheme>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native.get_theme().cloned().map(|native| PyTheme { native }))
+    }
+
+    fn default_theme(slf: &Bound<'_, Self>, theme: Option<PyRef<'_, PyTheme>>) -> PyResult<()> {
+        let native = theme.map(|theme| theme.native.clone());
+        Self::update(slf, |canvas| Ok(canvas.default_theme(native)))
+    }
+
+    fn get_default_theme(&self) -> PyResult<Option<PyTheme>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native
+            .get_default_theme()
+            .cloned()
+            .map(|native| PyTheme { native }))
     }
 
     fn labels(slf: &Bound<'_, Self>, labels: PyRef<'_, PyLabels>) -> PyResult<()> {

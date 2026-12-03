@@ -52,6 +52,21 @@ pub struct ThemeBuilder {
     value: Theme,
 }
 
+thread_local! {
+    static CONSTRUCTION_THEME: std::cell::RefCell<Option<std::sync::Arc<Theme>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+struct ConstructionThemeGuard(Option<std::sync::Arc<Theme>>);
+
+impl Drop for ConstructionThemeGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        let retired = CONSTRUCTION_THEME.with(|slot| slot.replace(previous));
+        drop(retired);
+    }
+}
+
 macro_rules! components {
     ($($field:ident: $ty:ty => $get:ident),+ $(,)?) => {
         impl Theme {
@@ -82,6 +97,23 @@ components!(surfaces: SurfaceTheme => get_surfaces,
     color_scales: ColorScales => get_color_scales);
 
 impl Theme {
+    /// Supply a construction default for new plots and canvases in a synchronous
+    /// closure. Existing configurations and render operations remain independent
+    /// of the scope. Nested scopes restore their predecessor, including on unwind.
+    ///
+    /// This is thread-local, not task-local: returning a Future does not extend
+    /// the scope to its later polling.
+    pub fn with_context<R>(&self, f: impl FnOnce() -> R) -> R {
+        let current = std::sync::Arc::new(self.clone());
+        let previous = CONSTRUCTION_THEME.with(|slot| slot.replace(Some(current)));
+        let _guard = ConstructionThemeGuard(previous);
+        f()
+    }
+
+    pub(crate) fn captured_default() -> Option<std::sync::Arc<Self>> {
+        CONSTRUCTION_THEME.with(|slot| slot.borrow().clone())
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "the complete constructor retains eight independently owned components"

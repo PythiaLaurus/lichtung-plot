@@ -75,6 +75,12 @@ insertion, without keeping the external Python Plot alive. `panel` takes
 keyword-only `row_span`, `column_span` and `overwrite`; overwrite removes entire
 intersecting owners, not just the covered cells.
 
+`with Theme.context(theme): ...` sets the default for new figures in that
+Python context. Plot and Canvas expose separate `theme` and `default_theme`
+slots with matching getters; either can be cleared using `None`. A child
+without an explicit theme inherits the effective Canvas theme before considering
+its own default. Copying and publishing use the already captured configuration.
+
 Plot/Canvas `preflight()` validates without publishing; `render()` freezes a scene
 without writing a file. Each direct SVG or PNG terminal creates a new render
 operation. Publish an existing `Output` to reuse its frozen scene instead.

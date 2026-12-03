@@ -98,11 +98,22 @@ retained before canonicalizing the resulting geometry.
 
 ## Ownership And Resolution
 
-Standalone omission selects Publication. Canvas owns one complete Publication
-root, replaceable with `Canvas::theme`. A composed Plot without `Plot::theme`
-inherits that root; explicit Plot Theme completely replaces it. Facets have no
-additional scope. No process-global, thread-local, environment-selected,
-backend-selected or sticky appearance exists.
+Each Plot and Canvas owns independent optional complete `theme` and
+`default_theme` values, shared immutably. Explicit local theme wins; otherwise
+a real parent's effective theme wins (including Publication); otherwise the
+local default wins; otherwise Publication. Facets have no additional scope.
+`theme(None)` clears only the explicit slot, and `default_theme(None)` clears
+only the local default. The paired getters inspect the stored slots, not an
+inherited effective value.
+
+Rust `Theme::with_context` supplies a private thread-local construction default
+for the synchronous closure. Nesting and unwinding restore the previous value,
+and no TLS borrow is held during the closure. Python `Theme.context(theme)`
+uses ContextVar and a standard context manager, with task/context propagation
+following Python's own rules. Every new owner captures its default before data
+binding; copy, erasure, source restoration and Canvas insertion preserve both
+slots. Only construction consults the scope. Rendering and frozen publication
+never read a current environment or install a process-global theme.
 
 Canvas surfaces, root prose, shared headers, row titles, TextPanel and Shared-guide
 chrome use Canvas. Plot marks, axes, annotations, panel surfaces and prose use

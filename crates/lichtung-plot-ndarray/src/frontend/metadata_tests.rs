@@ -8,9 +8,17 @@ use crate::{kind, AdapterError, FacetScales, Labels, Line, Plot, Scatter};
 fn native_queries_preserve_source_lookup() {
     let source = array![["A", "left"], ["B", "right"]];
     let labels = Labels::raw().alias("x", "Time");
-    let adapted = Scatter::from_data(source.view(), array![0., 1.].view(), array![1., 2.].view())
+    let theme = crate::Theme::nature();
+    let adapted = theme
+        .with_context(|| {
+            Scatter::from_data(source.view(), array![0., 1.].view(), array![1., 2.].view())
+        })
         .unwrap()
-        .labels(labels.clone());
+        .labels(labels.clone())
+        .theme(crate::Theme::science())
+        .theme(None);
+    assert!(adapted.get_theme().is_none());
+    assert_eq!(adapted.get_default_theme(), Some(&theme));
     assert_eq!(adapted.get_labels(), &labels);
     assert!(adapted.get_facet().is_none());
     let adapted = adapted.facet_column(0usize).unwrap();
@@ -23,6 +31,11 @@ fn native_queries_preserve_source_lookup() {
         adapted.clone().hue(2usize),
         Err(AdapterError::Column { index: 2, .. })
     ));
+    let (plot, metadata) = adapted.into_parts();
+    let adapted = crate::Theme::chi()
+        .with_context(|| Scatter::from_parts_with_data(plot, metadata, source.view()))
+        .unwrap();
+    assert_eq!(adapted.get_default_theme(), Some(&theme));
     let adapted = adapted
         .size_with_unit(8.0, 6.0, crate::layout::SizeUnit::Inch)
         .unwrap()

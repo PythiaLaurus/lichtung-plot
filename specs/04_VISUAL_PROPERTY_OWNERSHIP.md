@@ -37,8 +37,9 @@ corresponding value and algorithm contracts. Source owners include
 
 ## Scope And Precedence
 
-Resolve complete appearance first: explicit Plot Theme, otherwise inherited Canvas
-Theme when composed, otherwise Publication. Canvas-owned surfaces/prose/headers/
+Resolve complete appearance first: explicit Plot Theme, otherwise the effective
+parent Canvas Theme when composed, otherwise the Plot's captured or explicitly
+set local default, otherwise Publication. Canvas-owned surfaces/prose/headers/
 TextPanel/Shared chrome use Canvas; Plot-owned marks/axes/annotations/prose use
 Plot. Facets use their owning Plot and Matrix remains a Plot scope.
 

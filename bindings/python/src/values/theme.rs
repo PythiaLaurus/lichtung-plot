@@ -816,6 +816,17 @@ pub(crate) struct PyTheme {
 }
 
 impl PyTheme {
+    /// Capture the Python construction default before binding any new source.
+    pub(crate) fn capture_default(py: Python<'_>) -> PyResult<Option<core::Theme>> {
+        let value = py
+            .import("lichtung_plot._theme_context")?
+            .getattr("current")?
+            .call0()?;
+        Ok(value
+            .extract::<Option<PyRef<'_, Self>>>()?
+            .map(|theme| theme.native.clone()))
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "all eight complete Theme components are independently omissible"
@@ -889,6 +900,16 @@ impl PyTheme {
 
 #[pymethods]
 impl PyTheme {
+    /// Create a standard Python context manager for construction defaults.
+    #[staticmethod]
+    fn context(py: Python<'_>, theme: Py<PyTheme>) -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("lichtung_plot._theme_context")?
+            .getattr("context")?
+            .call1((theme,))?
+            .unbind())
+    }
+
     /// Start with publication appearance and replace supplied complete components.
     #[new]
     #[pyo3(signature = (*, typography = omitted(), surfaces = omitted(), axes = omitted(),

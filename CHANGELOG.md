@@ -23,6 +23,11 @@
   (Python float) CSS dimensions; use `physical_size` to read the original
   request. Existing integer sizing setters retain their semantics.
   Raster sampling uses the exact original size and aspect ratio before rounding.
+- Plot, Canvas and adapters retain independent explicit and construction-default
+  themes. Use `theme(None)` or `default_theme(None)` to clear one slot,
+  and `get_theme()` / `get_default_theme()` to inspect the authored values.
+  Rust `Theme::with_context` and Python `Theme.context(theme)` capture defaults
+  for new owners; rendering and copies preserve their captured configurations.
 
 ## 0.1.0 — Unreleased
 
