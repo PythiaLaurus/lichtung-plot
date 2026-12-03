@@ -4,6 +4,7 @@ from __future__ import annotations as _annotations
 
 from dataclasses import dataclass as _dataclass
 from datetime import date as _date
+from enum import Enum as _Enum
 from typing import Generic as _Generic, Literal as _Literal, NoReturn as _NoReturn, TypeVar as _TypeVar, TypeAlias as _TypeAlias
 
 from ._native import (
@@ -12,6 +13,11 @@ from ._native import (
     BooleanValues,
     IntegerValues,
     RawKeyValues,
+    DateValues,
+    TimeValues,
+    DurationValues,
+    NdArray,
+    ArrayValueType,
     Bounds,
     NamedKeyValues,
     KeyColumns,
@@ -24,6 +30,34 @@ from ._native import (
     ColumnSelector,
     ColumnsSelector,
 )
+
+class ArrayElementType(_Enum):
+    F64 = "f64"
+    U8 = "u8"
+    INTEGER = "integer"
+    BOOL = "bool"
+    RAW_KEY = "raw_key"
+    COLOR = "color"
+    TEXT = "text"
+    DATE = "date"
+    INSTANT = "instant"
+    DURATION = "duration"
+    INDEX = "index"
+    POINT_SHAPE = "point_shape"
+    LINE_PATTERN = "line_pattern"
+    PAINT = "paint"
+
+
+class DurationUnit(_Enum):
+    NANOSECOND = "nanosecond"
+    MICROSECOND = "microsecond"
+    MILLISECOND = "millisecond"
+    SECOND = "second"
+    MINUTE = "minute"
+    HOUR = "hour"
+    DAY = "day"
+    WEEK = "week"
+
 
 RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
 KeyValues: _TypeAlias = CategoryValues | RawKeyValues
@@ -55,6 +89,13 @@ __all__ = [
     "BooleanValues",
     "IntegerValues",
     "RawKeyValues",
+    "DateValues",
+    "TimeValues",
+    "DurationValues",
+    "DurationUnit",
+    "NdArray",
+    "ArrayElementType",
+    "ArrayValueType",
     "Bounds",
     "NamedKeyValues",
     "KeyColumns",

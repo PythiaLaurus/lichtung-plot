@@ -205,6 +205,17 @@ or repeating the foreign source again. Independent alpha selector tables have
 their own capture, while row/cell expansion and generated-key resolution use
 the original adapter's alignment and identity rules.
 
+Native original values also include immutable `data::NdArray<T, D>`
+arrays and exact date, instant and elapsed-duration columns. Arrays retain
+their rank, row-major logical order and null slots, and require a complete
+logical index. The Python `data.NdArray` constructor takes an explicit shape,
+flat values and an `ArrayElementType`; its `array_type` reports the actual
+native element type and rank. Numeric arrays distinguish null from present
+NaN, infinity and signed zero. Temporal columns retain exact calendar days,
+Unix nanoseconds and timezone metadata, or signed nanoseconds and the
+declared elapsed unit. These owning values do not depend on a borrowed host
+array or a machine-local timezone.
+
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source
 without retaining it. Neither changes samples, bins, stat or main lookup context.

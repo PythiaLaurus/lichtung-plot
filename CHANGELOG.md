@@ -34,6 +34,9 @@
   Python wide bindings, facets, independent point layers, bands, highlights
   and opacity selectors now retain the actual foreign source selection
   through their native projections.
+- Native nullable arrays retain their actual rank and element type. Exact
+  date, instant and duration columns preserve calendar and nanosecond values
+  independently of missing slots.
 - Python supplied significance results use one attached or pairwise setter,
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`

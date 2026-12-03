@@ -3,6 +3,7 @@
 pub use crate::input::AxisValues;
 pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
+pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
 pub use binding::CapturedValue;
 pub use binding::{
@@ -14,10 +15,14 @@ pub use key::{
     IntervalClosed, IntervalKey, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues,
     UnavailableKey,
 };
-pub use temporal::{Date, Duration, LocalTimestamp, TimeZone, Timestamp};
+pub use temporal::{
+    Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
+    Timestamp,
+};
 
 use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 
+mod arrays;
 pub(crate) mod binding;
 pub(crate) mod category;
 mod integer;

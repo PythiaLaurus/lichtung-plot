@@ -2,9 +2,10 @@
 
 use lichtung_plot::{
     data::{
-        Bounds, Date, Duration, ExactInteger, IntegerValues, IntervalClosed, IntervalKey,
-        KeyColumns, KeyValues, LocalTimestamp, NamedKeyValues, RawKey, RawKeyValues, TimeZone,
-        Timestamp, UnavailableKey,
+        ArrayElementType, ArrayValueType, ArrayValues, Bounds, Date, DateValues, Duration,
+        DurationUnit, DurationValues, ExactInteger, IntegerValues, IntervalClosed, IntervalKey,
+        KeyColumns, KeyValues, LocalTimestamp, NamedKeyValues, NdArray, RawKey, RawKeyValues,
+        TimeValues, TimeZone, Timestamp, UnavailableKey,
     },
     BooleanValues, CategoryValues, NumericValues,
 };
@@ -712,6 +713,499 @@ pub(crate) fn capture_key(value: &Bound<'_, PyAny>) -> PyResult<RawKey> {
     unavailable("external key has no portable native value")
 }
 
+pub(super) fn enum_value(value: &Bound<'_, PyAny>, module: &str, name: &str) -> PyResult<String> {
+    let class = PyModule::import(value.py(), module)?.getattr(name)?;
+    if !value.is_instance(&class)? {
+        return Err(PyTypeError::new_err(format!("expected {name}")));
+    }
+    value.getattr("value")?.extract()
+}
+
+pub(super) fn enum_member(
+    py: Python<'_>,
+    module: &str,
+    name: &str,
+    value: &str,
+) -> PyResult<Py<PyAny>> {
+    Ok(PyModule::import(py, module)?
+        .getattr(name)?
+        .call1((value,))?
+        .unbind())
+}
+
+fn temporal_date(value: &Bound<'_, PyAny>) -> PyResult<Date> {
+    match capture_key(value)? {
+        RawKey::Date(date) => Ok(date),
+        _ => Err(PyTypeError::new_err("expected an exact Gregorian date")),
+    }
+}
+
+fn temporal_instant(value: &Bound<'_, PyAny>) -> PyResult<Timestamp> {
+    match capture_key(value)? {
+        RawKey::Instant(instant) => Ok(instant),
+        _ => Err(PyTypeError::new_err(
+            "expected an exact instant with timezone information",
+        )),
+    }
+}
+
+fn temporal_duration(value: &Bound<'_, PyAny>) -> PyResult<Duration> {
+    match capture_key(value)? {
+        RawKey::Duration(duration) => Ok(duration),
+        _ => Err(PyTypeError::new_err("expected an exact elapsed duration")),
+    }
+}
+
+fn nullable_values<T>(
+    values: &Bound<'_, PyAny>,
+    read: impl Fn(&Bound<'_, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<Option<T>>> {
+    values
+        .try_iter()?
+        .map(|value| {
+            let value = value?;
+            if value.is_none() {
+                Ok(None)
+            } else {
+                read(&value).map(Some)
+            }
+        })
+        .collect()
+}
+
+fn duration_unit(value: &Bound<'_, PyAny>) -> PyResult<DurationUnit> {
+    Ok(
+        match enum_value(value, "lichtung_plot.data", "DurationUnit")?.as_str() {
+            "nanosecond" => DurationUnit::Nanosecond,
+            "microsecond" => DurationUnit::Microsecond,
+            "millisecond" => DurationUnit::Millisecond,
+            "second" => DurationUnit::Second,
+            "minute" => DurationUnit::Minute,
+            "hour" => DurationUnit::Hour,
+            "day" => DurationUnit::Day,
+            "week" => DurationUnit::Week,
+            _ => return Err(PyTypeError::new_err("unsupported elapsed duration unit")),
+        },
+    )
+}
+
+fn duration_unit_name(unit: DurationUnit) -> &'static str {
+    match unit {
+        DurationUnit::Nanosecond => "nanosecond",
+        DurationUnit::Microsecond => "microsecond",
+        DurationUnit::Millisecond => "millisecond",
+        DurationUnit::Second => "second",
+        DurationUnit::Minute => "minute",
+        DurationUnit::Hour => "hour",
+        DurationUnit::Day => "day",
+        DurationUnit::Week => "week",
+        _ => unreachable!("all current duration units"),
+    }
+}
+
+column_value!(
+    PyDateValues,
+    "DateValues",
+    DateValues,
+    Option<Py<PyAny>>,
+    |py, value: Option<Date>| value.map(|date| date_object(py, date)).transpose(),
+    #[new]
+    fn new(name: String, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: DateValues::nullable(name, nullable_values(values, temporal_date)?)
+                .map_err(crate::native_error)?,
+        })
+    }
+);
+
+column_value!(
+    PyTimeValues,
+    "TimeValues",
+    TimeValues,
+    Option<PyTimestamp>,
+    |_, value: Option<&Timestamp>| Ok(value.cloned().map(|native| PyTimestamp { native })),
+    #[new]
+    fn new(name: String, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: TimeValues::nullable(name, nullable_values(values, temporal_instant)?)
+                .map_err(crate::native_error)?,
+        })
+    }
+);
+
+column_value!(
+    PyDurationValues,
+    "DurationValues",
+    DurationValues,
+    Option<PyDuration>,
+    |_, value: Option<Duration>| Ok(value.map(|native| PyDuration { native })),
+    #[new]
+    #[pyo3(signature=(name, values, *, unit))]
+    fn new(name: String, values: &Bound<'_, PyAny>, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let unit = duration_unit(unit)?;
+        let values = nullable_values(values, |value| {
+            if value.is_instance_of::<PyInt>() && !value.is_instance_of::<PyBool>() {
+                Duration::from_units(value.extract()?, unit).map_err(crate::native_error)
+            } else {
+                temporal_duration(value)
+            }
+        })?;
+        Ok(Self {
+            native: DurationValues::nullable(name, unit, values).map_err(crate::native_error)?,
+        })
+    },
+    #[getter]
+    fn unit(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.data",
+            "DurationUnit",
+            duration_unit_name(self.native.unit()),
+        )
+    }
+);
+
+fn array_element_name(element: ArrayElementType) -> &'static str {
+    match element {
+        ArrayElementType::F64 => "f64",
+        ArrayElementType::U8 => "u8",
+        ArrayElementType::Integer => "integer",
+        ArrayElementType::Bool => "bool",
+        ArrayElementType::RawKey => "raw_key",
+        ArrayElementType::Color => "color",
+        ArrayElementType::Text => "text",
+        ArrayElementType::Date => "date",
+        ArrayElementType::Instant => "instant",
+        ArrayElementType::Duration => "duration",
+        ArrayElementType::Index => "index",
+        ArrayElementType::PointShape => "point_shape",
+        ArrayElementType::LinePattern => "line_pattern",
+        ArrayElementType::Paint => "paint",
+        _ => unreachable!("all current array element types"),
+    }
+}
+
+#[pyclass(
+    name = "ArrayValueType",
+    module = "lichtung_plot.data",
+    frozen,
+    eq,
+    hash,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PyArrayValueType {
+    native: ArrayValueType,
+}
+
+#[pymethods]
+impl PyArrayValueType {
+    #[getter]
+    fn element(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(
+            py,
+            "lichtung_plot.data",
+            "ArrayElementType",
+            array_element_name(self.native.element()),
+        )
+    }
+    #[getter]
+    fn rank(&self) -> usize {
+        self.native.rank()
+    }
+}
+
+fn array_shape(shape: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+    shape
+        .try_iter()?
+        .map(|value| {
+            let value = value?;
+            if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
+                return Err(PyTypeError::new_err("array extents must be integers"));
+            }
+            value.extract::<usize>().map_err(|_| {
+                PyTypeError::new_err("array extents must be nonnegative and fit usize")
+            })
+        })
+        .collect()
+}
+
+fn array_cells<T>(
+    shape: &[usize],
+    values: &Bound<'_, PyAny>,
+    read: impl Fn(&Bound<'_, PyAny>) -> PyResult<T>,
+) -> PyResult<Vec<Option<T>>> {
+    let count = if shape.contains(&0) {
+        Some(0)
+    } else {
+        shape
+            .iter()
+            .try_fold(1usize, |count, &extent| count.checked_mul(extent))
+    }
+    .ok_or_else(|| crate::DataError::new_err("array shape exceeds supported element count"))?;
+    let mut captured = Vec::new();
+    for value in values.try_iter()? {
+        if captured.len() == count {
+            return Err(crate::DataError::new_err(
+                "too many values for the actual array shape",
+            ));
+        }
+        let value = value?;
+        captured.push(if value.is_none() {
+            None
+        } else {
+            Some(read(&value)?)
+        });
+    }
+    Ok(captured)
+}
+
+fn numeric_cell(value: &Bound<'_, PyAny>) -> PyResult<f64> {
+    if value.is_instance_of::<PyBool>()
+        || !(value.is_instance_of::<PyInt>() || value.is_instance_of::<PyFloat>())
+    {
+        return Err(PyTypeError::new_err(
+            "binary64 array values must be numeric",
+        ));
+    }
+    value.extract()
+}
+
+fn integer_cell(value: &Bound<'_, PyAny>) -> PyResult<ExactInteger> {
+    if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "exact integer array values must be integers",
+        ));
+    }
+    exact_integer(value)
+}
+
+fn byte_cell(value: &Bound<'_, PyAny>) -> PyResult<u8> {
+    if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "byte array values must be exact integers",
+        ));
+    }
+    value.extract()
+}
+
+fn boolean_cell(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if !value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err("Boolean array values must be bool"));
+    }
+    value.extract()
+}
+
+fn color_cell(value: &Bound<'_, PyAny>) -> PyResult<lichtung_plot::Color> {
+    Ok(value.extract::<PyRef<'_, super::PyColor>>()?.native)
+}
+
+fn text_cell(value: &Bound<'_, PyAny>) -> PyResult<lichtung_plot::Text> {
+    Ok(value.extract::<PyRef<'_, super::PyText>>()?.native.clone())
+}
+
+#[pyclass(
+    name = "NdArray",
+    module = "lichtung_plot.data",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyNdArray {
+    pub(crate) native: ArrayValues,
+}
+
+#[pymethods]
+impl PyNdArray {
+    #[new]
+    #[pyo3(signature=(shape, values, *, element))]
+    fn new(
+        shape: &Bound<'_, PyAny>,
+        values: &Bound<'_, PyAny>,
+        element: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let shape = array_shape(shape)?;
+        let element = enum_value(element, "lichtung_plot.data", "ArrayElementType")?;
+        macro_rules! array {
+            ($variant:ident, $read:ident) => {
+                ArrayValues::$variant(
+                    NdArray::nullable(
+                        shape.as_slice().try_into().expect("checked array rank"),
+                        array_cells(&shape, values, $read)?,
+                    )
+                    .map_err(crate::native_error)?,
+                )
+            };
+        }
+        let native = match (element.as_str(), shape.len()) {
+            ("f64", 2) => array!(F64D2, numeric_cell),
+            ("f64", 3) => array!(F64D3, numeric_cell),
+            ("f64", 4) => array!(F64D4, numeric_cell),
+            ("u8", 3) => array!(U8D3, byte_cell),
+            ("u8", 4) => array!(U8D4, byte_cell),
+            ("integer", 2) => array!(IntegerD2, integer_cell),
+            ("integer", 3) => array!(IntegerD3, integer_cell),
+            ("bool", 2) => array!(BoolD2, boolean_cell),
+            ("bool", 3) => array!(BoolD3, boolean_cell),
+            ("raw_key", 2) => array!(RawKeyD2, capture_key),
+            ("raw_key", 3) => array!(RawKeyD3, capture_key),
+            ("color", 1) => array!(ColorD1, color_cell),
+            ("color", 2) => array!(ColorD2, color_cell),
+            ("color", 3) => array!(ColorD3, color_cell),
+            ("text", 2) => array!(TextD2, text_cell),
+            ("date", 2) => array!(DateD2, temporal_date),
+            ("instant", 2) => array!(InstantD2, temporal_instant),
+            ("duration", 2) => array!(DurationD2, temporal_duration),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "unsupported native array element type and rank",
+                ))
+            }
+        };
+        Ok(Self { native })
+    }
+
+    #[getter]
+    fn shape(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(PyTuple::new(py, self.native.shape())?.into_any().unbind())
+    }
+    #[getter]
+    fn array_type(&self) -> PyArrayValueType {
+        PyArrayValueType {
+            native: self.native.array_type(),
+        }
+    }
+    fn __getitem__(&self, at: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let shape = self.native.shape();
+        let indices = array_indices(&shape, at)?;
+        let offset = indices
+            .into_iter()
+            .zip(shape)
+            .fold(0, |offset, (at, extent)| offset * extent + at);
+        array_item(&self.native, offset, at.py())
+    }
+    fn is_valid(&self, at: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let indices = array_indices(&self.native.shape(), at)?;
+        Ok(self.native.is_valid(&indices).expect("checked array index"))
+    }
+    fn __iter__(&self) -> PyNdArrayIter {
+        PyNdArrayIter {
+            native: self.native.clone(),
+            next: 0,
+        }
+    }
+    #[classmethod]
+    fn __class_getitem__(
+        cls: &Bound<'_, pyo3::types::PyType>,
+        item: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(PyModule::import(cls.py(), "types")?
+            .getattr("GenericAlias")?
+            .call1((cls, item))?
+            .unbind())
+    }
+}
+
+fn array_indices(shape: &[usize], at: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+    let tuple = at
+        .cast::<PyTuple>()
+        .map_err(|_| PyTypeError::new_err("array index must be a full-rank integer tuple"))?;
+    if tuple.len() != shape.len() {
+        return Err(PyIndexError::new_err(
+            "array index rank does not match shape",
+        ));
+    }
+    tuple
+        .iter()
+        .zip(shape)
+        .map(|(part, &extent)| index(&part, extent))
+        .collect()
+}
+
+#[pyclass(
+    name = "_NdArrayIterator",
+    module = "lichtung_plot._native",
+    skip_from_py_object
+)]
+struct PyNdArrayIter {
+    native: ArrayValues,
+    next: usize,
+}
+
+#[pymethods]
+impl PyNdArrayIter {
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        if self.next == self.native.len() {
+            return Ok(None);
+        }
+        let item = array_item(&self.native, self.next, py)?;
+        self.next += 1;
+        Ok(Some(item))
+    }
+}
+
+fn array_item(array: &ArrayValues, offset: usize, py: Python<'_>) -> PyResult<Py<PyAny>> {
+    macro_rules! item {
+        ($array:expr, $convert:expr) => {{
+            match $array.iter().nth(offset).expect("checked array slot") {
+                Some(value) => ($convert)(value),
+                None => Ok(py.None()),
+            }
+        }};
+    }
+    macro_rules! primitive {
+        ($array:expr, $ty:ty) => {
+            item!($array, |value: &$ty| Ok((*value)
+                .into_pyobject(py)?
+                .into_any()
+                .unbind()))
+        };
+    }
+    let color = |value: &lichtung_plot::Color| {
+        Ok(Py::new(py, super::PyColor { native: *value })?.into_any())
+    };
+    let boolean = |value: &bool| Ok(PyBool::new(py, *value).to_owned().into_any().unbind());
+    match array {
+        ArrayValues::F64D2(array) => primitive!(array, f64),
+        ArrayValues::F64D3(array) => primitive!(array, f64),
+        ArrayValues::F64D4(array) => primitive!(array, f64),
+        ArrayValues::U8D3(array) => primitive!(array, u8),
+        ArrayValues::U8D4(array) => primitive!(array, u8),
+        ArrayValues::IntegerD2(array) => item!(array, |value| integer_object(py, value)),
+        ArrayValues::IntegerD3(array) => item!(array, |value| integer_object(py, value)),
+        ArrayValues::BoolD2(array) => item!(array, boolean),
+        ArrayValues::BoolD3(array) => item!(array, boolean),
+        ArrayValues::RawKeyD2(array) => item!(array, |value| key_object(py, value)),
+        ArrayValues::RawKeyD3(array) => item!(array, |value| key_object(py, value)),
+        ArrayValues::ColorD1(array) => item!(array, color),
+        ArrayValues::ColorD2(array) => item!(array, color),
+        ArrayValues::ColorD3(array) => item!(array, color),
+        ArrayValues::TextD2(array) => item!(array, |value: &lichtung_plot::Text| Ok(Py::new(
+            py,
+            super::PyText {
+                native: value.clone()
+            }
+        )?
+        .into_any())),
+        ArrayValues::DateD2(array) => item!(array, |value: &Date| date_object(py, *value)),
+        ArrayValues::InstantD2(array) => item!(array, |value: &Timestamp| Ok(Py::new(
+            py,
+            PyTimestamp {
+                native: value.clone()
+            }
+        )?
+        .into_any())),
+        ArrayValues::DurationD2(array) => item!(array, |value: &Duration| Ok(Py::new(
+            py,
+            PyDuration { native: *value }
+        )?
+        .into_any())),
+        _ => Err(PyTypeError::new_err("unsupported native array type")),
+    }
+}
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyNumericValues>()?;
     module.add_class::<PyCategoryValues>()?;
@@ -726,5 +1220,11 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyTimestamp>()?;
     module.add_class::<PyLocalTimestamp>()?;
     module.add_class::<PyIntervalKey>()?;
-    module.add_class::<PyUnavailableKey>()
+    module.add_class::<PyUnavailableKey>()?;
+    module.add_class::<PyDateValues>()?;
+    module.add_class::<PyTimeValues>()?;
+    module.add_class::<PyDurationValues>()?;
+    module.add_class::<PyArrayValueType>()?;
+    module.add_class::<PyNdArray>()?;
+    module.add_class::<PyNdArrayIter>()
 }

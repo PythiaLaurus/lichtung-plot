@@ -144,10 +144,11 @@ impl PartialOrd for ExactInteger {
 }
 
 /// An owned named nullable column of exact integers.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct IntegerValues {
     name: Arc<str>,
     values: Arc<[Option<ExactInteger>]>,
+    source: super::binding::VectorSource,
 }
 
 impl IntegerValues {
@@ -164,10 +165,18 @@ impl IntegerValues {
         name: impl Into<String>,
         values: impl IntoIterator<Item = Option<ExactInteger>>,
     ) -> Result<Self> {
+        let values = super::source::collect_source(values.into_iter().map(Ok))?;
         Ok(Self {
             name: Arc::from(name.into()),
-            values: super::source::collect_source(values.into_iter().map(Ok))?.into(),
+            source: super::binding::VectorSource::direct(values.len()),
+            values: values.into(),
         })
+    }
+
+    /// Original captured source.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &super::DataSourceInfo {
+        self.source.info()
     }
 
     /// The semantic column name.
@@ -195,3 +204,10 @@ impl IntegerValues {
         self.values.get(index).map(Option::is_some)
     }
 }
+
+impl PartialEq for IntegerValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.values == other.values
+    }
+}
+impl Eq for IntegerValues {}

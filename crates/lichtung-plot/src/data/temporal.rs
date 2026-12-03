@@ -190,3 +190,178 @@ impl LocalTimestamp {
         self.nanos
     }
 }
+
+/// Explicit authored time unit for elapsed-duration values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DurationUnit {
+    /// Nanoseconds.
+    Nanosecond,
+    /// Microseconds.
+    Microsecond,
+    /// Milliseconds.
+    Millisecond,
+    /// Seconds.
+    Second,
+    /// Minutes.
+    Minute,
+    /// Hours.
+    Hour,
+    /// Fixed elapsed days of 86,400 seconds.
+    Day,
+    /// Fixed elapsed weeks of seven days.
+    Week,
+}
+
+impl DurationUnit {
+    /// Exact multiplier to nanoseconds.
+    pub const fn nanoseconds(self) -> i128 {
+        match self {
+            Self::Nanosecond => 1,
+            Self::Microsecond => 1_000,
+            Self::Millisecond => 1_000_000,
+            Self::Second => 1_000_000_000,
+            Self::Minute => 60 * 1_000_000_000,
+            Self::Hour => 3_600 * 1_000_000_000,
+            Self::Day => 86_400 * 1_000_000_000,
+            Self::Week => 604_800 * 1_000_000_000,
+        }
+    }
+}
+
+impl Duration {
+    /// Capture an integer measurement in its explicitly supplied elapsed unit.
+    pub fn from_units(value: i128, unit: DurationUnit) -> Result<Self> {
+        value
+            .checked_mul(unit.nanoseconds())
+            .map(Self)
+            .ok_or_else(|| Error::Data("elapsed duration exceeds exact nanosecond range".into()))
+    }
+}
+
+macro_rules! temporal_column {
+    ($name:ident, $element:ty, $read:ty, $read_value:expr, $doc:literal $(, $extra:ident: $extra_type:ty)*) => {
+        #[doc = $doc]
+        #[derive(Debug, Clone)]
+        pub struct $name {
+            name: std::sync::Arc<str>,
+            values: std::sync::Arc<[Option<$element>]>,
+            source: super::binding::VectorSource,
+            $($extra: $extra_type,)*
+        }
+
+        impl $name {
+            /// Capture complete exact values in supplied order.
+            pub fn new(
+                name: impl Into<String>,
+                $($extra: $extra_type,)*
+                values: impl IntoIterator<Item = $element>,
+            ) -> Result<Self> {
+                Self::nullable(name, $($extra,)* values.into_iter().map(Some))
+            }
+
+            /// Capture nullable exact values, preserving the original slots.
+            pub fn nullable(
+                name: impl Into<String>,
+                $($extra: $extra_type,)*
+                values: impl IntoIterator<Item = Option<$element>>,
+            ) -> Result<Self> {
+                let values = super::source::collect_source(values.into_iter().map(Ok))?;
+                Ok(Self {
+                    name: std::sync::Arc::from(name.into()),
+                    source: super::binding::VectorSource::direct(values.len()),
+                    values: values.into(),
+                    $($extra,)*
+                })
+            }
+
+            /// Original captured source.
+            #[doc(hidden)]
+            pub fn get_source(&self) -> &super::DataSourceInfo { self.source.info() }
+
+            /// Original column name.
+            pub fn name(&self) -> &str { &self.name }
+
+            /// Number of logical slots, including missing values.
+            pub fn len(&self) -> usize { self.values.len() }
+
+            /// Whether this column has no slots.
+            pub fn is_empty(&self) -> bool { self.values.is_empty() }
+
+            /// Read one original temporal slot.
+            pub fn get(&self, index: usize) -> Option<Option<$read>> {
+                self.values.get(index).map($read_value)
+            }
+
+            /// Iterate actual values and missing slots in original order.
+            pub fn iter(&self) -> impl ExactSizeIterator<Item = Option<$read>> + '_ {
+                self.values.iter().map($read_value)
+            }
+
+            /// Actual validity of the original slot.
+            pub fn is_valid(&self, index: usize) -> Option<bool> {
+                self.values.get(index).map(Option::is_some)
+            }
+        }
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                self.name == other.name && self.values == other.values $(&& self.$extra == other.$extra)*
+            }
+        }
+        impl Eq for $name {}
+    };
+}
+
+temporal_column!(
+    DateValues,
+    Date,
+    Date,
+    |value: &Option<Date>| *value,
+    "An immutable nullable column of exact Gregorian dates."
+);
+temporal_column!(
+    TimeValues,
+    Timestamp,
+    &Timestamp,
+    Option::as_ref,
+    "An immutable nullable column of exact instants and timezone metadata."
+);
+temporal_column!(DurationValues, Duration, Duration, |value: &Option<Duration>| *value, "An immutable nullable column of exact elapsed durations.", unit: DurationUnit);
+
+impl DurationValues {
+    /// Author's actual elapsed unit, independently of the exact nanosecond values.
+    pub const fn unit(&self) -> DurationUnit {
+        self.unit
+    }
+}
+
+#[cfg(test)]
+mod column_tests {
+    use super::*;
+
+    #[test]
+    fn temporal_columns_keep_exact_original_values() {
+        let date = Date::new(2000, 2, 29).unwrap();
+        let dates = DateValues::nullable("date", [Some(date), None]).unwrap();
+        assert_eq!(dates.get(0), Some(Some(date)));
+        assert_eq!(dates.is_valid(1), Some(false));
+        assert_eq!(dates.get(2), None);
+        let instant = Timestamp::new(
+            -1,
+            999_999_999,
+            Some(TimeZone::FixedOffset(0)),
+            Some(0),
+            None,
+        )
+        .unwrap();
+        let times = TimeValues::nullable("time", [Some(instant), None]).unwrap();
+        assert_eq!(times.get(0).flatten().unwrap().unix_ns(), -1);
+        let duration = Duration::from_units(-17, DurationUnit::Microsecond).unwrap();
+        let elapsed =
+            DurationValues::nullable("elapsed", DurationUnit::Microsecond, [Some(duration), None])
+                .unwrap();
+        assert_eq!(elapsed.get(0).flatten().unwrap().nanoseconds(), -17_000);
+        assert_eq!(elapsed.unit(), DurationUnit::Microsecond);
+        assert!(Duration::from_units(i128::MAX, DurationUnit::Week).is_err());
+    }
+}
