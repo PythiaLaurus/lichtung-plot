@@ -36,7 +36,7 @@
 | `regression` | 数值关系及展示回归 | [校准](#calibration) |
 | `marginal` | 带原生边际展示的数值关系 | [联合测量](#joint-measurements) |
 | `matrix` | 具名数值变量的散点矩阵，不是任意单元矩阵 | [多变量实验](#multivariate-assay) |
-| `beeswarm` | 分类行、连续颜色与点打包 | [组成剖面](#composition-profiles) |
+| `beeswarm` | 分类行、点打包及可选颜色映射 | [组成剖面](#composition-profiles) |
 | `waterfall` | 有序增量及显式起始总量 | [有序过程](#ordered-processes) |
 
 构造函数要求的通道不能用可选 hue／group／color setter 替换。给定几何也不意味着

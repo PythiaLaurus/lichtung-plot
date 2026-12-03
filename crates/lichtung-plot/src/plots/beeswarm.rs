@@ -1,4 +1,4 @@
-//! Categorical beeswarm plot with a continuous color scale.
+//! Categorical beeswarm plot with theme, fixed or continuously mapped point color.
 
 #![allow(
     clippy::cast_precision_loss,
@@ -17,14 +17,19 @@ use crate::Error;
 #[derive(Debug)]
 pub(crate) struct PreparedBeeswarm {
     pub(crate) x_data: (f64, f64),
-    rows: Vec<(usize, f64, f64, ObservationAlpha)>,
+    rows: Vec<(usize, f64, Option<f64>, ObservationAlpha)>,
+    mapped: Option<PreparedColor>,
+}
+
+#[derive(Debug)]
+struct PreparedColor {
     colors: Vec<crate::theme::OpaqueColor>,
     selection: crate::theme::ContinuousColorScale,
     scale: crate::theme::ContinuousColors,
     colorbar_stops: Vec<GradientStop>,
     values: Option<crate::numeric::set::FormattedSet>,
     format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
-    pub(crate) color_label: crate::Text,
+    color_label: crate::Text,
 }
 
 fn retained<'v>(
@@ -59,17 +64,18 @@ pub(crate) fn intrinsic_body_minimum(
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
     let (prepared, levels) = retained(registered)?;
-    if levels.is_empty() || prepared.rows.is_empty() || prepared.rows.len() != prepared.colors.len()
+    if levels.is_empty()
+        || prepared.rows.is_empty()
+        || prepared
+            .mapped
+            .as_ref()
+            .is_some_and(|mapped| mapped.colors.len() != prepared.rows.len())
     {
         return Err(Error::Render(
             "Beeswarm source rows and prepared points differ".into(),
         ));
     }
-    let point = chart.point_style(
-        theme,
-        (0, 0, 0),
-        theme.marks.get_points().get_radii().get_beeswarm(),
-    );
+    let point = point_style(chart, theme, (0, 0, 0));
     let ink = crate::alpha::marks::point_ink(
         &point,
         prepared
@@ -128,15 +134,27 @@ fn quanta_pixels(value: i64) -> f64 {
     value as f64 / 1024.0
 }
 
+fn point_style(
+    chart: &PlotDescription,
+    theme: &crate::theme::ResolvedTheme,
+    rgb: (u8, u8, u8),
+) -> crate::render::backend::PointStyle {
+    let mut style = chart.point_style(
+        theme,
+        rgb,
+        theme.marks.get_points().get_radii().get_beeswarm(),
+    );
+    if let Some(color) = chart.beeswarm_fixed_color() {
+        style.color = color;
+    }
+    style
+}
+
 fn packing_radius(
     chart: &PlotDescription,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<i64, Error> {
-    let mut style = chart.point_style(
-        theme,
-        (0, 0, 0),
-        theme.marks.get_points().get_radii().get_beeswarm(),
-    );
+    let mut style = point_style(chart, theme, (0, 0, 0));
     // A data-alpha binding retains every observation's full glyph in the
     // scientific packing input, independent of which bytes are transparent.
     if !chart.alpha_inputs().get(AlphaTarget::Point).is_theme() {
@@ -148,7 +166,7 @@ fn packing_radius(
 pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
-    selection: crate::theme::ContinuousColorScale,
+    appearance: &crate::theme::ResolvedTheme,
     numeric: crate::numeric::source::NumericBinding<'_>,
     materialization: crate::orchestrator::registration::ContinuousMaterialization,
 ) -> Result<(PreparedBeeswarm, Vec<String>), Error> {
@@ -159,50 +177,57 @@ pub(crate) fn prepare(
     let x_col = chart
         .x_col()
         .ok_or_else(|| Error::Data("beeswarm: x column not set".into()))?;
-    let color_col = chart
-        .color_col()
-        .ok_or_else(|| Error::Data("beeswarm: continuous color column not set".into()))?;
     let categories = crate::data::strict_strings(data, category_col, "beeswarm")?;
     let xs = crate::data::strict_finite_f64(data, x_col, "beeswarm")?;
-    let colors = crate::data::strict_finite_f64(data, color_col, "beeswarm")?;
-    if categories.len() != xs.len() || xs.len() != colors.len() || xs.is_empty() {
+    let colors = chart
+        .color_col()
+        .map(|column| crate::data::strict_finite_f64(data, column, "beeswarm"))
+        .transpose()?;
+    if categories.len() != xs.len()
+        || xs.is_empty()
+        || colors
+            .as_ref()
+            .is_some_and(|colors| colors.len() != xs.len())
+    {
         return Err(Error::Data(
-            "beeswarm: category/x/color columns must have equal non-zero lengths".into(),
+            "beeswarm: category/x and any numeric color values must have equal non-zero lengths"
+                .into(),
         ));
     }
     let levels = crate::data::source::source_levels(&categories)?;
     data.validate_row_source()?;
 
     let x_data = crate::data::min_max(xs.iter().copied(), "beeswarm")?;
-    let color_range = selection.prepared_domain(&colors, "beeswarm")?.as_pair();
     let mut indices = crate::data::source::collect_source(
         levels.iter().enumerate().map(|(i, s)| Ok((s.as_str(), i))),
     )?;
     crate::data::source::sort_source_by(&mut indices, |a, b| a.0.cmp(b.0));
     let mut rows =
-        crate::data::source::collect_source(
-            categories.iter().zip(&xs).zip(&colors).enumerate().map(
-                |(row, ((category, x), color))| {
-                    let index = indices
-                        .binary_search_by_key(&category.as_str(), |entry| entry.0)
-                        .map_err(|_| Error::Data("beeswarm: category identity missing".into()))?;
-                    Ok((
-                        indices[index].1,
-                        *x,
-                        *color,
-                        ObservationAlpha::resolve(data, &alpha, row)?,
-                    ))
-                },
-            ),
-        )?;
+        crate::data::source::collect_source(categories.iter().zip(&xs).enumerate().map(
+            |(row, (category, x))| {
+                let index = indices
+                    .binary_search_by_key(&category.as_str(), |entry| entry.0)
+                    .map_err(|_| Error::Data("beeswarm: category identity missing".into()))?;
+                Ok((
+                    indices[index].1,
+                    *x,
+                    colors.as_ref().map(|colors| colors[row]),
+                    ObservationAlpha::resolve(data, &alpha, row)?,
+                ))
+            },
+        ))?;
     crate::data::source::sort_source_by(&mut rows, |a, b| {
         a.0.cmp(&b.0)
             .then_with(|| a.3.source_row.cmp(&b.3.source_row))
     });
-    let format = chart.color_label_format_spec().cloned();
-    numeric.check_data(data)?;
-    let values =
-        if materialization == crate::orchestrator::registration::ContinuousMaterialization::Local {
+    let mapped = if let Some(colors) = colors {
+        let selection = chart.continuous_selection_in(appearance.color_scales())?;
+        let color_range = selection.prepared_domain(&colors, "beeswarm")?.as_pair();
+        let format = chart.color_label_format_spec().cloned();
+        numeric.check_data(data)?;
+        let values = if materialization
+            == crate::orchestrator::registration::ContinuousMaterialization::Local
+        {
             Some(crate::decorations::legend::descriptor::domain_presentation(
                 color_range,
                 selection.get_center(),
@@ -221,14 +246,15 @@ pub(crate) fn prepare(
         } else {
             None
         };
-    let scale = crate::theme::ContinuousColors::selected(color_range, &selection)?;
-    let samples = crate::data::source::collect_source(rows.iter().map(|row| Ok(row.2)))?;
-    let colorbar_stops = scale.guide_stops(&samples)?;
-    let colors = crate::data::source::collect_source(rows.iter().map(|row| scale.color(row.2)))?;
-    Ok((
-        PreparedBeeswarm {
-            x_data,
-            rows,
+        let scale = crate::theme::ContinuousColors::selected(color_range, &selection)?;
+        let samples = crate::data::source::collect_source(
+            rows.iter()
+                .map(|row| Ok(row.2.expect("mapped color value"))),
+        )?;
+        let colorbar_stops = scale.guide_stops(&samples)?;
+        let colors =
+            crate::data::source::collect_source(samples.iter().map(|&value| scale.color(value)))?;
+        Some(PreparedColor {
             colors,
             values,
             format,
@@ -236,6 +262,15 @@ pub(crate) fn prepare(
             selection,
             colorbar_stops,
             color_label: chart.prepare_color_label(None)?,
+        })
+    } else {
+        None
+    };
+    Ok((
+        PreparedBeeswarm {
+            x_data,
+            rows,
+            mapped,
         },
         levels,
     ))
@@ -248,11 +283,7 @@ impl PreparedBeeswarm {
         theme: &crate::theme::ResolvedTheme,
         guide: &mut crate::decorations::legend::alpha::AlphaGuideBuilder<'_>,
     ) -> crate::Result<()> {
-        let point = chart.point_style(
-            theme,
-            (0, 0, 0),
-            theme.marks.get_points().get_radii().get_beeswarm(),
-        );
+        let point = point_style(chart, theme, (0, 0, 0));
         for &(_, _, _, alpha) in &self.rows {
             guide.point(
                 crate::decorations::legend::alpha::AlphaGlyphRole::Primary,
@@ -265,61 +296,89 @@ impl PreparedBeeswarm {
     }
 
     pub(crate) fn guide_samples(&self) -> Result<Vec<f64>, Error> {
-        crate::data::source::collect_source(self.rows.iter().map(|row| Ok(row.2)))
-    }
-
-    fn guide_stops(&self) -> Result<Vec<GradientStop>, Error> {
-        crate::data::source::collect_source(self.colorbar_stops.iter().copied().map(Ok))
+        crate::data::source::collect_source(self.rows.iter().filter_map(|row| row.2.map(Ok)))
     }
 
     pub(crate) fn install_shared_domain(
         &mut self,
         descriptor: &crate::decorations::legend::descriptor::ContinuousDescriptor,
     ) -> Result<(), Error> {
+        let mapped = self.mapped.as_mut().ok_or_else(|| {
+            Error::Render("unmapped Beeswarm cannot receive a continuous color domain".into())
+        })?;
         let values = Some(descriptor.numeric.try_copy()?);
         let scale =
             crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?;
         let colorbar_stops =
             crate::data::source::collect_source(descriptor.stops.iter().copied().map(Ok))?;
-        self.values = values;
-        self.selection = descriptor.selection.clone();
-        self.scale = scale;
-        self.colorbar_stops = colorbar_stops;
-        for (color, &(_, _, value, _)) in self.colors.iter_mut().zip(&self.rows) {
-            *color = self.scale.color(value)?;
+        mapped.values = values;
+        mapped.selection = descriptor.selection.clone();
+        mapped.scale = scale;
+        mapped.colorbar_stops = colorbar_stops;
+        for (color, row) in mapped.colors.iter_mut().zip(&self.rows) {
+            *color = mapped.scale.color(row.2.expect("mapped color value"))?;
         }
         Ok(())
     }
 
     pub(crate) fn continuous_semantics(
         &self,
-    ) -> crate::decorations::legend::descriptor::ContinuousSemantics {
-        crate::decorations::legend::descriptor::ContinuousSemantics {
-            domain: self.scale.domain(),
-            selection: self.selection.clone(),
-            missing: None,
-            format: self.format.clone(),
+    ) -> Result<crate::decorations::legend::descriptor::ContinuousSemantics, Error> {
+        let mapped = self
+            .mapped
+            .as_ref()
+            .ok_or_else(|| Error::Render("Beeswarm has no continuous color source".into()))?;
+        Ok(
+            crate::decorations::legend::descriptor::ContinuousSemantics {
+                domain: mapped.scale.domain(),
+                selection: mapped.selection.clone(),
+                missing: None,
+                format: mapped.format.clone(),
+            },
+        )
+    }
+
+    pub(crate) fn color_label(&self) -> Result<&crate::Text, Error> {
+        self.mapped
+            .as_ref()
+            .map(|mapped| &mapped.color_label)
+            .ok_or_else(|| Error::Render("Beeswarm has no continuous color title".into()))
+    }
+
+    pub(crate) fn override_color_label(
+        &mut self,
+        chart: &PlotDescription,
+        labels: &crate::formatting::Labels,
+    ) -> Result<(), Error> {
+        if let Some(mapped) = &mut self.mapped {
+            mapped.color_label = chart.prepare_color_label(Some(labels))?;
         }
+        Ok(())
     }
 
     pub(crate) fn guide_descriptor(
         &self,
         field: &str,
     ) -> Result<Option<crate::decorations::legend::descriptor::ContinuousDescriptor>, Error> {
-        let Some(values) = &self.values else {
+        let Some(mapped) = &self.mapped else {
+            return Ok(None);
+        };
+        let Some(values) = &mapped.values else {
             return Ok(None);
         };
         Ok(Some(
             crate::decorations::legend::descriptor::ContinuousDescriptor {
                 field: crate::data::source::copy_source_string(field)?,
-                title: crate::data::source::source_arc(self.color_label.try_copy()?)?,
-                stops: self.guide_stops()?,
-                selection: self.selection.clone(),
-                center: self.selection.get_center(),
+                title: crate::data::source::source_arc(mapped.color_label.try_copy()?)?,
+                stops: crate::data::source::collect_source(
+                    mapped.colorbar_stops.iter().copied().map(Ok),
+                )?,
+                selection: mapped.selection.clone(),
+                center: mapped.selection.get_center(),
                 missing: None,
-                domain: self.scale.domain(),
-                exact: self.selection.get_domain().is_some(),
-                format: self.format.clone(),
+                domain: mapped.scale.domain(),
+                exact: mapped.selection.get_domain().is_some(),
+                format: mapped.format.clone(),
                 numeric: values.try_copy()?,
             },
         ))
@@ -358,7 +417,7 @@ pub(crate) fn natural_body_height(
         marks
             .rows
             .iter()
-            .map(|&(category, value, color, alpha)| (category, value, color, alpha.source_row)),
+            .map(|&(category, value, _, alpha)| (category, value, alpha.source_row)),
         &projection,
         radius,
     )?;
@@ -388,7 +447,7 @@ pub(crate) fn measure(
         context.operation,
         theme,
     )?;
-    let (panel, colorbar) =
+    let descriptor =
         if crate::orchestrator::registration::continuous_guide_suppressed(Some(context.registered))
             || crate::orchestrator::registration::continuous_guide_use(
                 chart,
@@ -397,26 +456,26 @@ pub(crate) fn measure(
             || context.guides.use_kind
                 != crate::decorations::legend::discrete::scoped::GuideUse::Local
         {
-            (context.assignment.local.body, None)
+            None
         } else {
-            let guide_scope = context
-                .fit_scope()
-                .child(crate::layout::AddressRole::OutsideGuideRight, 0)?;
-            let descriptor =
-                crate::orchestrator::registration::guide_descriptor(Some(context.registered))?
-                    .ok_or_else(|| {
-                        Error::Render("native Beeswarm guide was not prepared".into())
-                    })?;
-            let (body, guide) = crate::layout::interior::guide::native_right(
-                descriptor,
-                context.assignment.local.body,
-                minimum.0,
-                theme,
-                &guide_scope,
-                context.assignment.local.content_height.then_some(context),
-            )?;
-            (body, Some(guide))
+            crate::orchestrator::registration::guide_descriptor(Some(context.registered))?
         };
+    let (panel, colorbar) = if let Some(descriptor) = descriptor {
+        let guide_scope = context
+            .fit_scope()
+            .child(crate::layout::AddressRole::OutsideGuideRight, 0)?;
+        let (body, guide) = crate::layout::interior::guide::native_right(
+            descriptor,
+            context.assignment.local.body,
+            minimum.0,
+            theme,
+            &guide_scope,
+            context.assignment.local.content_height.then_some(context),
+        )?;
+        (body, Some(guide))
+    } else {
+        (context.assignment.local.body, None)
+    };
     let axes = context
         .registered
         .axes
@@ -443,7 +502,7 @@ pub(crate) fn measure(
         prepared
             .rows
             .iter()
-            .map(|&(category, value, color, alpha)| (category, value, color, alpha.source_row)),
+            .map(|&(category, value, _, alpha)| (category, value, alpha.source_row)),
         &projection,
         radius,
     )?;
@@ -578,13 +637,22 @@ pub(crate) fn measure(
     } else {
         None
     };
+    let default_rgb = if prepared.mapped.is_none() && chart.beeswarm_fixed_color().is_none() {
+        crate::theme::AccentColors::resolve(theme.marks.get_accents(), 1)?.color(0)?
+    } else {
+        (0, 0, 0)
+    };
     let points = crate::data::source::collect_source(
         packed
             .points
             .iter()
-            .zip(&prepared.colors)
             .zip(&prepared.rows)
-            .map(|((point, &color), row)| {
+            .enumerate()
+            .map(|(index, (point, row))| {
+                let rgb = prepared
+                    .mapped
+                    .as_ref()
+                    .map_or(default_rgb, |mapped| mapped.colors[index].as_rgb());
                 let band = bands[point.category];
                 let middle =
                     crate::layout::kernel::nearest_spatial_quanta(f64::midpoint(band.0, band.1))?;
@@ -593,11 +661,7 @@ pub(crate) fn measure(
                     .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
                 Ok((
                     Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
-                    row.3.point(chart.point_style(
-                        theme,
-                        color.as_rgb(),
-                        theme.marks.get_points().get_radii().get_beeswarm(),
-                    )),
+                    row.3.point(point_style(chart, theme, rgb)),
                 ))
             }),
     )?;

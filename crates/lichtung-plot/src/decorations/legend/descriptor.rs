@@ -123,9 +123,9 @@ impl<'v> ContinuousContributor<'v> {
                     .ok_or_else(|| {
                         Error::Render("shared Beeswarm guide has no prepared input".into())
                     })?;
-                let semantics = marks.continuous_semantics();
+                let semantics = marks.continuous_semantics()?;
                 (
-                    marks.color_label.try_copy()?,
+                    marks.color_label()?.try_copy()?,
                     semantics,
                     marks.guide_samples()?,
                 )

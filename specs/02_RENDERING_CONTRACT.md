@@ -31,8 +31,8 @@ children use the same canonical validator in `crates/lichtung-plot/src/orchestra
 composition adds restrictions and never weakens Plot invariants.
 
 Constructor-owned channels have one owner. Trajectory, Interaction and
-stacked-series groups, LinePath's optional group, and Heatmap/Beeswarm
-continuous color values cannot be replaced by a later setter.
+stacked-series groups, LinePath's optional group, Heatmap cell values and
+Beeswarm's chosen color source cannot be replaced by a later setter.
 Explicit `Plot::erase` retains common/output
 operations without regaining exact-family configuration. Canvas accepts exact
 children and erases only at storage.
@@ -141,7 +141,12 @@ substitute a differently associated detached delta sum. Preserve scientific zero
 spans, source order and adjacent connector cardinality.
 
 Heatmap and Beeswarm share complete continuous-color scale selection and one
-final-domain mapping for marks/guides. Their point/cell alpha is independent of
+final-domain mapping for marks/guides when the color source is numeric.
+Beeswarm may bind just category and value, using the theme's primary accent
+and point appearance, or select a complete fixed Color. Neither mode trains a
+continuous scale or contributes to a shared color domain. A continuous color
+label or scale requires actual numeric color values.
+Point/cell alpha is independent of
 the opaque color gradient. Required labels are endpoints and an interior diverging
 center, or one constant, not every gradient stop. Heatmap missing blocks and
 fully-null-row annotations retain their distinct semantic owners.

@@ -147,7 +147,7 @@ pub(crate) fn prepare_plot_registration(
             let (marks, levels) = crate::plots::beeswarm::prepare(
                 source,
                 data,
-                continuous_selection(source, &panel.appearance)?,
+                &panel.appearance,
                 numeric,
                 panel.policy.continuous_materialization,
             )?;
@@ -466,7 +466,7 @@ pub(crate) fn prepare_reference_plot(
     let mut family = match panel.family.take().expect("prepared reference family") {
         PreparedFamily::Beeswarm(mut marks) => {
             if override_labels {
-                marks.color_label = source.prepare_color_label(Some(&panel.policy.labels))?;
+                marks.override_color_label(source, &panel.policy.labels)?;
             }
             PreparedFamily::Beeswarm(marks)
         }
@@ -890,7 +890,7 @@ pub(crate) fn prepare_plot<'src>(
                     let (marks, levels) = crate::plots::beeswarm::prepare(
                         source,
                         data,
-                        continuous_selection(source, &panel.appearance)?,
+                        &panel.appearance,
                         panel
                             .scope
                             .numeric_binding(source, &panel.row_source, resources)?,

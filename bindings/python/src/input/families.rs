@@ -138,7 +138,7 @@ arguments!(MatrixArgs {
 });
 arguments!(BeeswarmArgs {
     category: &'a Bound<'py, PyAny>, value: &'a Bound<'py, PyAny>,
-    color: &'a Bound<'py, PyAny>,
+    color: Option<&'a Bound<'py, PyAny>>,
 });
 arguments!(WaterfallArgs {
     category: &'a Bound<'py, PyAny>, delta: &'a Bound<'py, PyAny>,
@@ -394,8 +394,94 @@ record!(regression, RegressionArgs, Regression, new,
     (x: numeric, y: numeric), (), Plot::regression(x, y), ());
 record!(marginal, MarginalArgs, Marginal, new,
     (x: numeric, y: numeric), (), Plot::marginal(x, y), (hue, group));
-record!(beeswarm, BeeswarmArgs, Beeswarm, new,
-    (category: category, value: numeric, color: numeric), (), Plot::beeswarm(category, value, color), ());
+pub(crate) fn beeswarm(
+    data: Option<&Bound<'_, PyAny>>,
+    args: BeeswarmArgs<'_, '_>,
+) -> PyResult<Prepared<kind::Beeswarm>> {
+    use crate::values::PyColor;
+    use core::scales::ColorSource;
+
+    required(&[("category", args.category), ("value", args.value)])?;
+    let color = args.color.filter(|value| !value.is_none());
+    let fixed = color
+        .filter(|value| value.is_instance_of::<PyColor>())
+        .map(|value| {
+            value
+                .extract::<PyRef<'_, PyColor>>()
+                .map(|color| color.native)
+        })
+        .transpose()?;
+    let numeric_color = color.filter(|_| fixed.is_none());
+    let mut inputs = vec![args.category, args.value];
+    inputs.extend(numeric_color);
+    let native = native_call(data, &inputs)?;
+    let (source, mut roots) = context(data)?;
+    let polars = columns::polars_route(source.as_ref(), &inputs)?;
+    let mut aliases = Vec::new();
+    let category = bind_role!(
+        source.as_ref(),
+        args.category,
+        &mut roots,
+        &mut aliases,
+        category,
+        category
+    )?;
+    let value = bind_role!(
+        source.as_ref(),
+        args.value,
+        &mut roots,
+        &mut aliases,
+        value,
+        numeric
+    )?;
+    let color = if let Some(fixed) = fixed {
+        Some(ColorSource::Fixed(fixed))
+    } else {
+        numeric_color
+            .map(|input| {
+                bind_role!(
+                    source.as_ref(),
+                    input,
+                    &mut roots,
+                    &mut aliases,
+                    color,
+                    numeric
+                )
+                .map(ColorSource::Numeric)
+            })
+            .transpose()?
+    };
+    let config = if native {
+        Config {
+            native: match color {
+                Some(color) => Plot::beeswarm_colored(category, value, color),
+                None => Plot::beeswarm(category, value),
+            },
+            origin: Origin::Core,
+        }
+    } else if polars {
+        from_pl(
+            match color {
+                Some(color) => pl::Beeswarm::colored(category, value, color),
+                None => pl::Beeswarm::new(category, value),
+            }
+            .map_err(super::pl_error)?,
+        )
+    } else {
+        from_nd(
+            match color {
+                Some(color) => nd::Beeswarm::colored(category, value, color),
+                None => nd::Beeswarm::new(category, value),
+            }
+            .map_err(super::nd_error)?,
+        )
+    };
+    if let Some(source) = &source {
+        source.verify()?;
+    }
+    Ok(finish(config, roots, aliases))
+}
+
 record!(waterfall, WaterfallArgs, Waterfall, new,
     (category: category, delta: numeric), (base), Plot::waterfall(category, delta, base), ());
 

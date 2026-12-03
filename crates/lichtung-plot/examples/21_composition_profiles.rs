@@ -109,7 +109,7 @@ fn main() -> lichtung_plot::Result<()> {
     .title(Text::new("B - Follow one inlet aliquot").style(panel_title.clone()))
     .subtitle("1 L balance: 26 mg C retained + 24 mg C in effluent");
 
-    let aliquots = Plot::beeswarm(
+    let aliquots = Plot::beeswarm_colored(
         CategoryValues::new("Treatment stage", aliquot_stages)?,
         NumericValues::new("Dissolved carbon (mg C/L)", aliquot_carbon),
         NumericValues::new("Absorbance at 254 nm (AU)", absorbance),

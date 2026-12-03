@@ -53,7 +53,7 @@ pub(super) fn radius(style: &crate::render::backend::PointStyle) -> Result<i64, 
 }
 
 pub(super) fn pack(
-    rows: impl ExactSizeIterator<Item = (usize, f64, f64, usize)>,
+    rows: impl ExactSizeIterator<Item = (usize, f64, usize)>,
     projection: &Projection,
     radius: i64,
 ) -> Result<Swarm, Error> {
@@ -67,7 +67,7 @@ pub(super) fn pack(
     let mut first = 0;
     let mut previous_category = None;
     let mut hard_pitch = 1_i64;
-    for (category, value, _, source_row) in rows {
+    for (category, value, source_row) in rows {
         if previous_category != Some(category) {
             if previous_category.is_some_and(|previous| previous > category) {
                 return Err(Error::Render(
@@ -177,9 +177,7 @@ mod tests {
 
     #[test]
     fn stroked_circle_and_triangle_glyphs_have_complete_conservative_disks() {
-        let rows = (0..12)
-            .map(|row| (0, 0.0, row as f64, row))
-            .collect::<Vec<_>>();
+        let rows = (0..12).map(|row| (0, 0.0, row)).collect::<Vec<_>>();
         for shape in [
             crate::style::PointShape::Circle,
             crate::style::PointShape::TriangleUp,

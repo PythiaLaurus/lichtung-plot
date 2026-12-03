@@ -46,6 +46,42 @@ fn single_and_grouped_line_path_constructors_bind_actual_rows() {
 }
 
 #[test]
+fn beeswarm_color_sources_bind_only_numeric_selections() {
+    let frame = df!(
+        "category" => ["A", "A", "B"],
+        "value" => [0., 1., 2.],
+        "color" => [10., 20., 30.],
+    )
+    .unwrap();
+    let color = crate::Color::hex("#1D457980").unwrap();
+    let category = frame.column("category").unwrap();
+    let value = frame.column("value").unwrap();
+    crate::Beeswarm::new(category, value)
+        .unwrap()
+        .render()
+        .unwrap();
+    let plain = crate::Beeswarm::from_data(&frame, "category", "value").unwrap();
+    plain.clone().preflight().unwrap();
+    crate::Beeswarm::colored(category, value, color)
+        .unwrap()
+        .render()
+        .unwrap();
+    crate::Beeswarm::colored_from_data(&frame, "category", "value", "color")
+        .unwrap()
+        .render()
+        .unwrap();
+    crate::Beeswarm::colored_from_data(&frame, "category", "value", color)
+        .unwrap()
+        .preflight()
+        .unwrap();
+    assert!(matches!(
+        crate::Beeswarm::colored_from_data(&frame, "category", "value", "absent"),
+        Err(crate::AdapterError::Lookup { .. })
+    ));
+    assert!(crate::Beeswarm::colored(category, value, NumericValues::new("short", [0.])).is_err());
+}
+
+#[test]
 fn native_queries_preserve_source_lookup() {
     let frame = df!("x" => [0., 1.], "y" => [1., 2.], "group" => ["A", "B"]).unwrap();
     let labels = crate::formatting::Labels::raw().alias("x", "Time");

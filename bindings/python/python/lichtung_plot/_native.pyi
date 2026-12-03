@@ -3194,7 +3194,7 @@ class _PlotOwner:
     ) -> _PlotOwner: ...
     @staticmethod
     def beeswarm(
-        data: object = None, *, category: object, value: object, color: object,
+        data: object = None, *, category: object, value: object, color: object = None,
     ) -> _PlotOwner: ...
     @staticmethod
     def waterfall(

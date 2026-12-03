@@ -96,8 +96,11 @@ Run `cargo run --locked --offline -p lichtung-plot --example 20_ordered_processe
 ![Vertical and horizontal stacked profiles beside continuously colored Beeswarm observations](gallery/composition-profiles/composition_profiles.svg)
 
 StackedBar and StackedHorizontalBar require both category and series identities
-to describe components of each stack. Beeswarm instead uses categorical rows,
-numeric observation positions and a continuous color variable. The three panels
+to describe components of each stack. Beeswarm instead uses categorical rows
+and numeric observation positions. Use `Plot::beeswarm(category,value)`
+for theme-colored points, or `Plot::beeswarm_colored(category,value,color)`
+with a fixed Color or a numeric color variable. Python's `color=` is optional.
+The three panels
 contrast component profiles with individual observations; continuous color is not
 a substitute for the required stack series channel.
 

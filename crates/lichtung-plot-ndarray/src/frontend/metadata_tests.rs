@@ -29,6 +29,38 @@ fn single_and_grouped_line_path_constructors_bind_actual_rows() {
 }
 
 #[test]
+fn beeswarm_color_sources_bind_only_numeric_selections() {
+    let values = array![[0., 10.], [1., 20.], [2., 30.]];
+    let categories = array!["A", "A", "B"];
+    let color = crate::Color::hex("#1D457980").unwrap();
+    crate::Beeswarm::new(categories.view(), values.column(0))
+        .unwrap()
+        .render()
+        .unwrap();
+    let plain = crate::Beeswarm::from_data(values.view(), categories.view(), 0).unwrap();
+    plain.clone().preflight().unwrap();
+    crate::Beeswarm::colored(categories.view(), values.column(0), color)
+        .unwrap()
+        .render()
+        .unwrap();
+    crate::Beeswarm::colored_from_data(values.view(), categories.view(), 0, 1)
+        .unwrap()
+        .render()
+        .unwrap();
+    crate::Beeswarm::colored_from_data(values.view(), categories.view(), 0, color)
+        .unwrap()
+        .preflight()
+        .unwrap();
+    assert!(matches!(
+        crate::Beeswarm::colored_from_data(values.view(), categories.view(), 0, 2),
+        Err(AdapterError::Column { index: 2, .. })
+    ));
+    assert!(
+        crate::Beeswarm::colored(categories.view(), values.column(0), array![0.].view()).is_err()
+    );
+}
+
+#[test]
 fn native_queries_preserve_source_lookup() {
     let source = array![["A", "left"], ["B", "right"]];
     let labels = Labels::raw().alias("x", "Time");

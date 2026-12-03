@@ -583,14 +583,16 @@ impl PlotDescription {
                 "plot kind {kind:?}: continuous color column {column:?} is not supported"
             )));
         }
-        if self.color_label_text().is_some() && !supports_color {
+        if (self.color_label_text().is_some() || self.color_label_format_spec().is_some())
+            && self.color_col().is_none()
+        {
             return Err(Error::Data(format!(
-                "plot kind {kind:?}: a continuous color label is not supported"
+                "plot kind {kind:?}: a continuous color label requires a numeric color binding"
             )));
         }
-        if self.continuous_color_scale_spec().is_some() && !supports_color {
+        if self.continuous_color_scale_spec().is_some() && self.color_col().is_none() {
             return Err(Error::Data(format!(
-                "plot kind {kind:?}: a continuous color scale is not supported"
+                "plot kind {kind:?}: a continuous color scale requires a numeric color binding"
             )));
         }
         if self.highlight_cells_col().is_some() && kind != PlotKind::Heatmap {

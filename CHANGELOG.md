@@ -33,6 +33,10 @@
   Rust grouped paths use `line_path_grouped` and
   `LinePath::grouped/grouped_from_data`; Python retains its explicit `group=`.
   Line, LinePath and Interaction use `show_markers(bool)`.
+- Beeswarm accepts category and value alone, using the theme point color.
+  Rust `Plot::beeswarm_colored` and adapter `Beeswarm::colored/colored_from_data`
+  select numeric colors or a complete fixed Color. Python's `color=` is
+  optional. Only numeric colors train and contribute a continuous color guide.
 - Plot, Canvas and both Rust adapters can freeze an Output using `render()`
   without writing a file. Python Plot and Canvas also expose `preflight()`.
 - Python `svg_preserve_text(path)` becomes `svg(path, preserve_text=True)`.

@@ -3,6 +3,7 @@
 use crate::{
     data::Bounds,
     plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, RaincloudGeometry},
+    scales::ColorSource,
     CategoryValues, NumericValues,
 };
 
@@ -240,7 +241,7 @@ pub(crate) enum PlotInput {
     Beeswarm {
         value: NumericValues,
         category: CategoryValues,
-        color: NumericValues,
+        color: Option<ColorSource>,
     },
     Waterfall {
         labels: CategoryValues,
@@ -393,7 +394,10 @@ impl PlotInput {
     pub(crate) const fn continuous_color(&self) -> Option<&NumericValues> {
         match self {
             Self::Heatmap { fill, .. } => Some(fill),
-            Self::Beeswarm { color, .. } => Some(color),
+            Self::Beeswarm {
+                color: Some(ColorSource::Numeric(color)),
+                ..
+            } => Some(color),
             _ => None,
         }
     }

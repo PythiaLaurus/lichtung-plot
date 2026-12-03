@@ -1,5 +1,29 @@
 //! Scientific color and opacity encodings.
 
+use crate::{Color, NumericValues};
+
+/// A complete authored color source: one fixed paint or aligned numeric values.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum ColorSource {
+    /// A fixed complete color, with no data-scale or guide.
+    Fixed(Color),
+    /// Numeric observations to be mapped through a continuous scale.
+    Numeric(NumericValues),
+}
+
+impl From<Color> for ColorSource {
+    fn from(color: Color) -> Self {
+        Self::Fixed(color)
+    }
+}
+
+impl From<NumericValues> for ColorSource {
+    fn from(values: NumericValues) -> Self {
+        Self::Numeric(values)
+    }
+}
+
 pub use crate::alpha::{AlphaEncoding, AlphaSemantics, AlphaValues};
 pub use crate::spec::CategoricalColorMap;
 pub use crate::theme::scale_values::{

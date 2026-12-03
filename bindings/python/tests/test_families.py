@@ -91,3 +91,56 @@ def test_trajectory_axis_is_dtype_driven_and_ambiguity_is_not_fallback(tmp_path)
     # Type establishes the axis even when the native useful-data check will fail.
     lp.trajectory(x=np.array([], dtype=float), y=[], group=[])
     lp.trajectory(x=pd.Series([None, None], dtype="string"), y=[1, 2], group=["g", "g"])
+
+
+def test_beeswarm_optional_and_fixed_colors_do_not_train_color_guides(tmp_path):
+
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    categories = ["A", "A", "B"]
+    values = [0., 1., 2.]
+    colors = [0., 50., 100.]
+    fixed = lp.Color.hex("#1D457980")
+    array = np.column_stack([values, colors])
+    frame = pd.DataFrame({"category": categories, "value": values, "#1D4579": colors})
+    polars = pl.DataFrame(frame.to_dict(orient="list"))
+    plain = (
+        lp.beeswarm(category=categories, value=values),
+        lp.beeswarm(array, category=categories, value=0),
+        lp.beeswarm(frame, category="category", value="value"),
+        lp.beeswarm(polars, category="category", value="value", color=None),
+    )
+    colored = (
+        lp.beeswarm(category=categories, value=values, color=fixed),
+        lp.beeswarm(array, category=categories, value=0, color=fixed),
+        lp.beeswarm(frame, category="category", value="value", color=fixed),
+        lp.beeswarm(polars, category="category", value="value", color=fixed),
+    )
+    numeric = (
+        lp.beeswarm(category=categories, value=values, color=colors),
+        lp.beeswarm(array, category=categories, value=0, color=1),
+        lp.beeswarm(frame, category="category", value="value", color="#1D4579"),
+        lp.beeswarm(polars, category="category", value="value", color="#1D4579"),
+    )
+
+    def marks(owner, name, mapped=False):
+        assert isinstance(owner, lp.plots.Beeswarm)
+        path = tmp_path / name
+        owner.size(800, 500).svg(path, preserve_text=True)
+        root = ET.parse(path.with_suffix(".svg")).getroot()
+        assert len(list(root.iter(f"{SVG}linearGradient"))) == int(mapped)
+        points = list(root.iter(f"{SVG}circle"))
+        assert len(points) == 3
+        return points
+
+    for index, (without, fixed_plot, mapped_plot) in enumerate(zip(plain, colored, numeric)):
+        assert len({p.get("fill") for p in marks(without, f"plain-{index}")}) == 1
+        for point in marks(fixed_plot, f"fixed-{index}"):
+            assert point.get("fill") == "#1D4579"
+            assert float(point.get("fill-opacity")) == 128 / 255
+        assert len({p.get("fill") for p in marks(mapped_plot, f"numeric-{index}", True)}) == 3
+    with pytest.raises(lp.DataError, match="numeric color binding"):
+        plain[0].color_label("Undefined").preflight()
+    with pytest.raises((KeyError, lp.DataError)):
+        lp.beeswarm(frame, category="category", value="value", color="#123456")

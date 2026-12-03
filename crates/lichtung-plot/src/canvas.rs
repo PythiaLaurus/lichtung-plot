@@ -1011,7 +1011,7 @@ impl Canvas {
         crate::data::source::reserve_source(&mut contributors, self.placements.len())?;
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
-            if !matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) {
+            if plot.color_dimension_key().is_none() {
                 continue;
             }
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
@@ -1049,6 +1049,9 @@ impl Canvas {
     ) -> Result<(), Error> {
         for (index, plot) in self.placements.plots().enumerate() {
             let Some(plot) = plot else { continue };
+            if plot.color_dimension_key().is_none() {
+                continue;
+            }
             let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] else {
                 continue;
             };
@@ -1303,9 +1306,7 @@ impl Canvas {
                 CanvasLegendPolicy::Hidden => {
                     crate::orchestrator::registration::ContinuousMaterialization::Suppressed
                 }
-                CanvasLegendPolicy::Shared
-                    if matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm) =>
-                {
+                CanvasLegendPolicy::Shared if plot.color_dimension_key().is_some() => {
                     crate::orchestrator::registration::ContinuousMaterialization::SharedFinal
                 }
                 CanvasLegendPolicy::PerPlot | CanvasLegendPolicy::Shared => {

@@ -461,9 +461,9 @@ owner_api! {
             variables: &Bound<'_, PyAny>, hue: Option<&Bound<'_, PyAny>>,
             group: Option<&Bound<'_, PyAny>>, numeric_only: bool, unset: &Bound<'_, PyAny>,
         ) => Matrix, MatrixArgs { variables, hue, group, numeric_only, unset };
-        #[pyo3(signature = (data=None, *, category, value, color))]
+        #[pyo3(signature = (data=None, *, category, value, color=None))]
         fn beeswarm(
-            category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, color: &Bound<'_, PyAny>,
+            category: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>, color: Option<&Bound<'_, PyAny>>,
         ) => Beeswarm, BeeswarmArgs { category, value, color };
         #[pyo3(signature = (data=None, *, category, delta, base))]
         fn waterfall(

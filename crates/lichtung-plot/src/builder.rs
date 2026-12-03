@@ -427,7 +427,7 @@ use crate::{
 ///
 /// ```compile_fail
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot};
-/// let plot = Plot::beeswarm(
+/// let plot = Plot::beeswarm_colored(
 ///     CategoryValues::new("category", ["a"]).unwrap(),
 ///     NumericValues::new("value", [1.0]),
 ///     NumericValues::new("color", [2.0]),
@@ -799,18 +799,31 @@ impl Plot<crate::kind::Any> {
         Self::new(PlotInput::Matrix { variables }, PlotKind::Matrix)
     }
 
-    /// Construct a categorical beeswarm plot with continuous color values.
+    /// Construct a categorical beeswarm with the theme's default point color.
     #[must_use]
-    pub fn beeswarm(
+    pub fn beeswarm(category: CategoryValues, value: NumericValues) -> Plot<crate::kind::Beeswarm> {
+        Self::new(
+            PlotInput::Beeswarm {
+                value,
+                category,
+                color: None,
+            },
+            PlotKind::Beeswarm,
+        )
+    }
+
+    /// Construct a beeswarm with aligned numeric colors or a complete fixed color.
+    #[must_use]
+    pub fn beeswarm_colored(
         category: CategoryValues,
         value: NumericValues,
-        color: NumericValues,
+        color: impl Into<crate::scales::ColorSource>,
     ) -> Plot<crate::kind::Beeswarm> {
         Self::new(
             PlotInput::Beeswarm {
                 value,
                 category,
-                color,
+                color: Some(color.into()),
             },
             PlotKind::Beeswarm,
         )

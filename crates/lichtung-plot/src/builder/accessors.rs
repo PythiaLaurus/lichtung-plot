@@ -80,6 +80,16 @@ impl PlotDescription {
         self.payload.input.continuous_color()
     }
 
+    pub(crate) fn beeswarm_fixed_color(&self) -> Option<crate::Color> {
+        match self.payload.input.as_ref() {
+            PlotInput::Beeswarm {
+                color: Some(crate::scales::ColorSource::Fixed(color)),
+                ..
+            } => Some(*color),
+            _ => None,
+        }
+    }
+
     pub(crate) fn x_col(&self) -> Option<&'static str> {
         self.payload.input.x_name().map(|_| X)
     }
@@ -472,14 +482,12 @@ impl PlotDescription {
                 vec![DataColumn::Category(category), DataColumn::Numeric(value)]
             }
             PlotInput::Beeswarm {
-                category,
-                value,
-                color,
-            } => vec![
-                DataColumn::Category(category),
-                DataColumn::Numeric(value),
-                DataColumn::Numeric(color),
-            ],
+                category, value, ..
+            } => {
+                let mut columns = vec![DataColumn::Category(category), DataColumn::Numeric(value)];
+                columns.extend(self.color_values().map(DataColumn::Numeric));
+                columns
+            }
             PlotInput::Raincloud { input } => {
                 input.samples_input().map_or_else(Vec::new, |input| {
                     vec![DataColumn::Category(input.0), DataColumn::Numeric(input.1)]

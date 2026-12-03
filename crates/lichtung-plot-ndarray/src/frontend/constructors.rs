@@ -1,7 +1,9 @@
 use super::{context, Context, PlotAdapter};
 use crate::error::{length, BindingResult};
 use crate::{
-    binding::{ArraySource, AxisInput, CategoryInput, ColumnsInput, NumericInput},
+    binding::{
+        ArraySource, AxisInput, CategoryInput, ColorSourceInput, ColumnsInput, NumericInput,
+    },
     data::{AxisValues, Bounds},
     kind,
     plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramInput},
@@ -67,7 +69,45 @@ records!(Dumbbell,new,from_data,paired_input,(category:CategoryInput=>bind_categ
 records!(Heatmap,records,records_from_data,records_input,(x:CategoryInput=>bind_category,y:CategoryInput=>bind_category,fill:NumericInput=>bind_numeric),(),Plot::heatmap(x,y,fill));
 records!(StackedBar,new,from_data,estimates_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stacked_bar(category,value,series));
 records!(StackedHorizontalBar,new,from_data,estimates_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric,series:CategoryInput=>bind_category),(),Plot::stacked_horizontal_bar(category,value,series));
-records!(Beeswarm,new,from_data,samples_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric,color:NumericInput=>bind_numeric),(),Plot::beeswarm(category,value,color));
+records!(Beeswarm,new,from_data,samples_input,(category:CategoryInput=>bind_category,value:NumericInput=>bind_numeric),(),Plot::beeswarm(category,value));
+impl<'source> PlotAdapter<'source, kind::Beeswarm> {
+    /// Bind direct observations with a fixed or continuously mapped color.
+    pub fn colored(
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        color: impl ColorSourceInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::colored_input(None, category, value, color)
+    }
+
+    /// Bind source columns or direct values with a fixed or mapped color.
+    pub fn colored_from_data(
+        source: impl ArraySource + 'source,
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        color: impl ColorSourceInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        Self::colored_input(context(source)?, category, value, color)
+    }
+
+    fn colored_input(
+        source: Context<'source>,
+        category: impl CategoryInput,
+        value: impl NumericInput,
+        color: impl ColorSourceInput,
+    ) -> BindingResult<Self> {
+        let category = category.bind_category(source.as_deref(), "category")?;
+        let value = value.bind_numeric(source.as_deref(), "value")?;
+        let len = category.len();
+        length("value", value.name(), len, value.len())?;
+        let color = color.bind_color_source(source.as_deref(), len)?;
+        Ok(Self::bound(
+            Plot::beeswarm_colored(category, value, color),
+            source,
+            Some(len),
+        ))
+    }
+}
 records!(Waterfall,new,from_data,deltas_input,(category:CategoryInput=>bind_category,delta:NumericInput=>bind_numeric),(base:f64),Plot::waterfall(category,delta,base));
 macro_rules! bar_modes {
     ($family:ident,$native:ident) => {

@@ -6,8 +6,8 @@ pub use crate::element::{
 };
 pub use crate::frontend::BindingMetadata;
 pub use crate::input::{
-    AxisInput, BooleanInput, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput,
-    SourceRowsInput,
+    AxisInput, BooleanInput, CategoryInput, ColorSourceInput, ColumnsInput, NumericInput,
+    NumericSeriesInput, SourceRowsInput,
 };
 pub use crate::projection::ColumnProjection;
 pub use crate::significance::{SignificanceFacets, SignificanceMarks, SignificanceTargets};

@@ -64,6 +64,57 @@ impl sealed::Sealed for &DataFrame {
     }
 }
 
+impl sealed::Sealed for crate::Color {}
+
+/// Bind a fixed complete Color or a numeric color variable for a native plot.
+pub trait ColorSourceInput: sealed::Sealed {
+    #[doc(hidden)]
+    fn bind_color_source(
+        self,
+        source: Option<&DataFrame>,
+        expected: usize,
+    ) -> BindingResult<crate::scales::ColorSource>;
+}
+
+impl<T: NumericInput> ColorSourceInput for T {
+    fn bind_color_source(
+        self,
+        source: Option<&DataFrame>,
+        expected: usize,
+    ) -> BindingResult<crate::scales::ColorSource> {
+        let values = self.bind_numeric(source, "color")?;
+        crate::error::length("color", values.name(), expected, values.len())?;
+        Ok(values.into())
+    }
+}
+
+impl ColorSourceInput for crate::Color {
+    fn bind_color_source(
+        self,
+        _: Option<&DataFrame>,
+        _: usize,
+    ) -> BindingResult<crate::scales::ColorSource> {
+        Ok(self.into())
+    }
+}
+impl sealed::Sealed for crate::scales::ColorSource {}
+impl ColorSourceInput for crate::scales::ColorSource {
+    fn bind_color_source(
+        self,
+        _: Option<&DataFrame>,
+        expected: usize,
+    ) -> BindingResult<crate::scales::ColorSource> {
+        match &self {
+            crate::scales::ColorSource::Numeric(values) => {
+                crate::error::length("color", values.name(), expected, values.len())?;
+            }
+            crate::scales::ColorSource::Fixed(_) => {}
+            _ => return Err(binding("color", "unsupported native color source")),
+        }
+        Ok(self)
+    }
+}
+
 pub(crate) fn lookup<'a>(
     source: Option<&'a DataFrame>,
     name: &str,

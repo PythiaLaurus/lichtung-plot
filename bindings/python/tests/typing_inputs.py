@@ -11,8 +11,8 @@ from __future__ import annotations
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, col, cols, heatmap, line_path, scatter
-from lichtung_plot.plots import Heatmap, LinePath
+from lichtung_plot import Canvas, Color, beeswarm, col, cols, heatmap, line_path, scatter
+from lichtung_plot.plots import Beeswarm, Heatmap, LinePath
 
 
 def role_boundaries(
@@ -61,3 +61,7 @@ def role_boundaries(
     path: LinePath = line_path(x=[0.0, 1.0, 0.0], y=[0.0, 1.0, 2.0])
     path.show_markers(False)
     line_path(frame, x="x", y="y", group=col["path"]).show_markers(True)
+    swarm: Beeswarm = beeswarm(category=["A", "B"], value=[1, 2])
+    swarm.preflight()
+    beeswarm(frame, category="group", value="value", color=Color.hex("#12345680"))
+    beeswarm(frame, category="group", value="value", color=col["value"])

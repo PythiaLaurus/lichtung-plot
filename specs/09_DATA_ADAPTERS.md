@@ -42,6 +42,10 @@ do not unnecessarily become the completed frontend's lifetime.
 LinePath's ordinary `new(x,y)` and `from_data(source,x,y)` bind only coordinates.
 Its `grouped` and `grouped_from_data` modes additionally bind the actual path
 key. Both modes retain the same source order and exact-family frontend.
+Beeswarm's `new(category,value)` and `from_data(source,category,value)`
+use the theme point appearance. Its `colored` and `colored_from_data`
+accept either a complete native Color or a numeric variable, with selectors
+resolved only for the latter.
 
 Each binding resolves and snapshots its own inputs at that call. It does not
 materialize unused columns, render, defer the first error, clone a complete table,

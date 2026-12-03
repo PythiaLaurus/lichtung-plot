@@ -4513,7 +4513,7 @@ def matrix(
 
 def beeswarm(
     data: _DataSource | None = None, *, category: _CategoryInput,
-    value: _NumericInput, color: _NumericInput,
+    value: _NumericInput, color: _NumericInput | Color | None = None,
 ) -> Beeswarm:
     return Beeswarm._from_owner(_native._PlotOwner.beeswarm(
         data, category=category, value=value, color=color,

@@ -609,7 +609,9 @@ pub(crate) fn continuous_source(
     Option<std::sync::Arc<crate::decorations::legend::descriptor::ContinuousDescriptor>>,
     Error,
 > {
-    let field = chart.color_dimension_key().unwrap_or("");
+    let Some(field) = chart.color_dimension_key() else {
+        return Ok(None);
+    };
     let descriptor = match chart.kind() {
         PlotKind::Heatmap => family_marks(family, scope, chart.kind(), |family| match family {
             F::Heatmap(marks) => Some(marks),

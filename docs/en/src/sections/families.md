@@ -37,7 +37,7 @@ grammar; sharing an executable does not make its panels one scientific scenario.
 | `regression` | Numeric relationship with display regression | [Calibration](#calibration) |
 | `marginal` | Numeric relationship with native marginal displays | [Joint measurements](#joint-measurements) |
 | `matrix` | Scatter matrix of named numeric variables, not arbitrary cells | [Multivariate assay](#multivariate-assay) |
-| `beeswarm` | Packed points with categorical rows and continuous color | [Composition profiles](#composition-profiles) |
+| `beeswarm` | Packed points with categorical rows and optional color mapping | [Composition profiles](#composition-profiles) |
 | `waterfall` | Ordered deltas and explicit starting total | [Ordered processes](#ordered-processes) |
 
 Required constructor channels cannot be replaced by optional hue/group/color

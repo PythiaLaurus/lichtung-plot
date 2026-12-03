@@ -87,7 +87,9 @@ Interaction 比较分类条件上的剖面；Waterfall 从显式起始总量累�
 ![竖向及横向堆叠剖面与连续颜色 Beeswarm 观测](gallery/composition-profiles/composition_profiles.svg)
 
 StackedBar 与 StackedHorizontalBar 必须同时给出分类和系列身份，才能描述每个堆叠中的
-组成部分。Beeswarm 使用的则是分类行、数值观测位置和连续颜色变量。三个面板对照组成
+组成部分。Beeswarm 使用分类行和数值观测位置。用 `Plot::beeswarm(category,value)`
+取主题点色，或 `Plot::beeswarm_colored(category,value,color)` 指定完整 Color 或数值颜色变量。
+Python 的 `color=` 可省略。三个面板对照组成
 剖面与个体观测；连续颜色不能替代堆叠图必需的系列通道。
 
 这些量均为合成演示。结合标注的轴和颜色图例，区分数值大小、行身份与额外的颜色测量量：
