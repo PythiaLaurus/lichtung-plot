@@ -1,0 +1,111 @@
+//! Original estimate availability and the declaration that produced it.
+
+use std::sync::Arc;
+
+use super::{DataSourceInfo, EstimateStatus};
+use crate::{BooleanValues, CategoryValues, Error, Result};
+
+/// Explicit estimate availability, together with its original input and mapping.
+#[derive(Debug, Clone)]
+pub struct EstimateStatusBinding {
+    statuses: Arc<[EstimateStatus]>,
+    source: StatusSource,
+}
+
+#[derive(Debug, Clone)]
+enum StatusSource {
+    Direct(DataSourceInfo),
+    Boolean(BooleanValues),
+    Category {
+        values: CategoryValues,
+        mapping: Arc<[(String, EstimateStatus)]>,
+    },
+}
+
+impl EstimateStatusBinding {
+    /// Capture explicitly supplied typed statuses.
+    pub fn new(statuses: impl IntoIterator<Item = EstimateStatus>) -> Self {
+        let statuses: Arc<[_]> = statuses.into_iter().collect();
+        let source = StatusSource::Direct(DataSourceInfo::direct(vec![statuses.len()]));
+        Self { statuses, source }
+    }
+
+    /// Map true to Estimated and false to NotEstimable, preserving the original Boolean input.
+    pub fn boolean(values: BooleanValues) -> Result<Self> {
+        let statuses = super::source::collect_source(values.iter().enumerate().map(
+            |(slot, value)| match value {
+                Some(true) => Ok(EstimateStatus::Estimated),
+                Some(false) => Ok(EstimateStatus::NotEstimable),
+                None => Err(Error::Data(format!("missing Boolean at slot {slot}"))),
+            },
+        ))?;
+        Ok(Self {
+            statuses: statuses.into(),
+            source: StatusSource::Boolean(values),
+        })
+    }
+
+    /// Map the exact supplied categories with the original ordered declaration.
+    pub fn categorical<S: AsRef<str>>(
+        values: CategoryValues,
+        mapping: impl IntoIterator<Item = (S, EstimateStatus)>,
+    ) -> Result<Self> {
+        let mapping =
+            super::source::collect_source(mapping.into_iter().map(|(key, status)| {
+                Ok((super::source::copy_source_string(key.as_ref())?, status))
+            }))?;
+        let statuses =
+            super::source::collect_source(values.iter().enumerate().map(|(slot, value)| {
+                let key =
+                    value.ok_or_else(|| Error::Data(format!("missing category at slot {slot}")))?;
+                let mut matches = mapping.iter().filter(|(raw, _)| raw == key);
+                let status = matches
+                    .next()
+                    .ok_or_else(|| {
+                        Error::Data(format!("unmapped category {key:?} at slot {slot}"))
+                    })?
+                    .1;
+                if matches.next().is_some() {
+                    return Err(Error::Data(format!("duplicate mapping for {key:?}")));
+                }
+                Ok(status)
+            }))?;
+        Ok(Self {
+            statuses: statuses.into(),
+            source: StatusSource::Category {
+                values,
+                mapping: mapping.into(),
+            },
+        })
+    }
+
+    /// Actual mapped or explicitly supplied statuses in original observation order.
+    pub fn statuses(&self) -> &[EstimateStatus] {
+        &self.statuses
+    }
+
+    /// The original Boolean input, when used.
+    pub const fn get_boolean(&self) -> Option<&BooleanValues> {
+        match &self.source {
+            StatusSource::Boolean(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// The original categorical input and complete ordered mapping, when used.
+    pub fn get_categorical(&self) -> Option<(&CategoryValues, &[(String, EstimateStatus)])> {
+        match &self.source {
+            StatusSource::Category { values, mapping } => Some((values, mapping)),
+            _ => None,
+        }
+    }
+
+    /// Actual captured source of this declaration.
+    pub fn get_source(&self) -> &DataSourceInfo {
+        match &self.source {
+            StatusSource::Direct(source) => source,
+            StatusSource::Boolean(values) => values.get_source(),
+            StatusSource::Category { values, .. } => values.get_source(),
+        }
+    }
+}

@@ -12,6 +12,10 @@ from ._native import (
     CategoryValues,
     BooleanValues,
     IntegerValues,
+    EstimateStatusBinding,
+    BindingSelector,
+    DataSourceInfo,
+    DataSourceRef,
     RawKeyValues,
     DateValues,
     TimeValues,
@@ -30,6 +34,24 @@ from ._native import (
     ColumnSelector,
     ColumnsSelector,
 )
+
+class BindingSelectorKind(_Enum):
+    KEY = "key"
+    KEYS = "keys"
+    INDEX = "index"
+    INDICES = "indices"
+    SLICE = "slice"
+    ALL = "all"
+    NUMERIC_ONLY = "numeric_only"
+    WHOLE = "whole"
+
+
+class BindingGeneration(_Enum):
+    ROW_POSITION = "row_position"
+    COLUMN_NAMES = "column_names"
+    GRID_POSITION = "grid_position"
+    WIDE_EXPANSION = "wide_expansion"
+
 
 class ArrayElementType(_Enum):
     F64 = "f64"
@@ -60,6 +82,7 @@ class DurationUnit(_Enum):
 
 
 RawKey: _TypeAlias = str | int | bool | float | tuple["RawKey", ...] | _date | Timestamp | LocalTimestamp | Duration | IntervalKey | UnavailableKey
+EstimateStatus: _TypeAlias = _Literal["estimated", "not_estimable"]
 KeyValues: _TypeAlias = CategoryValues | RawKeyValues
 
 _UNSET: object = object()
@@ -88,6 +111,13 @@ __all__ = [
     "CategoryValues",
     "BooleanValues",
     "IntegerValues",
+    "EstimateStatusBinding",
+    "BindingSelector",
+    "BindingSelectorKind",
+    "BindingGeneration",
+    "DataSourceInfo",
+    "DataSourceRef",
+    "EstimateStatus",
     "RawKeyValues",
     "DateValues",
     "TimeValues",

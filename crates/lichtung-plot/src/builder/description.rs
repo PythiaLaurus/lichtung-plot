@@ -64,7 +64,7 @@ pub(super) struct SharedPayload {
     pub(super) color_by_sign: bool,
     pub(super) zero_line: bool,
     pub(super) line_band: Option<Bounds>,
-    pub(super) estimate_status: Option<Arc<[crate::data::EstimateStatus]>>,
+    pub(super) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(super) markers_visible: bool,
     pub(super) coefficient_reference_line: Option<f64>,
     pub(super) axis_scale: AxisScale,

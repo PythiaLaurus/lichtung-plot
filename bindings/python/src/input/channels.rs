@@ -516,22 +516,14 @@ pub(crate) fn estimate_status_boolean<K: kind::EstimateStatus>(
     let values = Booleans::prepare(&mut roots, value, true, &mut aliases)?;
     let values = values.native()?;
     let config = match &config.origin {
-        Origin::Core => {
-            let statuses = values
-                .iter()
-                .enumerate()
-                .map(|(slot, value)| match value {
-                    Some(true) => Ok(core::data::EstimateStatus::Estimated),
-                    Some(false) => Ok(core::data::EstimateStatus::NotEstimable),
-                    None => Err(crate::DataError::new_err(format!(
-                        "missing Boolean at slot {slot}"
-                    ))),
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            config
+        Origin::Core => Config {
+            native: config
+                .native
                 .clone()
-                .map_native(|native| native.estimate_status(statuses))
-        }
+                .estimate_status_boolean(values)
+                .map_err(crate::native_error)?,
+            origin: Origin::Core,
+        },
         Origin::Nd(metadata) => from_nd(
             nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
                 .estimate_status_boolean(values)
@@ -593,31 +585,8 @@ pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
         "estimate status",
         CategoryScope::Cells,
         |plot, values| {
-            let statuses = values
-                .iter()
-                .enumerate()
-                .map(|(slot, value)| {
-                    let key = value.ok_or_else(|| {
-                        crate::DataError::new_err(format!("missing category at slot {slot}"))
-                    })?;
-                    let mut matches = mapping.iter().filter(|(raw, _)| raw == key);
-                    let result = matches
-                        .next()
-                        .ok_or_else(|| {
-                            crate::DataError::new_err(format!(
-                                "unmapped category {key:?} at slot {slot}"
-                            ))
-                        })?
-                        .1;
-                    if matches.next().is_some() {
-                        return Err(crate::DataError::new_err(format!(
-                            "duplicate mapping for {key:?}"
-                        )));
-                    }
-                    Ok(result)
-                })
-                .collect::<PyResult<Vec<_>>>()?;
-            Ok(plot.estimate_status(statuses))
+            plot.estimate_status_categorical(values, mapping.clone())
+                .map_err(crate::native_error)
         },
         |adapter, input| adapter.estimate_status_categorical(input, mapping.clone()),
         |adapter, input| adapter.estimate_status_categorical(input, mapping.clone()),

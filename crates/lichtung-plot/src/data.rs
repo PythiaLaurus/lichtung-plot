@@ -15,6 +15,7 @@ pub use key::{
     IntervalClosed, IntervalKey, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues,
     UnavailableKey,
 };
+pub use status::EstimateStatusBinding;
 pub use temporal::{
     Date, DateValues, Duration, DurationUnit, DurationValues, LocalTimestamp, TimeValues, TimeZone,
     Timestamp,
@@ -28,6 +29,7 @@ pub(crate) mod category;
 mod integer;
 mod key;
 pub(crate) mod source;
+mod status;
 mod temporal;
 
 #[cfg(test)]

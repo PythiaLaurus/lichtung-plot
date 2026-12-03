@@ -15,6 +15,8 @@ use pyo3::{
     types::{PyBool, PyBytes, PyFloat, PyInt, PyString, PyTuple},
 };
 
+mod source;
+
 fn index(value: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
     if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err("value index must be an integer"));
@@ -1206,6 +1208,67 @@ fn array_item(array: &ArrayValues, offset: usize, py: Python<'_>) -> PyResult<Py
         _ => Err(PyTypeError::new_err("unsupported native array type")),
     }
 }
+pub(super) fn status_name(status: lichtung_plot::data::EstimateStatus) -> &'static str {
+    match status {
+        lichtung_plot::data::EstimateStatus::Estimated => "estimated",
+        lichtung_plot::data::EstimateStatus::NotEstimable => "not_estimable",
+    }
+}
+
+#[pyclass(
+    name = "EstimateStatusBinding",
+    module = "lichtung_plot.data",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyEstimateStatusBinding {
+    pub(crate) native: lichtung_plot::data::EstimateStatusBinding,
+}
+
+#[pymethods]
+impl PyEstimateStatusBinding {
+    #[getter]
+    fn statuses<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, self.native.statuses().iter().copied().map(status_name))
+    }
+
+    #[getter]
+    fn source(&self) -> source::PyDataSourceInfo {
+        source::PyDataSourceInfo {
+            native: self.native.get_source().clone(),
+        }
+    }
+
+    fn get_boolean(&self) -> Option<PyBooleanValues> {
+        self.native
+            .get_boolean()
+            .cloned()
+            .map(|native| PyBooleanValues { native })
+    }
+
+    fn get_categorical<'py>(
+        &self,
+        py: Python<'py>,
+    ) -> PyResult<Option<(PyCategoryValues, Bound<'py, PyTuple>)>> {
+        self.native
+            .get_categorical()
+            .map(|(values, mapping)| {
+                Ok((
+                    PyCategoryValues {
+                        native: values.clone(),
+                    },
+                    PyTuple::new(
+                        py,
+                        mapping
+                            .iter()
+                            .map(|(key, status)| (key.as_str(), status_name(*status))),
+                    )?,
+                ))
+            })
+            .transpose()
+    }
+}
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyNumericValues>()?;
     module.add_class::<PyCategoryValues>()?;
@@ -1226,5 +1289,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyDurationValues>()?;
     module.add_class::<PyArrayValueType>()?;
     module.add_class::<PyNdArray>()?;
+    module.add_class::<PyEstimateStatusBinding>()?;
+    source::register(module)?;
     module.add_class::<PyNdArrayIter>()
 }

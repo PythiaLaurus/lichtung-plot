@@ -746,6 +746,9 @@ class _EstimateStatusMethods(_Handle):
         self._owner.estimate_status_categorical(values, mapping)
         return self
 
+    def get_estimate_status(self) -> _native.EstimateStatusBinding | None:
+        return self._owner.get_estimate_status()
+
 
 def _apply_alpha(
     owner: _native._PlotOwner, target: Literal["point", "line", "fill"],

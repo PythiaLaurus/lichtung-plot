@@ -715,7 +715,10 @@ impl PlotDescription {
     }
 
     pub(crate) fn estimate_status_values(&self) -> Option<&[crate::data::EstimateStatus]> {
-        self.payload.estimate_status.as_deref()
+        self.payload
+            .estimate_status
+            .as_ref()
+            .map(crate::data::EstimateStatusBinding::statuses)
     }
 
     pub(crate) fn markers_visible(&self) -> bool {

@@ -11,7 +11,7 @@ use crate::spec::{
 };
 use crate::theme::Theme;
 use crate::{
-    data::{Bounds, EstimateStatus, SourceRows},
+    data::{Bounds, EstimateStatus, EstimateStatusBinding, SourceRows},
     elements::Significance,
     BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
@@ -510,13 +510,41 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Set one typed availability value per aligned estimate row.
     #[must_use]
-    pub fn estimate_status(mut self, statuses: impl IntoIterator<Item = EstimateStatus>) -> Self
+    pub fn estimate_status(self, statuses: impl IntoIterator<Item = EstimateStatus>) -> Self
     where
         K: crate::kind::EstimateStatus,
     {
-        self.description.payload_mut().estimate_status =
-            Some(statuses.into_iter().collect::<Vec<_>>().into());
+        self.with_estimate_status(EstimateStatusBinding::new(statuses))
+    }
+
+    /// Map an original Boolean estimate availability column.
+    pub fn estimate_status_boolean(self, values: BooleanValues) -> crate::Result<Self>
+    where
+        K: crate::kind::EstimateStatus,
+    {
+        Ok(self.with_estimate_status(EstimateStatusBinding::boolean(values)?))
+    }
+
+    /// Map an original categorical estimate availability column.
+    pub fn estimate_status_categorical<S: AsRef<str>>(
+        self,
+        values: CategoryValues,
+        mapping: impl IntoIterator<Item = (S, EstimateStatus)>,
+    ) -> crate::Result<Self>
+    where
+        K: crate::kind::EstimateStatus,
+    {
+        Ok(self.with_estimate_status(EstimateStatusBinding::categorical(values, mapping)?))
+    }
+
+    fn with_estimate_status(mut self, binding: EstimateStatusBinding) -> Self {
+        self.description.payload_mut().estimate_status = Some(binding);
         self
+    }
+
+    /// Inspect explicit availability and its original declaration, if bound.
+    pub fn get_estimate_status(&self) -> Option<&EstimateStatusBinding> {
+        self.description.payload.estimate_status.as_ref()
     }
 
     /// Set whether line-like plot families draw markers at estimates.

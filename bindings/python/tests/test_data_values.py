@@ -3,9 +3,9 @@ import math
 
 import pytest
 
-from lichtung_plot import Color, Text
+from lichtung_plot import Color, DataError, Text, point_interval
 from lichtung_plot.data import (
-    ArrayElementType, DateValues, Duration, DurationUnit, DurationValues,
+    ArrayElementType, BindingSelectorKind, DateValues, Duration, DurationUnit, DurationValues,
     NdArray, TimeValues,
 )
 
@@ -67,3 +67,46 @@ def test_exact_temporal_columns_and_arrays():
     assert grid[0, 0].unix_ns == -1 and not grid.is_valid((0, 1))
     durations = NdArray((1, 1), [Duration(-17)], element=ArrayElementType.DURATION)
     assert durations[0, 0].nanoseconds == -17
+
+
+def test_estimate_status_owns_original_mapping_and_capture():
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    for constructor in (pd.DataFrame, pl.DataFrame):
+        table = constructor({
+            "sample": ["A", "B"],
+            "estimate": [1., None],
+            "lower": [0., None],
+            "upper": [2., None],
+            "available": [True, False],
+            "status": ["yes", "unknown"],
+        })
+        plot = point_interval(
+            table, category="sample", estimate="estimate", lower="lower", upper="upper",
+        )
+        assert plot.get_estimate_status() is None
+        plot.estimate_status_boolean("available")
+        original = plot.get_estimate_status()
+        assert original.statuses == ("estimated", "not_estimable")
+        assert tuple(original.get_boolean()) == (True, False)
+        assert original.get_categorical() is None
+        assert original.source.selector.kind is BindingSelectorKind.KEY
+        assert original.source.selected_keys == ("available",)
+        mapping = [("unused", "estimated"), ("unknown", "not_estimable"), ("yes", "estimated")]
+        plot.estimate_status_categorical("status", mapping)
+        declaration = plot.get_estimate_status()
+        values, actual_mapping = declaration.get_categorical()
+        assert tuple(values) == ("yes", "unknown")
+        assert actual_mapping == tuple(mapping)
+        mapping.reverse()
+        assert declaration.get_categorical()[1] == actual_mapping
+        assert declaration.source.reference.same_source(original.source.reference)
+        assert declaration.source.reference != original.source.reference
+        assert declaration.source.selected_indices == (5,)
+        with pytest.raises(DataError, match="unmapped category"):
+            plot.estimate_status_categorical("status", [("yes", "estimated")])
+        assert plot.get_estimate_status().source == declaration.source
+        plot.estimate_status(["estimated", "not_estimable"])
+        assert plot.get_estimate_status().get_categorical() is None
+        assert plot.get_estimate_status().source.selector is None
+        assert original.statuses == declaration.statuses

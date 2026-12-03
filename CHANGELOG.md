@@ -37,6 +37,8 @@
 - Native nullable arrays retain their actual rank and element type. Exact
   date, instant and duration columns preserve calendar and nanosecond values
   independently of missing slots.
+- Estimate availability retains its original Boolean or categorical
+  declaration, ordered mapping and source capture.
 - Python supplied significance results use one attached or pairwise setter,
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`

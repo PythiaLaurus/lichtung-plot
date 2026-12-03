@@ -1202,6 +1202,12 @@ owner_api! {
             PyAlphaEncoding { native: config.native.get_fill_alpha().clone() }))
     }
 
+    fn get_estimate_status(&self) -> PyResult<Option<values::data::PyEstimateStatusBinding>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_estimate_status().cloned().map(|native| values::data::PyEstimateStatusBinding { native })))
+    }
+
     fn get_histogram_geometry(&self) -> PyResult<Option<PyHistogramGeometry>> {
         let native = native_snapshot(self.native.as_ref())?;
         let NativePlot::Histogram(config) = native.as_ref() else {

@@ -216,6 +216,12 @@ Unix nanoseconds and timezone metadata, or signed nanoseconds and the
 declared elapsed unit. These owning values do not depend on a borrowed host
 array or a machine-local timezone.
 
+Explicit estimate availability retains the actual statuses and, when mapped,
+the original Boolean or category values and the complete ordered mapping.
+`get_estimate_status` reads this native declaration without looking up the
+source again. The Python binding also exposes the captured source reference,
+selector, actual selected keys and positions, and original shapes.
+
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source
 without retaining it. Neither changes samples, bins, stat or main lookup context.
