@@ -169,22 +169,30 @@ impl Scalar {
         }
     }
 
-    pub(super) fn retain_numeric(&self, values: NumericValues, copies: usize) -> NumericValues {
-        let values = values.with_repeated_source(self.source.as_ref().clone(), copies);
-        if let Some((key, name)) = self.field.as_deref() {
+    pub(super) fn retain_numeric(
+        &self,
+        values: NumericValues,
+        copies: usize,
+    ) -> lichtung_plot::Result<NumericValues> {
+        let values = values.with_repeated_source(self.source.as_ref().clone(), copies)?;
+        Ok(if let Some((key, name)) = self.field.as_deref() {
             values.with_field_key(key.clone(), name.clone())
         } else {
             values
-        }
+        })
     }
 
-    pub(super) fn retain_category(&self, values: CategoryValues, copies: usize) -> CategoryValues {
-        let values = values.with_repeated_source(self.source.as_ref().clone(), copies);
-        if let Some((key, name)) = self.field.as_deref() {
+    pub(super) fn retain_category(
+        &self,
+        values: CategoryValues,
+        copies: usize,
+    ) -> lichtung_plot::Result<CategoryValues> {
+        let values = values.with_repeated_source(self.source.as_ref().clone(), copies)?;
+        Ok(if let Some((key, name)) = self.field.as_deref() {
             values.with_field_key(key.clone(), name.clone())
         } else {
             values
-        }
+        })
     }
 
     pub(super) fn numeric(&self, role: &'static str) -> PyResult<NumericValues> {
@@ -209,7 +217,8 @@ impl Scalar {
             )
             .map_err(super::nd_error)
         })?;
-        Ok(self.retain_category(values, copies))
+        self.retain_category(values, copies)
+            .map_err(crate::native_error)
     }
 
     pub(super) fn numeric_repeated(
@@ -226,7 +235,8 @@ impl Scalar {
             )
             .map_err(super::nd_error)
         })?;
-        Ok(self.retain_numeric(values, copies))
+        self.retain_numeric(values, copies)
+            .map_err(crate::native_error)
     }
 }
 
@@ -391,8 +401,16 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
         nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
     })?;
     Ok(match axis {
-        AxisValues::Numeric(column) => AxisValues::Numeric(values.retain_numeric(column, 1)),
-        AxisValues::Category(column) => AxisValues::Category(values.retain_category(column, 1)),
+        AxisValues::Numeric(column) => AxisValues::Numeric(
+            values
+                .retain_numeric(column, 1)
+                .map_err(crate::native_error)?,
+        ),
+        AxisValues::Category(column) => AxisValues::Category(
+            values
+                .retain_category(column, 1)
+                .map_err(crate::native_error)?,
+        ),
     })
 }
 

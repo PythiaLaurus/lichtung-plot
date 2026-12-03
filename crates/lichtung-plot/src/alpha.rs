@@ -105,7 +105,7 @@ struct AlphaData {
 
 #[derive(Debug, PartialEq, Eq)]
 enum AlphaMembers {
-    Undeclared,
+    Undeclared(NumericValues),
     Numeric(NumericValues),
     Categorical(KeyValues, Vec<usize>),
     Threshold(NumericValues, Vec<usize>),
@@ -174,16 +174,8 @@ impl AlphaValues {
     /// are valid; attachment checks the actual unit alignment before fonts.
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Result<Self> {
         let name = validated_name(name.into())?;
-        Self::from_parts(
-            name,
-            collect_source(values.into_iter().enumerate().map(|(index, value)| {
-                validated_alpha(value).map_err(|error| {
-                    Error::Data(format!("alpha coefficient at index {index}: {error}"))
-                })
-            }))?,
-            AlphaMembers::Undeclared,
-            AlphaDeclaration::default(),
-        )
+        let original = NumericValues::new(&name, collect_input(values)?);
+        Self::try_from(original)
     }
 
     /// Map finite source values linearly over an explicit increasing domain.
@@ -256,7 +248,9 @@ impl AlphaValues {
             })
         }))?;
         let members = match &self.data.members {
-            AlphaMembers::Undeclared => AlphaMembers::Undeclared,
+            AlphaMembers::Undeclared(source) => {
+                AlphaMembers::Undeclared(select_numeric(source, &indices))
+            }
             AlphaMembers::Numeric(source) => {
                 AlphaMembers::Numeric(select_numeric(source, &indices))
             }
@@ -280,7 +274,11 @@ impl AlphaValues {
     #[must_use]
     pub fn name(&self) -> &str {
         if let Some(values) = self.get_numeric_source() {
-            values.name()
+            if values.name().is_empty() {
+                &self.name
+            } else {
+                values.name()
+            }
         } else if let Some(KeyValues::Strings(values)) = self.get_category_source() {
             values.original_name()
         } else {
@@ -329,12 +327,14 @@ impl AlphaValues {
         }
     }
 
-    /// The original numeric scientific source, when a numeric mapping was declared.
+    /// The original numeric source, including explicitly supplied coefficients.
     #[must_use]
     pub fn get_numeric_source(&self) -> Option<&NumericValues> {
         match &self.data.members {
-            AlphaMembers::Numeric(source) | AlphaMembers::Threshold(source, _) => Some(source),
-            _ => None,
+            AlphaMembers::Undeclared(source)
+            | AlphaMembers::Numeric(source)
+            | AlphaMembers::Threshold(source, _) => Some(source),
+            AlphaMembers::Categorical(..) => None,
         }
     }
 
@@ -403,7 +403,7 @@ impl TryFrom<NumericValues> for AlphaValues {
         Self::from_parts(
             name,
             values,
-            AlphaMembers::Undeclared,
+            AlphaMembers::Undeclared(source),
             AlphaDeclaration::default(),
         )
     }

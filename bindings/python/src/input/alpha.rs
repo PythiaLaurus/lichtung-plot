@@ -528,7 +528,7 @@ impl<'py> Variable<'py> {
         category_cells(&self.values)
     }
 
-    fn numeric_source(&self, bound: NumericValues) -> NumericValues {
+    fn numeric_source(&self, bound: NumericValues) -> core::Result<NumericValues> {
         let bound = if bound.name() == self.values.name.as_str() {
             bound
         } else {
@@ -543,14 +543,11 @@ impl<'py> Variable<'py> {
         } else {
             CategoryValues::nullable(&self.values.name, self.categories().iter().cloned())?
         };
-        Ok(self.values.retain_category(bound, 1))
+        self.values.retain_category(bound, 1)
     }
 
     fn raw(&self) -> PyResult<AlphaValues> {
-        self.values.with_nd(|projection| {
-            nd::binding::AlphaValuesInput::bind_alpha_values(0usize, Some(&projection))
-                .map_err(super::nd_error)
-        })
+        AlphaValues::try_from(self.values.numeric("Alpha")?).map_err(crate::native_error)
     }
 
     fn mapped(&self, failure: &mut Option<PyErr>) -> PyResult<AlphaValues> {
@@ -1387,15 +1384,15 @@ macro_rules! alpha_target {
                     (Scope::Cells, Mapping::Raw) => adapter.$cells(0usize),
                     (Scope::Single, Mapping::Raw) => adapter.$single(0usize),
                     (Scope::Row, Mapping::Numeric(factory)) => adapter.$map(0usize, |values| {
-                        factory.apply(variable.numeric_source(values), failure)
+                        factory.apply(variable.numeric_source(values)?, failure)
                     }),
                     (Scope::Cells, Mapping::Numeric(factory)) => adapter
                         .$cells_map(0usize, |values| {
-                            factory.apply(variable.numeric_source(values), failure)
+                            factory.apply(variable.numeric_source(values)?, failure)
                         }),
                     (Scope::Single, Mapping::Numeric(factory)) => adapter
                         .$single_map(0usize, |values| {
-                            factory.apply(variable.numeric_source(values), failure)
+                            factory.apply(variable.numeric_source(values)?, failure)
                         }),
 
                     (Scope::Row, Mapping::Categories(mapper)) => adapter
@@ -1455,7 +1452,7 @@ macro_rules! alpha_target {
                                 key,
                                 other_keys,
                                 input,
-                                |values| factory.apply(variable.numeric_source(values), failure)
+                                |values| factory.apply(variable.numeric_source(values)?, failure)
                             )
                         }),
                         Mapping::Categories(mapper) => {
@@ -1502,14 +1499,14 @@ macro_rules! alpha_target {
                 (Scope::Cells, Mapping::Raw) => adapter.$cells(&input),
                 (Scope::Single, Mapping::Raw) => adapter.$single(&input),
                 (Scope::Row, Mapping::Numeric(factory)) => adapter.$map(&input, |values| {
-                    factory.apply(variable.numeric_source(values), failure)
+                    factory.apply(variable.numeric_source(values)?, failure)
                 }),
                 (Scope::Cells, Mapping::Numeric(factory)) => adapter.$cells_map(&input, |values| {
-                    factory.apply(variable.numeric_source(values), failure)
+                    factory.apply(variable.numeric_source(values)?, failure)
                 }),
                 (Scope::Single, Mapping::Numeric(factory)) => adapter
                     .$single_map(&input, |values| {
-                        factory.apply(variable.numeric_source(values), failure)
+                        factory.apply(variable.numeric_source(values)?, failure)
                     }),
 
                 (Scope::Row, Mapping::Categories(mapper)) => adapter
@@ -1554,7 +1551,7 @@ macro_rules! alpha_target {
                 }
                 (Mapping::Numeric(factory), false) => {
                     adapter.$columns_map(&key, other_keys.pl(&columns), &input, |values| {
-                        factory.apply(variable.numeric_source(values), failure)
+                        factory.apply(variable.numeric_source(values)?, failure)
                     })
                 }
                 (Mapping::Numeric(factory), true) => adapter.$columns_map_data(
@@ -1562,7 +1559,7 @@ macro_rules! alpha_target {
                     &key,
                     other_keys.pl(&columns),
                     &input,
-                    |values| factory.apply(variable.numeric_source(values), failure),
+                    |values| factory.apply(variable.numeric_source(values)?, failure),
                 ),
                 (Mapping::Categories(mapper), false) => {
                     adapter.$columns_categories(&key, other_keys.pl(&columns), &input, |values| {

@@ -46,7 +46,7 @@ impl AlphaValues {
                 AlphaMembers::Categorical(_, values) | AlphaMembers::Threshold(_, values) => {
                     Some(values[index])
                 }
-                AlphaMembers::Numeric(_) | AlphaMembers::Undeclared => None,
+                AlphaMembers::Numeric(_) | AlphaMembers::Undeclared(_) => None,
             };
             if let Some(ordinal) = ordinal {
                 *members.get_mut(ordinal).ok_or_else(|| {

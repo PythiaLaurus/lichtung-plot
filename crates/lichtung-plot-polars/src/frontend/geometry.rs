@@ -3,6 +3,7 @@
 use polars_core::prelude::DataFrame;
 
 use super::PlotAdapter;
+use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
     binding::{CategoryInput, NumericInput},
@@ -55,16 +56,19 @@ macro_rules! columnar_geometry {
                 $($head: impl $head_input, $($tail: impl $tail_input,)*)+
                 $($dimension: impl Into<String>),+
             ) -> BindingResult<Self> {
-                let $first = $first.$method(source, stringify!($first))?;
+                let capture = Capture::new(source);
+                let $first = capture.bind($first, 1, |input, source| input.$method(source, stringify!($first)))?;
                 let len = $first.len();
-                $(let $arg = $arg.$arg_method(source, stringify!($arg))?;
+                $(let $arg = capture.bind($arg, 1, |input, source| input.$arg_method(source, stringify!($arg)))?;
                 length(stringify!($arg), $arg.name(), len, $arg.len())?;)*
-                $(let $head = $head.$head_method($aux, stringify!($head))?;
+                $(let auxiliary = Capture::new($aux);
+                let $head = auxiliary.bind($head, 1, |input, source| input.$head_method(source, stringify!($head)))?;
                 let len = $head.len();
-                $(let $tail = $tail.$tail_method($aux, stringify!($tail))?;
+                $(let $tail = auxiliary.bind($tail, 1, |input, source| input.$tail_method(source, stringify!($tail)))?;
                 length(stringify!($tail), $tail.name(), len, $tail.len())?;)*)+
                 let points = $points;
-                let mut adapter = Self::bound($plot, source, None);
+                let reference = capture.reference();
+                let mut adapter = Self::bound($plot, source, None, reference);
                 adapter.bindings.geometry_points = points;
                 Ok(adapter)
             }
@@ -101,16 +105,25 @@ impl<'source> PlotAdapter<'source, kind::Histogram> {
         height: impl NumericInput,
         stat: HistogramStat,
     ) -> BindingResult<Self> {
-        let lower = lower.bind_numeric(source, "bin_lower")?;
-        let upper = upper.bind_numeric(source, "bin_upper")?;
-        let height = height.bind_numeric(source, stat.name())?;
+        let capture = Capture::new(source);
+        let lower = capture.bind(lower, 1, |input, source| {
+            input.bind_numeric(source, "bin_lower")
+        })?;
+        let upper = capture.bind(upper, 1, |input, source| {
+            input.bind_numeric(source, "bin_upper")
+        })?;
+        let height = capture.bind(height, 1, |input, source| {
+            input.bind_numeric(source, stat.name())
+        })?;
         length("bin_upper", upper.name(), lower.len(), upper.len())?;
         length("bin_height", height.name(), lower.len(), height.len())?;
         let geometry = HistogramGeometry::bins(lower, upper, height, stat);
+        let reference = capture.reference();
         Ok(Self::bound(
             Plot::histogram(HistogramInput::geometry(geometry)),
             source,
             None,
+            reference,
         ))
     }
 }
@@ -176,8 +189,11 @@ impl PlotAdapter<'_, kind::Histogram> {
         x: impl NumericInput,
         density: impl NumericInput,
     ) -> BindingResult<Self> {
-        let x = x.bind_numeric(source, "KDE x")?;
-        let density = density.bind_numeric(source, "KDE density")?;
+        let capture = Capture::new(source);
+        let x = capture.bind(x, 1, |input, source| input.bind_numeric(source, "KDE x"))?;
+        let density = capture.bind(density, 1, |input, source| {
+            input.bind_numeric(source, "KDE density")
+        })?;
         length("KDE density", density.name(), x.len(), density.len())?;
         self.plot = self.plot.kde(x, density)?;
         Ok(self)
@@ -211,9 +227,14 @@ impl PlotAdapter<'_, kind::Histogram> {
         baseline: impl NumericInput,
         top: impl NumericInput,
     ) -> BindingResult<Self> {
-        let x = x.bind_numeric(source, "value")?;
-        let baseline = baseline.bind_numeric(source, "rug_baseline")?;
-        let top = top.bind_numeric(source, "rug_top")?;
+        let capture = Capture::new(source);
+        let x = capture.bind(x, 1, |input, source| input.bind_numeric(source, "value"))?;
+        let baseline = capture.bind(baseline, 1, |input, source| {
+            input.bind_numeric(source, "rug_baseline")
+        })?;
+        let top = capture.bind(top, 1, |input, source| {
+            input.bind_numeric(source, "rug_top")
+        })?;
         length("rug_baseline", baseline.name(), x.len(), baseline.len())?;
         length("rug_top", top.name(), x.len(), top.len())?;
         self.plot = self.plot.rug(x, baseline, top)?;
@@ -265,8 +286,9 @@ impl PlotAdapter<'_, kind::Histogram> {
         x: impl NumericInput,
         y: impl NumericInput,
     ) -> BindingResult<Self> {
-        let x = x.bind_numeric(source, "KDE x")?;
-        let y = y.bind_numeric(source, "KDE y")?;
+        let capture = Capture::new(source);
+        let x = capture.bind(x, 1, |input, source| input.bind_numeric(source, "KDE x"))?;
+        let y = capture.bind(y, 1, |input, source| input.bind_numeric(source, "KDE y"))?;
         length("KDE y", y.name(), x.len(), y.len())?;
         self.plot = self
             .plot

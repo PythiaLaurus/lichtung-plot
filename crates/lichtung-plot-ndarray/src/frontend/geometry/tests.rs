@@ -47,18 +47,27 @@ fn supplied_histogram_components_have_independent_lookup_and_dimensions() {
     drop(curve);
     drop(obs);
     let geometry = plot.get_geometry().unwrap();
+    let bin_values = geometry.get_bins();
+    let bin_source = bin_values.bin_lower().get_source().reference();
+    assert_eq!(bin_source, bin_values.bin_upper().get_source().reference());
+    assert_eq!(bin_source, bin_values.bin_height().get_source().reference());
+    assert_eq!(
+        bin_values.bin_height().get_source().selected_indices(),
+        Some(&[2][..])
+    );
+    let (curve_x, curve_density) = geometry.get_kde().unwrap().get_precomputed().unwrap();
+    let curve_source = curve_x.get_source().reference();
+    assert_eq!(curve_source, curve_density.get_source().reference());
+    assert!(!bin_source.same_source(curve_source));
+    let rug = geometry.get_rug().unwrap();
+    assert_eq!(
+        rug.rug_x().get_source().reference(),
+        rug.rug_top().get_source().reference()
+    );
+    assert!(!curve_source.same_source(rug.rug_x().get_source().reference()));
     assert_eq!(geometry.get_value_dimension(), "Column 1");
     assert_eq!(geometry.get_height_dimension(), "height");
-    assert_eq!(
-        geometry
-            .get_kde()
-            .unwrap()
-            .get_precomputed()
-            .unwrap()
-            .0
-            .len(),
-        5
-    );
+    assert_eq!(curve_x.len(), 5);
     assert_eq!(geometry.get_rug().unwrap().rug_x().get(1), Some(Some(3.5)));
     let edited = plot
         .clone()

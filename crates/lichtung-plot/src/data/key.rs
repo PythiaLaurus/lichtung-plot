@@ -8,7 +8,9 @@ use std::{
     },
 };
 
-use super::{Date, Duration, ExactInteger, LocalTimestamp, Timestamp};
+use super::{
+    binding::VectorSource, DataSourceInfo, Date, Duration, ExactInteger, LocalTimestamp, Timestamp,
+};
 use crate::{CategoryValues, Error, Result};
 
 /// The original identity of a bound external or native key.
@@ -178,11 +180,12 @@ impl UnavailableKey {
 }
 
 /// A nullable, owned vector of complete raw keys.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct RawKeyValues {
     name: Arc<str>,
     codes: Arc<[Option<u32>]>,
     levels: Arc<[RawKey]>,
+    source: VectorSource,
 }
 
 impl RawKeyValues {
@@ -219,6 +222,7 @@ impl RawKeyValues {
         }))?;
         Ok(Self {
             name: Arc::from(name),
+            source: VectorSource::direct(codes.len()),
             codes: codes.into(),
             levels: levels.into(),
         })
@@ -249,11 +253,48 @@ impl RawKeyValues {
     pub fn is_valid(&self, index: usize) -> Option<bool> {
         self.codes.get(index).map(Option::is_some)
     }
+    pub(crate) fn with_vector_source(mut self, source: VectorSource) -> Self {
+        self.source = source;
+        self
+    }
+
+    /// Original captured source.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &DataSourceInfo {
+        self.source.info()
+    }
+
+    /// Original source member corresponding to a logical slot.
+    #[doc(hidden)]
+    pub fn source_slot(&self, index: usize) -> Option<usize> {
+        (index < self.len()).then(|| self.source.slot(index))
+    }
+
+    pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
+        let mut selected = Self::nullable(
+            self.name(),
+            indices.iter().map(|&index| {
+                self.get(index)
+                    .expect("validated raw key selection")
+                    .cloned()
+            }),
+        )?;
+        selected.source = self.source.select(indices);
+        Ok(selected)
+    }
+
     /// Distinct keys in first-observed order.
     pub fn levels(&self) -> &[RawKey] {
         &self.levels
     }
 }
+
+impl PartialEq for RawKeyValues {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.codes == other.codes && self.levels == other.levels
+    }
+}
+impl Eq for RawKeyValues {}
 
 /// An actual string or raw-key column.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,16 +309,30 @@ impl KeyValues {
     pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         Ok(match self {
             Self::Strings(values) => Self::Strings(values.select(indices)?),
-            Self::Raw(values) => Self::Raw(RawKeyValues::nullable(
-                values.name(),
-                indices.iter().map(|&index| {
-                    values
-                        .get(index)
-                        .expect("validated raw key selection")
-                        .cloned()
-                }),
-            )?),
+            Self::Raw(values) => Self::Raw(values.select(indices)?),
         })
+    }
+
+    /// Construct the true logical column of generated identities, preserving
+    /// string categories when every supplied identity is a string.
+    #[doc(hidden)]
+    pub fn repeated_keys(name: &str, keys: &[RawKey], rows: usize) -> Result<Self> {
+        if keys.iter().all(|key| matches!(key, RawKey::String(_))) {
+            Ok(Self::Strings(CategoryValues::new(
+                name,
+                (0..rows).flat_map(|_| {
+                    keys.iter().map(|key| match key {
+                        RawKey::String(value) => value.as_str(),
+                        _ => unreachable!("all keys are strings"),
+                    })
+                }),
+            )?))
+        } else {
+            Ok(Self::Raw(RawKeyValues::new(
+                name,
+                (0..rows).flat_map(|_| keys.iter().cloned()),
+            )?))
+        }
     }
 
     /// Read an actual string category column.

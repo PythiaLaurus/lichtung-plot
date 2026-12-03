@@ -1,4 +1,5 @@
 //! Supplemental layers bind their own data and never inherit parent fields.
+use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::frontend::{context, Context};
 use crate::{
@@ -13,6 +14,7 @@ use crate::{
 pub struct PointLayerAdapter<'source> {
     layer: PointLayer,
     source: Context<'source>,
+    source_ref: Option<crate::data::DataSourceRef>,
     len: usize,
 }
 impl<'source> PointLayerAdapter<'source> {
@@ -36,19 +38,29 @@ impl<'source> PointLayerAdapter<'source> {
         x: impl NumericInput,
         y: impl NumericInput,
     ) -> BindingResult<Self> {
-        let x = x.bind_numeric(source.as_deref(), "point layer x")?;
-        let y = y.bind_numeric(source.as_deref(), "point layer y")?;
+        let capture = Capture::new(source.as_deref());
+        let x = capture.bind(x, 1, |input, source| {
+            input.bind_numeric(source, "point layer x")
+        })?;
+        let y = capture.bind(y, 1, |input, source| {
+            input.bind_numeric(source, "point layer y")
+        })?;
         let len = x.len();
         length("point layer y", y.name(), len, y.len())?;
+        let source_ref = capture.reference();
         Ok(Self {
             layer: PointLayer::new(x, y),
             source,
+            source_ref,
             len,
         })
     }
     /// Bind labels against the layer's own coordinates, not the parent source.
     pub fn labels(mut self, labels: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let labels = labels.bind_category(self.source.as_deref(), "point layer labels")?;
+        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let labels = capture.bind(labels, 1, |input, source| {
+            input.bind_category(source, "point layer labels")
+        })?;
         length("point layer labels", labels.name(), self.len, labels.len())?;
         self.layer = self.layer.labels(labels);
         Ok(self)
@@ -117,6 +129,7 @@ impl From<PointLayerAdapter<'_>> for PointLayer {
 pub struct BarPointLayerAdapter<'source> {
     layer: BarPointLayer,
     source: Context<'source>,
+    source_ref: Option<crate::data::DataSourceRef>,
 }
 impl<'source> BarPointLayerAdapter<'source> {
     /// Bind direct categories and values.
@@ -139,22 +152,32 @@ impl<'source> BarPointLayerAdapter<'source> {
         category: impl CategoryInput,
         value: impl NumericInput,
     ) -> BindingResult<Self> {
-        let category = category.bind_category(source.as_deref(), "bar point layer category")?;
-        let value = value.bind_numeric(source.as_deref(), "bar point layer value")?;
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_category(source, "bar point layer category")
+        })?;
+        let value = capture.bind(value, 1, |input, source| {
+            input.bind_numeric(source, "bar point layer value")
+        })?;
         length(
             "bar point layer value",
             value.name(),
             category.len(),
             value.len(),
         )?;
+        let source_ref = capture.reference();
         Ok(Self {
             layer: BarPointLayer::new(category, value),
             source,
+            source_ref,
         })
     }
     /// Bind positioned series in this layer's own source.
     pub fn series(mut self, series: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let series = series.bind_category(self.source.as_deref(), "bar point layer series")?;
+        let capture = Capture::recapture(self.source.as_deref(), self.source_ref.as_ref());
+        let series = capture.bind(series, 1, |input, source| {
+            input.bind_category(source, "bar point layer series")
+        })?;
         length(
             "bar point layer series",
             series.name(),

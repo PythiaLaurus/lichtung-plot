@@ -18,6 +18,15 @@ pub(crate) mod sealed {
     }
 
     pub trait Sealed {
+        fn selected_index(&self) -> Option<usize> {
+            None
+        }
+        fn all_columns(&self) -> bool {
+            false
+        }
+        fn numeric_only(&self) -> bool {
+            false
+        }
         fn native_slots(&self) -> bool {
             false
         }
@@ -47,8 +56,16 @@ fn axis_kind<T: ArrayElement>(index: usize, role: &'static str) -> BindingResult
         Err(crate::error::unsupported_column::<T>(role, index))
     }
 }
-impl sealed::Sealed for usize {}
-impl sealed::Sealed for RangeFull {}
+impl sealed::Sealed for usize {
+    fn selected_index(&self) -> Option<usize> {
+        Some(*self)
+    }
+}
+impl sealed::Sealed for RangeFull {
+    fn all_columns(&self) -> bool {
+        true
+    }
+}
 impl<T> sealed::Sealed for ArrayView1<'_, T> {}
 impl<T: ArrayElement> sealed::Sealed for ArrayView2<'_, T> {
     fn cell_shape(&self) -> Option<(usize, usize)> {
@@ -87,6 +104,7 @@ pub trait ColorSourceInput: sealed::Sealed {
         self,
         source: Option<&dyn ArraySource>,
         expected: usize,
+        reference: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource>;
 }
 
@@ -95,8 +113,10 @@ impl<T: NumericInput> ColorSourceInput for T {
         self,
         source: Option<&dyn ArraySource>,
         expected: usize,
+        reference: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource> {
-        let values = self.bind_numeric(source, "color")?;
+        let capture = crate::capture::Capture::existing(source, reference);
+        let values = capture.bind(self, 1, |input, source| input.bind_numeric(source, "color"))?;
         crate::error::length("color", values.name(), expected, values.len())?;
         Ok(values.into())
     }
@@ -107,6 +127,7 @@ impl ColorSourceInput for crate::Color {
         self,
         _: Option<&dyn ArraySource>,
         _: usize,
+        _: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource> {
         Ok(self.into())
     }
@@ -117,6 +138,7 @@ impl ColorSourceInput for crate::scales::ColorSource {
         self,
         _: Option<&dyn ArraySource>,
         expected: usize,
+        _: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource> {
         match &self {
             crate::scales::ColorSource::Numeric(values) => {
@@ -531,6 +553,20 @@ impl ColumnsInput for RangeFull {
         selected(Some(source), &indices)
     }
 }
+pub(crate) struct NumericColumns;
+
+impl sealed::Sealed for NumericColumns {
+    fn numeric_only(&self) -> bool {
+        true
+    }
+}
+
+impl ColumnsInput for NumericColumns {
+    fn bind_columns(self, source: Option<&dyn ArraySource>) -> BindingResult<Columns> {
+        (..).bind_columns(source)
+    }
+}
+
 impl<T: ArrayElement> ColumnsInput for ArrayView2<'_, T> {
     fn local_identities(&self) -> bool {
         true

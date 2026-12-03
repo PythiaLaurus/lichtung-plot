@@ -7,8 +7,11 @@ use crate::data::{binding::VectorSource, DataSourceInfo, RawKey};
 use crate::Error;
 
 /// Original source-row identities attached once to a plot's aligned values.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SourceRows(Arc<[usize]>);
+#[derive(Debug, Clone)]
+pub struct SourceRows {
+    rows: Arc<[usize]>,
+    source: VectorSource,
+}
 
 impl SourceRows {
     /// Construct unique source-row identities.
@@ -20,38 +23,62 @@ impl SourceRows {
                 "source-row identities must be unique; found duplicate {duplicate}"
             )));
         }
-        Ok(Self(rows.into()))
+        Ok(Self {
+            source: VectorSource::direct(rows.len()),
+            rows: rows.into(),
+        })
+    }
+
+    /// Retain the real source of the exact identity column or rectangle.
+    #[doc(hidden)]
+    pub fn with_source(mut self, source: DataSourceInfo) -> crate::Result<Self> {
+        self.source = VectorSource::repeated(source, 1, self.len())?;
+        Ok(self)
+    }
+
+    /// Original captured identity source.
+    #[doc(hidden)]
+    pub fn get_source(&self) -> &DataSourceInfo {
+        self.source.info()
     }
 
     /// Number of represented rows.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.rows.len()
     }
 
     /// Whether no rows are represented.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.rows.is_empty()
     }
 
     /// Borrow the original source identifiers in their supplied order.
     #[must_use]
     pub fn as_slice(&self) -> &[usize] {
-        &self.0
+        &self.rows
     }
 
     /// Read one source identifier by its logical slot.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<usize> {
-        self.0.get(index).copied()
+        self.rows.get(index).copied()
     }
 
     /// Iterate the actual source identifiers, without substituting row positions.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
-        self.0.iter().copied()
+        self.rows.iter().copied()
     }
 }
+
+impl PartialEq for SourceRows {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows == other.rows
+    }
+}
+
+impl Eq for SourceRows {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Validity {
@@ -157,18 +184,30 @@ impl NumericValues {
 
     /// Attach the actual source selection at the binding boundary.
     #[doc(hidden)]
-    #[must_use]
-    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
-        self.source = VectorSource::new(source);
-        self
+    pub fn with_source(self, source: DataSourceInfo) -> crate::Result<Self> {
+        self.with_repeated_source(source, 1)
     }
 
     /// Retain the original row relation for a row-major repeated binding.
     #[doc(hidden)]
-    #[must_use]
-    pub fn with_repeated_source(mut self, source: DataSourceInfo, copies: usize) -> Self {
-        self.source = VectorSource::repeated(source, copies);
-        self
+    pub fn with_repeated_source(
+        mut self,
+        source: DataSourceInfo,
+        copies: usize,
+    ) -> crate::Result<Self> {
+        self.source = VectorSource::repeated(source, copies, self.len())?;
+        Ok(self)
+    }
+
+    /// Attach a verified logical selection of original source slots.
+    #[doc(hidden)]
+    pub fn with_source_slots(
+        mut self,
+        source: DataSourceInfo,
+        slots: Vec<usize>,
+    ) -> crate::Result<Self> {
+        self.source = VectorSource::gathered(source, slots, self.len())?;
+        Ok(self)
     }
 
     /// Borrow the original source selection.
@@ -415,18 +454,37 @@ impl CategoryValues {
 
     /// Attach the actual source selection at binding.
     #[doc(hidden)]
-    #[must_use]
-    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
-        self.source = VectorSource::new(source);
-        self
+    pub fn with_source(self, source: DataSourceInfo) -> crate::Result<Self> {
+        self.with_repeated_source(source, 1)
     }
 
     /// Retain the original row relation for a row-major repeated binding.
     #[doc(hidden)]
-    #[must_use]
-    pub fn with_repeated_source(mut self, source: DataSourceInfo, copies: usize) -> Self {
-        self.source = VectorSource::repeated(source, copies);
-        self
+    pub fn with_repeated_source(
+        mut self,
+        source: DataSourceInfo,
+        copies: usize,
+    ) -> crate::Result<Self> {
+        self.source = VectorSource::repeated(source, copies, self.len())?;
+        Ok(self)
+    }
+
+    /// Attach a verified logical selection of original source slots.
+    #[doc(hidden)]
+    pub fn with_source_slots(
+        mut self,
+        source: DataSourceInfo,
+        slots: Vec<usize>,
+    ) -> crate::Result<Self> {
+        self.source = VectorSource::gathered(source, slots, self.len())?;
+        Ok(self)
+    }
+
+    /// Retain the actual repeating selected-column identity relation.
+    #[doc(hidden)]
+    pub fn with_cycled_source(mut self, source: DataSourceInfo) -> crate::Result<Self> {
+        self.source = VectorSource::cycled(source, self.len())?;
+        Ok(self)
     }
 
     /// Borrow the originally captured source selection.
@@ -471,8 +529,8 @@ impl CategoryValues {
     pub fn with_field_name(mut self, name: &str) -> Self {
         if self.name() != name {
             self.name = Arc::from(name);
-            self.field_key = None;
         }
+        self.field_key = None;
         self
     }
 
@@ -481,7 +539,17 @@ impl CategoryValues {
     #[must_use]
     pub fn key_values(&self) -> crate::data::KeyValues {
         if let Some(keys) = &self.original_keys {
-            return keys.as_ref().clone();
+            return match keys.as_ref() {
+                crate::data::KeyValues::Strings(values) => {
+                    let mut values = values.clone();
+                    values.source = self.source.clone();
+                    values.field_key.clone_from(&self.field_key);
+                    crate::data::KeyValues::Strings(values)
+                }
+                crate::data::KeyValues::Raw(values) => crate::data::KeyValues::Raw(
+                    values.clone().with_vector_source(self.source.clone()),
+                ),
+            };
         }
         let mut values = self.clone();
         if let Some((_, name)) = values.field_key.as_deref() {
@@ -514,6 +582,7 @@ pub struct BooleanValues {
     name: Arc<str>,
     values: Arc<[bool]>,
     validity: Validity,
+    field_key: Option<Arc<(RawKey, Arc<str>)>>,
     source: VectorSource,
 }
 
@@ -524,6 +593,7 @@ impl BooleanValues {
         let values = values.into_iter().collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
+            field_key: None,
             source: VectorSource::direct(values.len()),
             values: values.into(),
             validity: Validity::All,
@@ -545,6 +615,7 @@ impl BooleanValues {
             .collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
+            field_key: None,
             source: VectorSource::direct(values.len()),
             values: values.into(),
             validity,
@@ -554,23 +625,51 @@ impl BooleanValues {
     /// Semantic value name used for diagnostics.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        self.field_key
+            .as_deref()
+            .map_or(&self.name, |(_, name)| name)
+    }
+
+    /// Retain the original Boolean field's author-visible identity.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_field_key(mut self, key: RawKey, name: impl Into<String>) -> Self {
+        self.field_key = Some(Arc::new((key, Arc::from(name.into()))));
+        self
+    }
+
+    /// Original field key, if selected from a named source.
+    #[doc(hidden)]
+    pub fn field_key(&self) -> Option<&RawKey> {
+        self.field_key.as_deref().map(|(key, _)| key)
     }
 
     /// Attach the actual source selection at binding.
     #[doc(hidden)]
-    #[must_use]
-    pub fn with_source(mut self, source: DataSourceInfo) -> Self {
-        self.source = VectorSource::new(source);
-        self
+    pub fn with_source(self, source: DataSourceInfo) -> crate::Result<Self> {
+        self.with_repeated_source(source, 1)
     }
 
     /// Retain the original row relation for a row-major repeated binding.
     #[doc(hidden)]
-    #[must_use]
-    pub fn with_repeated_source(mut self, source: DataSourceInfo, copies: usize) -> Self {
-        self.source = VectorSource::repeated(source, copies);
-        self
+    pub fn with_repeated_source(
+        mut self,
+        source: DataSourceInfo,
+        copies: usize,
+    ) -> crate::Result<Self> {
+        self.source = VectorSource::repeated(source, copies, self.len())?;
+        Ok(self)
+    }
+
+    /// Attach a verified logical selection of original source slots.
+    #[doc(hidden)]
+    pub fn with_source_slots(
+        mut self,
+        source: DataSourceInfo,
+        slots: Vec<usize>,
+    ) -> crate::Result<Self> {
+        self.source = VectorSource::gathered(source, slots, self.len())?;
+        Ok(self)
     }
 
     /// Borrow the originally captured source selection.

@@ -1103,7 +1103,9 @@ fn prepare_x(
         let column = values.column();
         let bound = pl::binding::NumericInput::bind_numeric_repeated(&column, None, "x", copies)
             .map_err(super::pl_error)?;
-        Ok(values.retain_numeric(bound, copies))
+        values
+            .retain_numeric(bound, copies)
+            .map_err(crate::native_error)
     } else {
         values.numeric_repeated("x", copies)
     }

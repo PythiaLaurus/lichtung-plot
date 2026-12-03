@@ -3,11 +3,12 @@
 use polars_core::prelude::DataFrame;
 
 use super::PlotAdapter;
+use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::input::sealed::Sealed;
 use crate::{
     binding::{CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput},
-    data::{KeyValues, RawKey, RawKeyValues},
+    data::{BindingGeneration, DataSourceInfo, KeyValues, RawKey, RawKeyValues},
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -32,6 +33,7 @@ impl Expansion {
         source: Option<&DataFrame>,
         source_names: &[String],
         other: &str,
+        origin: &DataSourceInfo,
     ) -> BindingResult<Self> {
         let mut field = "Variable".to_owned();
         while field == other
@@ -57,17 +59,31 @@ impl Expansion {
         } else {
             Vec::new()
         };
-        let mut categories =
-            CategoryValues::new(field.clone(), (0..rows).flat_map(|_| keys.iter().cloned()))?;
-        if local {
-            let raw = (0..keys.len())
+        let categories = CategoryValues::new(&field, (0..rows).flat_map(|_| keys.iter().cloned()))?;
+        let original = if local {
+            (0..keys.len())
                 .map(|index| RawKey::Integer(index.into()))
-                .collect::<Vec<_>>();
-            categories = categories.with_key_values(KeyValues::Raw(RawKeyValues::new(
-                &field,
-                (0..rows).flat_map(|_| raw.iter().cloned()),
-            )?))?;
-        }
+                .collect()
+        } else {
+            origin.selected_keys().map_or_else(
+                || keys.iter().map(|key| RawKey::from(key.as_str())).collect(),
+                <[RawKey]>::to_vec,
+            )
+        };
+        let categories = if original
+            .iter()
+            .zip(&keys)
+            .all(|(raw, key)| matches!(raw, RawKey::String(value) if value == key))
+        {
+            categories
+        } else {
+            categories.with_key_values(KeyValues::repeated_keys(&field, &original, rows)?)?
+        };
+        let categories = categories.with_cycled_source(
+            origin
+                .clone()
+                .generated(BindingGeneration::ColumnNames, vec![keys.len()]),
+        )?;
         Ok(Self {
             rows,
             keys,
@@ -80,30 +96,33 @@ impl Expansion {
 
     pub(super) fn column_key(
         &self,
-        source: Option<&DataFrame>,
+        capture: &Capture<'_>,
         input: impl crate::binding::ColumnInput,
     ) -> BindingResult<CategoryValues> {
-        let column = input.bind_column(source, "column alpha selector")?;
-        if self.local {
-            let indices = crate::provenance::ids(&column)?;
-            Ok(CategoryValues::new(
-                &self.field,
-                indices
-                    .iter()
-                    .map(|index| format!("__lichtung_variable_{index}")),
-            )?
-            .with_key_values(KeyValues::Raw(RawKeyValues::new(
-                &self.field,
-                indices
-                    .into_iter()
-                    .map(|index| RawKey::Integer(index.into())),
-            )?))?)
-        } else {
-            Ok(CategoryValues::nullable(
-                &self.field,
-                crate::category::values(&column)?,
-            )?)
-        }
+        let values = capture.bind(input, 1, |input, source| {
+            let column = input.bind_column(source, "column alpha selector")?;
+            if self.local {
+                let indices = crate::provenance::ids(&column)?;
+                Ok(CategoryValues::new(
+                    &self.field,
+                    indices
+                        .iter()
+                        .map(|index| format!("__lichtung_variable_{index}")),
+                )?
+                .with_key_values(KeyValues::Raw(RawKeyValues::new(
+                    &self.field,
+                    indices
+                        .into_iter()
+                        .map(|index| RawKey::Integer(index.into())),
+                )?))?)
+            } else {
+                Ok(CategoryValues::nullable(
+                    &self.field,
+                    crate::category::values(&column)?,
+                )?)
+            }
+        })?;
+        Ok(values.with_field_name(&self.field))
     }
 }
 
@@ -140,9 +159,12 @@ macro_rules! numeric_family {
                 y: impl NumericSeriesInput,
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&y);
-                let (y, shape) = y.bind_series(source, "y")?;
+                let capture = Capture::new(source);
+                let (y, shape) = capture.series(y, "y")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
-                let x = x.bind_numeric_repeated(source, "x", copies)?;
+                let x = capture.bind(x, copies, |input, source| {
+                    input.bind_numeric_repeated(source, "x", copies)
+                })?;
                 length("y", y.name(), x.len(), y.len())?;
                 let expansion = shape
                     .map(|(rows, labels, local)| {
@@ -153,6 +175,7 @@ macro_rules! numeric_family {
                             source,
                             source_names.as_deref().unwrap_or_default(),
                             x.name(),
+                            y.get_source(),
                         )
                     })
                     .transpose()?;
@@ -162,7 +185,8 @@ macro_rules! numeric_family {
                     plot = plot.hue(expansion.categories.clone());
                     plot = ($group)(plot, expansion.categories.clone());
                 }
-                let mut adapter = Self::bound(plot, source, Some(len));
+                let reference = capture.reference();
+                let mut adapter = Self::bound(plot, source, Some(len), reference);
                 adapter.install_expansion(expansion);
                 Ok(adapter)
             }
@@ -183,7 +207,7 @@ macro_rules! numeric_family {
             pub fn indexed_numeric_from_data(
                 source: &'source DataFrame,
             ) -> std::result::Result<Self, AdapterError> {
-                Self::indexed_input(Some(source), numeric_names(source).as_slice())
+                Self::indexed_input(Some(source), crate::input::NumericColumns)
             }
             fn indexed_input(
                 source: Option<&'source DataFrame>,
@@ -191,10 +215,16 @@ macro_rules! numeric_family {
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&columns);
                 let local = columns.local_identities();
-                let (values, shape) =
-                    crate::input::multiple(&columns.bind_columns(source)?, local, "y")?;
+                let capture = Capture::new(source);
+                let (bound_columns, origin) = capture.columns(columns)?;
+                let (values, shape) = crate::input::multiple(&bound_columns, local, "y")?;
                 let (rows, labels, local) =
                     shape.ok_or_else(|| binding("indexed", "expected selected columns"))?;
+                let values = values.with_source(
+                    origin
+                        .clone()
+                        .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
+                )?;
                 #[allow(
                     clippy::cast_precision_loss,
                     reason = "row positions follow ordinary numeric f64 normalization"
@@ -203,6 +233,12 @@ macro_rules! numeric_family {
                     "Row",
                     (0..rows).flat_map(|row| std::iter::repeat_n(row as f64, labels.len())),
                 );
+                let x = x.with_repeated_source(
+                    origin
+                        .clone()
+                        .generated(BindingGeneration::RowPosition, vec![rows]),
+                    labels.len(),
+                )?;
                 let expansion = Expansion::new(
                     rows,
                     labels,
@@ -210,11 +246,13 @@ macro_rules! numeric_family {
                     source,
                     source_names.as_deref().unwrap_or_default(),
                     "Row",
+                    &origin,
                 )?;
                 let len = values.len();
                 let plot = Plot::$native(x, values).hue(expansion.categories.clone());
                 let plot = ($group)(plot, expansion.categories.clone());
-                let mut adapter = Self::bound(plot, source, Some(len));
+                let reference = capture.reference();
+                let mut adapter = Self::bound(plot, source, Some(len), reference);
                 adapter.install_expansion(Some(expansion));
                 Ok(adapter)
             }
@@ -253,9 +291,12 @@ macro_rules! distribution_family {
                 values: impl NumericSeriesInput,
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&values);
-                let (values, shape) = values.bind_series(source, "value")?;
+                let capture = Capture::new(source);
+                let (values, shape) = capture.series(values, "value")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
-                let category = category.bind_category_repeated(source, "category", copies)?;
+                let category = capture.bind(category, copies, |input, source| {
+                    input.bind_category_repeated(source, "category", copies)
+                })?;
                 length("samples", values.name(), category.len(), values.len())?;
                 let expansion = shape
                     .map(|(rows, labels, local)| {
@@ -266,6 +307,7 @@ macro_rules! distribution_family {
                             source,
                             source_names.as_deref().unwrap_or_default(),
                             category.name(),
+                            values.get_source(),
                         )
                     })
                     .transpose()?;
@@ -274,7 +316,8 @@ macro_rules! distribution_family {
                 if let Some(expansion) = &expansion {
                     plot = plot.series(expansion.categories.clone());
                 }
-                let mut adapter = Self::bound(plot, source, Some(len));
+                let reference = capture.reference();
+                let mut adapter = Self::bound(plot, source, Some(len), reference);
                 adapter.install_expansion(expansion);
                 Ok(adapter)
             }
@@ -295,7 +338,7 @@ macro_rules! distribution_family {
             pub fn numeric_columns_from_data(
                 source: &'source DataFrame,
             ) -> std::result::Result<Self, AdapterError> {
-                Self::columns_input(Some(source), numeric_names(source).as_slice())
+                Self::columns_input(Some(source), crate::input::NumericColumns)
             }
             fn columns_input(
                 source: Option<&'source DataFrame>,
@@ -303,10 +346,16 @@ macro_rules! distribution_family {
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&columns);
                 let local = columns.local_identities();
-                let (values, shape) =
-                    crate::input::multiple(&columns.bind_columns(source)?, local, "value")?;
+                let capture = Capture::new(source);
+                let (bound_columns, origin) = capture.columns(columns)?;
+                let (values, shape) = crate::input::multiple(&bound_columns, local, "value")?;
                 let (rows, labels, local) =
                     shape.ok_or_else(|| binding("columns", "expected selected columns"))?;
+                let values = values.with_source(
+                    origin
+                        .clone()
+                        .generated(BindingGeneration::WideExpansion, vec![rows, labels.len()]),
+                )?;
                 let expansion = Expansion::new(
                     rows,
                     labels,
@@ -314,10 +363,12 @@ macro_rules! distribution_family {
                     source,
                     source_names.as_deref().unwrap_or_default(),
                     values.name(),
+                    &origin,
                 )?;
                 let len = values.len();
                 let plot = ($native)(expansion.categories.clone(), values);
-                let mut adapter = Self::bound(plot, source, Some(len));
+                let reference = capture.reference();
+                let mut adapter = Self::bound(plot, source, Some(len), reference);
                 adapter.install_expansion(Some(expansion));
                 Ok(adapter)
             }
@@ -392,7 +443,10 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         K: kind::SourceRows,
     {
         self.cell_shape(&values, "source rows")?;
-        let values = values.bind_source_rows(self.source, "source rows")?;
+        let capture = self.capture();
+        let values = capture.bind(values, 1, |input, source| {
+            input.bind_source_rows(source, "source rows")
+        })?;
         self.aligned("source rows", "source rows", values.len())?;
         self.plot = self.plot.source_rows(values);
         Ok(self)
@@ -413,8 +467,8 @@ macro_rules! column_role {
                 mut self,
                 values: impl CategoryInput,
             ) -> std::result::Result<Self, AdapterError> {
-                let values = values.bind_category(self.source, stringify!($native))?;
-                self.aligned(stringify!($native), values.name(), values.len())?;
+                let capture = self.capture();
+                let values = self.captured_category(&capture, values, stringify!($native), 1)?;
                 self.plot = self.plot.$native(values);
                 Ok(self)
             }
@@ -446,8 +500,8 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
         self,
         values: impl CategoryInput,
     ) -> std::result::Result<Self, AdapterError> {
-        let values = values.bind_category(self.source, "facet row")?;
-        self.aligned("facet row", values.name(), values.len())?;
+        let capture = self.capture();
+        let values = self.captured_category(&capture, values, "facet row", 1)?;
         Ok(self.facet(FacetSpec::row(values)))
     }
     /// Facet columns by explicitly expanded values.
@@ -455,8 +509,8 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
         self,
         values: impl CategoryInput,
     ) -> std::result::Result<Self, AdapterError> {
-        let values = values.bind_category(self.source, "facet column")?;
-        self.aligned("facet column", values.name(), values.len())?;
+        let capture = self.capture();
+        let values = self.captured_category(&capture, values, "facet column", 1)?;
         Ok(self.facet(FacetSpec::column(values)))
     }
     /// Wrap explicitly expanded values.
@@ -465,8 +519,8 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
         values: impl CategoryInput,
         columns: usize,
     ) -> std::result::Result<Self, AdapterError> {
-        let values = values.bind_category(self.source, "facet wrap")?;
-        self.aligned("facet wrap", values.name(), values.len())?;
+        let capture = self.capture();
+        let values = self.captured_category(&capture, values, "facet wrap", 1)?;
         Ok(self.facet(FacetSpec::wrap(values, columns)?))
     }
 }
@@ -480,18 +534,19 @@ macro_rules! grid_facet {
                 row: impl CategoryInput,
                 column: impl CategoryInput,
             ) -> std::result::Result<Self, AdapterError> {
-                let row = row.bind_category_repeated(
-                    self.source,
+                let capture = self.capture();
+                let row = self.captured_category(
+                    &capture,
+                    row,
                     "facet row",
                     if $row { self.row_copies() } else { 1 },
                 )?;
-                let column = column.bind_category_repeated(
-                    self.source,
+                let column = self.captured_category(
+                    &capture,
+                    column,
                     "facet column",
                     if $column { self.row_copies() } else { 1 },
                 )?;
-                self.aligned("facet row", row.name(), row.len())?;
-                self.aligned("facet column", column.name(), column.len())?;
                 Ok(self.facet(FacetSpec::grid(row, column)?))
             }
         }
@@ -510,12 +565,13 @@ macro_rules! generated_grid {
                 other: impl CategoryInput,
             ) -> std::result::Result<Self, AdapterError> {
                 let generated = self.generated()?;
-                let other = other.bind_category_repeated(
-                    self.source,
+                let capture = self.capture();
+                let other = self.captured_category(
+                    &capture,
+                    other,
                     "facet",
                     if $cells { 1 } else { self.row_copies() },
                 )?;
-                self.aligned("facet", other.name(), other.len())?;
                 let facet = if $generated_row {
                     FacetSpec::grid(generated, other)?
                 } else {
@@ -530,3 +586,58 @@ generated_grid!(facet_grid_columns_row, true, false);
 generated_grid!(facet_grid_columns_column, false, false);
 generated_grid!(facet_grid_columns_row_cells, true, true);
 generated_grid!(facet_grid_columns_column_cells, false, true);
+
+#[cfg(test)]
+#[test]
+fn captured_numeric_discovery_keeps_names_positions_and_later_batches() {
+    use crate::{data::BindingSelector, Scatter};
+    use polars_core::prelude::*;
+
+    let frame = df!("B" => [0., 1.], "ignored" => ["a", "b"],
+        "A" => [2., 3.], "quality" => [0.25, 0.75])
+    .unwrap();
+    let adapted = Scatter::indexed_numeric_from_data(&frame).unwrap();
+    let generated = adapted.generated().unwrap();
+    let keys = generated.key_values();
+    let raw = keys.get_strings().unwrap();
+    assert_eq!(
+        raw.iter().collect::<Vec<_>>(),
+        [
+            Some("B"),
+            Some("A"),
+            Some("quality"),
+            Some("B"),
+            Some("A"),
+            Some("quality")
+        ]
+    );
+    assert_eq!(
+        raw.get_source().selector(),
+        Some(&BindingSelector::NumericOnly)
+    );
+    assert_eq!(raw.get_source().selected_indices(), Some(&[0, 2, 3][..]));
+    assert_eq!(raw.get_source().source_shape(), &[2, 4]);
+    assert_eq!(raw.get_source().selected_shape(), &[2, 3]);
+    assert_eq!(
+        raw.get_source().generation(),
+        Some(BindingGeneration::ColumnNames)
+    );
+    let initial = raw.get_source().reference().clone();
+    let adapted = adapted.point_alpha("quality").unwrap();
+    let values = adapted
+        .get_point_alpha()
+        .get_observations()
+        .unwrap()
+        .get_numeric_source()
+        .unwrap();
+    assert!(initial.same_source(values.get_source().reference()));
+    assert_ne!(&initial, values.get_source().reference());
+    assert_eq!(values.field_key(), Some(&RawKey::from("quality")));
+    assert_eq!(
+        (0..6)
+            .map(|slot| values.source_slot(slot))
+            .collect::<Vec<_>>(),
+        [Some(0), Some(0), Some(0), Some(1), Some(1), Some(1)]
+    );
+    adapted.render().unwrap();
+}

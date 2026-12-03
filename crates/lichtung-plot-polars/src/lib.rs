@@ -17,6 +17,7 @@ mod alpha;
 /// External data and source-binding policies.
 pub mod binding;
 mod boolean;
+mod capture;
 mod category;
 /// Native element declarations and local data-binding constructors.
 pub mod elements;

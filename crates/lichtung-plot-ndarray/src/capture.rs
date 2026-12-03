@@ -1,0 +1,234 @@
+//! Capture actual logical selectors at the owning adapter operation.
+use crate::{
+    binding::{ArraySource, ColumnsInput, NumericSeriesInput},
+    data::{
+        BindingGeneration, BindingSelector, CapturedValue, DataSourceInfo, DataSourceRef, RawKey,
+    },
+    error::{binding, BindingResult},
+    input::{sealed, Columns, SeriesBinding},
+};
+
+pub(crate) struct Capture<'source> {
+    source: Option<&'source dyn ArraySource>,
+    reference: Option<DataSourceRef>,
+}
+
+enum Selection {
+    Direct(Option<(usize, usize)>),
+    Field(usize),
+    Columns(Option<Vec<usize>>),
+    NumericOnly,
+}
+
+impl Selection {
+    fn from_input(input: &impl sealed::Sealed) -> Self {
+        if let Some(index) = input.selected_index() {
+            Self::Field(index)
+        } else if let Some(indices) = input.selected_columns() {
+            Self::Columns(Some(indices.to_vec()))
+        } else if input.numeric_only() {
+            Self::NumericOnly
+        } else if input.all_columns() {
+            Self::Columns(None)
+        } else {
+            Self::Direct(input.cell_shape())
+        }
+    }
+}
+
+impl<'source> Capture<'source> {
+    pub(crate) fn new(source: Option<&'source dyn ArraySource>) -> Self {
+        Self::recapture(source, None)
+    }
+
+    pub(crate) fn recapture(
+        source: Option<&'source dyn ArraySource>,
+        previous: Option<&DataSourceRef>,
+    ) -> Self {
+        Self {
+            source,
+            reference: source
+                .map(|_| previous.map_or_else(DataSourceRef::capture, DataSourceRef::recapture)),
+        }
+    }
+
+    pub(crate) fn existing(
+        source: Option<&'source dyn ArraySource>,
+        reference: Option<&DataSourceRef>,
+    ) -> Self {
+        Self {
+            source,
+            reference: source.map(|_| reference.cloned().unwrap_or_else(DataSourceRef::capture)),
+        }
+    }
+
+    pub(super) fn alpha_values(
+        &self,
+        input: impl crate::binding::AlphaValuesInput,
+    ) -> BindingResult<crate::scales::AlphaValues> {
+        input.bind_alpha_values(self.source, self.reference.as_ref())
+    }
+
+    pub(super) fn alpha(
+        &self,
+        input: impl crate::binding::AlphaInput,
+        expected: Option<usize>,
+        copies: usize,
+    ) -> BindingResult<crate::scales::AlphaEncoding> {
+        input.bind_alpha(self.source, expected, copies, self.reference.as_ref())
+    }
+
+    pub(crate) fn reference(&self) -> Option<DataSourceRef> {
+        self.reference.clone()
+    }
+
+    fn selected(
+        &self,
+        selector: BindingSelector,
+        indices: Vec<usize>,
+        scalar: bool,
+    ) -> BindingResult<DataSourceInfo> {
+        // The underlying binder has already validated these logical positions.
+        let source = self
+            .source
+            .ok_or_else(|| binding("source capture", "missing source"))?;
+        let (rows, width) = source.shape();
+        let keys = sealed::Sealed::column_identities(source)
+            .map(|fields| {
+                indices
+                    .iter()
+                    .map(|index| {
+                        fields
+                            .iter()
+                            .find(|(at, _)| at == index)
+                            .map(|(_, name)| RawKey::from(*name))
+                            .ok_or_else(|| {
+                                binding("source capture", "missing selected column identity")
+                            })
+                    })
+                    .collect::<BindingResult<Vec<_>>>()
+            })
+            .transpose()?;
+        let shape = if scalar {
+            vec![rows]
+        } else {
+            vec![rows, indices.len()]
+        };
+        Ok(DataSourceInfo::selected(
+            self.reference
+                .as_ref()
+                .expect("capture of actual source")
+                .clone(),
+            selector,
+            keys,
+            indices,
+            vec![rows, width],
+            shape,
+        ))
+    }
+
+    fn position(index: usize) -> BindingResult<isize> {
+        isize::try_from(index)
+            .map_err(|_| binding("source capture", "column index exceeds signed index range"))
+    }
+
+    fn describe(&self, selection: Selection, rows: usize) -> BindingResult<DataSourceInfo> {
+        match selection {
+            Selection::Field(index) => self.selected(
+                BindingSelector::Index(Self::position(index)?),
+                vec![index],
+                true,
+            ),
+            Selection::Columns(Some(indices)) => {
+                let positions = indices
+                    .iter()
+                    .copied()
+                    .map(Self::position)
+                    .collect::<BindingResult<Vec<_>>>()?;
+                self.selected(BindingSelector::Indices(positions), indices, false)
+            }
+            Selection::Columns(None) | Selection::NumericOnly => {
+                let source = self
+                    .source
+                    .ok_or_else(|| binding("source capture", "missing source"))?;
+                let selector = if matches!(selection, Selection::NumericOnly) {
+                    BindingSelector::NumericOnly
+                } else {
+                    BindingSelector::All
+                };
+                self.selected(selector, (0..source.shape().1).collect(), false)
+            }
+            Selection::Direct(rectangle) => Ok(DataSourceInfo::direct(
+                rectangle.map_or_else(|| vec![rows], |(rows, columns)| vec![rows, columns]),
+            )),
+        }
+    }
+
+    pub(crate) fn bind<I: sealed::Sealed, V: CapturedValue>(
+        &self,
+        input: I,
+        copies: usize,
+        bind: impl FnOnce(I, Option<&dyn ArraySource>) -> BindingResult<V>,
+    ) -> BindingResult<V> {
+        let selection = Selection::from_input(&input);
+        let field_index = input.selected_index();
+        let native = input.native_slots();
+        let value = bind(input, self.source)?;
+        if native {
+            return Ok(value);
+        }
+        let rows = value.len().checked_div(copies).ok_or_else(|| {
+            binding(
+                "source capture",
+                "row repetition requires a positive column count",
+            )
+        })?;
+        let info = self.describe(selection, rows)?;
+        let field = field_index
+            .and_then(|_| info.selected_keys()?.first())
+            .and_then(|key| match key {
+                RawKey::String(name) => Some((key.clone(), name.clone())),
+                _ => None,
+            });
+        Ok(value.retain(info, copies, field)?)
+    }
+
+    pub(super) fn series(
+        &self,
+        input: impl NumericSeriesInput,
+        role: &'static str,
+    ) -> BindingResult<SeriesBinding> {
+        let native = input.native_slots();
+        let selection = Selection::from_input(&input);
+        let (mut values, shape) = input.bind_series(self.source, role)?;
+        if !native {
+            let mut info = self.describe(selection, values.len())?;
+            if shape.is_some() {
+                let shape = info.selected_shape().to_vec();
+                info = info.generated(BindingGeneration::WideExpansion, shape);
+            }
+            let field = if shape.is_none() {
+                info.selected_keys()
+                    .and_then(|keys| keys.first())
+                    .and_then(|key| match key {
+                        RawKey::String(name) => Some((key.clone(), name.clone())),
+                        _ => None,
+                    })
+            } else {
+                None
+            };
+            values = values.retain(info, 1, field)?;
+        }
+        Ok((values, shape))
+    }
+
+    pub(super) fn columns(
+        &self,
+        input: impl ColumnsInput,
+    ) -> BindingResult<(Columns, DataSourceInfo)> {
+        let selection = Selection::from_input(&input);
+        let columns = input.bind_columns(self.source)?;
+        let info = self.describe(selection, columns.0)?;
+        Ok((columns, info))
+    }
+}

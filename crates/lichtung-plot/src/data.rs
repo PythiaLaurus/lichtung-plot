@@ -3,8 +3,11 @@
 pub use crate::input::AxisValues;
 pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
+#[doc(hidden)]
+pub use binding::CapturedValue;
 pub use binding::{
-    BindingSelector, BindingSelectorKind, BindingSlice, DataSourceInfo, DataSourceRef,
+    BindingGeneration, BindingSelector, BindingSelectorKind, BindingSlice, DataSourceInfo,
+    DataSourceRef,
 };
 pub use integer::{ExactInteger, IntegerValues};
 pub use key::{
@@ -47,7 +50,8 @@ mod values_tests {
         );
         let values = NumericValues::new("internal", [-0., -0., 0.5, 0.5, 1., 1.])
             .with_field_key(key.clone(), "measurement")
-            .with_repeated_source(source, 2);
+            .with_repeated_source(source, 2)
+            .unwrap();
         let mapped = crate::scales::AlphaValues::linear(values, (0., 1.), (0., 1.)).unwrap();
         let selected = mapped.select([3, 0, 5, 0]).unwrap();
         let raw = selected.get_numeric_source().unwrap();
@@ -67,6 +71,35 @@ mod values_tests {
             raw.get(1).flatten().unwrap().to_bits(),
             (-0.0_f64).to_bits()
         );
+    }
+
+    #[test]
+    fn direct_alpha_preserves_authored_values_and_checked_source_relations() {
+        let source = DataSourceInfo::direct(vec![2]);
+        let values = NumericValues::new("opacity", [-0., 0.75]);
+        assert!(values
+            .clone()
+            .with_repeated_source(source.clone(), 0)
+            .is_err());
+        assert!(values
+            .clone()
+            .with_repeated_source(source.clone(), 2)
+            .is_err());
+        assert!(values
+            .clone()
+            .with_source_slots(source.clone(), vec![0, 2])
+            .is_err());
+        let values = values.with_source(source.clone()).unwrap();
+        let alpha = crate::scales::AlphaValues::try_from(values).unwrap();
+        assert_eq!(alpha.get(0).unwrap().to_bits(), 0.0_f64.to_bits());
+        let selected = alpha.select([1, 0, 1]).unwrap();
+        let original = selected.get_numeric_source().unwrap();
+        assert_eq!(original.get_source(), &source);
+        assert_eq!(
+            original.get(1).flatten().unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(original.source_slot(2), Some(1));
     }
 
     #[test]

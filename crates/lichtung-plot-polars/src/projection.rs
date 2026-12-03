@@ -142,6 +142,45 @@ impl<'columns> ColumnProjection<'columns> {
 }
 
 impl sealed::Sealed for &ColumnProjection<'_> {
+    fn direct_fields(&self) -> Option<Vec<crate::data::RawKey>> {
+        Some(
+            self.columns
+                .iter()
+                .map(|column| crate::data::RawKey::from(column.name().as_str()))
+                .collect(),
+        )
+    }
+
+    fn projected_origin(&self) -> Option<crate::data::DataSourceInfo> {
+        use crate::data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey};
+        let ProjectionMode::Selected { rows } = self.mode else {
+            return None;
+        };
+        let keys = self
+            .columns
+            .iter()
+            .map(|column| RawKey::from(column.name().as_str()))
+            .collect::<Vec<_>>();
+        let indices = self
+            .columns
+            .iter()
+            .map(|column| {
+                self.source_names
+                    .iter()
+                    .position(|name| *name == column.name().as_str())
+                    .expect("validated projection")
+            })
+            .collect::<Vec<_>>();
+        Some(DataSourceInfo::selected(
+            DataSourceRef::capture(),
+            BindingSelector::Keys(keys.clone()),
+            Some(keys),
+            indices,
+            vec![rows, self.source_names.len()],
+            vec![rows, self.columns.len()],
+        ))
+    }
+
     fn source_names_snapshot(&self) -> Option<Vec<String>> {
         Some(
             self.source_names

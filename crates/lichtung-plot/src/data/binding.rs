@@ -6,8 +6,8 @@ use std::{
     sync::Arc,
 };
 
-use super::{ExactInteger, RawKey};
-use crate::{Error, Result};
+use super::{AxisValues, ExactInteger, RawKey};
+use crate::{BooleanValues, CategoryValues, Error, NumericValues, Result};
 
 /// An opaque logical source and a particular capture batch.
 ///
@@ -209,6 +209,20 @@ impl BindingSelector {
     }
 }
 
+/// An explicit origin rule used to construct aligned input members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BindingGeneration {
+    /// Zero-based row position supplies the actual coordinate.
+    RowPosition,
+    /// Original selected columns supply categorical identities.
+    ColumnNames,
+    /// Logical grid positions supply coordinates.
+    GridPosition,
+    /// An ordered rectangular selection is expanded in row-major order.
+    WideExpansion,
+}
+
 /// A real source capture, including the original selector and actual selected fields.
 ///
 /// This metadata is immutable and has no connection to a foreign source's
@@ -216,6 +230,9 @@ impl BindingSelector {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataSourceInfo {
     reference: DataSourceRef,
+    binding_name: Option<String>,
+    generation: Option<BindingGeneration>,
+    relation_shape: Option<Vec<usize>>,
     selector: Option<BindingSelector>,
     selected_keys: Option<Vec<RawKey>>,
     selected_indices: Option<Vec<usize>>,
@@ -229,6 +246,9 @@ impl DataSourceInfo {
     pub fn direct(shape: Vec<usize>) -> Self {
         Self {
             reference: DataSourceRef::capture(),
+            binding_name: None,
+            generation: None,
+            relation_shape: None,
             selector: None,
             selected_keys: None,
             selected_indices: None,
@@ -249,12 +269,47 @@ impl DataSourceInfo {
     ) -> Self {
         Self {
             reference,
+            binding_name: None,
+            generation: None,
+            relation_shape: None,
             selector: Some(selector),
             selected_keys: keys,
             selected_indices: Some(indices),
             source_shape,
             selected_shape,
         }
+    }
+
+    /// Capture the fields of an independently supplied rectangular object.
+    #[doc(hidden)]
+    pub fn direct_fields(shape: Vec<usize>, keys: Option<Vec<RawKey>>) -> Self {
+        let mut info = Self::direct(shape);
+        info.selected_keys = keys;
+        info
+    }
+
+    /// Record the actual generation rule and the shape of its supply domain.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn generated(mut self, generation: BindingGeneration, shape: Vec<usize>) -> Self {
+        self.generation = Some(generation);
+        self.relation_shape = Some(shape);
+        self
+    }
+
+    /// The explicit logical binding name, when declared.
+    pub fn binding_name(&self) -> Option<&str> {
+        self.binding_name.as_deref()
+    }
+
+    /// The actual logical keys of this binding (before any display mapping).
+    pub fn logical_keys(&self) -> Option<&[RawKey]> {
+        self.selected_keys()
+    }
+
+    /// The actual generation rule, when this input was generated.
+    pub const fn generation(&self) -> Option<BindingGeneration> {
+        self.generation
     }
 
     /// Opaque actual source capture.
@@ -286,6 +341,18 @@ impl DataSourceInfo {
     pub fn selected_shape(&self) -> &[usize] {
         &self.selected_shape
     }
+
+    pub(crate) fn member_shape(&self) -> &[usize] {
+        self.relation_shape
+            .as_deref()
+            .unwrap_or(&self.selected_shape)
+    }
+
+    fn selected_count(&self) -> Option<usize> {
+        self.member_shape()
+            .iter()
+            .try_fold(1usize, |n, &size| n.checked_mul(size))
+    }
 }
 
 /// Original source and actual source-row relation of a native vector.
@@ -299,6 +366,7 @@ pub(crate) struct VectorSource {
 enum SlotProjection {
     Identity,
     Repeated(usize),
+    Cycled(usize),
     Gathered(Arc<[usize]>),
 }
 
@@ -314,11 +382,49 @@ impl VectorSource {
         }
     }
 
-    pub(crate) fn repeated(info: DataSourceInfo, copies: usize) -> Self {
-        Self {
-            info: Arc::new(info),
-            slots: SlotProjection::Repeated(copies),
+    pub(crate) fn repeated(info: DataSourceInfo, copies: usize, len: usize) -> Result<Self> {
+        if copies == 0 || info.selected_count().and_then(|n| n.checked_mul(copies)) != Some(len) {
+            return Err(Error::Data(
+                "captured source shape and repetition must match the actual value count".into(),
+            ));
         }
+        Ok(Self {
+            info: Arc::new(info),
+            slots: if copies == 1 {
+                SlotProjection::Identity
+            } else {
+                SlotProjection::Repeated(copies)
+            },
+        })
+    }
+
+    pub(crate) fn cycled(info: DataSourceInfo, len: usize) -> Result<Self> {
+        let count = info.selected_count().unwrap_or(0);
+        if count == 0 || !len.is_multiple_of(count) {
+            return Err(Error::Data(
+                "captured column identity count must divide the actual value count".into(),
+            ));
+        }
+        Ok(Self {
+            info: Arc::new(info),
+            slots: SlotProjection::Cycled(count),
+        })
+    }
+
+    pub(crate) fn gathered(info: DataSourceInfo, slots: Vec<usize>, len: usize) -> Result<Self> {
+        if slots.len() != len
+            || !info
+                .selected_count()
+                .is_some_and(|count| slots.iter().all(|&slot| slot < count))
+        {
+            return Err(Error::Data(
+                "captured source slots must match the actual value domain".into(),
+            ));
+        }
+        Ok(Self {
+            info: Arc::new(info),
+            slots: SlotProjection::Gathered(slots.into()),
+        })
     }
 
     pub(crate) fn info(&self) -> &DataSourceInfo {
@@ -329,6 +435,7 @@ impl VectorSource {
         match &self.slots {
             SlotProjection::Identity => index,
             SlotProjection::Repeated(copies) => index / copies,
+            SlotProjection::Cycled(count) => index % count,
             SlotProjection::Gathered(slots) => slots[index],
         }
     }
@@ -340,5 +447,84 @@ impl VectorSource {
                 indices.iter().map(|&index| self.slot(index)).collect(),
             ),
         }
+    }
+}
+
+/// Native value bridge for attaching a verified adapter source capture.
+#[doc(hidden)]
+pub trait CapturedValue: Sized {
+    /// Length of the actual captured vector.
+    fn len(&self) -> usize;
+    /// Whether this vector is empty.
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    /// Attach the verified source selection and row relation.
+    fn retain(
+        self,
+        source: DataSourceInfo,
+        copies: usize,
+        field: Option<(RawKey, String)>,
+    ) -> Result<Self>;
+}
+
+macro_rules! captured_values {
+    ($($ty:ident),+) => {$(
+        impl CapturedValue for $ty {
+            fn len(&self) -> usize { self.len() }
+
+            fn retain(
+                self, source: DataSourceInfo, copies: usize, field: Option<(RawKey, String)>,
+            ) -> Result<Self> {
+                let value = self.with_repeated_source(source, copies)?;
+                Ok(if let Some((key, name)) = field {
+                    value.with_field_key(key, name)
+                } else {
+                    value
+                })
+            }
+        }
+    )+};
+}
+captured_values!(NumericValues, CategoryValues, BooleanValues);
+
+impl CapturedValue for super::SourceRows {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn retain(
+        self,
+        source: DataSourceInfo,
+        copies: usize,
+        _: Option<(RawKey, String)>,
+    ) -> Result<Self> {
+        if copies != 1 {
+            return Err(Error::Data(
+                "source row identities cannot be repeated".into(),
+            ));
+        }
+        self.with_source(source)
+    }
+}
+
+impl CapturedValue for AxisValues {
+    fn len(&self) -> usize {
+        match self {
+            Self::Numeric(values) => values.len(),
+            Self::Category(values) => values.len(),
+        }
+    }
+
+    fn retain(
+        self,
+        source: DataSourceInfo,
+        copies: usize,
+        field: Option<(RawKey, String)>,
+    ) -> Result<Self> {
+        Ok(match self {
+            Self::Numeric(values) => Self::Numeric(values.retain(source, copies, field)?),
+            Self::Category(values) => Self::Category(values.retain(source, copies, field)?),
+        })
     }
 }

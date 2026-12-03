@@ -2,6 +2,7 @@
 
 use polars_core::prelude::DataFrame;
 
+use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
     binding::{CategoryInput, NumericInput},
@@ -15,6 +16,7 @@ use crate::{
 pub struct PointLayerAdapter<'source> {
     layer: PointLayer,
     source: Option<&'source DataFrame>,
+    source_ref: Option<crate::data::DataSourceRef>,
     len: usize,
 }
 
@@ -41,20 +43,30 @@ impl<'source> PointLayerAdapter<'source> {
         x: impl NumericInput,
         y: impl NumericInput,
     ) -> BindingResult<Self> {
-        let x = x.bind_numeric(source, "point layer x")?;
-        let y = y.bind_numeric(source, "point layer y")?;
+        let capture = Capture::new(source);
+        let x = capture.bind(x, 1, |input, source| {
+            input.bind_numeric(source, "point layer x")
+        })?;
+        let y = capture.bind(y, 1, |input, source| {
+            input.bind_numeric(source, "point layer y")
+        })?;
         let len = x.len();
         length("point layer y", y.name(), len, y.len())?;
+        let source_ref = capture.reference();
         Ok(Self {
             layer: PointLayer::new(x, y),
             source,
+            source_ref,
             len,
         })
     }
 
     /// Bind one label per layer point, never against the parent plot's source.
     pub fn labels(mut self, labels: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let labels = labels.bind_category(self.source, "point layer labels")?;
+        let capture = Capture::recapture(self.source, self.source_ref.as_ref());
+        let labels = capture.bind(labels, 1, |input, source| {
+            input.bind_category(source, "point layer labels")
+        })?;
         length("point layer labels", labels.name(), self.len, labels.len())?;
         self.layer = self.layer.labels(labels);
         Ok(self)
@@ -125,6 +137,7 @@ impl From<PointLayerAdapter<'_>> for PointLayer {
 pub struct BarPointLayerAdapter<'source> {
     layer: BarPointLayer,
     source: Option<&'source DataFrame>,
+    source_ref: Option<crate::data::DataSourceRef>,
 }
 
 impl<'source> BarPointLayerAdapter<'source> {
@@ -148,22 +161,32 @@ impl<'source> BarPointLayerAdapter<'source> {
         category: impl CategoryInput,
         value: impl NumericInput,
     ) -> BindingResult<Self> {
-        let category = category.bind_category(source, "bar point layer category")?;
-        let value = value.bind_numeric(source, "bar point layer value")?;
+        let capture = Capture::new(source);
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_category(source, "bar point layer category")
+        })?;
+        let value = capture.bind(value, 1, |input, source| {
+            input.bind_numeric(source, "bar point layer value")
+        })?;
         length(
             "bar point layer value",
             value.name(),
             category.len(),
             value.len(),
         )?;
+        let source_ref = capture.reference();
         Ok(Self {
             layer: BarPointLayer::new(category, value),
             source,
+            source_ref,
         })
     }
     /// Bind positioned-series identity from this layer's own source.
     pub fn series(mut self, series: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let series = series.bind_category(self.source, "bar point layer series")?;
+        let capture = Capture::recapture(self.source, self.source_ref.as_ref());
+        let series = capture.bind(series, 1, |input, source| {
+            input.bind_category(source, "bar point layer series")
+        })?;
         length(
             "bar point layer series",
             series.name(),

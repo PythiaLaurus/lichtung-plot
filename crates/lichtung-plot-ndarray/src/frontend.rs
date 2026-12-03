@@ -2,6 +2,7 @@
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{ArraySource, CategoryInput, SourceRowsInput},
@@ -44,6 +45,7 @@ pub(crate) fn context<'source>(
 #[derive(Clone)]
 pub struct BindingMetadata<K: kind::Marker> {
     len: Option<usize>,
+    source_ref: Option<crate::data::DataSourceRef>,
     geometry_points: Option<usize>,
     labels: Labels,
     facet: Option<FacetSpec>,
@@ -110,12 +112,18 @@ families!(
 );
 
 impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
-    fn bound(plot: Plot<K>, source: Context<'source>, len: Option<usize>) -> Self {
+    fn bound(
+        plot: Plot<K>,
+        source: Context<'source>,
+        len: Option<usize>,
+        source_ref: Option<crate::data::DataSourceRef>,
+    ) -> Self {
         Self {
             plot,
             source,
             bindings: BindingMetadata {
                 len,
+                source_ref,
                 geometry_points: None,
                 labels: Labels::default(),
                 facet: None,
@@ -167,8 +175,24 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         values: impl CategoryInput,
         role: &'static str,
     ) -> BindingResult<CategoryValues> {
-        let values =
-            values.bind_category_repeated(self.source.as_deref(), role, self.row_copies())?;
+        let capture = self.capture();
+        self.captured_category(&capture, values, role, self.row_copies())
+    }
+
+    fn capture(&self) -> Capture<'_> {
+        Capture::recapture(self.source.as_deref(), self.bindings.source_ref.as_ref())
+    }
+
+    fn captured_category(
+        &self,
+        capture: &Capture<'_>,
+        values: impl CategoryInput,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<crate::CategoryValues> {
+        let values = capture.bind(values, copies, |input, source| {
+            input.bind_category_repeated(source, role, copies)
+        })?;
         self.aligned(role, values.name(), values.len())?;
         Ok(values)
     }
@@ -192,11 +216,10 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         K: kind::SourceRows,
     {
         self.cell_shape(&values, "source rows")?;
-        let values = values.bind_source_rows_repeated(
-            self.source.as_deref(),
-            "source rows",
-            self.row_copies(),
-        )?;
+        let capture = self.capture();
+        let values = capture.bind(values, 1, |input, source| {
+            input.bind_source_rows_repeated(source, "source rows", self.row_copies())
+        })?;
         self.aligned("source rows", "source rows", values.len())?;
         self.plot = self.plot.source_rows(values);
         Ok(self)
@@ -236,8 +259,10 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     where
         K: kind::Facet,
     {
-        let row = self.category_rows(row, "facet row")?;
-        let column = self.category_rows(column, "facet column")?;
+        let capture = self.capture();
+        let copies = self.row_copies();
+        let row = self.captured_category(&capture, row, "facet row", copies)?;
+        let column = self.captured_category(&capture, column, "facet column", copies)?;
         Ok(self.facet(FacetSpec::grid(row, column)?))
     }
     /// Wrap a row-scoped categorical variable into a positive number of columns.
@@ -302,9 +327,10 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
     /// The caller must keep the Plot and metadata from the same configuration.
     pub fn from_parts_with_data<'source>(
         plot: Plot<K>,
-        metadata: BindingMetadata<K>,
+        mut metadata: BindingMetadata<K>,
         source: impl ArraySource + 'source,
     ) -> std::result::Result<PlotAdapter<'source, K>, AdapterError> {
+        metadata.source_ref = Some(crate::data::DataSourceRef::capture());
         Ok(PlotAdapter {
             plot,
             source: context(source)?,

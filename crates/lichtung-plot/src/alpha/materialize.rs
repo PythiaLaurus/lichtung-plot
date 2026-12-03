@@ -251,6 +251,10 @@ pub(super) fn categorical(
     mut f: impl FnMut(&str) -> f64,
 ) -> Result<AlphaValues> {
     let name = validated_name(copy_source_string(source.name())?)?;
+    let original = source.key_values();
+    let source = original
+        .get_strings()
+        .ok_or_else(|| Error::Data("categorical alpha requires actual string categories".into()))?;
     // Validate the complete source before invoking any application function.
     let raw = collect_source((0..source.len()).map(|index| {
         source.get(index).flatten().ok_or_else(|| {
@@ -273,7 +277,7 @@ pub(super) fn categorical(
     AlphaValues::from_parts(
         name,
         values,
-        AlphaMembers::Categorical(source.key_values(), members),
+        AlphaMembers::Categorical(original, members),
         AlphaDeclaration {
             mapping: AlphaMapping::Categorical(entries),
             examples: Vec::new(),

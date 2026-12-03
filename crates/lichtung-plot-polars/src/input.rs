@@ -13,6 +13,18 @@ use crate::{
 
 pub(crate) mod sealed {
     pub trait Sealed {
+        fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+            None
+        }
+        fn projected_origin(&self) -> Option<crate::data::DataSourceInfo> {
+            None
+        }
+        fn direct_fields(&self) -> Option<Vec<crate::data::RawKey>> {
+            None
+        }
+        fn direct_field(&self) -> Option<&str> {
+            None
+        }
         fn source_names_snapshot(&self) -> Option<Vec<String>> {
             None
         }
@@ -28,10 +40,26 @@ pub(crate) mod sealed {
     }
 }
 
-impl sealed::Sealed for &str {}
-impl sealed::Sealed for &String {}
-impl sealed::Sealed for &Column {}
-impl sealed::Sealed for &Series {}
+impl sealed::Sealed for &str {
+    fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+        Some(crate::data::BindingSelector::Key((*self).into()))
+    }
+}
+impl sealed::Sealed for &String {
+    fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+        self.as_str().binding_selector()
+    }
+}
+impl sealed::Sealed for &Column {
+    fn direct_field(&self) -> Option<&str> {
+        Some(self.name().as_str())
+    }
+}
+impl sealed::Sealed for &Series {
+    fn direct_field(&self) -> Option<&str> {
+        Some(self.name().as_str())
+    }
+}
 impl sealed::Sealed for NumericValues {
     fn native_slots(&self) -> bool {
         true
@@ -57,8 +85,20 @@ impl sealed::Sealed for AxisValues {
         true
     }
 }
-impl sealed::Sealed for RangeFull {}
+impl sealed::Sealed for RangeFull {
+    fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+        Some(crate::data::BindingSelector::All)
+    }
+}
 impl sealed::Sealed for &DataFrame {
+    fn direct_fields(&self) -> Option<Vec<crate::data::RawKey>> {
+        Some(
+            self.columns()
+                .iter()
+                .map(|column| crate::data::RawKey::from(column.name().as_str()))
+                .collect(),
+        )
+    }
     fn cell_shape(&self, _: Option<&DataFrame>) -> BindingResult<Option<(usize, usize)>> {
         Ok(Some((self.height(), self.width())))
     }
@@ -73,6 +113,7 @@ pub trait ColorSourceInput: sealed::Sealed {
         self,
         source: Option<&DataFrame>,
         expected: usize,
+        reference: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource>;
 }
 
@@ -81,8 +122,10 @@ impl<T: NumericInput> ColorSourceInput for T {
         self,
         source: Option<&DataFrame>,
         expected: usize,
+        reference: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource> {
-        let values = self.bind_numeric(source, "color")?;
+        let capture = crate::capture::Capture::existing(source, reference);
+        let values = capture.bind(self, 1, |input, source| input.bind_numeric(source, "color"))?;
         crate::error::length("color", values.name(), expected, values.len())?;
         Ok(values.into())
     }
@@ -93,6 +136,7 @@ impl ColorSourceInput for crate::Color {
         self,
         _: Option<&DataFrame>,
         _: usize,
+        _: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource> {
         Ok(self.into())
     }
@@ -103,6 +147,7 @@ impl ColorSourceInput for crate::scales::ColorSource {
         self,
         _: Option<&DataFrame>,
         expected: usize,
+        _: Option<&crate::data::DataSourceRef>,
     ) -> BindingResult<crate::scales::ColorSource> {
         match &self {
             crate::scales::ColorSource::Numeric(values) => {
@@ -681,6 +726,13 @@ fn selected(source: Option<&DataFrame>, names: &[&str]) -> BindingResult<Vec<Col
 }
 
 impl sealed::Sealed for &[&str] {
+    fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+        Some(crate::data::BindingSelector::Keys(
+            self.iter()
+                .map(|name| crate::data::RawKey::from(*name))
+                .collect(),
+        ))
+    }
     fn cell_shape(&self, source: Option<&DataFrame>) -> BindingResult<Option<(usize, usize)>> {
         columns_shape(&self.bind_columns(source)?)
     }
@@ -691,6 +743,9 @@ impl ColumnsInput for &[&str] {
     }
 }
 impl<const N: usize> sealed::Sealed for [&str; N] {
+    fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+        self.as_slice().binding_selector()
+    }
     fn cell_shape(&self, source: Option<&DataFrame>) -> BindingResult<Option<(usize, usize)>> {
         self.as_slice().cell_shape(source)
     }
@@ -718,6 +773,21 @@ impl ColumnsInput for RangeFull {
         )
     }
 }
+pub(crate) struct NumericColumns;
+
+impl sealed::Sealed for NumericColumns {
+    fn binding_selector(&self) -> Option<crate::data::BindingSelector> {
+        Some(crate::data::BindingSelector::NumericOnly)
+    }
+}
+
+impl ColumnsInput for NumericColumns {
+    fn bind_columns(self, source: Option<&DataFrame>) -> BindingResult<Vec<Column>> {
+        let frame = source.ok_or_else(|| binding("numeric discovery", "missing DataFrame"))?;
+        selected(source, &crate::frontend::numeric_names(frame))
+    }
+}
+
 impl ColumnsInput for &DataFrame {
     fn bind_columns(self, _: Option<&DataFrame>) -> BindingResult<Vec<Column>> {
         (..).bind_columns(Some(self))
@@ -727,6 +797,13 @@ impl ColumnsInput for &DataFrame {
 macro_rules! direct_columns {
     ($ty:ty, $convert:expr) => {
         impl sealed::Sealed for &[$ty] {
+            fn direct_fields(&self) -> Option<Vec<crate::data::RawKey>> {
+                Some(
+                    self.iter()
+                        .map(|column| crate::data::RawKey::from(column.name().as_str()))
+                        .collect(),
+                )
+            }
             fn cell_shape(
                 &self,
                 source: Option<&DataFrame>,
@@ -748,6 +825,9 @@ macro_rules! direct_columns {
             }
         }
         impl<const N: usize> sealed::Sealed for [$ty; N] {
+            fn direct_fields(&self) -> Option<Vec<crate::data::RawKey>> {
+                self.as_slice().direct_fields()
+            }
             fn cell_shape(
                 &self,
                 source: Option<&DataFrame>,

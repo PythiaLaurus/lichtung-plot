@@ -27,6 +27,10 @@
   Mapped Python alpha values retain the original bound field name and its
   source selection when selected or repeated, without exposing internal lookup
   names.
+  Direct alpha coefficients also retain their original numeric source, including
+  signed zero independently of the normalized opacity coefficient. Both Rust
+  adapters preserve capture identity and original field positions in their
+  record, rectangular, geometry and alpha bindings.
 - Python supplied significance results use one attached or pairwise setter,
   with literal `facet`, per-result `split`, or paired
   `split_row`/`split_column` scope keywords. The optional independent `data`

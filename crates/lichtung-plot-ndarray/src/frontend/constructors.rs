@@ -1,4 +1,5 @@
 use super::{context, Context, PlotAdapter};
+use crate::capture::Capture;
 use crate::error::{length, BindingResult};
 use crate::{
     binding::{
@@ -43,9 +44,13 @@ macro_rules! records {
             #[doc=concat!("Bind logical source columns/direct inputs for native ",stringify!($kind)," ",stringify!($new)," mode.")]
             pub fn $from(source:impl ArraySource+'source,$first:impl $first_trait,$($arg:impl $input,)*$($policy:$ty),*)->std::result::Result<Self,AdapterError> { Self::$bind(context(source)?,$first,$($arg,)*$($policy),*) }
             fn $bind(source:Context<'source>,$first:impl $first_trait,$($arg:impl $input,)*$($policy:$ty),*)->BindingResult<Self> {
-                let $first=$first.$first_method(source.as_deref(),stringify!($first))?; let len=$first.slots();
-                $(let $arg=$arg.$method(source.as_deref(),stringify!($arg))?; length(stringify!($arg),$arg.name(),len,$arg.slots())?;)*
-                Ok(Self::bound($plot,source,Some(len)))
+                let capture = Capture::new(source.as_deref());
+                let $first = capture.bind($first, 1, |input, source| input.$first_method(source, stringify!($first)))?;
+                let len = $first.slots();
+                $(let $arg = capture.bind($arg, 1, |input, source| input.$method(source, stringify!($arg)))?;
+                  length(stringify!($arg), $arg.name(), len, $arg.slots())?;)*
+                let reference = capture.reference();
+                Ok(Self::bound($plot, source, Some(len), reference))
             }
         }
     };
@@ -96,15 +101,22 @@ impl<'source> PlotAdapter<'source, kind::Beeswarm> {
         value: impl NumericInput,
         color: impl ColorSourceInput,
     ) -> BindingResult<Self> {
-        let category = category.bind_category(source.as_deref(), "category")?;
-        let value = value.bind_numeric(source.as_deref(), "value")?;
+        let capture = Capture::new(source.as_deref());
+        let category = capture.bind(category, 1, |input, source| {
+            input.bind_category(source, "category")
+        })?;
+        let value = capture.bind(value, 1, |input, source| {
+            input.bind_numeric(source, "value")
+        })?;
         let len = category.len();
         length("value", value.name(), len, value.len())?;
-        let color = color.bind_color_source(source.as_deref(), len)?;
+        let reference = capture.reference();
+        let color = color.bind_color_source(source.as_deref(), len, reference.as_ref())?;
         Ok(Self::bound(
             Plot::beeswarm_colored(category, value, color),
             source,
             Some(len),
+            reference,
         ))
     }
 }
@@ -128,8 +140,9 @@ impl PlotAdapter<'_, kind::Line> {
     ) -> std::result::Result<Self, AdapterError> {
         let native_lower = lower.native_slots();
         let native_upper = upper.native_slots();
-        let (lower, lower_shape) = lower.bind_series(self.source.as_deref(), "lower")?;
-        let (upper, upper_shape) = upper.bind_series(self.source.as_deref(), "upper")?;
+        let capture = self.capture();
+        let (lower, lower_shape) = capture.series(lower, "lower")?;
+        let (upper, upper_shape) = capture.series(upper, "upper")?;
         for (shape, native) in [(&lower_shape, native_lower), (&upper_shape, native_upper)] {
             match (&self.bindings.expansion, shape) {
                 (_, None) if native => {}
@@ -166,11 +179,12 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
     pub fn numeric_from_data(
         source: impl ArraySource + 'source,
     ) -> std::result::Result<Self, AdapterError> {
-        Self::from_data(source, ..)
+        Self::from_data(source, crate::input::NumericColumns)
     }
     fn matrix_input(source: Context<'source>, variables: impl ColumnsInput) -> BindingResult<Self> {
         let local = variables.local_identities();
-        let (rows, columns) = variables.bind_columns(source.as_deref())?;
+        let capture = Capture::new(source.as_deref());
+        let ((rows, columns), origin) = capture.columns(variables)?;
         let keys = columns
             .iter()
             .map(|(index, _)| {
@@ -185,12 +199,27 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
             .iter()
             .map(|(index, _)| crate::source::name(*index))
             .collect::<Vec<_>>();
+        let width = columns.len();
         let values = columns
             .into_iter()
             .zip(&keys)
-            .map(|((_, values), key)| NumericValues::nullable(key, values))
-            .collect();
-        let mut adapter = Self::bound(Plot::matrix(values), source, Some(rows));
+            .enumerate()
+            .map(|(column, ((_, values), key))| {
+                let values = NumericValues::nullable(key, values).with_source_slots(
+                    origin.clone(),
+                    (0..rows).map(|row| row * width + column).collect(),
+                )?;
+                let values =
+                    if let Some(raw) = origin.selected_keys().and_then(|keys| keys.get(column)) {
+                        values.with_field_key(raw.clone(), key.clone())
+                    } else {
+                        values
+                    };
+                Ok(values)
+            })
+            .collect::<BindingResult<Vec<_>>>()?;
+        let reference = capture.reference();
+        let mut adapter = Self::bound(Plot::matrix(values), source, Some(rows), reference);
         adapter.bindings.matrix_keys = Some(keys);
         if local {
             adapter.column_labels(labels)

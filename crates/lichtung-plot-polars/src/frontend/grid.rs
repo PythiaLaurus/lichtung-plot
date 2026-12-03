@@ -3,9 +3,11 @@
 use polars_core::prelude::DataFrame;
 
 use super::PlotAdapter;
+use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{BooleanInput, ColumnInput, ColumnsInput},
+    data::{BindingGeneration, KeyValues, RawKey, RawKeyValues},
     kind, AdapterError, CategoryValues, NumericValues, Plot,
 };
 
@@ -82,7 +84,8 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         source: Option<&'source DataFrame>,
         columns: impl ColumnsInput,
     ) -> BindingResult<Self> {
-        let columns = columns.bind_columns(source)?;
+        let capture = Capture::new(source);
+        let (columns, origin) = capture.columns(columns)?;
         let rows = columns[0].len();
         let cells = rows
             .checked_mul(columns.len())
@@ -105,12 +108,35 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
                 ys.push(y.as_str());
             }
         }
+        let width = columns.len();
+        let x = CategoryValues::new("Column", xs)?
+            .with_key_values(KeyValues::Raw(RawKeyValues::new(
+                "Column",
+                (0..rows).flat_map(|_| (0..width).map(|column| RawKey::Integer(column.into()))),
+            )?))?
+            .with_cycled_source(
+                origin
+                    .clone()
+                    .generated(BindingGeneration::GridPosition, vec![width]),
+            )?;
+        let y = CategoryValues::new("Row", ys)?
+            .with_key_values(KeyValues::Raw(RawKeyValues::new(
+                "Row",
+                (0..rows).flat_map(|row| std::iter::repeat_n(RawKey::Integer(row.into()), width)),
+            )?))?
+            .with_repeated_source(
+                origin
+                    .clone()
+                    .generated(BindingGeneration::GridPosition, vec![rows]),
+                width,
+            )?;
         let plot = Plot::heatmap(
-            CategoryValues::new("Column", xs)?,
-            CategoryValues::new("Row", ys)?,
-            NumericValues::nullable("Value", fill),
+            x,
+            y,
+            NumericValues::nullable("Value", fill).with_source(origin)?,
         );
-        let mut adapter = Self::bound(plot, source, Some(cells));
+        let reference = capture.reference();
+        let mut adapter = Self::bound(plot, source, Some(cells), reference);
         adapter.bindings.grid = Some(Grid {
             x: xkeys,
             y: ykeys,
@@ -194,7 +220,10 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         values: impl BooleanInput,
     ) -> std::result::Result<Self, AdapterError> {
         self.cell_shape(&values, "heatmap highlights")?;
-        let values = values.bind_boolean(self.source, "heatmap highlights")?;
+        let capture = self.capture();
+        let values = capture.bind(values, 1, |input, source| {
+            input.bind_boolean(source, "heatmap highlights")
+        })?;
         self.aligned("heatmap highlights", values.name(), values.len())?;
         self.plot = self.plot.highlight_cells(values);
         Ok(self)

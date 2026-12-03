@@ -5,6 +5,7 @@ use crate::{
     binding::{ColumnInput, NumericInput},
     scales::{AlphaEncoding, AlphaValues},
 };
+use crate::{capture::Capture, data::DataSourceRef};
 use polars_core::prelude::DataFrame;
 
 impl sealed::Sealed for AlphaEncoding {
@@ -22,16 +23,29 @@ impl sealed::Sealed for f64 {}
 /// Numeric opacity variables or already-materialized native mapping values.
 pub trait AlphaValuesInput: sealed::Sealed {
     #[doc(hidden)]
-    fn bind_alpha_values(self, source: Option<&DataFrame>) -> BindingResult<AlphaValues>;
+    fn bind_alpha_values(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<AlphaValues>;
 }
 impl AlphaValuesInput for AlphaValues {
-    fn bind_alpha_values(self, _: Option<&DataFrame>) -> BindingResult<AlphaValues> {
+    fn bind_alpha_values(
+        self,
+        _: Option<&DataFrame>,
+        _: Option<&DataSourceRef>,
+    ) -> BindingResult<AlphaValues> {
         Ok(self)
     }
 }
 impl<T: NumericInput> AlphaValuesInput for T {
-    fn bind_alpha_values(self, source: Option<&DataFrame>) -> BindingResult<AlphaValues> {
-        let values = self.bind_numeric(source, "Alpha")?;
+    fn bind_alpha_values(
+        self,
+        source: Option<&DataFrame>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<AlphaValues> {
+        let capture = Capture::existing(source, reference);
+        let values = capture.bind(self, 1, |input, source| input.bind_numeric(source, "Alpha"))?;
         Ok(AlphaValues::try_from(values)?)
     }
 }
@@ -43,6 +57,7 @@ pub trait AlphaInput: sealed::Sealed {
         source: Option<&DataFrame>,
         expected: Option<usize>,
         copies: usize,
+        reference: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding>;
 }
 impl AlphaInput for AlphaEncoding {
@@ -51,6 +66,7 @@ impl AlphaInput for AlphaEncoding {
         _: Option<&DataFrame>,
         _: Option<usize>,
         _: usize,
+        _: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         Ok(self)
     }
@@ -61,6 +77,7 @@ impl AlphaInput for f64 {
         _: Option<&DataFrame>,
         _: Option<usize>,
         _: usize,
+        _: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         Ok(AlphaEncoding::fixed(self)?)
     }
@@ -71,9 +88,10 @@ impl<T: AlphaValuesInput> AlphaInput for T {
         source: Option<&DataFrame>,
         expected: Option<usize>,
         copies: usize,
+        reference: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         let copies = if self.native_slots() { 1 } else { copies };
-        let values = expand(self.bind_alpha_values(source)?, expected, copies)?;
+        let values = expand(self.bind_alpha_values(source, reference)?, expected, copies)?;
         Ok(AlphaEncoding::observations(values))
     }
 }
@@ -97,7 +115,7 @@ pub(crate) fn expand(
 }
 
 pub(crate) fn keys<I, S, B>(
-    source: Option<&DataFrame>,
+    capture: &Capture<'_>,
     keys: I,
 ) -> BindingResult<Vec<crate::CategoryValues>>
 where
@@ -106,12 +124,15 @@ where
     B: ColumnInput,
 {
     keys.into_iter()
-        .map(|(field, binding)| {
-            let column = binding.bind_column(source, "alpha selector")?;
-            Ok(crate::CategoryValues::nullable(
-                field.as_ref(),
-                crate::category::values(&column)?,
-            )?)
+        .map(|(field, input)| {
+            let values = capture.bind(input, 1, |input, source| {
+                let column = input.bind_column(source, "alpha selector")?;
+                Ok(crate::CategoryValues::nullable(
+                    column.name().as_str(),
+                    crate::category::values(&column)?,
+                )?)
+            })?;
+            Ok(values.with_field_name(field.as_ref()))
         })
         .collect()
 }

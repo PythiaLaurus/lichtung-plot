@@ -190,6 +190,13 @@ source identity and a specific capture batch; a later binding can observe
 the same logical source without modifying the earlier snapshot. Selecting or
 repeating already captured numeric values preserves the source-row relation,
 including duplicate selections. Source metadata owns no external table.
+Adapter constructors capture selected fields in a single batch, including
+the separately aligned fields of each supplied geometry component. Later
+field bindings in the same lookup context have a distinct capture identity.
+Restoring a new lookup context does not change previously captured inputs.
+Wide bindings retain the actual ordered collection and its original shape,
+while row and generated-column projections retain their own member relation.
+Separate auxiliary tables and direct variables have independent captures.
 
 Sample Histogram `composite_precomputed_kde(x, y)` snapshots direct KDE columns;
 `composite_precomputed_kde_from_data(kde_source, x, y)` binds an independent source

@@ -4,8 +4,8 @@ use crate::input::sealed;
 use crate::{
     binding::{ArraySource, CategoryInput, NumericInput},
     scales::{AlphaEncoding, AlphaValues},
-    CategoryValues,
 };
+use crate::{capture::Capture, data::DataSourceRef};
 
 impl sealed::Sealed for AlphaEncoding {
     fn native_slots(&self) -> bool {
@@ -21,16 +21,29 @@ impl sealed::Sealed for f64 {}
 /// Numeric opacity variables or already-materialized native alpha values.
 pub trait AlphaValuesInput: sealed::Sealed {
     #[doc(hidden)]
-    fn bind_alpha_values(self, source: Option<&dyn ArraySource>) -> BindingResult<AlphaValues>;
+    fn bind_alpha_values(
+        self,
+        source: Option<&dyn ArraySource>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<AlphaValues>;
 }
 impl AlphaValuesInput for AlphaValues {
-    fn bind_alpha_values(self, _: Option<&dyn ArraySource>) -> BindingResult<AlphaValues> {
+    fn bind_alpha_values(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: Option<&DataSourceRef>,
+    ) -> BindingResult<AlphaValues> {
         Ok(self)
     }
 }
 impl<T: NumericInput> AlphaValuesInput for T {
-    fn bind_alpha_values(self, source: Option<&dyn ArraySource>) -> BindingResult<AlphaValues> {
-        let values = self.bind_numeric(source, "Alpha")?;
+    fn bind_alpha_values(
+        self,
+        source: Option<&dyn ArraySource>,
+        reference: Option<&DataSourceRef>,
+    ) -> BindingResult<AlphaValues> {
+        let capture = Capture::existing(source, reference);
+        let values = capture.bind(self, 1, |input, source| input.bind_numeric(source, "Alpha"))?;
         Ok(AlphaValues::try_from(values)?)
     }
 }
@@ -42,6 +55,7 @@ pub trait AlphaInput: sealed::Sealed {
         source: Option<&dyn ArraySource>,
         expected: Option<usize>,
         copies: usize,
+        reference: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding>;
 }
 impl AlphaInput for AlphaEncoding {
@@ -50,6 +64,7 @@ impl AlphaInput for AlphaEncoding {
         _: Option<&dyn ArraySource>,
         _: Option<usize>,
         _: usize,
+        _: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         Ok(self)
     }
@@ -60,6 +75,7 @@ impl AlphaInput for f64 {
         _: Option<&dyn ArraySource>,
         _: Option<usize>,
         _: usize,
+        _: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         Ok(AlphaEncoding::fixed(self)?)
     }
@@ -70,9 +86,10 @@ impl<T: AlphaValuesInput> AlphaInput for T {
         source: Option<&dyn ArraySource>,
         expected: Option<usize>,
         copies: usize,
+        reference: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         let copies = if self.native_slots() { 1 } else { copies };
-        let values = expand(self.bind_alpha_values(source)?, expected, copies)?;
+        let values = expand(self.bind_alpha_values(source, reference)?, expected, copies)?;
         Ok(AlphaEncoding::observations(values))
     }
 }
@@ -95,9 +112,9 @@ pub(crate) fn expand(
     }
 }
 pub(crate) fn keys<I, S, B>(
-    source: Option<&dyn ArraySource>,
+    capture: &Capture<'_>,
     keys: I,
-) -> BindingResult<Vec<CategoryValues>>
+) -> BindingResult<Vec<crate::CategoryValues>>
 where
     I: IntoIterator<Item = (S, B)>,
     S: AsRef<str>,
@@ -105,9 +122,10 @@ where
 {
     keys.into_iter()
         .map(|(field, input)| {
-            Ok(input
-                .bind_category(source, "alpha selector")?
-                .with_field_name(field.as_ref()))
+            let values = capture.bind(input, 1, |input, source| {
+                input.bind_category(source, "alpha selector")
+            })?;
+            Ok(values.with_field_name(field.as_ref()))
         })
         .collect()
 }
