@@ -8,6 +8,14 @@
   marker and one-line defaults.
 - Both Rust adapters expose native preflight, label and facet queries, and
   supplied Raincloud hue title customization without ending source lookup.
+- Natural facet, Matrix and estimate-family sizing includes measured gutters,
+  mark-panel clearance and unavailable-row text.
+- Exact duplicate pandas labels report matching original column positions.
+  Member-address errors preserve arbitrary-size and negative integers.
+- Replacing a plot or Canvas label policy retains captured display projections.
+  Direct native Scatter columns retain their original source and field.
+- Bootstrap cell streams and sampling-unit ordering use complete original keys,
+  independent of display aliases or private renderer projections.
 
 ### Changed
 
@@ -100,11 +108,37 @@
   Rust `Theme::with_context` and Python `Theme.context(theme)` capture defaults
   for new owners; rendering and copies preserve their captured configurations.
 
-## 0.1.0 — Unreleased
+- Physical layout spacing uses one `layout::Length` (em, px or allocated
+  panel short side), four-sided `Insets` and row/column `GridGap`.
+  Root and external tracks use em or px. Legend padding, placement,
+  axis clearance and annotation spacing consume their actual physical sides.
+- Discrete, continuous and opacity guides coordinate by original field,
+  category and interval identities across actual contributing layers and panels.
+  Guide display aliases do not merge different original identities.
+- `render_with_results()` freezes the ordinary Output together with the
+  current family's actual scientific values. Independent `stat_result()`
+  reads the corresponding native result without fonts or layout. Histogram
+  bins, density curves, Q-Q pairs, regression fits, bar/interaction/estimate
+  summaries, Waterfall changes, Boxplot summaries, Violin profiles and
+  Raincloud geometry retain their actual fields, domains and source members.
+  Marginal and Matrix expose the actual density regions. Supplied results do
+  not invent sample counts, intervals or parameters; ordinary render need
+  not retain the extra scientific member index.
+- Native errors carry immutable typed diagnostics and actual context. Python
+  keeps its DataError, RenderError and built-in lookup exception classes and
+  preserves original application exception chains.
+- Each long operation accepts cancellation and native memory/work budgets.
+  Rust uses `operation::OperationOptions` and `*_with_operation`; Python
+  uses `cancel=`, `memory_limit_bytes=` and `work_limit=`. A failed operation
+  does not invalidate earlier frozen outputs.
+- List installed font families or check actual selected family variants using
+  `font_families` and `check_fonts`. Python accepts `family=` with a
+  single name or an ordered list and exposes complete native support reports.
 
-The first coordinated Rust and Python release is in preparation. Registry
-uploads, the `v0.1.0` tag and a GitHub Release require separate approval; this
-entry does not announce publication.
+
+## 0.1.0
+
+The first coordinated Rust and Python release.
 
 ### Included
 

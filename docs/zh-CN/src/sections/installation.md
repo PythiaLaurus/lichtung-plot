@@ -5,8 +5,8 @@
 
 当前开发仓库使用 Rust 1.96.0。绘图核心位于 `crates/lichtung-plot`，是工作区的默认
 成员。[ndarray 适配器](#ndarray)与 [Polars 适配器](#polars)位于独立包中。
-Rust／Python 协同版本 `0.1.0` 正在准备，暂不能从注册表安装。
-在正式发布之前，相邻的 Rust 应用可以引用实际成员路径：
+Rust／Python 协同版本 `0.2.0` 正在准备。在该版本正式发布之前，
+相邻的 Rust 应用可以引用实际成员路径来使用开发版：
 
 ```toml
 [dependencies]
@@ -18,7 +18,7 @@ Python 使用普通 CPython 3.10 或更新版本，并安装与操作系统、�
 自己构建或取得的兼容 wheel：
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.1.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.2.0-cp310-abi3-linux_x86_64.whl
 ```
 
 上面的文件名仅示意本地 Linux 构建，不代表便携 manylinux 发行物或平台支持承诺。

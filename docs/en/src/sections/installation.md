@@ -5,8 +5,8 @@
 
 This development checkout uses Rust 1.96.0. The renderer is the default workspace
 member at `crates/lichtung-plot`; [ndarray](#ndarray) and [Polars](#polars) adapters
-are separate packages. The coordinated Rust/Python `0.1.0` release is in
-preparation; registry installation is not available yet. Until publication, a
+are separate packages. The coordinated Rust/Python `0.2.0` version is in
+preparation. To use this development version before publication, a
 neighboring Rust application can use the actual member path:
 
 ```toml
@@ -20,7 +20,7 @@ a claim of support for PyPy or free-threaded Python. For example, replace this p
 with the compatible wheel you have built or received:
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.1.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.2.0-cp310-abi3-linux_x86_64.whl
 ```
 
 The filename above illustrates a local Linux build, not a portable manylinux
