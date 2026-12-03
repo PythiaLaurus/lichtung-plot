@@ -1,6 +1,9 @@
 //! Shared source syntax for authored and prepared display text.
 
-pub use crate::font::canonical::{FontFamily, FontStack, GenericFontFamily};
+pub use crate::font::canonical::{
+    check_fonts, font_families, FontDiscovery, FontFamily, FontFamilyReport, FontScope,
+    FontSourceIssue, FontStack, FontStyle, FontSupport, FontVariantReport, GenericFontFamily,
+};
 pub use crate::spec::TextWeight;
 
 mod fit;

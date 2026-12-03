@@ -61,6 +61,21 @@ fn issue(
     Ok(())
 }
 
+pub(super) fn canonical_style(style: ttf_parser::Style, post: Option<&[u8]>) -> Style {
+    match style {
+        ttf_parser::Style::Normal
+            if post
+                .and_then(|data| data.get(4..8))
+                .is_some_and(|bytes| bytes != [0; 4]) =>
+        {
+            Style::Italic
+        }
+        ttf_parser::Style::Normal => Style::Normal,
+        ttf_parser::Style::Italic => Style::Italic,
+        ttf_parser::Style::Oblique => Style::Oblique,
+    }
+}
+
 fn table_state(raw: &ttf_parser::RawFace<'_>, tag: [u8; 4]) -> TableState {
     let tag = ttf_parser::Tag::from_bytes(&tag);
     if raw.table(tag).is_some() {
@@ -230,14 +245,7 @@ pub(super) fn admit_file(
             post.and_then(|data| data.get(range))
                 .is_some_and(|bytes| bytes != [0; 4])
         };
-        let mut style = match parsed.style() {
-            ttf_parser::Style::Normal => Style::Normal,
-            ttf_parser::Style::Italic => Style::Italic,
-            ttf_parser::Style::Oblique => Style::Oblique,
-        };
-        if style == Style::Normal && nonzero(4..8) {
-            style = Style::Italic;
-        }
+        let style = canonical_style(parsed.style(), post);
         reserve_prepared_or_local(faces, 1, "font face metadata", stage.as_deref_mut())?;
         let database_id = database.push_face_info(fontdb::FaceInfo {
             id: ID::dummy(),

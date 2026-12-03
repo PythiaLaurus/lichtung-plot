@@ -597,8 +597,10 @@ and lengths are not cryptographic proof of unobserved past glyph bytes; metadata
 witnesses certify only consumed ranges. No atomic whole-library snapshot or
 adversarial mutation detection is promised. After materialization path changes
 are irrelevant because all later queries use retained immutable bytes.
-Close each handle before opening the next. Short/changed reads, actual I/O,
-capacity/length failure and invalid selected face are fatal. No decoded face
+Close each handle before opening the next. A confirmed local source open/read
+failure before selection excludes that source and retains its actual diagnostic.
+Other discovery failures, short/changed reads, capacity/length failures and
+invalid selected faces remain fatal. No decoded face
 means no candidate, not a post-selection silent discard.
 Missing/malformed required tables, unaddressable families and explicitly
 image-only faces contribute no candidate. A missing head is not evidence of a
@@ -606,6 +608,27 @@ bitmap font; record table observations and the original parser rejection.
 If the raw directory cannot be inspected, table presence is Uninspectable, not
 Absent. A rejected table lookup is OutOfBounds only when checked directory
 ranges prove it; an in-bounds record that lookup cannot return is LookupRejected.
+
+### Font Discovery And Support Queries
+
+`text::font_families` lists actual selectable literal families using this same
+operation-local index and Unicode folding. Generic keywords are not added to
+the inventory; real colliding names are quoted. Discovery failure is an error.
+`text::check_fonts` requires an explicit selection or `FontScope::All`; it
+uses the renderer's host generic resolver and candidate admission. Support
+queries also index the bounded OS/2 and post variant metadata so a failed
+source can still contribute a confirmed variant identity. The ordinary
+rendering index remains family-only.
+
+Reports retain requested selection, discovered family, discovery and support
+states, confirmed variants and actual source problems. A logical variant uses
+the renderer's style, numeric weight and width classes. Multiple files providing
+one variant do not create additional variants. A variant with at least one
+usable admitted source is supported; a different confirmed unsupported variant
+is required for partial support. Unknown variant identity is reported only as
+a source issue. No missing or unverified family is classified as unsupported.
+Queries perform no glyph selection, shaping or layout and neither provision
+fonts nor predict the glyphs of a subsequent rendering.
 Do not reorder directory entries or repair bytes to improve these observations.
 Read name records by ordinal so one bad record cannot hide later family keys.
 Decode only consumed ID16/ID1 keys and the optional ID6 mirror, not copyright,

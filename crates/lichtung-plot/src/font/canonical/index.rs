@@ -6,7 +6,7 @@ use super::*;
 use std::io::{Seek, SeekFrom};
 use std::time::SystemTime;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SourceStamp {
     length: u64,
     modified: Option<SystemTime>,
@@ -93,6 +93,7 @@ enum IndexedSource {
     #[cfg(test)]
     Generated(Arc<Vec<u8>>),
     Materialized,
+    Unavailable,
 }
 
 #[derive(Debug)]
@@ -105,6 +106,14 @@ struct ObservedRange {
 pub(super) struct IndexedFace {
     pub(super) index: u32,
     pub(super) names: Vec<NameOccurrence>,
+    pub(super) variant: Option<query::VariantKey>,
+}
+
+#[derive(Debug)]
+pub(super) struct SourceFailure {
+    pub(super) face_index: Option<u32>,
+    pub(super) reason: String,
+    pub(super) incomplete_index: bool,
 }
 
 #[derive(Debug)]
@@ -115,6 +124,7 @@ pub(super) struct IndexedFontFile {
     ranges: Vec<ObservedRange>,
     pub(super) faces: Vec<IndexedFace>,
     pub(super) issues: Vec<(Option<u32>, &'static str)>,
+    pub(super) failure: Option<SourceFailure>,
 }
 
 /// File and generated-byte fixtures use exactly this range reader and indexing
@@ -303,10 +313,12 @@ fn index<R: Read + Seek>(
     mut input: Ranges<R>,
     root_ordinal: u32,
     source: IndexedSource,
+    include_variants: bool,
     mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<IndexedFontFile, FontError> {
     let mut faces = Vec::new();
     let mut issues = Vec::new();
+    let mut failure = None;
     let header = input.read(0, 12, stage.as_deref_mut())?.unwrap_or_default();
     let collection = header.get(..4) == Some(b"ttcf");
     let count = if collection {
@@ -340,22 +352,38 @@ fn index<R: Read + Seek>(
             } else {
                 0
             };
-            let names = if !collection || offset >= 12 + u64::from(count) * 4 {
-                index_face(&mut input, offset, stage.as_deref_mut())?
+            let face = if !collection || offset >= 12 + u64::from(count) * 4 {
+                index_face(
+                    &mut input,
+                    offset,
+                    face_index,
+                    include_variants,
+                    &mut failure,
+                    stage.as_deref_mut(),
+                )
             } else {
-                None
+                Ok(None)
             };
-            if let Some(names) = names.filter(|names| !names.is_empty()) {
+            let face = match face {
+                Ok(face) => face,
+                Err(error) if error.local_source_failure() => {
+                    failure = Some(SourceFailure {
+                        face_index: Some(face_index),
+                        reason: error.to_string(),
+                        incomplete_index: true,
+                    });
+                    break;
+                }
+                Err(error) => return Err(error),
+            };
+            if let Some(face) = face.filter(|face| !face.names.is_empty()) {
                 reserve_prepared_or_local(
                     &mut faces,
                     1,
                     "indexed font faces",
                     stage.as_deref_mut(),
                 )?;
-                faces.push(IndexedFace {
-                    index: face_index,
-                    names,
-                });
+                faces.push(face);
             } else {
                 reserve_prepared_or_local(
                     &mut issues,
@@ -365,6 +393,9 @@ fn index<R: Read + Seek>(
                 )?;
                 issues.push((Some(face_index), "unaddressable face metadata"));
             }
+            if failure.is_some() {
+                break;
+            }
         }
     } else {
         reserve_prepared_or_local(&mut issues, 1, "font index diagnostics", stage)?;
@@ -373,18 +404,26 @@ fn index<R: Read + Seek>(
     Ok(IndexedFontFile {
         root_ordinal,
         path: input.path,
-        source,
+        source: if failure.is_some() {
+            IndexedSource::Unavailable
+        } else {
+            source
+        },
         ranges: input.observed,
         faces,
         issues,
+        failure,
     })
 }
 
 fn index_face<R: Read + Seek>(
     input: &mut Ranges<R>,
     offset: u64,
+    face_index: u32,
+    include_variants: bool,
+    failure: &mut Option<SourceFailure>,
     mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
-) -> Result<Option<Vec<NameOccurrence>>, FontError> {
+) -> Result<Option<IndexedFace>, FontError> {
     let Some(header) = input.read(offset, 12, stage.as_deref_mut())? else {
         return Ok(None);
     };
@@ -414,12 +453,86 @@ fn index_face<R: Read + Seek>(
         .into_iter()
         .filter(|record| record.tag == ttf_parser::Tag::from_bytes(b"name"))
         .last();
-    match name {
-        Some(table) => family_names(input, table, stage).map(Some),
-        None => Ok(None),
-    }
+    let Some(table) = name else {
+        return Ok(None);
+    };
+    let names = family_names(input, table, stage.as_deref_mut())?;
+    let variant = if include_variants && !names.is_empty() {
+        match variant_key(input, &raw, stage) {
+            Ok(variant) => variant,
+            Err(error) if error.local_source_failure() => {
+                *failure = Some(SourceFailure {
+                    face_index: Some(face_index),
+                    reason: error.to_string(),
+                    incomplete_index: true,
+                });
+                None
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    Ok(Some(IndexedFace {
+        index: face_index,
+        names,
+        variant,
+    }))
 }
 
+/// Read only the bounded variant metadata needed by a support query. Normal
+/// rendering discovery still reads family metadata alone.
+fn variant_key<R: Read + Seek>(
+    input: &mut Ranges<R>,
+    raw: &ttf_parser::RawFace<'_>,
+    mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<Option<query::VariantKey>, FontError> {
+    fn record(raw: &ttf_parser::RawFace<'_>, tag: [u8; 4]) -> Option<ttf_parser::TableRecord> {
+        raw.table_records
+            .into_iter()
+            .filter(|record| record.tag == ttf_parser::Tag::from_bytes(&tag))
+            .last()
+    }
+    let Some(os2) = record(raw, *b"OS/2") else {
+        return Ok(None);
+    };
+    if u64::from(os2.offset) + u64::from(os2.length) > input.length {
+        return Ok(None);
+    }
+    let Some(bytes) = input.read(
+        u64::from(os2.offset),
+        os2.length.min(100) as usize,
+        stage.as_deref_mut(),
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(os2) = ttf_parser::os2::Table::parse(&bytes) else {
+        return Ok(None);
+    };
+    // The canonical admission rule uses the parser's OS/2 style and the
+    // raw post italic-angle field. A rejected face with no OS/2 witness
+    // does not establish a distinct normal-weight variant.
+    let post = if let Some((_, record)) = raw
+        .table_records
+        .binary_search_by(|record| record.tag.cmp(&ttf_parser::Tag::from_bytes(b"post")))
+    {
+        if record.length >= 8 && u64::from(record.offset) + u64::from(record.length) <= input.length
+        {
+            input.read(u64::from(record.offset), 8, stage)?
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let style = admission::canonical_style(os2.style(), post.as_deref());
+    Ok(Some(query::VariantKey::new(
+        style,
+        os2.weight().to_number(),
+        os2.width(),
+    )))
+}
 fn open(path: &Path) -> Result<DiscoveryFontHandle, FontError> {
     let file = File::open(path).map_err(|source| FontError::Io {
         operation: "open font source",
@@ -440,6 +553,7 @@ fn open(path: &Path) -> Result<DiscoveryFontHandle, FontError> {
 pub(super) fn index_file(
     root_ordinal: u32,
     path: PathBuf,
+    include_variants: bool,
     stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
 ) -> Result<IndexedFontFile, FontError> {
     let mut handle = open(&path)?;
@@ -458,15 +572,14 @@ pub(super) fn index_file(
             observed: Vec::new(),
         },
         root_ordinal,
-        IndexedSource::File(before),
+        IndexedSource::File(before.clone()),
+        include_variants,
         stage,
-    )?;
-    if let IndexedSource::File(before) = &indexed.source {
-        if *before != stamp(&handle.file, &path)? {
-            return Err(FontError::ChangedFile(path));
-        }
+    );
+    if before != stamp(&handle.file, &path)? {
+        return Err(FontError::ChangedFile(path));
     }
-    Ok(indexed)
+    indexed
 }
 
 #[cfg(test)]
@@ -482,11 +595,45 @@ pub(super) fn generated(bytes: Vec<u8>) -> Result<IndexedFontFile, FontError> {
         },
         0,
         IndexedSource::Generated(Arc::clone(&bytes)),
+        true,
         None,
     )
 }
 
 impl IndexedFontFile {
+    pub(super) fn unavailable(root_ordinal: u32, path: PathBuf, reason: String) -> Self {
+        Self {
+            root_ordinal,
+            path,
+            source: IndexedSource::Unavailable,
+            ranges: Vec::new(),
+            faces: Vec::new(),
+            issues: Vec::new(),
+            failure: Some(SourceFailure {
+                face_index: None,
+                reason,
+                incomplete_index: true,
+            }),
+        }
+    }
+
+    pub(super) fn exclude(&mut self, reason: String) {
+        self.source = IndexedSource::Unavailable;
+        self.failure = Some(SourceFailure {
+            face_index: None,
+            reason,
+            incomplete_index: false,
+        });
+        self.ranges.clear();
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        !matches!(
+            self.source,
+            IndexedSource::Materialized | IndexedSource::Unavailable
+        )
+    }
+
     pub(super) fn is_materialized(&self) -> bool {
         matches!(self.source, IndexedSource::Materialized)
     }
@@ -517,11 +664,11 @@ impl IndexedFontFile {
                 let mut bytes = Vec::new();
                 reserve_prepared_or_local(&mut bytes, length, "candidate font bytes", stage)?;
                 let sha256 =
-                    read_exact_font_bytes(&mut handle.file, &self.path, length, &mut bytes)?;
+                    read_exact_font_bytes(&mut handle.file, &self.path, length, &mut bytes);
                 if *before != stamp(&handle.file, &self.path)? {
                     return Err(FontError::ChangedFile(self.path.clone()));
                 }
-                (Arc::new(bytes), sha256)
+                (Arc::new(bytes), sha256?)
             }
             #[cfg(test)]
             IndexedSource::Generated(bytes) => {
@@ -540,7 +687,7 @@ impl IndexedFontFile {
                 )?;
                 (Arc::new(retained), sha256)
             }
-            IndexedSource::Materialized => {
+            IndexedSource::Materialized | IndexedSource::Unavailable => {
                 return Err(FontError::Arithmetic("font file materialized twice"));
             }
         };

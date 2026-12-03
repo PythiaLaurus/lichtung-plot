@@ -18,6 +18,11 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::text::{is_nonpainting_control, is_nonrendering_mandatory_break};
 
 mod admission;
+mod query;
+pub use query::{
+    check_fonts, font_families, FontDiscovery, FontFamilyReport, FontScope, FontSourceIssue,
+    FontStyle, FontSupport, FontVariantReport,
+};
 mod index;
 use admission::FontScanIssue;
 
@@ -222,6 +227,29 @@ pub(crate) enum FontError {
     Synchronization,
 }
 
+impl FontError {
+    /// Only confirmed local source access failures can exclude one candidate.
+    /// Directory discovery, resource exhaustion, source changes and all
+    /// internal errors still terminate the operation.
+    fn local_source_failure(&self) -> bool {
+        let Self::Io {
+            operation, source, ..
+        } = self
+        else {
+            return false;
+        };
+        if !matches!(
+            *operation,
+            "open font source" | "seek font metadata" | "read font metadata" | "read font file"
+        ) {
+            return false;
+        }
+        matches!(
+            source.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+        ) || (cfg!(unix) && source.raw_os_error() == Some(5)) // EIO on the actual file.
+    }
+}
 #[derive(Debug)]
 struct FontPreparation {
     operation: OperationContext,
@@ -393,12 +421,89 @@ enum FontFamilyKind {
 }
 
 /// A literal family identity or one of the three host generic preferences.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct FontFamily {
     kind: FontFamilyKind,
+    authored_selection: Option<Arc<str>>,
+}
+
+impl PartialEq for FontFamily {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+impl Eq for FontFamily {}
+
+fn generic_name(family: GenericFontFamily) -> &'static str {
+    match family {
+        GenericFontFamily::Serif => "serif",
+        GenericFontFamily::SansSerif => "sans-serif",
+        GenericFontFamily::Monospace => "monospace",
+    }
+}
+
+fn generic_selection(selection: &str) -> Option<GenericFontFamily> {
+    [
+        GenericFontFamily::Serif,
+        GenericFontFamily::SansSerif,
+        GenericFontFamily::Monospace,
+    ]
+    .into_iter()
+    .find(|family| selection.eq_ignore_ascii_case(generic_name(*family)))
 }
 
 impl FontFamily {
+    /// Parse one literal family or the case-insensitive native generic preference.
+    /// A quoted literal uses `\"` and `\\` escapes; commas never split a selection.
+    pub fn parse_selection(selection: &str) -> crate::Result<Self> {
+        let mut family = if let Some(quoted) = selection.strip_prefix('"') {
+            let invalid = || crate::Error::Data("invalid quoted font family selection".into());
+            let inner = quoted.strip_suffix('"').ok_or_else(invalid)?;
+            let mut name = String::new();
+            let mut characters = inner.chars();
+            while let Some(character) = characters.next() {
+                match character {
+                    '"' => return Err(invalid()),
+                    '\\' => match characters.next() {
+                        Some(character @ ('"' | '\\')) => name.push(character),
+                        _ => return Err(invalid()),
+                    },
+                    character => name.push(character),
+                }
+            }
+            Self::named(name)?
+        } else if let Some(generic) = generic_selection(selection) {
+            Self::generic(generic)
+        } else {
+            Self::named(selection)?
+        };
+        family.authored_selection = Some(Arc::from(selection));
+        Ok(family)
+    }
+
+    /// A copyable family selection, preserving the original parsed spelling.
+    pub fn selection(&self) -> String {
+        if let Some(selection) = &self.authored_selection {
+            return selection.to_string();
+        }
+        match &self.kind {
+            FontFamilyKind::Generic(family) => generic_name(*family).to_owned(),
+            FontFamilyKind::Named(name)
+                if generic_selection(name).is_some() || name.contains(['"', '\\']) =>
+            {
+                let mut selection = String::from("\"");
+                for character in name.chars() {
+                    if matches!(character, '"' | '\\') {
+                        selection.push('\\');
+                    }
+                    selection.push(character);
+                }
+                selection.push('"');
+                selection
+            }
+            FontFamilyKind::Named(name) => name.clone(),
+        }
+    }
     /// Construct a nonempty, already trimmed, control-free literal family name.
     /// Punctuation and CSS generic spellings remain part of this one literal name.
     pub fn named(name: impl Into<String>) -> crate::Result<Self> {
@@ -418,12 +523,14 @@ impl FontFamily {
         }
         Ok(Self {
             kind: FontFamilyKind::Named(name),
+            authored_selection: None,
         })
     }
     /// Construct a host generic preference without parsing a string.
     pub const fn generic(family: GenericFontFamily) -> Self {
         Self {
             kind: FontFamilyKind::Generic(family),
+            authored_selection: None,
         }
     }
     /// Borrow the literal name, or None for a generic preference.
@@ -549,7 +656,10 @@ impl FontStack {
                 }
                 FontFamilyKind::Generic(family) => FontFamilyKind::Generic(*family),
             };
-            families.push(FontFamily { kind });
+            families.push(FontFamily {
+                kind,
+                authored_selection: family.authored_selection.clone(),
+            });
         }
         Ok(Self {
             families: Arc::new(families),
@@ -2234,7 +2344,7 @@ impl CanonicalFontCore {
             return Err(FontError::OperationSealed);
         }
         for ordinal in 0..self.index.len() {
-            if !self.index[ordinal].is_materialized() && self.index[ordinal].matches(names) {
+            if self.index[ordinal].pending() && self.index[ordinal].matches(names) {
                 self.materialize_file(ordinal, stage.as_deref_mut())?;
             }
         }
@@ -2253,10 +2363,17 @@ impl CanonicalFontCore {
             .index
             .get_mut(ordinal)
             .ok_or(FontError::Arithmetic("indexed font ordinal"))?;
-        if indexed.is_materialized() {
+        if !indexed.pending() {
             return Ok(());
         }
-        let file = indexed.materialize(stage.as_deref_mut())?;
+        let file = match indexed.materialize(stage.as_deref_mut()) {
+            Ok(file) => file,
+            Err(error) if error.local_source_failure() => {
+                indexed.exclude(error.to_string());
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
         let fonts = Arc::get_mut(&mut self.fonts)
             .ok_or(FontError::Arithmetic("font registry shared before sealing"))?;
         let face_start = fonts.faces.len();
@@ -2307,6 +2424,19 @@ impl CanonicalFontCore {
         let mut error = self.fonts.admission_error(error, stack);
         if let FontError::Admission { context, .. } = &mut error {
             for indexed in self.index.iter().filter(|file| !file.is_materialized()) {
+                if let Some(failure) = &indexed.failure {
+                    let reason = &failure.reason;
+                    if let Err(error) = reserve_string_prepared_or_local(
+                        context,
+                        reason.len() + 2,
+                        "font source failure diagnostics",
+                        None,
+                    ) {
+                        return error;
+                    }
+                    context.push_str("; ");
+                    context.push_str(reason);
+                }
                 for (index, reason) in &indexed.issues {
                     let entry = match admission::format_diagnostic(format_args!(
                         "; index {:?} index={index:?}: {reason} (not materialized; no full-file SHA)",
@@ -2640,6 +2770,7 @@ fn copy_stack_with_stage(
     reserve_cached_with_stage(&mut output, source.len(), prepared_stage.as_deref_mut())?;
     for entry in source {
         output.push(FontFamily {
+            authored_selection: entry.authored_selection.clone(),
             kind: match &entry.kind {
                 FontFamilyKind::Named(name) => {
                     let mut retained = String::new();
@@ -3081,7 +3212,19 @@ fn shape_retained_run(
 )]
 fn discover_indexed_files(
     roots: &[SourceRoot],
+    prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<Vec<index::IndexedFontFile>, FontError> {
+    discover_indexed_files_for(roots, prepared_stage, false)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "ordered source discovery and local-failure recording"
+)]
+fn discover_indexed_files_for(
+    roots: &[SourceRoot],
     mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+    include_variants: bool,
 ) -> Result<Vec<index::IndexedFontFile>, FontError> {
     let mut discovered = Vec::new();
     for root in roots {
@@ -3206,11 +3349,21 @@ fn discover_indexed_files(
         prepared_stage.as_deref_mut(),
     )?;
     for record in discovered {
-        retained.push(index::index_file(
+        let indexed = match index::index_file(
             record.root_ordinal,
-            record.path,
+            record.path.clone(),
+            include_variants,
             prepared_stage.as_deref_mut(),
-        )?);
+        ) {
+            Ok(indexed) => indexed,
+            Err(error) if error.local_source_failure() => index::IndexedFontFile::unavailable(
+                record.root_ordinal,
+                record.path,
+                error.to_string(),
+            ),
+            Err(error) => return Err(error),
+        };
+        retained.push(indexed);
     }
     Ok(retained)
 }
@@ -3353,6 +3506,7 @@ fn reserve_family_stack_names(
 ) -> Result<(), FontError> {
     for preference in source {
         retained.push(FontFamily {
+            authored_selection: preference.authored_selection.clone(),
             kind: match &preference.kind {
                 FontFamilyKind::Named(name) => {
                     let mut reserved = String::new();
@@ -4216,6 +4370,7 @@ mod tests {
 
     mod admission;
     mod loading;
+    mod query;
 
     struct Outline(usize);
     impl ttf_parser::OutlineBuilder for Outline {

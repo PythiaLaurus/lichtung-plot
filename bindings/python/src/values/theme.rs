@@ -1,9 +1,8 @@
 //! Complete native appearance values and immutable component derivation.
 
 use lichtung_plot as core;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
 
 use super::{is_omitted, omitted};
 use crate::native_error;
@@ -334,154 +333,6 @@ impl PyOpaqueColor {
     }
 }
 
-fn generic_family(value: &str) -> PyResult<core::text::GenericFontFamily> {
-    match value {
-        "serif" => Ok(core::text::GenericFontFamily::Serif),
-        "sans_serif" => Ok(core::text::GenericFontFamily::SansSerif),
-        "monospace" => Ok(core::text::GenericFontFamily::Monospace),
-        _ => Err(PyValueError::new_err(
-            "generic_family must be 'serif', 'sans_serif', or 'monospace'",
-        )),
-    }
-}
-
-fn generic_family_name(value: core::text::GenericFontFamily) -> &'static str {
-    match value {
-        core::text::GenericFontFamily::Serif => "serif",
-        core::text::GenericFontFamily::SansSerif => "sans_serif",
-        core::text::GenericFontFamily::Monospace => "monospace",
-    }
-}
-
-#[pyclass(
-    name = "FontFamily",
-    module = "lichtung_plot.text",
-    frozen,
-    eq,
-    skip_from_py_object
-)]
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct PyFontFamily {
-    pub(crate) native: core::text::FontFamily,
-}
-
-impl PyFontFamily {
-    fn from_parts(name: Option<String>, generic: Option<String>) -> PyResult<Self> {
-        let native = match (name, generic) {
-            (Some(name), None) => core::text::FontFamily::named(name).map_err(native_error)?,
-            (None, Some(generic)) => core::text::FontFamily::generic(generic_family(&generic)?),
-            _ => {
-                return Err(PyTypeError::new_err(
-                    "FontFamily requires exactly one of name and generic_family",
-                ))
-            }
-        };
-        Ok(Self { native })
-    }
-}
-
-#[pymethods]
-impl PyFontFamily {
-    #[new]
-    #[pyo3(signature = (name = None, *, generic_family = None))]
-    fn new(name: Option<String>, generic_family: Option<String>) -> PyResult<Self> {
-        Self::from_parts(name, generic_family)
-    }
-
-    #[getter]
-    fn name(&self) -> Option<&str> {
-        self.native.name()
-    }
-
-    #[getter]
-    fn generic_family(&self) -> Option<&'static str> {
-        self.native.generic_family().map(generic_family_name)
-    }
-
-    #[pyo3(signature = (*, name = omitted(), generic_family = omitted()),
-        text_signature = "($self, *, name=..., generic_family=...)")]
-    fn copy_with(
-        &self,
-        py: Python<'_>,
-        name: Py<PyAny>,
-        generic_family: Py<PyAny>,
-    ) -> PyResult<Self> {
-        let name = &name.into_bound(py);
-        let generic_family = &generic_family.into_bound(py);
-        Self::from_parts(
-            if is_omitted(name) {
-                self.native.name().map(str::to_owned)
-            } else {
-                name.extract()?
-            },
-            if is_omitted(generic_family) {
-                self.generic_family().map(str::to_owned)
-            } else {
-                generic_family.extract()?
-            },
-        )
-    }
-}
-
-#[pyclass(
-    name = "FontStack",
-    module = "lichtung_plot.text",
-    frozen,
-    eq,
-    skip_from_py_object
-)]
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct PyFontStack {
-    pub(crate) native: core::text::FontStack,
-}
-
-impl PyFontStack {
-    fn from_bound(families: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let families: Vec<PyRef<'_, PyFontFamily>> = families.extract()?;
-        Ok(Self {
-            native: core::text::FontStack::new(families.iter().map(|family| family.native.clone()))
-                .map_err(native_error)?,
-        })
-    }
-}
-
-#[pymethods]
-impl PyFontStack {
-    #[new]
-    fn new(families: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::from_bound(families)
-    }
-
-    #[getter]
-    fn families<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let families = self
-            .native
-            .families()
-            .iter()
-            .map(|native| {
-                Py::new(
-                    py,
-                    PyFontFamily {
-                        native: native.clone(),
-                    },
-                )
-            })
-            .collect::<PyResult<Vec<_>>>()?;
-        PyTuple::new(py, families)
-    }
-
-    #[pyo3(signature = (*, families = omitted()),
-        text_signature = "($self, *, families=...)")]
-    fn copy_with(&self, py: Python<'_>, families: Py<PyAny>) -> PyResult<Self> {
-        let families = &families.into_bound(py);
-        if is_omitted(families) {
-            Ok(self.clone())
-        } else {
-            Self::from_bound(families)
-        }
-    }
-}
-
 #[pyclass(
     name = "RelativeSpacing",
     module = "lichtung_plot.layout",
@@ -563,17 +414,16 @@ pub(crate) struct PyTextTheme {
 #[pymethods]
 impl PyTextTheme {
     #[new]
-    #[pyo3(signature = (*, stack, color, font_size, weight, line_height))]
+    #[pyo3(signature = (*, family, color, font_size, weight, line_height))]
     fn new(
-        stack: PyRef<'_, PyFontStack>,
+        family: &Bound<'_, PyAny>,
         color: PyRef<'_, PyColor>,
         font_size: f64,
         weight: &str,
         line_height: f64,
     ) -> PyResult<Self> {
-        let native_stack = stack.native.clone();
+        let native_stack = super::font::font_stack(family)?;
         let native_color = color.native;
-        drop(stack);
         drop(color);
         Ok(Self {
             native: core::theme::TextTheme::new(
@@ -588,10 +438,13 @@ impl PyTextTheme {
     }
 
     #[getter]
-    fn stack(&self) -> PyFontStack {
-        PyFontStack {
-            native: self.native.get_stack().clone(),
-        }
+    fn family(&self) -> Vec<String> {
+        self.native
+            .get_stack()
+            .families()
+            .iter()
+            .map(core::text::FontFamily::selection)
+            .collect()
     }
 
     #[getter]
@@ -616,26 +469,26 @@ impl PyTextTheme {
         self.native.get_line_height()
     }
 
-    #[pyo3(signature = (*, stack = omitted(), color = omitted(), font_size = omitted(), weight = omitted(), line_height = omitted()),
-        text_signature = "($self, *, stack=..., color=..., font_size=..., weight=..., line_height=...)")]
+    #[pyo3(signature = (*, family = omitted(), color = omitted(), font_size = omitted(), weight = omitted(), line_height = omitted()),
+        text_signature = "($self, *, family=..., color=..., font_size=..., weight=..., line_height=...)")]
     fn copy_with(
         &self,
         py: Python<'_>,
-        stack: Py<PyAny>,
+        family: Py<PyAny>,
         color: Py<PyAny>,
         font_size: Py<PyAny>,
         weight: Py<PyAny>,
         line_height: Py<PyAny>,
     ) -> PyResult<Self> {
-        let stack = &stack.into_bound(py);
+        let family = &family.into_bound(py);
         let color = &color.into_bound(py);
         let font_size = &font_size.into_bound(py);
         let weight = &weight.into_bound(py);
         let line_height = &line_height.into_bound(py);
-        let stack = if is_omitted(stack) {
+        let stack = if is_omitted(family) {
             self.native.get_stack().clone()
         } else {
-            stack.extract::<PyRef<'_, PyFontStack>>()?.native.clone()
+            super::font::font_stack(family)?
         };
         let color = if is_omitted(color) {
             self.native.get_color()
@@ -926,6 +779,19 @@ impl PyTheme {
             .unbind())
     }
 
+    /// Set one ordered preference list in every native text role.
+    fn with_font_family(&self, family: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let stack = super::font::font_stack(family)?;
+        Ok(Self {
+            native: self
+                .native
+                .customize()
+                .font_stack(stack)
+                .and_then(core::theme::ThemeBuilder::build)
+                .map_err(native_error)?,
+        })
+    }
+
     /// Start with publication appearance and replace supplied complete components.
     #[new]
     #[pyo3(signature = (*, typography = omitted(), surfaces = omitted(), axes = omitted(),
@@ -1097,8 +963,6 @@ impl PyTheme {
 pub(super) fn register_components(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyColor>()?;
     m.add_class::<PyOpaqueColor>()?;
-    m.add_class::<PyFontFamily>()?;
-    m.add_class::<PyFontStack>()?;
     m.add_class::<PyRelativeSpacing>()?;
     m.add_class::<PyRootTextRoles>()?;
     m.add_class::<PyAxisTextRoles>()?;

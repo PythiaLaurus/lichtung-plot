@@ -157,6 +157,14 @@ name remains one quoted literal, never an expression or implicit generic.
 `FontStack::new` requires nonempty ordered entries and retains duplicates. No raw
 CSS input parser or global default-font sentinel is public.
 
+`FontFamily::parse_selection` and `selection` convert one copyable selection
+to and from the typed preference. Unquoted serif, sans-serif and monospace
+are ASCII case-insensitive generics. A double-quoted selection is one literal
+family, with reversible escaped quotes and backslashes. A comma is not a list
+separator. Python text styles take `family=str | list[str]`; inspection returns
+a fresh list preserving the original selections. `Theme.with_font_family`
+replaces preferences in all eighteen roles in one immutable value.
+
 Every built-in role uses the typed order Noto Sans, Noto Sans CJK SC, DejaVu Sans,
 Liberation Sans, Arial, generic SansSerif. Callers obtain a built-in stack through
 its complete text role. Matching/candidate order, same-byte retention, used-role

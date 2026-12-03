@@ -88,3 +88,66 @@ def test_full_layout_publication_uses_fit_overflow_and_preserves_authored_source
     reached = authored.copy_with(layout=layout.copy_with(overflow=bad_marker))
     with pytest.raises(DataError, match="ellipsis marker.*U\\+0009"):
         plot.copy().title(reached).svg(tmp_path / "reached-marker.svg", preserve_text=True)
+
+
+def test_font_selections_are_original_ordered_values_and_discovery_is_native(tmp_path):
+    from lichtung_plot.text import check_fonts, font_families
+    import lichtung_plot.text as text
+
+    original = Theme.publication()
+    selections = ['"serif"', "SERIF", '"serif"', '"A \\"quoted\\" \\\\ family"']
+    style = original.typography.root.title.copy_with(family=selections)
+    assert style.family == selections
+    returned = style.family
+    returned.clear()
+    assert style.family == selections
+    assert style.copy_with(font_size=15).family == selections
+    assert style.copy_with(family="sans-serif").family == ["sans-serif"]
+    assert not hasattr(text, "FontFamily")
+    assert not hasattr(text, "FontStack")
+    with pytest.raises(TypeError):
+        style.copy_with(stack=[])
+    for bad in ([], "", '"broken', '"bad\\z"'):
+        with pytest.raises(DataError):
+            style.copy_with(family=bad)
+    with pytest.raises(TypeError):
+        style.copy_with(family=("Arial",))
+    for args, kwargs in [((), {}), (("serif",), {"all": True})]:
+        with pytest.raises(TypeError):
+            check_fonts(*args, **kwargs)
+    with pytest.raises(DataError):
+        check_fonts([])
+
+    names = font_families()
+    assert names and len(names) == len(set(names))
+    reports = check_fonts(["SERIF", '"serif"', "sans-serif", "Lichtung Nonexistent 8e6b76e"])
+    assert [report.requested for report in reports] == ["SERIF", '"serif"', "sans-serif", "Lichtung Nonexistent 8e6b76e"]
+    assert reports[-1].discovery in ("not_found", "undetermined")
+    assert reports[-1].support == "not_checked"
+    assert not reports[-1].variants
+    # The mapped name, not a fuzzy substitute for the literal name, is checked.
+    for report in reports:
+        if report.discovery == "found":
+            assert report.family in names
+            identities = [(variant.style, variant.weight, variant.width) for variant in report.variants]
+            assert len(identities) == len(set(identities))
+            for variant in report.variants:
+                assert variant.supported == (variant.reason is None)
+        else:
+            assert report.family is None
+
+    # The explicit all scope returns the same actual literal family inventory.
+    all_reports = check_fonts(all=True)
+    assert [report.requested for report in all_reports] == names
+    usable = next((report for report in reports[:3] if any(variant.supported for variant in report.variants)), None)
+    if usable is None:
+        usable = next(report for report in all_reports if any(variant.supported for variant in report.variants))
+    preferences = [usable.family, *original.typography.root.title.family]
+    themed = original.with_font_family(preferences)
+    assert themed.typography.root.title.family == preferences
+    assert themed.typography.axes.tick_label.family == preferences
+    assert themed.typography.annotations.significance_label.family == preferences
+    assert original.typography.root.title.family != themed.typography.root.title.family
+    out = tmp_path / "font-preferences.svg"
+    scatter(x=[0, 1], y=[2, 3]).theme(themed).title("Font check").svg(out, preserve_text=True)
+    assert out.is_file()

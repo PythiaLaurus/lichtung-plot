@@ -8,6 +8,7 @@ from .data import (ArrayElementType, DurationUnit, EstimateStatus, BindingSelect
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import MarginalRegion
 from .elements import LayerSlot, SignificanceMark
+from .text import FontDiscovery, FontStyle, FontSupport
 from .plots import PlotKind
 
 __all__: list[str] = [
@@ -90,8 +91,11 @@ __all__: list[str] = [
     "AlphaValues",
     "_AlphaEncoding",
     "OpaqueColor",
-    "FontFamily",
-    "FontStack",
+    "FontFamilyReport",
+    "FontVariantReport",
+    "FontSourceIssue",
+    "font_families",
+    "check_fonts",
     "RelativeSpacing",
     "RootTextRoles",
     "AxisTextRoles",
@@ -210,7 +214,6 @@ _Path = str | bytes | PathLike[str] | PathLike[bytes]
 _Text = str | Text
 _Alignment = Literal["start", "center", "end"]
 _Weight = Literal["normal", "semibold", "bold"]
-_GenericFamily = Literal["serif", "sans_serif", "monospace"]
 _Direction = Literal["auto", "left_to_right", "right_to_left"]
 _FitPriority = Literal["content_first", "preferred_size_first"]
 _RotationMode = Literal["rotate_about_anchor", "align_after_rotation"]
@@ -915,27 +918,54 @@ class OpaqueColor:
     ) -> OpaqueColor: ...
 
 @final
-class FontFamily:
-    @overload
-    def __new__(cls, name: str, *, generic_family: None = None) -> FontFamily: ...
-    @overload
-    def __new__(
-        cls, name: None = None, *, generic_family: _GenericFamily
-    ) -> FontFamily: ...
+class FontFamilyReport:
+    def __new__(cls, _unavailable: NoReturn, /) -> FontFamilyReport: ...
+    @property
+    def requested(self) -> str: ...
+    @property
+    def family(self) -> str | None: ...
+    @property
+    def discovery(self) -> FontDiscovery: ...
+    @property
+    def support(self) -> FontSupport: ...
+    @property
+    def variants(self) -> list[FontVariantReport]: ...
+    @property
+    def source_issues(self) -> list[FontSourceIssue]: ...
+    @property
+    def reason(self) -> str | None: ...
+
+@final
+class FontVariantReport:
+    def __new__(cls, _unavailable: NoReturn, /) -> FontVariantReport: ...
+    @property
+    def style(self) -> FontStyle: ...
+    @property
+    def weight(self) -> int: ...
+    @property
+    def width(self) -> int: ...
     @property
     def name(self) -> str | None: ...
     @property
-    def generic_family(self) -> _GenericFamily | None: ...
-    def copy_with(
-        self, *, name: str | None = ..., generic_family: _GenericFamily | None = ...
-    ) -> FontFamily: ...
+    def supported(self) -> bool: ...
+    @property
+    def reason(self) -> str | None: ...
 
 @final
-class FontStack:
-    def __new__(cls, families: Sequence[FontFamily]) -> FontStack: ...
+class FontSourceIssue:
+    def __new__(cls, _unavailable: NoReturn, /) -> FontSourceIssue: ...
     @property
-    def families(self) -> tuple[FontFamily, ...]: ...
-    def copy_with(self, *, families: Sequence[FontFamily] = ...) -> FontStack: ...
+    def path(self) -> str: ...
+    @property
+    def face_index(self) -> int | None: ...
+    @property
+    def reason(self) -> str: ...
+
+def font_families() -> list[str]: ...
+@overload
+def check_fonts(families: str | list[str], *, all: Literal[False] = False) -> list[FontFamilyReport]: ...
+@overload
+def check_fonts(*, all: Literal[True]) -> list[FontFamilyReport]: ...
 
 @final
 class RelativeSpacing:
@@ -951,14 +981,14 @@ class TextTheme:
     def __new__(
         cls,
         *,
-        stack: FontStack,
+        family: str | list[str],
         color: Color,
         font_size: float,
         weight: _Weight,
         line_height: float,
     ) -> TextTheme: ...
     @property
-    def stack(self) -> FontStack: ...
+    def family(self) -> list[str]: ...
     @property
     def color(self) -> Color: ...
     @property
@@ -970,7 +1000,7 @@ class TextTheme:
     def copy_with(
         self,
         *,
-        stack: FontStack = ...,
+        family: str | list[str] = ...,
         color: Color = ...,
         font_size: float = ...,
         weight: _Weight = ...,
@@ -1131,6 +1161,7 @@ class SurfaceTheme:
 
 @final
 class Theme:
+    def with_font_family(self, family: str | list[str]) -> Theme: ...
     @staticmethod
     def context(theme: Theme) -> ContextManager[None]: ...
     def __new__(

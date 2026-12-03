@@ -2,6 +2,7 @@
 
 mod alpha;
 pub(crate) mod data;
+mod font;
 mod histogram;
 mod labels;
 pub(crate) mod numeric;
@@ -58,6 +59,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyLabels>()?;
     m.add_class::<PyTextTheme>()?;
     theme::register_components(m)?;
+    font::register(m)?;
     m.add_class::<PyText>()?;
     m.add_class::<PyTextLayout>()?;
     text::register_components(m)?;
