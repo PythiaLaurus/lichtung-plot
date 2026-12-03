@@ -395,7 +395,7 @@ impl ContinuousColors {
                 push(GradientStop::new(offset, self.color(value)?.as_rgb()))?;
             }
         }
-        crate::data::source::sort_source_by(&mut candidates, |left, right| left.0.cmp(&right.0));
+        crate::data::source::sort_source_by(&mut candidates, |left, right| left.0.cmp(&right.0))?;
         let mut selected = Vec::new();
         crate::data::source::reserve_source(&mut selected, candidates.len())?;
         let mut previous = None;
@@ -418,6 +418,7 @@ impl ContinuousColors {
 }
 
 fn reserve<T>(values: &mut Vec<T>, count: usize) -> Result<(), Error> {
+    crate::operation::vector(values, count)?;
     values
         .try_reserve_exact(count)
         .map_err(|_| Error::Render("cannot reserve resolved color map".into()))

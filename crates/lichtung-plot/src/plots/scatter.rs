@@ -322,7 +322,7 @@ impl PreparedScatter {
         ))?;
         crate::data::source::sort_source_by(&mut order, |a, b| {
             (ranks[*a], *a).cmp(&(ranks[*b], *b))
-        });
+        })?;
         Ok(order)
     }
 

@@ -62,7 +62,11 @@ impl Function {
         Self(Arc::new(function))
     }
     fn call(&self, context: &TickContext<'_>) -> Result<TickPositions> {
-        self.0(context)
+        crate::operation::checkpoint()?;
+        crate::operation::work(1)?;
+        let result = crate::operation::external(|| self.0(context))?;
+        crate::operation::checkpoint()?;
+        Ok(result)
     }
 }
 impl std::fmt::Debug for Function {
@@ -104,22 +108,26 @@ impl PositionTable {
     }
 
     pub(crate) fn materialize(
-        &mut self,
+        table: &std::sync::Mutex<Self>,
         policy: &crate::coordinates::TickGeneration,
         view: View,
     ) -> Result<Arc<TickPositions>> {
-        if self.sealed {
+        let synchronized = table
+            .lock()
+            .map_err(|_| crate::Error::Render("position table synchronization failed".into()))?;
+        if synchronized.sealed {
             return Err(crate::Error::Render(
                 "tick positions requested after final root sealing".into(),
             ));
         }
-        if let Some(entry) = self
+        if let Some(entry) = synchronized
             .entries
             .iter()
             .find(|entry| entry.policy == *policy && entry.view == view)
         {
             return Ok(entry.result.clone());
         }
+        drop(synchronized);
         let function = policy
             .position_function()
             .ok_or_else(|| crate::Error::Render("position source lacks its function".into()))?;
@@ -132,8 +140,11 @@ impl PositionTable {
             })
             .map_err(|error| contextual(error, &view))?;
         let result = crate::data::source::source_arc(result)?;
-        crate::data::source::reserve_source(&mut self.entries, 1)?;
-        self.entries.push(Entry {
+        let mut synchronized = table
+            .lock()
+            .map_err(|_| crate::Error::Render("position table synchronization failed".into()))?;
+        crate::data::source::reserve_source(&mut synchronized.entries, 1)?;
+        synchronized.entries.push(Entry {
             policy: policy.clone(),
             view,
             result: result.clone(),

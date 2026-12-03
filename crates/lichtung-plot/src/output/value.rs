@@ -5,6 +5,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::errors::OperationPhase;
+use crate::operation::{self, OperationOptions};
 use crate::scene::RenderedScene;
 use crate::{
     output::{PngCompression, PngOptions, PngSizing},
@@ -78,19 +80,48 @@ impl Output {
     /// preserved exactly; otherwise `.svg` is appended without interpreting an
     /// existing extension.
     pub fn svg(&self, path: impl AsRef<Path>) -> Result<Self, Error> {
-        let bytes = self.scene.svg_with_text_as_paths()?;
-        let path = complete_suffix(path.as_ref(), ".svg")?;
-        crate::orchestrator::write_atomic(&path, &bytes)?;
-        Ok(self.clone())
+        self.svg_with_operation(path, &OperationOptions::default())
+    }
+
+    /// Publish outlined SVG under the supplied operation options.
+    pub fn svg_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &OperationOptions,
+    ) -> Result<Self, Error> {
+        operation::run(options, || self.publish_svg(path, false))
     }
 
     /// Publish SVG with selectable and searchable text atomically.
     ///
-    /// After borrowing the canonical SVG bytes, the final native filename is
-    /// completed with `.svg` using the literal rule documented on [`Output`].
+    /// The final filename is completed with `.svg` using the literal
+    /// suffix rule documented on [`Output`].
     pub fn svg_preserve_text(&self, path: impl AsRef<Path>) -> Result<Self, Error> {
-        let bytes = self.scene.svg_bytes();
-        let path = complete_suffix(path.as_ref(), ".svg")?;
+        self.svg_preserve_text_with_operation(path, &OperationOptions::default())
+    }
+
+    /// Publish selectable-text SVG under the supplied operation options.
+    pub fn svg_preserve_text_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &OperationOptions,
+    ) -> Result<Self, Error> {
+        operation::run(options, || self.publish_svg(path, true))
+    }
+
+    pub(crate) fn publish_svg(
+        &self,
+        path: impl AsRef<Path>,
+        preserve_text: bool,
+    ) -> Result<Self, Error> {
+        operation::phase(OperationPhase::Write)?;
+        let bytes = if preserve_text {
+            self.scene.svg_bytes()
+        } else {
+            self.scene.outlined_svg_bytes()?
+        };
+        operation::checkpoint()?;
+        let path = operation::external(|| complete_suffix(path.as_ref(), ".svg"))?;
         crate::orchestrator::write_atomic(&path, bytes)?;
         Ok(self.clone())
     }
@@ -100,7 +131,16 @@ impl Output {
     /// The final native filename is completed with `.png` by
     /// [`Output::png_with_options`] after rasterization succeeds.
     pub fn png(&self, path: impl AsRef<Path>) -> Result<Self, Error> {
-        self.png_with_options(path, PngOptions::default())
+        self.png_with_operation(path, &OperationOptions::default())
+    }
+
+    /// Publish default PNG with the supplied operation options.
+    pub fn png_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &OperationOptions,
+    ) -> Result<Self, Error> {
+        self.png_with_options_with_operation(path, PngOptions::default(), options)
     }
 
     /// Publish a source-sized balanced-compression PNG without density metadata.
@@ -108,12 +148,22 @@ impl Output {
     /// The final native filename is completed with `.png` by
     /// [`Output::png_with_options`] after rasterization succeeds.
     pub fn png_preview(&self, path: impl AsRef<Path>) -> Result<Self, Error> {
-        self.png_with_options(
+        self.png_preview_with_operation(path, &OperationOptions::default())
+    }
+
+    /// Publish source-sized PNG with the supplied operation options.
+    pub fn png_preview_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &OperationOptions,
+    ) -> Result<Self, Error> {
+        self.png_with_options_with_operation(
             path,
             PngOptions {
                 sizing: PngSizing::Source,
                 compression: PngCompression::Balanced,
             },
+            options,
         )
     }
 
@@ -128,8 +178,28 @@ impl Output {
         path: impl AsRef<Path>,
         options: PngOptions,
     ) -> Result<Self, Error> {
-        let bytes = self.scene.png_bytes(&options)?;
-        let path = complete_suffix(path.as_ref(), ".png")?;
+        self.png_with_options_with_operation(path, options, &OperationOptions::default())
+    }
+
+    /// Publish PNG under both device options and per-call resource limits.
+    pub fn png_with_options_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: PngOptions,
+        operation: &OperationOptions,
+    ) -> Result<Self, Error> {
+        operation::run(operation, || self.publish_png(path, &options))
+    }
+
+    pub(crate) fn publish_png(
+        &self,
+        path: impl AsRef<Path>,
+        options: &PngOptions,
+    ) -> Result<Self, Error> {
+        operation::phase(OperationPhase::Write)?;
+        let bytes = self.scene.png_bytes(options)?;
+        operation::checkpoint()?;
+        let path = operation::external(|| complete_suffix(path.as_ref(), ".png"))?;
         crate::orchestrator::write_atomic(&path, &bytes)?;
         Ok(self.clone())
     }

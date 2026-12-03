@@ -210,21 +210,39 @@ fn catalog(include_variants: bool) -> Result<CanonicalFontCore, FontError> {
     )
 }
 
-pub(super) fn families(core: &CanonicalFontCore) -> BTreeMap<String, FontFamily> {
+pub(super) fn families(core: &CanonicalFontCore) -> crate::Result<BTreeMap<String, FontFamily>> {
     let mut names = BTreeMap::new();
     for file in &core.index {
+        crate::operation::checkpoint()?;
         for name in file.faces.iter().flat_map(|face| &face.names) {
+            crate::operation::work(1)?;
             if let Ok(family) = FontFamily::named(&name.value) {
                 names.entry(name.folded.clone()).or_insert(family);
             }
         }
     }
-    names
+    Ok(names)
 }
 
 /// List the actual selectable literal families discovered on the current host.
 /// This performs discovery only, without glyph probes or font admission.
 pub fn font_families() -> crate::Result<Vec<String>> {
+    font_families_with_operation(&crate::operation::OperationOptions::default())
+}
+
+/// Discover actual font families using this call's operation options.
+pub fn font_families_with_operation(
+    options: &crate::operation::OperationOptions,
+) -> crate::Result<Vec<String>> {
+    crate::operation::run(options, || {
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let families = font_families_in_operation()?;
+        crate::operation::checkpoint()?;
+        Ok(families)
+    })
+}
+
+fn font_families_in_operation() -> crate::Result<Vec<String>> {
     let core = catalog(false).map_err(crate::Error::from)?;
     if let Some(reason) = core
         .index
@@ -234,10 +252,11 @@ pub fn font_families() -> crate::Result<Vec<String>> {
         // A list has no source-issue channel for an incomplete discovery.
         return Err(crate::Error::Render(reason.clone().into()));
     }
-    Ok(families(&core)
-        .into_values()
-        .map(|family| family.selection())
-        .collect())
+    crate::data::source::collect_source(
+        families(&core)?
+            .into_values()
+            .map(|family| Ok(family.selection())),
+    )
 }
 
 /// Check explicitly selected families, or all discovered literal families,
@@ -248,7 +267,29 @@ where
     S: TryInto<FontScope>,
     S::Error: Into<crate::Error>,
 {
+    check_fonts_with_operation(scope, &crate::operation::OperationOptions::default())
+}
+
+/// Check font support using this call's operation options.
+pub fn check_fonts_with_operation<S>(
+    scope: S,
+    options: &crate::operation::OperationOptions,
+) -> crate::Result<Vec<FontFamilyReport>>
+where
+    S: TryInto<FontScope>,
+    S::Error: Into<crate::Error>,
+{
+    // Convert an external scope before entering the operation.
     let scope = scope.try_into().map_err(Into::into)?;
+    crate::operation::run(options, || {
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let reports = check_fonts_in_operation(scope)?;
+        crate::operation::checkpoint()?;
+        Ok(reports)
+    })
+}
+
+fn check_fonts_in_operation(scope: FontScope) -> crate::Result<Vec<FontFamilyReport>> {
     if matches!(&scope, FontScope::Selected(families) if families.is_empty()) {
         return Err(crate::Error::Data(
             "font check requires at least one selected family".into(),
@@ -262,7 +303,7 @@ pub(super) fn check_catalog(
     core: &mut CanonicalFontCore,
     scope: FontScope,
 ) -> crate::Result<Vec<FontFamilyReport>> {
-    let names = families(core);
+    let names = families(core)?;
     let selected = match scope {
         FontScope::Selected(families) => families,
         FontScope::All => {
@@ -281,6 +322,8 @@ pub(super) fn check_catalog(
 
     let mut resolved = Vec::new();
     for family in &selected {
+        crate::operation::checkpoint()?;
+        crate::operation::work(1)?;
         let stack = FontStack::new([family.clone()])?;
         let mut name = Vec::new();
         resolve_stack_names_into(
@@ -301,6 +344,7 @@ pub(super) fn check_catalog(
         .iter()
         .zip(&resolved)
         .map(|(request, name)| {
+            crate::operation::checkpoint()?;
             family_report(core, request, name, names.get(name)).map_err(crate::Error::from)
         })
         .collect()

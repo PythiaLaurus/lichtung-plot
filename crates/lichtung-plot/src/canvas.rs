@@ -870,13 +870,33 @@ impl Canvas {
     /// representability preflight, channel and interval contracts, shared legend
     /// compatibility, and nested self-managed plot restrictions.
     pub fn preflight(&self) -> Result<(), Error> {
-        self.preflight_plan().map(drop)
+        self.preflight_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Preflight the composed canvas using this call's operation options.
+    pub fn preflight_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<(), Error> {
+        crate::operation::run(options, || self.preflight_plan().map(drop))
     }
 
     /// Prepare and freeze one complete composed scene without creating a file.
     ///
     /// The returned output owns all resources needed for repeated publication.
     pub fn render(&self) -> Result<Output, Error> {
+        self.render_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Freeze the composed canvas using this call's operation options.
+    pub fn render_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Output, Error> {
+        crate::operation::run(options, || self.freeze())
+    }
+
+    fn freeze(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
         Ok(Output::new(crate::orchestrator::render_scene(
@@ -884,28 +904,72 @@ impl Canvas {
         )?))
     }
 
-    /// Render once, publish an outlined SVG, and return a reusable output.
+    /// Render the composed canvas once and publish an outlined SVG.
+    /// Each call performs a new render and returns a reusable frozen output.
     /// The output filename is completed with `.svg` after conversion.
     pub fn svg(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        self.render()?.svg(path)
+        self.svg_with_operation(path, &crate::operation::OperationOptions::default())
+    }
+
+    /// Render and publish SVG using this call's operation options.
+    pub fn svg_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Output, Error> {
+        crate::operation::run(options, || self.freeze()?.publish_svg(path, false))
     }
 
     /// Render once, publish SVG with selectable text, and return a reusable output.
     /// The output filename is completed with `.svg` after rendering.
     pub fn svg_preserve_text(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        self.render()?.svg_preserve_text(path)
+        self.svg_preserve_text_with_operation(path, &crate::operation::OperationOptions::default())
+    }
+
+    /// Render and publish SVG using this call's operation options.
+    pub fn svg_preserve_text_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Output, Error> {
+        crate::operation::run(options, || self.freeze()?.publish_svg(path, true))
     }
 
     /// Render once, publish a balanced 300-DPI PNG, and return a reusable output.
     /// The output filename is completed with `.png` after rasterization.
     pub fn png(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        self.render()?.png(path)
+        self.png_with_operation(path, &crate::operation::OperationOptions::default())
+    }
+
+    /// Render and publish PNG using this call's operation options.
+    pub fn png_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Output, Error> {
+        self.png_with_options_with_operation(path, crate::output::PngOptions::default(), options)
     }
 
     /// Render once, publish a balanced source-sized PNG without density metadata.
     /// The output filename is completed with `.png` after rasterization.
     pub fn png_preview(&self, path: impl AsRef<Path>) -> Result<Output, Error> {
-        self.render()?.png_preview(path)
+        self.png_preview_with_operation(path, &crate::operation::OperationOptions::default())
+    }
+
+    /// Render and publish PNG using this call's operation options.
+    pub fn png_preview_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Output, Error> {
+        self.png_with_options_with_operation(
+            path,
+            crate::output::PngOptions {
+                sizing: crate::output::PngSizing::Source,
+                compression: crate::output::PngCompression::Balanced,
+            },
+            options,
+        )
     }
 
     /// Render once and publish a PNG using the exact caller-provided options.
@@ -915,7 +979,21 @@ impl Canvas {
         path: impl AsRef<Path>,
         options: crate::output::PngOptions,
     ) -> Result<Output, Error> {
-        self.render()?.png_with_options(path, options)
+        self.png_with_options_with_operation(
+            path,
+            options,
+            &crate::operation::OperationOptions::default(),
+        )
+    }
+
+    /// Render and publish PNG with device options and a single operation budget.
+    pub fn png_with_options_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: crate::output::PngOptions,
+        operation: &crate::operation::OperationOptions,
+    ) -> Result<Output, Error> {
+        crate::operation::run(operation, || self.freeze()?.publish_png(path, &options))
     }
 
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {

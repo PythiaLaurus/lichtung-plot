@@ -296,7 +296,7 @@ impl PreparedLine {
                     .unwrap_or(index)
             };
             (key(*a), *a).cmp(&(key(*b), *b))
-        });
+        })?;
         Ok(order)
     }
 
@@ -581,7 +581,7 @@ impl PreparedLine {
                     .cmp(&channels.rows[*b].group)
                     .then_with(|| normalized(*a).total_cmp(&normalized(*b)))
                     .then_with(|| a.cmp(b))
-            });
+            })?;
 
             if let Some(row) = rows
                 .windows(2)
@@ -693,7 +693,7 @@ impl PreparedLine {
                 })
             }))?;
             if kind != PlotKind::LinePath {
-                crate::data::source::sort_source_by(&mut points, |a, b| a.x.total_cmp(&b.x));
+                crate::data::source::sort_source_by(&mut points, |a, b| a.x.total_cmp(&b.x))?;
 
                 if kind == PlotKind::Line && points.windows(2).any(|pair| pair[0].x == pair[1].x) {
                     return Err(Error::Data(
@@ -950,7 +950,7 @@ fn project(
                     (bits(point.x), bits(point.y), index)
                 };
                 key(*a).cmp(&key(*b))
-            });
+            })?;
 
             for pair in indices.windows(2) {
                 let (a, b) = (pair[0], pair[1]);

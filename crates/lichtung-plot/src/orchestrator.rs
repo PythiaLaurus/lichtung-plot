@@ -41,7 +41,17 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///
     /// Returns an error when preparation, measurement or validating replay fails.
     pub fn preflight(&self) -> Result<(), Error> {
-        plan_scene(root::RootSource::Plot(self.description())).map(|_| ())
+        self.preflight_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Preflight using the cancellation and resource limits of this call.
+    pub fn preflight_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<(), Error> {
+        crate::operation::run(options, || {
+            plan_scene(root::RootSource::Plot(self.description())).map(drop)
+        })
     }
 
     #[cfg(test)]

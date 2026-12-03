@@ -377,7 +377,7 @@ impl GeometrySnapshot {
 
         let points = backend::validate_polygon_points(points)?;
         let style = super::primitives::CanonicalFillStyle::new(style)?;
-        let ring = polygon_ring(&points);
+        let ring = polygon_ring(&points)?;
         let fill = (style.color.get_alpha() > 0.0 && polygon_has_positive_area(&ring)?)
             .then(|| GeometryBox::from_canonical_points(&ring, 0))
             .transpose()?
@@ -1068,8 +1068,9 @@ pub(crate) fn planned_text_ink_bounds(
         .and_then(|bounds| bounds.clipped(clip))
 }
 
-fn polygon_ring(points: &[CanonicalPoint]) -> Vec<CanonicalPoint> {
-    let mut ring = Vec::with_capacity(points.len());
+fn polygon_ring(points: &[CanonicalPoint]) -> Result<Vec<CanonicalPoint>, Error> {
+    let mut ring = Vec::new();
+    crate::data::source::reserve_source(&mut ring, points.len())?;
     for point in points {
         if ring.last() != Some(point) {
             ring.push(*point);
@@ -1078,7 +1079,7 @@ fn polygon_ring(points: &[CanonicalPoint]) -> Vec<CanonicalPoint> {
     if ring.len() > 1 && ring.first() == ring.last() {
         ring.pop();
     }
-    ring
+    Ok(ring)
 }
 
 fn polygon_has_positive_area(points: &[CanonicalPoint]) -> Result<bool, Error> {
@@ -1134,6 +1135,7 @@ fn polygon_has_positive_area(points: &[CanonicalPoint]) -> Result<bool, Error> {
         let events = line_events
             .entry((direction_x, direction_y, line))
             .or_default();
+        crate::data::source::reserve_source(events, 2)?;
         events.push((low, direction));
         events.push((high, -direction));
     }
@@ -1324,7 +1326,8 @@ fn polygon_stroke_bounds(
         bounds = Some(bounds.map_or(next, |bounds| bounds.union(next)));
         Ok(())
     };
-    let mut directions = Vec::with_capacity(points.len());
+    let mut directions = Vec::new();
+    crate::data::source::reserve_source(&mut directions, points.len())?;
     for (start, end) in points
         .iter()
         .copied()
@@ -1502,7 +1505,7 @@ impl Backend for GeometryBackend {
         }
         let points = backend::validate_polygon_points(points)?;
         let style = super::primitives::CanonicalFillStyle::new(style)?;
-        let ring = polygon_ring(&points);
+        let ring = polygon_ring(&points)?;
         let fill_bounds = (style.color.get_alpha() > 0.0 && polygon_has_positive_area(&ring)?)
             .then(|| GeometryBox::from_canonical_points(&ring, 0))
             .transpose()?

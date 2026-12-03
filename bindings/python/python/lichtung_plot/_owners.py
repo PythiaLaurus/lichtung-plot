@@ -20,6 +20,7 @@ from . import _native
 from .data import DataRole, DataSelector, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
 from .layout import FacetCell, PanelPath
+from .operation import CancelToken
 from .scales import Alpha, AlphaValues
 from ._native import (
     CategoricalColorScale,
@@ -424,16 +425,16 @@ class Plot(_Handle):
         self._owner.legend_composition(composition)
         return self
 
-    def preflight(self) -> None:
+    def preflight(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
-        self._owner.preflight()
+        self._owner.preflight(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
-    def render(self) -> Output:
+    def render(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
-        return self._owner.render()
+        return self._owner.render(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
-    def svg(self, path: PathInput, *, preserve_text: bool = False) -> Output:
-        return self._owner.svg(path, preserve_text=preserve_text)
+    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
+        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
     def png(
         self,
@@ -444,14 +445,17 @@ class Plot(_Handle):
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        cancel: CancelToken | None = None,
+        memory_limit_bytes: int | None = None,
+        work_limit: int | None = None,
     ) -> Output:
         return self._owner.png(
             path, dpi=dpi, width=width, height=height, scale=scale,
-            compression=compression,
+            compression=compression, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit,
         )
 
-    def png_preview(self, path: PathInput) -> Output:
-        return self._owner.png_preview(path)
+    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
+        return self._owner.png_preview(path, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
 
 class _NumericX(_Handle):
@@ -2492,16 +2496,16 @@ class Canvas:
         self._owner.clear_caption_layout()
         return self
 
-    def preflight(self) -> None:
+    def preflight(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
-        self._owner.preflight()
+        self._owner.preflight(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
-    def render(self) -> Output:
+    def render(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
-        return self._owner.render()
+        return self._owner.render(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
-    def svg(self, path: PathInput, *, preserve_text: bool = False) -> Output:
-        return self._owner.svg(path, preserve_text=preserve_text)
+    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
+        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
 
     def png(
         self,
@@ -2512,11 +2516,14 @@ class Canvas:
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        cancel: CancelToken | None = None,
+        memory_limit_bytes: int | None = None,
+        work_limit: int | None = None,
     ) -> Output:
         return self._owner.png(
             path, dpi=dpi, width=width, height=height, scale=scale,
-            compression=compression,
+            compression=compression, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit,
         )
 
-    def png_preview(self, path: PathInput) -> Output:
-        return self._owner.png_preview(path)
+    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
+        return self._owner.png_preview(path, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)

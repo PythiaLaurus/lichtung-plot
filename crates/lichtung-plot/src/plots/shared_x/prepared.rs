@@ -123,6 +123,7 @@ pub(crate) fn prepare_plot_registration(
     panel: &mut PlotRegistrationBuild<'_>,
     operation: &crate::font::canonical::OperationContext,
 ) -> Result<(), Error> {
+    crate::operation::checkpoint()?;
     let source = panel.source;
     let data = panel.data(operation)?;
     let numeric = panel

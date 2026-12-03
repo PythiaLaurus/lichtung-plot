@@ -55,7 +55,11 @@ impl OlsFit {
         let mut predictor_variation = CompensatedSum::default();
         let mut cross_product = CompensatedSum::default();
         let mut response_variation = CompensatedSum::default();
-        for (&x_value, &y_value) in x.iter().zip(y) {
+        for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::scientific_work(1)?;
             let dx = x_value / x_scale - x_mean_scaled;
             let dy = y_value / y_scale - y_mean_scaled;
             predictor_variation.add(dx * dx)?;
@@ -87,7 +91,11 @@ impl OlsFit {
         };
 
         let mut residual_sum_squares_scaled = CompensatedSum::default();
-        for (&x_value, &y_value) in x.iter().zip(y) {
+        for (index, (&x_value, &y_value)) in x.iter().zip(y).enumerate() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::scientific_work(1)?;
             let estimate_scaled =
                 y_mean_scaled + slope_scaled * (x_value / x_scale - x_mean_scaled);
             let residual_scaled = y_value / y_scale - estimate_scaled;
@@ -185,7 +193,21 @@ impl OlsFit {
 /// Returns an error for unequal lengths, fewer than two points, non-finite
 /// values, zero x variance, or unrepresentable fitted coefficients.
 pub fn ols(x: &[f64], y: &[f64]) -> Result<(f64, f64, f64), Error> {
-    Ok(OlsFit::new(x, y)?.coefficients())
+    ols_with_operation(x, y, &crate::operation::OperationOptions::default())
+}
+
+/// Fit simple OLS with cancellation and per-call resource admission.
+pub fn ols_with_operation(
+    x: &[f64],
+    y: &[f64],
+    options: &crate::operation::OperationOptions,
+) -> Result<(f64, f64, f64), Error> {
+    crate::operation::run(options, || {
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let coefficients = OlsFit::new(x, y)?.coefficients();
+        crate::operation::checkpoint()?;
+        Ok(coefficients)
+    })
 }
 
 fn nonzero_scale(values: &[f64]) -> f64 {
@@ -199,7 +221,11 @@ fn nonzero_scale(values: &[f64]) -> f64 {
 
 fn compensated_sum(values: impl IntoIterator<Item = f64>) -> Result<f64, Error> {
     let mut sum = CompensatedSum::default();
-    for value in values {
+    for (index, value) in values.into_iter().enumerate() {
+        if index.is_multiple_of(1024) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::scientific_work(1)?;
         sum.add(value)?;
     }
     sum.finish()

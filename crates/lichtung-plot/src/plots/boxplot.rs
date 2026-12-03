@@ -213,7 +213,7 @@ pub(crate) fn prepare(
                 a.value
                     .total_cmp(&b.value)
                     .then_with(|| a.alpha.slot.cmp(&b.alpha.slot))
-            });
+            })?;
             Ok(BoxStats {
                 x_index: group.x_index,
                 group_index: group.group_index,
@@ -558,7 +558,7 @@ fn box_summary_with_source(values: &mut [f64]) -> Result<BoxSummary, Error> {
             "boxplot: samples must be finite and nonempty".into(),
         ));
     }
-    crate::data::source::sort_numeric_source(values);
+    crate::data::source::sort_numeric_source(values)?;
     let q1 = crate::stats::distribution::sorted_quantile(values, 0.25);
     let median = crate::stats::distribution::sorted_quantile(values, 0.5);
     let q3 = crate::stats::distribution::sorted_quantile(values, 0.75);

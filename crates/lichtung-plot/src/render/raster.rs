@@ -23,13 +23,18 @@ fn storage<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
 struct Tile {
     region: skia::IntRect,
     pixels: Vec<Pixel>,
+    _storage: crate::operation::Scratch,
 }
 
 impl Tile {
     fn new(region: skia::IntRect) -> Result<Self> {
+        let count = region.width() as usize * region.height() as usize;
+        let storage_budget =
+            crate::operation::scratch(count as u128 * std::mem::size_of::<Pixel>() as u128)?;
         Ok(Self {
             region,
-            pixels: storage(region.width() as usize * region.height() as usize, [0.0; 4])?,
+            pixels: storage(count, [0.0; 4])?,
+            _storage: storage_budget,
         })
     }
 
@@ -184,6 +189,8 @@ fn path(
     }
     let transform = local_transform(region, transform).pre_concat(path.abs_transform());
     let antialias = path.rendering_mode().use_shape_antialiasing();
+    let area = region.width() as usize * region.height() as usize;
+    let _coverage = crate::operation::scratch(area as u128 * 4)?;
     let mut samples = skia::Pixmap::new(region.width(), region.height())
         .ok_or_else(|| Error::Render("allocate raster coverage samples".into()))?;
     for stroke in match path.paint_order() {
@@ -196,11 +203,13 @@ fn path(
                 continue;
             };
             let (paint, color) = coverage_paint(stroke.paint(), antialias)?;
+            crate::operation::work(area)?;
             samples.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
             (color, stroke.opacity())
         } else {
             let Some(fill) = path.fill() else { continue };
             let (paint, color) = coverage_paint(fill.paint(), antialias)?;
+            crate::operation::work(area)?;
             samples.fill_path(path.data(), &paint, fill_rule(fill.rule()), transform, None);
             (color, fill.opacity())
         };
@@ -215,6 +224,8 @@ fn clip_children(
     mask: &mut skia::Mask,
 ) -> Result<()> {
     for node in group.children() {
+        crate::operation::checkpoint()?;
+        crate::operation::work(1)?;
         match node {
             usvg::Node::Path(path) if path.is_visible() => {
                 if let Some(fill) = path.fill() {
@@ -275,6 +286,12 @@ fn group(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> R
     }
     let mut layer = Tile::new(tile.region)?;
     children(source, transform, &mut layer)?;
+    let area = tile.region.width() as usize * tile.region.height() as usize;
+    let _mask_storage = crate::operation::scratch(if source.clip_path().is_some() {
+        area as u128
+    } else {
+        0
+    })?;
     let mask = source
         .clip_path()
         .map(|clip| {
@@ -285,12 +302,17 @@ fn group(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> R
             )
         })
         .transpose()?;
+    crate::operation::work(area)?;
     tile.composite(&layer, mask.as_ref(), f64::from(source.opacity().get()));
     Ok(())
 }
 
 fn children(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> Result<()> {
-    for node in source.children() {
+    for (index, node) in source.children().iter().enumerate() {
+        if index % 64 == 0 {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::work(1)?;
         let Some(region) = crop(node.abs_stroke_bounding_box(), transform, tile.region) else {
             continue;
         };
@@ -339,9 +361,11 @@ pub(super) fn render(
         .checked_mul(size.height() as usize)
         .and_then(|count| count.checked_mul(4))
         .ok_or_else(|| Error::Render("raster sample count overflow".into()))?;
+    crate::operation::memory(count as u128)?;
     let mut result = storage(count, 0_u8)?;
     for y in (0..size.height()).step_by(TILE as usize) {
         for x in (0..size.width()).step_by(TILE as usize) {
+            crate::operation::checkpoint()?;
             let region = skia::IntRect::from_xywh(
                 i32::try_from(x).expect("admitted raster width"),
                 i32::try_from(y).expect("admitted raster height"),
@@ -352,6 +376,7 @@ pub(super) fn render(
             let mut tile = Tile::new(region)?;
             children(tree.root(), transform, &mut tile)?;
             let span = region.width() as usize;
+            crate::operation::work(tile.pixels.len())?;
             for (row, pixels) in tile.pixels.chunks_exact(span).enumerate() {
                 let start = ((y as usize + row) * width + x as usize) * 4;
                 for (destination, pixel) in result[start..start + span * 4]

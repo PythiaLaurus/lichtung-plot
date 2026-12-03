@@ -206,9 +206,25 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.preflight()
     }
 
+    /// Use the native per-call options without releasing source lookup.
+    pub fn preflight_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<()> {
+        self.plot.preflight_with_operation(options)
+    }
+
     /// Freeze one reusable output without publishing or releasing source lookup.
     pub fn render(&self) -> crate::Result<Output> {
         self.plot.render()
+    }
+
+    /// Use the native per-call options without releasing source lookup.
+    pub fn render_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.render_with_operation(options)
     }
 
     /// Append caller-owned native significance annotations of an admitted placement.
@@ -225,17 +241,53 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     pub fn svg(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.svg(path)
     }
+
+    /// Render and publish using the native operation options.
+    pub fn svg_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.svg_with_operation(path, options)
+    }
     /// Render and publish SVG retaining selectable text.
     pub fn svg_preserve_text(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.svg_preserve_text(path)
+    }
+
+    /// Render and publish using the native operation options.
+    pub fn svg_preserve_text_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.svg_preserve_text_with_operation(path, options)
     }
     /// Render and publish a 300-DPI PNG.
     pub fn png(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.png(path)
     }
+
+    /// Render and publish using the native operation options.
+    pub fn png_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.png_with_operation(path, options)
+    }
     /// Render and publish a source-sized PNG.
     pub fn png_preview(&self, path: impl AsRef<Path>) -> crate::Result<Output> {
         self.plot.png_preview(path)
+    }
+
+    /// Render and publish using the native operation options.
+    pub fn png_preview_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.png_preview_with_operation(path, options)
     }
     /// Render and publish a PNG using caller-owned native sizing/encoding options.
     pub fn png_with_options(
@@ -244,6 +296,17 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         options: PngOptions,
     ) -> crate::Result<Output> {
         self.plot.png_with_options(path, options)
+    }
+
+    /// Render and publish using native device and operation options.
+    pub fn png_with_options_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: PngOptions,
+        operation: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot
+            .png_with_options_with_operation(path, options, operation)
     }
 }
 

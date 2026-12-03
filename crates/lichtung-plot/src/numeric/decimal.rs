@@ -181,6 +181,7 @@ impl DecimalBuffer {
     pub(crate) fn reserve(output_bytes: usize, integer_bits: usize) -> Result<Self> {
         let mut buffer = Self::default();
         buffer.reserve_chunks(u64::try_from(integer_bits).map_err(|_| arithmetic_error())?)?;
+        crate::operation::string(&buffer.text, output_bytes)?;
         buffer
             .text
             .try_reserve_exact(output_bytes)
@@ -637,6 +638,7 @@ impl RoundedDecimal {
         .try_fold(0_usize, usize::checked_add)
         .filter(|length| isize::try_from(*length).is_ok())
         .ok_or_else(arithmetic_error)?;
+        crate::operation::string(&buffer.text, length)?;
         buffer.text.try_reserve_exact(length).map_err(|error| {
             Error::Render(format!("numeric presentation output: {error}").into())
         })?;
@@ -689,6 +691,7 @@ impl RoundedDecimal {
             .and_then(|bits| bits.checked_add(1))
             .ok_or_else(arithmetic_error)?;
         let mut digits = Vec::new();
+        crate::operation::vector(&digits, bits)?;
         digits
             .try_reserve_exact(bits)
             .map_err(|error| Error::Render(format!("numeric radix digits: {error}").into()))?;
@@ -713,6 +716,7 @@ impl RoundedDecimal {
             .and_then(|n| n.checked_add(format.prefix.map_or(0, str::len)))
             .and_then(|n| n.checked_add(format.suffix.map_or(0, str::len)))
             .ok_or_else(arithmetic_error)?;
+        crate::operation::string(&buffer.text, length)?;
         buffer
             .text
             .try_reserve_exact(length)

@@ -1627,8 +1627,8 @@ pub(crate) fn prepare(
             .enumerate()
             .map(|(index, level)| Ok((level.as_str(), index))),
     )?;
-    crate::data::source::sort_source_by(&mut x_indices, |left, right| left.0.cmp(right.0));
-    crate::data::source::sort_source_by(&mut y_indices, |left, right| left.0.cmp(right.0));
+    crate::data::source::sort_source_by(&mut x_indices, |left, right| left.0.cmp(right.0))?;
+    crate::data::source::sort_source_by(&mut y_indices, |left, right| left.0.cmp(right.0))?;
     data.validate_row_source()?;
 
     let mut seen = crate::data::source::collect_source((0..cell_count).map(|_| Ok(false)))?;
@@ -2358,10 +2358,12 @@ fn measure_annotations(
         values: Vec::new(),
         rows: Vec::new(),
     };
+    crate::operation::vector(&plans.values, prepared.cells.len())?;
     plans
         .values
         .try_reserve_exact(prepared.cells.len())
         .map_err(|_| Error::Render("heatmap value plans allocation failed".into()))?;
+    crate::operation::vector(&plans.rows, prepared.null_row_annotations.len())?;
     plans
         .rows
         .try_reserve_exact(prepared.null_row_annotations.len())

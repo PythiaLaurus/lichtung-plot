@@ -6,6 +6,8 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 
+use core::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+use core::operation::OperationOptions;
 use lichtung_plot as core;
 use pyo3::exceptions::PyMemoryError;
 use pyo3::prelude::*;
@@ -69,9 +71,25 @@ impl CallbackFailure {
     }
 }
 
+enum Failure {
+    Callback(CallbackFailure),
+    Interrupt(PyErr),
+}
+
+impl Failure {
+    fn into_error(self) -> PyErr {
+        match self {
+            Self::Callback(failure) => failure.into_error(),
+            Self::Interrupt(error) => error,
+        }
+    }
+}
+
 pub(super) struct OperationFrame {
     token: OperationToken,
-    failure: Mutex<Option<CallbackFailure>>,
+    owner: Option<usize>,
+    phase: Mutex<OperationPhase>,
+    failure: Mutex<Option<Failure>>,
 }
 
 impl OperationFrame {
@@ -89,7 +107,11 @@ impl OperationFrame {
     }
 
     pub(super) fn record_failure(&self, kind: CallbackKind, site: CallbackSite, error: PyErr) {
-        let mut incoming = Some(CallbackFailure { kind, site, error });
+        self.record(Failure::Callback(CallbackFailure { kind, site, error }));
+    }
+
+    fn record(&self, failure: Failure) {
+        let mut incoming = Some(failure);
         {
             let mut failure = self
                 .failure
@@ -103,7 +125,34 @@ impl OperationFrame {
         drop(incoming);
     }
 
-    fn take_failure(&self) -> Option<CallbackFailure> {
+    fn check_interrupt(&self, phase: OperationPhase) -> core::Result<()> {
+        *self
+            .phase
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = phase;
+        // The core invokes this hook only on the calling thread at lock-free
+        // checkpoints. A Python signal handler can execute arbitrary code.
+        if thread::current().id() != self.token.thread {
+            return Err(core::Error::Render(
+                "interrupt check left its operation thread".into(),
+            ));
+        }
+        let result = Python::attach(|py| {
+            if interpreter::current(py)? != self.token.interpreter {
+                return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                    "interrupt check left its interpreter",
+                ));
+            }
+            py.check_signals()
+        });
+        if let Err(error) = result {
+            self.record(Failure::Interrupt(error));
+            return Err(core::Error::Cancelled);
+        }
+        Ok(())
+    }
+
+    fn take_failure(&self) -> Option<Failure> {
         self.failure
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -163,9 +212,40 @@ impl Drop for OperationGuard {
 pub(crate) fn with_operation<T: Send>(
     py: Python<'_>,
     pins: CallbackRoots,
-    render: impl FnOnce() -> core::Result<T> + Send,
+    owner: Option<(usize, ErrorContext)>,
+    options: OperationOptions,
+    render: impl FnOnce(&OperationOptions) -> core::Result<T> + Send,
 ) -> PyResult<T> {
     super::ensure_live(py, &pins)?;
+    let owner = if let Some((key, context)) = owner {
+        let active = FRAMES.with_borrow(|frames| {
+            frames
+                .iter()
+                .rev()
+                .find(|frame| frame.owner == Some(key))
+                .map(|frame| {
+                    *frame
+                        .phase
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                })
+        });
+        if let Some(active) = active {
+            return Err(crate::native_error(core::Error::Render(
+                Diagnostic::new(
+                    DiagnosticKind::ReentrantOperation {
+                        active,
+                        attempted: OperationPhase::Prepare,
+                    },
+                    "the same figure already has an active render or preflight on this thread",
+                )
+                .with_context(context.with_operation(OperationPhase::Check)),
+            )));
+        }
+        Some(key)
+    } else {
+        None
+    };
     let token = OperationToken {
         key: Arc::new(OperationKey),
         interpreter: interpreter::current(py)?,
@@ -173,6 +253,8 @@ pub(crate) fn with_operation<T: Send>(
     };
     let frame = Arc::new(OperationFrame {
         token,
+        owner,
+        phase: Mutex::new(OperationPhase::Check),
         failure: Mutex::new(None),
     });
     FRAMES.with(|frames| {
@@ -190,7 +272,11 @@ pub(crate) fn with_operation<T: Send>(
 
     // PyO3 reattaches before returning or unwinding. The frame guard was created
     // after frame, and pins are an argument: unwind also unregisters first.
-    let result = py.detach(render);
+    let options = options.with_interrupt_check({
+        let frame = Arc::clone(&frame);
+        move |phase| frame.check_interrupt(phase)
+    });
+    let result = py.detach(move || render(&options));
     let failure = frame.take_failure();
     drop(guard);
     drop(frame);

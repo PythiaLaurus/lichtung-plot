@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 mod callbacks;
 mod errors;
 mod input;
+mod operation;
 mod output;
 mod owner;
 mod values;
@@ -27,6 +28,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("DataError", module.py().get_type::<DataError>())?;
     module.add("RenderError", module.py().get_type::<RenderError>())?;
     errors::register(module)?;
+    operation::register(module)?;
     callbacks::register(module)?;
     owner::register(module)?;
     output::register(module)?;

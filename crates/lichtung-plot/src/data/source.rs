@@ -46,22 +46,33 @@ impl<'src> RowSourceContext<'src> {
     }
 }
 
-pub(crate) fn sort_numeric_source(values: &mut [f64]) {
-    sort_source_by(values, f64::total_cmp);
+pub(crate) fn sort_numeric_source(values: &mut [f64]) -> Result<(), Error> {
+    sort_source_by(values, f64::total_cmp)
 }
 
-pub(crate) fn sort_source_by<T>(values: &mut [T], compare: impl Fn(&T, &T) -> std::cmp::Ordering) {
+pub(crate) fn sort_source_by<T>(
+    values: &mut [T],
+    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Result<(), Error> {
     for root in (0..values.len() / 2).rev() {
-        sift(values, root, &compare);
+        crate::operation::work(1)?;
+        sift(values, root, &compare)?;
     }
     for end in (1..values.len()).rev() {
+        crate::operation::work(1)?;
         values.swap(0, end);
-        sift(&mut values[..end], 0, &compare);
+        sift(&mut values[..end], 0, &compare)?;
     }
+    Ok(())
 }
 
-fn sift<T>(values: &mut [T], mut root: usize, compare: &impl Fn(&T, &T) -> std::cmp::Ordering) {
+fn sift<T>(
+    values: &mut [T],
+    mut root: usize,
+    compare: &impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Result<(), Error> {
     while root < values.len() / 2 {
+        crate::operation::work(1)?;
         let mut child = 2 * root + 1;
         if child + 1 < values.len() && compare(&values[child], &values[child + 1]).is_lt() {
             child += 1;
@@ -72,6 +83,7 @@ fn sift<T>(values: &mut [T], mut root: usize, compare: &impl Fn(&T, &T) -> std::
         values.swap(root, child);
         root = child;
     }
+    Ok(())
 }
 
 impl PlotData<'_, '_> {
@@ -110,6 +122,7 @@ pub(crate) fn source_position<T>(values: &[T], matches: impl Fn(&T) -> bool) -> 
 }
 
 pub(crate) fn reserve_source_string(value: &mut String, additional: usize) -> Result<(), Error> {
+    crate::operation::capacity::<u8>(value.capacity(), value.len(), additional)?;
     value
         .len()
         .checked_add(additional)
@@ -121,9 +134,10 @@ pub(crate) fn reserve_source_string(value: &mut String, additional: usize) -> Re
 
 pub(crate) fn source_arc<T>(value: T) -> Result<std::sync::Arc<T>, Error> {
     // Stable Arc construction is infallible, but its represented layout is checked.
-    std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
+    let (layout, _) = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
         .extend(std::alloc::Layout::new::<T>())
         .map_err(|_| Error::Render("source Arc layout overflow".into()))?;
+    crate::operation::memory(layout.pad_to_align().size() as u128)?;
     Ok(std::sync::Arc::new(value))
 }
 
@@ -145,6 +159,7 @@ pub(crate) fn copy_font_stack(
 pub(crate) fn source_levels(values: &[String]) -> Result<Vec<String>, Error> {
     let mut levels = Vec::new();
     for value in values {
+        crate::operation::work(1)?;
         if !levels.contains(value) {
             reserve_source(&mut levels, 1)?;
             levels.push(copy_source_string(value)?);
@@ -168,6 +183,7 @@ pub(crate) fn reserve_source<T>(values: &mut Vec<T>, additional: usize) -> Resul
         .checked_add(additional)
         .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
         .ok_or_else(|| Error::Render("source storage length overflow".into()))?;
+    crate::operation::capacity::<T>(values.capacity(), values.len(), additional)?;
     values
         .try_reserve_exact(additional)
         .map_err(|error| Error::Render(format!("source reservation: {error}").into()))
@@ -180,11 +196,13 @@ pub(crate) fn collect_source<T>(
     let (minimum, maximum) = values.size_hint();
     reserve_source(&mut retained, maximum.unwrap_or(minimum))?;
     for value in values {
+        let value = value?;
+        crate::operation::work(1)?;
         if retained.len() == retained.capacity() {
             let additional = retained.len().max(1);
             reserve_source(&mut retained, additional)?;
         }
-        retained.push(value?);
+        retained.push(value);
     }
     Ok(retained)
 }

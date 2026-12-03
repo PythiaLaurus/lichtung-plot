@@ -34,7 +34,7 @@ impl NumericFormat {
         info: ContextInfo,
         require_distinct: bool,
     ) -> Result<Option<FormattedSet>> {
-        let mut table = operation.numeric_presentations.lock().map_err(|_| {
+        let table = operation.numeric_presentations.lock().map_err(|_| {
             Error::Render("numeric presentation table synchronization failed".into())
         })?;
         if table.sealed {
@@ -56,6 +56,7 @@ impl NumericFormat {
                 self.get_precision(),
             );
         }
+        drop(table);
         let values = crate::data::source::collect_source(
             info.values.iter().map(|value| Ok(value.operand.clone())),
         )?;
@@ -100,6 +101,9 @@ impl NumericFormat {
         }
         let info = crate::data::source::source_arc(info)?;
         result.context = Some(info.clone());
+        let mut table = operation.numeric_presentations.lock().map_err(|_| {
+            Error::Render("numeric presentation table synchronization failed".into())
+        })?;
         crate::data::source::reserve_source(&mut table.entries, 1)?;
         table.entries.push(Entry {
             policy: self.try_copy()?,
@@ -169,7 +173,7 @@ fn accept(
 
 fn distinct(set: &FormattedSet) -> Result<bool> {
     let mut order = crate::data::source::collect_source((0..set.members.len()).map(Ok))?;
-    crate::data::source::sort_source_by(&mut order, |a, b| set.labels[*a].cmp(&set.labels[*b]));
+    crate::data::source::sort_source_by(&mut order, |a, b| set.labels[*a].cmp(&set.labels[*b]))?;
     Ok(order.windows(2).all(|pair| {
         let (a, b) = (pair[0], pair[1]);
         set.labels[a] != set.labels[b] || set.members[a].scientifically_equal(&set.members[b])

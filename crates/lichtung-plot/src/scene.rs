@@ -22,7 +22,7 @@ pub(crate) struct RenderedScene {
     size: RootSize,
     svg: Vec<u8>,
     outline_plan: SvgOutlinePlan,
-    outlined_svg: OnceLock<Result<Vec<u8>, String>>,
+    outlined_svg: OnceLock<Vec<u8>>,
 }
 
 impl fmt::Debug for RenderedScene {
@@ -81,6 +81,7 @@ impl RenderedScene {
     ///
     /// Returns a render failure if immutable planned glyph outlining cannot be
     /// completed from the retained scene state.
+    #[cfg(test)]
     pub(crate) fn svg_with_text_as_paths(&self) -> Result<Vec<u8>, Error> {
         let outlined = self.outlined_svg_bytes()?;
         let mut bytes = Vec::new();
@@ -108,19 +109,16 @@ impl RenderedScene {
     ) -> Result<Vec<u8>, Error> {
         self.validate_png_source_limits()?;
         let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options)?;
-        let bytes = match self.outlined_svg.get() {
-            Some(Ok(bytes)) => bytes.len(),
-            Some(Err(error)) => return Err(Error::Render(error.clone().into())),
-            None => self
+        let outlined = if let Some(bytes) = self.outlined_svg.get() {
+            validate_parser_bytes(bytes.len(), parser_limit)?;
+            bytes
+        } else {
+            let count = self
                 .outline_plan
-                .count_parser_bytes(self.size, parser_limit)?,
+                .count_parser_bytes(self.size, parser_limit)?;
+            validate_parser_bytes(count, parser_limit)?;
+            self.retain_outline(count)?
         };
-        validate_parser_bytes(bytes, parser_limit)?;
-        let outlined = self
-            .outlined_svg
-            .get_or_init(|| self.outline_plan.derive_counted(self.size, bytes))
-            .as_deref()
-            .map_err(|error| Error::Render(error.clone().into()))?;
         crate::render::svg_backend::rasterize_svg_bytes_to_png(outlined, target, options)
     }
 
@@ -129,11 +127,28 @@ impl RenderedScene {
             .validate_raster_source(MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS)
     }
 
-    fn outlined_svg_bytes(&self) -> Result<&[u8], Error> {
-        self.outlined_svg
-            .get_or_init(|| self.outline_plan.derive(self.size))
-            .as_deref()
-            .map_err(|error| Error::Render(error.clone().into()))
+    pub(crate) fn outlined_svg_bytes(&self) -> Result<&[u8], Error> {
+        if let Some(bytes) = self.outlined_svg.get() {
+            return Ok(bytes);
+        }
+        let count = self.outline_plan.count_bytes(self.size)?;
+        self.retain_outline(count).map(Vec::as_slice)
+    }
+
+    fn retain_outline(&self, count: usize) -> Result<&Vec<u8>, Error> {
+        // No initializer locks around outlining or interruptible callbacks.
+        // Racing publications may derive privately, but keep only one successful
+        // immutable outline. A refused operation can never cache its failure.
+        if let Some(bytes) = self.outlined_svg.get() {
+            return Ok(bytes);
+        }
+        let bytes = self.outline_plan.derive_counted(self.size, count)?;
+        crate::operation::checkpoint()?;
+        let _ = self.outlined_svg.set(bytes);
+        Ok(self
+            .outlined_svg
+            .get()
+            .expect("successful outline initialization"))
     }
 }
 

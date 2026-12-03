@@ -68,6 +68,7 @@ pub(super) fn pack(
     let mut previous_category = None;
     let mut hard_pitch = 1_i64;
     for (category, value, source_row) in rows {
+        crate::operation::checkpoint()?;
         if previous_category != Some(category) {
             if previous_category.is_some_and(|previous| previous > category) {
                 return Err(Error::Render(
@@ -89,6 +90,7 @@ pub(super) fn pack(
 
         candidates.push((0_i64, source_row));
         for point in previous {
+            crate::operation::work(1)?;
             let sum = radius
                 .checked_add(point.radius)
                 .ok_or_else(|| Error::Render("Beeswarm radius sum overflow".into()))?;
@@ -118,7 +120,7 @@ pub(super) fn pack(
                 .cmp(&b.0.unsigned_abs())
                 .then_with(|| a.0.cmp(&b.0))
                 .then_with(|| a.1.cmp(&b.1))
-        });
+        })?;
         let mut last = None;
         let mut selected = None;
         for (offset, _) in candidates {
@@ -127,7 +129,11 @@ pub(super) fn pack(
             }
             last = Some(offset);
             let mut fits = true;
-            for point in previous {
+            for (index, point) in previous.iter().enumerate() {
+                if index.is_multiple_of(1024) {
+                    crate::operation::checkpoint()?;
+                }
+                crate::operation::work(1)?;
                 let sum = radius
                     .checked_add(point.radius)
                     .ok_or_else(|| Error::Render("Beeswarm collision radius overflow".into()))?;

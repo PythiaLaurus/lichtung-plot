@@ -489,15 +489,12 @@ fn prepare_density_curve(
     let curve = match kde {
         HistogramKde::Internal => {
             let bandwidth = crate::stats::distribution::strict_scott_bandwidth(values)
-                .map_err(|reason| Error::Data(format!("histogram KDE: {reason}").into()))?;
+                .map_err(|error| error.with_prefix("histogram KDE"))?;
 
             let grid: [f64; KDE_GRID_POINTS] =
                 std::array::from_fn(|index| histogram_grid_coordinate(x_range, index));
             let densities = crate::stats::distribution::gaussian_kde(values, &grid, bandwidth)
-                .map_err(|error| match error {
-                    Error::Data(_) => Error::Data(format!("histogram KDE: {error}").into()),
-                    error => error,
-                })?;
+                .map_err(|error| error.with_prefix("histogram KDE"))?;
             let mut curve = Vec::new();
             crate::data::source::reserve_source(&mut curve, KDE_GRID_POINTS)?;
 
@@ -615,7 +612,7 @@ fn automatic_bin_count(values: &[f64], range: f64) -> Result<usize, Error> {
     let mut sorted = Vec::new();
     crate::data::source::reserve_source(&mut sorted, values.len())?;
     sorted.extend_from_slice(values);
-    crate::data::source::sort_numeric_source(&mut sorted);
+    crate::data::source::sort_numeric_source(&mut sorted)?;
     let q1 = crate::stats::distribution::sorted_quantile(&sorted, 0.25);
     let q3 = crate::stats::distribution::sorted_quantile(&sorted, 0.75);
     let iqr = q3 - q1;
@@ -811,7 +808,11 @@ fn finish_histogram(
     crate::data::source::reserve_source(&mut counts, count)?;
     counts.resize(count, 0_usize);
 
-    for value in values {
+    for (index, value) in values.iter().enumerate() {
+        if index.is_multiple_of(1024) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::scientific_work(1)?;
         if *value < lower || *value > upper {
             return Err(Error::Data(
                 format!("histogram: value {value} falls outside computed edges {lower}..{upper}")

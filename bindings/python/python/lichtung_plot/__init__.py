@@ -6,6 +6,7 @@ from . import elements as elements
 from . import errors as errors
 from . import formatting as formatting
 from . import layout as layout
+from . import operation as operation
 from . import plots as plots
 from . import scales as scales
 from . import stats as stats
@@ -88,6 +89,7 @@ __all__ = [
     "line_path",
     "marginal",
     "matrix",
+    "operation",
     "plots",
     "point_interval",
     "qq",

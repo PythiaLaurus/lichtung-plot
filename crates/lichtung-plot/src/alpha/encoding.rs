@@ -246,7 +246,7 @@ impl AlphaEncoding {
             facets.rows[*a]
                 .cmp(&facets.rows[*b])
                 .then(bounds[*a].cmp(&bounds[*b]))
-        });
+        })?;
         if order.windows(2).any(|pair| {
             facets.rows[pair[0]] == facets.rows[pair[1]] && bounds[pair[0]] == bounds[pair[1]]
         }) {
@@ -412,7 +412,7 @@ impl SelectorTable {
                 values: column.key_values(),
             })
         }))?;
-        sort_source_by(&mut keys, |a, b| a.name().cmp(b.name()));
+        sort_source_by(&mut keys, |a, b| a.name().cmp(b.name()))?;
         let fields = collect_source(keys.iter().map(|column| {
             if column.len() != len {
                 return Err(Error::Data(
@@ -446,7 +446,7 @@ impl SelectorTable {
             }))
         }))?;
         let mut order = collect_source((0..len).map(Ok))?;
-        sort_source_by(&mut order, |a, b| rows[*a].cmp(&rows[*b]));
+        sort_source_by(&mut order, |a, b| rows[*a].cmp(&rows[*b]))?;
         Ok(Self {
             columns: KeyColumns::new(columns)?,
             member_keys: None,

@@ -310,6 +310,10 @@ pub(super) fn extract_facet_rows(
         let mut source_indices = Vec::new();
         crate::data::source::reserve_source(&mut source_indices, plot.row_count())?;
         for index in 0..plot.row_count() {
+            if index.is_multiple_of(1024) {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::scientific_work(1)?;
             let mut matches = true;
             for (selector_index, (_, _, level)) in fields.iter().enumerate() {
                 if columns_data[selector_index][index] != *level {

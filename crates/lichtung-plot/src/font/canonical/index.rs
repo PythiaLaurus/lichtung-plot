@@ -169,9 +169,11 @@ impl<R: Read + Seek> Ranges<R> {
             })?;
         let mut cursor = 0;
         while cursor < bytes.len() {
+            crate::operation::work(1).map_err(FontError::Reservation)?;
+            let limit = (bytes.len() - cursor).min(16 * 1024);
             let read = self
                 .reader
-                .read(&mut bytes[cursor..])
+                .read(&mut bytes[cursor..cursor + limit])
                 .map_err(|source| FontError::Io {
                     operation: "read font metadata",
                     path: self.path.clone(),

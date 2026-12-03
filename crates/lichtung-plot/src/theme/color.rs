@@ -540,6 +540,7 @@ fn select_candidate(
 
 fn admit_candidates(count: usize) -> Result<Vec<PaletteCandidate>, Error> {
     let mut values = Vec::new();
+    crate::operation::vector(&values, count)?;
     values
         .try_reserve_exact(count)
         .map_err(|_| Error::Render("cannot reserve palette candidates".into()))?;
@@ -560,6 +561,7 @@ pub(super) fn extend_palette(
     }
     if requested <= seeds.len() {
         let mut prefix = Vec::new();
+        crate::operation::vector(&prefix, requested)?;
         prefix
             .try_reserve_exact(requested)
             .map_err(|_| Error::Render("cannot reserve palette prefix".into()))?;
@@ -572,9 +574,11 @@ pub(super) fn extend_palette(
 
     let mut result = Vec::new();
     let mut lab = Vec::new();
+    crate::operation::vector(&result, requested)?;
     result
         .try_reserve_exact(requested)
         .map_err(|_| Error::Render("cannot reserve resolved color palette".into()))?;
+    crate::operation::vector(&lab, records)?;
     lab.try_reserve_exact(records)
         .map_err(|_| Error::Render("cannot reserve resolved OKLab colors".into()))?;
     for &color in seeds {

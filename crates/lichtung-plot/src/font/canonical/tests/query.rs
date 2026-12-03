@@ -86,6 +86,7 @@ fn font_reports_group_real_variants_and_keep_unknown_source_issues() {
         },
     );
     let list = families(&core)
+        .unwrap()
         .into_values()
         .map(|family| family.selection())
         .collect::<Vec<_>>();

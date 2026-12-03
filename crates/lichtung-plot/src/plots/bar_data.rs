@@ -1571,7 +1571,7 @@ fn sort_single_values(
             ValueSort::Descending => right_value.total_cmp(&left_value),
         })
         .then_with(|| left.cmp(right))
-    });
+    })?;
     let ordered = crate::data::source::collect_source(
         order
             .iter()
@@ -2034,7 +2034,7 @@ fn summarize(
     summary: BarSummaryInput<'_>,
 ) -> Result<(f64, Option<(f64, f64)>), Error> {
     let contextualize = |error| match error {
-        Error::Data(reason) => Error::Data(format!("bar: {} {reason}", context()).into()),
+        Error::Data(reason) => Error::Data(reason.with_prefix(&format!("bar: {}", context()))),
         error => error,
     };
     match &summary.input.source {
@@ -2182,7 +2182,7 @@ fn central_quantiles(values: &[f64], level: f64) -> Result<(f64, f64), Error> {
     let mut sorted = Vec::new();
     crate::data::source::reserve_source(&mut sorted, values.len())?;
     sorted.extend_from_slice(values);
-    sort_numeric_source(&mut sorted);
+    sort_numeric_source(&mut sorted)?;
     let lower = crate::stats::distribution::sorted_quantile(&sorted, tail);
     let upper = crate::stats::distribution::sorted_quantile(&sorted, 1.0 - tail);
     if lower.is_finite() && upper.is_finite() && lower <= upper {
@@ -2211,6 +2211,7 @@ fn percentile_bootstrap(
         let grouped = grouped_unit_values(values, units)?;
         let mut sample = Vec::new();
         for _ in 0..resamples {
+            crate::operation::checkpoint()?;
             sample.clear();
             for _ in 0..grouped.len() {
                 let unit = &grouped[rng.index(grouped.len())?].1;
@@ -2225,11 +2226,12 @@ fn percentile_bootstrap(
         let mut sorted = Vec::new();
         crate::data::source::reserve_source(&mut sorted, values.len())?;
         sorted.extend_from_slice(values);
-        sort_numeric_source(&mut sorted);
+        sort_numeric_source(&mut sorted)?;
         let mut sample = Vec::new();
         crate::data::source::reserve_source(&mut sample, sorted.len())?;
         sample.resize(sorted.len(), 0.0);
         for _ in 0..resamples {
+            crate::operation::checkpoint()?;
             for value in &mut sample {
                 *value = sorted[rng.index(sorted.len())?];
             }
@@ -2256,9 +2258,9 @@ fn grouped_unit_values<'a>(
             grouped.push((unit, observations));
         }
     }
-    sort_source_by(&mut grouped, |left, right| left.0.cmp(right.0));
+    sort_source_by(&mut grouped, |left, right| left.0.cmp(right.0))?;
     for (_, observations) in &mut grouped {
-        sort_numeric_source(observations);
+        sort_numeric_source(observations)?;
     }
     Ok(grouped)
 }
@@ -2332,6 +2334,7 @@ impl SplitMix64 {
         let upper = u64::try_from(upper).unwrap_or(u64::MAX);
         let limit = u64::MAX - u64::MAX % upper;
         loop {
+            crate::operation::scientific_work(1)?;
             let value = self.next();
             if value < limit {
                 return Ok(usize::try_from(value % upper).unwrap_or(0));

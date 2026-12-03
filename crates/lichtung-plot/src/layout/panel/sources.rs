@@ -588,7 +588,7 @@ impl NumericTickPlan {
             let mut order = crate::data::source::collect_source((0..ticks.len()).map(Ok))?;
             crate::data::source::sort_source_by(&mut order, |a, b| {
                 ticks[*a].label.cmp(&ticks[*b].label)
-            });
+            })?;
             if order.windows(2).all(|pair| {
                 ticks[pair[0]].label != ticks[pair[1]].label
                     || operands[pair[0]].scientifically_equal(&operands[pair[1]])

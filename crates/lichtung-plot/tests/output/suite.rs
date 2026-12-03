@@ -9,5 +9,6 @@ mod support;
 use support::{fixture_values, png_dimensions, png_phys, tempdir, unique_dir};
 
 mod multiformat;
+mod operation;
 mod paths;
 mod png;

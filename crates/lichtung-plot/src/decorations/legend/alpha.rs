@@ -76,7 +76,7 @@ impl AlphaUnit {
             collect_source(keys.iter().map(|&(field, value)| {
                 Ok((copy_source_string(field)?, copy_source_string(value)?))
             }))?;
-        crate::data::source::sort_source_by(&mut keys, |left, right| left.0.cmp(&right.0));
+        crate::data::source::sort_source_by(&mut keys, |left, right| left.0.cmp(&right.0))?;
         keys.dedup();
         Ok(Self::Keyed(shared_slice(keys)?))
     }
@@ -208,7 +208,7 @@ impl PreparedAlphaSection {
         }
         crate::data::source::sort_source_by(&mut entries, |left, right| {
             ordinal(left).cmp(&ordinal(right))
-        });
+        })?;
         let mut sources = collect_source(self.sources.iter().cloned().map(Ok))?;
         reserve_source(&mut sources, other.sources.len())?;
         sources.extend_from_slice(&other.sources);

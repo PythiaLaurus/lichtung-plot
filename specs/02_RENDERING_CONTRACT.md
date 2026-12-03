@@ -573,11 +573,75 @@ operation has crossed an externally observable boundary.
 
 Project-owned lengths/products/indices/capacities/spatial conversions are checked;
 known first-party extents reserve fallibly, unknown input grows fallibly from
-actual demand. Real serializer counts and parser lengths are retained. There is
-no cumulative visits/records/cache/topology/discovery/byte-price ledger or
-production budget switch. This does not promise recoverable process-global OOM
-inside external dependencies. Existing mathematical/source/input limits and
-bounded layout algorithms are independent of resource pricing.
+actual demand. Real serializer counts and parser lengths are retained.
+
+### Per-operation cancellation and resource limits
+
+`operation::CancelToken` is a shared, permanently settable cancellation flag.
+`OperationOptions` belongs to one native request: optional cancellation,
+`memory_limit_bytes`, and `work_limit`. Default entry points delegate to the
+same implementation using default options. Rust calls such as
+`render_with_operation(&options)`, `preflight_with_operation(&options)`, and
+`png_with_options_with_operation(path, png_options, &options)` preserve the
+normal scientific and device contracts. Python Plot, Canvas and Output long
+operations accept `cancel=None, memory_limit_bytes=None, work_limit=None` as
+keyword arguments, as do the font discovery and checking operations. Standalone
+native KDE, quantile and OLS operations consume the same options. These settings
+do not become part of the authored configuration or frozen scene.
+
+- Cancellation is checked before preparation, during native scientific
+  passes, source selection, font reading and shaping, layout rounds, canonical
+  capture and replay, outlining, raster tiles and node traversal, PNG
+  scanlines, and artifact staging. The final check precedes returning a
+  newly frozen result or installing a complete file. Cancellation returns
+  `Error::Cancelled` or Python `errors.CancelledError`. An already installed
+  artifact remains successful. Failed operations leave prior outputs usable.
+- Each call has its own counters. Direct figure publication shares the
+  same counters across render and conversion. Independently invoked operations
+  start new counters, including nested operations from an authored callback.
+  A recursive render/preflight of the same mutable Python owner on its
+  operation thread is a structured ReentrantOperation. Querying or editing
+  an independently captured configuration for a later render remains valid.
+- Memory limits admit requested logical capacity growth in native fallible
+  storage reservations, including source arrays, font bytes, measured text,
+  captured commands, exact SVG buffers, and encoded bytes. These charges
+  accumulate conservatively over the operation; raster tile/group/coverage
+  storage and the known PNG scanline/chunk buffers use live scoped charges.
+  The raster RGBA buffer consumes exactly four bytes per target pixel.
+  Pre-existing immutable inputs and cached outlines are borrowed. This model
+  does not measure process RSS or promise a complete allocator-level peak:
+  allocator overhead, native records outside the tracked reservations,
+  third-party internal working storage, and application callback allocations
+  are outside the byte ledger. Existing device and source safety limits
+  apply independently.
+- Work limits count defined native work, not time or estimated CPU cycles.
+  Counted units include source items visited by the source collector or
+  alignment passes, each heap-sort root/extraction and sift step, actual
+  bandwidth/OLS/quantile preparation passes, Gaussian kernel evaluations,
+  bootstrap random draws, packing comparisons, callback invocations, font
+  discovery entries and 16-KiB read blocks, glyph probes/shaped and outlined
+  glyphs, layout rounds, captured and replayed commands and marker items,
+  raster node visits and admitted coverage/compositing/output samples,
+  PNG scanlines, and 64-KiB artifact write blocks. Counts are for the actual
+  path taken; they are not a common wall-time unit across algorithms.
+  Refused work or capacity produces BudgetExceeded with required usage,
+  limit, resource and phase. The scientific algorithm, precision and content
+  do not change to fit a budget.
+- Python pins the actual input snapshot before detaching for native work.
+  Signals are checked by briefly attaching on the initiating thread at
+  application-safe checkpoints. Python exceptions, including KeyboardInterrupt,
+  retain their identity, traceback and cause. A user callback may run until it
+  returns; native atomic cancellation checks inside locked preparation
+  resources do not invoke the host. Third-party parsing, shaping and sampling
+  calls complete their current bounded unit before the next checkpoint.
+  There is no asynchronous thread termination or promise of a fixed wall-clock
+  cancellation latency.
+
+The retained outlined SVG cache installs only successful immutable bytes.
+Neither cancellation nor a resource refusal is cached as an output failure.
+Repeated publication does not repeat scientific or formatting callbacks.
+Fallible resource admission does not promise recoverable process-global OOM
+inside external dependencies.
 
 ## Artifact Publication
 

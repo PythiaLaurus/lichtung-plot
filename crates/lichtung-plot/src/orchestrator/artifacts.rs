@@ -410,19 +410,30 @@ fn windows_stem_eq(stem: &[u16], expected: &str) -> bool {
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    stage_and_publish(path, |staged| staged.write_all(bytes).map_err(Error::Io))
+    stage_and_publish(path, |staged| {
+        for chunk in bytes.chunks(64 * 1024) {
+            crate::operation::checkpoint()?;
+            crate::operation::work(1)?;
+            staged.write_all(chunk)?;
+        }
+        Ok(())
+    })
 }
 
 fn stage_and_publish(
     path: &Path,
     write: impl FnOnce(&mut std::fs::File) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    crate::operation::checkpoint()?;
     let mut staging = OwnedArtifactStaging::create(path)?;
     let result = match staging.file_mut() {
         Ok(file) => write(file),
         Err(error) => Err(error),
     }
-    .and_then(|()| staging.commit());
+    .and_then(|()| {
+        crate::operation::phase(crate::errors::OperationPhase::Install)?;
+        staging.commit()
+    });
     match result {
         Ok(()) => Ok(()),
         Err(primary) => {

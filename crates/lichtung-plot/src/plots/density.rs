@@ -197,7 +197,7 @@ impl PreparedDensity {
                 Ok((key, index))
             },
         ))?;
-        crate::data::source::sort_source_by(&mut order, |a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+        crate::data::source::sort_source_by(&mut order, |a, b| (a.0, a.1).cmp(&(b.0, b.1)))?;
         Ok(order)
     }
 
@@ -510,7 +510,7 @@ fn density_support(
         ));
     }
     let bandwidth = strict_scott_bandwidth(samples)
-        .map_err(|reason| Error::Data(format!("density: {} {reason}", description()).into()))?;
+        .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
     let (minimum, maximum) = crate::data::min_max(samples.iter().copied(), "density")?;
     let low = minimum - SUPPORT_BANDWIDTHS * bandwidth;
     let high = maximum + SUPPORT_BANDWIDTHS * bandwidth;
@@ -626,12 +626,7 @@ fn prepare_density_ordered(
             ));
         }
         let densities = crate::stats::distribution::gaussian_kde(&samples, &grid, bandwidth)
-            .map_err(|error| match error {
-                Error::Data(_) => {
-                    Error::Data(format!("density: {}: {error}", description()).into())
-                }
-                error => error,
-            })?;
+            .map_err(|error| error.with_prefix(&format!("density: {}", description())))?;
 
         maximum = densities.iter().copied().fold(maximum, f64::max);
         curves.push(DensityCurve {

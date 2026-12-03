@@ -1103,30 +1103,18 @@ fn render_curves(groups: &[HueGroup], ranges: [(f64, f64); 2]) -> Result<Margina
     // Compute per-group KDE densities to find the shared max.
     let mut x_densities = crate::data::source::collect_source(groups.iter().map(|group| {
         gaussian_kde(&group.x, &x_grid, group.x_bandwidth).map_err(|error| {
-            if !matches!(error, Error::Data(_)) {
-                return error;
-            }
-            Error::Data(
-                format!(
-                    "marginal: x distribution for {}: {error}",
-                    group.identity.description(group.collapsed)
-                )
-                .into(),
-            )
+            error.with_prefix(&format!(
+                "marginal: x distribution for {}",
+                group.identity.description(group.collapsed)
+            ))
         })
     }))?;
     let mut y_densities = crate::data::source::collect_source(groups.iter().map(|group| {
         gaussian_kde(&group.y, &y_grid, group.y_bandwidth).map_err(|error| {
-            if !matches!(error, Error::Data(_)) {
-                return error;
-            }
-            Error::Data(
-                format!(
-                    "marginal: y distribution for {}: {error}",
-                    group.identity.description(group.collapsed)
-                )
-                .into(),
-            )
+            error.with_prefix(&format!(
+                "marginal: y distribution for {}",
+                group.identity.description(group.collapsed)
+            ))
         })
     }))?;
 
@@ -1263,23 +1251,17 @@ fn build_groups(
             continue;
         }
 
-        let x_bandwidth = strict_scott_bandwidth(&x).map_err(|reason| {
-            Error::Data(
-                format!(
-                    "marginal: x distribution for {} {reason}",
-                    identity.description(channels.collapsed)
-                )
-                .into(),
-            )
+        let x_bandwidth = strict_scott_bandwidth(&x).map_err(|error| {
+            error.with_prefix(&format!(
+                "marginal: x distribution for {}",
+                identity.description(channels.collapsed)
+            ))
         })?;
-        let y_bandwidth = strict_scott_bandwidth(&y).map_err(|reason| {
-            Error::Data(
-                format!(
-                    "marginal: y distribution for {} {reason}",
-                    identity.description(channels.collapsed)
-                )
-                .into(),
-            )
+        let y_bandwidth = strict_scott_bandwidth(&y).map_err(|error| {
+            error.with_prefix(&format!(
+                "marginal: y distribution for {}",
+                identity.description(channels.collapsed)
+            ))
         })?;
         if let Some(hue) = &identity.hue {
             if !hue_levels.contains(hue) {
@@ -1357,9 +1339,16 @@ fn kde_visible_support_range<'a>(
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
     for samples in groups {
-        let densities = match crate::stats::distribution::kde(samples, &grid) {
+        let densities = match crate::stats::distribution::kde_in_operation(samples, &grid) {
             Ok(densities) => densities,
-            Err(Error::Data(_)) => continue,
+            Err(Error::Data(ref diagnostic))
+                if !matches!(
+                    diagnostic.kind(),
+                    crate::errors::DiagnosticKind::BudgetExceeded { .. }
+                ) =>
+            {
+                continue
+            }
             Err(error) => return Err(error),
         };
 

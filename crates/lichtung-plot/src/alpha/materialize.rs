@@ -87,7 +87,7 @@ fn evaluations(
     keys.extend(representatives.iter().map(|&value| numeric_key(value)));
     sort_source_by(&mut keys, |a, b| {
         f64::from_bits(*a).total_cmp(&f64::from_bits(*b))
-    });
+    })?;
     keys.dedup();
     collect_source(
         keys.iter()

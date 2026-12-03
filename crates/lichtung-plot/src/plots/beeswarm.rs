@@ -201,7 +201,7 @@ pub(crate) fn prepare(
     let mut indices = crate::data::source::collect_source(
         levels.iter().enumerate().map(|(i, s)| Ok((s.as_str(), i))),
     )?;
-    crate::data::source::sort_source_by(&mut indices, |a, b| a.0.cmp(b.0));
+    crate::data::source::sort_source_by(&mut indices, |a, b| a.0.cmp(b.0))?;
     let mut rows =
         crate::data::source::collect_source(categories.iter().zip(&xs).enumerate().map(
             |(row, (category, x))| {
@@ -219,7 +219,7 @@ pub(crate) fn prepare(
     crate::data::source::sort_source_by(&mut rows, |a, b| {
         a.0.cmp(&b.0)
             .then_with(|| a.3.source_row.cmp(&b.3.source_row))
-    });
+    })?;
     let mapped = if let Some(colors) = colors {
         let selection = chart.continuous_selection_in(appearance.color_scales())?;
         let color_range = selection.prepared_domain(&colors, "beeswarm")?.as_pair();

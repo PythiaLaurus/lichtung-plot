@@ -96,6 +96,8 @@ mod layers;
 /// Layout and absolute publication-size configuration.
 pub mod layout;
 mod numeric;
+/// Cancellation and resource options for a single native operation.
+pub mod operation;
 mod orchestrator;
 /// Publication options.
 pub mod output;

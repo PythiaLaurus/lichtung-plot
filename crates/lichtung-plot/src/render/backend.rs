@@ -317,6 +317,11 @@ pub(crate) fn reserve_text_records<T>(
             .map(|(required, doubled)| required.max(doubled).max(4))
             .ok_or_else(|| Error::Render("producer text capacity overflow".into()))?;
 
+        crate::operation::capacity::<T>(
+            records.capacity(),
+            records.len(),
+            capacity - records.len(),
+        )?;
         records
             .try_reserve_exact(capacity - records.len())
             .map_err(|_| Error::Render("producer text allocation failed".into()))?;
@@ -999,8 +1004,14 @@ pub(crate) fn finish_scope<T>(
         (Ok(_), Err(cleanup)) => Err(Error::Render(
             format!("failed to close {scope}: {cleanup}").into(),
         )),
-        (Err(primary), Err(cleanup)) => Err(Error::Render(
-            format!("{primary}; additionally failed to close {scope}: {cleanup}").into(),
-        )),
+        (Err(primary), Err(cleanup)) => match primary {
+            Error::Render(diagnostic) => Err(Error::Render(diagnostic.map_message(|message| {
+                format!("{message}; additionally failed to close {scope}: {cleanup}")
+            }))),
+            Error::Data(diagnostic) => Err(Error::Data(diagnostic.map_message(|message| {
+                format!("{message}; additionally failed to close {scope}: {cleanup}")
+            }))),
+            error => Err(error),
+        },
     }
 }

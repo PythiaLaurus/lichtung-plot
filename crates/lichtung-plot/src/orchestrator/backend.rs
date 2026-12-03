@@ -89,7 +89,14 @@ impl TextReplayPlan {
 
     pub(crate) fn replay_open(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for (index, call) in self.calls.iter().enumerate() {
-            if let Err(error) = Self::replay_call(call, backend) {
+            let result = (|| {
+                if index % 128 == 0 {
+                    crate::operation::checkpoint()?;
+                }
+                crate::operation::work(1)?;
+                Self::replay_call(call, backend)
+            })();
+            if let Err(error) = result {
                 let cleanup = self.cleanup_open_scopes(index, backend);
                 return backend::finish_scope(Err(error), cleanup, "prepared scene scopes");
             }
@@ -326,6 +333,10 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
     fn reserve_call(&mut self) -> Result<(), Error> {
         // Admit and reserve the command before copying payloads or shaping raw text.
 
+        if self.calls.len().is_multiple_of(128) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::work(1)?;
         self.final_stage
             .reserve_capture(&mut self.calls, 1, "prepared scene calls")
     }
@@ -596,19 +607,19 @@ pub(crate) fn validate_text_replay_plan(
 ) -> Result<(), Error> {
     #[cfg(test)]
     let _call = super::measurements::StageCall::new(3);
-    let mut storage = plan
+    let mut backend = plan
         .storage
         .try_borrow_mut()
-        .map_err(|_| Error::Render("prepared scene storage is already borrowed".into()))?;
-    let backend = storage
+        .map_err(|_| Error::Render("prepared scene storage is already borrowed".into()))?
         .null
-        .as_mut()
+        .take()
         .ok_or_else(|| Error::Render("prepared scene was already validated".into()))?;
-    backend.begin(width, height)?;
-    let result = plan.replay_open(backend);
-    let result = backend::finish_scope(result, backend.end(), scope);
-    if result.is_ok() {
-        storage.null = None;
+    let result = backend.begin(width, height).and_then(|()| {
+        let result = plan.replay_open(&mut backend);
+        backend::finish_scope(result, backend.end(), scope)
+    });
+    if result.is_err() {
+        plan.storage.borrow_mut().null = Some(backend);
     }
     result
 }

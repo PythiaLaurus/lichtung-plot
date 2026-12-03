@@ -228,6 +228,7 @@ impl TextQueryCache {
             })
             .ok_or_else(|| Error::Render("text query cache capacity overflow".into()))?;
 
+        crate::operation::vector(values, capacity - values.len())?;
         values
             .try_reserve_exact(capacity - values.len())
             .map_err(|_| Error::Render("cannot reserve text query cache".into()))
@@ -950,6 +951,7 @@ impl crate::text::TextRequestContext<'_, '_> {
         };
         let copy = |text: &str| -> Result<String, Error> {
             let mut owned = String::new();
+            crate::operation::string(&owned, text.len())?;
             owned
                 .try_reserve_exact(text.len())
                 .map_err(|_| Error::Render("cannot reserve text query key".into()))?;

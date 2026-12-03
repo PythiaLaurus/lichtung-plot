@@ -688,9 +688,11 @@ pub(crate) fn measure(
 
     let mut x_ticks = Vec::new();
     let mut y_ticks = Vec::new();
+    crate::operation::vector(&x_ticks, cache_count)?;
     x_ticks
         .try_reserve_exact(cache_count)
         .map_err(|_| Error::Render("cannot reserve matrix X tick cache".into()))?;
+    crate::operation::vector(&y_ticks, cache_count)?;
     y_ticks
         .try_reserve_exact(cache_count)
         .map_err(|_| Error::Render("cannot reserve matrix Y tick cache".into()))?;
@@ -1178,7 +1180,7 @@ fn prepare_density(
         let mut weighted = gaussian_kde(&g.columns[col_idx], &grid_pts, g.bandwidths[col_idx])
             .map_err(|error| {
                 let context = matrix_group_context(column, chart.group_name(), chart.hue_name(), g);
-                Error::Data(format!("matrix: {context}: {error}").into())
+                error.with_prefix(&format!("matrix: {context}"))
             })?;
         #[allow(clippy::cast_precision_loss)]
         let weight = g.columns[col_idx].len() as f64 / n_total;
@@ -1368,14 +1370,11 @@ fn validate_group_kdes(
     for group in groups {
         group.bandwidths = crate::data::source::collect_source(
             group.columns.iter().zip(columns).map(|(samples, column)| {
-                strict_scott_bandwidth(samples).map_err(|reason| {
-                    Error::Data(
-                        format!(
-                            "matrix: {} {reason}",
-                            matrix_group_context(column, group_column, hue_column, group)
-                        )
-                        .into(),
-                    )
+                strict_scott_bandwidth(samples).map_err(|error| {
+                    error.with_prefix(&format!(
+                        "matrix: {}",
+                        matrix_group_context(column, group_column, hue_column, group)
+                    ))
                 })
             }),
         )?;

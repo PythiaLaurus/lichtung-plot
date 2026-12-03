@@ -202,7 +202,7 @@ pub(crate) fn reduce(
             .position
             .total_cmp(&candidates[*b].position)
             .then_with(|| candidates[*a].index.cmp(&candidates[*b].index))
-    });
+    })?;
     let protected = |index: usize| policy.protects(candidates[index].index, eligible);
     let overlaps = |a: usize, b: usize| {
         intersects(

@@ -101,6 +101,13 @@ fn native_queries_preserve_source_lookup() {
         adapted.get_facet().unwrap(),
         adapted.plot.get_facet().unwrap()
     ));
+    let cancel = crate::operation::CancelToken::new();
+    cancel.cancel();
+    let options = crate::operation::OperationOptions::default().cancellation(cancel);
+    assert!(matches!(
+        adapted.preflight_with_operation(&options),
+        Err(crate::Error::Cancelled)
+    ));
     adapted.preflight().unwrap();
     assert!(matches!(
         adapted.clone().hue("missing"),
@@ -116,7 +123,11 @@ fn native_queries_preserve_source_lookup() {
         .hue("group")
         .unwrap();
     adapted.preflight().unwrap();
-    let output = adapted.render().unwrap();
+    let output: crate::Output = adapted
+        .render_with_operation(
+            &crate::operation::OperationOptions::default().memory_limit_bytes(128 * 1024 * 1024),
+        )
+        .unwrap();
     assert_eq!((output.width(), output.height()), (768.0, 576.0));
     assert_eq!(
         output.physical_size().unwrap().unit(),

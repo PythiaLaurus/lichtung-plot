@@ -254,7 +254,11 @@ impl SvgBackend {
         let fill = SvgPaint::from(text.text.style.paint).attributes("fill");
 
         for (run, geometry) in line.runs.iter().zip(&geometry.runs) {
-            for (glyph, origin) in run.glyphs.iter().zip(&geometry.glyphs) {
+            for (index, (glyph, origin)) in run.glyphs.iter().zip(&geometry.glyphs).enumerate() {
+                if index % 64 == 0 {
+                    crate::operation::checkpoint()?;
+                }
+                crate::operation::work(1)?;
                 if glyph.face != run.face {
                     return Err(Error::Render(
                         "planned glyph face does not match its immutable shaped run".into(),
@@ -263,9 +267,7 @@ impl SvgBackend {
                 let mut builder = SvgGlyphPath::<S>::default();
                 let (metrics, retained_ink) = fonts
                     .outline_glyph(glyph.face, glyph.glyph_id, &mut builder)
-                    .map_err(|error| {
-                        Error::Render(format!("planned glyph outlining: {error}").into())
-                    })?;
+                    .map_err(|error| Error::from(error).with_prefix("planned glyph outlining"))?;
                 if metrics.units_per_em != run.units_per_em
                     || metrics.ascender != run.design_ascender
                     || metrics.descender != run.design_descender
@@ -289,6 +291,7 @@ impl SvgBackend {
                     ));
                 }
                 if builder.allocation_failed {
+                    builder.data.check()?;
                     return Err(Error::Render("glyph path buffer reservation failed".into()));
                 }
                 if retained_ink.is_some() && builder.data.len() == 0 {
@@ -487,7 +490,7 @@ pub(crate) enum SvgOutlinePlan {
 }
 
 impl SvgOutlinePlan {
-    pub(crate) fn count_bytes(&self, size: crate::layout::RootSize) -> Result<usize, String> {
+    pub(crate) fn count_bytes(&self, size: crate::layout::RootSize) -> Result<usize, Error> {
         let mut count = CountBuffer::default();
         self.emit(&mut count, size)?;
         Ok(count.len())
@@ -502,50 +505,44 @@ impl SvgOutlinePlan {
             limit: Some(limit),
             ..CountBuffer::default()
         };
-        let emitted = self.emit(&mut count, size);
-        count.check()?;
-        emitted.map_err(|message| Error::Render(message.into()))?;
+        self.emit(&mut count, size)?;
         Ok(count.len())
-    }
-
-    pub(crate) fn derive(&self, size: crate::layout::RootSize) -> Result<Vec<u8>, String> {
-        let count = self.count_bytes(size)?;
-        self.derive_counted(size, count)
     }
 
     pub(crate) fn derive_counted(
         &self,
         size: crate::layout::RootSize,
         count: usize,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Vec<u8>, Error> {
         let mut output = WriteBuffer::default();
+        crate::operation::capacity::<u8>(0, 0, count)?;
         output
             .text
             .try_reserve_exact(count)
-            .map_err(|error| format!("outlined SVG reservation: {error}"))?;
+            .map_err(|error| Error::Render(format!("outlined SVG reservation: {error}").into()))?;
         output.fixed = true;
         self.emit(&mut output, size)?;
         if output.len() != count {
-            return Err("outlined SVG differs from counted tokens".into());
+            return Err(Error::Render(
+                "outlined SVG differs from counted tokens".into(),
+            ));
         }
         if contains_svg_text(output.text.as_bytes()) {
-            return Err("finalized outlined SVG still contains text elements".into());
+            return Err(Error::Render(
+                "finalized outlined SVG still contains text elements".into(),
+            ));
         }
         Ok(output.text.into_bytes())
     }
 
-    fn emit<S: SvgSink>(
-        &self,
-        output: &mut S,
-        size: crate::layout::RootSize,
-    ) -> Result<(), String> {
+    fn emit<S: SvgSink>(&self, output: &mut S, size: crate::layout::RootSize) -> Result<(), Error> {
         let source = match self {
             Self::Ready(source) => source,
             #[cfg(test)]
-            Self::Failed(error) => return Err(error.clone()),
+            Self::Failed(error) => return Err(Error::Render(error.clone().into())),
         };
         emit_svg_header(output, size)
-            .map_err(|_| "outlined SVG header emission failed".to_owned())?;
+            .map_err(|_| Error::Render("outlined SVG header emission failed".into()))?;
         if !source.gradient_defs.is_empty() || !source.clip_defs.is_empty() {
             let _ = output.write_str("<defs>\n");
             let _ = output.write_str(&source.gradient_defs);
@@ -554,7 +551,7 @@ impl SvgOutlinePlan {
         }
         let _ = output.write_str(&source.root_surfaces);
         let _ = output.write_str(&source.panel_surfaces);
-        output.check().map_err(|error| error.to_string())?;
+        output.check()?;
         apply_text_replacements(
             &source.grid,
             TextBuffer::Grid,
@@ -570,7 +567,7 @@ impl SvgOutlinePlan {
             output,
         )?;
         let _ = output.write_str("</svg>\n");
-        output.check().map_err(|error| error.to_string())
+        output.check()
     }
 
     pub(crate) fn replacement_count(&self) -> usize {
@@ -803,6 +800,8 @@ pub struct WriteBuffer {
     text: String,
     fixed: bool,
     failed: bool,
+    admission_failure: Option<crate::errors::Diagnostic>,
+    cancelled: bool,
 }
 
 impl WriteBuffer {
@@ -818,13 +817,15 @@ impl WriteBuffer {
         Ok(Self {
             text,
             fixed: true,
-            failed: false,
+            ..Self::default()
         })
     }
 
     fn clear(&mut self) {
         self.text.clear();
         self.failed = false;
+        self.admission_failure = None;
+        self.cancelled = false;
     }
 }
 
@@ -846,10 +847,30 @@ impl fmt::Write for WriteBuffer {
             self.failed = true;
             return Err(fmt::Error);
         };
-        if end > self.text.capacity() && (self.fixed || self.text.try_reserve(text.len()).is_err())
-        {
-            self.failed = true;
-            return Err(fmt::Error);
+        if end > self.text.capacity() {
+            if self.fixed || self.failed {
+                self.failed = true;
+                return Err(fmt::Error);
+            }
+            let target = end.max(self.text.capacity().saturating_mul(2));
+            let additional = target - self.text.len();
+            if let Err(error) =
+                crate::operation::capacity::<u8>(self.text.capacity(), self.text.len(), additional)
+            {
+                match error {
+                    Error::Cancelled => self.cancelled = true,
+                    Error::Render(diagnostic) | Error::Data(diagnostic) => {
+                        self.admission_failure = Some(diagnostic);
+                    }
+                    _ => {}
+                }
+                self.failed = true;
+                return Err(fmt::Error);
+            }
+            if self.text.try_reserve_exact(additional).is_err() {
+                self.failed = true;
+                return Err(fmt::Error);
+            }
         }
         self.text.push_str(text);
         Ok(())
@@ -862,6 +883,12 @@ impl SvgSink for WriteBuffer {
         self.text.len()
     }
     fn check(&self) -> Result<(), Error> {
+        if self.cancelled {
+            return Err(Error::Cancelled);
+        }
+        if let Some(diagnostic) = &self.admission_failure {
+            return Err(Error::Render(diagnostic.clone()));
+        }
         if self.failed {
             Err(Error::Render(
                 "SVG token write exceeded reserved storage".into(),
@@ -1074,8 +1101,10 @@ pub(crate) fn rasterize_svg_bytes_to_png(
             "PNG rasterization requires the finalized path-only SVG scene".into(),
         ));
     }
+    crate::operation::checkpoint()?;
     let tree = resvg::usvg::Tree::from_data(svg_data, &resvg::usvg::Options::default())
         .map_err(|e| Error::Render(format!("parse svg for png rasterization: {e}").into()))?;
+    crate::operation::checkpoint()?;
     let source_size = tree.size();
     let (width, height) = plan.source.dimensions()?;
     // The SVG reader stores lengths in binary32 and converts physical units
@@ -1181,13 +1210,20 @@ struct PngBuffer(Vec<u8>);
 
 impl std::io::Write for PngBuffer {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0
+        let end = self
+            .0
             .len()
             .checked_add(bytes.len())
             .ok_or_else(|| std::io::Error::other("PNG output byte count overflow"))?;
-        self.0
-            .try_reserve(bytes.len())
-            .map_err(std::io::Error::other)?;
+        if end > self.0.capacity() {
+            let capacity = end.max(self.0.capacity().saturating_mul(2));
+            let additional = capacity - self.0.len();
+            crate::operation::capacity::<u8>(self.0.capacity(), self.0.len(), additional)
+                .map_err(std::io::Error::other)?;
+            self.0
+                .try_reserve_exact(additional)
+                .map_err(std::io::Error::other)?;
+        }
         self.0.extend_from_slice(bytes);
         Ok(bytes.len())
     }
@@ -1197,12 +1233,34 @@ impl std::io::Write for PngBuffer {
     }
 }
 
+fn png_io_error(error: std::io::Error) -> Error {
+    if error
+        .get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<Error>)
+    {
+        return *error
+            .into_inner()
+            .expect("checked error source")
+            .downcast::<Error>()
+            .expect("checked native error");
+    }
+    Error::Render(format!("write png data: {error}").into())
+}
+
+fn png_error(error: png::EncodingError) -> Error {
+    match error {
+        png::EncodingError::IoError(error) => png_io_error(error),
+        other => Error::Render(format!("encode png: {other}").into()),
+    }
+}
+
 fn encode_png(
     samples: &[u8],
     size: resvg::tiny_skia::IntSize,
     compression: PngCompression,
     dpi: Option<u32>,
 ) -> Result<Vec<u8>, Error> {
+    use std::io::Write as _;
     let mut bytes = PngBuffer(Vec::new());
     {
         let mut encoder = png::Encoder::new(&mut bytes, size.width(), size.height());
@@ -1216,17 +1274,24 @@ fn encode_png(
                 unit: png::Unit::Meter,
             }));
         }
-
-        let mut writer = encoder
-            .write_header()
-            .map_err(|e| Error::Render(format!("write png header: {e}").into()))?;
-        writer
-            .write_image_data(samples)
-            .map_err(|e| Error::Render(format!("write png data: {e}").into()))?;
-        writer
-            .finish()
-            .map_err(|e| Error::Render(format!("finish png: {e}").into()))?;
+        let mut writer = encoder.write_header().map_err(png_error)?;
+        let row_bytes = size.width() as usize * 4;
+        {
+            const CHUNK_BYTES: usize = 64 * 1024;
+            let _rows = crate::operation::scratch(row_bytes as u128 * 3 + CHUNK_BYTES as u128)?;
+            let mut stream = writer
+                .stream_writer_with_size(CHUNK_BYTES)
+                .map_err(png_error)?;
+            for row in samples.chunks_exact(row_bytes) {
+                crate::operation::checkpoint()?;
+                crate::operation::work(1)?;
+                stream.write_all(row).map_err(png_io_error)?;
+            }
+            stream.finish().map_err(png_error)?;
+        }
+        writer.finish().map_err(png_error)?;
     }
+    crate::operation::checkpoint()?;
     Ok(bytes.0)
 }
 
@@ -1644,7 +1709,11 @@ impl<S: SvgSink> SvgSerializer<S> {
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
                 let buf = self.buf();
-                for p in points {
+                for (index, p) in points.iter().enumerate() {
+                    if index.is_multiple_of(1024) {
+                        crate::operation::check()?;
+                    }
+                    crate::operation::work(1)?;
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(
                             buf,
@@ -1661,7 +1730,11 @@ impl<S: SvgSink> SvgSerializer<S> {
                 }
             }
             CanonicalMarkers::Triangles(triangles) => {
-                for triangle in triangles {
+                for (index, triangle) in triangles.iter().enumerate() {
+                    if index.is_multiple_of(1024) {
+                        crate::operation::check()?;
+                    }
+                    crate::operation::work(1)?;
                     let vertices = PointTokens(triangle);
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(
@@ -2021,7 +2094,7 @@ impl SvgBackend {
         let mut svg = WriteBuffer {
             text: std::mem::take(&mut self.document),
             fixed: self.fixed,
-            failed: false,
+            ..WriteBuffer::default()
         };
         emit_svg_parts(
             &mut svg,
@@ -2069,7 +2142,7 @@ fn apply_text_replacements<S: SvgSink>(
     replacements: &[TextReplacement],
     fonts: Option<&FrozenFontRegistry>,
     outlined: &mut S,
-) -> Result<(), String> {
+) -> Result<(), Error> {
     let mut cursor = 0_usize;
     for replacement in replacements
         .iter()
@@ -2079,21 +2152,24 @@ fn apply_text_replacements<S: SvgSink>(
             || replacement.range.end < replacement.range.start
             || replacement.range.end > source.len()
         {
-            return Err("planned SVG text replacement ranges are invalid".into());
+            return Err(Error::Render(
+                "planned SVG text replacement ranges are invalid".into(),
+            ));
         }
         let _ = outlined.write_str(&source[cursor..replacement.range.start]);
-        outlined.check().map_err(|error| error.to_string())?;
+        outlined.check()?;
         if let Some(outline) = &replacement.outline {
             let environment = fonts.ok_or_else(|| {
-                "planned SVG text was serialized without its retained font environment".to_owned()
+                Error::Render(
+                    "planned SVG text was serialized without its retained font environment".into(),
+                )
             })?;
-            SvgBackend::outline_planned_line(environment, outline, outlined)
-                .map_err(|error| error.to_string())?;
+            SvgBackend::outline_planned_line(environment, outline, outlined)?;
         }
         cursor = replacement.range.end;
     }
     let _ = outlined.write_str(&source[cursor..]);
-    outlined.check().map_err(|error| error.to_string())
+    outlined.check()
 }
 
 fn emit_svg_header(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> fmt::Result {

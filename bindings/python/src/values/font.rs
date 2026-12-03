@@ -1,5 +1,6 @@
 //! Native font preferences and operation-local discovery results.
 
+use crate::operation::{self, PyCancelToken};
 use lichtung_plot::text::{
     self as core, FontDiscovery, FontFamily, FontFamilyReport, FontScope, FontSourceIssue,
     FontStack, FontStyle, FontSupport, FontVariantReport,
@@ -147,16 +148,31 @@ impl PyFontSourceIssue {
 }
 
 #[pyfunction]
-fn font_families(py: Python<'_>) -> PyResult<Vec<String>> {
-    py.detach(core::font_families).map_err(crate::native_error)
+#[pyo3(signature=(*,cancel=None,memory_limit_bytes=None,work_limit=None))]
+fn font_families(
+    py: Python<'_>,
+    cancel: Option<PyRef<'_, PyCancelToken>>,
+    memory_limit_bytes: Option<u64>,
+    work_limit: Option<u64>,
+) -> PyResult<Vec<String>> {
+    crate::callbacks::with_operation(
+        py,
+        Vec::new(),
+        None,
+        operation::options(cancel, memory_limit_bytes, work_limit),
+        core::font_families_with_operation,
+    )
 }
 
 #[pyfunction]
-#[pyo3(signature=(families=None,*,all=false))]
+#[pyo3(signature=(families=None,*,all=false,cancel=None,memory_limit_bytes=None,work_limit=None))]
 fn check_fonts(
     py: Python<'_>,
     families: Option<&Bound<'_, PyAny>>,
     all: bool,
+    cancel: Option<PyRef<'_, PyCancelToken>>,
+    memory_limit_bytes: Option<u64>,
+    work_limit: Option<u64>,
 ) -> PyResult<Vec<PyFontFamilyReport>> {
     let scope = match (families, all) {
         (None, true) => FontScope::All,
@@ -167,9 +183,13 @@ fn check_fonts(
             ))
         }
     };
-    let reports = py
-        .detach(|| core::check_fonts(scope))
-        .map_err(crate::native_error)?;
+    let reports = crate::callbacks::with_operation(
+        py,
+        Vec::new(),
+        None,
+        operation::options(cancel, memory_limit_bytes, work_limit),
+        move |options| core::check_fonts_with_operation(scope, options),
+    )?;
     Ok(reports
         .into_iter()
         .map(|native| PyFontFamilyReport { native })

@@ -257,7 +257,7 @@ fn neighbor_boundaries(
             .center
             .total_cmp(&cells[*b].center)
             .then_with(|| a.cmp(b))
-    });
+    })?;
     let midpoint = |a, b| -> Result<f64, Error> {
         let (start, span) = axis_quanta(a, b)?;
         Ok(ratio_position(start, span, 1, 2)

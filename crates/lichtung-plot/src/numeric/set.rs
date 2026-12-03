@@ -146,7 +146,7 @@ pub(crate) fn guide_presentation(
             super::profiles::BuiltinProfile::Automatic((precision != 0).then_some(precision));
         let labels =
             crate::data::source::collect_source(values.iter().map(|value| profile.format(*value)))?;
-        crate::data::source::sort_source_by(&mut order, |a, b| labels[*a].cmp(&labels[*b]));
+        crate::data::source::sort_source_by(&mut order, |a, b| labels[*a].cmp(&labels[*b]))?;
         if order.windows(2).all(|pair| {
             labels[pair[0]] != labels[pair[1]]
                 || scientifically_equal(values[pair[0]], values[pair[1]])
@@ -305,7 +305,7 @@ impl NumericFormat {
             if adaptive || require_distinct {
                 crate::data::source::sort_source_by(&mut order, |a, b| {
                     unique_labels[*a].cmp(&unique_labels[*b])
-                });
+                })?;
                 if order.windows(2).any(|pair| {
                     let [a, b] = [pair[0], pair[1]];
                     unique_labels[a] == unique_labels[b]
@@ -356,7 +356,7 @@ struct MemberOrder {
 }
 
 fn distinct_members(values: &[Operand], order: &mut Vec<usize>) -> Result<MemberOrder> {
-    crate::data::source::sort_source_by(order, |a, b| values[*a].cmp(&values[*b]));
+    crate::data::source::sort_source_by(order, |a, b| values[*a].cmp(&values[*b]))?;
     let mut occurrences = crate::data::source::collect_source(values.iter().map(|_| Ok(0_usize)))?;
     let mut distinct: Vec<Operand> = Vec::new();
     let count = order

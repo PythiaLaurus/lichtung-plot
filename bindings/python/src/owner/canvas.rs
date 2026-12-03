@@ -3,6 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::operation::{self, PyCancelToken};
+use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{Canvas, Text};
 use pyo3::exceptions::{PyMemoryError, PyTypeError};
 use pyo3::prelude::*;
@@ -106,7 +108,8 @@ impl PyCanvasOwner {
 
     fn with_snapshot<T: Send>(
         slf: &Bound<'_, Self>,
-        operation: impl FnOnce(&Canvas) -> lichtung_plot::Result<T> + Send,
+        options: OperationOptions,
+        operation: impl FnOnce(&Canvas, &OperationOptions) -> lichtung_plot::Result<T> + Send,
     ) -> PyResult<T> {
         let (native, pins) = {
             let owner = slf.try_borrow()?;
@@ -128,18 +131,26 @@ impl PyCanvasOwner {
             );
             (native, pins)
         };
-        callbacks::with_operation(slf.py(), pins, move || operation(native.as_ref()))
+        let context = lichtung_plot::errors::ErrorContext::new()
+            .with_panel(lichtung_plot::layout::PanelPath::root());
+        callbacks::with_operation(
+            slf.py(),
+            pins,
+            Some((slf.as_ptr() as usize, context)),
+            options,
+            move |options| operation(native.as_ref(), options),
+        )
     }
 
     fn publish(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         terminal: Terminal,
+        options: OperationOptions,
     ) -> PyResult<PyOutput> {
         let path = path.extract::<PathBuf>()?;
-        Self::with_snapshot(slf, move |native| {
-            let output = native.render()?;
-            terminal.output(&output, &path)
+        Self::with_snapshot(slf, options, move |native, options| {
+            terminal.canvas(native, &path, options)
         })
         .map(PyOutput::new)
     }
@@ -518,24 +529,57 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.clear_caption_layout()))
     }
 
-    fn preflight(slf: &Bound<'_, Self>) -> PyResult<()> {
-        Self::with_snapshot(slf, Canvas::preflight)
+    #[pyo3(signature = (*, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    fn preflight(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
+    ) -> PyResult<()> {
+        Self::with_snapshot(
+            slf,
+            operation::options(cancel, memory_limit_bytes, work_limit),
+            Canvas::preflight_with_operation,
+        )
     }
 
-    fn render(slf: &Bound<'_, Self>) -> PyResult<PyOutput> {
-        Self::with_snapshot(slf, Canvas::render).map(PyOutput::new)
+    #[pyo3(signature = (*, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    fn render(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
+    ) -> PyResult<PyOutput> {
+        Self::with_snapshot(
+            slf,
+            operation::options(cancel, memory_limit_bytes, work_limit),
+            Canvas::render_with_operation,
+        )
+        .map(PyOutput::new)
     }
 
-    #[pyo3(signature = (path, *, preserve_text = false))]
+    #[pyo3(signature = (path, *, preserve_text = false, cancel = None, memory_limit_bytes = None, work_limit = None))]
     fn svg(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Svg { preserve_text })
+        Self::publish(
+            slf,
+            path,
+            Terminal::Svg { preserve_text },
+            operation::options(cancel, memory_limit_bytes, work_limit),
+        )
     }
 
-    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced"))]
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit device and operation keywords are public"
+    )]
     fn png(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
@@ -544,16 +588,32 @@ impl PyCanvasOwner {
         height: Option<u32>,
         scale: Option<f32>,
         compression: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(
             slf,
             path,
             Terminal::png(dpi, width, height, scale, compression)?,
+            operation::options(cancel, memory_limit_bytes, work_limit),
         )
     }
 
-    fn png_preview(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::preview())
+    #[pyo3(signature = (path, *, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    fn png_preview(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
+    ) -> PyResult<PyOutput> {
+        Self::publish(
+            slf,
+            path,
+            Terminal::preview(),
+            operation::options(cancel, memory_limit_bytes, work_limit),
+        )
     }
 
     #[expect(

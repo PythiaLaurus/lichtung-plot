@@ -495,7 +495,7 @@ fn prepare_qq(values: &[f64], line_mode: QqLine) -> Result<PreparedQq, Error> {
     let mut order = crate::data::source::collect_source((0..values.len()).map(Ok))?;
     crate::data::source::sort_source_by(&mut order, |a, b| {
         values[*a].total_cmp(&values[*b]).then(a.cmp(b))
-    });
+    })?;
     let observed = crate::data::source::collect_source(order.iter().map(|&row| Ok(values[row])))?;
     let alphas = crate::data::source::collect_source(order.iter().map(|&slot| {
         Ok(ObservationAlpha {

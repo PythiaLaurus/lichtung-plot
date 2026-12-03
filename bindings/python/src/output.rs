@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::operation::{self, PyCancelToken};
 use lichtung_plot::{
+    operation::OperationOptions,
     output::{PngCompression, PngOptions, PngSizing},
     Output,
 };
@@ -59,15 +61,54 @@ impl Terminal {
         })
     }
 
-    pub(crate) fn output(self, output: &Output, path: &Path) -> lichtung_plot::Result<Output> {
+    pub(crate) fn output(
+        self,
+        target: &Output,
+        path: &Path,
+        operation: &OperationOptions,
+    ) -> lichtung_plot::Result<Output> {
         match self {
             Self::Svg {
                 preserve_text: false,
-            } => output.svg(path),
+            } => target.svg_with_operation(path, operation),
             Self::Svg {
                 preserve_text: true,
-            } => output.svg_preserve_text(path),
-            Self::Png(options) => output.png_with_options(path, options),
+            } => target.svg_preserve_text_with_operation(path, operation),
+            Self::Png(options) => target.png_with_options_with_operation(path, options, operation),
+        }
+    }
+
+    pub(crate) fn plot<K: lichtung_plot::kind::Marker>(
+        self,
+        target: &lichtung_plot::Plot<K>,
+        path: &Path,
+        operation: &OperationOptions,
+    ) -> lichtung_plot::Result<Output> {
+        match self {
+            Self::Svg {
+                preserve_text: false,
+            } => target.svg_with_operation(path, operation),
+            Self::Svg {
+                preserve_text: true,
+            } => target.svg_preserve_text_with_operation(path, operation),
+            Self::Png(options) => target.png_with_options_with_operation(path, options, operation),
+        }
+    }
+
+    pub(crate) fn canvas(
+        self,
+        target: &lichtung_plot::Canvas,
+        path: &Path,
+        operation: &OperationOptions,
+    ) -> lichtung_plot::Result<Output> {
+        match self {
+            Self::Svg {
+                preserve_text: false,
+            } => target.svg_with_operation(path, operation),
+            Self::Svg {
+                preserve_text: true,
+            } => target.svg_preserve_text_with_operation(path, operation),
+            Self::Png(options) => target.png_with_options_with_operation(path, options, operation),
         }
     }
 }
@@ -122,14 +163,15 @@ impl PyOutput {
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         terminal: Terminal,
+        options: OperationOptions,
     ) -> PyResult<Self> {
         // fspath and all other Python conversion precede the native snapshot.
         let path = path.extract::<PathBuf>()?;
         let native = slf.get().native.clone();
-        slf.py()
-            .detach(move || terminal.output(&native, &path))
-            .map(Self::new)
-            .map_err(crate::native_error)
+        crate::callbacks::with_operation(slf.py(), Vec::new(), None, options, move |operation| {
+            terminal.output(&native, &path, operation)
+        })
+        .map(Self::new)
     }
 }
 
@@ -156,12 +198,28 @@ impl PyOutput {
         Self::new(self.native.clone())
     }
 
-    #[pyo3(signature = (path, *, preserve_text = false))]
-    fn svg(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>, preserve_text: bool) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::Svg { preserve_text })
+    #[pyo3(signature = (path, *, preserve_text = false, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    fn svg(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        preserve_text: bool,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
+    ) -> PyResult<Self> {
+        Self::publish(
+            slf,
+            path,
+            Terminal::Svg { preserve_text },
+            operation::options(cancel, memory_limit_bytes, work_limit),
+        )
     }
 
-    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced"))]
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit device and operation keywords are public"
+    )]
     fn png(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
@@ -170,16 +228,32 @@ impl PyOutput {
         height: Option<u32>,
         scale: Option<f32>,
         compression: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
     ) -> PyResult<Self> {
         Self::publish(
             slf,
             path,
             Terminal::png(dpi, width, height, scale, compression)?,
+            operation::options(cancel, memory_limit_bytes, work_limit),
         )
     }
 
-    fn png_preview(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::preview())
+    #[pyo3(signature = (path, *, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    fn png_preview(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        memory_limit_bytes: Option<u64>,
+        work_limit: Option<u64>,
+    ) -> PyResult<Self> {
+        Self::publish(
+            slf,
+            path,
+            Terminal::preview(),
+            operation::options(cancel, memory_limit_bytes, work_limit),
+        )
     }
 }
 

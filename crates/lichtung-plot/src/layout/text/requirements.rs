@@ -507,6 +507,8 @@ impl PreparedTextCensus {
                     )
                     .map_err(PreparedTextCensusError::Reservation)?;
             } else {
+                crate::operation::vector(&pair.required_scalars, *unique_count)
+                    .map_err(PreparedTextCensusError::Reservation)?;
                 pair.required_scalars
                     .try_reserve_exact(*unique_count)
                     .map_err(|_| PreparedTextCensusError::Allocation("required pair scalars"))?;
@@ -592,6 +594,8 @@ fn reserve_census_vec<T>(
             .reserve_prepared(values, additional, payload)
             .map_err(PreparedTextCensusError::Reservation)
     } else {
+        crate::operation::vector(values, additional)
+            .map_err(PreparedTextCensusError::Reservation)?;
         values
             .try_reserve_exact(additional)
             .map_err(|_| PreparedTextCensusError::Allocation(payload))
@@ -609,6 +613,8 @@ fn reserve_census_string(
             .reserve_prepared_string(value, additional, payload)
             .map_err(PreparedTextCensusError::Reservation)
     } else {
+        crate::operation::string(value, additional)
+            .map_err(PreparedTextCensusError::Reservation)?;
         value
             .try_reserve_exact(additional)
             .map_err(|_| PreparedTextCensusError::Allocation(payload))

@@ -891,6 +891,7 @@ impl ResolvedTextPlan {
             let length = text.len() - usize::from(line.selected_soft_hyphen.is_some());
 
             let mut retained = String::new();
+            crate::operation::string(&retained, length)?;
             retained
                 .try_reserve_exact(length)
                 .map_err(|_| TextPlanError::Allocation("owned text line"))?;
@@ -1586,6 +1587,7 @@ fn paragraph_linebreaks(
     // consecutive AL characters. Evaluate each run once, retaining its source
     // start and the following boundary; shaping always uses the original text.
     let mut reduced = String::new();
+    crate::operation::string(&reduced, paragraph.len())?;
     reduced
         .try_reserve_exact(paragraph.len())
         .map_err(|_| TextPlanError::Allocation("line-break analysis source"))?;
@@ -1903,9 +1905,11 @@ fn line_visual_runs(
 ) -> Result<(Vec<unicode_bidi::Level>, Vec<Range<usize>>), TextPlanError> {
     let mut original_classes = Vec::new();
     let mut levels = Vec::new();
+    crate::operation::vector(&original_classes, line.len())?;
     original_classes
         .try_reserve_exact(line.len())
         .map_err(|_| TextPlanError::Allocation("line bidi classes"))?;
+    crate::operation::vector(&levels, line.len())?;
     levels
         .try_reserve_exact(line.len())
         .map_err(|_| TextPlanError::Allocation("line bidi levels"))?;
@@ -2455,6 +2459,7 @@ fn finalize_plan(
     let stack = stack.copy_with_stage(None)?;
     let mut lines = Vec::new();
 
+    crate::operation::string(&source, input.source.len())?;
     source
         .try_reserve_exact(input.source.len())
         .map_err(|_| TextPlanError::Allocation("text source"))?;

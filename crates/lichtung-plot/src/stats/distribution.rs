@@ -32,6 +32,31 @@
 /// assert!(densities[2] > densities[4]);
 /// ```
 pub fn kde(samples: &[f64], grid_points: &[f64]) -> Result<Vec<f64>, crate::Error> {
+    kde_with_operation(
+        samples,
+        grid_points,
+        &crate::operation::OperationOptions::default(),
+    )
+}
+
+/// Evaluate the same KDE with a per-call cancellation and resource budget.
+pub fn kde_with_operation(
+    samples: &[f64],
+    grid_points: &[f64],
+    options: &crate::operation::OperationOptions,
+) -> Result<Vec<f64>, crate::Error> {
+    crate::operation::run(options, || {
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let densities = kde_in_operation(samples, grid_points)?;
+        crate::operation::checkpoint()?;
+        Ok(densities)
+    })
+}
+
+pub(crate) fn kde_in_operation(
+    samples: &[f64],
+    grid_points: &[f64],
+) -> Result<Vec<f64>, crate::Error> {
     use crate::Error;
     if samples.is_empty() {
         return Err(Error::Data(
@@ -47,13 +72,29 @@ pub fn kde(samples: &[f64], grid_points: &[f64]) -> Result<Vec<f64>, crate::Erro
 
     // Bandwidth via Scott's rule.
 
-    let mean = samples.iter().sum::<f64>() / n_f;
+    let mut sum = 0.0;
+    for chunk in samples.chunks(1024) {
+        crate::operation::checkpoint()?;
+        crate::operation::scientific_work(chunk.len())?;
+        for &value in chunk {
+            sum += value;
+        }
+    }
+    let mean = sum / n_f;
     // Sample variance (n - 1 in the denominator for the
     // unbiased estimator; for the KDE bandwidth the n
     // denominator is also valid, but (n - 1) is the
     // scipy convention).
     let var = if n > 1 {
-        samples.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n_f - 1.0)
+        let mut sum = 0.0;
+        for chunk in samples.chunks(1024) {
+            crate::operation::checkpoint()?;
+            crate::operation::scientific_work(chunk.len())?;
+            for &value in chunk {
+                sum += (value - mean).powi(2);
+            }
+        }
+        sum / (n_f - 1.0)
     } else {
         0.0
     };
@@ -80,14 +121,14 @@ pub(crate) fn gaussian_kde(
         ));
     }
 
-    if samples
-        .iter()
-        .chain(grid_points)
-        .any(|value| !value.is_finite())
-    {
-        return Err(Error::Data(
-            "kde: samples and grid points must be finite".into(),
-        ));
+    for chunk in samples.chunks(1024).chain(grid_points.chunks(1024)) {
+        crate::operation::checkpoint()?;
+        crate::operation::scientific_work(chunk.len())?;
+        if chunk.iter().any(|value| !value.is_finite()) {
+            return Err(Error::Data(
+                "kde: samples and grid points must be finite".into(),
+            ));
+        }
     }
     #[allow(clippy::cast_precision_loss)]
     let n = samples.len() as f64;
@@ -101,9 +142,13 @@ pub(crate) fn gaussian_kde(
     crate::data::source::reserve_source(&mut densities, grid_points.len())?;
     for &x in grid_points {
         let mut sum = 0.0;
-        for &s in samples {
-            let z = (x - s) / bandwidth;
-            sum += (-0.5 * z * z).exp();
+        for chunk in samples.chunks(1024) {
+            crate::operation::checkpoint()?;
+            crate::operation::scientific_work(chunk.len())?;
+            for &s in chunk {
+                let z = (x - s) / bandwidth;
+                sum += (-0.5 * z * z).exp();
+            }
         }
         let density = norm * sum;
         if !density.is_finite() {
@@ -116,26 +161,36 @@ pub(crate) fn gaussian_kde(
 
 /// Strict, scale-robust Scott bandwidth for standalone density plots.
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, &'static str> {
+pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, crate::Error> {
     if samples.len() < 2 {
-        return Err("requires at least 2 observations for Scott bandwidth");
+        return Err(crate::Error::Data(
+            "requires at least 2 observations for Scott bandwidth".into(),
+        ));
     }
     if samples.iter().any(|value| !value.is_finite()) {
-        return Err("contains non-finite values");
+        return Err(crate::Error::Data("contains non-finite values".into()));
     }
     let minimum = samples.iter().copied().fold(f64::INFINITY, f64::min);
     let maximum = samples.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if minimum.total_cmp(&maximum).is_eq() {
-        return Err("has constant values; Scott bandwidth requires nonzero scale");
+        return Err(crate::Error::Data(
+            "has constant values; Scott bandwidth requires nonzero scale".into(),
+        ));
     }
     let scale = samples.iter().map(|value| value.abs()).fold(0.0, f64::max);
     if !scale.is_finite() || scale <= 0.0 {
-        return Err("has nonconstant values but no finite variance scale");
+        return Err(crate::Error::Data(
+            "has nonconstant values but no finite variance scale".into(),
+        ));
     }
 
     let mut mean = 0.0;
     let mut sum_squared_deviations = 0.0;
     for (index, value) in samples.iter().copied().enumerate() {
+        if index.is_multiple_of(1024) {
+            crate::operation::checkpoint()?;
+        }
+        crate::operation::scientific_work(1)?;
         let normalized = value / scale;
         let count = (index + 1) as f64;
         let delta = normalized - mean;
@@ -144,15 +199,21 @@ pub(crate) fn strict_scott_bandwidth(samples: &[f64]) -> Result<f64, &'static st
     }
     let variance = sum_squared_deviations / (samples.len() - 1) as f64;
     if !variance.is_finite() || variance <= 0.0 {
-        return Err("has nonconstant values but variance is not numerically representable");
+        return Err(crate::Error::Data(
+            "has nonconstant values but variance is not numerically representable".into(),
+        ));
     }
     let standard_deviation = variance.sqrt() * scale;
     if !standard_deviation.is_finite() || standard_deviation <= 0.0 {
-        return Err("has nonconstant values but standard deviation is not representable");
+        return Err(crate::Error::Data(
+            "has nonconstant values but standard deviation is not representable".into(),
+        ));
     }
     let bandwidth = (samples.len() as f64).powf(-0.2) * standard_deviation;
     if !bandwidth.is_finite() || bandwidth <= 0.0 {
-        return Err("has nonzero scale but Scott bandwidth is not representable");
+        return Err(crate::Error::Data(
+            "has nonzero scale but Scott bandwidth is not representable".into(),
+        ));
     }
     Ok(bandwidth)
 }
@@ -227,6 +288,24 @@ pub(crate) fn kde_support_range<'a>(
 /// assert!((quantile(&samples, 1.0).unwrap() - 5.0).abs() < 1e-9);
 /// ```
 pub fn quantile(samples: &[f64], q: f64) -> Result<f64, crate::Error> {
+    quantile_with_operation(samples, q, &crate::operation::OperationOptions::default())
+}
+
+/// Compute the Type-7 quantile using this call's operation options.
+pub fn quantile_with_operation(
+    samples: &[f64],
+    q: f64,
+    options: &crate::operation::OperationOptions,
+) -> Result<f64, crate::Error> {
+    crate::operation::run(options, || {
+        crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+        let result = quantile_in_operation(samples, q)?;
+        crate::operation::checkpoint()?;
+        Ok(result)
+    })
+}
+
+fn quantile_in_operation(samples: &[f64], q: f64) -> Result<f64, crate::Error> {
     use crate::Error;
     if samples.is_empty() {
         return Err(Error::Data("quantile: samples is empty".into()));
@@ -236,18 +315,25 @@ pub fn quantile(samples: &[f64], q: f64) -> Result<f64, crate::Error> {
             format!("quantile: q must be finite and in [0, 1], got {q}").into(),
         ));
     }
-    if let Some((index, value)) = samples
-        .iter()
-        .copied()
-        .enumerate()
-        .find(|(_, value)| !value.is_finite())
-    {
-        return Err(Error::Data(
-            format!("quantile: sample at index {index} must be finite, got {value}").into(),
-        ));
+    for (chunk_index, chunk) in samples.chunks(1024).enumerate() {
+        crate::operation::checkpoint()?;
+        crate::operation::scientific_work(chunk.len())?;
+        if let Some((index, value)) = chunk
+            .iter()
+            .copied()
+            .enumerate()
+            .find(|(_, value)| !value.is_finite())
+        {
+            let index = chunk_index * 1024 + index;
+            return Err(Error::Data(
+                format!("quantile: sample at index {index} must be finite, got {value}").into(),
+            ));
+        }
     }
-    let mut sorted = samples.to_vec();
-    sorted.sort_by(f64::total_cmp);
+    let mut sorted = Vec::new();
+    crate::data::source::reserve_source(&mut sorted, samples.len())?;
+    sorted.extend_from_slice(samples);
+    crate::data::source::sort_numeric_source(&mut sorted)?;
     Ok(sorted_quantile(&sorted, q))
 }
 

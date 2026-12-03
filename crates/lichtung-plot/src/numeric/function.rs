@@ -46,14 +46,26 @@ impl Emitter {
     pub(super) fn call(&self, context: &NumericSetContext<'_>) -> Result<NumericLabels> {
         match self.0.as_deref() {
             None => context.format_builtin(),
-            Some(Function::Set(function)) => function(context),
+            Some(Function::Set(function)) => {
+                crate::operation::checkpoint()?;
+                crate::operation::work(1)?;
+                let result = crate::operation::external(|| function(context))?;
+                crate::operation::checkpoint()?;
+                Ok(result)
+            }
             Some(Function::Value(function)) => {
                 let labels = crate::data::source::collect_source((0..context.values().len()).map(
                     |index| {
-                        function(&NumericValueContext {
-                            set: context,
-                            index,
-                        })
+                        crate::operation::checkpoint()?;
+                        crate::operation::work(1)?;
+                        let label = crate::operation::external(|| {
+                            function(&NumericValueContext {
+                                set: context,
+                                index,
+                            })
+                        })?;
+                        crate::operation::checkpoint()?;
+                        Ok(label)
                     },
                 ))?;
                 Ok(NumericLabels::new(labels))

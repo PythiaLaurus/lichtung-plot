@@ -35,7 +35,7 @@ use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::plots::categorical_distribution::{self, DistributionPayload, PreparedDistribution};
 use crate::render::backend::Point2D;
 use crate::spec::PlotMeasureContext;
-use crate::stats::distribution::{kde, kde_support_range};
+use crate::stats::distribution::{kde_in_operation, kde_support_range};
 
 #[derive(Debug, PartialEq)]
 struct ViolinSummary {
@@ -367,7 +367,7 @@ pub(crate) fn prepare(
                     .map(|(index, observation)| (observation.alpha.source_row, start + index)),
             );
         }
-        crate::data::source::sort_source_by(&mut source_rows, Ord::cmp);
+        crate::data::source::sort_source_by(&mut source_rows, Ord::cmp)?;
 
         // Keep the former traversal's first duplicate diagnostic without a hash
         // table allocation or quadratic identity scans.
@@ -418,7 +418,7 @@ pub(crate) fn prepare(
     }))?;
     let densities = crate::data::source::collect_source(extent_groups.iter().map(|values| {
         let summary = violin_summary_with_source(values)?;
-        let mut densities = kde(values, &grid)?;
+        let mut densities = kde_in_operation(values, &grid)?;
         densities[0] = 0.0;
         densities[63] = 0.0;
 
@@ -856,7 +856,7 @@ fn violin_summary_with_source(values: &[f64]) -> Result<ViolinSummary, Error> {
     let mut sorted = Vec::new();
     crate::data::source::reserve_source(&mut sorted, values.len())?;
     sorted.extend_from_slice(values);
-    crate::data::source::sort_numeric_source(&mut sorted);
+    crate::data::source::sort_numeric_source(&mut sorted)?;
     let q1 = crate::stats::distribution::sorted_quantile(&sorted, 0.25);
     let median = crate::stats::distribution::sorted_quantile(&sorted, 0.5);
     let q3 = crate::stats::distribution::sorted_quantile(&sorted, 0.75);

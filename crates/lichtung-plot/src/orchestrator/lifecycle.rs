@@ -46,6 +46,7 @@ pub(crate) fn plan_scene(
             RootSource::Canvas(_) => "prepared canvas Null replay",
         },
     )?;
+    crate::operation::checkpoint()?;
     Ok(frozen)
 }
 
@@ -66,7 +67,9 @@ pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::Rende
             RootSource::Canvas(_) => "prepared canvas scene replay",
         },
     )?;
-    crate::scene::RenderedScene::new(frozen.size(), backend.into_output())
+    let scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?;
+    crate::operation::phase(crate::errors::OperationPhase::Publish)?;
+    Ok(scene)
 }
 
 #[expect(

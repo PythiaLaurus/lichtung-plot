@@ -20,8 +20,9 @@ use crate::text::{is_nonpainting_control, is_nonrendering_mandatory_break};
 mod admission;
 mod query;
 pub use query::{
-    check_fonts, font_families, FontDiscovery, FontFamilyReport, FontScope, FontSourceIssue,
-    FontStyle, FontSupport, FontVariantReport,
+    check_fonts, check_fonts_with_operation, font_families, font_families_with_operation,
+    FontDiscovery, FontFamilyReport, FontScope, FontSourceIssue, FontStyle, FontSupport,
+    FontVariantReport,
 };
 mod index;
 use admission::FontScanIssue;
@@ -2413,6 +2414,7 @@ impl CanonicalFontCore {
             return Err(FontError::OperationSealed);
         }
         for ordinal in 0..self.index.len() {
+            crate::operation::check().map_err(FontError::Reservation)?;
             if self.index[ordinal].pending() && self.index[ordinal].matches(names) {
                 self.materialize_file(ordinal, stage.as_deref_mut())?;
             }
@@ -3131,6 +3133,7 @@ where
         }
 
         for candidate in candidates {
+            crate::operation::work(1).map_err(FontError::Reservation)?;
             probes.push(GlyphProbe {
                 scalar,
                 identity: candidate.occurrence.identity,
@@ -3238,6 +3241,7 @@ fn shape_retained_run(
     let mut glyphs = Vec::new();
     try_reserve_exact(&mut glyphs, shaped.len(), "shaped glyphs")?;
     for (info, position) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        crate::operation::work(1).map_err(FontError::Reservation)?;
         let glyph_id = u16::try_from(info.glyph_id).map_err(|_| FontError::Shape {
             identity: metadata.identity,
             reason: "shaper emitted an out-of-range glyph id",
@@ -3321,6 +3325,7 @@ fn discover_indexed_files_for(
 
     let mut cursor = 0_usize;
     while cursor < discovered.len() {
+        crate::operation::work(1).map_err(FontError::Reservation)?;
         let root_ordinal = discovered[cursor].root_ordinal;
         let path = discovered[cursor].path.clone();
         let entry_prefix = discovered[cursor].entry_prefix;
@@ -3354,6 +3359,7 @@ fn discover_indexed_files_for(
                 source,
             })?;
             for entry in entries {
+                crate::operation::work(1).map_err(FontError::Reservation)?;
                 let entry = entry.map_err(|source| FontError::Io {
                     operation: "read font directory entry",
                     path: path.clone(),
@@ -3419,6 +3425,7 @@ fn discover_indexed_files_for(
         prepared_stage.as_deref_mut(),
     )?;
     for record in discovered {
+        crate::operation::work(1).map_err(FontError::Reservation)?;
         let indexed = match index::index_file(
             record.root_ordinal,
             record.path.clone(),
@@ -3475,6 +3482,7 @@ fn read_exact_font_bytes(
     let mut hasher = Sha256::new();
     let mut scratch = [0_u8; 16 * 1024];
     while bytes.len() < expected_length {
+        crate::operation::work(1).map_err(FontError::Reservation)?;
         let remaining = expected_length - bytes.len();
         let read_length = remaining.min(scratch.len());
         let read = reader
@@ -3531,6 +3539,8 @@ fn try_reserve_exact<T>(
     additional: usize,
     resource: &'static str,
 ) -> Result<(), FontError> {
+    crate::operation::capacity::<T>(values.capacity(), values.len(), additional)
+        .map_err(FontError::Reservation)?;
     values
         .try_reserve_exact(additional)
         .map_err(|_| FontError::Allocation(resource))
@@ -3562,6 +3572,8 @@ fn reserve_string_prepared_or_local(
             .reserve_prepared_string(value, additional, resource)
             .map_err(FontError::Reservation)
     } else {
+        crate::operation::capacity::<u8>(value.capacity(), value.len(), additional)
+            .map_err(FontError::Reservation)?;
         value
             .try_reserve_exact(additional)
             .map_err(|_| FontError::Allocation(resource))

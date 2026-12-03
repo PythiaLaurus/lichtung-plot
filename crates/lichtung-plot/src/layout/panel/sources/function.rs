@@ -7,13 +7,11 @@ use crate::{coordinates::TickPositions, Error};
 
 fn materialize(request: &AxisRequest<'_>) -> Result<std::sync::Arc<TickPositions>, Error> {
     let view = request.position_view()?;
-    request
-        .binding
-        .operation
-        .tick_positions
-        .lock()
-        .map_err(|_| Error::Render("position table synchronization failed".into()))?
-        .materialize(request.generation, view)
+    crate::spec::ticks::function::PositionTable::materialize(
+        &request.binding.operation.tick_positions,
+        request.generation,
+        view,
+    )
 }
 
 pub(super) fn plan(
