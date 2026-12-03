@@ -1,5 +1,15 @@
-"""Public layout and absolute publication-size values."""
+"""Layout values and borrowed facet references."""
 
-from ._native import PhysicalSize as PhysicalSize
+from ._native import (
+    FacetCellView,
+    PhysicalSize,
+    RelativeSpacing,
+    RootPadding,
+)
 
-__all__ = ["PhysicalSize"]
+__all__ = [
+    "FacetCellView",
+    "PhysicalSize",
+    "RelativeSpacing",
+    "RootPadding",
+]

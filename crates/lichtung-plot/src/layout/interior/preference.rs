@@ -2,7 +2,7 @@
 
 use crate::layout::PhysicalTextAlignment;
 use crate::orchestrator::registration::PreparedFamily as F;
-use crate::{Error, PlotKind};
+use crate::{plots::PlotKind, Error};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct StandardSizePreference {

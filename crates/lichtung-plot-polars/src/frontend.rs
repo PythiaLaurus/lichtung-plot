@@ -6,8 +6,12 @@ use polars_core::prelude::DataFrame;
 
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, CategoryInput, FacetScales, FacetSpec, Labels, Plot, PlotKind,
-    SourceRowsInput,
+    binding::{CategoryInput, SourceRowsInput},
+    formatting::Labels,
+    kind,
+    layout::{FacetScales, FacetSpec},
+    plots::PlotKind,
+    AdapterError, Plot,
 };
 
 mod alpha;
@@ -31,7 +35,7 @@ pub(crate) use wide::numeric_names;
 /// of the same family; callers must commit each Plot/metadata candidate together.
 ///
 /// ```compile_fail
-/// use lichtung_plot_polars::{kind, BindingMetadata, Line, Plot};
+/// use lichtung_plot_polars::{kind, Line, Plot, binding::BindingMetadata};
 /// fn wrong_family(plot: Plot<kind::Line>, metadata: BindingMetadata<kind::Scatter>) {
 ///     let _ = Line::from_parts(plot, metadata);
 /// }

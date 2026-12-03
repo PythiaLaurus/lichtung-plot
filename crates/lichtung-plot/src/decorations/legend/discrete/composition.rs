@@ -11,8 +11,8 @@ use crate::decorations::legend::source::{
     GuideEncoding, GuideExplanation, LiteralDomain, Projection,
 };
 use crate::decorations::legend::{GuideEntryIdentity, GuideSourceKey, ResolvedGuideKey};
+use crate::guides::LegendComposition;
 use crate::layout::ComponentAddress;
-use crate::LegendComposition;
 use crate::{Error, Result};
 use std::sync::Arc;
 
@@ -23,7 +23,11 @@ struct Section {
 }
 
 impl GuideSectionIdentity {
-    fn title(&self, plot: &PlotDescription, labels: &crate::Labels) -> Result<Arc<crate::Text>> {
+    fn title(
+        &self,
+        plot: &PlotDescription,
+        labels: &crate::formatting::Labels,
+    ) -> Result<Arc<crate::Text>> {
         if let Some((_, title)) = plot.authored_raincloud_hue_title().filter(|(raw_hue, _)| {
             matches!(
                 self,
@@ -128,7 +132,7 @@ impl PreparedGuide {
         let composition = policy.guide_composition;
         let labels = &policy.labels;
         if (keys.is_empty() && continuous.is_none() && alpha.is_empty())
-            || plot.legend_policy_spec() == crate::LegendPolicy::Hidden
+            || plot.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
             || policy.discrete_guide_use
                 == crate::decorations::legend::discrete::scoped::GuideUse::Hidden
         {
@@ -331,7 +335,7 @@ fn merge_combined(
 fn insert_source(
     sections: &mut Vec<Section>,
     plot: &PlotDescription,
-    labels: &crate::Labels,
+    labels: &crate::formatting::Labels,
     section: GuideSectionIdentity,
     identity: GuideEntryIdentity,
     key: ResolvedGuideKey,
@@ -419,7 +423,7 @@ fn insert(
 fn separate_source(
     sections: &mut Vec<Section>,
     plot: &PlotDescription,
-    labels: &crate::Labels,
+    labels: &crate::formatting::Labels,
     theme: &crate::theme::ResolvedTheme,
     identity: GuideEntryIdentity,
     key: ResolvedGuideKey,

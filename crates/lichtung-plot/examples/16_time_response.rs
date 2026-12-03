@@ -7,8 +7,11 @@ mod gallery;
 mod output;
 
 use lichtung_plot::{
-    Bounds, CategoryValues, Labels, LegendPolicy, LegendPosition, NumericValues, Plot,
-    TickGeneration,
+    coordinates::TickGeneration,
+    data::Bounds,
+    formatting::Labels,
+    guides::{LegendPolicy, LegendPosition},
+    CategoryValues, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {

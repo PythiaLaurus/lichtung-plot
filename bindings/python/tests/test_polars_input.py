@@ -8,7 +8,8 @@ import xml.etree.ElementTree as ET
 import polars as pl
 import pytest
 
-from lichtung_plot import DataError, TickGeneration, TickPositions, scatter
+from lichtung_plot import DataError, scatter
+from lichtung_plot.coordinates import TickGeneration, TickPositions
 
 SVG = "{http://www.w3.org/2000/svg}"
 

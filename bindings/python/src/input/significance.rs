@@ -70,7 +70,7 @@ pub(crate) struct PairwiseArgs<'a, 'py> {
     pub(crate) unset: Input<'a, 'py>,
 }
 
-pub(crate) fn significance_attached<'py, K: kind::Significance<core::Attached>>(
+pub(crate) fn significance_attached<'py, K: kind::Significance<core::elements::Attached>>(
     py: Python<'py>,
     config: &Config<K>,
     roots: &InputRoots,
@@ -79,7 +79,7 @@ pub(crate) fn significance_attached<'py, K: kind::Significance<core::Attached>>(
     append_attached(py, config, roots, args)
 }
 
-pub(crate) fn significance_pairwise<'py, K: kind::Significance<core::Pairwise>>(
+pub(crate) fn significance_pairwise<'py, K: kind::Significance<core::elements::Pairwise>>(
     py: Python<'py>,
     config: &Config<K>,
     roots: &InputRoots,
@@ -93,22 +93,22 @@ pub(crate) fn significance_pairwise<'py, K: kind::Significance<core::Pairwise>>(
 enum Target<C> {
     Column(C),
     Series(C, C),
-    Literal(core::SignificanceTarget),
+    Literal(core::elements::SignificanceTarget),
 }
 
-type Mapping = Vec<(String, core::SignificanceMark)>;
+type Mapping = Vec<(String, core::elements::SignificanceMark)>;
 
 enum Marks<C> {
     Numeric(C),
     Categorical(C, Mapping),
-    Literal(core::SignificanceMark),
+    Literal(core::elements::SignificanceMark),
 }
 
 enum Scope<C> {
     Unfaceted,
     Facet(C),
     Grid(C, C),
-    Literal(core::FacetCell),
+    Literal(core::layout::FacetCell),
 }
 
 fn validate_target(
@@ -206,10 +206,10 @@ fn target_form<'a, 'py>(
 ) -> PyResult<Target<Input<'a, 'py>>> {
     if !args.value.is(unset) {
         let target = if args.value.is_instance_of::<PyString>() {
-            core::SignificanceTarget::category(args.value.extract::<String>()?)
+            core::elements::SignificanceTarget::category(args.value.extract::<String>()?)
         } else {
             let (category, series) = literal_pair(args.value, "target value")?;
-            core::SignificanceTarget::category_series(category, series)
+            core::elements::SignificanceTarget::category_series(category, series)
         };
         Ok(Target::Literal(target))
     } else if !args.series.is(unset) && !args.series.is_none() {
@@ -219,8 +219,8 @@ fn target_form<'a, 'py>(
     }
 }
 
-fn literal_mark(value: &Bound<'_, PyAny>) -> PyResult<core::SignificanceMark> {
-    use lichtung_plot::SignificanceMark;
+fn literal_mark(value: &Bound<'_, PyAny>) -> PyResult<core::elements::SignificanceMark> {
+    use lichtung_plot::elements::SignificanceMark;
     if value.is_instance_of::<PyString>() {
         return match value.extract::<String>()?.as_str() {
             "ns" => Ok(SignificanceMark::NotSignificant),
@@ -302,7 +302,7 @@ fn scope_form<'a, 'py>(
             if facet_value.is(unset) {
                 Ok(Scope::Facet(facet))
             } else {
-                Ok(Scope::Literal(core::FacetCell::single(
+                Ok(Scope::Literal(core::layout::FacetCell::single(
                     facet_value.extract::<String>()?,
                 )))
             }
@@ -316,7 +316,7 @@ fn scope_form<'a, 'py>(
                 Ok(Scope::Grid(facet_row, facet_column))
             } else {
                 let (row, column) = literal_pair(facet_value, "grid facet_value")?;
-                Ok(Scope::Literal(core::FacetCell::grid(row, column)))
+                Ok(Scope::Literal(core::layout::FacetCell::grid(row, column)))
             }
         }
     }
@@ -450,7 +450,7 @@ impl<'py> Lookup<'py> {
 
     fn with_nd_source<R>(
         &self,
-        apply: impl FnOnce(Option<nd::ColumnProjection<'_>>) -> PyResult<R>,
+        apply: impl FnOnce(Option<nd::binding::ColumnProjection<'_>>) -> PyResult<R>,
     ) -> PyResult<R> {
         let LookupSource::Independent(Some(source)) = &self.source else {
             return apply(None);
@@ -474,9 +474,9 @@ impl<'py> Lookup<'py> {
         // Only actual selected source fields are projected. A literal/direct-only
         // call needs no values, but still carries the independent source's shape.
         let projection = if entries.is_empty() {
-            nd::ColumnProjection::from_identities(source.shape(), &identities)
+            nd::binding::ColumnProjection::from_identities(source.shape(), &identities)
         } else {
-            nd::ColumnProjection::new(source.shape(), &entries)
+            nd::binding::ColumnProjection::new(source.shape(), &entries)
                 .and_then(|projection| projection.with_identities(&identities))
         }
         .map_err(super::nd_error)?;
@@ -670,23 +670,23 @@ macro_rules! produce_scoped {
         $grid:ident, $grid_from:ident, ($($input:expr),+)
     ) => {
         match ($source, $scope) {
-            (None, Scope::Unfaceted) => $adapter::$base($($input),+),
-            (Some(source), Scope::Unfaceted) => $adapter::$from(source, $($input),+),
+            (None, Scope::Unfaceted) => $adapter::elements::$base($($input),+),
+            (Some(source), Scope::Unfaceted) => $adapter::elements::$from(source, $($input),+),
             (None, Scope::Facet(slot)) => {
-                $adapter::$facet($($input),+, ($variables).category(*slot))
+                $adapter::elements::$facet($($input),+, ($variables).category(*slot))
             }
             (Some(source), Scope::Facet(slot)) => {
-                $adapter::$facet_from(source, $($input),+, ($variables).category(*slot))
+                $adapter::elements::$facet_from(source, $($input),+, ($variables).category(*slot))
             }
             (None, Scope::Grid(row, column)) => {
-                $adapter::$grid(
+                $adapter::elements::$grid(
                     $($input),+,
                     ($variables).category(*row),
                     ($variables).category(*column),
                 )
             }
             (Some(source), Scope::Grid(row, column)) => {
-                $adapter::$grid_from(
+                $adapter::elements::$grid_from(
                     source, $($input),+,
                     ($variables).category(*row),
                     ($variables).category(*column),
@@ -694,9 +694,9 @@ macro_rules! produce_scoped {
             }
             // A literal grid FacetCell must take the scalar-capable facet path,
             // not _in_grid's two ordinary, non-scalar category variables.
-            (None, Scope::Literal(facet)) => $adapter::$facet($($input),+, facet.clone()),
+            (None, Scope::Literal(facet)) => $adapter::elements::$facet($($input),+, facet.clone()),
             (Some(source), Scope::Literal(facet)) => {
-                $adapter::$facet_from(source, $($input),+, facet.clone())
+                $adapter::elements::$facet_from(source, $($input),+, facet.clone())
             }
         }
     };
@@ -704,13 +704,16 @@ macro_rules! produce_scoped {
 
 macro_rules! route_producers {
     ($adapter:ident, $source:ty, $variables:ty, $attached:ident, $pairwise:ident, $error:ident) => {
-        fn $attached<T: $adapter::SignificanceTargets, M: $adapter::SignificanceMarks>(
+        fn $attached<
+            T: $adapter::binding::SignificanceTargets,
+            M: $adapter::binding::SignificanceMarks,
+        >(
             source: $source,
             target: T,
             marks: M,
             scope: &Scope<usize>,
             variables: &$variables,
-        ) -> PyResult<Vec<core::Significance<core::Attached>>> {
+        ) -> PyResult<Vec<core::elements::Significance<core::elements::Attached>>> {
             produce_scoped!(
                 $adapter,
                 source,
@@ -728,9 +731,9 @@ macro_rules! route_producers {
         }
 
         fn $pairwise<
-            L: $adapter::SignificanceTargets,
-            R: $adapter::SignificanceTargets,
-            M: $adapter::SignificanceMarks,
+            L: $adapter::binding::SignificanceTargets,
+            R: $adapter::binding::SignificanceTargets,
+            M: $adapter::binding::SignificanceMarks,
         >(
             source: $source,
             left: L,
@@ -738,7 +741,7 @@ macro_rules! route_producers {
             marks: M,
             scope: &Scope<usize>,
             variables: &$variables,
-        ) -> PyResult<Vec<core::Significance<core::Pairwise>>> {
+        ) -> PyResult<Vec<core::elements::Significance<core::elements::Pairwise>>> {
             produce_scoped!(
                 $adapter,
                 source,
@@ -759,7 +762,7 @@ macro_rules! route_producers {
 
 route_producers!(
     nd,
-    Option<nd::ColumnProjection<'_>>,
+    Option<nd::binding::ColumnProjection<'_>>,
     NdVariables,
     nd_attached,
     nd_pairwise,
@@ -779,7 +782,7 @@ fn attached_results(
     target: &Target<usize>,
     marks: &Marks<usize>,
     scope: &Scope<usize>,
-) -> PyResult<Vec<core::Significance<core::Attached>>> {
+) -> PyResult<Vec<core::elements::Significance<core::elements::Attached>>> {
     if lookup.polars() {
         let variables = PlVariables::prepare(&lookup.variables);
         let source = lookup.pl_source(&variables)?;
@@ -806,7 +809,7 @@ fn pairwise_results(
     right: &Target<usize>,
     marks: &Marks<usize>,
     scope: &Scope<usize>,
-) -> PyResult<Vec<core::Significance<core::Pairwise>>> {
+) -> PyResult<Vec<core::elements::Significance<core::elements::Pairwise>>> {
     if lookup.polars() {
         let variables = PlVariables::prepare(&lookup.variables);
         let source = lookup.pl_source(&variables)?;
@@ -831,7 +834,7 @@ fn pairwise_results(
     }
 }
 
-fn append_attached<'py, K: kind::Significance<core::Attached>>(
+fn append_attached<'py, K: kind::Significance<core::elements::Attached>>(
     py: Python<'py>,
     config: &Config<K>,
     roots: &InputRoots,
@@ -861,7 +864,7 @@ fn append_attached<'py, K: kind::Significance<core::Attached>>(
     })
 }
 
-fn append_pairwise<'py, K: kind::Significance<core::Pairwise>>(
+fn append_pairwise<'py, K: kind::Significance<core::elements::Pairwise>>(
     py: Python<'py>,
     config: &Config<K>,
     roots: &InputRoots,

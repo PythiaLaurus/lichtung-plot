@@ -1,11 +1,11 @@
 //! The native label policy, without a parallel mode or aliases store.
 
-use lichtung_plot::Labels;
+use lichtung_plot::formatting::Labels;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 
-#[pyclass(name = "Labels", module = "lichtung_plot._native", frozen)]
+#[pyclass(name = "Labels", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyLabels {
     pub(crate) native: Labels,
 }

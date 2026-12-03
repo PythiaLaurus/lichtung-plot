@@ -11,10 +11,10 @@ use crate::native_error;
 macro_rules! scalar_policy {
     ($wrapper:ident, $name:literal, $native:ident, $factory:ident,
         $field:ident, $reader:ident, $default:tt, $copy_signature:literal) => {
-        #[pyclass(name = $name, module = "lichtung_plot", frozen, skip_from_py_object)]
+        #[pyclass(name = $name, module = "lichtung_plot.stats", frozen, skip_from_py_object)]
         #[derive(Clone)]
         pub(crate) struct $wrapper {
-            pub(crate) native: core::$native,
+            pub(crate) native: core::stats::$native,
         }
 
         #[pymethods]
@@ -23,7 +23,7 @@ macro_rules! scalar_policy {
             #[pyo3(signature = (*, $field = $default))]
             fn new($field: f64) -> PyResult<Self> {
                 Ok(Self {
-                    native: core::ErrorBar::$factory()
+                    native: core::stats::ErrorBar::$factory()
                         .$field($field)
                         .map_err(native_error)?,
                 })
@@ -83,13 +83,13 @@ scalar_policy!(
 
 #[pyclass(
     name = "Bootstrap",
-    module = "lichtung_plot",
+    module = "lichtung_plot.stats",
     frozen,
     skip_from_py_object
 )]
 #[derive(Clone)]
 pub(crate) struct PyBootstrap {
-    pub(crate) native: core::Bootstrap,
+    pub(crate) native: core::stats::Bootstrap,
 }
 
 #[pymethods]
@@ -102,7 +102,7 @@ impl PyBootstrap {
         units: Option<&Bound<'_, PyAny>>,
         data: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        let mut native = core::Bootstrap::new()
+        let mut native = core::stats::Bootstrap::new()
             .resamples(resamples)
             .map_err(native_error)?
             .seed(seed);
@@ -137,7 +137,7 @@ impl PyBootstrap {
         let units = &units.into_bound(py);
         let mut native = if units.is_none() {
             // There is deliberately no units reader or Python-side units mirror.
-            core::Bootstrap::new()
+            core::stats::Bootstrap::new()
                 .resamples(self.native.get_resamples())
                 .map_err(native_error)?
                 .seed(self.native.get_seed())
@@ -161,19 +161,19 @@ impl PyBootstrap {
 
 #[pyclass(
     name = "ConfidenceInterval",
-    module = "lichtung_plot",
+    module = "lichtung_plot.stats",
     frozen,
     skip_from_py_object
 )]
 #[derive(Clone)]
 pub(crate) struct PyConfidenceInterval {
-    pub(crate) native: core::ConfidenceInterval,
+    pub(crate) native: core::stats::ConfidenceInterval,
 }
 
 fn interval_bootstrap(
-    native: core::ConfidenceInterval,
+    native: core::stats::ConfidenceInterval,
     bootstrap: &Bound<'_, PyAny>,
-) -> PyResult<core::ConfidenceInterval> {
+) -> PyResult<core::stats::ConfidenceInterval> {
     if is_omitted(bootstrap) {
         Ok(native)
     } else if bootstrap.is_none() {
@@ -193,7 +193,7 @@ impl PyConfidenceInterval {
         text_signature = "(*, level=0.95, bootstrap=...)")]
     fn new(py: Python<'_>, level: f64, bootstrap: Py<PyAny>) -> PyResult<Self> {
         let bootstrap = &bootstrap.into_bound(py);
-        let native = core::ErrorBar::confidence_interval()
+        let native = core::stats::ErrorBar::confidence_interval()
             .level(level)
             .map_err(native_error)?;
         Ok(Self {
@@ -230,7 +230,7 @@ impl PyConfidenceInterval {
 }
 
 /// Snapshot one complete sample-only policy before its consumer borrows an owner.
-pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::ErrorBar> {
+pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::stats::ErrorBar> {
     if let Ok(value) = value.extract::<PyRef<'_, PyStandardDeviation>>() {
         let native = value.native;
         drop(value);
@@ -252,7 +252,7 @@ pub(crate) fn error_bar(value: &Bound<'_, PyAny>) -> PyResult<core::ErrorBar> {
         return Ok(native.into());
     }
     if value.is_instance_of::<PyString>() && value.extract::<&str>()? == "hidden" {
-        return Ok(core::ErrorBar::hidden());
+        return Ok(core::stats::ErrorBar::hidden());
     }
     Err(PyTypeError::new_err(
         "error_bar must be StandardDeviation, StandardError, PercentileInterval, ConfidenceInterval, or 'hidden'",

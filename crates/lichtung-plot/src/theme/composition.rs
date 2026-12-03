@@ -3,7 +3,7 @@
 use super::spacing::ExactLength;
 use super::{LocalMetric, RelativeSpacing, ResolvedTheme};
 use crate::layout::kernel::SpatialRounding;
-use crate::{Result, TextAlignment};
+use crate::{text::TextAlignment, Result};
 
 macro_rules! spacing_group {
     ($name:ident, $lengths:ident; $($field:ident => $get:ident: $metric:literal),+ $(,)?) => {

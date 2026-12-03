@@ -1,4 +1,7 @@
-use lichtung_plot::{NumericValues, Plot, PngCompression, PngOptions, PngSizing};
+use lichtung_plot::{
+    output::{PngCompression, PngOptions, PngSizing},
+    NumericValues, Plot,
+};
 
 #[path = "../support/visual.rs"]
 mod support;

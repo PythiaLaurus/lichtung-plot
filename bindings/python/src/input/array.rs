@@ -26,7 +26,7 @@ macro_rules! scratch {
         pub(super) enum Scratch { $($variant(Array2<Option<$ty>>)),+ }
 
         impl Scratch {
-            pub(super) fn view(&self) -> Box<dyn nd::ArraySource + '_> {
+            pub(super) fn view(&self) -> Box<dyn nd::binding::ArraySource + '_> {
                 match self { $(Self::$variant(values) => Box::new(values.view())),+ }
             }
 
@@ -500,7 +500,7 @@ pub(super) fn from_polars(column: &Column, role: Role) -> PyResult<Scratch> {
         )?),
         DataType::String | DataType::Categorical(..) | DataType::Enum(..) => {
             // This native extractor admits only actual categorical logical types.
-            lichtung_plot_polars::CategoryInput::bind_category(column, None, "hue")
+            lichtung_plot_polars::binding::CategoryInput::bind_category(column, None, "hue")
                 .map_err(super::pl_error)?;
             let decoded = column
                 .cast(&DataType::String)

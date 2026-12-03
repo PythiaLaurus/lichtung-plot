@@ -1,7 +1,12 @@
 use lichtung_plot::{
-    BarInput, Canvas, CategoricalColorMap, CategoricalColorScale, CategoryValues, FacetCell,
-    FacetSpec, Labels, LegendPolicy, NumericValues, OpaqueColor, Plot, Significance,
-    SignificanceMark, SignificanceTarget, Theme,
+    elements::{Significance, SignificanceMark, SignificanceTarget},
+    formatting::Labels,
+    guides::LegendPolicy,
+    layout::{FacetCell, FacetSpec},
+    plots::BarInput,
+    scales::{CategoricalColorMap, CategoricalColorScale},
+    style::OpaqueColor,
+    Canvas, CategoryValues, NumericValues, Plot, Theme,
 };
 
 #[path = "../support/composition.rs"]

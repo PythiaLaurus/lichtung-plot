@@ -11,6 +11,17 @@
 
 ### Changed
 
+- Specialized Rust and Python types now live in their functional modules,
+  including `coordinates`, `data`, `elements`, `formatting`, `layout`,
+  `plots`, `scales`, `stats`, `style`, `text`, and `theme`.
+  Rust adapters retain the same native relative paths; their own binding
+  types live in `binding` and their layer/result producers in `elements`.
+  Python's precise owner classes and borrowed callback-view types have
+  canonical public paths, while plot construction functions remain at root.
+  Rust also exposes specialized guides and output configuration modules.
+- A single `style::LinePattern` serves all native stroke consumers. Migrate
+  Rust `StrokePattern::LongDash` to `LinePattern::Dashed` and Python
+  `"long_dash"` to `"dashed"`. The original dash lengths are preserved.
 - Plot, Canvas and both Rust adapters can freeze an Output using `render()`
   without writing a file. Python Plot and Canvas also expose `preflight()`.
 - Python `svg_preserve_text(path)` becomes `svg(path, preserve_text=True)`.

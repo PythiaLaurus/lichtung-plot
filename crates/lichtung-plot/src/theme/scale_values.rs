@@ -110,7 +110,7 @@ impl AccentPalette {
 /// One complete categorical selection: an ordered palette or an exact raw-key map.
 ///
 /// ```
-/// use lichtung_plot::{CategoricalColorMap, CategoricalColorScale, OpaqueColor};
+/// use lichtung_plot::{scales::{CategoricalColorMap, CategoricalColorScale}, style::OpaqueColor};
 /// let map = CategoricalColorMap::new([
 ///     ("A  B".into(), OpaqueColor::rgb(17, 53, 89)),
 ///     ("A B".into(), OpaqueColor::rgb(131, 47, 29)),
@@ -122,7 +122,7 @@ impl AccentPalette {
 ///
 /// Data scale colors do not silently discard element alpha:
 /// ```compile_fail
-/// use lichtung_plot::{Color, QualitativePalette};
+/// use lichtung_plot::{Color, scales::QualitativePalette};
 /// let _ = QualitativePalette::fixed([Color::rgba(17, 53, 89, 128)]);
 /// ```
 /// ```compile_fail
@@ -382,6 +382,7 @@ impl ColorDomain {
 
 /// Closed kind of a complete continuous-color selection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ContinuousScaleKind {
     /// Sequential chromatic mapping.
     Sequential,
@@ -392,8 +393,10 @@ pub enum ContinuousScaleKind {
 /// One complete continuous kind, optional gradient and optional exact domain.
 ///
 /// ```
-/// use lichtung_plot::{ColorDomain, ColorStop, ContinuousColorScale,
-///     DivergingGradient, OpaqueColor};
+/// use lichtung_plot::{
+///     scales::{ColorDomain, ColorStop, ContinuousColorScale, DivergingGradient},
+///     style::OpaqueColor,
+/// };
 /// let gradient = DivergingGradient::new([
 ///     ColorStop::new(0.0, OpaqueColor::hex("#204080")?)?,
 ///     ColorStop::new(0.5, OpaqueColor::hex("#EEEEEE")?)?,

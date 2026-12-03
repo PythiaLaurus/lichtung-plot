@@ -7,7 +7,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import Canvas, DataError, TickGeneration, TickPositions, col, cols, scatter
+from lichtung_plot import Canvas, DataError, col, cols, scatter
+from lichtung_plot.coordinates import TickGeneration, TickPositions
 
 SVG = "{http://www.w3.org/2000/svg}"
 

@@ -668,12 +668,12 @@ impl Axis {
         let tick_text = theme.tick_text_appearance(side);
         let visible = self.tick_labels_visible && !tick_text.hidden();
         let allow = tick_text.layout.is_some_and(|request| {
-            request.instructions().overlap == Some(crate::TextOverlap::Allow)
+            request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
                 || request
                     .instructions()
                     .visibility
                     .as_ref()
-                    .is_some_and(crate::TextVisibility::reduces)
+                    .is_some_and(crate::text::TextVisibility::reduces)
         });
         let cells = cells::assign(
             &self.ticks,
@@ -900,7 +900,7 @@ impl Axis {
             let failure = tick_text
                 .layout
                 .and_then(|request| request.instructions().overflow.as_ref())
-                .map_or(crate::TextFailure::Error, |overflow| overflow.failure);
+                .map_or(crate::text::TextFailure::Error, |overflow| overflow.failure);
             let selected = crate::layout::text::visibility::reduce(
                 policy,
                 &eligible_labels,
@@ -988,7 +988,7 @@ impl Axis {
                     title_width
                 },
                 label
-                    .resolved_alignment(crate::TextAlignment::Center)
+                    .resolved_alignment(crate::text::TextAlignment::Center)
                     .into(),
                 title_role,
                 scope,
@@ -1057,7 +1057,8 @@ impl Axis {
                 text.as_str(),
                 text.appearance(&standard.tick_label),
                 title_width,
-                text.resolved_alignment(crate::TextAlignment::Center).into(),
+                text.resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
                 "numeric axis explanation",
                 scope,
             ))?;

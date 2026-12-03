@@ -20,7 +20,7 @@ pub(crate) struct EffectiveSignificance {
 impl ResolvedTheme {
     pub(crate) fn effective_significance(
         &self,
-        exact: Option<crate::SignificanceMarkStyle>,
+        exact: Option<crate::elements::SignificanceMarkStyle>,
     ) -> Result<EffectiveSignificance> {
         let mut label = self
             .typography

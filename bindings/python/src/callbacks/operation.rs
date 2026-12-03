@@ -32,7 +32,7 @@ pub(super) enum CallbackKind {
 pub(super) struct CallbackSite(String);
 
 impl CallbackSite {
-    pub(super) fn numeric(context: &core::NumericSetContext<'_>) -> Self {
+    pub(super) fn numeric(context: &core::formatting::NumericSetContext<'_>) -> Self {
         let owner = context.owner();
         Self(format!(
             "{:?} {:?}, plot {:?}, Canvas {:?}",
@@ -43,7 +43,7 @@ impl CallbackSite {
         ))
     }
 
-    pub(super) fn tick(context: &core::TickContext<'_>) -> Self {
+    pub(super) fn tick(context: &core::coordinates::TickContext<'_>) -> Self {
         let owner = context.owner();
         Self(format!(
             "{:?} positions, plot {:?}, Canvas {:?}",

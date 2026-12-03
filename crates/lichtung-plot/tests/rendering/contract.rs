@@ -1,4 +1,4 @@
-use lichtung_plot::{BarInput, Bounds, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{data::Bounds, plots::BarInput, CategoryValues, NumericValues, Plot};
 
 struct IntervalData {
     category: CategoryValues,

@@ -145,7 +145,7 @@ impl PowerFormatter {
         let neutral = ResolvedFormat {
             decimal_scale: 0,
             multiplier: if negative { -1.0 } else { 1.0 },
-            rate: crate::NumericRate::Value,
+            rate: crate::formatting::NumericRate::Value,
             divisor: None,
             ..*format
         };

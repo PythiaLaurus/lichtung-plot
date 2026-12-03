@@ -165,17 +165,17 @@ capability!(SignificanceStyle, "Plots with configurable significance-mark typogr
 /// plot-family and placement combinations.
 pub trait Significance<P>: Marker {}
 
-impl Significance<crate::Attached> for Bar {}
-impl Significance<crate::Attached> for HorizontalBar {}
-impl Significance<crate::Attached> for Coefficient {}
+impl Significance<crate::elements::Attached> for Bar {}
+impl Significance<crate::elements::Attached> for HorizontalBar {}
+impl Significance<crate::elements::Attached> for Coefficient {}
 
-impl Significance<crate::Pairwise> for Bar {}
-impl Significance<crate::Pairwise> for HorizontalBar {}
-impl Significance<crate::Pairwise> for StackedBar {}
-impl Significance<crate::Pairwise> for StackedHorizontalBar {}
-impl Significance<crate::Pairwise> for Boxplot {}
-impl Significance<crate::Pairwise> for Violin {}
-impl Significance<crate::Pairwise> for Raincloud {}
+impl Significance<crate::elements::Pairwise> for Bar {}
+impl Significance<crate::elements::Pairwise> for HorizontalBar {}
+impl Significance<crate::elements::Pairwise> for StackedBar {}
+impl Significance<crate::elements::Pairwise> for StackedHorizontalBar {}
+impl Significance<crate::elements::Pairwise> for Boxplot {}
+impl Significance<crate::elements::Pairwise> for Violin {}
+impl Significance<crate::elements::Pairwise> for Raincloud {}
 capability!(Legend, "Plot families that can produce a configurable legend." => [
     Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction,
     Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,

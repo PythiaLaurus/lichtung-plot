@@ -21,9 +21,9 @@ use crate::builder::PlotDescription;
 use crate::data::PlotData;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::plots::categorical_distribution::{self, DistributionPayload, PreparedDistribution};
+use crate::plots::RawOverlay;
 use crate::render::backend::Point2D;
 use crate::spec::PlotMeasureContext;
-use crate::RawOverlay;
 
 #[derive(Debug, PartialEq)]
 struct BoxSummary {

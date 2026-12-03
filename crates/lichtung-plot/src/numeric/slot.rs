@@ -2,7 +2,7 @@
 
 use crate::layout::fit::{self, FitKind, FitScope, PlanError};
 use crate::render::backend::{PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
-use crate::{Error, Text, TextAlignment};
+use crate::{text::TextAlignment, Error, Text};
 
 #[derive(Debug)]
 pub(crate) struct ExplanationPlan {

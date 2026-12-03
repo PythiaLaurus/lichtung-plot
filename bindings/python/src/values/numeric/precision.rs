@@ -26,14 +26,14 @@ fn require_omitted(values: &[&Bound<'_, PyAny>]) -> PyResult<()> {
 
 #[pyclass(
     name = "NumericPrecision",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericPrecision {
-    pub(crate) native: core::NumericPrecision,
+    pub(crate) native: core::formatting::NumericPrecision,
 }
 
 #[pymethods]
@@ -41,21 +41,21 @@ impl PyNumericPrecision {
     #[staticmethod]
     fn fractional(digits: u8) -> Self {
         Self {
-            native: core::NumericPrecision::Fractional(digits),
+            native: core::formatting::NumericPrecision::Fractional(digits),
         }
     }
 
     #[staticmethod]
     fn significant(digits: u8) -> Self {
         Self {
-            native: core::NumericPrecision::Significant(digits),
+            native: core::formatting::NumericPrecision::Significant(digits),
         }
     }
 
     #[staticmethod]
     fn adaptive_fractional(minimum: u8, maximum: u8) -> Self {
         Self {
-            native: core::NumericPrecision::AdaptiveFractional {
+            native: core::formatting::NumericPrecision::AdaptiveFractional {
                 min: minimum,
                 max: maximum,
             },
@@ -65,7 +65,7 @@ impl PyNumericPrecision {
     #[staticmethod]
     fn adaptive_significant(minimum: u8, maximum: u8) -> Self {
         Self {
-            native: core::NumericPrecision::AdaptiveSignificant {
+            native: core::formatting::NumericPrecision::AdaptiveSignificant {
                 min: minimum,
                 max: maximum,
             },
@@ -75,38 +75,42 @@ impl PyNumericPrecision {
     #[getter]
     fn kind(&self) -> &'static str {
         match self.native {
-            core::NumericPrecision::Fractional(_) => "fractional",
-            core::NumericPrecision::Significant(_) => "significant",
-            core::NumericPrecision::AdaptiveFractional { .. } => "adaptive_fractional",
-            core::NumericPrecision::AdaptiveSignificant { .. } => "adaptive_significant",
+            core::formatting::NumericPrecision::Fractional(_) => "fractional",
+            core::formatting::NumericPrecision::Significant(_) => "significant",
+            core::formatting::NumericPrecision::AdaptiveFractional { .. } => "adaptive_fractional",
+            core::formatting::NumericPrecision::AdaptiveSignificant { .. } => {
+                "adaptive_significant"
+            }
         }
     }
 
     #[getter]
     fn digits(&self) -> Option<u8> {
         match self.native {
-            core::NumericPrecision::Fractional(digits)
-            | core::NumericPrecision::Significant(digits) => Some(digits),
-            core::NumericPrecision::AdaptiveFractional { .. }
-            | core::NumericPrecision::AdaptiveSignificant { .. } => None,
+            core::formatting::NumericPrecision::Fractional(digits)
+            | core::formatting::NumericPrecision::Significant(digits) => Some(digits),
+            core::formatting::NumericPrecision::AdaptiveFractional { .. }
+            | core::formatting::NumericPrecision::AdaptiveSignificant { .. } => None,
         }
     }
 
     #[getter]
     fn minimum(&self) -> Option<u8> {
         match self.native {
-            core::NumericPrecision::AdaptiveFractional { min, .. }
-            | core::NumericPrecision::AdaptiveSignificant { min, .. } => Some(min),
-            core::NumericPrecision::Fractional(_) | core::NumericPrecision::Significant(_) => None,
+            core::formatting::NumericPrecision::AdaptiveFractional { min, .. }
+            | core::formatting::NumericPrecision::AdaptiveSignificant { min, .. } => Some(min),
+            core::formatting::NumericPrecision::Fractional(_)
+            | core::formatting::NumericPrecision::Significant(_) => None,
         }
     }
 
     #[getter]
     fn maximum(&self) -> Option<u8> {
         match self.native {
-            core::NumericPrecision::AdaptiveFractional { max, .. }
-            | core::NumericPrecision::AdaptiveSignificant { max, .. } => Some(max),
-            core::NumericPrecision::Fractional(_) | core::NumericPrecision::Significant(_) => None,
+            core::formatting::NumericPrecision::AdaptiveFractional { max, .. }
+            | core::formatting::NumericPrecision::AdaptiveSignificant { max, .. } => Some(max),
+            core::formatting::NumericPrecision::Fractional(_)
+            | core::formatting::NumericPrecision::Significant(_) => None,
         }
     }
 
@@ -123,24 +127,24 @@ impl PyNumericPrecision {
         let minimum = &minimum.into_bound(py);
         let maximum = &maximum.into_bound(py);
         let native = match self.native {
-            core::NumericPrecision::Fractional(inherited) => {
+            core::formatting::NumericPrecision::Fractional(inherited) => {
                 require_omitted(&[minimum, maximum])?;
-                core::NumericPrecision::Fractional(replacement(digits, inherited)?)
+                core::formatting::NumericPrecision::Fractional(replacement(digits, inherited)?)
             }
-            core::NumericPrecision::Significant(inherited) => {
+            core::formatting::NumericPrecision::Significant(inherited) => {
                 require_omitted(&[minimum, maximum])?;
-                core::NumericPrecision::Significant(replacement(digits, inherited)?)
+                core::formatting::NumericPrecision::Significant(replacement(digits, inherited)?)
             }
-            core::NumericPrecision::AdaptiveFractional { min, max } => {
+            core::formatting::NumericPrecision::AdaptiveFractional { min, max } => {
                 require_omitted(&[digits])?;
-                core::NumericPrecision::AdaptiveFractional {
+                core::formatting::NumericPrecision::AdaptiveFractional {
                     min: replacement(minimum, min)?,
                     max: replacement(maximum, max)?,
                 }
             }
-            core::NumericPrecision::AdaptiveSignificant { min, max } => {
+            core::formatting::NumericPrecision::AdaptiveSignificant { min, max } => {
                 require_omitted(&[digits])?;
-                core::NumericPrecision::AdaptiveSignificant {
+                core::formatting::NumericPrecision::AdaptiveSignificant {
                     min: replacement(minimum, min)?,
                     max: replacement(maximum, max)?,
                 }
@@ -150,12 +154,12 @@ impl PyNumericPrecision {
     }
 }
 
-fn alignment(value: &str) -> PyResult<core::NumericAlignment> {
+fn alignment(value: &str) -> PyResult<core::formatting::NumericAlignment> {
     match value {
-        "left" => Ok(core::NumericAlignment::Left),
-        "right" => Ok(core::NumericAlignment::Right),
-        "center" => Ok(core::NumericAlignment::Center),
-        "after_sign" => Ok(core::NumericAlignment::AfterSign),
+        "left" => Ok(core::formatting::NumericAlignment::Left),
+        "right" => Ok(core::formatting::NumericAlignment::Right),
+        "center" => Ok(core::formatting::NumericAlignment::Center),
+        "after_sign" => Ok(core::formatting::NumericAlignment::AfterSign),
         _ => Err(PyValueError::new_err(
             "alignment must be 'left', 'right', 'center', or 'after_sign'",
         )),
@@ -164,14 +168,14 @@ fn alignment(value: &str) -> PyResult<core::NumericAlignment> {
 
 #[pyclass(
     name = "NumericField",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericField {
-    pub(crate) native: core::NumericField,
+    pub(crate) native: core::formatting::NumericField,
 }
 
 #[pymethods]
@@ -180,7 +184,7 @@ impl PyNumericField {
     #[pyo3(signature = (width, *, fill = ' ', alignment = "right"))]
     fn new(width: usize, fill: char, alignment: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::NumericField::new(width, fill, self::alignment(alignment)?)
+            native: core::formatting::NumericField::new(width, fill, self::alignment(alignment)?)
                 .map_err(native_error)?,
         })
     }

@@ -1,4 +1,4 @@
-use lichtung_plot::{Bounds, CategoryValues, CoefficientInput, NumericValues, Plot};
+use lichtung_plot::{data::Bounds, plots::CoefficientInput, CategoryValues, NumericValues, Plot};
 
 #[path = "../support/composition.rs"]
 mod support;

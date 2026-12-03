@@ -5,9 +5,13 @@
 mod output;
 
 use lichtung_plot::{
-    AxisScale, Canvas, CategoryValues, CoefficientInput, HeatmapAnnotations, NumericFactor,
-    NumericFormat, NumericLocale, NumericNotation, NumericPrecision, NumericPrefixes, NumericRate,
-    NumericRounding, NumericSymbol, NumericUnit, NumericUnitPlacement, NumericValues, Plot,
+    coordinates::AxisScale,
+    formatting::{
+        NumericFactor, NumericLocale, NumericNotation, NumericPrecision, NumericPrefixes,
+        NumericRate, NumericRounding, NumericSymbol, NumericUnit, NumericUnitPlacement,
+    },
+    plots::{CoefficientInput, HeatmapAnnotations},
+    Canvas, CategoryValues, NumericFormat, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {
@@ -79,7 +83,7 @@ fn main() -> lichtung_plot::Result<()> {
     let forest = Plot::forest(
         CategoryValues::new("term", ["ratio"])?,
         NumericValues::new("estimate", [3.0]),
-        lichtung_plot::Bounds::new(
+        lichtung_plot::data::Bounds::new(
             NumericValues::new("lower", [2.0]),
             NumericValues::new("upper", [5.0]),
         ),

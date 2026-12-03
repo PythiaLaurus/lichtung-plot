@@ -3,7 +3,10 @@
 use super::{DisplayFragment, PhysicalTextAlignment, ResolvedTextPlan};
 use crate::layout::fit::{FitOutcome, FitScope};
 use crate::text::TextAppearance;
-use crate::{Error, TextDirection, TextElision, TextEllipsis, TextOverflow};
+use crate::{
+    text::{TextDirection, TextElision, TextEllipsis, TextOverflow},
+    Error,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 #[expect(
@@ -27,8 +30,8 @@ pub(crate) fn measure(
         let bounds = request
             .instructions()
             .bounds
-            .unwrap_or(crate::TextBounds::new(None, None, None)?);
-        request.edit_instructions().bounds = Some(crate::TextBounds {
+            .unwrap_or(crate::text::TextBounds::new(None, None, None)?);
+        request.edit_instructions().bounds = Some(crate::text::TextBounds {
             lines: Some(bounds.lines.map_or(lines, |bound| bound.min(lines))),
             ..bounds
         });
@@ -46,7 +49,7 @@ pub(crate) fn measure(
     // original glyph is never a recoverable abbreviation failure.
     let mut analysis = request.clone();
     analysis.edit_instructions().bounds = None;
-    analysis.edit_instructions().wrapping = Some(crate::TextWrapping::NoSoftWrap);
+    analysis.edit_instructions().wrapping = Some(crate::text::TextWrapping::NoSoftWrap);
     let analysis_appearance = theme.theme.clone();
     let mut analysis_theme = crate::text::TextRequestContext {
         theme: &analysis_appearance,

@@ -2,7 +2,7 @@
 
 mod labels;
 pub(crate) mod numeric;
-mod policy;
+pub(crate) mod policy;
 mod position;
 mod scientific;
 mod text;

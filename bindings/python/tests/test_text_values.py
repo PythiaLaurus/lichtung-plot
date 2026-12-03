@@ -5,10 +5,8 @@ from xml.etree import ElementTree
 
 import pytest
 
-from lichtung_plot import (
-    Color,
-    DataError,
-    Text,
+from lichtung_plot import Color, DataError, Text, Theme, scatter
+from lichtung_plot.text import (
     TextAnchor,
     TextBounds,
     TextEllipsis,
@@ -19,8 +17,6 @@ from lichtung_plot import (
     TextOverflow,
     TextRotation,
     TextVisibility,
-    Theme,
-    scatter,
 )
 
 SVG_TEXT = "{http://www.w3.org/2000/svg}text"

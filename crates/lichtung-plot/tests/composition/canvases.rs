@@ -16,7 +16,7 @@ fn canvas_region_overwrite_frees_partial_owners_and_renders_only_replacement_anc
         .text_panel(
             0,
             2,
-            lichtung_plot::TextPanel::new("Removed B", "Body").unwrap(),
+            lichtung_plot::layout::TextPanel::new("Removed B", "Body").unwrap(),
         )
         .unwrap()
         .panel(1, 2, plot("Removed C"))

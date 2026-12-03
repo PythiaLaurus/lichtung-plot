@@ -2,8 +2,12 @@
 use crate::error::{binding, length, BindingResult};
 use crate::input::sealed;
 use crate::{
-    AdapterError, ArrayElement, ArraySource, Attached, CategoryElement, CategoryInput, FacetCell,
-    NumericElement, NumericInput, Pairwise, Significance, SignificanceMark, SignificanceTarget,
+    binding::{
+        ArrayElement, ArraySource, CategoryElement, CategoryInput, NumericElement, NumericInput,
+    },
+    elements::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget},
+    layout::FacetCell,
+    AdapterError,
 };
 use ndarray::ArrayView1;
 

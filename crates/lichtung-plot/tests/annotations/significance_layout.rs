@@ -1,5 +1,7 @@
 use lichtung_plot::{
-    BarInput, CategoryValues, NumericValues, Pairwise, Plot, Significance, SignificanceMark,
+    elements::{Pairwise, Significance, SignificanceMark},
+    plots::BarInput,
+    CategoryValues, NumericValues, Plot,
 };
 
 #[derive(Clone)]

@@ -18,9 +18,9 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
             crate::NumericValues::new("value", [1.0]),
         )
         .continuous_color_scale(
-            crate::ContinuousColorScale::sequential(
+            crate::scales::ContinuousColorScale::sequential(
                 None,
-                Some(crate::ColorDomain::exact(0.0, 1.0).unwrap()),
+                Some(crate::scales::ColorDomain::exact(0.0, 1.0).unwrap()),
             )
             .unwrap(),
         )
@@ -28,8 +28,8 @@ fn final_cell_alpha_selects_the_role_used_by_padding_tracks_and_capture() {
         .erase()
     };
     let policy = crate::NumericFormat::new(
-        crate::NumericNotation::Decimal,
-        crate::NumericPrecision::AdaptiveFractional { min: 2, max: 3 },
+        crate::formatting::NumericNotation::Decimal,
+        crate::formatting::NumericPrecision::AdaptiveFractional { min: 2, max: 3 },
     )
     .unwrap();
     let original_source = source(policy.clone());
@@ -220,9 +220,9 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
         crate::CategoryValues::new("row", ["two", "one", "one", "two"]).unwrap(),
         crate::NumericValues::nullable("value", [Some(1.0), None, Some(-1.0), Some(0.0)]),
     )
-    .source_rows(crate::SourceRows::new([100, 200, 300, 400]).unwrap())
-    .x_category_order(crate::CategoryOrder::explicit(["A", "B"]))
-    .y_category_order(crate::CategoryOrder::explicit(["one", "two"]))
+    .source_rows(crate::data::SourceRows::new([100, 200, 300, 400]).unwrap())
+    .x_category_order(crate::coordinates::CategoryOrder::explicit(["A", "B"]))
+    .y_category_order(crate::coordinates::CategoryOrder::explicit(["one", "two"]))
     .with_alpha(
         AlphaTarget::Fill,
         crate::alpha::AlphaEncoding::observations(
@@ -242,7 +242,7 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
             .unwrap(),
         ),
     )
-    .labels(crate::Labels::raw())
+    .labels(crate::formatting::Labels::raw())
     .erase();
     let operation = crate::font::canonical::OperationContext::new();
     let scope = crate::orchestrator::registration::Scope::new(

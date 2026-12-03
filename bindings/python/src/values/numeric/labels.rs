@@ -58,7 +58,7 @@ impl PyNumericLabels {
         let layout = &layout.into_bound(py);
         let labels = callbacks::sequence(labels)?;
         let explanation = replacement(py, None, explanation, style, layout)?;
-        let mut native = core::NumericLabels::new(labels);
+        let mut native = core::formatting::NumericLabels::new(labels);
         if let Some(explanation) = explanation {
             native = native.explanation(explanation);
         }
@@ -104,7 +104,7 @@ impl PyNumericLabels {
             style,
             layout,
         )?;
-        let mut native = core::NumericLabels::new(labels);
+        let mut native = core::formatting::NumericLabels::new(labels);
         if let Some(explanation) = explanation {
             native = native.explanation(explanation);
         }

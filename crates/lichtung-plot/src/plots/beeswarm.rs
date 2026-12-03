@@ -211,9 +211,9 @@ pub(crate) fn prepare(
                         format,
                         numeric,
                         if selection.get_domain().is_some() {
-                            crate::NumericRangeOrigin::Explicit
+                            crate::formatting::NumericRangeOrigin::Explicit
                         } else {
-                            crate::NumericRangeOrigin::Automatic
+                            crate::formatting::NumericRangeOrigin::Automatic
                         },
                     )
                 }),
@@ -461,7 +461,7 @@ pub(crate) fn measure(
                 .instructions()
                 .visibility
                 .as_ref()
-                .is_some_and(crate::TextVisibility::reduces)
+                .is_some_and(crate::text::TextVisibility::reduces)
         })
     {
         let mut heights = crate::data::source::collect_source(labels.iter().map(|_| Ok(0.0)))?;

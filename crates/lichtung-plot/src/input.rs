@@ -1,8 +1,9 @@
 //! Closed semantic inputs for supported plot families.
 
 use crate::{
-    BarInput, Bounds, CategoryValues, CoefficientInput, DumbbellEndpoints, HistogramGeometry,
-    NumericValues, RaincloudGeometry,
+    data::Bounds,
+    plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, RaincloudGeometry},
+    CategoryValues, NumericValues,
 };
 
 /// Closed owned source for a histogram.

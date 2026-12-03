@@ -1,6 +1,6 @@
 //! Line, interaction, and estimate-family display policies.
 
-use crate::{Error, NumericValues};
+use crate::{style::LinePattern, Error, NumericValues};
 
 /// Explicit drawable lower and upper bounds.
 #[derive(Debug, Clone)]
@@ -91,7 +91,7 @@ impl TextWeight {
 /// An explicit default is 16 CSS pixels, Normal weight and an 8px gap. Omitting
 /// the style lets the owning theme supply those properties instead.
 /// ```
-/// use lichtung_plot::{SignificanceMarkStyle, TextWeight};
+/// use lichtung_plot::{elements::SignificanceMarkStyle, text::TextWeight};
 /// let style = SignificanceMarkStyle::default()
 ///     .font_size(18.0)?.weight(TextWeight::Semibold)?.gap(9.0)?;
 /// assert_eq!(style.get_font_size(), 18.0);
@@ -102,7 +102,7 @@ impl TextWeight {
 ///
 /// Private fields prevent bypassing complete construction validation:
 /// ```compile_fail
-/// use lichtung_plot::SignificanceMarkStyle;
+/// use lichtung_plot::elements::SignificanceMarkStyle;
 /// let mut style = SignificanceMarkStyle::default();
 /// style.gap = f64::NAN;
 /// ```
@@ -231,6 +231,7 @@ pub enum LinePathStyle {
 
 /// Closed point shapes accepted by interaction styles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum PointShape {
     /// Filled circular marker.
     #[default]
@@ -239,30 +240,10 @@ pub enum PointShape {
     TriangleUp,
 }
 
-/// Closed connector patterns accepted by interaction styles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LinePattern {
-    /// Continuous connector.
-    #[default]
-    Solid,
-    /// Connector using the fixed publication dash array `5 3`.
-    Dashed,
-}
-
-impl LinePattern {
-    /// Exact caller connector grammar overrides the theme's default pattern.
-    pub(crate) const fn stroke_pattern(self) -> crate::render::backend::StrokePattern {
-        match self {
-            Self::Solid => crate::render::backend::StrokePattern::Solid,
-            Self::Dashed => crate::render::backend::StrokePattern::LongDash,
-        }
-    }
-}
-
 /// One exact point and connector style owned by an interaction group.
 ///
 /// ```
-/// use lichtung_plot::{InteractionStyle, LinePattern, PointShape};
+/// use lichtung_plot::{plots::InteractionStyle, style::{LinePattern, PointShape}};
 /// let style = InteractionStyle::new("Control")?
 ///     .point_shape(PointShape::TriangleUp)?
 ///     .line_pattern(LinePattern::Dashed)?;
@@ -271,7 +252,7 @@ impl LinePattern {
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{InteractionStyle, PointShape};
+/// use lichtung_plot::{plots::InteractionStyle, style::PointShape};
 /// let _ = InteractionStyle::new("Control").unwrap().shape(PointShape::TriangleUp);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -349,6 +330,7 @@ pub enum EstimateStatus {
 
 /// Numeric scale used by interval-estimate plot families.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum AxisScale {
     /// Untransformed additive scale.
     #[default]

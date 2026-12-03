@@ -524,7 +524,9 @@ fn accepted_scene_holds_no_operation_fonts_or_analysis_during_publication() {
     drop(plan);
     let outline = scene.svg_with_text_as_paths().unwrap();
     assert!(!std::str::from_utf8(&outline).unwrap().contains("<text"));
-    assert!(scene.png_bytes(&crate::PngOptions::default()).is_ok());
+    assert!(scene
+        .png_bytes(&crate::output::PngOptions::default())
+        .is_ok());
     assert!(!core() && !operation() && !analysis());
 }
 
@@ -945,9 +947,9 @@ mod natural_sizing_tests {
             let outlined = scene.svg_with_text_as_paths().unwrap();
             assert!(!std::str::from_utf8(&outlined).unwrap().contains("<text"));
             assert!(scene
-                .png_bytes(&crate::PngOptions {
-                    sizing: crate::PngSizing::Dpi(120_000_000.0),
-                    ..crate::PngOptions::default()
+                .png_bytes(&crate::output::PngOptions {
+                    sizing: crate::output::PngSizing::Dpi(120_000_000.0),
+                    ..crate::output::PngOptions::default()
                 })
                 .is_err());
             assert_eq!(scene.svg_bytes(), preserved);

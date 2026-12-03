@@ -7,7 +7,7 @@ use crate::layout::kernel::{ChildFeedbackInputs, FeedbackRound, LayoutScalar, Sp
 use crate::layout::{ComponentAddress, PixelRect};
 use crate::orchestrator::registration::PlotRegistration;
 use crate::spec::PlotMeasureContext;
-use crate::{Error, LegendComposition};
+use crate::{guides::LegendComposition, Error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GuideUse {
@@ -136,7 +136,7 @@ impl ScopedGuideInputs {
         let use_kind = if crate::orchestrator::registration::legend_policy(
             context.registered.source,
             Some(context.registered),
-        ) == crate::LegendPolicy::Hidden
+        ) == crate::guides::LegendPolicy::Hidden
         {
             GuideUse::Hidden
         } else {

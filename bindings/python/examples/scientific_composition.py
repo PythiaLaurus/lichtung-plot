@@ -4,17 +4,9 @@
 from pathlib import Path
 import sys
 
-from lichtung_plot import (
-    Canvas,
-    ColorDomain,
-    ContinuousColorScale,
-    NumericFormat,
-    NumericPrecision,
-    bar,
-    forest,
-    heatmap,
-    line,
-)
+from lichtung_plot import Canvas, NumericFormat, bar, forest, heatmap, line
+from lichtung_plot.formatting import NumericPrecision
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
 
 def main(directory: Path) -> None:

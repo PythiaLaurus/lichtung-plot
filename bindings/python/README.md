@@ -16,6 +16,17 @@ output.png_preview("observations-preview")
 plot.title("A later independent edit")
 ```
 
+The root holds the construction functions and common values. Import
+specialized configuration and return types from their functional modules:
+
+```python
+from lichtung_plot.plots import Scatter
+from lichtung_plot.scales import CategoricalColorScale
+from lichtung_plot.text import TextLayout
+from lichtung_plot.theme import TextTheme
+from lichtung_plot.formatting import NumericSetContext
+```
+
 ## Inputs
 
 `data` is the only positional argument. Variables are keyword-only and may mix

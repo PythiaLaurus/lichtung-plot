@@ -160,7 +160,10 @@ impl PreparedRegression {
 
         color: (u8, u8, u8),
     ) -> Result<Vec<GuideSourceKey>, Error> {
-        if !matches!(chart.legend_policy_spec(), crate::LegendPolicy::Visible(_)) {
+        if !matches!(
+            chart.legend_policy_spec(),
+            crate::guides::LegendPolicy::Visible(_)
+        ) {
             return Ok(Vec::new());
         }
         let mut entries = Vec::new();

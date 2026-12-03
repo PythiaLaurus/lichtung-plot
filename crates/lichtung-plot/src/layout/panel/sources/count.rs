@@ -2,7 +2,10 @@
 
 use super::{AxisSide, NumericTickPlan, Projection, SourceKind, TickSource};
 use crate::layout::fit::{FitKind, FitScope, PlanError};
-use crate::{Error, TickSingleton, TickSpace};
+use crate::{
+    coordinates::{TickSingleton, TickSpace},
+    Error,
+};
 
 pub(crate) struct CountPositions {
     pub(crate) coordinates: Vec<f64>,

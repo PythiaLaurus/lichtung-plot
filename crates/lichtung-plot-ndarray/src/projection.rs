@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use crate::error::{binding, BindingResult};
 use crate::input::sealed::{self, AxisKind};
-use crate::{AdapterError, ArraySource, AxisValues, CategoryValues, NumericValues};
+use crate::{binding::ArraySource, data::AxisValues, AdapterError, CategoryValues, NumericValues};
 
 /// Borrowed one-column sources addressed by their original logical indices.
 ///
@@ -22,7 +22,7 @@ use crate::{AdapterError, ArraySource, AxisValues, CategoryValues, NumericValues
 /// value entries when only field-identity resolution is needed.
 ///
 /// ```
-/// use lichtung_plot_ndarray::{ArraySource, ColumnProjection, Line};
+/// use lichtung_plot_ndarray::{Line, binding::{ArraySource, ColumnProjection}};
 /// use ndarray::array;
 ///
 /// let x = array![[0.], [5.], [20.]];

@@ -7,9 +7,13 @@ mod gallery;
 mod output;
 
 use lichtung_plot::{
-    Bounds, Canvas, CategoryValues, InteractionStyle, Labels, LegendPolicy, LegendPosition,
-    LinePathStyle, LinePattern, NumericValues, Plot, PointShape, Text, TickGeneration,
-    WaterfallLabels,
+    coordinates::TickGeneration,
+    data::Bounds,
+    formatting::Labels,
+    guides::{LegendPolicy, LegendPosition},
+    plots::{InteractionStyle, LinePathStyle, WaterfallLabels},
+    style::{LinePattern, PointShape},
+    Canvas, CategoryValues, NumericValues, Plot, Text,
 };
 
 #[expect(

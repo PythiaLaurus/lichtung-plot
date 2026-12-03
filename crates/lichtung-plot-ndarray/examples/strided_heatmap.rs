@@ -2,7 +2,10 @@
 
 // ANCHOR: example
 use lichtung_plot_ndarray as nd;
-use nd::{ColorDomain, ContinuousColorScale, Labels};
+use nd::{
+    formatting::Labels,
+    scales::{ColorDomain, ContinuousColorScale},
+};
 use ndarray::{array, s};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

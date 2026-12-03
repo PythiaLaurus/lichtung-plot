@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lichtung_plot::{CategoryValues, ColorDomain, ContinuousColorScale, NumericValues, Plot};
+use lichtung_plot::{
+    scales::{ColorDomain, ContinuousColorScale},
+    CategoryValues, NumericValues, Plot,
+};
 
 static TEST_DIRECTORY_COUNTER: AtomicU64 = AtomicU64::new(0);
 

@@ -8,14 +8,14 @@ use pyo3::types::PyTuple;
 use super::{is_omitted, omitted, PyOpaqueColor};
 use crate::native_error;
 
-fn colors(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::OpaqueColor>> {
+fn colors(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::style::OpaqueColor>> {
     let values: Vec<PyRef<'_, PyOpaqueColor>> = value.extract()?;
     Ok(values.iter().map(|value| value.native).collect())
 }
 
 fn color_tuple<'py>(
     py: Python<'py>,
-    values: &[core::OpaqueColor],
+    values: &[core::style::OpaqueColor],
 ) -> PyResult<Bound<'py, PyTuple>> {
     let values = values
         .iter()
@@ -26,14 +26,14 @@ fn color_tuple<'py>(
 
 #[pyclass(
     name = "AccentPalette",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PyAccentPalette {
-    pub(crate) native: core::AccentPalette,
+    pub(crate) native: core::scales::AccentPalette,
 }
 
 #[pymethods]
@@ -41,7 +41,7 @@ impl PyAccentPalette {
     #[new]
     fn new(seeds: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::AccentPalette::new(colors(seeds)?).map_err(native_error)?,
+            native: core::scales::AccentPalette::new(colors(seeds)?).map_err(native_error)?,
         })
     }
 
@@ -64,21 +64,21 @@ impl PyAccentPalette {
 
 #[pyclass(
     name = "QualitativePalette",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PyQualitativePalette {
-    pub(crate) native: core::QualitativePalette,
+    pub(crate) native: core::scales::QualitativePalette,
 }
 
 impl PyQualitativePalette {
-    fn from_parts(colors: Vec<core::OpaqueColor>, capacity: &str) -> PyResult<Self> {
+    fn from_parts(colors: Vec<core::style::OpaqueColor>, capacity: &str) -> PyResult<Self> {
         let native = match capacity {
-            "fixed" => core::QualitativePalette::fixed(colors),
-            "extendable" => core::QualitativePalette::extendable(colors),
+            "fixed" => core::scales::QualitativePalette::fixed(colors),
+            "extendable" => core::scales::QualitativePalette::extendable(colors),
             _ => {
                 return Err(PyValueError::new_err(
                     "capacity must be 'fixed' or 'extendable'",
@@ -111,8 +111,8 @@ impl PyQualitativePalette {
     #[getter]
     fn capacity(&self) -> &'static str {
         match self.native.capacity() {
-            core::PaletteCapacity::Fixed => "fixed",
-            core::PaletteCapacity::Extendable => "extendable",
+            core::scales::PaletteCapacity::Fixed => "fixed",
+            core::scales::PaletteCapacity::Extendable => "extendable",
         }
     }
 
@@ -137,14 +137,14 @@ impl PyQualitativePalette {
 
 #[pyclass(
     name = "ColorStop",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PyColorStop {
-    pub(crate) native: core::ColorStop,
+    pub(crate) native: core::scales::ColorStop,
 }
 
 #[pymethods]
@@ -154,7 +154,7 @@ impl PyColorStop {
         let paint = color.native;
         drop(color);
         Ok(Self {
-            native: core::ColorStop::new(offset, paint).map_err(native_error)?,
+            native: core::scales::ColorStop::new(offset, paint).map_err(native_error)?,
         })
     }
 
@@ -186,17 +186,20 @@ impl PyColorStop {
             color.extract::<PyRef<'_, PyOpaqueColor>>()?.native
         };
         Ok(Self {
-            native: core::ColorStop::new(offset, color).map_err(native_error)?,
+            native: core::scales::ColorStop::new(offset, color).map_err(native_error)?,
         })
     }
 }
 
-fn stops(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::ColorStop>> {
+fn stops(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::scales::ColorStop>> {
     let values: Vec<PyRef<'_, PyColorStop>> = value.extract()?;
     Ok(values.iter().map(|value| value.native).collect())
 }
 
-fn stop_tuple<'py>(py: Python<'py>, values: &[core::ColorStop]) -> PyResult<Bound<'py, PyTuple>> {
+fn stop_tuple<'py>(
+    py: Python<'py>,
+    values: &[core::scales::ColorStop],
+) -> PyResult<Bound<'py, PyTuple>> {
     let values = values
         .iter()
         .map(|&native| Py::new(py, PyColorStop { native }))
@@ -206,10 +209,10 @@ fn stop_tuple<'py>(py: Python<'py>, values: &[core::ColorStop]) -> PyResult<Boun
 
 macro_rules! gradient {
     ($wrapper:ident, $name:literal, $native:ident, {$($extra:item)*}) => {
-        #[pyclass(name = $name, module = "lichtung_plot", frozen, eq, skip_from_py_object)]
+        #[pyclass(name = $name, module = "lichtung_plot.scales", frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
-            pub(crate) native: core::$native,
+            pub(crate) native: core::scales::$native,
         }
 
         #[pymethods]
@@ -217,7 +220,7 @@ macro_rules! gradient {
             #[new]
             fn new(stops: &Bound<'_, PyAny>) -> PyResult<Self> {
                 Ok(Self {
-                    native: core::$native::new(self::stops(stops)?).map_err(native_error)?,
+                    native: core::scales::$native::new(self::stops(stops)?).map_err(native_error)?,
                 })
             }
 
@@ -262,7 +265,7 @@ gradient!(
     }
 );
 
-theme_record!(PyColorScales, "ColorScales", ColorScales, {
+theme_record!(PyColorScales, "ColorScales", core::theme::ColorScales, "lichtung_plot.theme", {
     qualitative: PyRef<'_, PyQualitativePalette> => get_qualitative (PyQualitativePalette) [borrow PyQualitativePalette],
     sequential: PyRef<'_, PySequentialGradient> => get_sequential (PySequentialGradient) [borrow PySequentialGradient],
     diverging: PyRef<'_, PyDivergingGradient> => get_diverging (PyDivergingGradient) [borrow PyDivergingGradient],

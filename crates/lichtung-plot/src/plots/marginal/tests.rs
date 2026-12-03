@@ -16,28 +16,28 @@ fn central_axes_keep_actual_occurrence_context_and_later_fatal_over_an_earlier_f
     )
     .x_limits(0.0, 4.0)
     .y_limits(0.0, 5.0)
-    .x_tick_generation(crate::TickGeneration::exact_count(
+    .x_tick_generation(crate::coordinates::TickGeneration::exact_count(
         1,
-        crate::TickSpace::Data,
+        crate::coordinates::TickSpace::Data,
     ))
     .x_tick_format(
         crate::NumericFormat::default().set_function(move |context| {
-            if context.purpose() == crate::NumericPurpose::IntrinsicProbe {
+            if context.purpose() == crate::formatting::NumericPurpose::IntrinsicProbe {
                 return context.format_builtin();
             }
-            assert_eq!(context.role(), crate::NumericRole::XAxis);
+            assert_eq!(context.role(), crate::formatting::NumericRole::XAxis);
             assert_eq!(context.domain().unwrap().data_limits(), Some((0.0, 4.0)));
             assert_eq!(context.values().len(), 1);
             x_calls.lock().unwrap().push("x");
-            Ok(crate::NumericLabels::new(vec!["W".repeat(200)]))
+            Ok(crate::formatting::NumericLabels::new(vec!["W".repeat(200)]))
         }),
     )
     .y_tick_format(
         crate::NumericFormat::default().set_function(move |context| {
-            if context.purpose() == crate::NumericPurpose::IntrinsicProbe {
+            if context.purpose() == crate::formatting::NumericPurpose::IntrinsicProbe {
                 return context.format_builtin();
             }
-            assert_eq!(context.role(), crate::NumericRole::YAxis);
+            assert_eq!(context.role(), crate::formatting::NumericRole::YAxis);
             assert_eq!(context.domain().unwrap().data_limits(), Some((0.0, 5.0)));
             y_calls.lock().unwrap().push("y");
             Err(Error::Data("Marginal later y-axis callback failure".into()))
@@ -80,7 +80,7 @@ fn central_axes_keep_actual_occurrence_context_and_later_fatal_over_an_earlier_f
                     content_preference: None,
                     insets: ParentInsets::consumed(round, &registered.scope.address),
                     guide: GuideTrialAssignment {
-                        edge: crate::LegendPosition::Auto,
+                        edge: crate::guides::LegendPosition::Auto,
                         compact: false,
                         allocation: None,
                     },

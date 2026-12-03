@@ -453,7 +453,7 @@ struct ReferenceAxisConfig<'a> {
     x_limits: Option<(f64, f64)>,
     // Scatter/Line install the parent's window before their original range helper.
     shared_x_window: Option<(f64, f64)>,
-    labels: Option<&'a crate::Labels>,
+    labels: Option<&'a crate::formatting::Labels>,
 }
 
 pub(crate) fn prepare_reference_plot(
@@ -1122,7 +1122,7 @@ pub(crate) fn prepare_plot<'src>(
 fn facet_source_strings(
     source: &crate::builder::PlotDescription,
     key: &str,
-    rows: Option<&crate::SourceRows>,
+    rows: Option<&crate::data::SourceRows>,
     context: &str,
     normalized_role: Option<&str>,
 ) -> Result<Vec<String>, Error> {

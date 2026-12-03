@@ -1,6 +1,6 @@
 use ndarray::array;
 
-use crate::{kind, AdapterError, AlphaValues, NumericValues, Plot, Raincloud};
+use crate::{kind, scales::AlphaValues, AdapterError, NumericValues, Plot, Raincloud};
 
 fn render<K: kind::Marker>(plot: &Plot<K>, case: &str) -> String {
     let path = std::env::temp_dir().join(format!(
@@ -65,7 +65,7 @@ fn raincloud_geometry_uses_point_rows_for_alpha_but_only_summary_for_lookup() {
         .fill_alpha_single(180u8)
         .unwrap();
     assert_hue_title_forwarding(&adapted);
-    let native: Plot<kind::Raincloud> = adapted.labels(crate::Labels::raw()).into();
+    let native: Plot<kind::Raincloud> = adapted.labels(crate::formatting::Labels::raw()).into();
     drop(summary);
     native.preflight().unwrap();
     let svg = render(&native, "interleaved");
@@ -80,7 +80,8 @@ fn assert_hue_title_forwarding(adapted: &Raincloud<'_>) {
         .clone()
         .color(crate::Color::rgb(32, 81, 130))
         .unwrap();
-    let layout = crate::TextLayout::default().fit(crate::TextFit::range(9., 9.).unwrap());
+    let layout =
+        crate::text::TextLayout::default().fit(crate::text::TextFit::range(9., 9.).unwrap());
     let title = crate::Text::new("Custom cohort")
         .style(style.clone())
         .layout(layout.clone());

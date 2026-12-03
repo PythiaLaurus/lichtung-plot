@@ -5,9 +5,15 @@
 mod output;
 
 use lichtung_plot::{
-    Canvas, DataCoordinate, NumericValues, Plot, PlotTextAnnotation, Text, TextAlignment,
-    TextAnchor, TextBounds, TextCoordinate, TextElision, TextEllipsis, TextFailure, TextFit,
-    TextFitPriority, TextLayout, TextOverflow, TextPanel, TextPosition, TextRotation, Theme,
+    coordinates::DataCoordinate,
+    elements::PlotTextAnnotation,
+    layout::TextPanel,
+    text::{
+        TextAlignment, TextAnchor, TextBounds, TextCoordinate, TextElision, TextEllipsis,
+        TextFailure, TextFit, TextFitPriority, TextLayout, TextOverflow, TextPosition,
+        TextRotation,
+    },
+    Canvas, NumericValues, Plot, Text, Theme,
 };
 
 fn main() -> lichtung_plot::Result<()> {

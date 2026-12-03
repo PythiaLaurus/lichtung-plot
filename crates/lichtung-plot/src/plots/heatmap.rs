@@ -223,7 +223,7 @@ fn assigned_columns<'a>(
     levels: [&[String]; 2],
     label_count: usize,
     label: impl Fn(usize) -> &'a str,
-    selection: &crate::CategoryLabelSelection,
+    selection: &crate::coordinates::CategoryLabelSelection,
     panel: PixelRect,
     theme: &crate::text::TextRequestContext<'_, '_>,
 
@@ -330,7 +330,7 @@ fn assigned_rows(
     annotations: &AnnotationPlans,
     columns: &[f64],
     labels: &[String],
-    selection: &crate::CategoryLabelSelection,
+    selection: &crate::coordinates::CategoryLabelSelection,
     labels_visible: bool,
     tick_width: f64,
     context: &PlotMeasureContext<'_, '_>,
@@ -362,7 +362,7 @@ fn assigned_rows(
                     .instructions()
                     .visibility
                     .as_ref()
-                    .is_some_and(crate::TextVisibility::reduces)
+                    .is_some_and(crate::text::TextVisibility::reduces)
             })
     }) {
         let text = crate::layout::fit::measured(crate::layout::fit::text(
@@ -553,7 +553,7 @@ pub(crate) struct HeatmapIntrinsicCache {
     contrast_light: crate::theme::TextTheme,
     contrast_dark: crate::theme::TextTheme,
     tick_label: crate::theme::TextTheme,
-    category_labels: [crate::CategoryLabelSelection; 2],
+    category_labels: [crate::coordinates::CategoryLabelSelection; 2],
     axis_title: crate::theme::TextTheme,
     titles: [Option<crate::Text>; 2],
     null_rows: Vec<Option<crate::Text>>,
@@ -888,8 +888,8 @@ fn column_label_hard(
                 .instructions()
                 .visibility
                 .as_ref()
-                .is_some_and(crate::TextVisibility::reduces)
-            || layout.instructions().overlap == Some(crate::TextOverlap::Allow)
+                .is_some_and(crate::text::TextVisibility::reduces)
+            || layout.instructions().overlap == Some(crate::text::TextOverlap::Allow)
         {
             return Ok(0.0);
         }
@@ -989,7 +989,7 @@ pub(crate) fn heatmap_minima(
                 .instructions()
                 .visibility
                 .as_ref()
-                .is_some_and(crate::TextVisibility::reduces)
+                .is_some_and(crate::text::TextVisibility::reduces)
         }) {
             continue;
         }
@@ -1094,7 +1094,7 @@ pub(crate) fn heatmap_minima(
             source.as_str(),
             appearance,
             source
-                .resolved_alignment(crate::TextAlignment::Center)
+                .resolved_alignment(crate::text::TextAlignment::Center)
                 .into(),
             "heatmap fully-null row annotation",
         )?;
@@ -1234,7 +1234,7 @@ pub(crate) fn measure(
                 .map(|tick| crate::data::source::copy_source_string(&tick.label)),
         )?;
         let wrap_labels = theme.text_layouts.ticks[1].as_ref().is_none_or(|layout| {
-            layout.instructions().wrapping != Some(crate::TextWrapping::NoSoftWrap)
+            layout.instructions().wrapping != Some(crate::text::TextWrapping::NoSoftWrap)
         });
         let available = context.assignment.local.axis_label_width.max(1.0 / 1024.0);
         if available <= 0.0 {
@@ -1725,8 +1725,8 @@ pub(crate) fn prepare(
                 }),
         )?;
         let info = numeric.context(
-            crate::NumericRole::HeatmapValues,
-            crate::NumericPurpose::ActualSet,
+            crate::formatting::NumericRole::HeatmapValues,
+            crate::formatting::NumericPurpose::ActualSet,
             values,
             None,
         )?;
@@ -1783,9 +1783,9 @@ pub(crate) fn prepare(
                         format,
                         numeric,
                         if color.selection.get_domain().is_some() {
-                            crate::NumericRangeOrigin::Explicit
+                            crate::formatting::NumericRangeOrigin::Explicit
                         } else {
-                            crate::NumericRangeOrigin::Automatic
+                            crate::formatting::NumericRangeOrigin::Automatic
                         },
                     )
                 }),
@@ -2446,7 +2446,7 @@ fn measure_annotations(
                 crate::layout::maximum_width_quanta(columns[columns.len() - 1] - columns[0])
                     .map_err(|error| Error::Render(error.to_string()))?,
                 annotation
-                    .resolved_alignment(crate::TextAlignment::Center)
+                    .resolved_alignment(crate::text::TextAlignment::Center)
                     .into(),
                 "heatmap fully-null row annotation",
                 &row_scope,
@@ -2506,7 +2506,7 @@ fn check_annotation_tracks(
             .request
             .as_ref()
             .and_then(|request| request.instructions().overflow.as_ref())
-            .is_none_or(|overflow| overflow.failure == crate::TextFailure::Error);
+            .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error);
         if strict
             && !plan.lines.is_empty()
             && (width < padding.width(plan.occupied_size().0)?
@@ -2533,7 +2533,7 @@ fn check_annotation_tracks(
             .request
             .as_ref()
             .and_then(|request| request.instructions().overflow.as_ref())
-            .is_none_or(|overflow| overflow.failure == crate::TextFailure::Error);
+            .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error);
         if strict
             && !plan.lines.is_empty()
             && (rows[row] - rows[row + 1] < padding.height(plan.occupied_size().1)?

@@ -22,6 +22,9 @@ Plot::scatter(
 ```
 
 The public API is documented on [docs.rs](https://docs.rs/lichtung-plot).
+Specialized values are organized by function: for example
+`coordinates::AxisTick`, `scales::AlphaEncoding`, `theme::TextTheme` and
+`output::PngOptions`. Both adapters use the same native relative paths.
 [English](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src) and
 [Chinese](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/zh-CN/src) user guides and
 [architectural specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)

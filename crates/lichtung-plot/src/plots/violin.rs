@@ -76,7 +76,7 @@ impl PreparedViolin {
     ) -> crate::Result<()> {
         use crate::alpha::AlphaUnitKind;
         use crate::decorations::legend::alpha::{AlphaGlyphRole, AlphaUnit};
-        let raincloud = chart.kind() == crate::PlotKind::Raincloud;
+        let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
         let fill = theme.marks.get_fills().get_bodies().get_violin_body();
         let point = chart.distribution_point_style(
             if raincloud {
@@ -191,7 +191,7 @@ pub(crate) fn intrinsic_body_minimum(
             "sampled distribution groups and prepared KDEs differ".into(),
         ));
     }
-    let raincloud = chart.kind() == crate::PlotKind::Raincloud;
+    let raincloud = chart.kind() == crate::plots::PlotKind::Raincloud;
     let group_levels = &sample.group_levels;
     let grouped = !group_levels.is_empty();
     let width = if grouped {
@@ -347,14 +347,14 @@ pub(crate) fn prepare(
     data: PlotData<'_, '_>,
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedViolin, Vec<String>, Vec<String>), Error> {
-    let family = if chart.kind() == crate::PlotKind::Violin {
+    let family = if chart.kind() == crate::plots::PlotKind::Violin {
         "violin"
     } else {
         "raincloud"
     };
     let (sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, family, facet)?;
-    if chart.kind() == crate::PlotKind::Raincloud {
+    if chart.kind() == crate::plots::PlotKind::Raincloud {
         let mut source_rows = Vec::new();
         for group in &sample.groups {
             crate::data::source::reserve_source(&mut source_rows, group.observations.len())?;
@@ -454,7 +454,7 @@ pub(crate) fn measure_marks(
     let PreparedDistribution::Violin(prepared) = retained else {
         return Err(Error::Render("violin requires retained density samples".into()).into());
     };
-    let distribution_layout = if chart.kind() == crate::PlotKind::Violin {
+    let distribution_layout = if chart.kind() == crate::plots::PlotKind::Violin {
         DistributionLayout::Mirrored
     } else {
         DistributionLayout::Raincloud

@@ -98,7 +98,7 @@ impl OwnerInfo {
             facet: self
                 .facet
                 .as_ref()
-                .map(crate::FacetCell::try_copy)
+                .map(crate::layout::FacetCell::try_copy)
                 .transpose()?,
             shared: self.shared,
             scope: self
@@ -110,12 +110,12 @@ impl OwnerInfo {
     }
     pub(crate) fn for_source(
         source: &crate::builder::PlotDescription,
-        facet: Option<&crate::FacetCell>,
+        facet: Option<&crate::layout::FacetCell>,
     ) -> Result<Self> {
         Ok(Self {
             kind: Some(source.kind()),
             canvas: None,
-            facet: facet.map(crate::FacetCell::try_copy).transpose()?,
+            facet: facet.map(crate::layout::FacetCell::try_copy).transpose()?,
             shared: false,
             scope: None,
         })
@@ -132,7 +132,7 @@ pub(crate) enum AxisNumericPhase {
 pub(crate) struct AxisRequest<'v> {
     pub(crate) binding: NumericBinding<'v>,
     pub(crate) format: Option<&'v crate::NumericFormat>,
-    pub(crate) generation: &'v crate::TickGeneration,
+    pub(crate) generation: &'v crate::coordinates::TickGeneration,
     pub(crate) axis: CoordinateAxis,
     pub(crate) domain: DomainInfo,
     pub(crate) phase: AxisNumericPhase,
@@ -149,7 +149,9 @@ impl<'v> AxisRequest<'v> {
         };
         let range = axis.extent()?.pair();
         let scale = match axis.witness().space {
-            crate::orchestrator::registration::AxisSpace::Categorical => crate::AxisScale::Linear,
+            crate::orchestrator::registration::AxisSpace::Categorical => {
+                crate::coordinates::AxisScale::Linear
+            }
             crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale,
         };
         Ok(Some(Self {
@@ -167,7 +169,7 @@ impl<'v> AxisRequest<'v> {
                 range,
                 scale,
                 axis.provenance(),
-                if scale == crate::AxisScale::Log10 {
+                if scale == crate::coordinates::AxisScale::Log10 {
                     axis.raw_window().map(|window| window.pair())
                 } else {
                     Some(range)
@@ -192,7 +194,9 @@ impl<'v> AxisRequest<'v> {
         };
         let range = axis.domain.extent.pair();
         let scale = match axis.base.witness().space {
-            crate::orchestrator::registration::AxisSpace::Categorical => crate::AxisScale::Linear,
+            crate::orchestrator::registration::AxisSpace::Categorical => {
+                crate::coordinates::AxisScale::Linear
+            }
             crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale,
         };
         Ok(Some(Self {
@@ -217,7 +221,7 @@ impl<'v> AxisRequest<'v> {
                     }
                     _ => axis.base.provenance(),
                 },
-                if scale == crate::AxisScale::Log10 {
+                if scale == crate::coordinates::AxisScale::Log10 {
                     axis.base.raw_window().map(|window| window.pair())
                 } else {
                     Some(range)
@@ -239,7 +243,7 @@ impl<'v> AxisRequest<'v> {
                 lower: f64::from_bits(self.domain.limits.0),
                 upper: f64::from_bits(self.domain.limits.1),
             }),
-            self.domain.scale == crate::AxisScale::Log10,
+            self.domain.scale == crate::coordinates::AxisScale::Log10,
             self.domain
                 .data
                 .map(|(a, b)| (f64::from_bits(a), f64::from_bits(b))),
@@ -307,7 +311,7 @@ impl<'v> AxisRequest<'v> {
 
 /// The original source-emptiness program is shared by intrinsic admission and requests.
 pub(crate) fn empty_fixed_source(
-    generation: &crate::TickGeneration,
+    generation: &crate::coordinates::TickGeneration,
     extent: Option<crate::orchestrator::registration::DisplayExtent>,
     log: bool,
     raw: Option<(f64, f64)>,
@@ -324,7 +328,8 @@ pub(crate) fn empty_fixed_source(
         let count =
             crate::numeric::lattice::generation::LatticeRange::new(range, log, anchor, ratio)?
                 .count();
-        if requirement == crate::TickRequirement::Fixed && count > num_bigint::BigInt::from(maximum)
+        if requirement == crate::coordinates::TickRequirement::Fixed
+            && count > num_bigint::BigInt::from(maximum)
         {
             return Err(Error::Render("fixed multiplicative count exceeds its configured maximum or platform representation".into()));
         }
@@ -361,7 +366,7 @@ pub(crate) fn collect_values(
 impl DomainInfo {
     pub(crate) fn axis(
         range: (f64, f64),
-        scale: crate::AxisScale,
+        scale: crate::coordinates::AxisScale,
         provenance: crate::layout::RangeProvenance,
         raw: Option<(f64, f64)>,
     ) -> Self {

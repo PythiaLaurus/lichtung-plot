@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use crate::layout::RootSize;
 use crate::render::svg_backend::{FinalizedSvgOutput, SvgOutlinePlan};
-use crate::{Error, PngOptions};
+use crate::{output::PngOptions, Error};
 
 const MAX_EXPORT_DIMENSION: u32 = 32_768;
 const MAX_EXPORT_PIXELS: u32 = 100_000_000;

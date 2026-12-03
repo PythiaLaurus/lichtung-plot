@@ -897,7 +897,7 @@ mod tests {
             .size(960, 640)
         };
         let plot = scatter();
-        let faceted = scatter().facet(crate::FacetSpec::column(
+        let faceted = scatter().facet(crate::layout::FacetSpec::column(
             crate::CategoryValues::new("facet", ["left", "left", "right", "right"]).unwrap(),
         ));
         let canvas = crate::Canvas::grid(1, 1)

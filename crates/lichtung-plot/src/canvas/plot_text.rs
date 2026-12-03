@@ -6,7 +6,7 @@ use crate::decorations::title_block::plan::{
 use crate::layout::fit::{self, FitOutcome, FitScope};
 use crate::layout::kernel::FitKind;
 use crate::layout::{AddressRole, PixelRect};
-use crate::{Error, TextAlignment};
+use crate::{text::TextAlignment, Error};
 
 pub(super) struct PlotLocalTextPlan {
     pub(super) text: RootTitleBlockPlan,

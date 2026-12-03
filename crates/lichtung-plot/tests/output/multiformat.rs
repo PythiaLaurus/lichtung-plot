@@ -12,15 +12,17 @@ fn repeated_plot_exports_rerender_but_output_copies_retry_without_callbacks() {
     let callback_calls = calls.clone();
     let callback_fail = fail.clone();
     // This witnesses lifecycle/replay, not the minimum fit for complete function ticks.
-    let plot = plot()
-        .size(800, 600)
-        .x_tick_generation(lichtung_plot::TickGeneration::function(move |_| {
+    let plot = plot().size(800, 600).x_tick_generation(
+        lichtung_plot::coordinates::TickGeneration::function(move |_| {
             callback_calls.fetch_add(1, Ordering::SeqCst);
             if callback_fail.load(Ordering::SeqCst) {
                 return Err(lichtung_plot::Error::Data("caller failure".into()));
             }
-            Ok(lichtung_plot::TickPositions::Data(vec![1., 2., 3.]))
-        }));
+            Ok(lichtung_plot::coordinates::TickPositions::Data(vec![
+                1., 2., 3.,
+            ]))
+        }),
+    );
     let first = directory.path().join("first.svg");
     let output = plot.svg_preserve_text(&first).unwrap();
     let materialized = calls.load(Ordering::SeqCst);
@@ -87,8 +89,8 @@ fn plot() -> Plot<lichtung_plot::kind::Scatter> {
     )
     .y_tick_format(
         lichtung_plot::NumericFormat::new(
-            lichtung_plot::NumericNotation::Engineering,
-            lichtung_plot::NumericPrecision::Significant(3),
+            lichtung_plot::formatting::NumericNotation::Engineering,
+            lichtung_plot::formatting::NumericPrecision::Significant(3),
         )
         .unwrap()
         .prefix("y=")

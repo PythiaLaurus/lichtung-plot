@@ -1,6 +1,6 @@
 //! Scalar snapshots and small call-local projection helpers, not retained inputs.
 
-use lichtung_plot::{AxisValues, CategoryValues, NumericValues};
+use lichtung_plot::{data::AxisValues, CategoryValues, NumericValues};
 use lichtung_plot_ndarray as nd;
 use polars_core::prelude::{Column, DataType};
 use pyo3::exceptions::PyTypeError;
@@ -101,7 +101,7 @@ impl Scalar {
 
     pub(super) fn with_nd<R>(
         &self,
-        apply: impl FnOnce(nd::ColumnProjection<'_>) -> PyResult<R>,
+        apply: impl FnOnce(nd::binding::ColumnProjection<'_>) -> PyResult<R>,
     ) -> PyResult<R> {
         binding::with_nd_identity(self.values.view().as_ref(), &self.name, apply)
     }
@@ -122,7 +122,8 @@ impl Scalar {
 
     pub(super) fn numeric(&self, role: &'static str) -> PyResult<NumericValues> {
         self.with_nd(|projection| {
-            nd::NumericInput::bind_numeric(0usize, Some(&projection), role).map_err(super::nd_error)
+            nd::binding::NumericInput::bind_numeric(0usize, Some(&projection), role)
+                .map_err(super::nd_error)
         })
     }
 
@@ -136,8 +137,13 @@ impl Scalar {
         copies: usize,
     ) -> PyResult<CategoryValues> {
         self.with_nd(|projection| {
-            nd::CategoryInput::bind_category_repeated(0usize, Some(&projection), role, copies)
-                .map_err(super::nd_error)
+            nd::binding::CategoryInput::bind_category_repeated(
+                0usize,
+                Some(&projection),
+                role,
+                copies,
+            )
+            .map_err(super::nd_error)
         })
     }
 
@@ -147,8 +153,13 @@ impl Scalar {
         copies: usize,
     ) -> PyResult<NumericValues> {
         self.with_nd(|projection| {
-            nd::NumericInput::bind_numeric_repeated(0usize, Some(&projection), role, copies)
-                .map_err(super::nd_error)
+            nd::binding::NumericInput::bind_numeric_repeated(
+                0usize,
+                Some(&projection),
+                role,
+                copies,
+            )
+            .map_err(super::nd_error)
         })
     }
 }
@@ -304,7 +315,7 @@ fn axis_values(values: &Scalar, untyped_object: bool) -> PyResult<AxisValues> {
         ));
     }
     values.with_nd(|projection| {
-        nd::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
+        nd::binding::AxisInput::bind_axis(0usize, Some(&projection), "x").map_err(super::nd_error)
     })
 }
 

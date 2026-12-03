@@ -9,11 +9,11 @@ use crate::callbacks::sequence;
 use crate::native_error;
 use crate::values::{is_omitted, omitted};
 
-fn repeat(value: &str) -> PyResult<core::NumericGroupRepeat> {
+fn repeat(value: &str) -> PyResult<core::formatting::NumericGroupRepeat> {
     match value {
-        "cycle" => Ok(core::NumericGroupRepeat::Cycle),
-        "last" => Ok(core::NumericGroupRepeat::Last),
-        "stop" => Ok(core::NumericGroupRepeat::Stop),
+        "cycle" => Ok(core::formatting::NumericGroupRepeat::Cycle),
+        "last" => Ok(core::formatting::NumericGroupRepeat::Last),
+        "stop" => Ok(core::formatting::NumericGroupRepeat::Stop),
         _ => Err(PyValueError::new_err(
             "repeat must be 'cycle', 'last', or 'stop'",
         )),
@@ -22,14 +22,14 @@ fn repeat(value: &str) -> PyResult<core::NumericGroupRepeat> {
 
 #[pyclass(
     name = "NumericGrouping",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericGrouping {
-    pub(crate) native: core::NumericGrouping,
+    pub(crate) native: core::formatting::NumericGrouping,
 }
 
 #[pymethods]
@@ -40,7 +40,8 @@ impl PyNumericGrouping {
         let sizes = sequence(sizes)?;
         let repeat = self::repeat(repeat)?;
         Ok(Self {
-            native: core::NumericGrouping::new(separator, sizes, repeat).map_err(native_error)?,
+            native: core::formatting::NumericGrouping::new(separator, sizes, repeat)
+                .map_err(native_error)?,
         })
     }
 
@@ -57,9 +58,9 @@ impl PyNumericGrouping {
     #[getter]
     fn repeat(&self) -> &'static str {
         match self.native.repeat() {
-            core::NumericGroupRepeat::Cycle => "cycle",
-            core::NumericGroupRepeat::Last => "last",
-            core::NumericGroupRepeat::Stop => "stop",
+            core::formatting::NumericGroupRepeat::Cycle => "cycle",
+            core::formatting::NumericGroupRepeat::Last => "last",
+            core::formatting::NumericGroupRepeat::Stop => "stop",
         }
     }
 
@@ -91,21 +92,22 @@ impl PyNumericGrouping {
             self::repeat(repeat.extract::<&str>()?)?
         };
         Ok(Self {
-            native: core::NumericGrouping::new(separator, sizes, repeat).map_err(native_error)?,
+            native: core::formatting::NumericGrouping::new(separator, sizes, repeat)
+                .map_err(native_error)?,
         })
     }
 }
 
 #[pyclass(
     name = "NumericSymbols",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericSymbols {
-    pub(crate) native: core::NumericSymbols,
+    pub(crate) native: core::formatting::NumericSymbols,
 }
 
 #[pymethods]
@@ -118,7 +120,7 @@ impl PyNumericSymbols {
         per_mille: String,
     ) -> PyResult<Self> {
         Ok(Self {
-            native: core::NumericSymbols::new(positive, negative, percent, per_mille)
+            native: core::formatting::NumericSymbols::new(positive, negative, percent, per_mille)
                 .map_err(native_error)?,
         })
     }
@@ -184,14 +186,14 @@ impl PyNumericSymbols {
 
 #[pyclass(
     name = "NumericCurrency",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericCurrency {
-    pub(crate) native: core::NumericCurrency,
+    pub(crate) native: core::formatting::NumericCurrency,
 }
 
 #[pymethods]
@@ -199,7 +201,7 @@ impl PyNumericCurrency {
     #[new]
     fn new(prefix: String, suffix: String) -> PyResult<Self> {
         Ok(Self {
-            native: core::NumericCurrency::new(prefix, suffix).map_err(native_error)?,
+            native: core::formatting::NumericCurrency::new(prefix, suffix).map_err(native_error)?,
         })
     }
 
@@ -241,14 +243,14 @@ fn digit_tokens(value: &Bound<'_, PyAny>) -> PyResult<[String; 10]> {
 
 #[pyclass(
     name = "NumericLocale",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericLocale {
-    pub(crate) native: core::NumericLocale,
+    pub(crate) native: core::formatting::NumericLocale,
 }
 
 #[pymethods]
@@ -256,20 +258,20 @@ impl PyNumericLocale {
     #[staticmethod]
     fn invariant() -> Self {
         Self {
-            native: core::NumericLocale::invariant(),
+            native: core::formatting::NumericLocale::invariant(),
         }
     }
 
     #[staticmethod]
     fn named(id: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::NumericLocale::named(id).map_err(native_error)?,
+            native: core::formatting::NumericLocale::named(id).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn named_ids(py: Python<'_>) -> PyResult<Bound<'_, PyTuple>> {
-        PyTuple::new(py, core::NumericLocale::named_ids())
+        PyTuple::new(py, core::formatting::NumericLocale::named_ids())
     }
 
     #[staticmethod]
@@ -289,8 +291,10 @@ impl PyNumericLocale {
         drop(currency);
         let digits = digit_tokens(digits)?;
         Ok(Self {
-            native: core::NumericLocale::custom(decimal, digits, pattern, tokens, affixes)
-                .map_err(native_error)?,
+            native: core::formatting::NumericLocale::custom(
+                decimal, digits, pattern, tokens, affixes,
+            )
+            .map_err(native_error)?,
         })
     }
 
@@ -377,8 +381,10 @@ impl PyNumericLocale {
             affixes
         };
         Ok(Self {
-            native: core::NumericLocale::custom(decimal, digits, grouping, symbols, currency)
-                .map_err(native_error)?,
+            native: core::formatting::NumericLocale::custom(
+                decimal, digits, grouping, symbols, currency,
+            )
+            .map_err(native_error)?,
         })
     }
 }

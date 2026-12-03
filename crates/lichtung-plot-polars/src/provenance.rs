@@ -1,4 +1,4 @@
-use lichtung_plot::SourceRows;
+use lichtung_plot::data::SourceRows;
 use polars_core::prelude::{Column, DataType};
 
 use crate::error::{AdapterError as Error, BindingResult as Result};

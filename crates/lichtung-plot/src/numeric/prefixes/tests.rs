@@ -1,5 +1,8 @@
 use super::*;
-use crate::{NumericFormat, NumericNotation, NumericPrecision, NumericRounding};
+use crate::{
+    formatting::{NumericNotation, NumericPrecision, NumericRounding},
+    NumericFormat,
+};
 
 fn decimal(digits: u8) -> NumericFormat {
     NumericFormat::new(

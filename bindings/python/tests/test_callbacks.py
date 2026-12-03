@@ -8,15 +8,9 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import (
-    NumericFormat,
-    NumericLabels,
-    RenderError,
-    Text,
-    TickGeneration,
-    TickPositions,
-    scatter,
-)
+from lichtung_plot import NumericFormat, RenderError, Text, scatter
+from lichtung_plot.coordinates import TickGeneration, TickPositions
+from lichtung_plot.formatting import NumericLabels
 
 
 SVG = "{http://www.w3.org/2000/svg}"

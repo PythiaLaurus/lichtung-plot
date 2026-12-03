@@ -2,7 +2,7 @@
 
 use crate::Error;
 
-use crate::LinePattern;
+use crate::style::LinePattern;
 use crate::{CategoryValues, Color, NumericValues};
 
 /// Closed visual style for a numeric guide line.
@@ -11,7 +11,7 @@ use crate::{CategoryValues, Color, NumericValues};
 /// strings are not accepted.
 ///
 /// ```
-/// use lichtung_plot::{Color, GuideStyle, LinePattern};
+/// use lichtung_plot::{Color, elements::GuideStyle, style::LinePattern};
 /// let guide = GuideStyle::new(Color::rgba(20, 80, 140, 128), 1.5, LinePattern::Solid)?
 ///     .pattern(LinePattern::Dashed)?;
 /// assert_eq!(guide.get_color().get_alpha(), 128);
@@ -20,7 +20,7 @@ use crate::{CategoryValues, Color, NumericValues};
 ///
 /// Exact paint is typed; RGB tuples are not style inputs:
 /// ```compile_fail
-/// use lichtung_plot::{GuideStyle, LinePattern};
+/// use lichtung_plot::{elements::GuideStyle, style::LinePattern};
 /// let _ = GuideStyle::new((20, 80, 140), 1.5, LinePattern::Solid);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
@@ -84,7 +84,7 @@ impl GuideStyle {
         crate::render::backend::LineStyle {
             color: self.color,
             width: self.width,
-            pattern: self.pattern.stroke_pattern(),
+            pattern: self.pattern,
         }
     }
 }
@@ -159,7 +159,7 @@ impl GuideSpec {
 /// the complete layer once.
 ///
 /// ```
-/// use lichtung_plot::{Color, NumericValues, PointLayer, Text, TextAlignment, Theme};
+/// use lichtung_plot::{Color, NumericValues, Text, Theme, elements::PointLayer, text::TextAlignment};
 /// let label = Text::new("Selected coordinates").style(
 ///     Theme::publication().typography().get_guides().get_legend_label().clone()
 /// ).alignment(TextAlignment::End);
@@ -173,14 +173,14 @@ impl GuideSpec {
 ///
 /// Alpha instructions are exact bytes rather than floating opacity:
 /// ```compile_fail
-/// use lichtung_plot::{NumericValues, PointLayer};
+/// use lichtung_plot::{NumericValues, elements::PointLayer};
 /// let _ = PointLayer::new(
 ///     NumericValues::new("x", [1.0]), NumericValues::new("y", [2.0]),
 /// ).opacity(0.5);
 /// ```
 #[derive(Debug, Clone)]
 pub struct PointLayer {
-    pub(crate) label_layout: Option<crate::TextLayout>,
+    pub(crate) label_layout: Option<crate::text::TextLayout>,
     x: NumericValues,
     y: NumericValues,
     labels: Option<CategoryValues>,
@@ -197,7 +197,7 @@ pub struct PointLayer {
 ///
 /// The constructor's Color owns the complete paint, with no opacity argument:
 /// ```
-/// use lichtung_plot::{BarPointLayer, CategoryValues, Color, NumericValues};
+/// use lichtung_plot::{CategoryValues, Color, NumericValues, elements::BarPointLayer};
 /// let layer = BarPointLayer::new(
 ///     CategoryValues::new("category", ["A"])?, None,
 ///     NumericValues::new("value", [2.0]), Color::rgba(20, 80, 140, 0), 4,
@@ -207,7 +207,7 @@ pub struct PointLayer {
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{BarPointLayer, CategoryValues, Color, NumericValues};
+/// use lichtung_plot::{CategoryValues, Color, NumericValues, elements::BarPointLayer};
 /// let _ = BarPointLayer::new(
 ///     CategoryValues::new("category", ["A"]).unwrap(), None,
 ///     NumericValues::new("value", [2.0]), Color::rgb(20, 80, 140), 4, 0.5,
@@ -279,7 +279,7 @@ impl BarPointLayer {
             color: self.color,
             radius: self.radius,
             outline: None,
-            shape: crate::PointShape::Circle,
+            shape: crate::style::PointShape::Circle,
         }
     }
 }
@@ -287,7 +287,7 @@ impl BarPointLayer {
 impl PointLayer {
     /// Replace the complete layout default for this layer's column-backed labels.
     #[must_use]
-    pub fn label_text_layout(mut self, layout: crate::TextLayout) -> Self {
+    pub fn label_text_layout(mut self, layout: crate::text::TextLayout) -> Self {
         self.label_layout = Some(layout);
         self
     }
@@ -422,7 +422,7 @@ impl PointLayer {
             color: self.alpha.map_or(color, |alpha| color.alpha(alpha)),
             radius: self.radius.unwrap_or(defaults.get_radius()),
             outline: None,
-            shape: crate::PointShape::Circle,
+            shape: crate::style::PointShape::Circle,
         }
     }
 

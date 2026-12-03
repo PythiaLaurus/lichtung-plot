@@ -1,6 +1,6 @@
 use super::PlotAdapter;
 use crate::error::{binding, BindingResult};
-use crate::{kind, AdapterError, ColumnInput, EstimateStatus};
+use crate::{binding::ColumnInput, data::EstimateStatus, kind, AdapterError};
 
 impl<K: kind::EstimateStatus> PlotAdapter<'_, K> {
     /// Explicitly map Boolean true/false to Estimated/NotEstimable; null never infers availability.

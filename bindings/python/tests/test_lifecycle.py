@@ -10,7 +10,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from lichtung_plot import Canvas, Color, Plot, RenderError, Scatter, Text, Theme, scatter
+from lichtung_plot import Canvas, Color, Plot, RenderError, Text, Theme, scatter
+from lichtung_plot.plots import Scatter
 
 
 SVG = "{http://www.w3.org/2000/svg}"

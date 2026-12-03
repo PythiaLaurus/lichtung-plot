@@ -7,14 +7,14 @@ use super::{core, is_omitted, native_error, omitted};
 
 #[pyclass(
     name = "DataCoordinate",
-    module = "lichtung_plot",
+    module = "lichtung_plot.coordinates",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::values) struct PyDataCoordinate {
-    pub(in crate::values) native: core::DataCoordinate,
+    pub(in crate::values) native: core::coordinates::DataCoordinate,
 }
 
 #[pymethods]
@@ -22,21 +22,21 @@ impl PyDataCoordinate {
     #[staticmethod]
     fn numeric(value: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::DataCoordinate::numeric(value).map_err(native_error)?,
+            native: core::coordinates::DataCoordinate::numeric(value).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn category(raw: String) -> Self {
         Self {
-            native: core::DataCoordinate::category(raw),
+            native: core::coordinates::DataCoordinate::category(raw),
         }
     }
 
     #[staticmethod]
     fn category_series(category: String, series: String) -> Self {
         Self {
-            native: core::DataCoordinate::category_series(category, series),
+            native: core::coordinates::DataCoordinate::category_series(category, series),
         }
     }
 
@@ -88,14 +88,14 @@ impl PyDataCoordinate {
 
 #[pyclass(
     name = "DataPosition",
-    module = "lichtung_plot",
+    module = "lichtung_plot.coordinates",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyDataPosition {
-    pub(super) native: core::DataPosition,
+    pub(super) native: core::coordinates::DataPosition,
 }
 
 #[pymethods]
@@ -108,7 +108,7 @@ impl PyDataPosition {
         drop(x);
         drop(y);
         Self {
-            native: core::DataPosition::new(horizontal, vertical),
+            native: core::coordinates::DataPosition::new(horizontal, vertical),
         }
     }
 
@@ -142,7 +142,7 @@ impl PyDataPosition {
             y.extract::<PyRef<'_, PyDataCoordinate>>()?.native.clone()
         };
         Ok(Self {
-            native: core::DataPosition::new(x, y),
+            native: core::coordinates::DataPosition::new(x, y),
         })
     }
 }

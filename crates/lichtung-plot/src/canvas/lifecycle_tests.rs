@@ -13,7 +13,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
             crate::NumericValues::new("y", [1.0, 2.0]),
         )
         .hue(crate::CategoryValues::new("cohort", [hue; 2]).unwrap())
-        .source_rows(crate::SourceRows::new([9001, 70]).unwrap())
+        .source_rows(crate::data::SourceRows::new([9001, 70]).unwrap())
         .with_alpha(
             crate::alpha::AlphaTarget::Point,
             crate::alpha::AlphaEncoding::observations(
@@ -21,14 +21,14 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
             ),
         )
     };
-    let palette = |colors| crate::QualitativePalette::fixed(colors).unwrap();
+    let palette = |colors| crate::scales::QualitativePalette::fixed(colors).unwrap();
     let mut root = Theme::nature();
     root.color_scales = root
         .color_scales
         .clone()
         .qualitative(palette([
-            crate::OpaqueColor::rgb(10, 20, 30),
-            crate::OpaqueColor::rgb(40, 50, 60),
+            crate::style::OpaqueColor::rgb(10, 20, 30),
+            crate::style::OpaqueColor::rgb(40, 50, 60),
         ]))
         .unwrap();
     let mut child = Theme::publication();
@@ -36,8 +36,8 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
         .color_scales
         .clone()
         .qualitative(palette([
-            crate::OpaqueColor::rgb(70, 80, 90),
-            crate::OpaqueColor::rgb(100, 110, 120),
+            crate::style::OpaqueColor::rgb(70, 80, 90),
+            crate::style::OpaqueColor::rgb(100, 110, 120),
         ]))
         .unwrap();
     let canvas = Canvas::grid(2, 3)
@@ -213,7 +213,10 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
     reason = "one composed callback lifecycle follows local cells, a merged Shared domain, exact powers and all frozen publication paths"
 )]
 fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_publication() {
-    use crate::{NumericFormat, NumericIdentity, NumericOperand, NumericPurpose, NumericRole};
+    use crate::{
+        formatting::{NumericIdentity, NumericOperand, NumericPurpose, NumericRole},
+        NumericFormat,
+    };
     use std::sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex,
@@ -258,14 +261,14 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
             crate::NumericValues::new("color", values),
         )
         .color_label_format(guide.clone())
-        .annotations(crate::HeatmapAnnotations::Values(cell.clone()))
+        .annotations(crate::plots::HeatmapAnnotations::Values(cell.clone()))
         .value_text_layout(
-            crate::TextLayout::default()
-                .bounds(crate::TextBounds::new(Some(70.0), None, None).unwrap())
+            crate::text::TextLayout::default()
+                .bounds(crate::text::TextBounds::new(Some(70.0), None, None).unwrap())
                 .fit(
-                    crate::TextFit::range(10.25, 14.25)
+                    crate::text::TextFit::range(10.25, 14.25)
                         .unwrap()
-                        .grouping(crate::TextFitGrouping::Uniform),
+                        .grouping(crate::text::TextFitGrouping::Uniform),
                 ),
         )
     };
@@ -276,10 +279,13 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
         NumericFormat::default().set_function(move |context| {
             assert!(!frozen.load(Ordering::SeqCst));
             assert_eq!(context.owner().canvas_cell(), Some((0, 2)));
-            assert_eq!(context.owner().plot_kind(), Some(crate::PlotKind::Forest));
+            assert_eq!(
+                context.owner().plot_kind(),
+                Some(crate::plots::PlotKind::Forest)
+            );
             let domain = context.domain().unwrap();
             assert_eq!(domain.data_limits(), Some((0.1, 10.0)));
-            assert_eq!(domain.scale(), crate::AxisScale::Log10);
+            assert_eq!(domain.scale(), crate::coordinates::AxisScale::Log10);
             let operands: Vec<_> = context
                 .values()
                 .iter()
@@ -316,23 +322,28 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
     let forest = Plot::forest(
         crate::CategoryValues::new("term", ["ratio"]).unwrap(),
         crate::NumericValues::new("estimate", [1.0]),
-        crate::Bounds::new(
+        crate::data::Bounds::new(
             crate::NumericValues::new("lower", [0.2]),
             crate::NumericValues::new("upper", [5.0]),
         ),
         1.0,
     )
-    .scale(crate::AxisScale::Log10)
+    .scale(crate::coordinates::AxisScale::Log10)
     .x_limits(0.1, 10.0)
     .x_tick_generation(
-        crate::TickGeneration::multiplicative(1.0, 2.0, crate::TickRequirement::Fixed).unwrap(),
+        crate::coordinates::TickGeneration::multiplicative(
+            1.0,
+            2.0,
+            crate::coordinates::TickRequirement::Fixed,
+        )
+        .unwrap(),
     )
     .x_tick_format(powers)
     .x_tick_text_layout(
-        crate::TextLayout::default().fit(
-            crate::TextFit::range(10.25, 14.25)
+        crate::text::TextLayout::default().fit(
+            crate::text::TextFit::range(10.25, 14.25)
                 .unwrap()
-                .grouping(crate::TextFitGrouping::Uniform),
+                .grouping(crate::text::TextFitGrouping::Uniform),
         ),
     );
     let root = Canvas::grid(1, 3)
@@ -393,12 +404,12 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
         crate::NumericValues::new("y", [0.0, 1.0]),
     )
     .x_tick_format(suppressed)
-    .x_tick_generation(crate::TickGeneration::function(|_| {
+    .x_tick_generation(crate::coordinates::TickGeneration::function(|_| {
         panic!("exact ticks suppress the locator")
     }))
     .x_ticks(vec![
-        crate::AxisTick::new(0.0, "origin"),
-        crate::AxisTick::new(1.0, "end"),
+        crate::coordinates::AxisTick::new(0.0, "origin"),
+        crate::coordinates::AxisTick::new(1.0, "end"),
     ])
     .preflight()
     .unwrap();
@@ -414,11 +425,11 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
     let calls = observed.clone();
     let frozen = Arc::new(AtomicBool::new(false));
     let guard = frozen.clone();
-    let generation = crate::TickGeneration::function(move |context| {
+    let generation = crate::coordinates::TickGeneration::function(move |context| {
         assert!(!guard.load(Ordering::SeqCst));
         assert_eq!(
             context.domain().origin(),
-            crate::NumericRangeOrigin::ParentResolved
+            crate::formatting::NumericRangeOrigin::ParentResolved
         );
         let range = context.domain().data_limits().unwrap();
         assert!(range.0 <= 0.0 && range.1 >= 120.0);
@@ -498,10 +509,10 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
         crate::NumericValues::new("y", [0.0, 1.0]),
     )
     .x_ticks(vec![
-        crate::AxisTick::new(0.0, "start"),
-        crate::AxisTick::new(1.0, "end"),
+        crate::coordinates::AxisTick::new(0.0, "start"),
+        crate::coordinates::AxisTick::new(1.0, "end"),
     ])
-    .x_tick_generation(crate::TickGeneration::function(|_| {
+    .x_tick_generation(crate::coordinates::TickGeneration::function(|_| {
         panic!("replaced locator")
     }))
     .preflight()

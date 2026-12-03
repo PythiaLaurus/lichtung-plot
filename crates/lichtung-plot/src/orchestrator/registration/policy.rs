@@ -1,15 +1,15 @@
 //! Occurrence policy is separate from authored intent and prepared axis storage.
 
 pub(crate) struct PlotScopePolicy {
-    pub(crate) labels: crate::Labels,
+    pub(crate) labels: crate::formatting::Labels,
     pub(crate) significance_indices: Vec<usize>,
     pub(crate) axis_text: AxisTextVisibility,
     pub(crate) gutter_owner: GutterOwner,
     pub(crate) discrete_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
     pub(crate) continuous_guide_use: crate::decorations::legend::discrete::scoped::GuideUse,
-    pub(crate) guide_composition: crate::LegendComposition,
+    pub(crate) guide_composition: crate::guides::LegendComposition,
     pub(crate) continuous_materialization: ContinuousMaterialization,
-    pub(crate) facet_scales: Option<crate::FacetScales>,
+    pub(crate) facet_scales: Option<crate::layout::FacetScales>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +33,9 @@ pub(crate) struct AxisTextVisibility {
 impl PlotScopePolicy {
     pub(crate) fn for_source(
         source: &crate::builder::PlotDescription,
-        facet: Option<&crate::FacetCell>,
+        facet: Option<&crate::layout::FacetCell>,
     ) -> Self {
-        let guide_use = if source.legend_policy_spec() == crate::LegendPolicy::Hidden {
+        let guide_use = if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
             crate::decorations::legend::discrete::scoped::GuideUse::Hidden
         } else {
             crate::decorations::legend::discrete::scoped::GuideUse::Local

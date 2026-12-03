@@ -6,7 +6,10 @@ use crate::layout::{
     PhysicalTextAlignment,
 };
 use crate::text::TextAppearance;
-use crate::{Error, TextFailure, TextWrapping};
+use crate::{
+    text::{TextFailure, TextWrapping},
+    Error,
+};
 
 #[expect(
     clippy::too_many_arguments,
@@ -175,17 +178,18 @@ pub(super) fn measure_current(
             owner,
         )?));
     }
-    let request = appearance.layout.unwrap_or(&crate::TextLayout::EMPTY);
+    let request = appearance.layout.unwrap_or(&crate::text::TextLayout::EMPTY);
     let mut width = width;
     let mut assigned_height = theme.trial.height;
     if let Some((horizontal, vertical)) = &theme.trial.padding {
-        let padding =
-            |spacing: &crate::RelativeSpacing, size: f64| -> Result<i64, super::TextPlanError> {
-                Ok(spacing
-                    .product(crate::theme::LocalMetric::css_pixels(size)?)
-                    .round(crate::layout::kernel::SpatialRounding::Ceil)?
-                    .quanta())
-            };
+        let padding = |spacing: &crate::layout::RelativeSpacing,
+                       size: f64|
+         -> Result<i64, super::TextPlanError> {
+            Ok(spacing
+                .product(crate::theme::LocalMetric::css_pixels(size)?)
+                .round(crate::layout::kernel::SpatialRounding::Ceil)?
+                .quanta())
+        };
         let h = padding(horizontal, appearance.theme.get_font_size())
             .map_err(|error| Error::Render(error.to_string()))?;
         let v = padding(vertical, appearance.theme.get_font_size())
@@ -354,7 +358,7 @@ pub(super) fn measure_current(
         let placement = super::placement::at(
             &plan,
             crate::render::backend::Point2D::new(0.0, 0.0),
-            crate::TextAnchor::center(),
+            crate::text::TextAnchor::center(),
             0.0,
             false,
             None,

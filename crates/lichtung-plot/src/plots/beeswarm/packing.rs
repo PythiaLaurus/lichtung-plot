@@ -180,7 +180,10 @@ mod tests {
         let rows = (0..12)
             .map(|row| (0, 0.0, row as f64, row))
             .collect::<Vec<_>>();
-        for shape in [crate::PointShape::Circle, crate::PointShape::TriangleUp] {
+        for shape in [
+            crate::style::PointShape::Circle,
+            crate::style::PointShape::TriangleUp,
+        ] {
             let mut style = crate::render::backend::PointStyle::new((0, 0, 0), 3).with_shape(shape);
             style.outline.as_mut().unwrap().width_ratio =
                 crate::theme::RelativeSpacing::ratio(4, 1).unwrap();

@@ -2,8 +2,11 @@ use std::sync::{Arc, Mutex};
 
 use crate::numeric::source::NumericBinding;
 use crate::{
-    NumericFormat, NumericIdentity, NumericLabels, NumericLocale, NumericOperand, NumericPrecision,
-    NumericPurpose, NumericRole,
+    formatting::{
+        NumericIdentity, NumericLabels, NumericLocale, NumericOperand, NumericPrecision,
+        NumericPurpose, NumericRole,
+    },
+    NumericFormat,
 };
 
 fn with_source<T>(visit: impl FnOnce(NumericBinding<'_>) -> T) -> T {
@@ -67,7 +70,7 @@ fn info(
             purpose,
             Some(crate::numeric::context::DomainInfo::axis(
                 (0.0, 10.0),
-                crate::AxisScale::Linear,
+                crate::coordinates::AxisScale::Linear,
                 crate::layout::RangeProvenance::Configured,
                 Some((0.0, 10.0)),
             )),
@@ -207,7 +210,12 @@ fn ignored_helpers_never_allocate_fields_and_used_helpers_keep_exposed_factors()
     with_source(|source| {
         let enormous = NumericFormat::default()
             .field(Some(
-                crate::NumericField::new(usize::MAX, ' ', crate::NumericAlignment::Right).unwrap(),
+                crate::formatting::NumericField::new(
+                    usize::MAX,
+                    ' ',
+                    crate::formatting::NumericAlignment::Right,
+                )
+                .unwrap(),
             ))
             .unwrap()
             .value_function(|context| Ok(context.index().to_string()));
@@ -239,9 +247,9 @@ fn ignored_helpers_never_allocate_fields_and_used_helpers_keep_exposed_factors()
             .precision(NumericPrecision::AdaptiveFractional { min: 0, max: 4 })
             .unwrap()
             .prefixes(
-                crate::NumericPrefixes::si(
-                    crate::NumericSelection::WholeSet,
-                    crate::NumericPromotion::PromoteOnRounding,
+                crate::formatting::NumericPrefixes::si(
+                    crate::formatting::NumericSelection::WholeSet,
+                    crate::formatting::NumericPromotion::PromoteOnRounding,
                 )
                 .unwrap(),
             )
@@ -250,7 +258,7 @@ fn ignored_helpers_never_allocate_fields_and_used_helpers_keep_exposed_factors()
                 let factors = context.common_factors().unwrap();
                 assert_eq!(
                     factors.divisor(),
-                    &crate::NumericFactor::PowerOfTen("3".into())
+                    &crate::formatting::NumericFactor::PowerOfTen("3".into())
                 );
                 let labels = context.format_builtin()?;
                 assert_eq!(labels.labels(), ["0.999k", "1.000k"]);

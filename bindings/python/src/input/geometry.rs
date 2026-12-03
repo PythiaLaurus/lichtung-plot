@@ -73,7 +73,7 @@ pub(crate) fn histogram(
         .numeric("samples")?;
         let config = if data.is_none_or(Bound::is_none) && binding::flat_native(args.samples)? {
             Config {
-                native: Plot::histogram(core::HistogramInput::samples(samples)),
+                native: Plot::histogram(core::plots::HistogramInput::samples(samples)),
                 origin: Origin::Core,
             }
         } else if polars {
@@ -451,8 +451,8 @@ pub(crate) fn composite_precomputed_kde(
     .numeric("KDE y")?;
     let config = match &config.origin {
         Origin::Core => config.clone().map_native(|native| {
-            native.composite(core::HistogramComposite::KdeAndRug(
-                core::HistogramKde::Precomputed { x, y },
+            native.composite(core::plots::HistogramComposite::KdeAndRug(
+                core::plots::HistogramKde::Precomputed { x, y },
             ))
         }),
         Origin::Nd(metadata) => families::from_nd(

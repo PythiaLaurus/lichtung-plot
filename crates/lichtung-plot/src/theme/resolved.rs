@@ -15,13 +15,13 @@ use crate::font::canonical::PreparedFontEnvironment;
 use crate::layout::{
     PhysicalTextAlignment, ResolvedTextPlan, TextLineHeight, TextPlanInput, TextPlanProvenance,
 };
-use crate::render::backend::StrokePattern;
+use crate::style::LinePattern;
 use crate::theme::{color_from_rgb, Color};
 use crate::theme::{
     AccentPalette, ColorScales, DivergingGradient, OpaqueColor, QualitativePalette,
     SequentialGradient,
 };
-use crate::{Error, TextWeight};
+use crate::{text::TextWeight, Error};
 
 /// Built-in axis tick-label font size in actual CSS pixels.
 const TICK_FONT_SIZE: u32 = 16;
@@ -249,7 +249,7 @@ impl TextQueryCache {
 
 #[derive(Debug)]
 struct CachedTextQuery {
-    direction: crate::TextDirection,
+    direction: crate::text::TextDirection,
     shaping_entry: usize,
     shaping_state: Sha256,
     source: Arc<String>,
@@ -373,18 +373,18 @@ impl PartialEq for ResolvedTheme {
 }
 
 impl ResolvedTheme {
-    pub(crate) fn apply_text_defaults(&mut self, kind: crate::PlotKind) {
-        if kind == crate::PlotKind::Heatmap {
+    pub(crate) fn apply_text_defaults(&mut self, kind: crate::plots::PlotKind) {
+        if kind == crate::plots::PlotKind::Heatmap {
             for side in 0..2 {
                 if self.text_layouts.ticks[side].is_none() {
                     self.text_layouts.ticks[side] = Some(
-                        crate::TextLayout::default()
-                            .wrapping(crate::TextWrapping::NoSoftWrap)
-                            .overflow(crate::TextOverflow::ellipsis(
-                                crate::TextEllipsis::new(crate::TextElision::End)
+                        crate::text::TextLayout::default()
+                            .wrapping(crate::text::TextWrapping::NoSoftWrap)
+                            .overflow(crate::text::TextOverflow::ellipsis(
+                                crate::text::TextEllipsis::new(crate::text::TextElision::End)
                                     .marker("...")
                                     .distinct(true),
-                                crate::TextFailure::Error,
+                                crate::text::TextFailure::Error,
                             )),
                     );
                 }
@@ -401,9 +401,9 @@ impl ResolvedTheme {
     }
     pub(crate) fn guide_text_appearance(
         &self,
-        role: crate::GuideTextRole,
+        role: crate::guides::GuideTextRole,
     ) -> crate::text::TextAppearance<'_> {
-        crate::text::TextAppearance::from(if role == crate::GuideTextRole::Title {
+        crate::text::TextAppearance::from(if role == crate::guides::GuideTextRole::Title {
             &self.typography.guides.legend_title
         } else {
             &self.typography.guides.legend_label
@@ -625,7 +625,7 @@ impl crate::text::TextRequestContext<'_, '_> {
         for source in labels {
             let mut input = crate::layout::TextPlanInput {
                 size_trace: None,
-                direction: crate::TextDirection::Auto,
+                direction: crate::text::TextDirection::Auto,
                 source,
                 stack: &appearance.stack,
                 weight: appearance.weight,
@@ -732,7 +732,7 @@ impl crate::text::TextRequestContext<'_, '_> {
             alignment,
             owner,
             exact_override,
-            crate::TextDirection::Auto,
+            crate::text::TextDirection::Auto,
             &crate::layout::fit::ROOT_SCOPE,
         )
         .map_err(crate::layout::fit::PlanError::into_error)
@@ -750,7 +750,7 @@ impl crate::text::TextRequestContext<'_, '_> {
         alignment: PhysicalTextAlignment,
         owner: &str,
         exact_override: bool,
-        direction: crate::TextDirection,
+        direction: crate::text::TextDirection,
         scope: &crate::layout::fit::FitScope,
     ) -> Result<ResolvedTextPlan, crate::layout::fit::PlanError> {
         let mut input = TextPlanInput {
@@ -1302,20 +1302,17 @@ fn resolved_theme(
         axes: AxisTheme::new(
             Some(FrameTheme::new(
                 FrameSides::new(true, true, true, true)?,
-                stroke(axis_width, StrokePattern::Solid)?,
+                stroke(axis_width, LinePattern::Solid)?,
             )?),
             Some(FrameTheme::new(
                 FrameSides::new(false, false, true, true)?,
-                stroke(axis_width, StrokePattern::Solid)?,
+                stroke(axis_width, LinePattern::Solid)?,
             )?),
-            Some(TickTheme::new(
-                stroke(axis_width, StrokePattern::Solid)?,
-                5,
-            )?),
+            Some(TickTheme::new(stroke(axis_width, LinePattern::Solid)?, 5)?),
             Some(StrokeTheme::new(
                 color_from_rgb(grid_color),
                 0.5,
-                StrokePattern::MediumDash,
+                LinePattern::MediumDash,
             )?),
             AxisSpacing::new(
                 super::RelativeSpacing::ratio(8, 16)?,
@@ -1446,7 +1443,7 @@ mod tests {
     ) -> TextPlanInput<'a> {
         TextPlanInput {
             size_trace: None,
-            direction: crate::TextDirection::Auto,
+            direction: crate::text::TextDirection::Auto,
             source,
             stack: &appearance.stack,
             weight: appearance.weight,

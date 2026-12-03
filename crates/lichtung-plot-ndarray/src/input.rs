@@ -6,7 +6,9 @@ use ndarray::{ArrayView, ArrayView1, ArrayView2, Dimension, Ix1, Ix2};
 
 use crate::error::{binding, length, unsupported, BindingResult};
 use crate::{
-    ArrayElement, ArraySource, AxisValues, BooleanValues, CategoryValues, NumericValues, SourceRows,
+    binding::{ArrayElement, ArraySource},
+    data::{AxisValues, SourceRows},
+    BooleanValues, CategoryValues, NumericValues,
 };
 
 pub(crate) mod sealed {
@@ -143,7 +145,7 @@ role_input!(
     bind_numeric_repeated,
     f64,
     NumericValues,
-    crate::NumericElement,
+    crate::binding::NumericElement,
     NUMERIC,
     ArrayElement::numeric,
     numeric_column,
@@ -156,7 +158,7 @@ role_input!(
     bind_category_repeated,
     String,
     CategoryValues,
-    crate::CategoryElement,
+    crate::binding::CategoryElement,
     CATEGORY,
     |value| value.category().map(str::to_owned),
     category_column,
@@ -169,7 +171,7 @@ role_input!(
     bind_boolean_repeated,
     bool,
     BooleanValues,
-    crate::BooleanElement,
+    crate::binding::BooleanElement,
     BOOLEAN,
     ArrayElement::boolean,
     boolean_column,
@@ -564,7 +566,7 @@ impl NumericSeriesInput for NumericValues {
 }
 macro_rules! one_series {
     ($ty:ty) => {
-        impl<T: ArrayElement + crate::NumericElement> NumericSeriesInput for $ty {
+        impl<T: ArrayElement + crate::binding::NumericElement> NumericSeriesInput for $ty {
             fn bind_series(
                 self,
                 source: Option<&dyn ArraySource>,

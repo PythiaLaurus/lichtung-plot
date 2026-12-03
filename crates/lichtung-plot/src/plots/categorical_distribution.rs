@@ -6,7 +6,7 @@ use crate::decorations::legend::GuideSourceKey;
 use crate::orchestrator::registration::{CategoricalBinding, CategoricalDomainSource};
 use crate::render::backend::{Backend, FillStyle, LineStyle, Point2D, PointStyle};
 use crate::theme::CategoryColors;
-use crate::{Error, PlotKind};
+use crate::{plots::PlotKind, Error};
 
 #[derive(Debug)]
 pub(crate) enum PreparedDistribution {

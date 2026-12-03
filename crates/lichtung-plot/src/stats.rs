@@ -31,3 +31,8 @@ pub(crate) fn student_t_critical(df: usize, level: f64) -> Result<f64, &'static 
         Err("Student-t critical value is not finite and positive")
     }
 }
+
+pub use crate::spec::{
+    Bootstrap, ConfidenceInterval, ErrorBar, HistogramBins, HistogramStat, PercentileInterval,
+    RegressionBand, StandardDeviation, StandardError,
+};

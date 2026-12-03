@@ -1,7 +1,8 @@
 //! Validated compound paints, independent of backend geometry and operation state.
 
-use crate::render::backend::{FillStyle, LineStyle, PointOutline, PointStyle, StrokePattern};
-use crate::{Error, PointShape, Result};
+use crate::render::backend::{FillStyle, LineStyle, PointOutline, PointStyle};
+use crate::style::LinePattern;
+use crate::{style::PointShape, Error, Result};
 
 use super::{color_from_rgb, Color, RelativeSpacing};
 
@@ -76,7 +77,7 @@ solid_paint!(
 pub struct StrokeTheme {
     pub(crate) paint: Color,
     pub(crate) width: f32,
-    pub(crate) pattern: StrokePattern,
+    pub(crate) pattern: LinePattern,
 }
 
 impl StrokeTheme {
@@ -84,7 +85,7 @@ impl StrokeTheme {
         validate_width(self.get_width())
     }
     /// Construct a complete stroke with positive finite CSS width and a closed pattern.
-    pub fn new(color: Color, width: f32, pattern: StrokePattern) -> Result<Self> {
+    pub fn new(color: Color, width: f32, pattern: LinePattern) -> Result<Self> {
         validate_width(width)?;
         Ok(Self {
             paint: color,
@@ -102,7 +103,7 @@ impl StrokeTheme {
         self.width
     }
     /// Inspect the closed stroke pattern.
-    pub fn get_pattern(&self) -> StrokePattern {
+    pub fn get_pattern(&self) -> LinePattern {
         self.pattern
     }
 
@@ -115,7 +116,7 @@ impl StrokeTheme {
         Self::new(self.paint, width, self.pattern)
     }
     /// Replace only the closed stroke pattern.
-    pub fn pattern(self, pattern: StrokePattern) -> Result<Self> {
+    pub fn pattern(self, pattern: LinePattern) -> Result<Self> {
         Self::new(self.paint, self.width, pattern)
     }
 
@@ -434,7 +435,7 @@ impl PointTheme {
 pub struct DataLineTheme {
     pub(crate) width: f32,
     pub(crate) alpha: u8,
-    pub(crate) pattern: StrokePattern,
+    pub(crate) pattern: LinePattern,
 }
 
 impl DataLineTheme {
@@ -442,7 +443,7 @@ impl DataLineTheme {
         validate_width(self.get_width())
     }
     /// Construct positive finite CSS width, mapped byte alpha and a closed pattern.
-    pub fn new(width: f32, alpha: u8, pattern: StrokePattern) -> Result<Self> {
+    pub fn new(width: f32, alpha: u8, pattern: LinePattern) -> Result<Self> {
         let value = Self {
             width,
             alpha,
@@ -460,7 +461,7 @@ impl DataLineTheme {
         self.alpha
     }
     /// Inspect the closed stroke pattern.
-    pub fn get_pattern(&self) -> StrokePattern {
+    pub fn get_pattern(&self) -> LinePattern {
         self.pattern
     }
     /// Replace only the positive CSS width.
@@ -472,7 +473,7 @@ impl DataLineTheme {
         Self::new(self.width, alpha, self.pattern)
     }
     /// Replace only the closed stroke pattern.
-    pub fn pattern(self, pattern: StrokePattern) -> Result<Self> {
+    pub fn pattern(self, pattern: LinePattern) -> Result<Self> {
         Self::new(self.width, self.alpha, pattern)
     }
     pub(crate) fn backend_style(&self, rgb: (u8, u8, u8)) -> LineStyle {

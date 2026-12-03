@@ -20,9 +20,9 @@ use crate::render::backend::{
 #[cfg(test)]
 use crate::render::coordinates::CanonicalBracket;
 use crate::render::coordinates::CanonicalPoint;
+use crate::style::PointShape;
 #[cfg(test)]
 use crate::theme::Color;
-use crate::PointShape;
 
 // Labels and annotation glyphs are less tolerable legend targets than translucent marks.
 const ANNOTATION_COLLISION_WEIGHT: f64 = 100.0;
@@ -776,7 +776,7 @@ impl GeometryBackend {
         self.font_environment
             .plan_text(TextPlanInput {
                 size_trace: None,
-                direction: crate::TextDirection::Auto,
+                direction: crate::text::TextDirection::Auto,
                 source: text,
                 stack: &style.font_family,
                 weight: style.weight,
@@ -787,9 +787,9 @@ impl GeometryBackend {
                 paint: style.color,
                 provenance: TextPlanProvenance {
                     pair_ordinal: match style.weight {
-                        crate::TextWeight::Normal => 0,
-                        crate::TextWeight::Semibold => 1,
-                        crate::TextWeight::Bold => 2,
+                        crate::text::TextWeight::Normal => 0,
+                        crate::text::TextWeight::Semibold => 1,
+                        crate::text::TextWeight::Bold => 2,
                     },
                     owner: owner.to_owned(),
                 },
@@ -1059,7 +1059,7 @@ pub(crate) fn planned_text_ink_bounds(
         .map(|bounds| {
             let mut bounds = GeometryBox::outward(bounds);
             if plan.request.as_ref().is_some_and(|request| {
-                request.instructions().overlap == Some(crate::TextOverlap::Allow)
+                request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
             }) {
                 bounds.weight = 0.0;
             }
@@ -1733,7 +1733,7 @@ mod tests {
                     font_family: crate::font::canonical::named_stack(&["Test Sans"]),
                     font_size: 12.0,
                     line_height: 14.4,
-                    weight: crate::TextWeight::Normal,
+                    weight: crate::text::TextWeight::Normal,
                     label_gap: 4.0,
                     tick_height: 7.0,
                 },

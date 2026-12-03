@@ -5,7 +5,7 @@ use crate::layout::{AddressRole, PixelRect, ResolvedTextPlan};
 use crate::render::backend::{Backend, PlannedTextPlacement, Point2D};
 use crate::theme::composition::RootPaddingLengths;
 use crate::theme::spacing::ExactLength;
-use crate::{Error, TextAlignment};
+use crate::{text::TextAlignment, Error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct RootAlignments {

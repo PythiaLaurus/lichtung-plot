@@ -3,11 +3,11 @@
 use crate::Error;
 
 use crate::builder::PlotDescription;
+use crate::layout::FacetCell;
 use crate::layout::{PhysicalTextAlignment, PixelRect};
 use crate::orchestrator::root::GridSlot;
 use crate::render::backend::{Backend, PlacedText, Point2D, SurfaceRole, TextAnchor};
 use crate::spec::PlotKind;
-use crate::FacetCell;
 
 pub(super) fn observe_arranged_chrome(
     plan: &super::OwnedFacetPlan,
@@ -202,7 +202,7 @@ pub(super) fn plan_shared_facet_axis_labels(
             appearance,
             grid.width(),
             label
-                .resolved_alignment(crate::TextAlignment::Center)
+                .resolved_alignment(crate::text::TextAlignment::Center)
                 .into(),
             "shared facet x-axis title",
             &crate::layout::fit::FitScope::root()
@@ -233,7 +233,7 @@ pub(super) fn plan_shared_facet_axis_labels(
             appearance,
             grid.height(),
             label
-                .resolved_alignment(crate::TextAlignment::Center)
+                .resolved_alignment(crate::text::TextAlignment::Center)
                 .into(),
             "shared facet y-axis title",
             &crate::layout::fit::FitScope::root().child(crate::layout::AddressRole::AxisLeft, 0)?,

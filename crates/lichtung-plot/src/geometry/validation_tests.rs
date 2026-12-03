@@ -46,50 +46,51 @@ fn supplied_geometry_preserves_support_and_rejects_nonfinite_values() {
     let raincloud = raincloud();
     assert_eq!(histogram.validate().unwrap(), (-2.0, 2.0));
     assert_eq!(raincloud.membership().unwrap().range, (-2.0, 2.0));
-    let supplied = crate::Plot::raincloud(crate::RaincloudInput::geometry(raincloud.clone()))
-        .with_alpha(
-            crate::alpha::AlphaTarget::Point,
-            crate::alpha::AlphaEncoding::observations(
-                crate::alpha::AlphaValues::linear(
-                    NumericValues::new("confidence", [0.0, 230.0]),
-                    (0.0, 255.0),
-                    (0, 255),
-                )
-                .unwrap(),
-            ),
-        )
-        .with_alpha(
-            crate::alpha::AlphaTarget::Line,
-            crate::alpha::AlphaEncoding::keyed(
-                [
-                    CategoryValues::new("x", ["b", "a"]).unwrap(),
-                    CategoryValues::new("cohort", ["same"; 2]).unwrap(),
-                ],
-                crate::alpha::AlphaValues::linear(
-                    NumericValues::new("summary confidence", [64.0, 128.0]),
-                    (0.0, 255.0),
-                    (0, 255),
+    let supplied =
+        crate::Plot::raincloud(crate::plots::RaincloudInput::geometry(raincloud.clone()))
+            .with_alpha(
+                crate::alpha::AlphaTarget::Point,
+                crate::alpha::AlphaEncoding::observations(
+                    crate::alpha::AlphaValues::linear(
+                        NumericValues::new("confidence", [0.0, 230.0]),
+                        (0.0, 255.0),
+                        (0, 255),
+                    )
+                    .unwrap(),
+                ),
+            )
+            .with_alpha(
+                crate::alpha::AlphaTarget::Line,
+                crate::alpha::AlphaEncoding::keyed(
+                    [
+                        CategoryValues::new("x", ["b", "a"]).unwrap(),
+                        CategoryValues::new("cohort", ["same"; 2]).unwrap(),
+                    ],
+                    crate::alpha::AlphaValues::linear(
+                        NumericValues::new("summary confidence", [64.0, 128.0]),
+                        (0.0, 255.0),
+                        (0, 255),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
             )
-            .unwrap(),
-        )
-        .with_alpha(
-            crate::alpha::AlphaTarget::Fill,
-            crate::alpha::AlphaEncoding::keyed(
-                [
-                    CategoryValues::new("x", ["b", "a"]).unwrap(),
-                    CategoryValues::new("cohort", ["same"; 2]).unwrap(),
-                ],
-                crate::alpha::AlphaValues::linear(
-                    NumericValues::new("body confidence", [0.0, 191.0]),
-                    (0.0, 255.0),
-                    (0, 255),
+            .with_alpha(
+                crate::alpha::AlphaTarget::Fill,
+                crate::alpha::AlphaEncoding::keyed(
+                    [
+                        CategoryValues::new("x", ["b", "a"]).unwrap(),
+                        CategoryValues::new("cohort", ["same"; 2]).unwrap(),
+                    ],
+                    crate::alpha::AlphaValues::linear(
+                        NumericValues::new("body confidence", [0.0, 191.0]),
+                        (0.0, 255.0),
+                        (0, 255),
+                    )
+                    .unwrap(),
                 )
                 .unwrap(),
-            )
-            .unwrap(),
-        );
+            );
     assert_eq!(supplied.description().row_count(), 0);
     let theme = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();

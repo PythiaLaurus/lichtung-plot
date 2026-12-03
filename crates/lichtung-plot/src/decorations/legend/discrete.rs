@@ -12,7 +12,7 @@ use super::source::{LiteralDomain, Projection, SourceMapping};
 use super::{GuideEntryIdentity, ResolvedGuideKey};
 use crate::data::category::RawField;
 use crate::layout::{AddressRole, ComponentAddress, PreparedTextRequirement, PreparedTextRole};
-use crate::{Error, LegendComposition, Result};
+use crate::{guides::LegendComposition, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GuideSectionIdentity {
@@ -28,7 +28,7 @@ pub(crate) enum GuideSectionIdentity {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GuideKeySource {
-    producer: crate::PlotKind,
+    producer: crate::plots::PlotKind,
     contributor_address: ComponentAddress,
     source_ordinal: u32,
     mapping: SourceMapping,
@@ -100,7 +100,7 @@ impl GuideSlot {
     pub(crate) fn new(
         descriptor: Arc<PreparedGuide>,
         parent: &ComponentAddress,
-        position: crate::LegendPosition,
+        position: crate::guides::LegendPosition,
     ) -> Result<Self> {
         Ok(Self {
             descriptor,
@@ -157,7 +157,7 @@ impl PreparedGuide {
                 section_owner.child(AddressRole::LegendTitle, 0)?,
                 PreparedTextRole::LegendTitle,
                 Some(&section.display_title),
-                theme.guide_text_appearance(crate::GuideTextRole::Title),
+                theme.guide_text_appearance(crate::guides::GuideTextRole::Title),
                 false,
                 stage.as_deref_mut(),
             )
@@ -167,7 +167,7 @@ impl PreparedGuide {
             for (index, entry) in section.entries().iter().enumerate() {
                 if !entry
                     .display_label
-                    .appearance(theme.guide_text_appearance(crate::GuideTextRole::Entry))
+                    .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Entry))
                     .includes(index, &eligible)
                 {
                     continue;
@@ -179,7 +179,7 @@ impl PreparedGuide {
                         .child(AddressRole::LegendLabel, 0)?,
                     PreparedTextRole::LegendLabel,
                     Some(&entry.display_label),
-                    theme.guide_text_appearance(crate::GuideTextRole::Entry),
+                    theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                     false,
                     stage.as_deref_mut(),
                 )
@@ -190,7 +190,7 @@ impl PreparedGuide {
                     crate::data::source::collect_source((0..color.numeric.labels.len()).map(Ok))?;
                 for (index, label) in color.numeric.labels.iter().enumerate() {
                     if !theme
-                        .guide_text_appearance(crate::GuideTextRole::Number)
+                        .guide_text_appearance(crate::guides::GuideTextRole::Number)
                         .includes(index, &eligible)
                     {
                         continue;
@@ -202,7 +202,7 @@ impl PreparedGuide {
                         count(index)?,
                         label,
                         &[],
-                        theme.guide_text_appearance(crate::GuideTextRole::Number),
+                        theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                         stage.as_deref_mut(),
                     )
                     .map_err(|error| Error::Render(error.to_string()))?;
@@ -213,7 +213,7 @@ impl PreparedGuide {
                         .child(AddressRole::GuideLabel, count(color.numeric.labels.len())?)?,
                     PreparedTextRole::LegendLabel,
                     color.numeric.explanation.as_ref(),
-                    theme.guide_text_appearance(crate::GuideTextRole::Number),
+                    theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                     false,
                     stage.as_deref_mut(),
                 )
@@ -226,7 +226,7 @@ impl PreparedGuide {
                         0,
                         &missing.label,
                         &[],
-                        theme.guide_text_appearance(crate::GuideTextRole::Entry),
+                        theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                         stage.as_deref_mut(),
                     )
                     .map_err(|error| Error::Render(error.to_string()))?;

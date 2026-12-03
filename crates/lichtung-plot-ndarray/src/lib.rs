@@ -4,10 +4,10 @@
 //! constructors bind foreign inputs eagerly; only `from_data` retains a read-only
 //! source context for later logical-column lookup. `.into()` hands off an owned
 //! native plot and releases that context. Validity pairs use **true = present**.
-//! [`PlotAdapter::into_parts`] preserves source-free [`BindingMetadata`] alongside
+//! [`PlotAdapter::into_parts`] preserves source-free [`binding::BindingMetadata`] alongside
 //! the native Plot; restore the matching pair with [`PlotAdapter::from_parts`] or
 //! [`PlotAdapter::from_parts_with_data`] without reconstructing its configuration.
-//! [`ColumnProjection`] associates borrowed one-column sources with their original
+//! [`binding::ColumnProjection`] associates borrowed one-column sources with their original
 //! logical coordinates; optional raw identities remain separate from display labels.
 //!
 //! Strided, transposed, reversed, Fortran and broadcast views follow logical index
@@ -15,7 +15,7 @@
 //!
 //! Native capability bounds also apply to adapter receivers:
 //! ```compile_fail
-//! use lichtung_plot_ndarray::{AlphaEncoding, Scatter};
+//! use lichtung_plot_ndarray::{scales::AlphaEncoding, Scatter};
 //! fn unsupported(plot: Scatter<'_>) {
 //!     plot.line_alpha(AlphaEncoding::theme()); // Scatter has no line target.
 //! }
@@ -26,10 +26,12 @@
     reason = "ndarray views are lightweight borrowed descriptors conventionally accepted by value"
 )]
 
-pub use lichtung_plot::*;
-
 mod alpha;
+/// External data and source-binding policies.
+pub mod binding;
 mod element;
+/// Native element declarations and local data-binding constructors.
+pub mod elements;
 mod error;
 mod frontend;
 mod input;
@@ -39,20 +41,18 @@ mod significance;
 mod snapshot;
 mod source;
 
-pub use alpha::{AlphaInput, AlphaValuesInput};
-pub use element::{
-    ArrayElement, BooleanElement, CategoryElement, NumericElement, SourceRowElement,
-};
 pub use error::AdapterError;
-pub use frontend::*;
-pub use input::{
-    AxisInput, BooleanInput, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput,
-    SourceRowsInput,
+pub use frontend::{
+    Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Forest, Heatmap, Histogram,
+    HorizontalBar, Interaction, Line, LinePath, Marginal, Matrix, PlotAdapter, PointInterval, Qq,
+    Raincloud, Regression, Scatter, StackedBar, StackedHorizontalBar, Trajectory, Violin,
+    Waterfall,
 };
-pub use layers::{BarPointLayerAdapter, PointLayerAdapter};
-pub use projection::ColumnProjection;
-pub use significance::*;
-pub use source::ArraySource;
+pub use lichtung_plot::{
+    coordinates, data, formatting, guides, kind, layout, output, plots, scales, stats, style, text,
+    theme, BooleanValues, Canvas, CategoryValues, Color, Error, NumericFormat, NumericValues,
+    Output, Plot, Result, Text, Theme,
+};
 
 #[cfg(test)]
 mod tests;

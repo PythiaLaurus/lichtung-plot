@@ -7,7 +7,7 @@ use crate::orchestrator::registration::{
     CategoricalBinding, FamilyRef as F, GuideContribution, ParentOrders, PlotRegistrationBuild,
     PlotScopePolicy, PreparedAxesOwner, Scope,
 };
-use crate::{Error, PlotKind};
+use crate::{plots::PlotKind, Error};
 
 /// One measured mandatory right guide beside the flexible scientific body.
 #[expect(
@@ -711,7 +711,7 @@ pub(crate) fn alpha_sources(
 }
 fn parent_guide_order(
     chart: &crate::builder::PlotDescription,
-    composition: crate::LegendComposition,
+    composition: crate::guides::LegendComposition,
     collectives: Option<&[crate::data::CollectivePair]>,
     groups: Option<&[String]>,
     hues: Option<&crate::data::category::CategoryDomain>,
@@ -720,7 +720,7 @@ fn parent_guide_order(
 ) -> Result<Vec<crate::decorations::legend::GuideEntryIdentity>, Error> {
     use crate::decorations::legend::discrete::GuideSectionIdentity;
     use crate::decorations::legend::GuideEntryIdentity;
-    use crate::LegendComposition;
+    use crate::guides::LegendComposition;
     let mut order = Vec::new();
     if composition == LegendComposition::Separate {
         // Facet marginals follow their own full parent domains, not the first

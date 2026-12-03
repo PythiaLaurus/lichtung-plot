@@ -1,7 +1,7 @@
 //! Typed attachments at real text owners, retained through explicit erasure.
 
 use super::Plot;
-use crate::{GuideTextRole, TextLayout};
+use crate::{guides::GuideTextRole, text::TextLayout};
 
 macro_rules! role {
     ($name:ident,$bound:ident,$field:ident) => {impl<K:crate::kind::$bound> Plot<K> {

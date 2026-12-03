@@ -3,12 +3,12 @@
 use crate::Error;
 
 use crate::builder::PlotDescription;
+use crate::layout::FacetCell;
 use crate::orchestrator::registration::{select_rows, RowSelection};
 use crate::orchestrator::root::{
     DeclaredFacetSelector, FacetSelectors, FacetSlot, FacetTopologyShell, GridSlot,
 };
 use crate::spec::PlotKind;
-use crate::FacetCell;
 
 pub(super) fn fields<'a>(
     source: &'a PlotDescription,
@@ -229,7 +229,7 @@ pub(super) fn parent_orders(
         kind,
         PlotKind::Density | PlotKind::Line | PlotKind::Interaction
     ) || kind == PlotKind::LinePath
-        && source.line_path_style_spec() == crate::LinePathStyle::Hue;
+        && source.line_path_style_spec() == crate::plots::LinePathStyle::Hue;
     if independent_collectives {
         let channels =
             crate::data::observed_source_collectives(source, "facet collective channels")?;
@@ -383,9 +383,9 @@ mod tests {
             crate::NumericValues::new("x", [0.0, 1.0, 2.0, 3.0]),
             crate::NumericValues::new("y", [3.0, 2.0, 1.0, 0.0]),
         )
-        .source_rows(crate::SourceRows::new([91, 700, 9001, 32]).unwrap())
+        .source_rows(crate::data::SourceRows::new([91, 700, 9001, 32]).unwrap())
         .facet(
-            crate::FacetSpec::grid(
+            crate::layout::FacetSpec::grid(
                 crate::CategoryValues::new("row", ["B", "A", "B", "A"]).unwrap(),
                 crate::CategoryValues::new("column", ["C", "D", "C", "D"]).unwrap(),
             )

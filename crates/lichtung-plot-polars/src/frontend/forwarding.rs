@@ -4,13 +4,23 @@ use std::path::Path;
 
 use super::PlotAdapter;
 use crate::{
-    kind, AxisScale, AxisTick, BarPointLayer, BarSpacing, CategoricalColorScale,
-    CategoryLabelSelection, CategoryOrder, ContinuousColorScale, EstimateStatus, GuideSpec,
-    GuideTextRole, HeatmapAnnotations, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
-    HistogramComposite, HistogramStat, InteractionStyle, LegendComposition, LegendPolicy,
-    LinePathStyle, NumericFormat, Output, PlotTextAnnotation, PngOptions, PointLayer, QqLine,
-    RawOverlay, RegressionBand, Significance, SignificanceMarkStyle, Text, TextAlignment,
-    TextLayout, Theme, TickGeneration, WaterfallLabels,
+    coordinates::{AxisScale, AxisTick, CategoryLabelSelection, CategoryOrder, TickGeneration},
+    data::EstimateStatus,
+    elements::{
+        BarPointLayer, GuideSpec, PlotTextAnnotation, PointLayer, Significance,
+        SignificanceMarkStyle,
+    },
+    guides::{GuideTextRole, LegendComposition, LegendPolicy},
+    kind,
+    output::PngOptions,
+    plots::{
+        BarSpacing, HeatmapAnnotations, HeatmapLayout, HeatmapNullRowAnnotation,
+        HistogramComposite, InteractionStyle, LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
+    },
+    scales::{CategoricalColorScale, ContinuousColorScale},
+    stats::{HistogramBins, HistogramStat, RegressionBand},
+    text::{TextAlignment, TextLayout},
+    NumericFormat, Output, Text, Theme,
 };
 
 macro_rules! forward {
@@ -143,7 +153,7 @@ layer_forward!(HorizontalBar, BarPointLayer);
 impl<K: kind::Facet> PlotAdapter<'_, K> {
     /// Borrow the currently bound native facet.
     #[must_use]
-    pub fn get_facet(&self) -> Option<&crate::FacetSpec> {
+    pub fn get_facet(&self) -> Option<&crate::layout::FacetSpec> {
         self.plot.get_facet()
     }
 }
@@ -161,7 +171,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
 
     /// Borrow the native authored label policy.
     #[must_use]
-    pub fn get_labels(&self) -> &crate::Labels {
+    pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.plot.get_labels()
     }
 

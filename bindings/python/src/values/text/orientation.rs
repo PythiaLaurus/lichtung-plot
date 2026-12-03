@@ -9,14 +9,14 @@ use super::{core, is_omitted, native_error, omitted};
 
 #[pyclass(
     name = "TextRotation",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextRotation {
-    pub(super) native: core::TextRotation,
+    pub(super) native: core::text::TextRotation,
 }
 
 #[pymethods]
@@ -24,42 +24,42 @@ impl PyTextRotation {
     #[new]
     fn new(degrees: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextRotation::degrees(degrees).map_err(native_error)?,
+            native: core::text::TextRotation::degrees(degrees).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn horizontal() -> Self {
         Self {
-            native: core::TextRotation::horizontal(),
+            native: core::text::TextRotation::horizontal(),
         }
     }
 
     #[staticmethod]
     fn tilt_up() -> Self {
         Self {
-            native: core::TextRotation::tilt_up(),
+            native: core::text::TextRotation::tilt_up(),
         }
     }
 
     #[staticmethod]
     fn tilt_down() -> Self {
         Self {
-            native: core::TextRotation::tilt_down(),
+            native: core::text::TextRotation::tilt_down(),
         }
     }
 
     #[staticmethod]
     fn vertical_up() -> Self {
         Self {
-            native: core::TextRotation::vertical_up(),
+            native: core::text::TextRotation::vertical_up(),
         }
     }
 
     #[staticmethod]
     fn vertical_down() -> Self {
         Self {
-            native: core::TextRotation::vertical_down(),
+            native: core::text::TextRotation::vertical_down(),
         }
     }
 
@@ -80,7 +80,7 @@ impl PyTextRotation {
     }
 }
 
-fn rotations(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::TextRotation>> {
+fn rotations(value: &Bound<'_, PyAny>) -> PyResult<Vec<core::text::TextRotation>> {
     Ok(value
         .extract::<Vec<PyRef<'_, PyTextRotation>>>()?
         .iter()
@@ -99,14 +99,14 @@ fn require_omitted(arguments: &[&Bound<'_, PyAny>]) -> PyResult<()> {
 
 #[pyclass(
     name = "TextOrientation",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextOrientation {
-    pub(super) native: core::TextOrientation,
+    pub(super) native: core::text::TextOrientation,
 }
 
 #[pymethods]
@@ -116,7 +116,7 @@ impl PyTextOrientation {
         let angle = rotation.native;
         drop(rotation);
         Self {
-            native: core::TextOrientation::fixed(angle),
+            native: core::text::TextOrientation::fixed(angle),
         }
     }
 
@@ -127,14 +127,14 @@ impl PyTextOrientation {
         drop(from_);
         drop(to);
         Self {
-            native: core::TextOrientation::data_direction(start, end),
+            native: core::text::TextOrientation::data_direction(start, end),
         }
     }
 
     #[staticmethod]
     fn automatic_ticks(angles: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextOrientation::automatic_ticks(rotations(angles)?),
+            native: core::text::TextOrientation::automatic_ticks(rotations(angles)?),
         })
     }
 
@@ -196,7 +196,7 @@ impl PyTextOrientation {
             } else {
                 rotation.extract::<PyRef<'_, PyTextRotation>>()?.native
             };
-            core::TextOrientation::fixed(rotation)
+            core::text::TextOrientation::fixed(rotation)
         } else if let Some((from, to)) = self.native.get_data_direction() {
             require_omitted(&[rotation, angles])?;
             let from = if is_omitted(data_from) {
@@ -215,7 +215,7 @@ impl PyTextOrientation {
                     .native
                     .clone()
             };
-            core::TextOrientation::data_direction(from, to)
+            core::text::TextOrientation::data_direction(from, to)
         } else {
             require_omitted(&[rotation, data_from, data_to])?;
             let angles = if is_omitted(angles) {
@@ -226,7 +226,7 @@ impl PyTextOrientation {
             } else {
                 rotations(angles)?
             };
-            core::TextOrientation::automatic_ticks(angles)
+            core::text::TextOrientation::automatic_ticks(angles)
         };
         Ok(Self { native })
     }

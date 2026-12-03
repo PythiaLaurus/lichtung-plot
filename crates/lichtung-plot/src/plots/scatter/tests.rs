@@ -7,7 +7,7 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
         crate::NumericValues::new("x", [1.0, f64::NAN, 1.0, 1.0]),
         crate::NumericValues::new("y", [1.0, 2.0, 1.0, 1.0]),
     )
-    .source_rows(crate::SourceRows::new([100, 200, 300, 400]).unwrap())
+    .source_rows(crate::data::SourceRows::new([100, 200, 300, 400]).unwrap())
     .with_alpha(
         AlphaTarget::Point,
         AlphaEncoding::observations(
@@ -25,7 +25,7 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
     )
     .x_limits(0.0, 2.0)
     .y_limits(0.0, 2.0)
-    .legend(crate::LegendPolicy::Hidden);
+    .legend(crate::guides::LegendPolicy::Hidden);
     let source = configured.clone().erase();
     let operation = crate::font::canonical::OperationContext::new();
     let (prepared, ranges) = crate::data::with_source_data_for_test(
@@ -118,15 +118,15 @@ fn alpha_preserves_original_filtered_slots_coincident_points_paint_order_and_out
             assert!(payload.groups.iter().all(|(points, _)| points[0] == first));
             let visible = configured
                 .clone()
-                .legend(crate::LegendPolicy::Visible(
-                    crate::LegendPosition::OutsideRight,
+                .legend(crate::guides::LegendPolicy::Visible(
+                    crate::guides::LegendPosition::OutsideRight,
                 ))
-                .labels(crate::Labels::raw())
+                .labels(crate::formatting::Labels::raw())
                 .erase();
             let descriptor = crate::decorations::legend::discrete::PreparedGuide::prepare_for_test(
                 &visible,
                 theme,
-                crate::LegendComposition::Combined,
+                crate::guides::LegendComposition::Combined,
             )
             .unwrap()
             .unwrap();

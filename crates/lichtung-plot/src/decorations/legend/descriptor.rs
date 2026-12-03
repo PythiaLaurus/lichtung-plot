@@ -90,7 +90,7 @@ impl<'v> ContinuousContributor<'v> {
         };
         let field = crate::data::source::copy_source_string(field)?;
         let (title, semantics, samples) = match plot.kind() {
-            crate::PlotKind::Heatmap => {
+            crate::plots::PlotKind::Heatmap => {
                 let marks = input
                     .family
                     .as_ref()
@@ -110,7 +110,7 @@ impl<'v> ContinuousContributor<'v> {
                     marks.guide_samples()?,
                 )
             }
-            crate::PlotKind::Beeswarm => {
+            crate::plots::PlotKind::Beeswarm => {
                 let marks = input
                     .family
                     .as_ref()
@@ -298,10 +298,13 @@ fn finish_shared(
     existing.numeric = domain_presentation(
         existing.domain,
         existing.center,
-        existing
-            .format
-            .as_deref()
-            .map(|format| (format, numeric, crate::NumericRangeOrigin::ParentResolved)),
+        existing.format.as_deref().map(|format| {
+            (
+                format,
+                numeric,
+                crate::formatting::NumericRangeOrigin::ParentResolved,
+            )
+        }),
     )?;
     Ok(())
 }
@@ -340,7 +343,7 @@ pub(crate) fn domain_presentation(
     format: Option<(
         &NumericFormat,
         crate::numeric::source::NumericBinding<'_>,
-        crate::NumericRangeOrigin,
+        crate::formatting::NumericRangeOrigin,
     )>,
 ) -> Result<FormattedSet, Error> {
     let mut values = [0.0_f64; 3];

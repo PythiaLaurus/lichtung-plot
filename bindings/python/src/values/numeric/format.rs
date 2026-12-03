@@ -21,83 +21,93 @@ macro_rules! choice {
     };
 }
 
-choice!(notation, core::NumericNotation, "notation", {
-    "decimal" => core::NumericNotation::Decimal,
-    "scientific" => core::NumericNotation::Scientific,
-    "engineering" => core::NumericNotation::Engineering,
-    "general" => core::NumericNotation::General,
-    "integer_decimal" => core::NumericNotation::Integer(core::NumericRadix::Decimal),
-    "integer_binary" => core::NumericNotation::Integer(core::NumericRadix::Binary),
-    "integer_octal" => core::NumericNotation::Integer(core::NumericRadix::Octal),
-    "integer_hex_lower" => core::NumericNotation::Integer(core::NumericRadix::HexLower),
-    "integer_hex_upper" => core::NumericNotation::Integer(core::NumericRadix::HexUpper),
+choice!(notation, core::formatting::NumericNotation, "notation", {
+    "decimal" => core::formatting::NumericNotation::Decimal,
+    "scientific" => core::formatting::NumericNotation::Scientific,
+    "engineering" => core::formatting::NumericNotation::Engineering,
+    "general" => core::formatting::NumericNotation::General,
+    "integer_decimal" => core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::Decimal),
+    "integer_binary" => core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::Binary),
+    "integer_octal" => core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::Octal),
+    "integer_hex_lower" => core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::HexLower),
+    "integer_hex_upper" => core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::HexUpper),
 });
-choice!(negative_zero, core::NegativeZero, "negative_zero", {
-    "preserve" => core::NegativeZero::Preserve,
-    "normalize" => core::NegativeZero::Normalize,
+choice!(negative_zero, core::formatting::NegativeZero, "negative_zero", {
+    "preserve" => core::formatting::NegativeZero::Preserve,
+    "normalize" => core::formatting::NegativeZero::Normalize,
 });
-choice!(trailing_zeros, core::TrailingZeros, "trailing_zeros", {
-    "keep" => core::TrailingZeros::Keep,
-    "trim" => core::TrailingZeros::Trim,
+choice!(trailing_zeros, core::formatting::TrailingZeros, "trailing_zeros", {
+    "keep" => core::formatting::TrailingZeros::Keep,
+    "trim" => core::formatting::TrailingZeros::Trim,
 });
-choice!(rounding, core::NumericRounding, "rounding", {
-    "nearest_even" => core::NumericRounding::NearestEven,
-    "nearest_away" => core::NumericRounding::NearestAway,
-    "nearest_toward_zero" => core::NumericRounding::NearestTowardZero,
-    "toward_zero" => core::NumericRounding::TowardZero,
-    "away_from_zero" => core::NumericRounding::AwayFromZero,
-    "floor" => core::NumericRounding::Floor,
-    "ceiling" => core::NumericRounding::Ceiling,
+choice!(rounding, core::formatting::NumericRounding, "rounding", {
+    "nearest_even" => core::formatting::NumericRounding::NearestEven,
+    "nearest_away" => core::formatting::NumericRounding::NearestAway,
+    "nearest_toward_zero" => core::formatting::NumericRounding::NearestTowardZero,
+    "toward_zero" => core::formatting::NumericRounding::TowardZero,
+    "away_from_zero" => core::formatting::NumericRounding::AwayFromZero,
+    "floor" => core::formatting::NumericRounding::Floor,
+    "ceiling" => core::formatting::NumericRounding::Ceiling,
 });
-choice!(rate, core::NumericRate, "rate", {
-    "value" => core::NumericRate::Value,
-    "percent" => core::NumericRate::Percent,
-    "per_mille" => core::NumericRate::PerMille,
+choice!(rate, core::formatting::NumericRate, "rate", {
+    "value" => core::formatting::NumericRate::Value,
+    "percent" => core::formatting::NumericRate::Percent,
+    "per_mille" => core::formatting::NumericRate::PerMille,
 });
-choice!(sign, core::NumericSign, "sign", {
-    "negative_only" => core::NumericSign::NegativeOnly,
-    "always" => core::NumericSign::Always,
-    "space" => core::NumericSign::Space,
-    "accounting" => core::NumericSign::Accounting,
+choice!(sign, core::formatting::NumericSign, "sign", {
+    "negative_only" => core::formatting::NumericSign::NegativeOnly,
+    "always" => core::formatting::NumericSign::Always,
+    "space" => core::formatting::NumericSign::Space,
+    "accounting" => core::formatting::NumericSign::Accounting,
 });
-choice!(symbol, core::NumericSymbol, "symbol", {
-    "none" => core::NumericSymbol::None,
-    "currency" => core::NumericSymbol::Currency,
-    "radix_prefix" => core::NumericSymbol::RadixPrefix,
+choice!(symbol, core::formatting::NumericSymbol, "symbol", {
+    "none" => core::formatting::NumericSymbol::None,
+    "currency" => core::formatting::NumericSymbol::Currency,
+    "radix_prefix" => core::formatting::NumericSymbol::RadixPrefix,
 });
 
-fn notation_name(value: core::NumericNotation) -> &'static str {
+fn notation_name(value: core::formatting::NumericNotation) -> &'static str {
     match value {
-        core::NumericNotation::Decimal => "decimal",
-        core::NumericNotation::Scientific => "scientific",
-        core::NumericNotation::Engineering => "engineering",
-        core::NumericNotation::General => "general",
-        core::NumericNotation::Integer(core::NumericRadix::Decimal) => "integer_decimal",
-        core::NumericNotation::Integer(core::NumericRadix::Binary) => "integer_binary",
-        core::NumericNotation::Integer(core::NumericRadix::Octal) => "integer_octal",
-        core::NumericNotation::Integer(core::NumericRadix::HexLower) => "integer_hex_lower",
-        core::NumericNotation::Integer(core::NumericRadix::HexUpper) => "integer_hex_upper",
+        core::formatting::NumericNotation::Decimal => "decimal",
+        core::formatting::NumericNotation::Scientific => "scientific",
+        core::formatting::NumericNotation::Engineering => "engineering",
+        core::formatting::NumericNotation::General => "general",
+        core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::Decimal) => {
+            "integer_decimal"
+        }
+        core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::Binary) => {
+            "integer_binary"
+        }
+        core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::Octal) => {
+            "integer_octal"
+        }
+        core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::HexLower) => {
+            "integer_hex_lower"
+        }
+        core::formatting::NumericNotation::Integer(core::formatting::NumericRadix::HexUpper) => {
+            "integer_hex_upper"
+        }
     }
 }
 
-fn negative_zero_name(value: core::NegativeZero) -> &'static str {
+fn negative_zero_name(value: core::formatting::NegativeZero) -> &'static str {
     match value {
-        core::NegativeZero::Preserve => "preserve",
-        core::NegativeZero::Normalize => "normalize",
+        core::formatting::NegativeZero::Preserve => "preserve",
+        core::formatting::NegativeZero::Normalize => "normalize",
     }
 }
 
-fn trailing_zeros_name(value: core::TrailingZeros) -> &'static str {
+fn trailing_zeros_name(value: core::formatting::TrailingZeros) -> &'static str {
     match value {
-        core::TrailingZeros::Keep => "keep",
-        core::TrailingZeros::Trim => "trim",
+        core::formatting::TrailingZeros::Keep => "keep",
+        core::formatting::TrailingZeros::Trim => "trim",
     }
 }
 
 fn notation_precision(
     native: core::NumericFormat,
-    notation: core::NumericNotation,
-    precision: core::NumericPrecision,
+    notation: core::formatting::NumericNotation,
+    precision: core::formatting::NumericPrecision,
 ) -> core::Result<core::NumericFormat> {
     let precision_error = match native
         .clone()
@@ -114,13 +124,13 @@ fn notation_precision(
     {
         return Ok(candidate);
     }
-    match native.notation(core::NumericNotation::Decimal) {
+    match native.notation(core::formatting::NumericNotation::Decimal) {
         Ok(bridge) => bridge.precision(precision)?.notation(notation),
         Err(bridge_error) => {
             // A retained radix prefix can forbid the bridge. For a final
             // nondecimal integer, that prefix is still applicable: preserve
             // the direct native precision error, not an intermediate error.
-            if matches!(notation, core::NumericNotation::Integer(radix) if radix != core::NumericRadix::Decimal)
+            if matches!(notation, core::formatting::NumericNotation::Integer(radix) if radix != core::formatting::NumericRadix::Decimal)
             {
                 Err(precision_error)
             } else {
@@ -135,11 +145,13 @@ fn notation_precision(
 /// any bridge, including for every legal retained-radix integer-to-integer edit.
 fn coupled(
     mut native: core::NumericFormat,
-    notation: Option<core::NumericNotation>,
-    precision: Option<core::NumericPrecision>,
-    symbol: Option<core::NumericSymbol>,
+    notation: Option<core::formatting::NumericNotation>,
+    precision: Option<core::formatting::NumericPrecision>,
+    symbol: Option<core::formatting::NumericSymbol>,
 ) -> core::Result<core::NumericFormat> {
-    if let Some(value) = symbol.filter(|value| *value != core::NumericSymbol::RadixPrefix) {
+    if let Some(value) =
+        symbol.filter(|value| *value != core::formatting::NumericSymbol::RadixPrefix)
+    {
         native = native.symbol(value)?;
     }
     if notation.is_some() || precision.is_some() {
@@ -147,8 +159,8 @@ fn coupled(
         let precision = precision.unwrap_or_else(|| native.get_precision());
         native = notation_precision(native, notation, precision)?;
     }
-    if symbol == Some(core::NumericSymbol::RadixPrefix) {
-        native = native.symbol(core::NumericSymbol::RadixPrefix)?;
+    if symbol == Some(core::formatting::NumericSymbol::RadixPrefix) {
+        native = native.symbol(core::formatting::NumericSymbol::RadixPrefix)?;
     }
     Ok(native)
 }
@@ -161,24 +173,24 @@ enum ClearableFormatEdit<T> {
 
 /// Call-local decoded replacements, not retained configuration or Python mirrors.
 struct FormatEdits {
-    notation: Option<core::NumericNotation>,
-    precision: Option<core::NumericPrecision>,
+    notation: Option<core::formatting::NumericNotation>,
+    precision: Option<core::formatting::NumericPrecision>,
     decimal_scale: Option<i16>,
     prefix: Option<String>,
     suffix: Option<String>,
-    negative_zero: Option<core::NegativeZero>,
-    trailing_zeros: Option<core::TrailingZeros>,
-    rounding: Option<core::NumericRounding>,
+    negative_zero: Option<core::formatting::NegativeZero>,
+    trailing_zeros: Option<core::formatting::TrailingZeros>,
+    rounding: Option<core::formatting::NumericRounding>,
     multiplier: Option<f64>,
-    rate: Option<core::NumericRate>,
-    locale: Option<core::NumericLocale>,
+    rate: Option<core::formatting::NumericRate>,
+    locale: Option<core::formatting::NumericLocale>,
     grouping: Option<bool>,
-    sign: Option<core::NumericSign>,
-    symbol: Option<core::NumericSymbol>,
-    field: ClearableFormatEdit<core::NumericField>,
-    prefixes: Option<core::NumericPrefixes>,
-    unit: ClearableFormatEdit<core::NumericUnit>,
-    explanation: Option<core::NumericExplanation>,
+    sign: Option<core::formatting::NumericSign>,
+    symbol: Option<core::formatting::NumericSymbol>,
+    field: ClearableFormatEdit<core::formatting::NumericField>,
+    prefixes: Option<core::formatting::NumericPrefixes>,
+    unit: ClearableFormatEdit<core::formatting::NumericUnit>,
+    explanation: Option<core::formatting::NumericExplanation>,
 }
 
 impl FormatEdits {
@@ -273,7 +285,7 @@ impl PyNumericFormat {
         let edits = FormatEdits {
             notation: Some(self::notation(notation)?),
             precision: Some(if is_omitted(&precision) {
-                core::NumericPrecision::Fractional(2)
+                core::formatting::NumericPrecision::Fractional(2)
             } else {
                 precision.extract::<PyRef<'_, PyNumericPrecision>>()?.native
             }),
@@ -286,7 +298,7 @@ impl PyNumericFormat {
             multiplier: Some(multiplier),
             rate: Some(self::rate(rate)?),
             locale: Some(if is_omitted(&locale) {
-                core::NumericLocale::invariant()
+                core::formatting::NumericLocale::invariant()
             } else {
                 locale
                     .extract::<PyRef<'_, PyNumericLocale>>()?
@@ -298,7 +310,7 @@ impl PyNumericFormat {
             symbol: Some(self::symbol(symbol)?),
             field: ClearableFormatEdit::Replace(field.map(|value| value.native.clone())),
             prefixes: Some(if is_omitted(&prefixes) {
-                core::NumericPrefixes::none()
+                core::formatting::NumericPrefixes::none()
             } else {
                 prefixes
                     .extract::<PyRef<'_, PyNumericPrefixes>>()?
@@ -307,7 +319,7 @@ impl PyNumericFormat {
             }),
             unit: ClearableFormatEdit::Replace(unit.map(|value| value.native.clone())),
             explanation: Some(if is_omitted(&explanation) {
-                core::NumericExplanation::automatic()
+                core::formatting::NumericExplanation::automatic()
             } else {
                 explanation
                     .extract::<PyRef<'_, PyNumericExplanation>>()?

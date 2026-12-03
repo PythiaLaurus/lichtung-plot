@@ -5,36 +5,36 @@ use pyo3::prelude::*;
 
 use super::{core, is_omitted, native_error, omitted};
 
-string_choice!(elision, elision_name, core::TextElision, "position", {
-    "start" => core::TextElision::Start,
-    "middle" => core::TextElision::Middle,
-    "end" => core::TextElision::End,
-    "left" => core::TextElision::Left,
-    "right" => core::TextElision::Right,
+string_choice!(elision, elision_name, core::text::TextElision, "position", {
+    "start" => core::text::TextElision::Start,
+    "middle" => core::text::TextElision::Middle,
+    "end" => core::text::TextElision::End,
+    "left" => core::text::TextElision::Left,
+    "right" => core::text::TextElision::Right,
 });
-string_choice!(failure, failure_name, core::TextFailure, "failure", {
-    "error" => core::TextFailure::Error,
-    "hide" => core::TextFailure::Hide,
-    "clip" => core::TextFailure::Clip,
-    "visible" => core::TextFailure::Visible,
+string_choice!(failure, failure_name, core::text::TextFailure, "failure", {
+    "error" => core::text::TextFailure::Error,
+    "hide" => core::text::TextFailure::Hide,
+    "clip" => core::text::TextFailure::Clip,
+    "visible" => core::text::TextFailure::Visible,
 });
-string_choice!(endpoints, endpoints_name, core::LabelEndpoints, "endpoints", {
-    "none" => core::LabelEndpoints::None,
-    "first" => core::LabelEndpoints::First,
-    "last" => core::LabelEndpoints::Last,
-    "both" => core::LabelEndpoints::Both,
+string_choice!(endpoints, endpoints_name, core::plots::LabelEndpoints, "endpoints", {
+    "none" => core::plots::LabelEndpoints::None,
+    "first" => core::plots::LabelEndpoints::First,
+    "last" => core::plots::LabelEndpoints::Last,
+    "both" => core::plots::LabelEndpoints::Both,
 });
 
 #[pyclass(
     name = "TextAnchor",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextAnchor {
-    pub(super) native: core::TextAnchor,
+    pub(super) native: core::text::TextAnchor,
 }
 
 #[pymethods]
@@ -42,84 +42,85 @@ impl PyTextAnchor {
     #[staticmethod]
     fn fractions(horizontal: f64, vertical: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextAnchor::fractions(horizontal, vertical).map_err(native_error)?,
+            native: core::text::TextAnchor::fractions(horizontal, vertical)
+                .map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn first_baseline(horizontal: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextAnchor::first_baseline(horizontal).map_err(native_error)?,
+            native: core::text::TextAnchor::first_baseline(horizontal).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn center_baseline(horizontal: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextAnchor::center_baseline(horizontal).map_err(native_error)?,
+            native: core::text::TextAnchor::center_baseline(horizontal).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn top_left() -> Self {
         Self {
-            native: core::TextAnchor::top_left(),
+            native: core::text::TextAnchor::top_left(),
         }
     }
 
     #[staticmethod]
     fn top_center() -> Self {
         Self {
-            native: core::TextAnchor::top_center(),
+            native: core::text::TextAnchor::top_center(),
         }
     }
 
     #[staticmethod]
     fn top_right() -> Self {
         Self {
-            native: core::TextAnchor::top_right(),
+            native: core::text::TextAnchor::top_right(),
         }
     }
 
     #[staticmethod]
     fn center_left() -> Self {
         Self {
-            native: core::TextAnchor::center_left(),
+            native: core::text::TextAnchor::center_left(),
         }
     }
 
     #[staticmethod]
     fn center() -> Self {
         Self {
-            native: core::TextAnchor::center(),
+            native: core::text::TextAnchor::center(),
         }
     }
 
     #[staticmethod]
     fn center_right() -> Self {
         Self {
-            native: core::TextAnchor::center_right(),
+            native: core::text::TextAnchor::center_right(),
         }
     }
 
     #[staticmethod]
     fn bottom_left() -> Self {
         Self {
-            native: core::TextAnchor::bottom_left(),
+            native: core::text::TextAnchor::bottom_left(),
         }
     }
 
     #[staticmethod]
     fn bottom_center() -> Self {
         Self {
-            native: core::TextAnchor::bottom_center(),
+            native: core::text::TextAnchor::bottom_center(),
         }
     }
 
     #[staticmethod]
     fn bottom_right() -> Self {
         Self {
-            native: core::TextAnchor::bottom_right(),
+            native: core::text::TextAnchor::bottom_right(),
         }
     }
 
@@ -164,12 +165,12 @@ impl PyTextAnchor {
 }
 
 fn ellipsis(
-    position: core::TextElision,
+    position: core::text::TextElision,
     marker: String,
     max_lines: Option<usize>,
     distinct: Option<bool>,
-) -> core::TextEllipsis {
-    let mut native = core::TextEllipsis::new(position)
+) -> core::text::TextEllipsis {
+    let mut native = core::text::TextEllipsis::new(position)
         .marker(marker)
         .max_lines(max_lines);
     if let Some(distinct) = distinct {
@@ -180,14 +181,14 @@ fn ellipsis(
 
 #[pyclass(
     name = "TextEllipsis",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextEllipsis {
-    pub(super) native: core::TextEllipsis,
+    pub(super) native: core::text::TextEllipsis,
 }
 
 #[pymethods]
@@ -269,31 +270,31 @@ impl PyTextEllipsis {
 }
 
 fn overflow(
-    failure: core::TextFailure,
-    ellipsis: Option<core::TextEllipsis>,
-) -> core::TextOverflow {
+    failure: core::text::TextFailure,
+    ellipsis: Option<core::text::TextEllipsis>,
+) -> core::text::TextOverflow {
     if let Some(ellipsis) = ellipsis {
-        core::TextOverflow::ellipsis(ellipsis, failure)
+        core::text::TextOverflow::ellipsis(ellipsis, failure)
     } else {
         match failure {
-            core::TextFailure::Error => core::TextOverflow::complete(),
-            core::TextFailure::Hide => core::TextOverflow::hide(),
-            core::TextFailure::Clip => core::TextOverflow::clip(),
-            core::TextFailure::Visible => core::TextOverflow::visible(),
+            core::text::TextFailure::Error => core::text::TextOverflow::complete(),
+            core::text::TextFailure::Hide => core::text::TextOverflow::hide(),
+            core::text::TextFailure::Clip => core::text::TextOverflow::clip(),
+            core::text::TextFailure::Visible => core::text::TextOverflow::visible(),
         }
     }
 }
 
 #[pyclass(
     name = "TextOverflow",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextOverflow {
-    pub(super) native: core::TextOverflow,
+    pub(super) native: core::text::TextOverflow,
 }
 
 #[pymethods]
@@ -352,14 +353,14 @@ impl PyTextOverflow {
 
 #[pyclass(
     name = "TextVisibility",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextVisibility {
-    pub(super) native: core::TextVisibility,
+    pub(super) native: core::text::TextVisibility,
 }
 
 #[pymethods]
@@ -368,7 +369,7 @@ impl PyTextVisibility {
     #[pyo3(signature = (*, boundary_tolerance = None))]
     fn all(boundary_tolerance: Option<f64>) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextVisibility::all()
+            native: core::text::TextVisibility::all()
                 .boundary_tolerance(boundary_tolerance)
                 .map_err(native_error)?,
         })
@@ -378,7 +379,7 @@ impl PyTextVisibility {
     #[pyo3(signature = (*, boundary_tolerance = None))]
     fn hidden(boundary_tolerance: Option<f64>) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextVisibility::hidden()
+            native: core::text::TextVisibility::hidden()
                 .boundary_tolerance(boundary_tolerance)
                 .map_err(native_error)?,
         })
@@ -394,7 +395,7 @@ impl PyTextVisibility {
     ) -> PyResult<Self> {
         let endpoints = self::endpoints(endpoints)?;
         Ok(Self {
-            native: core::TextVisibility::every(stride, offset, endpoints)
+            native: core::text::TextVisibility::every(stride, offset, endpoints)
                 .map_err(native_error)?
                 .boundary_tolerance(boundary_tolerance)
                 .map_err(native_error)?,
@@ -406,7 +407,7 @@ impl PyTextVisibility {
     fn greedy(endpoints: &str, separation: f64, boundary_tolerance: Option<f64>) -> PyResult<Self> {
         let endpoints = self::endpoints(endpoints)?;
         Ok(Self {
-            native: core::TextVisibility::greedy(endpoints)
+            native: core::text::TextVisibility::greedy(endpoints)
                 .separation(separation)
                 .map_err(native_error)?
                 .boundary_tolerance(boundary_tolerance)
@@ -419,7 +420,7 @@ impl PyTextVisibility {
     fn parity(endpoints: &str, separation: f64, boundary_tolerance: Option<f64>) -> PyResult<Self> {
         let endpoints = self::endpoints(endpoints)?;
         Ok(Self {
-            native: core::TextVisibility::parity(endpoints)
+            native: core::text::TextVisibility::parity(endpoints)
                 .separation(separation)
                 .map_err(native_error)?
                 .boundary_tolerance(boundary_tolerance)

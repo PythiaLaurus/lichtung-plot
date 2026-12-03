@@ -2,7 +2,8 @@
 
 from typing_extensions import assert_type
 
-from lichtung_plot import Canvas, Output, Scatter, Theme, scatter
+from lichtung_plot import Canvas, Output, Theme, scatter
+from lichtung_plot.plots import Scatter
 from lichtung_plot.layout import PhysicalSize
 
 

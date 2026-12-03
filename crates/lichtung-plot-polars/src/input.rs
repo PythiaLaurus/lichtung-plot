@@ -6,7 +6,10 @@ use std::ops::RangeFull;
 use polars_core::prelude::{Column, DataFrame, DataType, IntoColumn, Series};
 
 use crate::error::{binding, BindingResult};
-use crate::{AdapterError, AxisValues, BooleanValues, CategoryValues, NumericValues, SourceRows};
+use crate::{
+    data::{AxisValues, SourceRows},
+    AdapterError, BooleanValues, CategoryValues, NumericValues,
+};
 
 pub(crate) mod sealed {
     pub trait Sealed {

@@ -11,8 +11,8 @@
 
 #[cfg(test)]
 use crate::theme::color_from_rgb;
-use crate::theme::Color;
 use crate::Error;
+use crate::{style::LinePattern, Color};
 
 use super::primitives::{
     CanonicalFillStyle, CanonicalGradientFill, CanonicalLineStyle, CanonicalPlannedBracket,
@@ -25,7 +25,7 @@ use crate::render::coordinates::{
     self, CanonicalBracket, CanonicalGradient, CanonicalPoint, CanonicalRect, CanonicalRoundedRect,
     CanonicalText,
 };
-use crate::PointShape;
+use crate::style::PointShape;
 
 /// A 2D point in math-style canvas coordinates after data projection.
 ///
@@ -122,7 +122,7 @@ pub struct LineStyle {
     /// Stroke width in pixels (supports sub-pixel, e.g. 0.8).
     pub width: f32,
     /// Closed stroke pattern.
-    pub pattern: StrokePattern,
+    pub pattern: LinePattern,
 }
 
 impl LineStyle {
@@ -133,31 +133,7 @@ impl LineStyle {
         Self {
             color,
             width,
-            pattern: StrokePattern::Solid,
-        }
-    }
-}
-
-/// Closed line-stroke patterns accepted by the private backend protocol.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StrokePattern {
-    /// Continuous stroke.
-    Solid,
-    /// Fixed `3 2` dash and gap lengths.
-    ShortDash,
-    /// Fixed `4 3` dash and gap lengths.
-    MediumDash,
-    /// Fixed `5 3` dash and gap lengths.
-    LongDash,
-}
-
-impl StrokePattern {
-    pub(crate) const fn svg_dasharray(self) -> Option<&'static str> {
-        match self {
-            Self::Solid => None,
-            Self::ShortDash => Some("3 2"),
-            Self::MediumDash => Some("4 3"),
-            Self::LongDash => Some("5 3"),
+            pattern: LinePattern::Solid,
         }
     }
 }
@@ -229,7 +205,7 @@ pub struct TextStyle {
     /// Font size in actual CSS pixels.
     pub font_size: f64,
     /// Closed font-weight policy.
-    pub weight: crate::TextWeight,
+    pub weight: crate::text::TextWeight,
     /// Horizontal alignment anchor. Default: `Start`.
     pub anchor: TextAnchor,
     /// Rotation angle in degrees (clockwise). Default: `0.0`.
@@ -300,7 +276,7 @@ pub struct BracketStyle {
     /// Label line height in pixels.
     pub(crate) line_height: f64,
     /// Label font weight.
-    pub weight: crate::TextWeight,
+    pub weight: crate::text::TextWeight,
     /// Gap between the bracket line and its label.
     pub label_gap: f64,
     /// Retained selected tick height; canonical validation has no default.

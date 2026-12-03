@@ -1,6 +1,9 @@
 //! Complete facet replacements and cache-preserving scales-only edits.
 
-use lichtung_plot::{kind, FacetScales, FacetSpec};
+use lichtung_plot::{
+    kind,
+    layout::{FacetScales, FacetSpec},
+};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use pyo3::prelude::*;
@@ -124,10 +127,11 @@ fn grid<K: kind::Facet>(
                 let column_view = column.values.view();
                 let entries = [(0, row_view.as_ref()), (1, column_view.as_ref())];
                 let identities = [(0, row.name.as_str()), (1, column.name.as_str())];
-                let projection = nd::ColumnProjection::new((row.values.shape().0, 2), &entries)
-                    .map_err(super::nd_error)?
-                    .with_identities(&identities)
-                    .map_err(super::nd_error)?;
+                let projection =
+                    nd::binding::ColumnProjection::new((row.values.shape().0, 2), &entries)
+                        .map_err(super::nd_error)?
+                        .with_identities(&identities)
+                        .map_err(super::nd_error)?;
                 let adapter = nd::PlotAdapter::from_parts_with_data(
                     config.native.clone(),
                     metadata.clone(),

@@ -65,7 +65,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Declared mappings add a common-guide section; arbitrary bytes do not.
     ///
     /// ```
-    /// use lichtung_plot::{AlphaEncoding, AlphaValues, NumericValues, Plot};
+    /// use lichtung_plot::{NumericValues, Plot, scales::{AlphaEncoding, AlphaValues}};
     /// let plot = Plot::scatter(NumericValues::new("x", [0.0, 1.0]),
     ///     NumericValues::new("y", [1.0, 0.0]))
     ///     .point_alpha(AlphaEncoding::observations(AlphaValues::linear(
@@ -76,23 +76,23 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// ```
     ///
     /// ```compile_fail
-    /// use lichtung_plot::{AlphaEncoding, Plot};
+    /// use lichtung_plot::{Plot, scales::AlphaEncoding};
     /// fn erased(plot: Plot) { let _ = plot.point_alpha(AlphaEncoding::theme()); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Density>) { let _ = plot.point_alpha(AlphaEncoding::theme()); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Heatmap>, alpha: AlphaEncoding) { let _ = plot.point_alpha(alpha); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Bar>, alpha: AlphaEncoding) { let _ = plot.point_alpha(alpha); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Waterfall>, alpha: AlphaEncoding) { let _ = plot.point_alpha(alpha); }
     /// ```
     #[must_use]
@@ -112,19 +112,19 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Absent optional components still validate binding kind/schema before fonts.
     ///
     /// ```compile_fail
-    /// use lichtung_plot::{AlphaEncoding, Plot};
+    /// use lichtung_plot::{Plot, scales::AlphaEncoding};
     /// fn erased(plot: Plot) { let _ = plot.line_alpha(AlphaEncoding::theme()); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Scatter>) { let _ = plot.line_alpha(AlphaEncoding::theme()); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::StackedBar>, alpha: AlphaEncoding) { let _ = plot.line_alpha(alpha); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Marginal>, alpha: AlphaEncoding) { let _ = plot.line_alpha(alpha); }
     /// ```
     #[must_use]
@@ -144,23 +144,23 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// replace only this complete target; [`AlphaEncoding::theme`] resets it.
     ///
     /// ```compile_fail
-    /// use lichtung_plot::{AlphaEncoding, Plot};
+    /// use lichtung_plot::{Plot, scales::AlphaEncoding};
     /// fn erased(plot: Plot) { let _ = plot.fill_alpha(AlphaEncoding::theme()); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Trajectory>) { let _ = plot.fill_alpha(AlphaEncoding::theme()); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Scatter>, alpha: AlphaEncoding) { let _ = plot.fill_alpha(alpha); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Interaction>, alpha: AlphaEncoding) { let _ = plot.fill_alpha(alpha); }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, AlphaEncoding, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::AlphaEncoding};
     /// fn unsupported(plot: Plot<kind::Beeswarm>, alpha: AlphaEncoding) { let _ = plot.fill_alpha(alpha); }
     /// ```
     #[must_use]

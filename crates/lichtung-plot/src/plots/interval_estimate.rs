@@ -173,7 +173,7 @@ impl PreparedEstimate {
         let stroke = self.interval_ink(theme)?;
         numeric = numeric.max(stroke);
         pitch = pitch.max(stroke);
-        if chart.kind() == crate::PlotKind::PointInterval && stroke > 0.0 {
+        if chart.kind() == crate::plots::PlotKind::PointInterval && stroke > 0.0 {
             pitch = pitch.max(
                 2.0 * f64::from(
                     theme
@@ -292,7 +292,7 @@ impl PreparedEstimate {
         numeric: crate::numeric::source::NumericBinding<'_>,
     ) -> Result<(Self, Option<(f64, f64)>, Vec<String>), Error> {
         data.validate_row_source()?;
-        if chart.kind() != crate::PlotKind::PointInterval {
+        if chart.kind() != crate::plots::PlotKind::PointInterval {
             return prepare_model(chart, data, annotations, numeric)
                 .map_err(crate::layout::fit::PlanError::into_error);
         }
@@ -343,7 +343,7 @@ impl PreparedEstimate {
 }
 
 pub(crate) fn x_range(
-    kind: crate::PlotKind,
+    kind: crate::plots::PlotKind,
     seed: Option<(f64, f64)>,
 ) -> Result<(f64, f64), Error> {
     seed.ok_or_else(|| {
@@ -356,10 +356,10 @@ pub(crate) fn x_range(
 
 pub(crate) const NOT_ESTIMABLE_TEXT: &str = "Not estimable";
 
-const fn family(kind: crate::PlotKind) -> &'static str {
+const fn family(kind: crate::plots::PlotKind) -> &'static str {
     match kind {
-        crate::PlotKind::PointInterval => "point_interval",
-        crate::PlotKind::Forest => "forest",
+        crate::plots::PlotKind::PointInterval => "point_interval",
+        crate::plots::PlotKind::Forest => "forest",
         _ => "coefficient",
     }
 }
@@ -602,12 +602,12 @@ fn plan_not_estimable(
         ))?;
     if text_plan.lines.is_empty()
         || text_plan.request.as_ref().is_some_and(|request| {
-            request.instructions().overlap == Some(crate::TextOverlap::Allow)
+            request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
                 || request
                     .instructions()
                     .overflow
                     .as_ref()
-                    .is_some_and(|overflow| overflow.failure != crate::TextFailure::Error)
+                    .is_some_and(|overflow| overflow.failure != crate::text::TextFailure::Error)
         })
     {
         return Ok((
@@ -716,7 +716,7 @@ fn prepare_model<'a>(
     let line_alphas = crate::data::source::collect_source(
         (0..data.height()).map(|row| ObservationAlpha::resolve(data, &line_alpha, row)),
     )?;
-    let require_intervals = chart.kind() == crate::PlotKind::Forest;
+    let require_intervals = chart.kind() == crate::plots::PlotKind::Forest;
     let family = if require_intervals {
         "forest"
     } else {
@@ -884,8 +884,8 @@ fn prepare_model<'a>(
                     }),
             )?;
             let info = numeric.context(
-                crate::NumericRole::CoefficientLabels,
-                crate::NumericPurpose::ActualSet,
+                crate::formatting::NumericRole::CoefficientLabels,
+                crate::formatting::NumericPurpose::ActualSet,
                 values,
                 None,
             )?;
@@ -971,7 +971,7 @@ fn project(
         .raw;
     let estimates = &prepared.estimates;
     let family = family(chart.kind());
-    let point_interval = chart.kind() == crate::PlotKind::PointInterval;
+    let point_interval = chart.kind() == crate::plots::PlotKind::PointInterval;
     let row_count = labels.len() as f64;
     let x_range = layout.projection.x_range();
     let reference_line_x = prepared
@@ -1062,7 +1062,7 @@ fn project(
                         TextAnchor::End,
                         end_plan,
                     )
-                } else if raw_windows[0].is_none() || start_plan.request.as_ref().and_then(|request|request.instructions().overflow.as_ref()).is_some_and(|overflow|overflow.failure!=crate::TextFailure::Error) {
+                } else if raw_windows[0].is_none() || start_plan.request.as_ref().and_then(|request|request.instructions().overflow.as_ref()).is_some_and(|overflow|overflow.failure!=crate::text::TextFailure::Error) {
                     // Keep the first legal anchor order. The selected required
                     // glyph requests numeric headroom from the root instead of
                     // failing a feasible automatic domain at this initial fit.

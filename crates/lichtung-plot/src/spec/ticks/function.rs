@@ -3,7 +3,11 @@
 use std::sync::Arc;
 
 use crate::numeric::context::{DomainInfo, OwnerInfo};
-use crate::{CoordinateAxis, NumericDomain, NumericOwner, Result};
+use crate::{
+    coordinates::CoordinateAxis,
+    formatting::{NumericDomain, NumericOwner},
+    Result,
+};
 
 /// One immutable, actually assigned numeric-axis view.
 #[derive(Debug, Clone)]
@@ -83,7 +87,7 @@ pub(crate) struct View {
 
 #[derive(Debug)]
 struct Entry {
-    policy: crate::TickGeneration,
+    policy: crate::coordinates::TickGeneration,
     view: View,
     result: Arc<TickPositions>,
 }
@@ -101,7 +105,7 @@ impl PositionTable {
 
     pub(crate) fn materialize(
         &mut self,
-        policy: &crate::TickGeneration,
+        policy: &crate::coordinates::TickGeneration,
         view: View,
     ) -> Result<Arc<TickPositions>> {
         if self.sealed {

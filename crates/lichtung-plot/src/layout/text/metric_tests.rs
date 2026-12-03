@@ -99,9 +99,9 @@ fn check_output(environment: &PreparedFontEnvironment, measured: &ResolvedTextPl
     let scene = scene(environment, measured);
     let outlined = scene.svg_with_text_as_paths().unwrap();
     let png = scene
-        .png_bytes(&crate::PngOptions {
-            sizing: crate::PngSizing::Source,
-            ..crate::PngOptions::default()
+        .png_bytes(&crate::output::PngOptions {
+            sizing: crate::output::PngSizing::Source,
+            ..crate::output::PngOptions::default()
         })
         .unwrap();
     let actual = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
@@ -139,7 +139,9 @@ fn double_zero_nominal_metrics_can_render_from_actual_ink() {
     let outlined = scene.svg_with_text_as_paths().unwrap();
     assert!(!outlined.windows(5).any(|bytes| bytes == b"<text"));
     assert!(outlined.windows(5).any(|bytes| bytes == b"<path"));
-    let png = scene.png_bytes(&crate::PngOptions::default()).unwrap();
+    let png = scene
+        .png_bytes(&crate::output::PngOptions::default())
+        .unwrap();
     let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
     assert!(pixels.pixels().iter().any(|pixel| pixel.alpha() != 0));
     check_output(&environment, &measured);
@@ -239,9 +241,9 @@ fn pure_blank_lines_use_leading_for_total_height_and_frozen_output() {
         let outlined = frozen.svg_with_text_as_paths().unwrap();
         assert!(!outlined.windows(5).any(|bytes| bytes == b"<path"));
         let png = frozen
-            .png_bytes(&crate::PngOptions {
-                sizing: crate::PngSizing::Source,
-                ..crate::PngOptions::default()
+            .png_bytes(&crate::output::PngOptions {
+                sizing: crate::output::PngSizing::Source,
+                ..crate::output::PngOptions::default()
             })
             .unwrap();
         let pixels = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
@@ -276,13 +278,14 @@ fn blank_line_ellipsis_and_fit_reuse_the_same_total_height_rule() {
             .unwrap()
             .line_height(1.2)
             .unwrap();
-        let layout = crate::TextLayout::default().overflow(crate::TextOverflow::ellipsis(
-            crate::TextEllipsis::new(crate::TextElision::End).max_lines(None),
-            crate::TextFailure::Error,
-        ));
+        let layout =
+            crate::text::TextLayout::default().overflow(crate::text::TextOverflow::ellipsis(
+                crate::text::TextEllipsis::new(crate::text::TextElision::End).max_lines(None),
+                crate::text::TextFailure::Error,
+            ));
         for request in [
             layout.clone(),
-            layout.fit(crate::TextFit::shrink_to(10.0).unwrap()),
+            layout.fit(crate::text::TextFit::shrink_to(10.0).unwrap()),
         ] {
             let FitOutcome::Measured(measured) = super::request::measure_quanta(
                 &context,
@@ -324,7 +327,9 @@ fn frozen_metric_source_mismatch_is_an_output_error_not_font_fallback() {
     let scene = scene(&environment, &measured);
     let error = scene.svg_with_text_as_paths().unwrap_err();
     assert!(error.to_string().contains("metrics do not match"));
-    assert!(scene.png_bytes(&crate::PngOptions::default()).is_err());
+    assert!(scene
+        .png_bytes(&crate::output::PngOptions::default())
+        .is_err());
 }
 
 #[test]

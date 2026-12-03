@@ -1,8 +1,10 @@
 //! Shared public-API appearance for gallery examples.
 
 use lichtung_plot::{
-    AccentPalette, Color, FrameSides, FrameTheme, OpaqueColor, QualitativePalette, StrokePattern,
-    StrokeTheme, Theme,
+    scales::{AccentPalette, QualitativePalette},
+    style::{LinePattern, OpaqueColor},
+    theme::{FrameSides, FrameTheme, StrokeTheme},
+    Color, Theme,
 };
 
 // ANCHOR: gallery-theme
@@ -14,7 +16,7 @@ pub fn theme() -> lichtung_plot::Result<Theme> {
         .collect::<lichtung_plot::Result<Vec<_>>>()?;
     let axes = base.axes().clone().grid(None)?.frame(Some(FrameTheme::new(
         FrameSides::new(false, false, true, true)?,
-        StrokeTheme::new(Color::hex("#9CA8AE")?, 0.8, StrokePattern::Solid)?,
+        StrokeTheme::new(Color::hex("#9CA8AE")?, 0.8, LinePattern::Solid)?,
     )?))?;
     let root = base
         .typography()

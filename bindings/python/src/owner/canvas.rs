@@ -248,7 +248,8 @@ impl PyCanvasOwner {
     ) -> PyResult<()> {
         let title = values::text_intent(title, unset, unset, unset)?.native;
         let body = values::text_intent(body, unset, unset, unset)?.native;
-        let panel = lichtung_plot::TextPanel::new(title, body).map_err(crate::native_error)?;
+        let panel =
+            lichtung_plot::layout::TextPanel::new(title, body).map_err(crate::native_error)?;
         Self::update(slf, |mut canvas| {
             canvas.place_text_panel(row, column, panel)?;
             Ok(canvas)

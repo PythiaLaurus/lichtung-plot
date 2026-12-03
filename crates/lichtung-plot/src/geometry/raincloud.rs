@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use super::{aligned, category_value, dimension, finite};
 use crate::data::source::{collect_source, reserve_source};
-use crate::{CategoryValues, Error, RaincloudGeometry};
+use crate::{plots::RaincloudGeometry, CategoryValues, Error};
 
 const MAX_GROUPS: usize = 512;
 const MAX_DENSITY_PER_GROUP: usize = 2_048;

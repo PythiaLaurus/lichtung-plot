@@ -6,11 +6,11 @@ use crate::layout::fit::{FitOutcome, FitScope};
 use crate::layout::kernel::{
     allocate_grid_axis, nearest_spatial_quanta, FitKind, GridRequirement, TrackSpec,
 };
+use crate::layout::FacetCell;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
 use crate::orchestrator::registration::RowSelection;
 use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
 use crate::Error;
-use crate::FacetCell;
 
 #[expect(
     clippy::cast_precision_loss,
@@ -230,7 +230,7 @@ fn measure(
             )?;
             let guided = if matches!(
                 registered.source.kind(),
-                crate::PlotKind::Heatmap | crate::PlotKind::Beeswarm
+                crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
             ) {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,
@@ -399,7 +399,7 @@ fn measure(
             let width = pixels(columns[slot.0 % columns.len()]);
             let guide = if matches!(
                 registered.source.kind(),
-                crate::PlotKind::Heatmap | crate::PlotKind::Beeswarm
+                crate::plots::PlotKind::Heatmap | crate::plots::PlotKind::Beeswarm
             ) {
                 crate::layout::interior::sizing::guided_preference(
                     registered.source,

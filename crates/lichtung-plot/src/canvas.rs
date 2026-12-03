@@ -29,7 +29,12 @@ use crate::render::backend::{with_layer, Backend, SurfaceRole};
 use crate::spec::AxisDomain;
 use crate::spec::PlotMeasureContext;
 use crate::theme::ResolvedTheme;
-use crate::{CanvasLegendPolicy, Labels, LegendComposition, Output, Plot, PlotKind, Theme};
+use crate::{
+    formatting::Labels,
+    guides::{CanvasLegendPolicy, LegendComposition},
+    plots::PlotKind,
+    Output, Plot, Theme,
+};
 
 mod dependencies;
 mod placement;
@@ -121,7 +126,7 @@ fn plot_at<'v, 'src>(
 fn resolve_appearances(
     root: Option<&crate::theme::Theme>,
     placements: &placement::Placements,
-    guide_layouts: &[Option<crate::TextLayout>; 3],
+    guide_layouts: &[Option<crate::text::TextLayout>; 3],
 ) -> Result<(ResolvedTheme, Vec<Option<ResolvedTheme>>), Error> {
     let mut root = match root {
         Some(theme) => theme.resolve(),
@@ -255,7 +260,7 @@ fn validate_header_overlap(
 /// scene per call.
 #[derive(Clone)]
 pub struct Canvas {
-    guide_text_layouts: [Option<crate::TextLayout>; 3],
+    guide_text_layouts: [Option<crate::text::TextLayout>; 3],
     rows: usize,
     columns: usize,
     placements: Arc<placement::Placements>,
@@ -267,8 +272,8 @@ pub struct Canvas {
     title: crate::Text,
     subtitle: crate::Text,
     // Parent defaults apply only to embedded Plot prose, never Canvas root headings.
-    pub(crate) panel_title_alignment: Option<crate::TextAlignment>,
-    pub(crate) panel_subtitle_alignment: Option<crate::TextAlignment>,
+    pub(crate) panel_title_alignment: Option<crate::text::TextAlignment>,
+    pub(crate) panel_subtitle_alignment: Option<crate::text::TextAlignment>,
     caption: crate::Text,
     labels: Option<Labels>,
     category_labels: CanvasCategoryLabels,
@@ -305,8 +310,8 @@ impl Canvas {
     #[must_use]
     pub fn guide_text_layout(
         mut self,
-        role: crate::GuideTextRole,
-        layout: crate::TextLayout,
+        role: crate::guides::GuideTextRole,
+        layout: crate::text::TextLayout,
     ) -> Self {
         self.guide_text_layouts[role.index()] = Some(layout);
         self
@@ -575,7 +580,7 @@ impl Canvas {
     /// and all-continuous guides leave this value inactive. Theme, placement and
     /// legend-policy call order are independent.
     /// ```
-    /// use lichtung_plot::{Canvas, CanvasLegendPolicy, LegendComposition};
+    /// use lichtung_plot::{Canvas, guides::{CanvasLegendPolicy, LegendComposition}};
     /// let canvas = Canvas::grid(1, 2)?
     ///     .legend_composition(LegendComposition::Separate)
     ///     .legend_policy(CanvasLegendPolicy::Shared);
@@ -594,7 +599,7 @@ impl Canvas {
     /// Plot's theme default. Start and End mean the physical left and right edges
     /// of each Plot's inset content span. Headers and TextPanel text are unaffected.
     /// ```
-    /// use lichtung_plot::{Canvas, NumericValues, Plot, Theme, TextAlignment};
+    /// use lichtung_plot::{Canvas, NumericValues, Plot, Theme, text::TextAlignment};
     /// let canvas = Canvas::grid(1, 1)?
     ///     .panel_title_alignment(TextAlignment::Start)
     ///     .panel_subtitle_alignment(TextAlignment::End)
@@ -607,7 +612,7 @@ impl Canvas {
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
     #[must_use]
-    pub const fn panel_title_alignment(mut self, alignment: crate::TextAlignment) -> Self {
+    pub const fn panel_title_alignment(mut self, alignment: crate::text::TextAlignment) -> Self {
         self.panel_title_alignment = Some(alignment);
         self
     }
@@ -619,7 +624,7 @@ impl Canvas {
     /// Theme and alignment attachment order is independent. Canvas-owned prose
     /// and captions use their own Text instructions over their complete theme roles.
     #[must_use]
-    pub const fn panel_subtitle_alignment(mut self, alignment: crate::TextAlignment) -> Self {
+    pub const fn panel_subtitle_alignment(mut self, alignment: crate::text::TextAlignment) -> Self {
         self.panel_subtitle_alignment = Some(alignment);
         self
     }
@@ -795,7 +800,7 @@ impl Canvas {
         [&self.title, &self.subtitle, &self.caption].map(crate::Text::provided)
     }
 
-    fn prose_alignments(&self) -> [Option<crate::TextAlignment>; 3] {
+    fn prose_alignments(&self) -> [Option<crate::text::TextAlignment>; 3] {
         [&self.title, &self.subtitle, &self.caption].map(crate::Text::alignment_request)
     }
 
@@ -899,7 +904,7 @@ impl Canvas {
     pub fn png_with_options(
         &self,
         path: impl AsRef<Path>,
-        options: crate::PngOptions,
+        options: crate::output::PngOptions,
     ) -> Result<Output, Error> {
         self.render()?.png_with_options(path, options)
     }
@@ -934,7 +939,7 @@ impl Canvas {
             if self.legend_policy == CanvasLegendPolicy::Shared
                 && matches!(
                     plot.legend_policy_spec(),
-                    crate::LegendPolicy::Visible(position) if position != crate::LegendPosition::Auto
+                    crate::guides::LegendPolicy::Visible(position) if position != crate::guides::LegendPosition::Auto
                 )
             {
                 return Err(Error::Data(
@@ -1277,7 +1282,7 @@ impl Canvas {
                     crate::decorations::legend::discrete::scoped::GuideUse::Hidden
                 }
                 CanvasLegendPolicy::Shared
-                    if plot.legend_policy_spec() != crate::LegendPolicy::Hidden =>
+                    if plot.legend_policy_spec() != crate::guides::LegendPolicy::Hidden =>
                 {
                     crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
                 }
@@ -2010,10 +2015,10 @@ impl Canvas {
             .child(crate::layout::AddressRole::CanvasSharedLegend, 0)?;
         let mut first_miss = None;
         for (edge_index, edge) in [
-            crate::LegendPosition::OutsideRight,
-            crate::LegendPosition::OutsideTop,
-            crate::LegendPosition::OutsideBottom,
-            crate::LegendPosition::OutsideLeft,
+            crate::guides::LegendPosition::OutsideRight,
+            crate::guides::LegendPosition::OutsideTop,
+            crate::guides::LegendPosition::OutsideBottom,
+            crate::guides::LegendPosition::OutsideLeft,
         ]
         .into_iter()
         .enumerate()
@@ -2239,7 +2244,7 @@ impl Canvas {
         body_probes: &[Option<Arc<crate::spec::PlotRenderResult>>],
         content_sizing: bool,
         round: &mut crate::layout::kernel::FeedbackRound,
-        guide_trial: Option<(crate::LegendPosition, bool)>,
+        guide_trial: Option<(crate::guides::LegendPosition, bool)>,
         compact_changes: &mut bool,
         children: &mut crate::decorations::plan::children::ChildPlans,
         mut measurements: Option<&mut sizing::HeightMeasurements>,
@@ -2296,7 +2301,8 @@ impl Canvas {
             let (edge, compact) = guide_trial.expect("shared guide has an owned trial");
             let horizontal = matches!(
                 edge,
-                crate::LegendPosition::OutsideTop | crate::LegendPosition::OutsideBottom
+                crate::guides::LegendPosition::OutsideTop
+                    | crate::guides::LegendPosition::OutsideBottom
             );
             let gap = request.legend_shared_gap()?;
             let minimum = match tracks::minimum(&self.placements, root, round, request, &scope)? {
@@ -2648,7 +2654,9 @@ impl Canvas {
             };
             let guides = GuideConsumption {
                 dependencies: &dependencies,
-                use_kind: if registered.source.legend_policy_spec() == crate::LegendPolicy::Hidden {
+                use_kind: if registered.source.legend_policy_spec()
+                    == crate::guides::LegendPolicy::Hidden
+                {
                     crate::decorations::legend::discrete::scoped::GuideUse::Hidden
                 } else if role == crate::decorations::plan::LegendRole::Panel {
                     crate::decorations::legend::discrete::scoped::GuideUse::Local
@@ -3120,7 +3128,7 @@ fn probe_allocation(
         content_preference: None,
         insets: ParentInsets::consumed(round, owner),
         guide: GuideTrialAssignment {
-            edge: crate::LegendPosition::Auto,
+            edge: crate::guides::LegendPosition::Auto,
             compact: false,
             allocation: None,
         },

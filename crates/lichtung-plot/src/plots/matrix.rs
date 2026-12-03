@@ -31,6 +31,7 @@ use crate::alpha::{
 use crate::builder::PlotDescription;
 use crate::decorations::legend::source::{FillRole, PointRole};
 use crate::decorations::legend::{GuideSourceKey, Legend};
+use crate::guides::LegendPosition;
 use crate::layout::{self, Layout, PixelRect};
 use crate::orchestrator::registration::{
     AxisSlot, AxisSourceWitness, AxisSpace, DisplayExtent, PlotOccurrenceId, PreparedAxesOwner,
@@ -43,7 +44,6 @@ use crate::spec::{PlotMeasureContext, PlotRenderResult};
 use crate::stats::distribution::{gaussian_kde, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
-use crate::LegendPosition;
 
 /// One graphical group for the matrix plot.
 #[derive(Debug)]
@@ -474,7 +474,7 @@ pub(crate) fn prepare_axes(
         witness: AxisSourceWitness {
             plot_id: plot_id.clone(),
             slot,
-            space: AxisSpace::Continuous(crate::AxisScale::Linear),
+            space: AxisSpace::Continuous(crate::coordinates::AxisScale::Linear),
         },
         range_policy: layout::RangePolicy::ContinuousNice,
         base_seed: Some(DisplayExtent { lower, upper }),
@@ -762,7 +762,7 @@ pub(crate) fn measure(
                             }
                         }),
                     tick_labels_visible: label.is_some(),
-                    category_labels: crate::CategoryLabelSelection::all(),
+                    category_labels: crate::coordinates::CategoryLabelSelection::all(),
                     explicit_ticks: false,
                     assigned_tick_width: None,
                     assigned_cells: None,
@@ -1053,7 +1053,7 @@ fn matrix_ticks<'a>(
     if !matches {
         let plan = layout::NumericTickPlan::measure_selected_source(
             range,
-            crate::TickGeneration::automatic(),
+            crate::coordinates::TickGeneration::automatic(),
             false,
             projection,
             side,
@@ -1104,7 +1104,7 @@ fn matrix_guide_entries(
     theme: &crate::theme::ResolvedTheme,
 ) -> Result<Vec<GuideSourceKey>, Error> {
     if !groups.iter().any(|group| group.identity.hue.is_some())
-        || chart.legend_policy_spec() == crate::LegendPolicy::Hidden
+        || chart.legend_policy_spec() == crate::guides::LegendPolicy::Hidden
     {
         return Ok(Vec::new());
     }

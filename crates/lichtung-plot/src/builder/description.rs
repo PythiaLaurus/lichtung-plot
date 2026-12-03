@@ -14,8 +14,8 @@ pub(crate) struct PlotDescription {
     pub(super) root_size: crate::layout::RootRequest,
     pub(super) title: crate::Text,
     pub(super) subtitle: crate::Text,
-    pub(super) significance_mark_style: Option<crate::SignificanceMarkStyle>,
-    pub(super) legend_composition: crate::LegendComposition,
+    pub(super) significance_mark_style: Option<crate::elements::SignificanceMarkStyle>,
+    pub(super) legend_composition: crate::guides::LegendComposition,
     pub(super) raw_overlay: RawOverlay,
     pub(super) regression_band: RegressionBand,
     pub(super) line_path_style: LinePathStyle,
@@ -64,12 +64,12 @@ pub(super) struct SharedPayload {
     pub(super) color_by_sign: bool,
     pub(super) zero_line: bool,
     pub(super) line_band: Option<Bounds>,
-    pub(super) estimate_status: Option<Arc<[crate::EstimateStatus]>>,
+    pub(super) estimate_status: Option<Arc<[crate::data::EstimateStatus]>>,
     pub(super) markers_visible: bool,
     pub(super) coefficient_reference_line: Option<f64>,
     pub(super) axis_scale: AxisScale,
     pub(super) facet: Option<FacetSpec>,
-    pub(super) interaction_styles: Option<Vec<crate::InteractionStyle>>,
+    pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     pub(super) waterfall_labels: Option<WaterfallLabels>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
@@ -80,7 +80,7 @@ pub(super) struct SharedPayload {
 }
 
 impl PlotDescription {
-    pub(crate) const fn legend_composition_spec(&self) -> crate::LegendComposition {
+    pub(crate) const fn legend_composition_spec(&self) -> crate::guides::LegendComposition {
         self.legend_composition
     }
 
@@ -91,7 +91,7 @@ impl PlotDescription {
             title: crate::Text::UNSET,
             subtitle: crate::Text::UNSET,
             significance_mark_style: None,
-            legend_composition: crate::LegendComposition::Combined,
+            legend_composition: crate::guides::LegendComposition::Combined,
             raw_overlay: RawOverlay::default(),
             regression_band: RegressionBand::default(),
             line_path_style: LinePathStyle::default(),

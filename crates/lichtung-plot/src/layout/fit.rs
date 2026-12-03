@@ -260,18 +260,19 @@ pub(crate) fn intrinsic_widths<'a>(
             .instructions()
             .visibility
             .as_ref()
-            .is_some_and(crate::TextVisibility::reduces)
+            .is_some_and(crate::text::TextVisibility::reduces)
             || request
                 .instructions()
                 .overflow
                 .as_ref()
                 .is_some_and(|overflow| {
-                    overflow.failure != crate::TextFailure::Error || overflow.ellipsis.is_some()
+                    overflow.failure != crate::text::TextFailure::Error
+                        || overflow.ellipsis.is_some()
                 })
     }) {
         0.0
     } else if appearance.layout.is_some_and(|request| {
-        request.instructions().wrapping == Some(crate::TextWrapping::NoSoftWrap)
+        request.instructions().wrapping == Some(crate::text::TextWrapping::NoSoftWrap)
     }) {
         floor_requirements.natural_width_quanta as f64 / 1024.0
     } else {
@@ -290,7 +291,7 @@ pub(crate) fn intrinsic_widths<'a>(
         .layout
         .and_then(|request| request.instructions().orientation.as_ref())
     {
-        let project = |angle: crate::TextRotation| {
+        let project = |angle: crate::text::TextRotation| {
             let (sine, cosine) = crate::text::orientation::components(angle.0.get());
             (
                 hard * cosine.abs() + unwrapped.height() * sine.abs(),

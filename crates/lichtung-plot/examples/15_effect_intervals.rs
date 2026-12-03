@@ -6,7 +6,10 @@ mod gallery;
 #[path = "support/output.rs"]
 mod output;
 
-use lichtung_plot::{Bounds, CategoryValues, Labels, NumericValues, Plot, TickGeneration};
+use lichtung_plot::{
+    coordinates::TickGeneration, data::Bounds, formatting::Labels, CategoryValues, NumericValues,
+    Plot,
+};
 
 fn main() -> lichtung_plot::Result<()> {
     let directory = output::directory()?;

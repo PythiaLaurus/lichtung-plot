@@ -2,7 +2,7 @@
 
 use num_bigint::{BigInt, BigUint};
 
-use crate::{Error, PngSizing, Result};
+use crate::{output::PngSizing, Error, Result};
 
 const CSS_PIXELS_PER_INCH: u32 = 96;
 

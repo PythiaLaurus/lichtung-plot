@@ -386,7 +386,8 @@ pub(crate) fn intrinsic_body_minimum(
         let plan = theme.measure_appearance_text(
             text.as_str(),
             appearance,
-            text.resolved_alignment(crate::TextAlignment::Center).into(),
+            text.resolved_alignment(crate::text::TextAlignment::Center)
+                .into(),
             "Waterfall total shelf intrinsic",
         )?;
         height = height.max(plan.occupied_size().1);
@@ -643,7 +644,7 @@ pub(crate) fn measure(
                 .instructions()
                 .visibility
                 .as_ref()
-                .is_some_and(crate::TextVisibility::reduces)
+                .is_some_and(crate::text::TextVisibility::reduces)
         })
     {
         let mut heights = crate::data::source::collect_source(display.iter().map(|_| Ok(0.0)))?;
@@ -1163,7 +1164,8 @@ fn plan_annotations(
                 text.as_str(),
                 appearance,
                 i64::MAX,
-                text.resolved_alignment(crate::TextAlignment::Center).into(),
+                text.resolved_alignment(crate::text::TextAlignment::Center)
+                    .into(),
                 owner,
                 scope,
                 (index, &eligible),
@@ -1179,7 +1181,7 @@ fn plan_annotations(
                 .request
                 .as_ref()
                 .and_then(|request| request.instructions().overflow.as_ref())
-                .is_none_or(|overflow| overflow.failure == crate::TextFailure::Error)
+                .is_none_or(|overflow| overflow.failure == crate::text::TextFailure::Error)
         {
             // Debug escaping can expand each source byte; admit both the text
             // diagnostic before allocation; child paths have their own admission.

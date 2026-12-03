@@ -9,14 +9,14 @@ use crate::native_error;
 
 #[pyclass(
     name = "TextCoordinate",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyTextCoordinate {
-    pub(crate) native: core::TextCoordinate,
+    pub(crate) native: core::text::TextCoordinate,
 }
 
 #[pymethods]
@@ -26,35 +26,35 @@ impl PyTextCoordinate {
         let native = value.native.clone();
         drop(value);
         Self {
-            native: core::TextCoordinate::data(native),
+            native: core::text::TextCoordinate::data(native),
         }
     }
 
     #[staticmethod]
     fn data_area_fraction(value: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextCoordinate::data_area_fraction(value).map_err(native_error)?,
+            native: core::text::TextCoordinate::data_area_fraction(value).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn figure_fraction(value: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextCoordinate::figure_fraction(value).map_err(native_error)?,
+            native: core::text::TextCoordinate::figure_fraction(value).map_err(native_error)?,
         })
     }
 }
 
 #[pyclass(
     name = "TextPosition",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyTextPosition {
-    pub(crate) native: core::TextPosition,
+    pub(crate) native: core::text::TextPosition,
 }
 
 #[pymethods]
@@ -67,17 +67,17 @@ impl PyTextPosition {
         drop(x);
         drop(y);
         Self {
-            native: core::TextPosition::new(horizontal, vertical),
+            native: core::text::TextPosition::new(horizontal, vertical),
         }
     }
 
     #[staticmethod]
     fn corner(value: &str) -> PyResult<Self> {
         let corner = match value {
-            "top_left" => core::DataAreaCorner::TopLeft,
-            "top_right" => core::DataAreaCorner::TopRight,
-            "bottom_left" => core::DataAreaCorner::BottomLeft,
-            "bottom_right" => core::DataAreaCorner::BottomRight,
+            "top_left" => core::coordinates::DataAreaCorner::TopLeft,
+            "top_right" => core::coordinates::DataAreaCorner::TopRight,
+            "bottom_left" => core::coordinates::DataAreaCorner::BottomLeft,
+            "bottom_right" => core::coordinates::DataAreaCorner::BottomRight,
             _ => {
                 return Err(PyValueError::new_err(
                     "corner must be 'top_left', 'top_right', 'bottom_left', or 'bottom_right'",
@@ -85,7 +85,7 @@ impl PyTextPosition {
             }
         };
         Ok(Self {
-            native: core::TextPosition::corner(corner),
+            native: core::text::TextPosition::corner(corner),
         })
     }
 }

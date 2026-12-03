@@ -13,7 +13,7 @@ use crate::data::source::{
 use crate::layout::ComponentAddress;
 use crate::render::backend::{FillStyle, LineStyle, PointStyle};
 use crate::theme::{Color, OpaqueColor};
-use crate::{Error, PlotKind, Result};
+use crate::{plots::PlotKind, Error, Result};
 
 use super::discrete::{
     shared_slice, GuideSectionBody, GuideSectionIdentity, PreparedGuideEntry, PreparedGuideSection,
@@ -151,7 +151,10 @@ pub(crate) struct PreparedAlphaInputs {
 }
 
 impl PreparedAlphaInputs {
-    pub(crate) fn sections(&self, labels: &crate::Labels) -> Result<Vec<PreparedGuideSection>> {
+    pub(crate) fn sections(
+        &self,
+        labels: &crate::formatting::Labels,
+    ) -> Result<Vec<PreparedGuideSection>> {
         let mut sections = Vec::new();
         reserve_source(&mut sections, self.sources.len())?;
         for source in self.sources.iter() {
@@ -302,7 +305,7 @@ impl<'a> AlphaGuideBuilder<'a> {
         }
         style.color = Color::from(self.neutral);
         if mapped_shape {
-            style.shape = crate::PointShape::Circle;
+            style.shape = crate::style::PointShape::Circle;
         }
         let key = ResolvedGuideKey {
             explanation: GuideExplanation::Projected(GuideExplanationMask {
@@ -353,7 +356,7 @@ impl<'a> AlphaGuideBuilder<'a> {
         }
         style.color = Color::from(self.neutral);
         if mapped_pattern {
-            style.pattern = crate::StrokePattern::Solid;
+            style.pattern = crate::style::LinePattern::Solid;
         }
         let key = ResolvedGuideKey {
             explanation: GuideExplanation::Projected(GuideExplanationMask {
@@ -514,7 +517,7 @@ impl<'a> AlphaGuideBuilder<'a> {
 }
 
 fn alpha_section(
-    labels: &crate::Labels,
+    labels: &crate::formatting::Labels,
     source: &AlphaGuideSource,
     values: &AlphaValues,
 ) -> Result<PreparedGuideSection> {
@@ -597,7 +600,7 @@ fn sample_key(prototype: &ResolvedGuideKey, target: AlphaTarget, alpha: u8) -> R
 }
 
 fn title(
-    labels: &crate::Labels,
+    labels: &crate::formatting::Labels,
     source: &str,
     target: AlphaTarget,
     unit: AlphaUnitKind,

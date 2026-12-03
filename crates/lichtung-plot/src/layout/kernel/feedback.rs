@@ -61,7 +61,7 @@ enum Observation {
     AuthoredText(crate::Text),
     NumericEmitter(crate::numeric::function::Emitter),
     PositionFunction(crate::spec::ticks::function::Function),
-    TextLayout(Option<crate::TextLayout>),
+    TextLayout(Option<crate::text::TextLayout>),
     NumericContext(std::sync::Arc<crate::numeric::context::ContextInfo>),
     TextPlan(ResolvedTextPlan),
     Guide(std::sync::Arc<crate::decorations::legend::discrete::PreparedGuide>),
@@ -74,11 +74,7 @@ enum Observation {
     },
     LegendGlyph {
         point: Option<PointGlyphState>,
-        line: Option<(
-            crate::theme::Color,
-            u64,
-            crate::render::backend::StrokePattern,
-        )>,
+        line: Option<(crate::theme::Color, u64, crate::style::LinePattern)>,
         fill: Option<FillGlyphState>,
     },
 }
@@ -87,7 +83,7 @@ enum Observation {
 struct PointGlyphState {
     color: crate::theme::Color,
     radius: u32,
-    shape: crate::PointShape,
+    shape: crate::style::PointShape,
     outline: Option<(crate::theme::Color, crate::theme::RelativeSpacing)>,
 }
 
@@ -183,7 +179,7 @@ impl FeedbackRound {
     }
     pub(crate) fn observe_text_layout(
         &mut self,
-        layout: Option<&crate::TextLayout>,
+        layout: Option<&crate::text::TextLayout>,
     ) -> Result<(), Error> {
         self.observe(Observation::TextLayout(layout.cloned()))
     }

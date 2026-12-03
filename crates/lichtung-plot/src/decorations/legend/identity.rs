@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use crate::data::category::{shared_text, RawCategory, RawField};
-use crate::{Error, RegressionBand, Result};
+use crate::{stats::RegressionBand, Error, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawLayerLabel(Arc<str>);
@@ -28,7 +28,7 @@ pub(crate) enum PrimaryTitleIdentity {
 }
 
 impl PrimaryTitleIdentity {
-    pub(crate) fn resolved_text(&self, labels: &crate::Labels) -> Result<String> {
+    pub(crate) fn resolved_text(&self, labels: &crate::formatting::Labels) -> Result<String> {
         match self {
             Self::Field(field) => labels.resolve(field.as_str()),
             Self::Pair { group, hue } => join(
@@ -131,7 +131,7 @@ impl GuideEntryIdentity {
 
     pub(crate) fn resolved_label(
         &self,
-        labels: &crate::Labels,
+        labels: &crate::formatting::Labels,
         layer_context: Option<super::source::LayerLabelContext>,
     ) -> Result<String> {
         let literal = crate::data::source::copy_source_string;

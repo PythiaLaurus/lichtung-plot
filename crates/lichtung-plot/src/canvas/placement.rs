@@ -1,7 +1,7 @@
 //! Canonical payload/footprint owners, with a derived slot-to-anchor lookup.
 
 use crate::builder::PlotDescription;
-use crate::{Error, TextPanel};
+use crate::{layout::TextPanel, Error};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Footprint {

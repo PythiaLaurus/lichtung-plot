@@ -8,7 +8,8 @@ use crate::render::backend::{PlannedTextPlacement, Point2D};
 use crate::text::position::resolve::{self, ReferenceAxis};
 use crate::theme::spacing::ExactLength;
 use crate::{
-    DataAreaCorner, TextAlignment, TextAnchor, TextFailure, TextOverlap, TextPosition, TextWrapping,
+    coordinates::DataAreaCorner,
+    text::{TextAlignment, TextAnchor, TextFailure, TextOverlap, TextPosition, TextWrapping},
 };
 
 #[cfg(test)]
@@ -153,7 +154,7 @@ pub(crate) fn measure_plans(
     reason = "one annotation transaction resolves its actual reference, complete policy, measured transform and collision footprint"
 )]
 fn measure(
-    annotation: &crate::PlotTextAnnotation,
+    annotation: &crate::elements::PlotTextAnnotation,
     registered: &crate::orchestrator::registration::PlotRegistration<'_>,
     dimensions: crate::orchestrator::assignment::PlotMeasureDimensions,
     layout: &Layout,

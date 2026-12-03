@@ -1,8 +1,9 @@
 use ndarray::{array, s, Array2};
 
 use crate::{
-    AdapterError, ArraySource, CategoryValues, ColumnProjection, Heatmap, Labels, Line,
-    NumericValues, Plot, SourceRowsInput,
+    binding::{ArraySource, ColumnProjection, SourceRowsInput},
+    formatting::Labels,
+    AdapterError, CategoryValues, Heatmap, Line, NumericValues, Plot,
 };
 
 fn selected_line() -> Line<'static> {

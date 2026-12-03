@@ -16,8 +16,8 @@ use crate::font::canonical::{
     PreparedFontEnvironment, ResolvedFontPair, ScalarFaceSelection,
     ShapedRun as CanonicalShapedRun, ShapingDirection,
 };
+use crate::text::TextWeight;
 use crate::theme::Color;
-use crate::TextWeight;
 
 pub(crate) mod ellipsis;
 pub(crate) mod font_fit;
@@ -61,12 +61,12 @@ pub(crate) enum PhysicalTextAlignment {
     End,
 }
 
-impl From<crate::TextAlignment> for PhysicalTextAlignment {
-    fn from(alignment: crate::TextAlignment) -> Self {
+impl From<crate::text::TextAlignment> for PhysicalTextAlignment {
+    fn from(alignment: crate::text::TextAlignment) -> Self {
         match alignment {
-            crate::TextAlignment::Start => Self::Start,
-            crate::TextAlignment::Center => Self::Center,
-            crate::TextAlignment::End => Self::End,
+            crate::text::TextAlignment::Start => Self::Start,
+            crate::text::TextAlignment::Center => Self::Center,
+            crate::text::TextAlignment::End => Self::End,
         }
     }
 }
@@ -86,7 +86,7 @@ pub(crate) struct TextPlanProvenance {
 #[derive(Debug, Clone)]
 pub(crate) struct TextPlanInput<'a> {
     pub(crate) size_trace: Option<std::sync::Arc<font_fit::stability::Stability>>,
-    pub(crate) direction: crate::TextDirection,
+    pub(crate) direction: crate::text::TextDirection,
     pub(crate) source: &'a str,
     pub(crate) stack: &'a FontStack,
     pub(crate) weight: TextWeight,
@@ -212,7 +212,7 @@ impl Eq for ResolvedTextPlan {}
 
 #[derive(Debug)]
 struct TextAnalysis {
-    direction: crate::TextDirection,
+    direction: crate::text::TextDirection,
     environment: PreparedFontEnvironment,
     original: std::sync::Arc<ResolvedTextPayload>,
     paragraphs: Vec<AnalyzedParagraph>,
@@ -275,10 +275,10 @@ pub(crate) struct ResolvedTextPayload {
         Option<std::sync::Arc<(crate::layout::ComponentAddress, Vec<font_fit::GroupMember>)>>,
     pub(crate) original_source: Option<std::sync::Arc<String>>,
     pub(crate) display_map: Option<std::sync::Arc<Vec<DisplayFragment>>>,
-    pub(crate) selected_rotation: Option<crate::TextRotation>,
+    pub(crate) selected_rotation: Option<crate::text::TextRotation>,
     occupied_rotation: Option<(i64, i64)>,
     content: std::sync::Arc<ResolvedTextContent>,
-    pub(crate) request: Option<crate::TextLayout>,
+    pub(crate) request: Option<crate::text::TextLayout>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
 }
@@ -289,11 +289,11 @@ pub(crate) struct FrozenText {
     content: std::sync::Arc<ResolvedTextContent>,
     pub(crate) original_source: Option<std::sync::Arc<String>>,
     pub(crate) display_map: Option<std::sync::Arc<Vec<DisplayFragment>>>,
-    pub(crate) request: Option<crate::TextLayout>,
+    pub(crate) request: Option<crate::text::TextLayout>,
     pub(crate) fit_input: Option<std::sync::Arc<font_fit::FitInput>>,
     pub(crate) fit_group:
         Option<std::sync::Arc<(crate::layout::ComponentAddress, Vec<font_fit::GroupMember>)>>,
-    pub(crate) selected_rotation: Option<crate::TextRotation>,
+    pub(crate) selected_rotation: Option<crate::text::TextRotation>,
     pub(crate) clip_size: Option<(i64, i64)>,
     pub(crate) paint_region: Option<[u64; 4]>,
 }
@@ -537,7 +537,7 @@ impl ResolvedTextPlan {
     fn payload_mut(&mut self) -> &mut ResolvedTextPayload {
         std::sync::Arc::make_mut(&mut self.0)
     }
-    pub(crate) fn with_request(mut self, request: Option<&crate::TextLayout>) -> Self {
+    pub(crate) fn with_request(mut self, request: Option<&crate::text::TextLayout>) -> Self {
         if let Some(crate::text::orientation::Orientation::Fixed(angle)) = request
             .and_then(|request| request.instructions().orientation.as_ref())
             .map(|orientation| &orientation.0)
@@ -1173,9 +1173,9 @@ fn measure_text(
         }
 
         let level = match input.direction {
-            crate::TextDirection::Auto => None,
-            crate::TextDirection::LeftToRight => Some(unicode_bidi::Level::ltr()),
-            crate::TextDirection::RightToLeft => Some(unicode_bidi::Level::rtl()),
+            crate::text::TextDirection::Auto => None,
+            crate::text::TextDirection::LeftToRight => Some(unicode_bidi::Level::ltr()),
+            crate::text::TextDirection::RightToLeft => Some(unicode_bidi::Level::rtl()),
         };
         let bidi = ParagraphBidiData::from(ParagraphBidiInfo::new(paragraph, level));
         let items = selected_paragraph_items(&pair, paragraph)?;
@@ -2614,7 +2614,7 @@ mod tests {
     ) -> TextPlanInput<'_> {
         TextPlanInput {
             size_trace: None,
-            direction: crate::TextDirection::Auto,
+            direction: crate::text::TextDirection::Auto,
             source,
             stack: canonical::test_sans_stack(),
             weight: TextWeight::Normal,

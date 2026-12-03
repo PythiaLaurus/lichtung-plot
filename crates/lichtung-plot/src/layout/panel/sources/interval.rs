@@ -2,7 +2,10 @@
 //! rounding cells, not a tolerance or lossy conversion of a lattice index.
 
 use crate::numeric::binary::{signed_ratio, units};
-use crate::{Error, Result, TickRequirement, TickSpace};
+use crate::{
+    coordinates::{TickRequirement, TickSpace},
+    Error, Result,
+};
 
 #[cfg(test)]
 mod tests;

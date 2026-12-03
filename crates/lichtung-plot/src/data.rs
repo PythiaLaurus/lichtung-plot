@@ -1,5 +1,9 @@
 //! Private semantic value access shared by plot renderers.
 
+pub use crate::input::AxisValues;
+pub use crate::spec::{Bounds, EstimateStatus};
+pub use crate::values::SourceRows;
+
 use crate::{BooleanValues, CategoryValues, Error, NumericValues};
 
 pub(crate) mod category;
@@ -65,14 +69,14 @@ pub(crate) struct PlotData<'src, 'op> {
     source: &'src crate::builder::PlotDescription,
     rows: Option<&'op [usize]>,
     diagnostic_rows: DiagnosticRows<'src, 'op>,
-    numeric_facet: Option<&'op crate::FacetCell>,
+    numeric_facet: Option<&'op crate::layout::FacetCell>,
     operation: &'op crate::font::canonical::OperationContext,
     row_source: &'op source::RowSourceContext<'src>,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum DiagnosticRows<'src, 'op> {
-    Native(Option<&'src crate::SourceRows>),
+    Native(Option<&'src crate::data::SourceRows>),
     Selected(&'op [usize]),
 }
 
@@ -108,7 +112,7 @@ impl<'src, 'op> PlotData<'src, 'op> {
         })
     }
 
-    pub(crate) const fn numeric_facet(self) -> Option<&'op crate::FacetCell> {
+    pub(crate) const fn numeric_facet(self) -> Option<&'op crate::layout::FacetCell> {
         self.numeric_facet
     }
 
@@ -163,7 +167,9 @@ impl<'src, 'op> PlotData<'src, 'op> {
             .unwrap_or_else(|| self.row_index(local_row))
     }
 
-    pub(crate) fn estimate_statuses(self) -> Result<Option<Vec<crate::EstimateStatus>>, Error> {
+    pub(crate) fn estimate_statuses(
+        self,
+    ) -> Result<Option<Vec<crate::data::EstimateStatus>>, Error> {
         let Some(statuses) = self.source.estimate_status_values() else {
             return Ok(None);
         };
@@ -333,7 +339,7 @@ pub(crate) fn strict_numeric_at(
 
 pub(crate) fn strict_source_strings(
     values: &CategoryValues,
-    rows: Option<&crate::SourceRows>,
+    rows: Option<&crate::data::SourceRows>,
     context: &str,
 ) -> Result<Vec<String>, Error> {
     source::collect_source((0..values.len()).map(|slot| {
@@ -347,7 +353,7 @@ pub(crate) fn strict_source_strings(
 
 pub(crate) fn strict_source_f64(
     values: &NumericValues,
-    rows: Option<&crate::SourceRows>,
+    rows: Option<&crate::data::SourceRows>,
     context: &str,
 ) -> Result<Vec<f64>, Error> {
     source::collect_source((0..values.len()).map(|slot| {
@@ -361,7 +367,7 @@ pub(crate) fn strict_source_f64(
 
 pub(crate) fn strict_source_normalized_strings(
     values: &CategoryValues,
-    rows: Option<&crate::SourceRows>,
+    rows: Option<&crate::data::SourceRows>,
     context: &str,
     role: &str,
 ) -> Result<Vec<String>, Error> {
@@ -934,7 +940,7 @@ mod tests {
     #[test]
     fn typed_source_reads_keep_full_read_precedence_and_diagnostic_rows() {
         let values = CategoryValues::nullable("category", [Some("   "), None]).unwrap();
-        let rows = crate::SourceRows::new([70, 901]).unwrap();
+        let rows = crate::data::SourceRows::new([70, 901]).unwrap();
         let error = strict_source_normalized_strings(&values, Some(&rows), "source", "category")
             .unwrap_err();
         assert_eq!(

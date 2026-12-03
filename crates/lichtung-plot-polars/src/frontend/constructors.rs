@@ -5,9 +5,12 @@ use polars_core::prelude::DataFrame;
 use super::PlotAdapter;
 use crate::error::{length, BindingResult};
 use crate::{
-    kind, AdapterError, AxisInput, AxisValues, BarInput, Bounds, CategoryInput, CategoryValues,
-    CoefficientInput, ColumnsInput, DumbbellEndpoints, ErrorBar, HistogramInput, NumericInput,
-    NumericValues, Plot,
+    binding::{AxisInput, CategoryInput, ColumnsInput, NumericInput},
+    data::{AxisValues, Bounds},
+    kind,
+    plots::{BarInput, CoefficientInput, DumbbellEndpoints, HistogramInput},
+    stats::ErrorBar,
+    AdapterError, CategoryValues, NumericValues, Plot,
 };
 
 trait Slots {
@@ -138,8 +141,8 @@ impl PlotAdapter<'_, kind::Line> {
     /// Bind independently supplied lower/upper bounds, not a new interval estimator.
     pub fn band(
         mut self,
-        lower: impl crate::NumericSeriesInput,
-        upper: impl crate::NumericSeriesInput,
+        lower: impl crate::binding::NumericSeriesInput,
+        upper: impl crate::binding::NumericSeriesInput,
     ) -> std::result::Result<Self, AdapterError> {
         let native_lower = lower.native_slots();
         let native_upper = upper.native_slots();

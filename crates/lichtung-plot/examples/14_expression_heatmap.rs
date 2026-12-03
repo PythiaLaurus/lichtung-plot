@@ -7,8 +7,10 @@ mod gallery;
 mod output;
 
 use lichtung_plot::{
-    CategoryValues, ColorDomain, ColorStop, ContinuousColorScale, DivergingGradient, Labels,
-    NumericValues, OpaqueColor, Plot,
+    formatting::Labels,
+    scales::{ColorDomain, ColorStop, ContinuousColorScale, DivergingGradient},
+    style::OpaqueColor,
+    CategoryValues, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {

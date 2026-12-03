@@ -46,7 +46,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     pub fn png_with_options(
         &self,
         path: impl AsRef<Path>,
-        options: crate::PngOptions,
+        options: crate::output::PngOptions,
     ) -> Result<Output, Error> {
         self.render()?.png_with_options(path, options)
     }

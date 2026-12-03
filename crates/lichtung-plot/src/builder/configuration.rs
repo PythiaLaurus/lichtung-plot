@@ -1,4 +1,5 @@
 use super::Plot;
+use crate::formatting::Labels;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
 use crate::layout::AxisTick;
 use crate::spec::{
@@ -8,9 +9,10 @@ use crate::spec::{
     WaterfallLabels,
 };
 use crate::theme::Theme;
-use crate::Labels;
 use crate::{
-    BooleanValues, Bounds, CategoryValues, EstimateStatus, NumericFormat, Significance, SourceRows,
+    data::{Bounds, EstimateStatus, SourceRows},
+    elements::Significance,
+    BooleanValues, CategoryValues, NumericFormat,
 };
 
 impl<K: crate::kind::Marker> Plot<K> {
@@ -130,7 +132,10 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Configure significance typography independently of axis text.
     #[must_use]
-    pub const fn significance_mark_style(mut self, style: crate::SignificanceMarkStyle) -> Self
+    pub const fn significance_mark_style(
+        mut self,
+        style: crate::elements::SignificanceMarkStyle,
+    ) -> Self
     where
         K: crate::kind::SignificanceStyle,
     {
@@ -169,7 +174,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// calls replace only this instruction; theme attachment order is independent.
     /// Start and End are physical left and right after the owning content insets.
     /// ```
-    /// use lichtung_plot::{NumericValues, Plot, Theme, TextAlignment};
+    /// use lichtung_plot::{NumericValues, Plot, Theme, text::TextAlignment};
     /// let plot = Plot::scatter(
     ///     NumericValues::new("x", [1.0, 2.0]),
     ///     NumericValues::new("y", [2.0, 1.0]),
@@ -180,7 +185,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// # let _ = plot;
     /// ```
     #[must_use]
-    pub const fn title_alignment(mut self, alignment: crate::TextAlignment) -> Self {
+    pub const fn title_alignment(mut self, alignment: crate::text::TextAlignment) -> Self {
         self.description.title.edit_alignment(alignment);
         self
     }
@@ -191,7 +196,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// subtitle alignment, then the final effective title alignment. Omitting this
     /// call contributes no instruction; it does not bypass those lower owners.
     #[must_use]
-    pub const fn subtitle_alignment(mut self, alignment: crate::TextAlignment) -> Self {
+    pub const fn subtitle_alignment(mut self, alignment: crate::text::TextAlignment) -> Self {
         self.description.subtitle.edit_alignment(alignment);
         self
     }
@@ -243,12 +248,12 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Select eligible x category labels without removing categories or ticks.
     /// ```compile_fail
-    /// use lichtung_plot::{CategoryLabelSelection, NumericValues, Plot};
+    /// use lichtung_plot::{NumericValues, Plot, coordinates::CategoryLabelSelection};
     /// let _ = Plot::scatter(NumericValues::new("x",[1.0]),NumericValues::new("y",[1.0]))
     ///     .x_category_labels(CategoryLabelSelection::all());
     /// ```
     #[must_use]
-    pub fn x_category_labels(mut self, value: crate::CategoryLabelSelection) -> Self
+    pub fn x_category_labels(mut self, value: crate::coordinates::CategoryLabelSelection) -> Self
     where
         K: crate::kind::CategoricalX,
     {
@@ -258,7 +263,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Select eligible y category labels without removing categories or ticks.
     #[must_use]
-    pub fn y_category_labels(mut self, value: crate::CategoryLabelSelection) -> Self
+    pub fn y_category_labels(mut self, value: crate::coordinates::CategoryLabelSelection) -> Self
     where
         K: crate::kind::CategoricalY,
     {
@@ -316,7 +321,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// interval or count. The actual axis must be numeric; an interval must also
     /// match its linear/logarithmic scale. Mismatches reject before fonts.
     /// ```
-    /// use lichtung_plot::{NumericValues, Plot, TickGeneration};
+    /// use lichtung_plot::{NumericValues, Plot, coordinates::TickGeneration};
     /// let plot = Plot::scatter(NumericValues::new("x", [0.0, 10.0]),
     ///     NumericValues::new("y", [0.0, 4.0]))
     ///     .x_tick_generation(TickGeneration::target(5)?)
@@ -326,31 +331,31 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, Plot, TickGeneration};
+    /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
     /// fn categorical(plot: Plot<kind::Bar>, generation: TickGeneration) {
     ///     let _ = plot.x_tick_generation(generation);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{Plot, TickGeneration};
+    /// use lichtung_plot::{Plot, coordinates::TickGeneration};
     /// fn erased(plot: Plot, generation: TickGeneration) {
     ///     let _ = plot.x_tick_generation(generation);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, Plot, TickGeneration};
+    /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
     /// fn matrix(plot: Plot<kind::Matrix>, generation: TickGeneration) {
     ///     let _ = plot.x_tick_generation(generation);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, Plot, TickGeneration};
+    /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
     /// fn heatmap(plot: Plot<kind::Heatmap>, generation: TickGeneration) {
     ///     let _ = plot.x_tick_generation(generation);
     /// }
     /// ```
     #[must_use]
-    pub fn x_tick_generation(mut self, generation: crate::TickGeneration) -> Self
+    pub fn x_tick_generation(mut self, generation: crate::coordinates::TickGeneration) -> Self
     where
         K: crate::kind::NumericX,
     {
@@ -364,31 +369,31 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// existing sealed numeric-y families admit this instruction. Automatic resets
     /// any previous interval or count; actual categorical axes reject other choices.
     /// ```compile_fail
-    /// use lichtung_plot::{kind, Plot, TickGeneration};
+    /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
     /// fn categorical(plot: Plot<kind::Beeswarm>, generation: TickGeneration) {
     ///     let _ = plot.y_tick_generation(generation);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{Plot, TickGeneration};
+    /// use lichtung_plot::{Plot, coordinates::TickGeneration};
     /// fn erased(plot: Plot, generation: TickGeneration) {
     ///     let _ = plot.y_tick_generation(generation);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, Plot, TickGeneration};
+    /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
     /// fn matrix(plot: Plot<kind::Matrix>, generation: TickGeneration) {
     ///     let _ = plot.y_tick_generation(generation);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, Plot, TickGeneration};
+    /// use lichtung_plot::{kind, Plot, coordinates::TickGeneration};
     /// fn heatmap(plot: Plot<kind::Heatmap>, generation: TickGeneration) {
     ///     let _ = plot.y_tick_generation(generation);
     /// }
     /// ```
     #[must_use]
-    pub fn y_tick_generation(mut self, generation: crate::TickGeneration) -> Self
+    pub fn y_tick_generation(mut self, generation: crate::coordinates::TickGeneration) -> Self
     where
         K: crate::kind::NumericY,
     {
@@ -443,7 +448,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Set the primary categorical display order.
     ///
-    /// Passing [`crate::ValueSort`] selects value-derived ordering after the
+    /// Passing [`crate::coordinates::ValueSort`] selects value-derived ordering after the
     /// supported plot family has prepared one scalar value per category. This
     /// option is supported by bar families and point-interval plots; heatmaps
     /// use [`Self::x_category_order`] and [`Self::y_category_order`].
@@ -528,25 +533,25 @@ impl<K: crate::kind::Marker> Plot<K> {
     ///
     /// The retired map-only setter is unavailable:
     /// ```compile_fail
-    /// use lichtung_plot::{kind, CategoricalColorScale, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::CategoricalColorScale};
     /// fn old_setter(plot: Plot<kind::Scatter>, scale: CategoricalColorScale) {
     ///     let _ = plot.categorical_colors(scale);
     /// }
     /// ```
     /// This attachment is not an accent-only or erased-family capability:
     /// ```compile_fail
-    /// use lichtung_plot::{kind, CategoricalColorScale, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::CategoricalColorScale};
     /// fn wrong_family(plot: Plot<kind::Regression>, scale: CategoricalColorScale) {
     ///     let _ = plot.categorical_color_scale(scale);
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{CategoricalColorScale, Plot};
+    /// use lichtung_plot::{Plot, scales::CategoricalColorScale};
     /// fn erased(plot: Plot, scale: CategoricalColorScale) {
     ///     let _ = plot.categorical_color_scale(scale);
     /// }
     /// ```
-    pub fn categorical_color_scale(mut self, scale: crate::CategoricalColorScale) -> Self
+    pub fn categorical_color_scale(mut self, scale: crate::scales::CategoricalColorScale) -> Self
     where
         K: crate::kind::CategoricalScale,
     {
@@ -571,12 +576,12 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     /// ```compile_fail
-    /// use lichtung_plot::{kind, ContinuousColorScale, Plot};
+    /// use lichtung_plot::{kind, Plot, scales::ContinuousColorScale};
     /// fn old_selector(plot: Plot<kind::Heatmap>, scale: ContinuousColorScale) {
     ///     let _ = plot.scale(scale);
     /// }
     /// ```
-    pub fn continuous_color_scale(mut self, scale: crate::ContinuousColorScale) -> Self
+    pub fn continuous_color_scale(mut self, scale: crate::scales::ContinuousColorScale) -> Self
     where
         K: crate::kind::ContinuousColor,
     {
@@ -731,9 +736,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// This changes only section semantics, independently of theme, labels,
     /// visibility, placement and sizing. Facets use this owning Plot selection.
     /// Canvas Shared uses its own selection; PerPlot uses each Plot's value.
-    /// See [`crate::LegendComposition::Separate`] for truthful factorization.
+    /// See [`crate::guides::LegendComposition::Separate`] for truthful factorization.
     /// ```
-    /// use lichtung_plot::{CategoryValues, LegendComposition, NumericValues, Plot};
+    /// use lichtung_plot::{CategoryValues, NumericValues, Plot, guides::LegendComposition};
     /// let plot = Plot::scatter(NumericValues::new("x", [0.0, 1.0]),
     ///     NumericValues::new("y", [1.0, 0.0]))
     ///     .hue(CategoryValues::new("cohort", ["control", "treated"])?)
@@ -743,11 +748,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// ```
     /// All exact families can explain declared alpha. Erased plots do not expose this setter:
     /// ```compile_fail
-    /// use lichtung_plot::{LegendComposition, Plot};
+    /// use lichtung_plot::{Plot, guides::LegendComposition};
     /// fn erased(plot: Plot) { let _ = plot.legend_composition(LegendComposition::Separate); }
     /// ```
     #[must_use]
-    pub const fn legend_composition(mut self, composition: crate::LegendComposition) -> Self
+    pub const fn legend_composition(mut self, composition: crate::guides::LegendComposition) -> Self
     where
         K: crate::kind::Legend,
     {

@@ -59,7 +59,7 @@ impl Scope {
         slot: usize,
         address: crate::layout::ComponentAddress,
         rows: RowSelection,
-        facet: Option<&crate::FacetCell>,
+        facet: Option<&crate::layout::FacetCell>,
         render_name: Option<String>,
     ) -> Result<Self, Error> {
         let numeric_owner = crate::numeric::context::OwnerInfo::for_source(source, facet)?;
@@ -175,7 +175,7 @@ pub(crate) fn discrete_guide_use(
     registered: Option<&PlotRegistration<'_>>,
 ) -> crate::decorations::legend::discrete::scoped::GuideUse {
     use crate::decorations::legend::discrete::scoped::GuideUse;
-    if source.legend_policy_spec() == crate::LegendPolicy::Hidden {
+    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
         GuideUse::Hidden
     } else {
         registered.map_or(GuideUse::Local, |registered| {
@@ -189,7 +189,7 @@ pub(crate) fn continuous_guide_use(
     registered: Option<&PlotRegistration<'_>>,
 ) -> crate::decorations::legend::discrete::scoped::GuideUse {
     use crate::decorations::legend::discrete::scoped::GuideUse;
-    if source.legend_policy_spec() == crate::LegendPolicy::Hidden {
+    if source.legend_policy_spec() == crate::guides::LegendPolicy::Hidden {
         GuideUse::Hidden
     } else {
         registered.map_or(GuideUse::Local, |registered| {
@@ -202,11 +202,11 @@ pub(crate) fn continuous_guide_use(
 pub(crate) fn legend_policy(
     source: &PlotDescription,
     registered: Option<&PlotRegistration<'_>>,
-) -> crate::LegendPolicy {
+) -> crate::guides::LegendPolicy {
     if discrete_guide_use(source, registered)
         == crate::decorations::legend::discrete::scoped::GuideUse::Hidden
     {
-        crate::LegendPolicy::Hidden
+        crate::guides::LegendPolicy::Hidden
     } else {
         source.legend_policy_spec()
     }
@@ -226,14 +226,15 @@ pub(crate) fn line_condition_levels<'v>(
     registered: Option<&'v PlotRegistration<'_>>,
 ) -> Option<&'v [String]> {
     let registered = registered?;
-    (registered.source.kind() == crate::PlotKind::Trajectory && registered.source.has_facets())
-        .then(|| {
-            registered
-                .axes
-                .categories(0)
-                .map(|categories| categories.raw.as_slice())
-        })
-        .flatten()
+    (registered.source.kind() == crate::plots::PlotKind::Trajectory
+        && registered.source.has_facets())
+    .then(|| {
+        registered
+            .axes
+            .categories(0)
+            .map(|categories| categories.raw.as_slice())
+    })
+    .flatten()
 }
 
 /// The original optional global operand, not a family's mandatory local order.
@@ -256,18 +257,19 @@ fn composed_groups<'v>(
     use crate::data::category::CategoryOrderRef;
     if matches!(
         source.kind(),
-        crate::PlotKind::Bar
-            | crate::PlotKind::HorizontalBar
-            | crate::PlotKind::StackedBar
-            | crate::PlotKind::StackedHorizontalBar
-            | crate::PlotKind::Boxplot
-            | crate::PlotKind::Violin
-            | crate::PlotKind::Raincloud
+        crate::plots::PlotKind::Bar
+            | crate::plots::PlotKind::HorizontalBar
+            | crate::plots::PlotKind::StackedBar
+            | crate::plots::PlotKind::StackedHorizontalBar
+            | crate::plots::PlotKind::Boxplot
+            | crate::plots::PlotKind::Violin
+            | crate::plots::PlotKind::Raincloud
     ) && (!source.has_facets() || source.group_col().is_none())
     {
         return None;
     }
-    if source.kind() == crate::PlotKind::Interaction && source.hue_dimension_key().is_none() {
+    if source.kind() == crate::plots::PlotKind::Interaction && source.hue_dimension_key().is_none()
+    {
         if let Some(parent) = binding.and_then(|binding| binding.parent.as_deref()) {
             return Some(CategoryOrderRef::Keys(parent));
         }
@@ -305,7 +307,7 @@ impl std::fmt::Debug for PlotRegistration<'_> {
 }
 
 impl<'src> PlotRegistration<'src> {
-    pub(crate) const fn kind(&self) -> crate::PlotKind {
+    pub(crate) const fn kind(&self) -> crate::plots::PlotKind {
         self.source.kind()
     }
 
@@ -395,7 +397,7 @@ impl<'src> PlotRegistrationBuild<'src> {
         &mut self,
         domain: std::sync::Arc<crate::data::category::CategoryDomain>,
     ) {
-        if !(self.source.kind() == crate::PlotKind::Interaction
+        if !(self.source.kind() == crate::plots::PlotKind::Interaction
             && self.source.hue_dimension_key().is_none())
         {
             self.parent_orders.hues = Some(std::sync::Arc::clone(&domain));
@@ -524,7 +526,7 @@ impl<'src> PlotRegistryBuilder<'src> {
 pub(crate) enum PreparedFamily {
     Scatter(crate::plots::scatter::PreparedScatter),
     Line {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         marks: crate::plots::line::PreparedLine,
     },
     Histogram(crate::plots::histogram::HistogramSemantics),
@@ -532,17 +534,17 @@ pub(crate) enum PreparedFamily {
     Qq(crate::plots::qq::PreparedQq),
     Regression(crate::plots::regression::PreparedRegression),
     Bars {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         mode: crate::plots::bar_data::BarMode,
         marks: crate::plots::bar_data::PreparedBars,
     },
     Estimate {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         marks: crate::plots::interval_estimate::PreparedEstimate,
     },
     Dumbbell(crate::plots::dumbbell::DumbbellData),
     Distribution {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         marks: crate::plots::categorical_distribution::PreparedDistribution,
     },
     Interaction(crate::plots::interaction::PreparedInteraction),
@@ -579,7 +581,7 @@ impl PreparedFamily {
         }
     }
 
-    pub(crate) const fn kind(&self) -> crate::PlotKind {
+    pub(crate) const fn kind(&self) -> crate::plots::PlotKind {
         self.as_ref().kind()
     }
 }
@@ -588,7 +590,7 @@ impl PreparedFamily {
 pub(crate) enum FamilyRef<'v> {
     Scatter(&'v crate::plots::scatter::PreparedScatter),
     Line {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         marks: &'v crate::plots::line::PreparedLine,
     },
     Histogram(&'v crate::plots::histogram::HistogramSemantics),
@@ -596,17 +598,17 @@ pub(crate) enum FamilyRef<'v> {
     Qq(&'v crate::plots::qq::PreparedQq),
     Regression(&'v crate::plots::regression::PreparedRegression),
     Bars {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         mode: crate::plots::bar_data::BarMode,
         marks: &'v crate::plots::bar_data::PreparedBars,
     },
     Estimate {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         marks: &'v crate::plots::interval_estimate::PreparedEstimate,
     },
     Dumbbell(&'v crate::plots::dumbbell::DumbbellData),
     Distribution {
-        kind: crate::PlotKind,
+        kind: crate::plots::PlotKind,
         marks: &'v crate::plots::categorical_distribution::PreparedDistribution,
     },
     Interaction(&'v crate::plots::interaction::PreparedInteraction),
@@ -625,24 +627,24 @@ impl<'v> FamilyRef<'v> {
             _ => None,
         }
     }
-    pub(crate) const fn kind(self) -> crate::PlotKind {
+    pub(crate) const fn kind(self) -> crate::plots::PlotKind {
         match self {
-            Self::Scatter(_) => crate::PlotKind::Scatter,
-            Self::Histogram(_) => crate::PlotKind::Histogram,
-            Self::Density(_) => crate::PlotKind::Density,
-            Self::Qq(_) => crate::PlotKind::Qq,
-            Self::Regression(_) => crate::PlotKind::Regression,
+            Self::Scatter(_) => crate::plots::PlotKind::Scatter,
+            Self::Histogram(_) => crate::plots::PlotKind::Histogram,
+            Self::Density(_) => crate::plots::PlotKind::Density,
+            Self::Qq(_) => crate::plots::PlotKind::Qq,
+            Self::Regression(_) => crate::plots::PlotKind::Regression,
             Self::Line { kind, .. }
             | Self::Bars { kind, .. }
             | Self::Estimate { kind, .. }
             | Self::Distribution { kind, .. } => kind,
-            Self::Dumbbell(_) => crate::PlotKind::Dumbbell,
-            Self::Interaction(_) => crate::PlotKind::Interaction,
-            Self::Heatmap(_) => crate::PlotKind::Heatmap,
-            Self::Beeswarm(_) => crate::PlotKind::Beeswarm,
-            Self::Waterfall(_) => crate::PlotKind::Waterfall,
-            Self::Marginal(_) => crate::PlotKind::Marginal,
-            Self::Matrix(_) => crate::PlotKind::Matrix,
+            Self::Dumbbell(_) => crate::plots::PlotKind::Dumbbell,
+            Self::Interaction(_) => crate::plots::PlotKind::Interaction,
+            Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
+            Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,
+            Self::Waterfall(_) => crate::plots::PlotKind::Waterfall,
+            Self::Marginal(_) => crate::plots::PlotKind::Marginal,
+            Self::Matrix(_) => crate::plots::PlotKind::Matrix,
         }
     }
 }
@@ -656,14 +658,14 @@ pub(crate) enum FacetRole {
 
 #[derive(Clone, Copy)]
 pub(crate) struct FacetSelector<'src, 'op> {
-    schema: &'src crate::FacetSpec,
-    levels: &'op crate::FacetCell,
+    schema: &'src crate::layout::FacetSpec,
+    levels: &'op crate::layout::FacetCell,
 }
 
 impl<'src, 'op> FacetSelector<'src, 'op> {
     pub(crate) fn checked(
-        schema: &'src crate::FacetSpec,
-        levels: &'op crate::FacetCell,
+        schema: &'src crate::layout::FacetSpec,
+        levels: &'op crate::layout::FacetCell,
     ) -> Result<Self, Error> {
         let dimensions = schema.values().count();
         if dimensions != levels.dimensions() {

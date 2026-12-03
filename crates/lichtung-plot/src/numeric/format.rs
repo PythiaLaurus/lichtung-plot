@@ -82,7 +82,7 @@ impl NumericPrecision {
 /// zero, absent affixes, preserved negative zero and retained trailing zeros.
 ///
 /// ```
-/// use lichtung_plot::{NumericFormat, NumericNotation, NumericPrecision, NumericValues, Plot};
+/// use lichtung_plot::{NumericFormat, NumericValues, Plot, formatting::{NumericNotation, NumericPrecision}};
 /// let percent = NumericFormat::new(NumericNotation::Decimal, NumericPrecision::Fractional(1))?
 ///     .decimal_scale(2)?
 ///     .suffix("%")?;

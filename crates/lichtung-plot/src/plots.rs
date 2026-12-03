@@ -1,30 +1,33 @@
-//! Concrete plot implementations, one per `PlotKind` variant.
-//! Each submodule exposes a `pub fn render(chart, backend)` free
-//! function with the same signature, dispatched to by
-//! `Plot::render_with_kind`.
+//! Plot-family identities, scientific inputs and plot-specific configuration.
 
-// Phase 1: scatter, bar (with CI), boxplot.
-pub mod bar;
+pub(crate) mod bar;
 pub(crate) mod bar_data;
-pub mod boxplot;
+pub(crate) mod beeswarm;
+pub(crate) mod boxplot;
 pub(crate) mod categorical_distribution;
-pub mod density;
+pub(crate) mod density;
 pub(crate) mod distribution_sample;
-pub mod dumbbell;
-pub mod heatmap;
-pub mod histogram;
-pub mod horizontal_bar;
-pub mod scatter;
-// Phase 3: violin (KDE + box overlay), regression, marginal, matrix.
-pub mod beeswarm;
-pub mod interaction;
+pub(crate) mod dumbbell;
+pub(crate) mod heatmap;
+pub(crate) mod histogram;
+pub(crate) mod horizontal_bar;
+pub(crate) mod interaction;
 pub(crate) mod interval_estimate;
-pub mod line;
-pub mod marginal;
-pub mod matrix;
-pub mod point_interval;
-pub mod qq;
-pub mod regression;
+pub(crate) mod line;
+pub(crate) mod marginal;
+pub(crate) mod matrix;
+pub(crate) mod point_interval;
+pub(crate) mod qq;
+pub(crate) mod regression;
+pub(crate) mod scatter;
 pub(crate) mod shared_x;
-pub mod violin;
-pub mod waterfall;
+pub(crate) mod violin;
+pub(crate) mod waterfall;
+
+pub use crate::geometry::{HistogramGeometry, RaincloudGeometry};
+pub use crate::input::{HistogramInput, RaincloudInput};
+pub use crate::spec::{
+    BarInput, BarSamples, BarSpacing, CoefficientInput, DumbbellEndpoints, HeatmapAnnotations,
+    HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, HistogramKde, InteractionStyle,
+    LabelEndpoints, LinePathStyle, PlotKind, QqLine, RawOverlay, WaterfallLabels,
+};

@@ -5,8 +5,8 @@
 mod output;
 
 use lichtung_plot::{
-    Canvas, NumericFormat, NumericValues, Plot, TickGeneration, TickRequirement, TickSingleton,
-    TickSpace,
+    coordinates::{TickGeneration, TickRequirement, TickSingleton, TickSpace},
+    Canvas, NumericFormat, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {
@@ -75,13 +75,13 @@ fn geometric(ratio: f64) -> lichtung_plot::Result<Plot<lichtung_plot::kind::Fore
     Ok(Plot::forest(
         lichtung_plot::CategoryValues::new("term", ["ratio"])?,
         NumericValues::new("estimate", [8.0]),
-        lichtung_plot::Bounds::new(
+        lichtung_plot::data::Bounds::new(
             NumericValues::new("lower", [4.0]),
             NumericValues::new("upper", [16.0]),
         ),
         1.0,
     )
-    .scale(lichtung_plot::AxisScale::Log10)
+    .scale(lichtung_plot::coordinates::AxisScale::Log10)
     .x_limits(1.0, 64.0)
     .x_tick_generation(TickGeneration::multiplicative(
         1.0,

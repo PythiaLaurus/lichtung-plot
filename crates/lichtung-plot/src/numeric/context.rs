@@ -4,12 +4,16 @@ use super::format::NumericFormat;
 use super::prefixes::selection::SelectedScale;
 use super::set::FormattedSet;
 use crate::{
-    AxisScale, FacetCell, NumericFactor, NumericLocale, NumericRate, NumericUnit, PlotKind, Result,
-    Text,
+    coordinates::AxisScale,
+    formatting::{NumericFactor, NumericLocale, NumericRate, NumericUnit},
+    layout::FacetCell,
+    plots::PlotKind,
+    Result, Text,
 };
 
 /// Scientific coordinate axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CoordinateAxis {
     /// Horizontal coordinate.
     X,
@@ -18,6 +22,7 @@ pub enum CoordinateAxis {
 }
 /// Complete numeric consumer, independent of its selected typography.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NumericRole {
     /// Horizontal ticks.
     XAxis,
@@ -53,6 +58,7 @@ pub enum NumericRangeOrigin {
 
 /// Exact operand representation, retaining binary64 source bits and power exponents.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub enum NumericOperand<'a> {
     /// The represented finite ordinary operand.
     Binary64(f64),
@@ -74,6 +80,7 @@ pub enum NumericOperand<'a> {
 
 /// Raw semantic identity, before display aliases.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum NumericIdentity<'a> {
     /// A generated position in its original complete source order.
     Tick {
@@ -306,7 +313,7 @@ pub(crate) struct ContextInfo {
     pub(crate) purpose: NumericPurpose,
     pub(crate) values: Vec<ContextValue>,
     pub(crate) domain: Option<DomainInfo>,
-    pub(crate) generation: Option<crate::TickGeneration>,
+    pub(crate) generation: Option<crate::coordinates::TickGeneration>,
     pub(crate) window: Option<[(u64, u64); 2]>,
 }
 

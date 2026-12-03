@@ -1,7 +1,7 @@
 //! Prepared axis sources own scientific coordinates, not authored policies.
 
 use crate::layout::{AuthoredAxisSpec, AxisSide, AxisTick, RangePolicy, RangeProvenance};
-use crate::{AxisScale, Error, Text};
+use crate::{coordinates::AxisScale, Error, Text};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DisplayExtent {
@@ -268,7 +268,7 @@ pub(crate) fn prepare_axis_source(
             } else {
                 AxisSpace::Continuous(
                     if matches!(slot, AxisSlot::Pair(AxisSide::Bottom))
-                        && build.source.kind() == crate::PlotKind::Forest
+                        && build.source.kind() == crate::plots::PlotKind::Forest
                     {
                         build.source.axis_scale_spec()
                     } else {

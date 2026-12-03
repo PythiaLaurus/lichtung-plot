@@ -16,7 +16,7 @@ use crate::spec::{LinePathStyle, PlotMeasureContext};
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
-use crate::{Error, PlotKind};
+use crate::{plots::PlotKind, Error};
 
 #[cfg(test)]
 mod tests;

@@ -9,7 +9,10 @@ pub(crate) struct TextTrial<'a> {
     pub(crate) size_trace:
         Option<&'a std::sync::Arc<crate::layout::text::font_fit::stability::Stability>>,
     pub(crate) height: Option<i64>,
-    pub(crate) padding: Option<&'a (crate::RelativeSpacing, crate::RelativeSpacing)>,
+    pub(crate) padding: Option<&'a (
+        crate::layout::RelativeSpacing,
+        crate::layout::RelativeSpacing,
+    )>,
 }
 
 #[derive(Debug, Clone, Copy)]

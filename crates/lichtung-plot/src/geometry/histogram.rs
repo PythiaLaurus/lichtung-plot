@@ -1,5 +1,5 @@
 use super::{aligned, dimension, finite};
-use crate::{Error, HistogramGeometry, NumericValues};
+use crate::{plots::HistogramGeometry, Error, NumericValues};
 
 const MAX_BINS: usize = 1_000_000;
 const MAX_KDE_POINTS: usize = 2_048;

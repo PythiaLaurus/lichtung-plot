@@ -10,7 +10,8 @@ use crate::decorations::legend::source::{LineRole, PointRole};
 use crate::decorations::legend::GuideSourceKey;
 use crate::layout::interior::MeasuredCoordinateMarks;
 use crate::render::backend::{Backend, LineStyle, Point2D, PointStyle};
-use crate::spec::{LinePattern, PlotMeasureContext, PointShape};
+use crate::spec::PlotMeasureContext;
+use crate::style::{LinePattern, PointShape};
 use crate::theme::CategoryColors;
 use crate::Error;
 
@@ -189,7 +190,7 @@ impl PreparedInteraction {
                     .get_data_lines()
                     .get_interaction_connector()
                     .backend_style((0, 0, 0));
-                line.pattern = trace.style.line_pattern.stroke_pattern();
+                line.pattern = trace.style.line_pattern;
                 guide.line(
                     AlphaGlyphRole::Line,
                     AlphaUnitKind::Series,
@@ -288,7 +289,7 @@ impl PreparedInteraction {
                 .get_data_lines()
                 .get_interaction_connector()
                 .backend_style(color);
-            line.pattern = trace.style.line_pattern.stroke_pattern();
+            line.pattern = trace.style.line_pattern;
             let mapped_styles = chart.interaction_styles_spec().is_some();
             let mut key = GuideSourceKey::collective(identity, chart, mapped_styles)?;
             if chart.markers_visible() {
@@ -610,7 +611,7 @@ pub(crate) fn measure_marks(
             .get_data_lines()
             .get_interaction_connector()
             .backend_style(color);
-        line.pattern = trace.style.line_pattern.stroke_pattern();
+        line.pattern = trace.style.line_pattern;
         let line = line_style(trace.line_alpha, line);
         let mut selected = TracePayload {
             intervals: Vec::new(),

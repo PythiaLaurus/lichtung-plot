@@ -5,7 +5,7 @@ use crate::layout::{
     PixelRect,
 };
 use crate::text::layout::VisibilityProgram;
-use crate::{TextFailure, TextVisibility};
+use crate::text::{TextFailure, TextVisibility};
 
 pub(crate) struct Candidate {
     pub(crate) index: usize,
@@ -122,7 +122,7 @@ pub(crate) fn require_nonoverlap(
     for index in 0..plans.len() {
         let allows = |plan: &super::ResolvedTextPlan| {
             plan.request.as_ref().is_some_and(|request| {
-                request.instructions().overlap == Some(crate::TextOverlap::Allow)
+                request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
             })
         };
         if allows(&plans[index].plan) {

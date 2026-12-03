@@ -7,50 +7,50 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use super::{callbacks, core, is_omitted, native_error, omitted, PyTickGeneration};
 
-fn space(value: &str) -> PyResult<core::TickSpace> {
+fn space(value: &str) -> PyResult<core::coordinates::TickSpace> {
     match value {
-        "data" => Ok(core::TickSpace::Data),
-        "scale" => Ok(core::TickSpace::Scale),
+        "data" => Ok(core::coordinates::TickSpace::Data),
+        "scale" => Ok(core::coordinates::TickSpace::Scale),
         _ => Err(PyValueError::new_err("space must be 'data' or 'scale'")),
     }
 }
 
-fn space_name(value: core::TickSpace) -> &'static str {
+fn space_name(value: core::coordinates::TickSpace) -> &'static str {
     match value {
-        core::TickSpace::Data => "data",
-        core::TickSpace::Scale => "scale",
+        core::coordinates::TickSpace::Data => "data",
+        core::coordinates::TickSpace::Scale => "scale",
     }
 }
 
-fn requirement(value: &str) -> PyResult<core::TickRequirement> {
+fn requirement(value: &str) -> PyResult<core::coordinates::TickRequirement> {
     match value {
-        "fixed" => Ok(core::TickRequirement::Fixed),
-        "preferred" => Ok(core::TickRequirement::Preferred),
+        "fixed" => Ok(core::coordinates::TickRequirement::Fixed),
+        "preferred" => Ok(core::coordinates::TickRequirement::Preferred),
         _ => Err(PyValueError::new_err(
             "requirement must be 'fixed' or 'preferred'",
         )),
     }
 }
 
-fn requirement_name(value: core::TickRequirement) -> &'static str {
+fn requirement_name(value: core::coordinates::TickRequirement) -> &'static str {
     match value {
-        core::TickRequirement::Fixed => "fixed",
-        core::TickRequirement::Preferred => "preferred",
+        core::coordinates::TickRequirement::Fixed => "fixed",
+        core::coordinates::TickRequirement::Preferred => "preferred",
     }
 }
 
-fn singleton(value: &Bound<'_, PyAny>) -> PyResult<core::TickSingleton> {
+fn singleton(value: &Bound<'_, PyAny>) -> PyResult<core::coordinates::TickSingleton> {
     if value.is_instance_of::<PyString>() {
         match value.extract::<&str>()? {
-            "lower" => Ok(core::TickSingleton::Lower),
-            "midpoint" => Ok(core::TickSingleton::Midpoint),
-            "upper" => Ok(core::TickSingleton::Upper),
+            "lower" => Ok(core::coordinates::TickSingleton::Lower),
+            "midpoint" => Ok(core::coordinates::TickSingleton::Midpoint),
+            "upper" => Ok(core::coordinates::TickSingleton::Upper),
             _ => Err(PyValueError::new_err(
                 "singleton must be 'lower', 'midpoint', 'upper', or a numeric position",
             )),
         }
     } else {
-        Ok(core::TickSingleton::Position(value.extract()?))
+        Ok(core::coordinates::TickSingleton::Position(value.extract()?))
     }
 }
 
@@ -61,7 +61,7 @@ type MultiplicativeParameters = (f64, f64, &'static str);
 impl PyTickGeneration {
     #[new]
     fn new() -> Self {
-        Self::plain(core::TickGeneration::automatic())
+        Self::plain(core::coordinates::TickGeneration::automatic())
     }
 
     #[staticmethod]
@@ -71,14 +71,14 @@ impl PyTickGeneration {
 
     #[staticmethod]
     fn additive(step: f64) -> PyResult<Self> {
-        core::TickGeneration::additive(step)
+        core::coordinates::TickGeneration::additive(step)
             .map(Self::plain)
             .map_err(native_error)
     }
 
     #[staticmethod]
     fn log10_decades(decades: u32) -> PyResult<Self> {
-        core::TickGeneration::log10_decades(decades)
+        core::coordinates::TickGeneration::log10_decades(decades)
             .map(Self::plain)
             .map_err(native_error)
     }
@@ -86,7 +86,7 @@ impl PyTickGeneration {
     #[staticmethod]
     #[pyo3(signature = (step, origin, *, space, requirement))]
     fn interval(step: f64, origin: f64, space: &str, requirement: &str) -> PyResult<Self> {
-        core::TickGeneration::interval(
+        core::coordinates::TickGeneration::interval(
             step,
             origin,
             self::space(space)?,
@@ -99,21 +99,25 @@ impl PyTickGeneration {
     #[staticmethod]
     #[pyo3(signature = (anchor, ratio, *, requirement))]
     fn multiplicative(anchor: f64, ratio: f64, requirement: &str) -> PyResult<Self> {
-        core::TickGeneration::multiplicative(anchor, ratio, self::requirement(requirement)?)
-            .map(Self::plain)
-            .map_err(native_error)
+        core::coordinates::TickGeneration::multiplicative(
+            anchor,
+            ratio,
+            self::requirement(requirement)?,
+        )
+        .map(Self::plain)
+        .map_err(native_error)
     }
 
     #[staticmethod]
     fn target(count: usize) -> PyResult<Self> {
-        core::TickGeneration::target(count)
+        core::coordinates::TickGeneration::target(count)
             .map(Self::plain)
             .map_err(native_error)
     }
 
     #[staticmethod]
     fn maximum(count: usize) -> PyResult<Self> {
-        core::TickGeneration::maximum(count)
+        core::coordinates::TickGeneration::maximum(count)
             .map(Self::plain)
             .map_err(native_error)
     }
@@ -128,7 +132,7 @@ impl PyTickGeneration {
         singleton: Py<PyAny>,
     ) -> PyResult<Self> {
         let singleton = &singleton.into_bound(py);
-        let mut native = core::TickGeneration::exact_count(count, self::space(space)?);
+        let mut native = core::coordinates::TickGeneration::exact_count(count, self::space(space)?);
         if !is_omitted(singleton) {
             native = native
                 .singleton(self::singleton(singleton)?)

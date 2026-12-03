@@ -181,7 +181,7 @@ impl PlotDescription {
 
     fn validate_faceted_heatmap_category_orders(
         &self,
-        rows: Option<&crate::SourceRows>,
+        rows: Option<&crate::data::SourceRows>,
     ) -> Result<(), Error> {
         let x_column = self
             .x_col()

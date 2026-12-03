@@ -1303,21 +1303,21 @@ owner_api! {
     fn point_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(PointAlpha, native, plot =>
-                plot.point_alpha(core::AlphaEncoding::theme()))
+                plot.point_alpha(core::scales::AlphaEncoding::theme()))
         })
     }
 
     fn line_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(LineAlpha, native, plot =>
-                plot.line_alpha(core::AlphaEncoding::theme()))
+                plot.line_alpha(core::scales::AlphaEncoding::theme()))
         })
     }
 
     fn fill_alpha_theme(slf: &Bound<'_, Self>) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(FillAlpha, native, plot =>
-                plot.fill_alpha(core::AlphaEncoding::theme()))
+                plot.fill_alpha(core::scales::AlphaEncoding::theme()))
         })
     }
 
@@ -1357,7 +1357,7 @@ owner_api! {
         let native_right_color = right_color.native;
         drop(left_color);
         drop(right_color);
-        let endpoints = core::DumbbellEndpoints::new(
+        let endpoints = core::plots::DumbbellEndpoints::new(
             left_label, native_left_color, right_label, native_right_color,
         ).map_err(crate::native_error)?;
         let prepared = input::dumbbell(data, input::DumbbellArgs {
@@ -1580,10 +1580,10 @@ owner_api! {
 
     fn facet_scales(slf: &Bound<'_, Self>, scales: &str) -> PyResult<()> {
         let scales = match scales {
-            "fixed" => core::FacetScales::Fixed,
-            "free_x" => core::FacetScales::FreeX,
-            "free_y" => core::FacetScales::FreeY,
-            "free" => core::FacetScales::Free,
+            "fixed" => core::layout::FacetScales::Fixed,
+            "free_x" => core::layout::FacetScales::FreeX,
+            "free_y" => core::layout::FacetScales::FreeY,
+            "free" => core::layout::FacetScales::Free,
             _ => return Err(PyValueError::new_err("invalid facet scales")),
         };
         Self::prepare_input(slf, |native, roots| {
@@ -1790,9 +1790,9 @@ owner_api! {
         let count_present = !count.is(unset);
         let width_present = !width.is(unset);
         let bins = match (count_present, width_present) {
-            (false, false) => core::HistogramBins::Auto,
-            (true, false) => core::HistogramBins::Count(count.extract()?),
-            (false, true) => core::HistogramBins::Width(width.extract()?),
+            (false, false) => core::stats::HistogramBins::Auto,
+            (true, false) => core::stats::HistogramBins::Count(count.extract()?),
+            (false, true) => core::stats::HistogramBins::Width(width.extract()?),
             (true, true) => return Err(PyTypeError::new_err(
                 "histogram count and width are mutually exclusive",
             )),
@@ -1811,8 +1811,8 @@ owner_api! {
 
     fn composite(slf: &Bound<'_, Self>, composite: &str) -> PyResult<()> {
         let composite = match composite {
-            "histogram_only" => core::HistogramComposite::HistogramOnly,
-            "kde_and_rug" => core::HistogramComposite::KdeAndRug(core::HistogramKde::Internal),
+            "histogram_only" => core::plots::HistogramComposite::HistogramOnly,
+            "kde_and_rug" => core::plots::HistogramComposite::KdeAndRug(core::plots::HistogramKde::Internal),
             _ => return Err(PyValueError::new_err(
                 "composite must be 'histogram_only' or 'kde_and_rug'",
             )),
@@ -1863,12 +1863,12 @@ owner_api! {
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let layout = match layout {
-            "cartesian" if diagonal.is(unset) => core::HeatmapLayout::Cartesian,
+            "cartesian" if diagonal.is(unset) => core::plots::HeatmapLayout::Cartesian,
             "cartesian" => return Err(PyTypeError::new_err(
                 "cartesian layout does not accept diagonal",
             )),
-            "lower_triangle" => core::HeatmapLayout::LowerTriangle { diagonal: diagonal.extract()? },
-            "upper_triangle" => core::HeatmapLayout::UpperTriangle { diagonal: diagonal.extract()? },
+            "lower_triangle" => core::plots::HeatmapLayout::LowerTriangle { diagonal: diagonal.extract()? },
+            "upper_triangle" => core::plots::HeatmapLayout::UpperTriangle { diagonal: diagonal.extract()? },
             _ => return Err(PyValueError::new_err("invalid heatmap layout")),
         };
         Self::update(slf, |native| {
@@ -1881,12 +1881,12 @@ owner_api! {
             if annotations.extract::<&str>()? != "hidden" {
                 return Err(PyValueError::new_err("annotations string must be 'hidden'"));
             }
-            (core::HeatmapAnnotations::Hidden, Vec::new())
+            (core::plots::HeatmapAnnotations::Hidden, Vec::new())
         } else {
             let format = annotations.extract::<PyRef<'_, PyNumericFormat>>()?;
             let (native, roots) = format.snapshot(slf.py())?;
             drop(format);
-            (core::HeatmapAnnotations::Values(native), roots)
+            (core::plots::HeatmapAnnotations::Values(native), roots)
         };
         Self::update_callback(slf, CallbackSlot::HeatmapValues, roots, |native| {
             map_capability!(Heatmap, native, plot => plot.annotations(annotations))
@@ -1902,7 +1902,7 @@ owner_api! {
         unset: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let text = values::text_intent(text, style, layout, unset)?.native;
-        let annotation = core::HeatmapNullRowAnnotation::new(row_label, text)
+        let annotation = core::plots::HeatmapNullRowAnnotation::new(row_label, text)
             .map_err(crate::native_error)?;
         Self::update(slf, |native| {
             map_capability!(Heatmap, native, plot => plot.heatmap_null_row_annotation(annotation))
@@ -1917,7 +1917,7 @@ owner_api! {
     ) -> PyResult<()> {
         let base = values::text_intent(base, unset, unset, unset)?.native;
         let terminal = values::text_intent(terminal, unset, unset, unset)?.native;
-        let labels = core::WaterfallLabels::new(base, terminal).map_err(crate::native_error)?;
+        let labels = core::plots::WaterfallLabels::new(base, terminal).map_err(crate::native_error)?;
         Self::update(slf, |native| {
             map_capability!(Waterfall, native, plot => plot.total_labels(labels))
         })
@@ -1928,9 +1928,9 @@ owner_api! {
     ) -> PyResult<()> {
         let native_color = color.native;
         drop(color);
-        let style = core::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
+        let style = core::elements::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
             .map_err(crate::native_error)?;
-        let guide = core::GuideSpec::horizontal(y, style);
+        let guide = core::elements::GuideSpec::horizontal(y, style);
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
@@ -1941,9 +1941,9 @@ owner_api! {
     ) -> PyResult<()> {
         let native_color = color.native;
         drop(color);
-        let style = core::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
+        let style = core::elements::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
             .map_err(crate::native_error)?;
-        let guide = core::GuideSpec::vertical(x, style);
+        let guide = core::elements::GuideSpec::vertical(x, style);
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
@@ -1956,9 +1956,9 @@ owner_api! {
     ) -> PyResult<()> {
         let native_color = color.native;
         drop(color);
-        let style = core::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
+        let style = core::elements::GuideStyle::new(native_color, width, policy::line_pattern(pattern)?)
             .map_err(crate::native_error)?;
-        let guide = core::GuideSpec::segment(x_start, y_start, x_end, y_end, style);
+        let guide = core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end, style);
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
@@ -1975,7 +1975,7 @@ owner_api! {
         let position_native = position.native.clone();
         drop(position);
         let text = values::text_intent(text, style, layout, unset)?.native;
-        let annotation = core::PlotTextAnnotation::at(position_native, text)
+        let annotation = core::elements::PlotTextAnnotation::at(position_native, text)
             .map_err(crate::native_error)?;
         Self::update(slf, |native| {
             map_capability!(TextAnnotation, native, plot => plot.text_annotation(annotation))

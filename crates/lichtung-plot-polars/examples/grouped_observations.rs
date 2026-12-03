@@ -1,7 +1,7 @@
 //! Chunked nullable synthetic observations with explicit original sample IDs.
 
 // ANCHOR: example
-use lichtung_plot_polars::{kind, Labels, Plot, Scatter, Theme};
+use lichtung_plot_polars::{formatting::Labels, kind, Plot, Scatter, Theme};
 use polars_core::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

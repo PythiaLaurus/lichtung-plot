@@ -4,8 +4,10 @@ use polars_core::prelude::DataFrame;
 
 use crate::error::{length, BindingResult};
 use crate::{
-    AdapterError, BarPointLayer, CategoryInput, CategoryValues, Color, NumericInput, NumericValues,
-    PointLayer, Text, TextLayout,
+    binding::{CategoryInput, NumericInput},
+    elements::{BarPointLayer, PointLayer},
+    text::TextLayout,
+    AdapterError, CategoryValues, Color, NumericValues, Text,
 };
 
 /// An independent native point layer with optional borrowed Polars label lookup.

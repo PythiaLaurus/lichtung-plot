@@ -5,8 +5,9 @@
 mod output;
 
 use lichtung_plot::{
-    AlphaEncoding, AlphaValues, Canvas, CategoryValues, LegendPolicy, LegendPosition,
-    NumericValues, Plot,
+    guides::{LegendPolicy, LegendPosition},
+    scales::{AlphaEncoding, AlphaValues},
+    Canvas, CategoryValues, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {

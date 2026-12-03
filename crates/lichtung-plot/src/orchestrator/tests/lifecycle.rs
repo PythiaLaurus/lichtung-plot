@@ -36,13 +36,19 @@ fn png_density(bytes: &[u8]) -> Option<(u32, u32, u8)> {
 fn malformed_exact_tick_sources_fail_before_font_discovery_and_backend_begin() {
     let cases = [
         (Vec::new(), "must not be empty"),
-        (vec![crate::AxisTick::new(f64::NAN, "")], "must be finite"),
         (
-            vec![crate::AxisTick::new(2.0, ""), crate::AxisTick::new(1.0, "")],
+            vec![crate::coordinates::AxisTick::new(f64::NAN, "")],
+            "must be finite",
+        ),
+        (
+            vec![
+                crate::coordinates::AxisTick::new(2.0, ""),
+                crate::coordinates::AxisTick::new(1.0, ""),
+            ],
             "strictly ascending",
         ),
         (
-            vec![crate::AxisTick::new(4.0, "")],
+            vec![crate::coordinates::AxisTick::new(4.0, "")],
             "outside resolved range",
         ),
     ];
@@ -122,9 +128,9 @@ fn chained_terminals_reuse_one_canonical_scene_and_plan_each_png() {
         .unwrap()
         .png_with_options(
             &custom,
-            crate::PngOptions {
-                sizing: crate::PngSizing::Dpi(192.0),
-                compression: crate::PngCompression::High,
+            crate::output::PngOptions {
+                sizing: crate::output::PngSizing::Dpi(192.0),
+                compression: crate::output::PngCompression::High,
             },
         )
         .unwrap()
@@ -214,9 +220,9 @@ fn chained_terminals_reuse_one_canonical_scene_and_plan_each_png() {
         .unwrap()
         .png_with_options(
             &canvas_custom,
-            crate::PngOptions {
-                sizing: crate::PngSizing::Dpi(192.0),
-                compression: crate::PngCompression::High,
+            crate::output::PngOptions {
+                sizing: crate::output::PngSizing::Dpi(192.0),
+                compression: crate::output::PngCompression::High,
             },
         )
         .unwrap()

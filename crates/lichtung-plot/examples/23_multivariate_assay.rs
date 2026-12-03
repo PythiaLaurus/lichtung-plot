@@ -8,7 +8,7 @@ mod output;
 #[path = "support/synthetic.rs"]
 mod synthetic;
 
-use lichtung_plot::{Labels, NumericValues, Plot};
+use lichtung_plot::{formatting::Labels, NumericValues, Plot};
 
 fn main() -> lichtung_plot::Result<()> {
     let directory = output::directory()?;

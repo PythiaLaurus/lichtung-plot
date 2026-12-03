@@ -86,7 +86,7 @@ def test_grid_results_use_vector_cells_and_literal_grid_scalar_without_manual_br
     ]
     plot = (
         lp.bar(pd.DataFrame(rows), category="group", estimate="estimate")
-        .facet_grid("phase", "site").labels(lp.Labels(mode="raw")).legend("hidden")
+        .facet_grid("phase", "site").labels(lp.formatting.Labels(mode="raw")).legend("hidden")
         .size(1500, 1100)
     )
     results = pd.DataFrame({

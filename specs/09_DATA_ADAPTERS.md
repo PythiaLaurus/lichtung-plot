@@ -8,16 +8,18 @@ including through development dependencies. Neither adapter depends on the other
 They own lookup, conversion, origin metadata and configuration forwarding, not
 another renderer, statistical model, runtime, network or asset provisioner.
 
-Both roots use actual unrestricted `pub use lichtung_plot::*` re-exports. Every
-public native relative path, including descendants of `kind` and `stats`, retains
-its original definition, methods, bounds, errors and usage after only a crate-prefix
-substitution. Root Plot, Bounds, AxisValues, closed scientific inputs, native
-layers, Canvas, Theme, Output, Error and Result are not adapter wrappers. The
-construction-default and explicit theme slots belong to the native Plot; adapter
+Both adapters re-export native roots and functional modules at their canonical
+relative paths, including descendants of `kind` and `stats`. Every native value
+retains its original definition, methods, bounds, errors and usage after only a
+crate-prefix substitution. Plot, Canvas, Theme, Output, Error and Result remain
+root values; Bounds and AxisValues are in `data`, and supplied plot inputs and
+native layers are in `plots` and `elements`. Adapter-specific bindings and inputs
+are in `binding`; adapter layer and significance producers extend `elements`.
+The construction-default and explicit theme slots belong to the native Plot; adapter
 constructors capture the same Rust scope and source restoration retains both.
 Adapter theme setters and getters forward the same native values. The
-native API is not a curated allowlist; future root-name collisions require a
-coordinated API decision, never silently shadowing the native item.
+native API is re-exported by functional responsibility; future name collisions
+require a coordinated API decision, never silently shadowing the native item.
 
 A caller needs only its chosen adapter as a direct renderer dependency. With one
 compatible resolved core package, both adapter paths name identical native types;
@@ -477,7 +479,7 @@ column fields/views. Both have source forms. Raw targets and facet identities ar
 not display aliases. Native p-value/target/facet/placement validation retains its
 normal timing. No tests, p-value adjustment, star-string inference or joins occur.
 
-Root functions with these same semantic names/arguments return standard
+Functions in `elements` with these same semantic names/arguments return standard
 `Result<Vec<Significance<Placement>>, AdapterError>` for reusable native results,
 without retaining foreign sources. Original native `significance(iterator)` is
 forwarded and appends rather than replacing existing annotations. Attached is

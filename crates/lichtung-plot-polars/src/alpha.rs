@@ -2,7 +2,10 @@
 use crate::error::{binding, BindingResult};
 use crate::input::sealed;
 use crate::input::sealed::Sealed as _;
-use crate::{AlphaEncoding, AlphaValues, ColumnInput};
+use crate::{
+    binding::ColumnInput,
+    scales::{AlphaEncoding, AlphaValues},
+};
 use polars_core::prelude::{DataFrame, DataType};
 
 impl sealed::Sealed for AlphaEncoding {

@@ -52,8 +52,8 @@ pub(crate) struct AuthoredAxisSpec {
     pub(crate) window: Option<RawWindow>,
     /// Exact numeric tick source, selected before any automatic text is measured.
     pub(crate) exact_ticks: Option<Vec<AxisTick>>,
-    pub(crate) generation: crate::TickGeneration,
-    pub(crate) category_labels: crate::CategoryLabelSelection,
+    pub(crate) generation: crate::coordinates::TickGeneration,
+    pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
 }
 
@@ -112,7 +112,7 @@ pub struct Axis {
     pub ticks: Vec<AxisTick>,
     /// Owner-level suppression, separate from an explicitly empty display label.
     pub(crate) tick_labels_visible: bool,
-    pub(crate) category_labels: crate::CategoryLabelSelection,
+    pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) explicit_ticks: bool,
     pub(crate) assigned_tick_width: Option<f64>,
     /// Selected category track edges in panel coordinates, when a producer owns them.

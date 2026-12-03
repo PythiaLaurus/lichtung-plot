@@ -1,8 +1,11 @@
 use super::PlotAdapter;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, AlphaEncoding, AlphaInput, AlphaValues, AlphaValuesInput, Bounds,
-    CategoryInput, CategoryValues, ColumnInput, NumericInput, NumericValues,
+    binding::{AlphaInput, AlphaValuesInput, CategoryInput, ColumnInput, NumericInput},
+    data::Bounds,
+    kind,
+    scales::{AlphaEncoding, AlphaValues},
+    AdapterError, CategoryValues, NumericValues,
 };
 use polars_core::prelude::DataFrame;
 

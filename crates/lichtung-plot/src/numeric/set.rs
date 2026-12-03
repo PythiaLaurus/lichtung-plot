@@ -107,7 +107,7 @@ pub(crate) fn guide_presentation(
     format: Option<(
         &NumericFormat,
         super::source::NumericBinding<'_>,
-        crate::NumericRangeOrigin,
+        crate::formatting::NumericRangeOrigin,
     )>,
 ) -> Result<FormattedSet> {
     if values.iter().any(|value| !value.is_finite()) {
@@ -121,7 +121,7 @@ pub(crate) fn guide_presentation(
                 .map(|(lower, upper)| super::context::DomainInfo {
                     limits: (lower.to_bits(), upper.to_bits()),
                     data: Some((lower.to_bits(), upper.to_bits())),
-                    scale: crate::AxisScale::Linear,
+                    scale: crate::coordinates::AxisScale::Linear,
                     origin,
                 });
         let info = source.indexed(
@@ -130,8 +130,8 @@ pub(crate) fn guide_presentation(
                     .iter()
                     .map(|value| Ok(Operand::number(*value, false))),
             )?,
-            crate::NumericRole::ContinuousColor,
-            crate::NumericPurpose::ActualSet,
+            crate::formatting::NumericRole::ContinuousColor,
+            crate::formatting::NumericPurpose::ActualSet,
             domain,
         )?;
         return format

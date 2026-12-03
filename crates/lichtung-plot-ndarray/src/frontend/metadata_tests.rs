@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use ndarray::{array, Array2};
 
-use crate::{kind, AdapterError, FacetScales, Labels, Line, Plot, Scatter};
+use crate::{formatting::Labels, kind, layout::FacetScales, AdapterError, Line, Plot, Scatter};
 
 #[test]
 fn native_queries_preserve_source_lookup() {
@@ -94,7 +94,7 @@ fn source_free_pair_outlives_source_and_restores_validated_lookup() {
         .unwrap()
         .hue(0usize)
         .unwrap();
-    assert_eq!(restored.kind(), crate::PlotKind::Scatter);
+    assert_eq!(restored.kind(), crate::plots::PlotKind::Scatter);
 }
 
 #[test]

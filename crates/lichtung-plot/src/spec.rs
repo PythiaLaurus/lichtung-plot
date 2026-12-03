@@ -19,7 +19,7 @@ pub(crate) use bar::{BarSource, ConfidenceIntervalAlgorithm, ErrorBarKind};
 pub use categorical::{CategoricalColorMap, CategoryOrder, ValueSort};
 pub use estimate::{
     AxisScale, Bounds, CoefficientInput, EstimateStatus, InteractionStyle, LinePathStyle,
-    LinePattern, PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
+    PointShape, QqLine, RegressionBand, SignificanceMarkStyle, TextWeight,
 };
 pub use facet::{FacetScales, FacetSpec};
 pub use output::{PngCompression, PngOptions, PngSizing};
@@ -76,7 +76,7 @@ pub enum HistogramKde {
     /// Draw caller-computed aligned x/y columns in supplied order.
     ///
     /// ```
-    /// use lichtung_plot::{HistogramKde, NumericValues};
+    /// use lichtung_plot::{NumericValues, plots::HistogramKde};
     ///
     /// let kde = HistogramKde::Precomputed {
     ///     x: NumericValues::new("x", [0.0, 1.0]),
@@ -143,7 +143,7 @@ pub enum DataAreaCorner {
 /// Caller-owned text block anchored inside a chart panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlotTextAnnotation {
-    position: crate::TextPosition,
+    position: crate::text::TextPosition,
     text: crate::Text,
 }
 
@@ -153,12 +153,12 @@ impl PlotTextAnnotation {
     /// Local appearance replaces the complete panel-text role. Alignment applies
     /// within the text block; the selected corner continues to place that block.
     pub fn new(corner: DataAreaCorner, text: impl Into<crate::Text>) -> Result<Self, crate::Error> {
-        Self::at(crate::TextPosition::corner(corner), text)
+        Self::at(crate::text::TextPosition::corner(corner), text)
     }
 
     /// Attach authored text to independent typed data, panel or figure references.
     pub fn at(
-        position: crate::TextPosition,
+        position: crate::text::TextPosition,
         text: impl Into<crate::Text>,
     ) -> Result<Self, crate::Error> {
         let text = text.into();
@@ -168,7 +168,7 @@ impl PlotTextAnnotation {
 
     /// Semantic reference that owns this annotation's placement.
     #[must_use]
-    pub const fn position(&self) -> &crate::TextPosition {
+    pub const fn position(&self) -> &crate::text::TextPosition {
         &self.position
     }
 
@@ -293,7 +293,7 @@ fn validate_heatmap_annotation_label(value: &str, role: &str) -> Result<(), crat
 /// Each exact Color replaces the entire endpoint fill and its literal guide
 /// paint. Theme marker geometry and the independent outline still apply.
 /// ```
-/// use lichtung_plot::{Color, DumbbellEndpoints};
+/// use lichtung_plot::{Color, plots::DumbbellEndpoints};
 /// let endpoints = DumbbellEndpoints::new(
 ///     "Before", Color::rgba(20, 80, 140, 128), "After", Color::rgb(180, 60, 40),
 /// )?;
@@ -303,7 +303,7 @@ fn validate_heatmap_annotation_label(value: &str, role: &str) -> Result<(), crat
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::DumbbellEndpoints;
+/// use lichtung_plot::plots::DumbbellEndpoints;
 /// let _ = DumbbellEndpoints::new("Before", (20, 80, 140), "After", (180, 60, 40));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -534,6 +534,7 @@ macro_rules! define_plot_kinds {
     ($($variant:ident => $documentation:literal),+ $(,)?) => {
         /// Which plot type a [`crate::Plot`] will produce.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
         pub enum PlotKind {
             $(
                 #[doc = $documentation]

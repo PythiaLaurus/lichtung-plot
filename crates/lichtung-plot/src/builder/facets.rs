@@ -304,8 +304,8 @@ impl ComposedInputs {
             (
                 None,
                 RangeProvenance::Automatic,
-                crate::TickGeneration::automatic(),
-                crate::CategoryLabelSelection::all(),
+                crate::coordinates::TickGeneration::automatic(),
+                crate::coordinates::CategoryLabelSelection::all(),
                 None,
                 None,
             )
@@ -320,7 +320,7 @@ impl ComposedInputs {
                 let mut retained = Vec::new();
                 crate::render::backend::reserve_text_records(&mut retained, ticks.len())?;
                 for tick in ticks {
-                    retained.push(crate::AxisTick {
+                    retained.push(crate::coordinates::AxisTick {
                         position: tick.position,
                         label: copy(&tick.label)?,
                     });

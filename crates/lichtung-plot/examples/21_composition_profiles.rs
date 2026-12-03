@@ -9,8 +9,10 @@ mod output;
 mod synthetic;
 
 use lichtung_plot::{
-    Canvas, CategoryValues, Labels, LegendPolicy, LegendPosition, NumericValues, Plot, Text,
-    TickGeneration,
+    coordinates::TickGeneration,
+    formatting::Labels,
+    guides::{LegendPolicy, LegendPosition},
+    Canvas, CategoryValues, NumericValues, Plot, Text,
 };
 
 #[expect(

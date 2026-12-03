@@ -37,24 +37,24 @@ def test_compiled_coupled_copy_keeps_opaque_policy_and_one_callback_holder(tmp_p
     original = lp.NumericFormat.from_specifier("+010.3g").copy_with(
         prefix="[",
         suffix="]",
-        locale=lp.NumericLocale.named("fr-FR"),
-        unit=lp.NumericUnit("W", placement="per_label"),
+        locale=lp.formatting.NumericLocale.named("fr-FR"),
+        unit=lp.formatting.NumericUnit("W", placement="per_label"),
         set_function=labels,
     )
     derived = original.copy_with(
         notation="integer_hex_upper",
-        precision=lp.NumericPrecision.fractional(0),
+        precision=lp.formatting.NumericPrecision.fractional(0),
         symbol="radix_prefix",
     )
     assert len(holders(original)) == len(holders(derived)) == 1
     assert holders(derived)[0] is holders(original)[0]
     with pytest.raises(lp.DataError):
         derived.copy_with(
-            notation="general", precision=lp.NumericPrecision.significant(3)
+            notation="general", precision=lp.formatting.NumericPrecision.significant(3)
         )
     builtin = derived.copy_with(
         notation="general",
-        precision=lp.NumericPrecision.significant(3),
+        precision=lp.formatting.NumericPrecision.significant(3),
         symbol="none",
         set_function=None,
     )
@@ -71,7 +71,7 @@ def test_compiled_coupled_copy_keeps_opaque_policy_and_one_callback_holder(tmp_p
         .size(1000, 700)
         .x_limits(15, 16)
         # A finite singleton on n>=2 is retained but unused, even outside domain.
-        .x_tick_generation(lp.TickGeneration.exact_count(2, singleton=100))
+        .x_tick_generation(lp.coordinates.TickGeneration.exact_count(2, singleton=100))
         .x_tick_format(derived)
         .y_ticks([(0, "low"), (1, "high")])
     )

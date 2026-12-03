@@ -11,13 +11,13 @@ fn near(actual: f64, expected: f64) {
 
 #[test]
 fn raw_category_references_use_native_assigned_track_centers_not_aliases_or_uniform_bands() {
-    use crate::{DataCoordinate, TextCoordinate};
+    use crate::{coordinates::DataCoordinate, text::TextCoordinate};
     let theme = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();
     let theme = crate::text::TextRequestContext::new(&theme, &text);
     let source = Plot::bar(
         crate::CategoryValues::new("group", ["first_raw", "second_raw"]).unwrap(),
-        crate::BarInput::estimates(crate::NumericValues::new("value", [1.0, 2.0])),
+        crate::plots::BarInput::estimates(crate::NumericValues::new("value", [1.0, 2.0])),
     )
     .erase();
     crate::orchestrator::with_prepared_plot_for_test(

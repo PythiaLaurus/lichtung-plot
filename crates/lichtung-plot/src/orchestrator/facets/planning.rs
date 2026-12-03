@@ -10,6 +10,7 @@ use crate::decorations::legend::discrete::scoped::{
 use crate::decorations::plan::LegendRole;
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::kernel::{FeedbackKind, FeedbackRound, FitKind, FrameRequirements};
+use crate::layout::FacetCell;
 use crate::layout::{AddressRole, ComponentAddress};
 use crate::layout::{PixelRect, RootFramePlan};
 use crate::orchestrator::assignment::{
@@ -18,7 +19,6 @@ use crate::orchestrator::assignment::{
 use crate::orchestrator::registration::RowSelection;
 use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
 use crate::spec::FacetScales;
-use crate::FacetCell;
 
 pub(super) fn canvas_layout(
     plot: &PlotDescription,
@@ -114,7 +114,7 @@ pub(super) fn shared_axis_requirements(
                 appearance,
                 span,
                 source
-                    .resolved_alignment(crate::TextAlignment::Center)
+                    .resolved_alignment(crate::text::TextAlignment::Center)
                     .into(),
                 "shared facet axis title",
                 &crate::layout::fit::FitScope::root().child(role, 0)?,
@@ -483,8 +483,8 @@ pub(super) fn feedback_domains(
     for side in 0..2 {
         if shared[side].is_some()
             && !(side == 0
-                && plot.kind() == crate::PlotKind::Forest
-                && plot.axis_scale_spec() == crate::AxisScale::Log10)
+                && plot.kind() == crate::plots::PlotKind::Forest
+                && plot.axis_scale_spec() == crate::coordinates::AxisScale::Log10)
         {
             windows[side] = shared[side];
         }

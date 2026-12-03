@@ -6,8 +6,11 @@ use super::PlotAdapter;
 use crate::error::{binding, length, BindingResult};
 use crate::input::sealed::Sealed;
 use crate::{
-    kind, AdapterError, CategoryInput, CategoryValues, ColumnsInput, FacetSpec, NumericInput,
-    NumericSeriesInput, NumericValues, Plot, RaincloudInput, SourceRowsInput,
+    binding::{CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput},
+    kind,
+    layout::FacetSpec,
+    plots::RaincloudInput,
+    AdapterError, CategoryValues, NumericValues, Plot,
 };
 
 #[derive(Clone)]
@@ -68,7 +71,7 @@ impl Expansion {
     pub(super) fn column_key(
         &self,
         source: Option<&DataFrame>,
-        input: impl crate::ColumnInput,
+        input: impl crate::binding::ColumnInput,
     ) -> BindingResult<CategoryValues> {
         let column = input.bind_column(source, "column alpha selector")?;
         if self.local {

@@ -524,7 +524,7 @@ fn supplied_curve(x: &NumericValues, y: &NumericValues) -> Result<Vec<KdePoint>,
     }))
 }
 
-fn supplied_bins(input: &crate::HistogramGeometry) -> Result<Vec<Bin>, Error> {
+fn supplied_bins(input: &crate::plots::HistogramGeometry) -> Result<Vec<Bin>, Error> {
     crate::data::source::collect_source((0..input.bin_lower.len()).map(|row| {
         Ok(Bin {
             lower: finite(&input.bin_lower, row, "histogram bin lower")?,
@@ -534,7 +534,7 @@ fn supplied_bins(input: &crate::HistogramGeometry) -> Result<Vec<Bin>, Error> {
     }))
 }
 
-fn supplied_rugs(input: &crate::HistogramGeometry) -> Result<Vec<RugSegment>, Error> {
+fn supplied_rugs(input: &crate::plots::HistogramGeometry) -> Result<Vec<RugSegment>, Error> {
     crate::data::source::collect_source((0..input.rug_x.len()).map(|row| {
         Ok(RugSegment {
             x: finite(&input.rug_x, row, "histogram rug x")?,
@@ -877,11 +877,10 @@ mod tests {
         reason = "one exact-bin contract retains independent prepared intervals, actual facet paint and pre-font completeness"
     )]
     fn actual_bin_alpha_uses_exact_edges_and_facet_keys_without_sample_aggregation() {
-        let source = Plot::histogram(crate::HistogramInput::samples(crate::NumericValues::new(
-            "sample",
-            (1..=8).chain(11..=18).map(f64::from),
-        )))
-        .facet(crate::FacetSpec::column(
+        let source = Plot::histogram(crate::plots::HistogramInput::samples(
+            crate::NumericValues::new("sample", (1..=8).chain(11..=18).map(f64::from)),
+        ))
+        .facet(crate::layout::FacetSpec::column(
             crate::CategoryValues::new(
                 "panel",
                 std::iter::repeat_n("left", 8).chain(std::iter::repeat_n("right", 8)),
@@ -891,7 +890,7 @@ mod tests {
         .with_alpha(
             AlphaTarget::Fill,
             crate::alpha::AlphaEncoding::bins(
-                crate::Bounds::new(
+                crate::data::Bounds::new(
                     crate::NumericValues::new("lower", [14.5, 1.0, 11.0, 4.5, 100.0]),
                     crate::NumericValues::new("upper", [18.0, 4.5, 14.5, 8.0, 200.0]),
                 ),
@@ -980,7 +979,7 @@ mod tests {
                 let incomplete = source.clone().with_alpha(
                     AlphaTarget::Fill,
                     crate::alpha::AlphaEncoding::bins(
-                        crate::Bounds::new(
+                        crate::data::Bounds::new(
                             crate::NumericValues::new("lower", [1.0]),
                             crate::NumericValues::new("upper", [4.5]),
                         ),

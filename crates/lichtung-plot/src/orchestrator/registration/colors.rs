@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::builder::PlotDescription;
 use crate::data::category::{CategoryDomain, RawField};
-use crate::{CategoricalColorScale, Error, PlotKind};
+use crate::{plots::PlotKind, scales::CategoricalColorScale, Error};
 
 #[derive(Debug)]
 pub(crate) enum CategoricalDomainSource {

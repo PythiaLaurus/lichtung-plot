@@ -78,7 +78,7 @@ macro_rules! wide_config {
                     names,
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                    let projection = pl::ColumnProjection::new(*rows, &names, columns)
+                    let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
                         .map_err(super::pl_error)?;
                     let adapter = if let Some(first) = first {
                         if selected.collection {
@@ -321,8 +321,12 @@ fn distribution_samples<K: kind::Series>(
         Config {
             native: native(
                 category.expect("ordinary sample form"),
-                nd::NumericInput::bind_numeric(array::column_values(&matrix), None, "value")
-                    .map_err(super::nd_error)?,
+                nd::binding::NumericInput::bind_numeric(
+                    array::column_values(&matrix),
+                    None,
+                    "value",
+                )
+                .map_err(super::nd_error)?,
             ),
             origin: Origin::Core,
         }
@@ -363,7 +367,7 @@ pub(super) fn raincloud_samples(
         args.by_column_name,
         args.numeric_only,
         raincloud_config,
-        |category, values| Plot::raincloud(core::RaincloudInput::samples(category, values)),
+        |category, values| Plot::raincloud(core::plots::RaincloudInput::samples(category, values)),
     )
 }
 
@@ -402,7 +406,7 @@ macro_rules! collection_config {
                     ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                    let projection = pl::ColumnProjection::new(*rows, &names, columns)
+                    let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
                         .map_err(super::pl_error)?;
                     Ok(families::from_pl(
                         pl::$kind::new(&projection).map_err(super::pl_error)?,
@@ -589,13 +593,21 @@ pub(crate) fn line_band(
                     "bounds must match the line's single-variable shape",
                 ));
             }
-            let lower = nd::NumericInput::bind_numeric(array::column_values(&lower), None, "lower")
-                .map_err(super::nd_error)?;
-            let upper = nd::NumericInput::bind_numeric(array::column_values(&upper), None, "upper")
-                .map_err(super::nd_error)?;
+            let lower = nd::binding::NumericInput::bind_numeric(
+                array::column_values(&lower),
+                None,
+                "lower",
+            )
+            .map_err(super::nd_error)?;
+            let upper = nd::binding::NumericInput::bind_numeric(
+                array::column_values(&upper),
+                None,
+                "upper",
+            )
+            .map_err(super::nd_error)?;
             config
                 .clone()
-                .map_native(|native| native.band(core::Bounds::new(lower, upper)))
+                .map_native(|native| native.band(core::data::Bounds::new(lower, upper)))
         }
         Origin::Nd(metadata) => {
             let adapter = nd::Line::from_parts(config.native.clone(), metadata.clone());

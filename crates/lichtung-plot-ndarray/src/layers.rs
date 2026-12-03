@@ -2,8 +2,10 @@
 use crate::error::{length, BindingResult};
 use crate::frontend::{context, Context};
 use crate::{
-    AdapterError, ArraySource, BarPointLayer, CategoryInput, CategoryValues, Color, NumericInput,
-    NumericValues, PointLayer, Text, TextLayout,
+    binding::{ArraySource, CategoryInput, NumericInput},
+    elements::{BarPointLayer, PointLayer},
+    text::TextLayout,
+    AdapterError, CategoryValues, Color, NumericValues, Text,
 };
 
 /// An independent native point layer with its own optional array label context.

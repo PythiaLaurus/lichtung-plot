@@ -78,7 +78,7 @@ fn guide_intrinsics(
             section.display_title.as_str(),
             section
                 .display_title
-                .appearance(theme.guide_text_appearance(crate::GuideTextRole::Title)),
+                .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Title)),
             "legend title intrinsic",
         )?;
         let mut entries = Vec::new();
@@ -92,7 +92,7 @@ fn guide_intrinsics(
         for (index, entry) in section.entries().iter().enumerate() {
             let appearance = entry
                 .display_label
-                .appearance(theme.guide_text_appearance(crate::GuideTextRole::Entry));
+                .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Entry));
             let (minimum, preferred) = if appearance.includes(index, &eligible) {
                 fit::intrinsic_widths(
                     theme,
@@ -378,13 +378,15 @@ fn measure_title(
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &FitScope,
 ) -> Result<(ResolvedTextPlan, ExactLength), PlanError> {
-    let appearance = text.appearance(theme.guide_text_appearance(crate::GuideTextRole::Title));
+    let appearance =
+        text.appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Title));
     let plan = fit::measured(fit::single_text(
         theme,
         text.as_str(),
         appearance,
         pixels(width),
-        text.resolved_alignment(crate::TextAlignment::Start).into(),
+        text.resolved_alignment(crate::text::TextAlignment::Start)
+            .into(),
         "legend section title",
         &scope.child(AddressRole::LegendTitle, 0)?,
     ))?;
@@ -467,10 +469,10 @@ fn measure_section(
                 })?;
                 let appearance = entry
                     .display_label
-                    .appearance(theme.guide_text_appearance(crate::GuideTextRole::Entry));
+                    .appearance(theme.guide_text_appearance(crate::guides::GuideTextRole::Entry));
                 let alignment = entry
                     .display_label
-                    .resolved_alignment(crate::TextAlignment::Start)
+                    .resolved_alignment(crate::text::TextAlignment::Start)
                     .into();
                 let plan = fit::measured(crate::layout::text::request::measure_occurrence(
                     theme,

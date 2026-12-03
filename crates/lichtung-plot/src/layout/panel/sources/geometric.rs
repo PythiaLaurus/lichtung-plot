@@ -3,7 +3,7 @@
 use super::{AxisSide, NumericTickPlan, Projection, SourceKind, TickSource};
 use crate::layout::fit::{FitKind, FitScope, PlanError};
 use crate::numeric::{lattice::generation::LatticeRange, logarithm, operand::Operand};
-use crate::{Error, Result, TickRequirement};
+use crate::{coordinates::TickRequirement, Error, Result};
 use num_bigint::BigInt;
 
 struct Positions {

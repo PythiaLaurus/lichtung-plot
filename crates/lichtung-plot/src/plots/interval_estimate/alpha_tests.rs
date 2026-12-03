@@ -9,7 +9,7 @@ fn point_interval_alpha_keeps_original_slots_through_category_order_and_unavaila
     let source = Plot::point_interval(
         crate::CategoryValues::new("category", ["C", "A", "B"]).unwrap(),
         crate::NumericValues::nullable("estimate", [Some(3.0), None, Some(2.0)]),
-        crate::Bounds::new(
+        crate::data::Bounds::new(
             crate::NumericValues::nullable("lower", [Some(2.5), None, Some(1.5)]),
             crate::NumericValues::nullable("upper", [Some(3.5), None, Some(2.5)]),
         ),
@@ -19,7 +19,7 @@ fn point_interval_alpha_keeps_original_slots_through_category_order_and_unavaila
         EstimateStatus::NotEstimable,
         EstimateStatus::Estimated,
     ])
-    .category_order(crate::CategoryOrder::explicit(["A", "B", "C"]))
+    .category_order(crate::coordinates::CategoryOrder::explicit(["A", "B", "C"]))
     .with_alpha(
         AlphaTarget::Point,
         crate::alpha::AlphaEncoding::observations(

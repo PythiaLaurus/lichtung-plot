@@ -10,7 +10,7 @@ use crate::font::canonical::{
 };
 use crate::layout::kernel::ComponentAddress;
 use crate::theme::TextTheme;
-use crate::{Error, PlotKind, TextWeight};
+use crate::{plots::PlotKind, text::TextWeight, Error};
 
 const SCALAR_MAP_WORDS: usize = 0x11_0000 / u64::BITS as usize;
 
@@ -1041,7 +1041,7 @@ fn push_deferred_plot_requirements(
         if layer
             .label_layout
             .as_ref()
-            .is_some_and(crate::TextLayout::hidden)
+            .is_some_and(crate::text::TextLayout::hidden)
         {
             continue;
         }
@@ -1336,7 +1336,7 @@ fn push_deferred_body<'a, 'b>(
 )]
 fn point_layer_row_is_visible(
     plot: &PlotDescription,
-    layer: &crate::PointLayer,
+    layer: &crate::elements::PointLayer,
     row: usize,
     filter_x_to_limits: bool,
     filter_y_to_limits: bool,
@@ -1435,7 +1435,7 @@ fn push_plot_axis_ticks(
             for side in 0..2 {
                 if plot.text_layouts().ticks[side]
                     .as_ref()
-                    .is_some_and(crate::TextLayout::hidden)
+                    .is_some_and(crate::text::TextLayout::hidden)
                 {
                     continue;
                 }
@@ -1484,7 +1484,7 @@ fn push_plot_axis_ticks(
         {
             if plot.text_layouts().ticks[side]
                 .as_ref()
-                .is_some_and(crate::TextLayout::hidden)
+                .is_some_and(crate::text::TextLayout::hidden)
             {
                 continue;
             }
@@ -1794,7 +1794,7 @@ mod tests {
         environment
             .plan_text(crate::layout::TextPlanInput {
                 size_trace: None,
-                direction: crate::TextDirection::Auto,
+                direction: crate::text::TextDirection::Auto,
                 source: "A",
                 stack: canonical::test_sans_stack(),
                 weight: TextWeight::Normal,
@@ -1816,7 +1816,7 @@ mod tests {
         let missing = environment
             .plan_text(crate::layout::TextPlanInput {
                 size_trace: None,
-                direction: crate::TextDirection::Auto,
+                direction: crate::text::TextDirection::Auto,
                 source: "B",
                 stack: canonical::test_sans_stack(),
                 weight: TextWeight::Normal,

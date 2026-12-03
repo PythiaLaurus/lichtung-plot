@@ -1,4 +1,7 @@
-use crate::{snapshot, AdapterError, BooleanInput, ColumnsInput, NumericElement, SourceRowsInput};
+use crate::{
+    binding::{BooleanInput, ColumnsInput, NumericElement, SourceRowsInput},
+    snapshot, AdapterError,
+};
 use ndarray::{array, s, Array2, ShapeBuilder};
 use std::cell::Cell;
 use std::error::Error as _;
@@ -134,8 +137,8 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
     let x = (source.slice(s![.., 0..1]), present.slice(s![.., 0..1]));
     let y1 = (source.slice(s![.., 1..2]), present.slice(s![.., 1..2]));
     let y2 = (source.slice(s![.., 2..3]), present.slice(s![.., 2..3]));
-    let entries: [(usize, &dyn crate::ArraySource); 3] = [(1, &y1), (0, &x), (2, &y2)];
-    let projected = crate::ColumnProjection::new(source.dim(), &entries).unwrap();
+    let entries: [(usize, &dyn crate::binding::ArraySource); 3] = [(1, &y1), (0, &x), (2, &y2)];
+    let projected = crate::binding::ColumnProjection::new(source.dim(), &entries).unwrap();
     let (plot, metadata) = crate::Line::from_data(projected, 0, [2, 1])
         .unwrap()
         .into_parts();
@@ -145,7 +148,7 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .band(lower.view(), upper.view())
         .unwrap()
         .point_alpha_map_categories(batches.view(), |values| {
-            crate::AlphaValues::categorical(values, |_| {
+            crate::scales::AlphaValues::categorical(values, |_| {
                 calls.set(calls.get() + 1);
                 180
             })
@@ -167,12 +170,12 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
     )
     .hue(groups.clone())
     .group(groups)
-    .band(crate::Bounds::new(
+    .band(crate::data::Bounds::new(
         crate::NumericValues::new("lower", [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]),
         crate::NumericValues::new("upper", [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]),
     ))
-    .point_alpha(crate::AlphaEncoding::observations(
-        crate::AlphaValues::categorical(
+    .point_alpha(crate::scales::AlphaEncoding::observations(
+        crate::scales::AlphaValues::categorical(
             crate::CategoryValues::new("alpha map", ["A", "A", "B"]).unwrap(),
             |_| 180,
         )
@@ -180,7 +183,7 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .select([0, 0, 1, 1, 2, 2])
         .unwrap(),
     ))
-    .labels(crate::Labels::default().aliases([("Column 3", "B"), ("Column 2", "A")]));
+    .labels(crate::formatting::Labels::default().aliases([("Column 3", "B"), ("Column 2", "A")]));
     let expected = render(&native, "wide-native");
     assert_eq!(render(&adapted.into(), "wide"), expected);
     // Direct matrix ordinals must not alias a separately selected source x column.
@@ -189,7 +192,7 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .band(lower.view(), upper.view())
         .unwrap()
         .point_alpha_map_categories(batches.view(), |values| {
-            crate::AlphaValues::categorical(values, |_| 180)
+            crate::scales::AlphaValues::categorical(values, |_| 180)
         })
         .unwrap()
         .column_labels(["B", "A"])

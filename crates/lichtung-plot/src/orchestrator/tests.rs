@@ -129,7 +129,7 @@ impl Backend for RecordingBackend {
                     .map(|&point| self.observed_point(point))
                     .collect::<Vec<_>>(),
                 u32::try_from(radius.units() / 1024).unwrap(),
-                crate::PointShape::Circle,
+                crate::style::PointShape::Circle,
             ),
             CanonicalMarkers::Triangles(triangles) => (
                 triangles
@@ -147,7 +147,7 @@ impl Backend for RecordingBackend {
                     )
                     .unwrap()
                 }),
-                crate::PointShape::TriangleUp,
+                crate::style::PointShape::TriangleUp,
             ),
         };
         let style = PointStyle {

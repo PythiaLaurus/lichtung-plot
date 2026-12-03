@@ -177,35 +177,35 @@ macro_rules! string_choice {
     };
 }
 
-string_choice!(alignment, alignment_name, core::TextAlignment, "alignment", {
-    "start" => core::TextAlignment::Start,
-    "center" => core::TextAlignment::Center,
-    "end" => core::TextAlignment::End,
+string_choice!(alignment, alignment_name, core::text::TextAlignment, "alignment", {
+    "start" => core::text::TextAlignment::Start,
+    "center" => core::text::TextAlignment::Center,
+    "end" => core::text::TextAlignment::End,
 });
-string_choice!(direction, direction_name, core::TextDirection, "direction", {
-    "auto" => core::TextDirection::Auto,
-    "left_to_right" => core::TextDirection::LeftToRight,
-    "right_to_left" => core::TextDirection::RightToLeft,
+string_choice!(direction, direction_name, core::text::TextDirection, "direction", {
+    "auto" => core::text::TextDirection::Auto,
+    "left_to_right" => core::text::TextDirection::LeftToRight,
+    "right_to_left" => core::text::TextDirection::RightToLeft,
 });
-string_choice!(wrapping, wrapping_name, core::TextWrapping, "wrapping", {
-    "legal" => core::TextWrapping::Legal,
-    "no_soft_wrap" => core::TextWrapping::NoSoftWrap,
+string_choice!(wrapping, wrapping_name, core::text::TextWrapping, "wrapping", {
+    "legal" => core::text::TextWrapping::Legal,
+    "no_soft_wrap" => core::text::TextWrapping::NoSoftWrap,
 });
-string_choice!(overlap, overlap_name, core::TextOverlap, "overlap", {
-    "require_non_overlap" => core::TextOverlap::RequireNonOverlap,
-    "allow" => core::TextOverlap::Allow,
+string_choice!(overlap, overlap_name, core::text::TextOverlap, "overlap", {
+    "require_non_overlap" => core::text::TextOverlap::RequireNonOverlap,
+    "allow" => core::text::TextOverlap::Allow,
 });
-string_choice!(fit_priority, fit_priority_name, core::TextFitPriority, "fit_priority", {
-    "content_first" => core::TextFitPriority::ContentFirst,
-    "preferred_size_first" => core::TextFitPriority::PreferredSizeFirst,
+string_choice!(fit_priority, fit_priority_name, core::text::TextFitPriority, "fit_priority", {
+    "content_first" => core::text::TextFitPriority::ContentFirst,
+    "preferred_size_first" => core::text::TextFitPriority::PreferredSizeFirst,
 });
-string_choice!(rotation_mode, rotation_mode_name, core::TextRotationMode, "rotation_mode", {
-    "rotate_about_anchor" => core::TextRotationMode::RotateAboutAnchor,
-    "align_after_rotation" => core::TextRotationMode::AlignAfterRotation,
+string_choice!(rotation_mode, rotation_mode_name, core::text::TextRotationMode, "rotation_mode", {
+    "rotate_about_anchor" => core::text::TextRotationMode::RotateAboutAnchor,
+    "align_after_rotation" => core::text::TextRotationMode::AlignAfterRotation,
 });
-string_choice!(offset_frame, offset_frame_name, core::TextOffsetFrame, "frame", {
-    "screen" => core::TextOffsetFrame::Screen,
-    "text_local" => core::TextOffsetFrame::TextLocal,
+string_choice!(offset_frame, offset_frame_name, core::text::TextOffsetFrame, "frame", {
+    "screen" => core::text::TextOffsetFrame::Screen,
+    "text_local" => core::text::TextOffsetFrame::TextLocal,
 });
 
 mod fit;
@@ -235,14 +235,14 @@ fn optional_choice<T>(
 
 #[pyclass(
     name = "TextOffset",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyTextOffset {
-    pub(crate) native: core::TextOffset,
+    pub(crate) native: core::text::TextOffset,
 }
 
 #[pymethods]
@@ -251,7 +251,8 @@ impl PyTextOffset {
     #[pyo3(signature = (dx, dy, *, frame = "screen"))]
     fn new(dx: f64, dy: f64, frame: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextOffset::new(dx, dy, offset_frame(frame)?).map_err(native_error)?,
+            native: core::text::TextOffset::new(dx, dy, offset_frame(frame)?)
+                .map_err(native_error)?,
         })
     }
 
@@ -298,21 +299,21 @@ impl PyTextOffset {
             offset_frame(frame.extract::<&str>()?)?
         };
         Ok(Self {
-            native: core::TextOffset::new(dx, dy, frame).map_err(native_error)?,
+            native: core::text::TextOffset::new(dx, dy, frame).map_err(native_error)?,
         })
     }
 }
 
 #[pyclass(
     name = "TextBounds",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyTextBounds {
-    pub(crate) native: core::TextBounds,
+    pub(crate) native: core::text::TextBounds,
 }
 
 #[pymethods]
@@ -325,7 +326,7 @@ impl PyTextBounds {
         max_lines: Option<usize>,
     ) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextBounds::new(max_width, max_height, max_lines)
+            native: core::text::TextBounds::new(max_width, max_height, max_lines)
                 .map_err(native_error)?,
         })
     }
@@ -380,14 +381,14 @@ impl PyTextBounds {
 /// Complete native request, with thirteen independently optional instructions.
 #[pyclass(
     name = "TextLayout",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyTextLayout {
-    pub(crate) native: core::TextLayout,
+    pub(crate) native: core::text::TextLayout,
 }
 
 #[pymethods]
@@ -640,21 +641,21 @@ impl PyTextLayout {
     reason = "one call-local reconstruction retains all thirteen native instructions"
 )]
 fn build_layout(
-    alignment: Option<core::TextAlignment>,
-    fit: Option<core::TextFit>,
-    fit_priority: Option<core::TextFitPriority>,
-    direction: Option<core::TextDirection>,
-    orientation: Option<core::TextOrientation>,
-    rotation_mode: Option<core::TextRotationMode>,
-    anchor: Option<core::TextAnchor>,
-    offset: Option<core::TextOffset>,
-    bounds: Option<core::TextBounds>,
-    wrapping: Option<core::TextWrapping>,
-    overflow: Option<core::TextOverflow>,
-    overlap: Option<core::TextOverlap>,
-    visibility: Option<core::TextVisibility>,
-) -> core::TextLayout {
-    let mut native = core::TextLayout::default();
+    alignment: Option<core::text::TextAlignment>,
+    fit: Option<core::text::TextFit>,
+    fit_priority: Option<core::text::TextFitPriority>,
+    direction: Option<core::text::TextDirection>,
+    orientation: Option<core::text::TextOrientation>,
+    rotation_mode: Option<core::text::TextRotationMode>,
+    anchor: Option<core::text::TextAnchor>,
+    offset: Option<core::text::TextOffset>,
+    bounds: Option<core::text::TextBounds>,
+    wrapping: Option<core::text::TextWrapping>,
+    overflow: Option<core::text::TextOverflow>,
+    overlap: Option<core::text::TextOverlap>,
+    visibility: Option<core::text::TextVisibility>,
+) -> core::text::TextLayout {
+    let mut native = core::text::TextLayout::default();
     if let Some(value) = alignment {
         native = native.alignment(value);
     }

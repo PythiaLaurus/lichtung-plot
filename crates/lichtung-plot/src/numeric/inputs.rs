@@ -7,11 +7,11 @@ use std::sync::Arc;
 use super::format::NumericFormat;
 use crate::builder::PlotDescription;
 use crate::orchestrator::registration::PlotRegistration;
-use crate::{HeatmapAnnotations, Result};
+use crate::{plots::HeatmapAnnotations, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NumericInputs {
-    scale: crate::AxisScale,
+    scale: crate::coordinates::AxisScale,
     axes: [Option<Arc<NumericFormat>>; 2],
     color: Option<Arc<NumericFormat>>,
     cells: Option<NumericFormat>,

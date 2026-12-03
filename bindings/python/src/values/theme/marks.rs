@@ -11,17 +11,17 @@ use super::scales::PyAccentPalette;
 use super::{is_omitted, omitted, PyColor, PyOpaqueColor, PyRelativeSpacing};
 use crate::native_error;
 
-theme_record!(PySizedPointTheme, "SizedPointTheme", SizedPointTheme, {
+theme_record!(PySizedPointTheme, "SizedPointTheme", core::theme::SizedPointTheme, "lichtung_plot.theme", {
     appearance: PyRef<'_, PyPointTheme> => get_appearance (PyPointTheme) [borrow PyPointTheme],
     radius: u32 => get_radius (u32) [scalar],
 });
 
-theme_record!(PySupplementalPointTheme, "SupplementalPointTheme", SupplementalPointTheme, {
+theme_record!(PySupplementalPointTheme, "SupplementalPointTheme", core::theme::SupplementalPointTheme, "lichtung_plot.theme", {
     radius: u32 => get_radius (u32) [scalar],
     fill_alpha: u8 => get_fill_alpha (u8) [scalar],
 });
 
-theme_record!(PyPointRadii, "PointRadii", PointRadii, {
+theme_record!(PyPointRadii, "PointRadii", core::theme::PointRadii, "lichtung_plot.theme", {
     scatter: u32 => get_scatter (u32) [scalar],
     path: u32 => get_path (u32) [scalar],
     trajectory: u32 => get_trajectory (u32) [scalar],
@@ -36,7 +36,7 @@ theme_record!(PyPointRadii, "PointRadii", PointRadii, {
     box_flier: u32 => get_box_flier (u32) [scalar],
 });
 
-theme_record!(PyPointRoles, "PointRoles", PointRoles, {
+theme_record!(PyPointRoles, "PointRoles", core::theme::PointRoles, "lichtung_plot.theme", {
     primary: PyRef<'_, PyPointTheme> => get_primary (PyPointTheme) [borrow PyPointTheme],
     raw_overlay: PyRef<'_, PySizedPointTheme> => get_raw_overlay (PySizedPointTheme) [borrow PySizedPointTheme],
     mandatory_strip: PyRef<'_, PySizedPointTheme> => get_mandatory_strip (PySizedPointTheme) [borrow PySizedPointTheme],
@@ -44,7 +44,7 @@ theme_record!(PyPointRoles, "PointRoles", PointRoles, {
     supplemental: PyRef<'_, PySupplementalPointTheme> => get_supplemental (PySupplementalPointTheme) [borrow PySupplementalPointTheme],
 });
 
-theme_record!(PyBodyFillRoles, "BodyFillRoles", BodyFillRoles, {
+theme_record!(PyBodyFillRoles, "BodyFillRoles", core::theme::BodyFillRoles, "lichtung_plot.theme", {
     bar_body: PyRef<'_, PyDataFillTheme> => get_bar_body (PyDataFillTheme) [borrow PyDataFillTheme],
     box_body: PyRef<'_, PyDataFillTheme> => get_box_body (PyDataFillTheme) [borrow PyDataFillTheme],
     violin_body: PyRef<'_, PyDataFillTheme> => get_violin_body (PyDataFillTheme) [borrow PyDataFillTheme],
@@ -53,24 +53,24 @@ theme_record!(PyBodyFillRoles, "BodyFillRoles", BodyFillRoles, {
     waterfall_bar: PyRef<'_, PyDataFillTheme> => get_waterfall_bar (PyDataFillTheme) [borrow PyDataFillTheme],
 });
 
-theme_record!(PyBandFillRoles, "BandFillRoles", BandFillRoles, {
+theme_record!(PyBandFillRoles, "BandFillRoles", core::theme::BandFillRoles, "lichtung_plot.theme", {
     line_band: PyRef<'_, PyDataFillTheme> => get_line_band (PyDataFillTheme) [borrow PyDataFillTheme],
     regression_band: PyRef<'_, PyDataFillTheme> => get_regression_band (PyDataFillTheme) [borrow PyDataFillTheme],
 });
 
-theme_record!(PyDensityFillRoles, "DensityFillRoles", DensityFillRoles, {
+theme_record!(PyDensityFillRoles, "DensityFillRoles", core::theme::DensityFillRoles, "lichtung_plot.theme", {
     density_area: PyRef<'_, PyDataFillTheme> => get_density_area (PyDataFillTheme) [borrow PyDataFillTheme],
     marginal_density: PyRef<'_, PyDataFillTheme> => get_marginal_density (PyDataFillTheme) [borrow PyDataFillTheme],
     matrix_density: PyRef<'_, PyDataFillTheme> => get_matrix_density (PyDataFillTheme) [borrow PyDataFillTheme],
 });
 
-theme_record!(PyFillRoles, "FillRoles", FillRoles, {
+theme_record!(PyFillRoles, "FillRoles", core::theme::FillRoles, "lichtung_plot.theme", {
     bodies: PyRef<'_, PyBodyFillRoles> => get_bodies (PyBodyFillRoles) [borrow PyBodyFillRoles],
     bands: PyRef<'_, PyBandFillRoles> => get_bands (PyBandFillRoles) [borrow PyBandFillRoles],
     densities: PyRef<'_, PyDensityFillRoles> => get_densities (PyDensityFillRoles) [borrow PyDensityFillRoles],
 });
 
-theme_record!(PyDataLineRoles, "DataLineRoles", DataLineRoles, {
+theme_record!(PyDataLineRoles, "DataLineRoles", core::theme::DataLineRoles, "lichtung_plot.theme", {
     series_line: PyRef<'_, PyDataLineTheme> => get_series_line (PyDataLineTheme) [borrow PyDataLineTheme],
     path_line: PyRef<'_, PyDataLineTheme> => get_path_line (PyDataLineTheme) [borrow PyDataLineTheme],
     density_line: PyRef<'_, PyDataLineTheme> => get_density_line (PyDataLineTheme) [borrow PyDataLineTheme],
@@ -78,12 +78,12 @@ theme_record!(PyDataLineRoles, "DataLineRoles", DataLineRoles, {
     interaction_connector: PyRef<'_, PyDataLineTheme> => get_interaction_connector (PyDataLineTheme) [borrow PyDataLineTheme],
 });
 
-theme_record!(PyNeutralPaintRoles, "NeutralPaintRoles", NeutralPaintRoles, {
+theme_record!(PyNeutralPaintRoles, "NeutralPaintRoles", core::theme::NeutralPaintRoles, "lichtung_plot.theme", {
     path: PyRef<'_, PyOpaqueColor> => get_path (PyOpaqueColor) [value PyOpaqueColor],
     box_flier: PyRef<'_, PyOpaqueColor> => get_box_flier (PyOpaqueColor) [value PyOpaqueColor],
 });
 
-theme_record!(PyReferenceStrokeRoles, "ReferenceStrokeRoles", ReferenceStrokeRoles, {
+theme_record!(PyReferenceStrokeRoles, "ReferenceStrokeRoles", core::theme::ReferenceStrokeRoles, "lichtung_plot.theme", {
     bar_zero: PyRef<'_, PyStrokeTheme> => get_bar_zero (PyStrokeTheme) [borrow PyStrokeTheme],
     waterfall_reference: PyRef<'_, PyStrokeTheme> => get_waterfall_reference (PyStrokeTheme) [borrow PyStrokeTheme],
     beeswarm_reference: PyRef<'_, PyStrokeTheme> => get_beeswarm_reference (PyStrokeTheme) [borrow PyStrokeTheme],
@@ -92,32 +92,32 @@ theme_record!(PyReferenceStrokeRoles, "ReferenceStrokeRoles", ReferenceStrokeRol
     qq_reference: PyRef<'_, PyStrokeTheme> => get_qq_reference (PyStrokeTheme) [borrow PyStrokeTheme],
 });
 
-theme_record!(PyConnectorStrokeRoles, "ConnectorStrokeRoles", ConnectorStrokeRoles, {
+theme_record!(PyConnectorStrokeRoles, "ConnectorStrokeRoles", core::theme::ConnectorStrokeRoles, "lichtung_plot.theme", {
     waterfall_connector: PyRef<'_, PyStrokeTheme> => get_waterfall_connector (PyStrokeTheme) [borrow PyStrokeTheme],
     dumbbell_connector: PyRef<'_, PyStrokeTheme> => get_dumbbell_connector (PyStrokeTheme) [borrow PyStrokeTheme],
 });
 
-theme_record!(PySummaryStrokeRoles, "SummaryStrokeRoles", SummaryStrokeRoles, {
+theme_record!(PySummaryStrokeRoles, "SummaryStrokeRoles", core::theme::SummaryStrokeRoles, "lichtung_plot.theme", {
     uncertainty: PyRef<'_, PyStrokeTheme> => get_uncertainty (PyStrokeTheme) [borrow PyStrokeTheme],
     summary: PyRef<'_, PyStrokeTheme> => get_summary (PyStrokeTheme) [borrow PyStrokeTheme],
     estimate_interval: PyRef<'_, PyStrokeTheme> => get_estimate_interval (PyStrokeTheme) [borrow PyStrokeTheme],
     median: PyRef<'_, PyStrokeTheme> => get_median (PyStrokeTheme) [borrow PyStrokeTheme],
 });
 
-theme_record!(PyCurveStrokeRoles, "CurveStrokeRoles", CurveStrokeRoles, {
+theme_record!(PyCurveStrokeRoles, "CurveStrokeRoles", core::theme::CurveStrokeRoles, "lichtung_plot.theme", {
     histogram_curve: PyRef<'_, PyStrokeTheme> => get_histogram_curve (PyStrokeTheme) [borrow PyStrokeTheme],
     histogram_rug: PyRef<'_, PyStrokeTheme> => get_histogram_rug (PyStrokeTheme) [borrow PyStrokeTheme],
     regression_fit: PyRef<'_, PyStrokeTheme> => get_regression_fit (PyStrokeTheme) [borrow PyStrokeTheme],
 });
 
-theme_record!(PyStrokeRoles, "StrokeRoles", StrokeRoles, {
+theme_record!(PyStrokeRoles, "StrokeRoles", core::theme::StrokeRoles, "lichtung_plot.theme", {
     references: PyRef<'_, PyReferenceStrokeRoles> => get_references (PyReferenceStrokeRoles) [borrow PyReferenceStrokeRoles],
     connectors: PyRef<'_, PyConnectorStrokeRoles> => get_connectors (PyConnectorStrokeRoles) [borrow PyConnectorStrokeRoles],
     summaries: PyRef<'_, PySummaryStrokeRoles> => get_summaries (PySummaryStrokeRoles) [borrow PySummaryStrokeRoles],
     curves: PyRef<'_, PyCurveStrokeRoles> => get_curves (PyCurveStrokeRoles) [borrow PyCurveStrokeRoles],
 });
 
-theme_record!(PyCellMarkRoles, "CellMarkRoles", CellMarkRoles, {
+theme_record!(PyCellMarkRoles, "CellMarkRoles", core::theme::CellMarkRoles, "lichtung_plot.theme", {
     fill_alpha: u8 => get_fill_alpha (u8) [scalar],
     cell_outline: Option<PyRef<'_, PyOutlineTheme>> = None => get_cell_outline (Option<PyOutlineTheme>) [optional PyOutlineTheme],
     missing_fill: PyRef<'_, PyColor> => get_missing_fill (PyColor) [value PyColor],
@@ -127,7 +127,7 @@ theme_record!(PyCellMarkRoles, "CellMarkRoles", CellMarkRoles, {
     missing_cross_inset: PyRef<'_, PyRelativeSpacing> => get_missing_cross_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyCategoryMarkGeometry, "CategoryMarkGeometry", CategoryMarkGeometry, {
+theme_record!(PyCategoryMarkGeometry, "CategoryMarkGeometry", core::theme::CategoryMarkGeometry, "lichtung_plot.theme", {
     vertical_body_breadth: PyRef<'_, PyRelativeSpacing> => get_vertical_body_breadth (PyRelativeSpacing) [borrow PyRelativeSpacing],
     horizontal_body_breadth: PyRef<'_, PyRelativeSpacing> => get_horizontal_body_breadth (PyRelativeSpacing) [borrow PyRelativeSpacing],
     vertical_group_span: PyRef<'_, PyRelativeSpacing> => get_vertical_group_span (PyRelativeSpacing) [borrow PyRelativeSpacing],
@@ -135,7 +135,7 @@ theme_record!(PyCategoryMarkGeometry, "CategoryMarkGeometry", CategoryMarkGeomet
     uncertainty_cap_ratio: PyRef<'_, PyRelativeSpacing> => get_uncertainty_cap_ratio (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyMarkExtentTheme, "MarkExtentTheme", MarkExtentTheme, {
+theme_record!(PyMarkExtentTheme, "MarkExtentTheme", core::theme::MarkExtentTheme, "lichtung_plot.theme", {
     categories: PyRef<'_, PyCategoryMarkGeometry> => get_categories (PyCategoryMarkGeometry) [borrow PyCategoryMarkGeometry],
     waterfall_body_category_breadth: PyRef<'_, PyRelativeSpacing> => get_waterfall_body_category_breadth (PyRelativeSpacing) [borrow PyRelativeSpacing],
     point_interval_cap_half_height: u32 => get_point_interval_cap_half_height (u32) [scalar],
@@ -144,7 +144,7 @@ theme_record!(PyMarkExtentTheme, "MarkExtentTheme", MarkExtentTheme, {
     matrix_density_fraction: PyRef<'_, PyRelativeSpacing> => get_matrix_density_fraction (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyMarkTheme, "MarkTheme", MarkTheme, {
+theme_record!(PyMarkTheme, "MarkTheme", core::theme::MarkTheme, "lichtung_plot.theme", {
     accents: PyRef<'_, PyAccentPalette> => get_accents (PyAccentPalette) [borrow PyAccentPalette],
     points: PyRef<'_, PyPointRoles> => get_points (PyPointRoles) [borrow PyPointRoles],
     fills: PyRef<'_, PyFillRoles> => get_fills (PyFillRoles) [borrow PyFillRoles],
@@ -155,7 +155,7 @@ theme_record!(PyMarkTheme, "MarkTheme", MarkTheme, {
     extents: PyRef<'_, PyMarkExtentTheme> => get_extents (PyMarkExtentTheme) [borrow PyMarkExtentTheme],
 });
 
-theme_record!(PySignificanceGeometry, "SignificanceGeometry", SignificanceGeometry, {
+theme_record!(PySignificanceGeometry, "SignificanceGeometry", core::theme::SignificanceGeometry, "lichtung_plot.theme", {
     bracket_stroke: PyRef<'_, PySolidStrokeTheme> => get_bracket_stroke (PySolidStrokeTheme) [borrow PySolidStrokeTheme],
     label_gap: PyRef<'_, PyRelativeSpacing> => get_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     tick_height: PyRef<'_, PyRelativeSpacing> => get_tick_height (PyRelativeSpacing) [borrow PyRelativeSpacing],
@@ -165,7 +165,7 @@ theme_record!(PySignificanceGeometry, "SignificanceGeometry", SignificanceGeomet
     attached_extra_clearance: PyRef<'_, PyRelativeSpacing> => get_attached_extra_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyCellAnnotationGeometry, "CellAnnotationGeometry", CellAnnotationGeometry, {
+theme_record!(PyCellAnnotationGeometry, "CellAnnotationGeometry", core::theme::CellAnnotationGeometry, "lichtung_plot.theme", {
     highlight_outline: PyRef<'_, PyOutlineTheme> => get_highlight_outline (PyOutlineTheme) [borrow PyOutlineTheme],
     value_horizontal_padding: PyRef<'_, PyRelativeSpacing> => get_value_horizontal_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
     value_vertical_padding: PyRef<'_, PyRelativeSpacing> => get_value_vertical_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
@@ -173,19 +173,19 @@ theme_record!(PyCellAnnotationGeometry, "CellAnnotationGeometry", CellAnnotation
     null_row_vertical_padding: PyRef<'_, PyRelativeSpacing> => get_null_row_vertical_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyEstimateAnnotationGeometry, "EstimateAnnotationGeometry", EstimateAnnotationGeometry, {
+theme_record!(PyEstimateAnnotationGeometry, "EstimateAnnotationGeometry", core::theme::EstimateAnnotationGeometry, "lichtung_plot.theme", {
     panel_inset: PyRef<'_, PyRelativeSpacing> => get_panel_inset (PyRelativeSpacing) [borrow PyRelativeSpacing],
     guide_clearance: PyRef<'_, PyRelativeSpacing> => get_guide_clearance (PyRelativeSpacing) [borrow PyRelativeSpacing],
     numeric_label_gap: PyRef<'_, PyRelativeSpacing> => get_numeric_label_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyValueShelfSpacing, "ValueShelfSpacing", ValueShelfSpacing, {
+theme_record!(PyValueShelfSpacing, "ValueShelfSpacing", core::theme::ValueShelfSpacing, "lichtung_plot.theme", {
     padding: PyRef<'_, PyRelativeSpacing> => get_padding (PyRelativeSpacing) [borrow PyRelativeSpacing],
     gap: PyRef<'_, PyRelativeSpacing> => get_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
     row_gap: PyRef<'_, PyRelativeSpacing> => get_row_gap (PyRelativeSpacing) [borrow PyRelativeSpacing],
 });
 
-theme_record!(PyAnnotationTheme, "AnnotationTheme", AnnotationTheme, {
+theme_record!(PyAnnotationTheme, "AnnotationTheme", core::theme::AnnotationTheme, "lichtung_plot.theme", {
     significance: PyRef<'_, PySignificanceGeometry> => get_significance (PySignificanceGeometry) [borrow PySignificanceGeometry],
     cells: PyRef<'_, PyCellAnnotationGeometry> => get_cells (PyCellAnnotationGeometry) [borrow PyCellAnnotationGeometry],
     estimates: PyRef<'_, PyEstimateAnnotationGeometry> => get_estimates (PyEstimateAnnotationGeometry) [borrow PyEstimateAnnotationGeometry],

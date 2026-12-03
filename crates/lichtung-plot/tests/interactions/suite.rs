@@ -1,3 +1,3 @@
-use lichtung_plot::{Bounds, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{data::Bounds, CategoryValues, NumericValues, Plot};
 
 mod styles;

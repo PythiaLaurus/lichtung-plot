@@ -7,7 +7,7 @@ use super::emission::append;
 use super::format::NumericFormat;
 use super::locale::validate_token;
 use super::prefixes::{selection::SelectedScale, NumericFactor};
-use crate::{Error, Result, Text, TextLayout, TextTheme};
+use crate::{text::TextLayout, theme::TextTheme, Error, Result, Text};
 
 /// Whether unit/factor text repeats or occupies one required owner slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,7 +301,9 @@ impl UnitPolicy {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NumericPrecision, NumericPrefixes, NumericPromotion, NumericSelection, SiPrefix};
+    use crate::formatting::{
+        NumericPrecision, NumericPrefixes, NumericPromotion, NumericSelection, SiPrefix,
+    };
 
     #[test]
     fn shared_factors_retain_occurrences_units_and_one_deterministic_explanation() {

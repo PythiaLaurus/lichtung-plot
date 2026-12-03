@@ -54,7 +54,7 @@ pub(super) enum Request {
 pub(super) struct OwnedOwner {
     plot_kind: Option<&'static str>,
     canvas: Option<(usize, usize)>,
-    facet: Option<core::FacetCell>,
+    facet: Option<core::layout::FacetCell>,
     shared: bool,
 }
 
@@ -91,10 +91,10 @@ pub(super) struct OwnedFactors {
     multiplier: f64,
     decimal_scale: i16,
     rate: &'static str,
-    divisor: core::NumericFactor,
+    divisor: core::formatting::NumericFactor,
     prefix: String,
     suffix: String,
-    unit: Option<core::NumericUnit>,
+    unit: Option<core::formatting::NumericUnit>,
 }
 
 /// Every field is owned, including explanation Text and arbitrary exponent text.
@@ -103,66 +103,70 @@ pub(super) enum OwnedReply {
     Name(&'static str),
     Number(f64),
     Text(String),
-    Labels(core::NumericLabels),
+    Labels(core::formatting::NumericLabels),
     Owner(OwnedOwner),
     Domain(Option<OwnedDomain>),
     Operand(OwnedOperand),
     Identity(OwnedIdentity),
     Factors(Option<OwnedFactors>),
-    Locale(core::NumericLocale),
+    Locale(core::formatting::NumericLocale),
 }
 
-fn axis(value: core::CoordinateAxis) -> &'static str {
-    match value {
-        core::CoordinateAxis::X => "x",
-        core::CoordinateAxis::Y => "y",
-    }
+fn axis(value: core::coordinates::CoordinateAxis) -> core::Result<&'static str> {
+    Ok(match value {
+        core::coordinates::CoordinateAxis::X => "x",
+        core::coordinates::CoordinateAxis::Y => "y",
+        _ => return Err(unsupported_view("coordinate axis")),
+    })
 }
 
-fn plot_kind(value: core::PlotKind) -> &'static str {
-    match value {
-        core::PlotKind::Scatter => "scatter",
-        core::PlotKind::Histogram => "histogram",
-        core::PlotKind::Density => "density",
-        core::PlotKind::Qq => "qq",
-        core::PlotKind::PointInterval => "point_interval",
-        core::PlotKind::Line => "line",
-        core::PlotKind::Trajectory => "trajectory",
-        core::PlotKind::LinePath => "line_path",
-        core::PlotKind::Interaction => "interaction",
-        core::PlotKind::Coefficient => "coefficient",
-        core::PlotKind::Forest => "forest",
-        core::PlotKind::Dumbbell => "dumbbell",
-        core::PlotKind::Heatmap => "heatmap",
-        core::PlotKind::Bar => "bar",
-        core::PlotKind::HorizontalBar => "horizontal_bar",
-        core::PlotKind::StackedBar => "stacked_bar",
-        core::PlotKind::StackedHorizontalBar => "stacked_horizontal_bar",
-        core::PlotKind::Boxplot => "boxplot",
-        core::PlotKind::Violin => "violin",
-        core::PlotKind::Raincloud => "raincloud",
-        core::PlotKind::Regression => "regression",
-        core::PlotKind::Marginal => "marginal",
-        core::PlotKind::Matrix => "matrix",
-        core::PlotKind::Beeswarm => "beeswarm",
-        core::PlotKind::Waterfall => "waterfall",
-    }
+fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
+    Ok(match value {
+        core::plots::PlotKind::Scatter => "scatter",
+        core::plots::PlotKind::Histogram => "histogram",
+        core::plots::PlotKind::Density => "density",
+        core::plots::PlotKind::Qq => "qq",
+        core::plots::PlotKind::PointInterval => "point_interval",
+        core::plots::PlotKind::Line => "line",
+        core::plots::PlotKind::Trajectory => "trajectory",
+        core::plots::PlotKind::LinePath => "line_path",
+        core::plots::PlotKind::Interaction => "interaction",
+        core::plots::PlotKind::Coefficient => "coefficient",
+        core::plots::PlotKind::Forest => "forest",
+        core::plots::PlotKind::Dumbbell => "dumbbell",
+        core::plots::PlotKind::Heatmap => "heatmap",
+        core::plots::PlotKind::Bar => "bar",
+        core::plots::PlotKind::HorizontalBar => "horizontal_bar",
+        core::plots::PlotKind::StackedBar => "stacked_bar",
+        core::plots::PlotKind::StackedHorizontalBar => "stacked_horizontal_bar",
+        core::plots::PlotKind::Boxplot => "boxplot",
+        core::plots::PlotKind::Violin => "violin",
+        core::plots::PlotKind::Raincloud => "raincloud",
+        core::plots::PlotKind::Regression => "regression",
+        core::plots::PlotKind::Marginal => "marginal",
+        core::plots::PlotKind::Matrix => "matrix",
+        core::plots::PlotKind::Beeswarm => "beeswarm",
+        core::plots::PlotKind::Waterfall => "waterfall",
+        _ => return Err(unsupported_view("plot kind")),
+    })
 }
 
-fn owner(value: &core::NumericOwner<'_>) -> OwnedOwner {
-    OwnedOwner {
-        plot_kind: value.plot_kind().map(plot_kind),
+fn owner(value: &core::formatting::NumericOwner<'_>) -> core::Result<OwnedOwner> {
+    Ok(OwnedOwner {
+        plot_kind: value.plot_kind().map(plot_kind).transpose()?,
         canvas: value.canvas_cell(),
         facet: value.facet_cell().cloned(),
         shared: value.is_shared(),
-    }
+    })
 }
 
-fn operand(value: core::NumericOperand<'_>) -> OwnedOperand {
-    match value {
-        core::NumericOperand::Binary64(value) => OwnedOperand::Binary64(value),
-        core::NumericOperand::PowerOfTen { exponent } => OwnedOperand::PowerOfTen(exponent),
-        core::NumericOperand::Multiplicative {
+fn operand(value: core::formatting::NumericOperand<'_>) -> core::Result<OwnedOperand> {
+    Ok(match value {
+        core::formatting::NumericOperand::Binary64(value) => OwnedOperand::Binary64(value),
+        core::formatting::NumericOperand::PowerOfTen { exponent } => {
+            OwnedOperand::PowerOfTen(exponent)
+        }
+        core::formatting::NumericOperand::Multiplicative {
             anchor,
             ratio,
             index,
@@ -171,28 +175,30 @@ fn operand(value: core::NumericOperand<'_>) -> OwnedOperand {
             ratio,
             index: index.to_owned(),
         },
-    }
+        _ => return Err(unsupported_view("numeric operand")),
+    })
 }
 
-fn domain(value: &core::NumericDomain<'_>) -> OwnedDomain {
-    OwnedDomain {
-        lower: operand(value.lower()),
-        upper: operand(value.upper()),
+fn domain(value: &core::formatting::NumericDomain<'_>) -> core::Result<OwnedDomain> {
+    Ok(OwnedDomain {
+        lower: operand(value.lower())?,
+        upper: operand(value.upper())?,
         data: value.data_limits(),
         limits: value.scale_limits(),
         scale: match value.scale() {
-            core::AxisScale::Linear => "linear",
-            core::AxisScale::Log10 => "log10",
+            core::coordinates::AxisScale::Linear => "linear",
+            core::coordinates::AxisScale::Log10 => "log10",
+            _ => return Err(unsupported_view("axis scale")),
         },
         origin: match value.origin() {
-            core::NumericRangeOrigin::Automatic => "automatic",
-            core::NumericRangeOrigin::Explicit => "explicit",
-            core::NumericRangeOrigin::ParentResolved => "parent_resolved",
+            core::formatting::NumericRangeOrigin::Automatic => "automatic",
+            core::formatting::NumericRangeOrigin::Explicit => "explicit",
+            core::formatting::NumericRangeOrigin::ParentResolved => "parent_resolved",
         },
-    }
+    })
 }
 
-fn identity(value: &core::NumericIdentity<'_>) -> OwnedIdentity {
+fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<OwnedIdentity> {
     let mut owned = OwnedIdentity {
         kind: "",
         axis: None,
@@ -203,45 +209,46 @@ fn identity(value: &core::NumericIdentity<'_>) -> OwnedIdentity {
         index: None,
     };
     match value {
-        core::NumericIdentity::Tick {
+        core::formatting::NumericIdentity::Tick {
             axis: coordinate,
             source_index,
         } => {
             owned.kind = "tick";
-            owned.axis = Some(axis(*coordinate));
+            owned.axis = Some(axis(*coordinate)?);
             owned.source_index = Some(*source_index);
         }
-        core::NumericIdentity::GuideTick { source_index } => {
+        core::formatting::NumericIdentity::GuideTick { source_index } => {
             owned.kind = "guide_tick";
             owned.source_index = Some(*source_index);
         }
-        core::NumericIdentity::HeatmapCell { row, column } => {
+        core::formatting::NumericIdentity::HeatmapCell { row, column } => {
             owned.kind = "heatmap_cell";
             owned.row = Some((*row).to_owned());
             owned.column = Some((*column).to_owned());
         }
-        core::NumericIdentity::EstimateRow { category } => {
+        core::formatting::NumericIdentity::EstimateRow { category } => {
             owned.kind = "estimate_row";
             owned.category = Some((*category).to_owned());
         }
-        core::NumericIdentity::WaterfallBase => owned.kind = "waterfall_base",
-        core::NumericIdentity::WaterfallTerminal => owned.kind = "waterfall_terminal",
-        core::NumericIdentity::Probe { index } => {
+        core::formatting::NumericIdentity::WaterfallBase => owned.kind = "waterfall_base",
+        core::formatting::NumericIdentity::WaterfallTerminal => owned.kind = "waterfall_terminal",
+        core::formatting::NumericIdentity::Probe { index } => {
             owned.kind = "probe";
             owned.index = Some(*index);
         }
+        _ => return Err(unsupported_view("numeric identity")),
     }
-    owned
+    Ok(owned)
 }
 
-fn factors(value: &core::NumericFactors<'_>) -> OwnedFactors {
+fn factors(value: &core::formatting::NumericFactors<'_>) -> OwnedFactors {
     OwnedFactors {
         multiplier: value.multiplier(),
         decimal_scale: value.decimal_scale(),
         rate: match value.rate() {
-            core::NumericRate::Value => "value",
-            core::NumericRate::Percent => "percent",
-            core::NumericRate::PerMille => "per_mille",
+            core::formatting::NumericRate::Value => "value",
+            core::formatting::NumericRate::Percent => "percent",
+            core::formatting::NumericRate::PerMille => "per_mille",
         },
         divisor: value.divisor().clone(),
         prefix: value.prefix().to_owned(),
@@ -250,12 +257,18 @@ fn factors(value: &core::NumericFactors<'_>) -> OwnedFactors {
     }
 }
 
+fn unsupported_view(name: &str) -> core::Error {
+    core::Error::Render(format!(
+        "unsupported native {name} in Python callback context"
+    ))
+}
+
 fn invalid_selection() -> core::Error {
     core::Error::Render("callback context selection does not match its active native view".into())
 }
 
 pub(super) fn read_value(
-    context: &core::NumericValueContext<'_>,
+    context: &core::formatting::NumericValueContext<'_>,
     request: Request,
 ) -> core::Result<OwnedReply> {
     match request {
@@ -269,46 +282,45 @@ pub(super) fn read_value(
 }
 
 pub(super) fn read_set(
-    context: &core::NumericSetContext<'_>,
+    context: &core::formatting::NumericSetContext<'_>,
     request: Request,
 ) -> core::Result<OwnedReply> {
     match request {
         Request::SetLength => Ok(OwnedReply::Index(context.values().len())),
         Request::SetRole => Ok(OwnedReply::Name(match context.role() {
-            core::NumericRole::XAxis => "x_axis",
-            core::NumericRole::YAxis => "y_axis",
-            core::NumericRole::ContinuousColor => "continuous_color",
-            core::NumericRole::HeatmapValues => "heatmap_values",
-            core::NumericRole::CoefficientLabels => "coefficient_labels",
-            core::NumericRole::WaterfallTotals => "waterfall_totals",
+            core::formatting::NumericRole::XAxis => "x_axis",
+            core::formatting::NumericRole::YAxis => "y_axis",
+            core::formatting::NumericRole::ContinuousColor => "continuous_color",
+            core::formatting::NumericRole::HeatmapValues => "heatmap_values",
+            core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
+            core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
+            _ => return Err(unsupported_view("numeric role")),
         })),
         Request::SetPurpose => Ok(OwnedReply::Name(match context.purpose() {
-            core::NumericPurpose::IntrinsicProbe => "intrinsic_probe",
-            core::NumericPurpose::ActualSet => "actual_set",
+            core::formatting::NumericPurpose::IntrinsicProbe => "intrinsic_probe",
+            core::formatting::NumericPurpose::ActualSet => "actual_set",
         })),
         Request::SetBuiltin => context.format_builtin().map(OwnedReply::Labels),
-        Request::Owner(OwnerSource::Numeric) => Ok(OwnedReply::Owner(owner(&context.owner()))),
-        Request::Domain(DomainSource::Numeric) => {
-            Ok(OwnedReply::Domain(context.domain().as_ref().map(domain)))
+        Request::Owner(OwnerSource::Numeric) => Ok(OwnedReply::Owner(owner(&context.owner())?)),
+        Request::Domain(DomainSource::Numeric) => Ok(OwnedReply::Domain(
+            context.domain().as_ref().map(domain).transpose()?,
+        )),
+        Request::Operand(OperandSource::Value(index)) => {
+            let value = context.values().get(index).ok_or_else(invalid_selection)?;
+            Ok(OwnedReply::Operand(operand(value.operand())?))
         }
-        Request::Operand(OperandSource::Value(index)) => context
-            .values()
-            .get(index)
-            .map(|value| OwnedReply::Operand(operand(value.operand())))
-            .ok_or_else(invalid_selection),
-        Request::Operand(OperandSource::Lower(DomainSource::Numeric)) => context
-            .domain()
-            .map(|value| OwnedReply::Operand(operand(value.lower())))
-            .ok_or_else(invalid_selection),
-        Request::Operand(OperandSource::Upper(DomainSource::Numeric)) => context
-            .domain()
-            .map(|value| OwnedReply::Operand(operand(value.upper())))
-            .ok_or_else(invalid_selection),
-        Request::Identity(index) => context
-            .values()
-            .get(index)
-            .map(|value| OwnedReply::Identity(identity(&value.identity())))
-            .ok_or_else(invalid_selection),
+        Request::Operand(OperandSource::Lower(DomainSource::Numeric)) => {
+            let value = context.domain().ok_or_else(invalid_selection)?;
+            Ok(OwnedReply::Operand(operand(value.lower())?))
+        }
+        Request::Operand(OperandSource::Upper(DomainSource::Numeric)) => {
+            let value = context.domain().ok_or_else(invalid_selection)?;
+            Ok(OwnedReply::Operand(operand(value.upper())?))
+        }
+        Request::Identity(index) => {
+            let value = context.values().get(index).ok_or_else(invalid_selection)?;
+            Ok(OwnedReply::Identity(identity(&value.identity())?))
+        }
         Request::Factors(FactorSource::Common) => Ok(OwnedReply::Factors(
             context.common_factors().as_ref().map(factors),
         )),
@@ -318,21 +330,21 @@ pub(super) fn read_set(
 }
 
 pub(super) fn read_tick(
-    context: &core::TickContext<'_>,
+    context: &core::coordinates::TickContext<'_>,
     request: Request,
 ) -> core::Result<OwnedReply> {
     match request {
-        Request::TickAxis => Ok(OwnedReply::Name(axis(context.axis()))),
+        Request::TickAxis => Ok(OwnedReply::Name(axis(context.axis())?)),
         Request::TickSpan => Ok(OwnedReply::Number(context.span())),
-        Request::Owner(OwnerSource::Tick) => Ok(OwnedReply::Owner(owner(&context.owner()))),
+        Request::Owner(OwnerSource::Tick) => Ok(OwnedReply::Owner(owner(&context.owner())?)),
         Request::Domain(DomainSource::Tick) => {
-            Ok(OwnedReply::Domain(Some(domain(&context.domain()))))
+            Ok(OwnedReply::Domain(Some(domain(&context.domain())?)))
         }
         Request::Operand(OperandSource::Lower(DomainSource::Tick)) => {
-            Ok(OwnedReply::Operand(operand(context.domain().lower())))
+            Ok(OwnedReply::Operand(operand(context.domain().lower())?))
         }
         Request::Operand(OperandSource::Upper(DomainSource::Tick)) => {
-            Ok(OwnedReply::Operand(operand(context.domain().upper())))
+            Ok(OwnedReply::Operand(operand(context.domain().upper())?))
         }
         _ => Err(invalid_selection()),
     }
@@ -351,7 +363,11 @@ macro_rules! reply {
     }};
 }
 
-#[pyclass(name = "NumericValueContext", module = "lichtung_plot", frozen)]
+#[pyclass(
+    name = "NumericValueContext",
+    module = "lichtung_plot.formatting",
+    frozen
+)]
 pub(crate) struct PyNumericValueContext {
     key: ContextKey,
 }
@@ -398,7 +414,11 @@ impl PyNumericValueContext {
     }
 }
 
-#[pyclass(name = "NumericSetContext", module = "lichtung_plot", frozen)]
+#[pyclass(
+    name = "NumericSetContext",
+    module = "lichtung_plot.formatting",
+    frozen
+)]
 pub(crate) struct PyNumericSetContext {
     key: ContextKey,
 }
@@ -480,7 +500,7 @@ impl PyNumericSetContext {
     }
 }
 
-#[pyclass(name = "TickContext", module = "lichtung_plot", frozen)]
+#[pyclass(name = "TickContext", module = "lichtung_plot.coordinates", frozen)]
 pub(crate) struct PyTickContext {
     key: ContextKey,
 }
@@ -522,7 +542,7 @@ impl PyTickContext {
     }
 }
 
-#[pyclass(name = "NumericOwner", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericOwner", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericOwner {
     key: ContextKey,
     source: OwnerSource,
@@ -560,14 +580,14 @@ impl PyNumericOwner {
     }
 }
 
-#[pyclass(name = "_FacetCellView", module = "lichtung_plot._native", frozen)]
+#[pyclass(name = "FacetCellView", module = "lichtung_plot.layout", frozen)]
 pub(crate) struct PyFacetCellView {
     key: ContextKey,
     source: OwnerSource,
 }
 
 impl PyFacetCellView {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<core::FacetCell> {
+    fn snapshot(&self, py: Python<'_>) -> PyResult<core::layout::FacetCell> {
         let owner = reply!(self.key, py, Request::Owner(self.source), Owner);
         owner.facet.ok_or_else(invalid_reply)
     }
@@ -589,7 +609,7 @@ impl PyFacetCellView {
     }
 }
 
-#[pyclass(name = "NumericValue", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericValue", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericValue {
     key: ContextKey,
     index: usize,
@@ -616,7 +636,7 @@ impl PyNumericValue {
     }
 }
 
-#[pyclass(name = "NumericOperand", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericOperand", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericOperand {
     key: ContextKey,
     source: OperandSource,
@@ -680,7 +700,7 @@ impl PyNumericOperand {
     }
 }
 
-#[pyclass(name = "NumericIdentity", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericIdentity", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericIdentity {
     key: ContextKey,
     index: usize,
@@ -735,7 +755,7 @@ impl PyNumericIdentity {
     }
 }
 
-#[pyclass(name = "NumericDomain", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericDomain", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericDomain {
     key: ContextKey,
     source: DomainSource,
@@ -790,7 +810,7 @@ impl PyNumericDomain {
     }
 }
 
-#[pyclass(name = "NumericFactors", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericFactors", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericFactors {
     key: ContextKey,
     source: FactorSource,
@@ -848,14 +868,18 @@ impl PyNumericFactors {
     }
 }
 
-#[pyclass(name = "_NumericFactorView", module = "lichtung_plot._native", frozen)]
+#[pyclass(
+    name = "NumericFactorView",
+    module = "lichtung_plot.formatting",
+    frozen
+)]
 pub(crate) struct PyNumericFactorView {
     key: ContextKey,
     source: FactorSource,
 }
 
 impl PyNumericFactorView {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<core::NumericFactor> {
+    fn snapshot(&self, py: Python<'_>) -> PyResult<core::formatting::NumericFactor> {
         let factors = reply!(self.key, py, Request::Factors(self.source), Factors);
         Ok(factors.ok_or_else(invalid_reply)?.divisor)
     }
@@ -866,16 +890,16 @@ impl PyNumericFactorView {
     #[getter]
     fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
         Ok(match self.snapshot(py)? {
-            core::NumericFactor::AutomaticDecimal => "automatic_decimal",
-            core::NumericFactor::Value(_) => "value",
-            core::NumericFactor::PowerOfTen(_) => "power_of_ten",
+            core::formatting::NumericFactor::AutomaticDecimal => "automatic_decimal",
+            core::formatting::NumericFactor::Value(_) => "value",
+            core::formatting::NumericFactor::PowerOfTen(_) => "power_of_ten",
         })
     }
 
     #[getter]
     fn value(&self, py: Python<'_>) -> PyResult<Option<f64>> {
         Ok(match self.snapshot(py)? {
-            core::NumericFactor::Value(value) => Some(value),
+            core::formatting::NumericFactor::Value(value) => Some(value),
             _ => None,
         })
     }
@@ -883,20 +907,20 @@ impl PyNumericFactorView {
     #[getter]
     fn exponent(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(match self.snapshot(py)? {
-            core::NumericFactor::PowerOfTen(value) => Some(value),
+            core::formatting::NumericFactor::PowerOfTen(value) => Some(value),
             _ => None,
         })
     }
 }
 
-#[pyclass(name = "_NumericUnitView", module = "lichtung_plot._native", frozen)]
+#[pyclass(name = "NumericUnitView", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericUnitView {
     key: ContextKey,
     source: FactorSource,
 }
 
 impl PyNumericUnitView {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<core::NumericUnit> {
+    fn snapshot(&self, py: Python<'_>) -> PyResult<core::formatting::NumericUnit> {
         let factors = reply!(self.key, py, Request::Factors(self.source), Factors);
         factors
             .ok_or_else(invalid_reply)?
@@ -920,19 +944,23 @@ impl PyNumericUnitView {
     #[getter]
     fn placement(&self, py: Python<'_>) -> PyResult<&'static str> {
         Ok(match self.snapshot(py)?.placement() {
-            core::NumericUnitPlacement::PerLabel => "per_label",
-            core::NumericUnitPlacement::Shared => "shared",
+            core::formatting::NumericUnitPlacement::PerLabel => "per_label",
+            core::formatting::NumericUnitPlacement::Shared => "shared",
         })
     }
 }
 
-#[pyclass(name = "_NumericLocaleView", module = "lichtung_plot._native", frozen)]
+#[pyclass(
+    name = "NumericLocaleView",
+    module = "lichtung_plot.formatting",
+    frozen
+)]
 pub(crate) struct PyNumericLocaleView {
     key: ContextKey,
 }
 
 impl PyNumericLocaleView {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<core::NumericLocale> {
+    fn snapshot(&self, py: Python<'_>) -> PyResult<core::formatting::NumericLocale> {
         Ok(reply!(self.key, py, Request::Locale, Locale))
     }
 }
@@ -977,8 +1005,8 @@ impl PyNumericLocaleView {
 }
 
 #[pyclass(
-    name = "_NumericGroupingView",
-    module = "lichtung_plot._native",
+    name = "NumericGroupingView",
+    module = "lichtung_plot.formatting",
     frozen
 )]
 pub(crate) struct PyNumericGroupingView {
@@ -986,7 +1014,7 @@ pub(crate) struct PyNumericGroupingView {
 }
 
 impl PyNumericGroupingView {
-    fn snapshot(&self, py: Python<'_>) -> PyResult<core::NumericGrouping> {
+    fn snapshot(&self, py: Python<'_>) -> PyResult<core::formatting::NumericGrouping> {
         let locale = reply!(self.key, py, Request::Locale, Locale);
         locale.grouping().cloned().ok_or_else(invalid_reply)
     }
@@ -1007,14 +1035,18 @@ impl PyNumericGroupingView {
     #[getter]
     fn repeat(&self, py: Python<'_>) -> PyResult<&'static str> {
         Ok(match self.snapshot(py)?.repeat() {
-            core::NumericGroupRepeat::Cycle => "cycle",
-            core::NumericGroupRepeat::Last => "last",
-            core::NumericGroupRepeat::Stop => "stop",
+            core::formatting::NumericGroupRepeat::Cycle => "cycle",
+            core::formatting::NumericGroupRepeat::Last => "last",
+            core::formatting::NumericGroupRepeat::Stop => "stop",
         })
     }
 }
 
-#[pyclass(name = "_NumericSymbolsView", module = "lichtung_plot._native", frozen)]
+#[pyclass(
+    name = "NumericSymbolsView",
+    module = "lichtung_plot.formatting",
+    frozen
+)]
 pub(crate) struct PyNumericSymbolsView {
     key: ContextKey,
 }
@@ -1047,8 +1079,8 @@ impl PyNumericSymbolsView {
 }
 
 #[pyclass(
-    name = "_NumericCurrencyView",
-    module = "lichtung_plot._native",
+    name = "NumericCurrencyView",
+    module = "lichtung_plot.formatting",
     frozen
 )]
 pub(crate) struct PyNumericCurrencyView {

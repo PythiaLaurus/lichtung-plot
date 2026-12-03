@@ -5,8 +5,12 @@
 mod output;
 
 use lichtung_plot::{
-    Bounds, Canvas, CanvasLegendPolicy, CategoryValues, InteractionStyle, Labels,
-    LegendComposition, LinePattern, NumericValues, Plot, PointShape,
+    data::Bounds,
+    formatting::Labels,
+    guides::{CanvasLegendPolicy, LegendComposition},
+    plots::InteractionStyle,
+    style::{LinePattern, PointShape},
+    Canvas, CategoryValues, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {

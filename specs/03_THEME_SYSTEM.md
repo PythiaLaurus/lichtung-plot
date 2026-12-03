@@ -254,13 +254,15 @@ leading and actual selected glyph occupancy rather than printed decimal estimate
 
 ## Compound Paint And Mark Components
 
-Compound values are typed appearance, not writable backend records. StrokePattern
-is closed Solid/ShortDash/MediumDash/LongDash with dash grammar solid/`3 2`/`4 3`/
-`5 3`. Exact LinePattern retains its narrower Solid/Dashed (LongDash) grammar.
+Compound values are typed appearance, not writable backend records.
+`style::LinePattern` is the shared named line pattern for themes, reference
+lines and interaction styles. Solid/ShortDash/MediumDash/Dashed use
+solid/`3 2`/`4 3`/`5 3`, respectively; Python uses
+`"solid"`, `"short_dash"`, `"medium_dash"`, and `"dashed"`.
 
 | Value | Retained fields / construction |
 | --- | --- |
-| StrokeTheme | Color, positive width, StrokePattern |
+| StrokeTheme | Color, positive width, LinePattern |
 | SolidStrokeTheme / OutlineTheme | Color, positive width |
 | PointOutlineTheme | Color, strictly positive RelativeSpacing width_ratio against final point radius |
 | DataOutlineTheme | `fixed(OutlineTheme)` or `mapped(positive width, alpha)`; private choice |
@@ -269,7 +271,7 @@ is closed Solid/ShortDash/MediumDash/LongDash with dash grammar solid/`3 2`/`4 3
 | PointTheme | fill_alpha, PointShape, optional PointOutlineTheme |
 | SizedPointTheme | complete PointTheme appearance, positive radius |
 | SupplementalPointTheme | positive radius, fill_alpha; plain Circle/no outline |
-| DataLineTheme | positive width, alpha, StrokePattern |
+| DataLineTheme | positive width, alpha, LinePattern |
 
 DataLineTheme consuming edits are `width(value)`, `alpha(value)` and
 `pattern(value)`, with paired `get_width()`, `get_alpha()` and `get_pattern()`

@@ -53,8 +53,8 @@ pub(crate) use significance::{
 };
 pub(crate) use wide::{boxplot, heatmap, line, line_band, matrix, violin};
 
-use lichtung_plot::{kind, Labels, Plot};
-use lichtung_plot::{AxisTick, CategoryValues, NumericValues};
+use lichtung_plot::{coordinates::AxisTick, CategoryValues, NumericValues};
+use lichtung_plot::{formatting::Labels, kind, Plot};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use pyo3::exceptions::PyTypeError;
@@ -71,8 +71,8 @@ pub(crate) struct Config<K: kind::Marker> {
 #[derive(Clone)]
 pub(crate) enum Origin<K: kind::Marker> {
     Core,
-    Nd(nd::BindingMetadata<K>),
-    Polars(pl::BindingMetadata<K>),
+    Nd(nd::binding::BindingMetadata<K>),
+    Polars(pl::binding::BindingMetadata<K>),
 }
 
 impl<K: kind::Marker> Config<K> {

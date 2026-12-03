@@ -71,10 +71,18 @@ dependency or another rendering implementation.
 
 ## Public And Private Boundaries
 
-`crates/lichtung-plot/src/lib.rs` defines crate-root exports. Public modules
-include `kind`, display-only `stats`, and `layout` for absolute publication
-size values. Backend, scene, layout implementation, resolved-theme,
-prepared-source and font operation types stay private. Implementation modules use `foo.rs` with `foo/`
+`crates/lichtung-plot/src/lib.rs` defines the common root values: Plot,
+Canvas, Theme, Text, Color, NumericFormat, Output, the native numeric/category/
+boolean inputs and Error/Result. Domain-specific values have one canonical
+public path in `plots`, `coordinates`, `data`, `elements`, `formatting`,
+`guides`, `kind`, `layout`, `output`, `scales`, `stats`, `style`,
+`text` or `theme`. Python exposes its exact owner classes in `plots`, keeps
+their construction functions at the package root, and publishes the actual
+configuration and callback view types in their corresponding functional modules.
+Native family, role, operand, axis-scale and color-scale identities admit future
+variants; external Rust matches handle unrecognized cases.
+Backend, scene, layout implementation, resolved-theme, prepared-source and font
+operation types stay private. Implementation modules use `foo.rs` with `foo/`
 siblings. There is one API and representation for each project-owned concern;
 replacement migrates callers and removes the old implementation without aliases,
 version selectors, fallback chains or deprecations.

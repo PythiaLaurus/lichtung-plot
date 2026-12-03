@@ -8,7 +8,7 @@ use crate::layout::kernel::{
 use crate::layout::{AddressRole, PhysicalTextAlignment, PixelRect, TextBlock};
 use crate::render::backend::{PlannedTextPlacement, Point2D};
 use crate::text::TextAppearance;
-use crate::{Error, TextAlignment};
+use crate::{text::TextAlignment, Error};
 
 #[expect(
     clippy::cast_precision_loss,
@@ -479,7 +479,8 @@ mod tests {
             .unwrap()
             .font_size(10.0)
             .unwrap();
-        let request = crate::TextLayout::default().fit(crate::TextFit::shrink_to(2.0).unwrap());
+        let request =
+            crate::text::TextLayout::default().fit(crate::text::TextFit::shrink_to(2.0).unwrap());
         let source = TextPanel::new(
             crate::Text::new("A")
                 .style(style.clone())
@@ -531,9 +532,9 @@ mod tests {
             .windows(5)
             .any(|bytes| bytes == b"<path"));
         assert!(!scene
-            .png_bytes(&crate::PngOptions {
-                sizing: crate::PngSizing::Source,
-                ..crate::PngOptions::default()
+            .png_bytes(&crate::output::PngOptions {
+                sizing: crate::output::PngSizing::Source,
+                ..crate::output::PngOptions::default()
             })
             .unwrap()
             .is_empty());

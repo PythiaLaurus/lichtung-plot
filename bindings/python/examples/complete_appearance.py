@@ -3,15 +3,11 @@
 from pathlib import Path
 import sys
 
-from lichtung_plot import (
-    Canvas,
-    Color,
-    OpaqueColor,
-    PointOutlineTheme,
-    QualitativePalette,
-    RelativeSpacing,
-    StrokeTheme,
-    Text,
+from lichtung_plot import Canvas, Color, Text, Theme, scatter
+from lichtung_plot.layout import RelativeSpacing
+from lichtung_plot.scales import QualitativePalette
+from lichtung_plot.style import OpaqueColor
+from lichtung_plot.text import (
     TextAnchor,
     TextEllipsis,
     TextFit,
@@ -20,9 +16,8 @@ from lichtung_plot import (
     TextOverflow,
     TextRotation,
     TextVisibility,
-    Theme,
-    scatter,
 )
+from lichtung_plot.theme import PointOutlineTheme, StrokeTheme
 
 
 def main(directory: Path) -> None:

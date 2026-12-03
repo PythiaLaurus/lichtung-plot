@@ -1,7 +1,7 @@
 //! Finite screen angles and scientific direction requests.
 
 use super::layout::Finite;
-use crate::{DataPosition, Error, Result};
+use crate::{coordinates::DataPosition, Error, Result};
 
 pub(crate) fn components(angle: f64) -> (f64, f64) {
     match angle {
@@ -186,9 +186,9 @@ impl TextReferenceResolver<'_, '_> {
         theme: &crate::theme::ResolvedTheme,
     ) -> Result<TextRotation> {
         let point = |point: &DataPosition| {
-            let position = crate::TextPosition::new(
-                crate::TextCoordinate::data(point.x.clone()),
-                crate::TextCoordinate::data(point.y.clone()),
+            let position = crate::text::TextPosition::new(
+                crate::text::TextCoordinate::data(point.x.clone()),
+                crate::text::TextCoordinate::data(point.y.clone()),
             );
             Ok::<_, Error>(crate::text::position::resolve::point(
                 crate::text::position::resolve::resolve(&position, self, theme)?,

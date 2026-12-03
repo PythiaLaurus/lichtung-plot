@@ -1,8 +1,8 @@
 use super::{context, Context, PlotAdapter};
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, ArraySource, BooleanInput, CategoryInput, CategoryValues, ColumnsInput,
-    NumericValues, Plot,
+    binding::{ArraySource, BooleanInput, CategoryInput, ColumnsInput},
+    kind, AdapterError, CategoryValues, NumericValues, Plot,
 };
 
 #[derive(Clone)]

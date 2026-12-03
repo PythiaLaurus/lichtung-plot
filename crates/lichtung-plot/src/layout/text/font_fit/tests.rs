@@ -1,5 +1,5 @@
 use super::*;
-use crate::{TextBounds, TextFit, TextLayout, TextWrapping};
+use crate::text::{TextBounds, TextFit, TextLayout, TextWrapping};
 
 fn selected(
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -22,7 +22,7 @@ fn selected(
 
 #[test]
 fn priorities_keep_complete_content_or_preferred_size_and_floor_actions_remain_explicit() {
-    use crate::{TextElision, TextEllipsis};
+    use crate::text::{TextElision, TextEllipsis};
     let theme = crate::Theme::publication().resolve().unwrap();
     let text = crate::text::TextService::default();
     let theme = crate::text::TextRequestContext::new(&theme, &text);
@@ -222,7 +222,7 @@ fn hyphen_and_reached_marker_do_not_inherit_an_unproven_source_floor() {
         .wrapping(TextWrapping::NoSoftWrap)
         .bounds(TextBounds::new(Some(6.0), Some(8.0), None).unwrap())
         .overflow(TextOverflow::ellipsis(
-            crate::TextEllipsis::new(crate::TextElision::End),
+            crate::text::TextEllipsis::new(crate::text::TextElision::End),
             TextFailure::Error,
         ));
     environment

@@ -2,12 +2,16 @@ use std::cell::Cell;
 
 use polars_core::prelude::*;
 
-use crate::{kind, AlphaEncoding, AlphaValues, CategoryValues, NumericValues, Plot};
+use crate::{
+    kind,
+    scales::{AlphaEncoding, AlphaValues},
+    CategoryValues, NumericValues, Plot,
+};
 
 #[test]
 fn native_queries_preserve_source_lookup() {
     let frame = df!("x" => [0., 1.], "y" => [1., 2.], "group" => ["A", "B"]).unwrap();
-    let labels = crate::Labels::raw().alias("x", "Time");
+    let labels = crate::formatting::Labels::raw().alias("x", "Time");
     let theme = crate::Theme::nature();
     let adapted = theme
         .with_context(|| crate::Scatter::from_data(&frame, "x", "y"))
@@ -106,7 +110,7 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
             |values| AlphaValues::linear(values, (0., 1.), (80, 240)),
         )
         .unwrap()
-        .facet_scales(crate::FacetScales::FreeY)
+        .facet_scales(crate::layout::FacetScales::FreeY)
         .unwrap();
     drop(selector);
     assert_eq!(calls.get(), 2);
@@ -126,7 +130,7 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
     )
     .hue(categories.clone())
     .group(categories)
-    .band(crate::Bounds::new(
+    .band(crate::data::Bounds::new(
         NumericValues::new("lower", [3.5, 0.5, 4.5, 1.5, 5.5, 2.5]),
         NumericValues::new("upper", [4.5, 1.5, 5.5, 2.5, 6.5, 3.5]),
     ))
@@ -144,12 +148,12 @@ fn expanded_lines_preserve_actual_x_row_maps_native_alpha_declarations_and_repla
         .unwrap(),
     )
     .facet(
-        crate::FacetSpec::wrap(
+        crate::layout::FacetSpec::wrap(
             CategoryValues::new("batch", ["one", "one", "one", "one", "two", "two"]).unwrap(),
             2,
         )
         .unwrap()
-        .scales(crate::FacetScales::FreeY),
+        .scales(crate::layout::FacetScales::FreeY),
     );
     assert_eq!(
         render(&adapted.into(), "wide"),
@@ -189,13 +193,13 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
         )
         .unwrap();
         let names = ["raw_left", "raw_middle", "raw_right", "unimported"];
-        let projection = crate::ColumnProjection::new(2, &names, grid.columns()).unwrap();
+        let projection = crate::binding::ColumnProjection::new(2, &names, grid.columns()).unwrap();
         crate::Heatmap::new(&projection).unwrap().into_parts()
     };
     let grid = crate::Heatmap::from_parts(plot, metadata);
     let wrong = df!("a" => [true, false, true], "b" => [false, true, false]).unwrap();
     let names = ["a", "b", "c", "unimported"];
-    let wrong = crate::ColumnProjection::new(3, &names, wrong.columns()).unwrap();
+    let wrong = crate::binding::ColumnProjection::new(3, &names, wrong.columns()).unwrap();
     match grid.clone().heatmap_highlight(&wrong) {
         Err(crate::AdapterError::Binding {
             role: "heatmap highlights",
@@ -208,7 +212,7 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
         _ => panic!("the restored grid must reject a transposed cell shape"),
     }
     let wrong_ids = df!("a" => [1u32, 3, 5], "b" => [2u32, 4, 6]).unwrap();
-    let wrong_ids = crate::ColumnProjection::new(3, &names, wrong_ids.columns()).unwrap();
+    let wrong_ids = crate::binding::ColumnProjection::new(3, &names, wrong_ids.columns()).unwrap();
     assert!(matches!(
         grid.clone().source_rows(&wrong_ids),
         Err(crate::AdapterError::Binding {
@@ -222,11 +226,12 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
         .is_err());
     let highlight = df!("a" => [true, false], "b" => [true, false], "c" => [false, true]).unwrap();
     let ids = df!("a" => [1u32, 4], "b" => [2u32, 5], "c" => [3u32, 6]).unwrap();
-    let highlight = crate::ColumnProjection::new(2, &names, highlight.columns()).unwrap();
-    let ids = crate::ColumnProjection::new(2, &names, ids.columns()).unwrap();
+    let highlight = crate::binding::ColumnProjection::new(2, &names, highlight.columns()).unwrap();
+    let ids = crate::binding::ColumnProjection::new(2, &names, ids.columns()).unwrap();
     assert_eq!(
-        crate::SourceRowsInput::bind_source_rows_repeated(&ids, None, "source rows", 3).unwrap(),
-        crate::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap()
+        crate::binding::SourceRowsInput::bind_source_rows_repeated(&ids, None, "source rows", 3)
+            .unwrap(),
+        crate::data::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap()
     );
     let plot = grid
         .heatmap_highlight(&highlight)
@@ -237,7 +242,7 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
         .unwrap()
         .y_labels(["Old", "Other"])
         .unwrap()
-        .labels(crate::Labels::raw().alias("Value", "Cell intensity"))
+        .labels(crate::formatting::Labels::raw().alias("Value", "Cell intensity"))
         .x_labels(["A", "B", "C"])
         .unwrap();
     let (plot, metadata) = plot.into_parts();
@@ -280,9 +285,9 @@ fn rectangular_bindings_validate_dimensions_and_never_repeat_row_ids() {
         "Highlights",
         [true, true, false, false, false, true],
     ))
-    .source_rows(crate::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap())
+    .source_rows(crate::data::SourceRows::new([1, 2, 3, 4, 5, 6]).unwrap())
     .labels(
-        crate::Labels::raw()
+        crate::formatting::Labels::raw()
             .alias("Value", "Cell intensity")
             .aliases([
                 ("__lichtung_grid_x_0", "A"),

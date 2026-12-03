@@ -4,7 +4,9 @@
 //! Their lookup contexts below borrow only Rust-owned cells and raw identities.
 
 use lichtung_plot::{
-    self as core, kind, AlphaEncoding, AlphaValues, CategoryValues, NumericValues,
+    self as core, kind,
+    scales::{AlphaEncoding, AlphaValues},
+    CategoryValues, NumericValues,
 };
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
@@ -639,7 +641,7 @@ impl<'py> Variable<'py> {
 
     fn raw(&self) -> PyResult<AlphaValues> {
         self.values.with_nd(|projection| {
-            nd::AlphaValuesInput::bind_alpha_values(0usize, Some(&projection))
+            nd::binding::AlphaValuesInput::bind_alpha_values(0usize, Some(&projection))
                 .map_err(super::nd_error)
         })
     }
@@ -1075,7 +1077,7 @@ fn direct(value: &Bound<'_, PyAny>) -> PyResult<bool> {
 impl Call<'_> {
     fn with_column_namespace<R>(
         &self,
-        apply: impl FnOnce(Option<nd::ColumnProjection<'_>>) -> PyResult<R>,
+        apply: impl FnOnce(Option<nd::binding::ColumnProjection<'_>>) -> PyResult<R>,
     ) -> PyResult<R> {
         let Some(namespace) = &self.namespace else {
             return apply(None);
@@ -1090,8 +1092,8 @@ impl Call<'_> {
         if let Some(index) = variable.selected {
             let values = variable.values.values.view();
             let entries = [(index, values.as_ref())];
-            let projection =
-                nd::ColumnProjection::new(namespace.shape, &entries).map_err(super::nd_error)?;
+            let projection = nd::binding::ColumnProjection::new(namespace.shape, &entries)
+                .map_err(super::nd_error)?;
             let projection = if let Some(identities) = &identities {
                 projection
                     .with_identities(identities)
@@ -1103,8 +1105,9 @@ impl Call<'_> {
         } else if let Some(identities) = &identities {
             // A truthful current-context namespace with no bound source values.
             // Neither direct alpha cells nor direct column IDs become fake fields.
-            let projection = nd::ColumnProjection::from_identities(namespace.shape, identities)
-                .map_err(super::nd_error)?;
+            let projection =
+                nd::binding::ColumnProjection::from_identities(namespace.shape, identities)
+                    .map_err(super::nd_error)?;
             apply(Some(projection))
         } else {
             // Ordinary positional sources have no explicit identities or target
@@ -1164,7 +1167,7 @@ fn core_encoding(call: &Call<'_>, failure: &mut Option<PyErr>) -> PyResult<Alpha
                 Some(variable.mapped(failure)?)
             };
             let bounds =
-                core::Bounds::new(lower.numeric("bin lower")?, upper.numeric("bin upper")?);
+                core::data::Bounds::new(lower.numeric("bin lower")?, upper.numeric("bin upper")?);
             let facets = facets.native().map_err(crate::native_error)?;
             let values = mapped.map_or_else(|| variable.raw(), Ok)?;
             AlphaEncoding::bins(bounds, facets, values).map_err(crate::native_error)

@@ -754,11 +754,11 @@ impl fmt::Display for PointTokens<'_> {
     }
 }
 
-struct FontWeight(crate::TextWeight);
+struct FontWeight(crate::text::TextWeight);
 
 impl fmt::Display for FontWeight {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0 != crate::TextWeight::Normal {
+        if self.0 != crate::text::TextWeight::Normal {
             write!(formatter, " font-weight=\"{}\"", self.0.svg_value())?;
         }
         Ok(())

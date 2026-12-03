@@ -1,5 +1,5 @@
 use super::*;
-use lichtung_plot::EstimateStatus;
+use lichtung_plot::data::EstimateStatus;
 
 #[derive(Clone)]
 struct StatusData {

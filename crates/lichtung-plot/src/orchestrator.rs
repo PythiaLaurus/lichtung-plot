@@ -187,7 +187,7 @@ fn finish_selected_interior(
                     .instructions()
                     .overflow
                     .as_ref()
-                    .is_some_and(|overflow| overflow.failure == crate::TextFailure::Visible)
+                    .is_some_and(|overflow| overflow.failure == crate::text::TextFailure::Visible)
             })
     }) {
         let (width, height) = context

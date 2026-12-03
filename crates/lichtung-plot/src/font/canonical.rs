@@ -365,12 +365,12 @@ impl RequestedWeight {
     }
 }
 
-impl From<crate::TextWeight> for RequestedWeight {
-    fn from(weight: crate::TextWeight) -> Self {
+impl From<crate::text::TextWeight> for RequestedWeight {
+    fn from(weight: crate::text::TextWeight) -> Self {
         match weight {
-            crate::TextWeight::Normal => Self::Normal,
-            crate::TextWeight::Semibold => Self::Semibold,
-            crate::TextWeight::Bold => Self::Bold,
+            crate::text::TextWeight::Normal => Self::Normal,
+            crate::text::TextWeight::Semibold => Self::Semibold,
+            crate::text::TextWeight::Bold => Self::Bold,
         }
     }
 }
@@ -446,7 +446,7 @@ impl FontFamily {
 ///
 /// Obtain a built-in profile from a complete text role, or construct typed entries:
 /// ```
-/// use lichtung_plot::{FontFamily, FontStack, GenericFontFamily, Theme};
+/// use lichtung_plot::{Theme, text::{FontFamily, FontStack, GenericFontFamily}};
 /// let profile = Theme::publication().typography().get_root().get_title().get_stack().clone();
 /// assert_eq!(profile.families()[0].name(), Some("Noto Sans"));
 /// let stack = FontStack::new([
@@ -459,7 +459,7 @@ impl FontFamily {
 ///
 /// No raw stack parser or default-font constant is public:
 /// ```compile_fail
-/// let _ = lichtung_plot::FontStack::new(["Arial, sans-serif"]);
+/// let _ = lichtung_plot::text::FontStack::new(["Arial, sans-serif"]);
 /// ```
 /// ```compile_fail
 /// use lichtung_plot::DEFAULT_FONT_FAMILY;

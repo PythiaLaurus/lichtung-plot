@@ -5,8 +5,8 @@ use polars_core::prelude::DataFrame;
 use super::PlotAdapter;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, BooleanInput, CategoryValues, ColumnInput, ColumnsInput, NumericValues,
-    Plot,
+    binding::{BooleanInput, ColumnInput, ColumnsInput},
+    kind, AdapterError, CategoryValues, NumericValues, Plot,
 };
 
 #[derive(Clone)]

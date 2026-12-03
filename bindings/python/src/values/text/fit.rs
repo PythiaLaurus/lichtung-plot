@@ -5,21 +5,21 @@ use pyo3::prelude::*;
 
 use super::{core, is_omitted, native_error, omitted};
 
-string_choice!(grouping, grouping_name, core::TextFitGrouping, "grouping", {
-    "independent" => core::TextFitGrouping::Independent,
-    "uniform" => core::TextFitGrouping::Uniform,
+string_choice!(grouping, grouping_name, core::text::TextFitGrouping, "grouping", {
+    "independent" => core::text::TextFitGrouping::Independent,
+    "uniform" => core::text::TextFitGrouping::Uniform,
 });
 
 #[pyclass(
     name = "TextFit",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PyTextFit {
-    pub(super) native: core::TextFit,
+    pub(super) native: core::text::TextFit,
 }
 
 #[pymethods]
@@ -28,7 +28,7 @@ impl PyTextFit {
     #[pyo3(signature = (*, grouping = "independent"))]
     fn fixed(grouping: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::TextFit::fixed().grouping(self::grouping(grouping)?),
+            native: core::text::TextFit::fixed().grouping(self::grouping(grouping)?),
         })
     }
 
@@ -37,7 +37,7 @@ impl PyTextFit {
     fn shrink_to(minimum: f64, grouping: &str) -> PyResult<Self> {
         let grouping = self::grouping(grouping)?;
         Ok(Self {
-            native: core::TextFit::shrink_to(minimum)
+            native: core::text::TextFit::shrink_to(minimum)
                 .map_err(native_error)?
                 .grouping(grouping),
         })
@@ -48,7 +48,7 @@ impl PyTextFit {
     fn range(minimum: f64, maximum: f64, grouping: &str) -> PyResult<Self> {
         let grouping = self::grouping(grouping)?;
         Ok(Self {
-            native: core::TextFit::range(minimum, maximum)
+            native: core::text::TextFit::range(minimum, maximum)
                 .map_err(native_error)?
                 .grouping(grouping),
         })

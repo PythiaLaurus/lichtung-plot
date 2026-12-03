@@ -799,12 +799,12 @@ fn same_finite_coordinate(left: f64, right: f64) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CanonicalAngle(crate::TextRotation);
+pub(crate) struct CanonicalAngle(crate::text::TextRotation);
 
 impl CanonicalAngle {
-    pub(crate) const ZERO: Self = Self(crate::TextRotation::horizontal());
+    pub(crate) const ZERO: Self = Self(crate::text::TextRotation::horizontal());
     pub(crate) fn is_rotated(self) -> bool {
-        self.0 != crate::TextRotation::horizontal()
+        self.0 != crate::text::TextRotation::horizontal()
     }
 
     pub(crate) fn value(self) -> f64 {
@@ -829,7 +829,7 @@ pub(crate) fn canonical_text(
     rotation: f64,
     precision: CoordinatePrecision,
 ) -> Result<CanonicalText, Error> {
-    let angle = crate::TextRotation::degrees(rotation)?;
+    let angle = crate::text::TextRotation::degrees(rotation)?;
     Ok(CanonicalText {
         position: CanonicalPoint::from_raw(position, precision, "text position")?,
         rotation: CanonicalAngle(angle),

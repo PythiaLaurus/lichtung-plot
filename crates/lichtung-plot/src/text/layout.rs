@@ -1,6 +1,6 @@
 //! Validated text-local constraints, distinct from scientific references.
 
-use crate::{Error, LabelEndpoints, Result};
+use crate::{plots::LabelEndpoints, Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Finite(u64);
@@ -352,7 +352,7 @@ impl TextOverflow {
 pub struct TextVisibility {
     pub(crate) hidden: bool,
     pub(crate) program: VisibilityProgram,
-    pub(crate) endpoints: crate::LabelEndpoints,
+    pub(crate) endpoints: crate::plots::LabelEndpoints,
     pub(crate) separation: Finite,
     pub(crate) boundary: Option<Finite>,
 }

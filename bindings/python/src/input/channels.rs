@@ -442,10 +442,10 @@ pub(crate) fn heatmap_highlight_cells(
     heatmap_highlight(config, roots, value)
 }
 
-fn status(value: &Bound<'_, PyAny>) -> PyResult<core::EstimateStatus> {
+fn status(value: &Bound<'_, PyAny>) -> PyResult<core::data::EstimateStatus> {
     match value.extract::<String>()?.as_str() {
-        "estimated" => Ok(core::EstimateStatus::Estimated),
-        "not_estimable" => Ok(core::EstimateStatus::NotEstimable),
+        "estimated" => Ok(core::data::EstimateStatus::Estimated),
+        "not_estimable" => Ok(core::data::EstimateStatus::NotEstimable),
         _ => Err(PyTypeError::new_err(
             "status must be estimated or not_estimable",
         )),
@@ -485,8 +485,8 @@ pub(crate) fn estimate_status_boolean<K: kind::EstimateStatus>(
                 .iter()
                 .enumerate()
                 .map(|(slot, value)| match value {
-                    Some(true) => Ok(core::EstimateStatus::Estimated),
-                    Some(false) => Ok(core::EstimateStatus::NotEstimable),
+                    Some(true) => Ok(core::data::EstimateStatus::Estimated),
+                    Some(false) => Ok(core::data::EstimateStatus::NotEstimable),
                     None => Err(crate::DataError::new_err(format!(
                         "missing Boolean at slot {slot}"
                     ))),
@@ -574,8 +574,12 @@ pub(crate) fn estimate_status_categorical<K: kind::EstimateStatus>(
         "estimate status",
         |plot, values| {
             let (_, values) = values.with_nd(|projection| {
-                nd::CategoryInput::raw_category(0usize, Some(&projection), "estimate status")
-                    .map_err(super::nd_error)
+                nd::binding::CategoryInput::raw_category(
+                    0usize,
+                    Some(&projection),
+                    "estimate status",
+                )
+                .map_err(super::nd_error)
             })?;
             let statuses = values
                 .into_iter()

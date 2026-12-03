@@ -5,7 +5,8 @@
 mod output;
 
 use lichtung_plot::{
-    BarInput, Canvas, CategoryLabelSelection, CategoryValues, Labels, NumericValues, Plot,
+    coordinates::CategoryLabelSelection, formatting::Labels, plots::BarInput, Canvas,
+    CategoryValues, NumericValues, Plot,
 };
 
 fn main() -> lichtung_plot::Result<()> {

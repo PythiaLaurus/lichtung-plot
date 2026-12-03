@@ -65,7 +65,7 @@ pub(crate) struct DumbbellArgs<'a, 'py> {
     pub(crate) category: &'a Bound<'py, PyAny>,
     pub(crate) left: &'a Bound<'py, PyAny>,
     pub(crate) right: &'a Bound<'py, PyAny>,
-    pub(crate) endpoints: core::DumbbellEndpoints,
+    pub(crate) endpoints: core::plots::DumbbellEndpoints,
     pub(crate) group: Option<&'a Bound<'py, PyAny>>,
 }
 arguments!(HeatmapArgs {
@@ -298,17 +298,17 @@ record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
     (category: category, estimate: numeric, lower: numeric, upper: numeric), (),
-    Plot::point_interval(category, estimate, core::Bounds::new(lower, upper)), ());
+    Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
 record!(trajectory, TrajectoryArgs, Trajectory, new,
     (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue));
 record!(line_path, LinePathArgs, LinePath, new,
     (x: numeric, y: numeric, group: category), (), Plot::line_path(x, y, group), (hue));
 record!(interaction, InteractionArgs, Interaction, new,
     (condition: category, estimate: numeric, group: category, lower: numeric, upper: numeric), (),
-    Plot::interaction(condition, estimate, group, core::Bounds::new(lower, upper)), (hue));
+    Plot::interaction(condition, estimate, group, core::data::Bounds::new(lower, upper)), (hue));
 record!(forest, ForestArgs, Forest, new,
     (term: category, estimate: numeric, lower: numeric, upper: numeric), (reference),
-    Plot::forest(term, estimate, core::Bounds::new(lower, upper), reference), ());
+    Plot::forest(term, estimate, core::data::Bounds::new(lower, upper), reference), ());
 record!(stacked_bar, StackedBarArgs, StackedBar, new,
     (category: category, value: numeric, series: category), (),
     Plot::stacked_bar(category, value, series), ());
@@ -432,9 +432,9 @@ pub(crate) fn coefficient(
             Config {
                 native: Plot::coefficient(
                     term,
-                    core::CoefficientInput::estimates_with_intervals(
+                    core::plots::CoefficientInput::estimates_with_intervals(
                         estimate,
-                        core::Bounds::new(lower, upper),
+                        core::data::Bounds::new(lower, upper),
                     ),
                 ),
                 origin: Origin::Core,
@@ -452,7 +452,7 @@ pub(crate) fn coefficient(
         }
     } else if native {
         Config {
-            native: Plot::coefficient(term, core::CoefficientInput::estimates(estimate)),
+            native: Plot::coefficient(term, core::plots::CoefficientInput::estimates(estimate)),
             origin: Origin::Core,
         }
     } else if polars {
@@ -525,7 +525,7 @@ macro_rules! bar {
             .numeric(role)?;
             let config = if samples {
                 if native {
-                    let mut input = core::BarInput::samples(value);
+                    let mut input = core::plots::BarInput::samples(value);
                     if let Some(policy) = policy {
                         input = input.error_bar(policy);
                     }
@@ -573,9 +573,9 @@ macro_rules! bar {
                     Config {
                         native: Plot::$native(
                             category,
-                            core::BarInput::estimates_with_error_bars(
+                            core::plots::BarInput::estimates_with_error_bars(
                                 value,
-                                core::Bounds::new(lower, upper),
+                                core::data::Bounds::new(lower, upper),
                             ),
                         ),
                         origin: Origin::Core,
@@ -593,7 +593,7 @@ macro_rules! bar {
                 }
             } else if native {
                 Config {
-                    native: Plot::$native(category, core::BarInput::estimates(value)),
+                    native: Plot::$native(category, core::plots::BarInput::estimates(value)),
                     origin: Origin::Core,
                 }
             } else if polars {

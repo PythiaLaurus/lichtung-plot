@@ -213,7 +213,7 @@ mod tests {
             crate::NumericValues::new("x", [10.0, 20.0]),
             crate::NumericValues::new("y", [2.0, 1.0]),
         )
-        .source_rows(crate::SourceRows::new([9001, 70]).unwrap())
+        .source_rows(crate::data::SourceRows::new([9001, 70]).unwrap())
         .erase();
         let operation = OperationContext::new();
         let first = Scope::new(

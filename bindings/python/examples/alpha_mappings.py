@@ -4,15 +4,9 @@
 from pathlib import Path
 import sys
 
-from lichtung_plot import (
-    Canvas,
-    ColorDomain,
-    ContinuousColorScale,
-    NumericFormat,
-    NumericPrecision,
-    heatmap,
-    scatter,
-)
+from lichtung_plot import Canvas, NumericFormat, heatmap, scatter
+from lichtung_plot.formatting import NumericPrecision
+from lichtung_plot.scales import ColorDomain, ContinuousColorScale
 
 
 def coverage_alpha(raw: str) -> int:

@@ -17,7 +17,10 @@ use crate::spec::{
     HistogramBins, HistogramComposite, HistogramStat, LegendPolicy, LegendPosition, LinePathStyle,
     PlotKind, PlotTextAnnotation, QqLine, RawOverlay, RegressionBand, WaterfallLabels,
 };
-use crate::{HistogramGeometry, NumericFormat, RaincloudGeometry};
+use crate::{
+    plots::{HistogramGeometry, RaincloudGeometry},
+    NumericFormat,
+};
 
 impl PlotDescription {
     pub(crate) fn text_layouts(&self) -> &crate::text::roles::TextRoles {
@@ -38,11 +41,11 @@ impl PlotDescription {
         Ok(theme)
     }
 
-    pub(crate) fn source_row_map(&self) -> Option<&crate::SourceRows> {
+    pub(crate) fn source_row_map(&self) -> Option<&crate::data::SourceRows> {
         self.payload.source_rows.as_ref()
     }
 
-    pub(crate) fn configured_source_rows(&self) -> Result<Option<&crate::SourceRows>, Error> {
+    pub(crate) fn configured_source_rows(&self) -> Result<Option<&crate::data::SourceRows>, Error> {
         if let Some(rows) = self.source_row_map() {
             if rows.len() != self.row_count() {
                 return Err(Error::Data(format!(
@@ -190,19 +193,19 @@ impl PlotDescription {
                 .payload
                 .facet
                 .as_ref()
-                .and_then(crate::FacetSpec::row_values)
+                .and_then(crate::layout::FacetSpec::row_values)
                 .map(DataColumn::Category),
             FACET_COLUMN => self
                 .payload
                 .facet
                 .as_ref()
-                .and_then(crate::FacetSpec::column_values)
+                .and_then(crate::layout::FacetSpec::column_values)
                 .map(DataColumn::Category),
             FACET_WRAP => self
                 .payload
                 .facet
                 .as_ref()
-                .and_then(crate::FacetSpec::wrap_values)
+                .and_then(crate::layout::FacetSpec::wrap_values)
                 .map(DataColumn::Category),
             _ => self
                 .payload
@@ -544,7 +547,9 @@ impl PlotDescription {
 
     /// Requested categorical heatmap label-fit policy.
     #[must_use]
-    pub(crate) fn continuous_color_scale_spec(&self) -> Option<&crate::ContinuousColorScale> {
+    pub(crate) fn continuous_color_scale_spec(
+        &self,
+    ) -> Option<&crate::scales::ContinuousColorScale> {
         self.payload.continuous_color_scale.as_ref()
     }
 
@@ -555,8 +560,8 @@ impl PlotDescription {
     ) -> Result<crate::theme::ContinuousColorScale, crate::Error> {
         use crate::theme::ContinuousColorScale;
         let family = match self.kind() {
-            crate::PlotKind::Heatmap => "heatmap",
-            crate::PlotKind::Beeswarm => "beeswarm",
+            crate::plots::PlotKind::Heatmap => "heatmap",
+            crate::plots::PlotKind::Beeswarm => "beeswarm",
             _ => {
                 return Err(crate::Error::Render(
                     "continuous selection requires Heatmap or Beeswarm".into(),
@@ -604,7 +609,7 @@ impl PlotDescription {
 
     pub(crate) const fn significance_mark_style_override(
         &self,
-    ) -> Option<crate::SignificanceMarkStyle> {
+    ) -> Option<crate::elements::SignificanceMarkStyle> {
         self.significance_mark_style
     }
 
@@ -668,7 +673,7 @@ impl PlotDescription {
             .map(|_| (INTERVAL_LOWER, INTERVAL_UPPER))
     }
 
-    fn drawable_bounds(&self) -> Option<&crate::Bounds> {
+    fn drawable_bounds(&self) -> Option<&crate::data::Bounds> {
         match self.payload.input.as_ref() {
             PlotInput::PointInterval { bounds, .. }
             | PlotInput::Interaction { bounds, .. }
@@ -699,7 +704,7 @@ impl PlotDescription {
         self.data_column(BAR_UNITS).map(|_| BAR_UNITS)
     }
 
-    pub(crate) fn estimate_status_values(&self) -> Option<&[crate::EstimateStatus]> {
+    pub(crate) fn estimate_status_values(&self) -> Option<&[crate::data::EstimateStatus]> {
         self.payload.estimate_status.as_deref()
     }
 
@@ -758,17 +763,19 @@ impl PlotDescription {
         }
     }
 
-    pub(crate) fn interaction_styles_spec(&self) -> Option<&[crate::InteractionStyle]> {
+    pub(crate) fn interaction_styles_spec(&self) -> Option<&[crate::plots::InteractionStyle]> {
         self.payload.interaction_styles.as_deref()
     }
 
-    pub(crate) fn categorical_color_scale_spec(&self) -> Option<&crate::CategoricalColorScale> {
+    pub(crate) fn categorical_color_scale_spec(
+        &self,
+    ) -> Option<&crate::scales::CategoricalColorScale> {
         self.payload.categorical_color_scale.as_ref()
     }
 
-    pub(crate) fn categorical_map_spec(&self) -> Option<&crate::CategoricalColorMap> {
+    pub(crate) fn categorical_map_spec(&self) -> Option<&crate::scales::CategoricalColorMap> {
         self.categorical_color_scale_spec()
-            .and_then(crate::CategoricalColorScale::map)
+            .and_then(crate::scales::CategoricalColorScale::map)
     }
 
     /// Caller-owned panel-corner text annotations.
@@ -831,7 +838,7 @@ impl PlotDescription {
         [&self.title, &self.subtitle, &self.payload.caption].map(crate::Text::provided)
     }
 
-    pub(crate) fn prose_alignments(&self) -> [Option<crate::TextAlignment>; 3] {
+    pub(crate) fn prose_alignments(&self) -> [Option<crate::text::TextAlignment>; 3] {
         [&self.title, &self.subtitle, &self.payload.caption].map(crate::Text::alignment_request)
     }
 
@@ -883,7 +890,7 @@ impl PlotDescription {
         self.payload.labels.resolve(raw)
     }
 
-    pub(crate) fn get_labels(&self) -> &crate::Labels {
+    pub(crate) fn get_labels(&self) -> &crate::formatting::Labels {
         &self.payload.labels
     }
 
@@ -909,7 +916,7 @@ impl PlotDescription {
     pub(crate) fn prepare_axis_labels(
         &self,
 
-        policy: Option<&crate::Labels>,
+        policy: Option<&crate::formatting::Labels>,
     ) -> Result<[Option<crate::Text>; 2], Error> {
         let mut labels = [None, None];
         for ((target, source), authored) in labels
@@ -998,7 +1005,7 @@ impl PlotDescription {
     pub(crate) fn prepare_color_label(
         &self,
 
-        policy: Option<&crate::Labels>,
+        policy: Option<&crate::formatting::Labels>,
     ) -> Result<crate::Text, Error> {
         if let Some(label) = self.payload.color_label.provided() {
             label.required_source("color guide title")?;
@@ -1092,7 +1099,7 @@ impl PlotDescription {
             None
         } else {
             self.hue_dimension_key().or_else(|| {
-                (self.kind() == crate::PlotKind::Interaction)
+                (self.kind() == crate::plots::PlotKind::Interaction)
                     .then(|| self.group_name())
                     .flatten()
             })
@@ -1109,17 +1116,17 @@ impl PlotDescription {
                     })
             })
             .or_else(|| {
-                if self.kind() == crate::PlotKind::Interaction {
+                if self.kind() == crate::plots::PlotKind::Interaction {
                     self.group_values().map(crate::CategoryValues::raw_field)
                 } else if matches!(
                     self.kind(),
-                    crate::PlotKind::Bar
-                        | crate::PlotKind::HorizontalBar
-                        | crate::PlotKind::StackedBar
-                        | crate::PlotKind::StackedHorizontalBar
-                        | crate::PlotKind::Boxplot
-                        | crate::PlotKind::Violin
-                        | crate::PlotKind::Raincloud
+                    crate::plots::PlotKind::Bar
+                        | crate::plots::PlotKind::HorizontalBar
+                        | crate::plots::PlotKind::StackedBar
+                        | crate::plots::PlotKind::StackedHorizontalBar
+                        | crate::plots::PlotKind::Boxplot
+                        | crate::plots::PlotKind::Violin
+                        | crate::plots::PlotKind::Raincloud
                 ) {
                     self.x_data_column()
                         .and_then(|column| match column {
@@ -1233,7 +1240,7 @@ impl PlotDescription {
 impl<K: crate::kind::Facet> Plot<K> {
     /// Borrow the currently bound facet without validating or rebinding its data.
     #[must_use]
-    pub fn get_facet(&self) -> Option<&crate::FacetSpec> {
+    pub fn get_facet(&self) -> Option<&crate::layout::FacetSpec> {
         self.description.payload.facet.as_ref()
     }
 }
@@ -1251,7 +1258,7 @@ impl<K: crate::kind::Marker> Plot<K> {
 
     /// Current authored label policy, without resolving or validating labels.
     #[must_use]
-    pub fn get_labels(&self) -> &crate::Labels {
+    pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.description.get_labels()
     }
 

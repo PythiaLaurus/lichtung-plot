@@ -86,7 +86,7 @@ struct LineOptions {
     radius: Option<u32>,
     alpha: Option<u8>,
     legend: Option<TextIntent>,
-    label_layout: Option<core::TextLayout>,
+    label_layout: Option<core::text::TextLayout>,
 }
 
 impl LineOptions {
@@ -135,7 +135,7 @@ impl LineOptions {
         })
     }
 
-    fn apply(self, mut layer: core::PointLayer) -> PyResult<core::PointLayer> {
+    fn apply(self, mut layer: core::elements::PointLayer) -> PyResult<core::elements::PointLayer> {
         if let Some(color) = self.color {
             layer = layer.color(color);
         }
@@ -203,10 +203,10 @@ fn append_line<'py>(
         &mut local_roots,
         &mut aliases,
     )?;
-    let layer: core::PointLayer = if polars {
+    let layer: core::elements::PointLayer = if polars {
         let x = x.column();
         let y = y.column();
-        let mut layer = pl::PointLayerAdapter::new(&x, &y).map_err(super::pl_error)?;
+        let mut layer = pl::elements::PointLayerAdapter::new(&x, &y).map_err(super::pl_error)?;
         if !args.labels.is_none() {
             let labels = Scalar::prepare(
                 source.as_ref(),
@@ -223,7 +223,7 @@ fn append_line<'py>(
     } else {
         let x = x.numeric("point layer x")?;
         let y = y.numeric("point layer y")?;
-        let mut layer = nd::PointLayerAdapter::new(x, y).map_err(super::nd_error)?;
+        let mut layer = nd::elements::PointLayerAdapter::new(x, y).map_err(super::nd_error)?;
         if !args.labels.is_none() {
             let labels = Scalar::prepare(
                 source.as_ref(),
@@ -257,7 +257,7 @@ fn append_bar<'py, K: kind::Marker>(
     config: &Config<K>,
     roots: &InputRoots,
     args: BarPointLayerArgs<'_, 'py>,
-    append: fn(core::Plot<K>, core::BarPointLayer) -> core::Plot<K>,
+    append: fn(core::Plot<K>, core::elements::BarPointLayer) -> core::Plot<K>,
 ) -> PyResult<Prepared<K>> {
     families::required(&[
         ("category", args.category),
@@ -286,10 +286,10 @@ fn append_bar<'py, K: kind::Marker>(
         &mut local_roots,
         &mut aliases,
     )?;
-    let layer: core::BarPointLayer = if polars {
+    let layer: core::elements::BarPointLayer = if polars {
         let category = category.column();
         let value = value.column();
-        let mut layer = pl::BarPointLayerAdapter::new(&category, &value, color, radius)
+        let mut layer = pl::elements::BarPointLayerAdapter::new(&category, &value, color, radius)
             .map_err(super::pl_error)?;
         if !args.series.is_none() {
             let series = Scalar::prepare(
@@ -308,7 +308,7 @@ fn append_bar<'py, K: kind::Marker>(
         let category = category.category("bar point layer category")?;
         let value = value.numeric("bar point layer value")?;
         // The original constructor owns radius validation, before series binding.
-        let mut layer = nd::BarPointLayerAdapter::new(category, value, color, radius)
+        let mut layer = nd::elements::BarPointLayerAdapter::new(category, value, color, radius)
             .map_err(super::nd_error)?;
         if !args.series.is_none() {
             let series = Scalar::prepare(

@@ -4,8 +4,12 @@ use std::rc::Rc;
 
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, ArraySource, CategoryInput, CategoryValues, FacetScales, FacetSpec, Labels,
-    Plot, PlotKind, SourceRowsInput,
+    binding::{ArraySource, CategoryInput, SourceRowsInput},
+    formatting::Labels,
+    kind,
+    layout::{FacetScales, FacetSpec},
+    plots::PlotKind,
+    AdapterError, CategoryValues, Plot,
 };
 
 mod alpha;
@@ -117,7 +121,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     /// Keep both returned values from the same configuration together.
     ///
     /// ```
-    /// use lichtung_plot_ndarray::{Scatter, PlotKind};
+    /// use lichtung_plot_ndarray::{Scatter, plots::PlotKind};
     /// use ndarray::array;
     ///
     /// let (plot, metadata) = {
@@ -262,7 +266,7 @@ impl<K: kind::Marker> PlotAdapter<'static, K> {
     /// Metadata from another family cannot be paired with this Plot:
     ///
     /// ```compile_fail
-    /// use lichtung_plot_ndarray::{kind, BindingMetadata, Plot, Scatter};
+    /// use lichtung_plot_ndarray::{kind, Plot, Scatter, binding::BindingMetadata};
     ///
     /// fn wrong_family(plot: Plot<kind::Scatter>, metadata: BindingMetadata<kind::Line>) {
     ///     let _ = Scatter::from_parts(plot, metadata);

@@ -171,7 +171,7 @@ pub(crate) fn set_function(
                     }
                     // Cardinality, label spelling and explanation validation
                     // remain native, after Python result extraction succeeds.
-                    sequence::<String>(&returned).map(core::NumericLabels::new)
+                    sequence::<String>(&returned).map(core::formatting::NumericLabels::new)
                 })
             },
         )
@@ -182,9 +182,9 @@ pub(crate) fn set_function(
 pub(crate) fn tick_function(
     py: Python<'_>,
     callable: &Bound<'_, PyAny>,
-) -> PyResult<(core::TickGeneration, CallbackRoots)> {
+) -> PyResult<(core::coordinates::TickGeneration, CallbackRoots)> {
     let (target, roots) = gc::holder(py, callable)?;
-    let native = core::TickGeneration::function(move |view| {
+    let native = core::coordinates::TickGeneration::function(move |view| {
         invoke(
             &target,
             CallbackKind::Tick,
@@ -200,7 +200,7 @@ pub(crate) fn tick_function(
                             .native
                             .clone());
                     }
-                    sequence::<f64>(&returned).map(core::TickPositions::Data)
+                    sequence::<f64>(&returned).map(core::coordinates::TickPositions::Data)
                 })
             },
         )

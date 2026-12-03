@@ -432,7 +432,7 @@ fn measure(
             appearance,
             header
                 .text
-                .resolved_alignment(crate::TextAlignment::Center)
+                .resolved_alignment(crate::text::TextAlignment::Center)
                 .into(),
             "Canvas row header intrinsic",
         )?;
@@ -577,7 +577,7 @@ fn measure(
                 )?;
                 let mut width = body.0;
                 if content.is_some_and(|content| {
-                    content.source.legend_policy == crate::CanvasLegendPolicy::PerPlot
+                    content.source.legend_policy == crate::guides::CanvasLegendPolicy::PerPlot
                 }) {
                     if let Some(guide) = crate::layout::interior::sizing::guided_preference(
                         registered.source,
@@ -861,7 +861,7 @@ fn measure(
             right - left,
             header
                 .text
-                .resolved_alignment(crate::TextAlignment::Center)
+                .resolved_alignment(crate::text::TextAlignment::Center)
                 .into(),
             "Canvas column header",
             &FitScope::new(&header_owners[index], 0),
@@ -905,7 +905,7 @@ fn measure(
             )?,
             title
                 .text
-                .resolved_alignment(crate::TextAlignment::Center)
+                .resolved_alignment(crate::text::TextAlignment::Center)
                 .into(),
             "Canvas row title",
             &FitScope::new(&row_title_owners[index], 0),
@@ -968,7 +968,7 @@ fn measure(
                         content.round,
                         content.initial_sizing,
                     ),
-                    content.source.legend_policy == crate::CanvasLegendPolicy::PerPlot,
+                    content.source.legend_policy == crate::guides::CanvasLegendPolicy::PerPlot,
                     content.round,
                     child.address,
                     [

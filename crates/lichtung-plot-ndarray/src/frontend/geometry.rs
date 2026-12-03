@@ -3,8 +3,13 @@
 use super::{context, Context, PlotAdapter};
 use crate::error::{length, BindingResult};
 use crate::{
-    kind, AdapterError, ArraySource, CategoryInput, HistogramComposite, HistogramGeometry,
-    HistogramInput, HistogramKde, NumericInput, Plot, RaincloudGeometry, RaincloudInput,
+    binding::{ArraySource, CategoryInput, NumericInput},
+    kind,
+    plots::{
+        HistogramComposite, HistogramGeometry, HistogramInput, HistogramKde, RaincloudGeometry,
+        RaincloudInput,
+    },
+    AdapterError, Plot,
 };
 
 // Each domain has its own selector context and length. Only the main context is

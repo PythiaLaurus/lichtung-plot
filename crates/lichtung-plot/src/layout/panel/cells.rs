@@ -14,7 +14,7 @@ pub(crate) const LABEL_CLEARANCE: f64 = 2.0;
 
 /// Uniform-category hard span from selected neighbors; full scientific count stays intact.
 pub(crate) fn category_label_span(
-    selection: &crate::CategoryLabelSelection,
+    selection: &crate::coordinates::CategoryLabelSelection,
     count: usize,
     mut extent: impl FnMut(usize) -> Result<f64, Error>,
 ) -> Result<f64, Error> {
@@ -57,12 +57,15 @@ impl LabelCell {
         plan: &ResolvedTextPlan,
         side: AxisSide,
     ) -> Result<PlannedTextPlacement, Error> {
-        let requested = plan.request.as_ref().map(crate::TextLayout::instructions);
+        let requested = plan
+            .request
+            .as_ref()
+            .map(crate::text::TextLayout::instructions);
         let anchor = requested
             .and_then(|request| request.anchor)
             .unwrap_or_else(|| match side {
-                AxisSide::Bottom => crate::TextAnchor::center(),
-                AxisSide::Left => crate::TextAnchor::center_right(),
+                AxisSide::Bottom => crate::text::TextAnchor::center(),
+                AxisSide::Left => crate::text::TextAnchor::center_right(),
             });
         crate::layout::text::placement::at(
             plan,
@@ -81,18 +84,21 @@ impl LabelCell {
         side: AxisSide,
         perpendicular: f64,
     ) -> Result<Option<PlannedTextPlacement>, Error> {
-        let requested = plan.request.as_ref().map(crate::TextLayout::instructions);
+        let requested = plan
+            .request
+            .as_ref()
+            .map(crate::text::TextLayout::instructions);
         let mut placement = Self::local(plan, side)?;
         let allow = requested.is_some_and(|request| {
-            request.overlap == Some(crate::TextOverlap::Allow)
+            request.overlap == Some(crate::text::TextOverlap::Allow)
                 || request
                     .visibility
                     .as_ref()
-                    .is_some_and(crate::TextVisibility::reduces)
+                    .is_some_and(crate::text::TextVisibility::reduces)
                 || request
                     .overflow
                     .as_ref()
-                    .is_some_and(|overflow| overflow.failure != crate::TextFailure::Error)
+                    .is_some_and(|overflow| overflow.failure != crate::text::TextFailure::Error)
         });
         let bounds = crate::layout::text::placement::footprint(placement, plan)?;
         let (lower, upper) = match side {
@@ -149,7 +155,7 @@ pub(super) fn assign(
     categorical: bool,
     labels_visible: bool,
     assigned: Option<&[(f64, f64)]>,
-    selection: &crate::CategoryLabelSelection,
+    selection: &crate::coordinates::CategoryLabelSelection,
     projection: &Projection,
     side: AxisSide,
 
@@ -234,7 +240,7 @@ fn neighbor_boundaries(
     cells: &mut [LabelCell],
     ticks: &[AxisTick],
     categorical: bool,
-    selection: &crate::CategoryLabelSelection,
+    selection: &crate::coordinates::CategoryLabelSelection,
     labels_visible: bool,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
@@ -299,7 +305,7 @@ fn apply_clearance(
     cells: &mut [LabelCell],
     ticks: &[AxisTick],
     categorical: bool,
-    selection: &crate::CategoryLabelSelection,
+    selection: &crate::coordinates::CategoryLabelSelection,
     scope: &FitScope,
 ) -> Result<(), PlanError> {
     for (index, (cell, tick)) in cells.iter_mut().zip(ticks).enumerate() {

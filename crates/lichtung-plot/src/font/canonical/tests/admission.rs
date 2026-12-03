@@ -517,7 +517,7 @@ fn linux_public_api_ignores_unrelated_name_only_and_freezes_output() {
         let canvas = || {
             crate::Canvas::grid(1, 1)
                 .unwrap()
-                .text_panel(0, 0, crate::TextPanel::new(TITLE, BODY).unwrap())
+                .text_panel(0, 0, crate::layout::TextPanel::new(TITLE, BODY).unwrap())
                 .unwrap()
                 .size(640, 320)
         };

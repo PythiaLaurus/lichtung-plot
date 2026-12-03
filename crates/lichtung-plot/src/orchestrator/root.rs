@@ -13,7 +13,7 @@ use crate::orchestrator::assignment::{
 use crate::orchestrator::registration::{PlotOccurrenceId, PlotRegistration, RootIdentity};
 use crate::text::TextService;
 use crate::theme::ResolvedTheme;
-use crate::{Canvas, Error, FacetCell};
+use crate::{layout::FacetCell, Canvas, Error};
 use std::cell::{Cell, RefCell};
 
 #[cfg(test)]
@@ -252,10 +252,10 @@ pub(crate) enum PlotIntrinsics {
 }
 
 impl PlotIntrinsics {
-    pub(crate) const fn for_kind(kind: crate::PlotKind) -> Self {
+    pub(crate) const fn for_kind(kind: crate::plots::PlotKind) -> Self {
         match kind {
-            crate::PlotKind::Matrix => Self::None,
-            crate::PlotKind::Heatmap => Self::Heatmap {
+            crate::plots::PlotKind::Matrix => Self::None,
+            crate::plots::PlotKind::Heatmap => Self::Heatmap {
                 value: std::sync::OnceLock::new(),
             },
             _ => Self::Coordinate {
@@ -287,7 +287,7 @@ pub(crate) fn prepare_plot_intrinsics(
     let kind = input.registered.source.kind();
     if crate::layout::interior::InteriorRoute::classify(kind).is_coordinate() {
         coordinate_intrinsic(slot, input)?;
-    } else if kind == crate::PlotKind::Heatmap {
+    } else if kind == crate::plots::PlotKind::Heatmap {
         if !matches!(
             input.registered.family,
             crate::orchestrator::registration::PreparedFamily::Heatmap(_)

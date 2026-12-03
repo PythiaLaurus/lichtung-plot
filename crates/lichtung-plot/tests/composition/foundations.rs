@@ -1,10 +1,10 @@
 use super::*;
-use lichtung_plot::{FontFamily, FontStack};
+use lichtung_plot::text::{FontFamily, FontStack};
 
 fn themed_surface(root: lichtung_plot::Color, panel: lichtung_plot::Color) -> Theme {
     Theme::publication()
         .customize()
-        .surfaces(lichtung_plot::SurfaceTheme::new(root, panel).unwrap())
+        .surfaces(lichtung_plot::theme::SurfaceTheme::new(root, panel).unwrap())
         .build()
         .unwrap()
 }

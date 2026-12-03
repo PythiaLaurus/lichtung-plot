@@ -72,13 +72,13 @@ pub(super) fn project(
         key.point
             .as_mut()
             .ok_or_else(|| Error::Render("projected point style has no point".into()))?
-            .shape = crate::PointShape::Circle;
+            .shape = crate::style::PointShape::Circle;
     }
     if line_pattern == Some(StyleExplanation::NeutralizedGroup) {
         key.line
             .as_mut()
             .ok_or_else(|| Error::Render("projected line style has no line".into()))?
-            .pattern = crate::StrokePattern::Solid;
+            .pattern = crate::style::LinePattern::Solid;
     }
     key.explanation = GuideExplanation::Projected(GuideExplanationMask {
         alpha: source.alpha_bindings.explanation(),

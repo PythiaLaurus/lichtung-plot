@@ -116,7 +116,7 @@ fn measurement_guides<'v>(context: &PlotMeasureContext<'v, '_>) -> GuideConsumpt
         use_kind: if crate::orchestrator::registration::legend_policy(
             context.registered.source,
             Some(context.registered),
-        ) == crate::LegendPolicy::Hidden
+        ) == crate::guides::LegendPolicy::Hidden
         {
             GuideUse::Hidden
         } else {
@@ -266,7 +266,7 @@ impl ChildPlans {
         let use_kind = if crate::orchestrator::registration::legend_policy(
             factory.registered.source,
             Some(factory.registered),
-        ) == crate::LegendPolicy::Hidden
+        ) == crate::guides::LegendPolicy::Hidden
         {
             GuideUse::Hidden
         } else if role == LegendRole::Panel {

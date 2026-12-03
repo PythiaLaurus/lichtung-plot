@@ -92,14 +92,14 @@ macro_rules! record_extract {
 }
 
 macro_rules! theme_record {
-    ($wrapper:ident, $name:literal, $native:ident, {
+    ($wrapper:ident, $name:literal, $native:path, $module:literal, {
         $($field:ident: $input:ty $(= $default:tt)? =>
             $get:ident ($output:ty) [$($kind:ident)+]),+ $(,)?
     }) => {
-        #[pyclass(name = $name, module = "lichtung_plot", frozen, eq, skip_from_py_object)]
+        #[pyclass(name = $name, module = $module, frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
-            pub(crate) native: core::$native,
+            pub(crate) native: $native,
         }
 
         #[pymethods]
@@ -113,7 +113,7 @@ macro_rules! theme_record {
             )]
             fn new($($field: $input),+) -> PyResult<Self> {
                 Ok(Self {
-                    native: core::$native::new($(record_input!($($kind)+, $field)),+)
+                    native: <$native>::new($(record_input!($($kind)+, $field)),+)
                         .map_err(native_error)?,
                 })
             }
@@ -140,7 +140,7 @@ macro_rules! theme_record {
                     };
                 )+
                 Ok(Self {
-                    native: core::$native::new($($field),+).map_err(native_error)?,
+                    native: <$native>::new($($field),+).map_err(native_error)?,
                 })
             }
         }
@@ -247,14 +247,14 @@ impl PyColor {
 
 #[pyclass(
     name = "OpaqueColor",
-    module = "lichtung_plot",
+    module = "lichtung_plot.style",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyOpaqueColor {
-    pub(crate) native: core::OpaqueColor,
+    pub(crate) native: core::style::OpaqueColor,
 }
 
 #[pymethods]
@@ -262,14 +262,14 @@ impl PyOpaqueColor {
     #[new]
     fn new(red: u8, green: u8, blue: u8) -> Self {
         Self {
-            native: core::OpaqueColor::rgb(red, green, blue),
+            native: core::style::OpaqueColor::rgb(red, green, blue),
         }
     }
 
     #[staticmethod]
     fn hex(value: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::OpaqueColor::hex(value).map_err(native_error)?,
+            native: core::style::OpaqueColor::hex(value).map_err(native_error)?,
         })
     }
 
@@ -320,42 +320,42 @@ impl PyOpaqueColor {
     }
 }
 
-fn generic_family(value: &str) -> PyResult<core::GenericFontFamily> {
+fn generic_family(value: &str) -> PyResult<core::text::GenericFontFamily> {
     match value {
-        "serif" => Ok(core::GenericFontFamily::Serif),
-        "sans_serif" => Ok(core::GenericFontFamily::SansSerif),
-        "monospace" => Ok(core::GenericFontFamily::Monospace),
+        "serif" => Ok(core::text::GenericFontFamily::Serif),
+        "sans_serif" => Ok(core::text::GenericFontFamily::SansSerif),
+        "monospace" => Ok(core::text::GenericFontFamily::Monospace),
         _ => Err(PyValueError::new_err(
             "generic_family must be 'serif', 'sans_serif', or 'monospace'",
         )),
     }
 }
 
-fn generic_family_name(value: core::GenericFontFamily) -> &'static str {
+fn generic_family_name(value: core::text::GenericFontFamily) -> &'static str {
     match value {
-        core::GenericFontFamily::Serif => "serif",
-        core::GenericFontFamily::SansSerif => "sans_serif",
-        core::GenericFontFamily::Monospace => "monospace",
+        core::text::GenericFontFamily::Serif => "serif",
+        core::text::GenericFontFamily::SansSerif => "sans_serif",
+        core::text::GenericFontFamily::Monospace => "monospace",
     }
 }
 
 #[pyclass(
     name = "FontFamily",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyFontFamily {
-    pub(crate) native: core::FontFamily,
+    pub(crate) native: core::text::FontFamily,
 }
 
 impl PyFontFamily {
     fn from_parts(name: Option<String>, generic: Option<String>) -> PyResult<Self> {
         let native = match (name, generic) {
-            (Some(name), None) => core::FontFamily::named(name).map_err(native_error)?,
-            (None, Some(generic)) => core::FontFamily::generic(generic_family(&generic)?),
+            (Some(name), None) => core::text::FontFamily::named(name).map_err(native_error)?,
+            (None, Some(generic)) => core::text::FontFamily::generic(generic_family(&generic)?),
             _ => {
                 return Err(PyTypeError::new_err(
                     "FontFamily requires exactly one of name and generic_family",
@@ -411,21 +411,21 @@ impl PyFontFamily {
 
 #[pyclass(
     name = "FontStack",
-    module = "lichtung_plot",
+    module = "lichtung_plot.text",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyFontStack {
-    pub(crate) native: core::FontStack,
+    pub(crate) native: core::text::FontStack,
 }
 
 impl PyFontStack {
     fn from_bound(families: &Bound<'_, PyAny>) -> PyResult<Self> {
         let families: Vec<PyRef<'_, PyFontFamily>> = families.extract()?;
         Ok(Self {
-            native: core::FontStack::new(families.iter().map(|family| family.native.clone()))
+            native: core::text::FontStack::new(families.iter().map(|family| family.native.clone()))
                 .map_err(native_error)?,
         })
     }
@@ -470,14 +470,14 @@ impl PyFontStack {
 
 #[pyclass(
     name = "RelativeSpacing",
-    module = "lichtung_plot",
+    module = "lichtung_plot.layout",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyRelativeSpacing {
-    pub(crate) native: core::RelativeSpacing,
+    pub(crate) native: core::layout::RelativeSpacing,
 }
 
 #[pymethods]
@@ -485,14 +485,15 @@ impl PyRelativeSpacing {
     #[new]
     fn new(value: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::RelativeSpacing::new(value).map_err(native_error)?,
+            native: core::layout::RelativeSpacing::new(value).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
     fn ratio(numerator: u32, denominator: u32) -> PyResult<Self> {
         Ok(Self {
-            native: core::RelativeSpacing::ratio(numerator, denominator).map_err(native_error)?,
+            native: core::layout::RelativeSpacing::ratio(numerator, denominator)
+                .map_err(native_error)?,
         })
     }
 
@@ -514,35 +515,35 @@ impl PyRelativeSpacing {
     }
 }
 
-pub(super) fn text_weight(value: &str) -> PyResult<core::TextWeight> {
+pub(super) fn text_weight(value: &str) -> PyResult<core::text::TextWeight> {
     match value {
-        "normal" => Ok(core::TextWeight::Normal),
-        "semibold" => Ok(core::TextWeight::Semibold),
-        "bold" => Ok(core::TextWeight::Bold),
+        "normal" => Ok(core::text::TextWeight::Normal),
+        "semibold" => Ok(core::text::TextWeight::Semibold),
+        "bold" => Ok(core::text::TextWeight::Bold),
         _ => Err(PyValueError::new_err(
             "weight must be 'normal', 'semibold', or 'bold'",
         )),
     }
 }
 
-fn text_weight_name(value: core::TextWeight) -> &'static str {
+fn text_weight_name(value: core::text::TextWeight) -> &'static str {
     match value {
-        core::TextWeight::Normal => "normal",
-        core::TextWeight::Semibold => "semibold",
-        core::TextWeight::Bold => "bold",
+        core::text::TextWeight::Normal => "normal",
+        core::text::TextWeight::Semibold => "semibold",
+        core::text::TextWeight::Bold => "bold",
     }
 }
 
 #[pyclass(
     name = "TextTheme",
-    module = "lichtung_plot",
+    module = "lichtung_plot.theme",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyTextTheme {
-    pub(crate) native: core::TextTheme,
+    pub(crate) native: core::theme::TextTheme,
 }
 
 #[pymethods]
@@ -561,7 +562,7 @@ impl PyTextTheme {
         drop(stack);
         drop(color);
         Ok(Self {
-            native: core::TextTheme::new(
+            native: core::theme::TextTheme::new(
                 native_stack,
                 native_color,
                 font_size,
@@ -643,7 +644,7 @@ impl PyTextTheme {
             line_height.extract()?
         };
         Ok(Self {
-            native: core::TextTheme::new(stack, color, font_size, weight, line_height)
+            native: core::theme::TextTheme::new(stack, color, font_size, weight, line_height)
                 .map_err(native_error)?,
         })
     }
@@ -652,10 +653,10 @@ impl PyTextTheme {
 macro_rules! text_roles {
     ($wrapper:ident, $name:literal, $native:ident,
         {$($field:ident: $child:ident => $get:ident),+ $(,)?}) => {
-        #[pyclass(name = $name, module = "lichtung_plot", frozen, eq, skip_from_py_object)]
+        #[pyclass(name = $name, module = "lichtung_plot.theme", frozen, eq, skip_from_py_object)]
         #[derive(Clone, PartialEq)]
         pub(crate) struct $wrapper {
-            pub(crate) native: core::$native,
+            pub(crate) native: core::theme::$native,
         }
 
         #[pymethods]
@@ -664,7 +665,7 @@ macro_rules! text_roles {
             #[pyo3(signature = (*, $($field),+))]
             fn new($($field: PyRef<'_, $child>),+) -> PyResult<Self> {
                 Ok(Self {
-                    native: core::$native::new($($field.native.clone()),+)
+                    native: core::theme::$native::new($($field.native.clone()),+)
                         .map_err(native_error)?,
                 })
             }
@@ -690,7 +691,7 @@ macro_rules! text_roles {
                         $field.extract::<PyRef<'_, $child>>()?.native.clone()
                     };
                 )+
-                Ok(Self { native: core::$native::new($($field),+).map_err(native_error)? })
+                Ok(Self { native: core::theme::$native::new($($field),+).map_err(native_error)? })
             }
         }
     };
@@ -737,14 +738,14 @@ text_roles!(PyTypographyTheme, "TypographyTheme", TypographyTheme, {
 
 #[pyclass(
     name = "SurfaceTheme",
-    module = "lichtung_plot",
+    module = "lichtung_plot.theme",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PySurfaceTheme {
-    pub(crate) native: core::SurfaceTheme,
+    pub(crate) native: core::theme::SurfaceTheme,
 }
 
 #[pymethods]
@@ -757,7 +758,7 @@ impl PySurfaceTheme {
         drop(canvas_root);
         drop(plot_panel);
         Ok(Self {
-            native: core::SurfaceTheme::new(native_canvas_root, native_plot_panel)
+            native: core::theme::SurfaceTheme::new(native_canvas_root, native_plot_panel)
                 .map_err(native_error)?,
         })
     }
@@ -797,7 +798,8 @@ impl PySurfaceTheme {
             plot_panel.extract::<PyRef<'_, PyColor>>()?.native
         };
         Ok(Self {
-            native: core::SurfaceTheme::new(canvas_root, plot_panel).map_err(native_error)?,
+            native: core::theme::SurfaceTheme::new(canvas_root, plot_panel)
+                .map_err(native_error)?,
         })
     }
 }

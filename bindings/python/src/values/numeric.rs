@@ -44,21 +44,21 @@ impl PyNumericFormat {
     }
 }
 
-#[pyclass(name = "TickGeneration", module = "lichtung_plot", weakref)]
+#[pyclass(name = "TickGeneration", module = "lichtung_plot.coordinates", weakref)]
 pub(crate) struct PyTickGeneration {
-    native: Option<core::TickGeneration>,
+    native: Option<core::coordinates::TickGeneration>,
     roots: CallbackRoots,
 }
 
 impl PyTickGeneration {
-    fn plain(native: core::TickGeneration) -> Self {
+    fn plain(native: core::coordinates::TickGeneration) -> Self {
         Self {
             native: Some(native),
             roots: Vec::new(),
         }
     }
 
-    fn live_native(&self, py: Python<'_>) -> PyResult<&core::TickGeneration> {
+    fn live_native(&self, py: Python<'_>) -> PyResult<&core::coordinates::TickGeneration> {
         let native = self.native.as_ref().ok_or_else(cleared)?;
         callbacks::ensure_live(py, &self.roots)?;
         Ok(native)
@@ -67,15 +67,15 @@ impl PyTickGeneration {
     pub(crate) fn snapshot(
         &self,
         py: Python<'_>,
-    ) -> PyResult<(core::TickGeneration, CallbackRoots)> {
+    ) -> PyResult<(core::coordinates::TickGeneration, CallbackRoots)> {
         let native = self.live_native(py)?;
         Ok((native.clone(), callbacks::clone_roots(py, &self.roots)?))
     }
 }
 
-#[pyclass(name = "TickPositions", module = "lichtung_plot", frozen)]
+#[pyclass(name = "TickPositions", module = "lichtung_plot.coordinates", frozen)]
 pub(crate) struct PyTickPositions {
-    pub(crate) native: core::TickPositions,
+    pub(crate) native: core::coordinates::TickPositions,
 }
 
 #[pymethods]
@@ -83,31 +83,30 @@ impl PyTickPositions {
     #[staticmethod]
     fn data(values: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::TickPositions::Data(callbacks::sequence(values)?),
+            native: core::coordinates::TickPositions::Data(callbacks::sequence(values)?),
         })
     }
 
     #[staticmethod]
     fn log10_exponents(values: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::TickPositions::Log10Exponents(callbacks::sequence(values)?),
+            native: core::coordinates::TickPositions::Log10Exponents(callbacks::sequence(values)?),
         })
     }
 
     #[getter]
     fn kind(&self) -> &'static str {
         match self.native {
-            core::TickPositions::Data(_) => "data",
-            core::TickPositions::Log10Exponents(_) => "log10_exponents",
+            core::coordinates::TickPositions::Data(_) => "data",
+            core::coordinates::TickPositions::Log10Exponents(_) => "log10_exponents",
         }
     }
 
     #[getter]
     fn positions<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         match &self.native {
-            core::TickPositions::Data(values) | core::TickPositions::Log10Exponents(values) => {
-                PyTuple::new(py, values)
-            }
+            core::coordinates::TickPositions::Data(values)
+            | core::coordinates::TickPositions::Log10Exponents(values) => PyTuple::new(py, values),
         }
     }
 
@@ -123,18 +122,20 @@ impl PyTickPositions {
         let values = callbacks::sequence(positions)?;
         Ok(Self {
             native: match self.native {
-                core::TickPositions::Data(_) => core::TickPositions::Data(values),
-                core::TickPositions::Log10Exponents(_) => {
-                    core::TickPositions::Log10Exponents(values)
+                core::coordinates::TickPositions::Data(_) => {
+                    core::coordinates::TickPositions::Data(values)
+                }
+                core::coordinates::TickPositions::Log10Exponents(_) => {
+                    core::coordinates::TickPositions::Log10Exponents(values)
                 }
             },
         })
     }
 }
 
-#[pyclass(name = "NumericLabels", module = "lichtung_plot", frozen)]
+#[pyclass(name = "NumericLabels", module = "lichtung_plot.formatting", frozen)]
 pub(crate) struct PyNumericLabels {
-    pub(crate) native: core::NumericLabels,
+    pub(crate) native: core::formatting::NumericLabels,
 }
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

@@ -7,8 +7,9 @@ use polars_core::prelude::{Column, DataFrame};
 use crate::error::{binding, length, BindingResult};
 use crate::input::{self, sealed, SeriesBinding};
 use crate::{
-    AdapterError, BooleanInput, BooleanValues, ColumnsInput, NumericSeriesInput, SourceRows,
-    SourceRowsInput,
+    binding::{BooleanInput, ColumnsInput, NumericSeriesInput, SourceRowsInput},
+    data::SourceRows,
+    AdapterError, BooleanValues,
 };
 
 #[derive(Clone, Copy)]

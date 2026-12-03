@@ -1021,7 +1021,7 @@ pub(crate) fn prepare(
         witness: AxisSourceWitness {
             plot_id: plot_id.clone(),
             slot,
-            space: AxisSpace::Continuous(crate::AxisScale::Linear),
+            space: AxisSpace::Continuous(crate::coordinates::AxisScale::Linear),
         },
         range_policy,
         base_seed: Some(range),

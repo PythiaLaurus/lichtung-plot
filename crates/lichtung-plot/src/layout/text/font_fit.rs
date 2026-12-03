@@ -7,7 +7,11 @@ mod tests;
 use super::{ExactRational, PhysicalTextAlignment, ResolvedTextPlan, TextPlanError};
 use crate::layout::fit::{FitOutcome, FitScope};
 use crate::text::TextAppearance;
-use crate::{Error, TextFailure, TextFitPriority, TextOverflow, TextTheme};
+use crate::{
+    text::{TextFailure, TextFitPriority, TextOverflow},
+    theme::TextTheme,
+    Error,
+};
 use std::sync::Arc;
 
 /// The original preferred appearance and assignment are distinct from the
@@ -19,7 +23,10 @@ pub(crate) struct FitInput {
     pub(crate) width: i64,
     pub(crate) exact_override: bool,
     pub(crate) height: Option<i64>,
-    pub(crate) padding: Option<(crate::RelativeSpacing, crate::RelativeSpacing)>,
+    pub(crate) padding: Option<(
+        crate::layout::RelativeSpacing,
+        crate::layout::RelativeSpacing,
+    )>,
     contrast_role: Option<bool>,
 }
 
@@ -58,7 +65,7 @@ pub(crate) fn measure(
     let instructions = basis_request.edit_instructions();
     instructions.bounds = None;
     instructions.orientation = None;
-    instructions.wrapping = Some(crate::TextWrapping::NoSoftWrap);
+    instructions.wrapping = Some(crate::text::TextWrapping::NoSoftWrap);
     let basis_style = appearance.theme.clone().font_size(1.0)?;
     let basis_appearance = theme.theme.clone();
     let mut basis_theme = crate::text::TextRequestContext {
@@ -86,7 +93,7 @@ pub(crate) fn measure(
     };
     let evidence = BoundsEvidence::new(&basis, theme.text.prepared_font_environment()?, appearance)
         .map_err(metric_error)?;
-    let selected = |layout: &crate::TextLayout, size: f64| -> Result<_, Error> {
+    let selected = |layout: &crate::text::TextLayout, size: f64| -> Result<_, Error> {
         let style = appearance.theme.clone().font_size(size)?;
         let trace = Arc::new(stability::Stability::new(size, minimum));
         let trial_appearance = theme.theme.clone();
@@ -317,7 +324,7 @@ impl BoundsEvidence {
     }
     fn ceiling(
         &self,
-        request: &crate::TextLayout,
+        request: &crate::text::TextLayout,
         width: i64,
         minimum: f64,
         maximum: f64,
@@ -371,7 +378,8 @@ impl BoundsEvidence {
             if complete
                 && (self.unbreakable
                     || bounds.and_then(|bounds| bounds.lines) == Some(self.paragraphs)
-                    || request.instructions().wrapping == Some(crate::TextWrapping::NoSoftWrap))
+                    || request.instructions().wrapping
+                        == Some(crate::text::TextWrapping::NoSoftWrap))
             {
                 let span = self
                     .width
@@ -479,7 +487,7 @@ fn pixels(value: i64) -> f64 {
 pub(crate) struct GroupMember {
     source: String,
     input: Arc<FitInput>,
-    request: crate::TextLayout,
+    request: crate::text::TextLayout,
 }
 
 /// Called by one actual role before its selected metrics allocate geometry.
@@ -649,7 +657,7 @@ pub(crate) fn uniform(
                     let request = member
                         .request
                         .clone()
-                        .fit(crate::TextFit::range(minimum, minimum)?);
+                        .fit(crate::text::TextFit::range(minimum, minimum)?);
                     let result = super::request::measure_quanta(
                         theme,
                         &member.source,
@@ -684,7 +692,7 @@ fn is_uniform(plan: &ResolvedTextPlan) -> bool {
             .request
             .as_ref()
             .and_then(|request| request.instructions().fit)
-            .is_some_and(|fit| fit.grouping == crate::TextFitGrouping::Uniform)
+            .is_some_and(|fit| fit.grouping == crate::text::TextFitGrouping::Uniform)
 }
 
 pub(crate) fn uniform_options(
@@ -843,7 +851,7 @@ pub(crate) fn hard_height(
     Ok((pixels(height), size))
 }
 
-fn complete_request(request: &crate::TextLayout) -> crate::TextLayout {
+fn complete_request(request: &crate::text::TextLayout) -> crate::text::TextLayout {
     let mut complete = request.clone().overflow(TextOverflow::complete());
     if let Some(lines) = request
         .instructions()
@@ -852,12 +860,15 @@ fn complete_request(request: &crate::TextLayout) -> crate::TextLayout {
         .and_then(|overflow| overflow.ellipsis.as_ref())
         .and_then(|ellipsis| ellipsis.lines)
     {
-        let bounds = complete.instructions().bounds.unwrap_or(crate::TextBounds {
-            width: None,
-            height: None,
-            lines: None,
-        });
-        complete.edit_instructions().bounds = Some(crate::TextBounds {
+        let bounds = complete
+            .instructions()
+            .bounds
+            .unwrap_or(crate::text::TextBounds {
+                width: None,
+                height: None,
+                lines: None,
+            });
+        complete.edit_instructions().bounds = Some(crate::text::TextBounds {
             lines: Some(bounds.lines.map_or(lines, |value| value.min(lines))),
             ..bounds
         });

@@ -7,7 +7,7 @@ use crate::layout::interior::preference::panel;
 use crate::orchestrator::registration::{PlotRegistration, PreparedFamily};
 use crate::render::backend::PlacedText;
 use crate::spec::PlotMeasureContext;
-use crate::{Error, PlotKind, Result, Text, TextTheme};
+use crate::{plots::PlotKind, theme::TextTheme, Error, Result, Text};
 
 fn role<'a>(
     plot: &PlotDescription,
@@ -186,7 +186,7 @@ pub(crate) fn natural_height(
             text,
             role(plot, theme)?,
             width,
-            crate::TextAlignment::Start,
+            crate::text::TextAlignment::Start,
             theme,
             &FitScope::root(),
         )
@@ -219,7 +219,7 @@ pub(crate) fn reserve(
             text,
             role(context.registered.source, request)?,
             assignment.body.width(),
-            crate::TextAlignment::Start,
+            crate::text::TextAlignment::Start,
             request,
             fit_scope,
         )?;

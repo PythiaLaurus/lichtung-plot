@@ -9,7 +9,7 @@ pub use function::{TickContext, TickPositions};
 /// including endpoint positions. Preferred intervals are tried before bounded
 /// coarser sources. Exact caller ticks take precedence over every selection.
 /// ```
-/// use lichtung_plot::TickGeneration;
+/// use lichtung_plot::coordinates::TickGeneration;
 /// let linear = TickGeneration::additive(0.25)?;
 /// let logarithmic = TickGeneration::log10_decades(2)?;
 /// assert_eq!(linear.additive_step(), Some(0.25));
@@ -24,11 +24,11 @@ pub use function::{TickContext, TickPositions};
 ///
 /// The choice and payload are private:
 /// ```compile_fail
-/// let _ = lichtung_plot::TickGeneration::Target(0);
+/// let _ = lichtung_plot::coordinates::TickGeneration::Target(0);
 /// ```
 /// Requests are owned and cloneable, not Copy:
 /// ```compile_fail
-/// use lichtung_plot::TickGeneration;
+/// use lichtung_plot::coordinates::TickGeneration;
 /// let request = TickGeneration::automatic();
 /// let moved = request;
 /// let _ = (moved, request);

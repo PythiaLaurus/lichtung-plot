@@ -25,9 +25,40 @@
 //! # Ok::<(), lichtung_plot::Error>(())
 //! ```
 //!
-//! Its implementation module is private:
+//! Specialized values live in their functional modules. The complete root
+//! Theme and Color types have one public path:
 //! ```compile_fail
 //! use lichtung_plot::theme::Theme;
+//! ```
+//!
+//! The plot module exposes configuration, not implementation routines:
+//! ```compile_fail
+//! use lichtung_plot::plots::line;
+//! ```
+//! ```compile_fail
+//! use lichtung_plot::AlphaEncoding;
+//! ```
+//!
+//! Common line patterns can be used in complete theme strokes and reference
+//! guides without converting between types:
+//! ```
+//! use lichtung_plot::{Color, elements::GuideStyle, style::LinePattern, theme::StrokeTheme};
+//! let pattern = LinePattern::MediumDash;
+//! let stroke = StrokeTheme::new(Color::rgb(80, 120, 140), 1.5, pattern)?;
+//! let guide = GuideStyle::new(stroke.get_color(), stroke.get_width(), stroke.get_pattern())?;
+//! assert_eq!(guide.get_pattern(), pattern);
+//! # Ok::<(), lichtung_plot::Error>(())
+//! ```
+//!
+//! Public scale identities may grow in later releases:
+//! ```compile_fail
+//! use lichtung_plot::scales::ContinuousScaleKind;
+//! fn name(kind: ContinuousScaleKind) -> &'static str {
+//!     match kind {
+//!         ContinuousScaleKind::Sequential => "sequential",
+//!         ContinuousScaleKind::Diverging => "diverging",
+//!     }
+//! }
 //! ```
 //!
 //! Decoration rendering is also private:
@@ -39,7 +70,7 @@
 //! use lichtung_plot::layout::Layout;
 //! ```
 //!
-//! Alpha inputs are exported from the root; internal targets and preparation stay private:
+//! Alpha inputs are exported through scales; internal preparation stays private:
 //! ```compile_fail
 //! use lichtung_plot::alpha::AlphaTarget;
 //! ```
@@ -49,7 +80,8 @@
 mod alpha;
 mod builder;
 mod canvas;
-mod data;
+/// Scientific input values and raw source identities.
+pub mod data;
 mod decorations;
 mod error;
 mod font;
@@ -63,87 +95,41 @@ mod layers;
 pub mod layout;
 mod numeric;
 mod orchestrator;
-mod output;
-mod plots;
+/// Publication options.
+pub mod output;
+/// Plot-family identities, scientific inputs and plot-specific configuration.
+pub mod plots;
 mod render;
 mod scene;
 mod significance;
 mod spec;
 /// Display-only statistics (KDE, CI, OLS for fit lines).
 pub mod stats;
-mod text;
-mod theme;
+/// Font configuration, text layout and positioning.
+pub mod text;
+/// Complete theme components and immutable theme construction.
+pub mod theme;
 mod values;
 
-pub use alpha::{AlphaEncoding, AlphaSemantics, AlphaValues};
+/// Coordinate axes, positions, domains and tick policies.
+pub mod coordinates;
+/// Additional plot layers, annotations and significance declarations.
+pub mod elements;
+/// Scientific labels, number presentation and formatter contexts.
+pub mod formatting;
+/// Legend and guide configuration.
+pub mod guides;
+/// Scientific color and opacity encodings.
+pub mod scales;
+/// Shared mark styles and paint values.
+pub mod style;
+
 pub use builder::Plot;
-pub use canvas::{Canvas, CanvasCategoryLabels, TextPanel};
+pub use canvas::Canvas;
 pub use error::{Error, Result};
-pub use font::canonical::{FontFamily, FontStack, GenericFontFamily};
-pub use geometry::{HistogramGeometry, RaincloudGeometry};
-pub use input::{AxisValues, HistogramInput, RaincloudInput};
-pub use labels::Labels;
-pub use layers::{BarPointLayer, GuideSpec, GuideStyle, PointLayer};
-pub use layout::panel::AxisTick;
-pub use numeric::context::{
-    CoordinateAxis, NumericDomain, NumericFactors, NumericIdentity, NumericLabels, NumericOperand,
-    NumericOwner, NumericPurpose, NumericRangeOrigin, NumericRole, NumericSetContext, NumericValue,
-    NumericValueContext,
-};
-pub use numeric::decimal::{
-    NegativeZero, NumericNotation, NumericRadix, NumericRounding, TrailingZeros,
-};
-pub use numeric::emission::{
-    NumericAlignment, NumericField, NumericRate, NumericSign, NumericSymbol,
-};
-pub use numeric::format::{NumericFormat, NumericPrecision};
-pub use numeric::locale::{
-    NumericCurrency, NumericGroupRepeat, NumericGrouping, NumericLocale, NumericSymbols,
-};
-pub use numeric::prefixes::{
-    NumericCompactRule, NumericFactor, NumericPrefixes, NumericPromotion, NumericSelection,
-    SiPrefix,
-};
-pub use numeric::unit::{NumericExplanation, NumericUnit, NumericUnitPlacement};
-pub use output::Output;
-pub use render::backend::StrokePattern;
-pub use significance::{
-    Attached, FacetCell, Pairwise, Significance, SignificanceMark, SignificanceTarget,
-};
-pub use spec::{
-    AxisScale, BarInput, BarSamples, BarSpacing, Bootstrap, Bounds, CanvasLegendPolicy,
-    CategoricalColorMap, CategoryLabelSelection, CategoryOrder, CoefficientInput,
-    ConfidenceInterval, DataAreaCorner, DumbbellEndpoints, ErrorBar, EstimateStatus, FacetScales,
-    FacetSpec, HeatmapAnnotations, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
-    HistogramComposite, HistogramKde, HistogramStat, InteractionStyle, LabelEndpoints,
-    LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, LinePattern,
-    PercentileInterval, PlotKind, PlotTextAnnotation, PointShape, QqLine, RawOverlay,
-    RegressionBand, SignificanceMarkStyle, StandardDeviation, StandardError, TextWeight,
-    TickContext, TickGeneration, TickPositions, TickRequirement, TickSingleton, TickSpace,
-    ValueSort, WaterfallLabels,
-};
-pub use spec::{PngCompression, PngOptions, PngSizing};
-pub use text::{
-    DataCoordinate, DataPosition, GuideTextRole, Text, TextAlignment, TextAnchor, TextBounds,
-    TextCoordinate, TextDirection, TextElision, TextEllipsis, TextFailure, TextFit,
-    TextFitGrouping, TextFitPriority, TextLayout, TextOffset, TextOffsetFrame, TextOrientation,
-    TextOverflow, TextOverlap, TextPosition, TextRotation, TextRotationMode, TextVisibility,
-    TextWrapping,
-};
-pub use theme::{
-    AccentPalette, AnnotationTextRoles, AnnotationTheme, AxisSpacing, AxisTextRoles, AxisTheme,
-    BandFillRoles, BodyFillRoles, CategoricalColorScale, CategoryMarkGeometry,
-    CellAnnotationGeometry, CellMarkRoles, Color, ColorDomain, ColorScales, ColorStop,
-    CompositionTextRoles, CompositionTheme, ConnectorStrokeRoles, ContinuousColorScale,
-    ContinuousScaleKind, ContrastTextRoles, CurveStrokeRoles, DataFillTheme, DataLineRoles,
-    DataLineTheme, DataOutlineTheme, DensityFillRoles, DivergingGradient,
-    EstimateAnnotationGeometry, FacetStripSpacing, FillRoles, FixedFillTheme, FrameSides,
-    FrameTheme, GradientLengths, GuideTextRoles, HeaderSpacing, LegendFrameTheme, LegendSpacing,
-    LegendTheme, MarkExtentTheme, MarkTheme, NeutralPaintRoles, OpaqueColor, OutlineTheme,
-    PaletteCapacity, PointOutlineTheme, PointRadii, PointRoles, PointTheme, QualitativePalette,
-    ReferenceStrokeRoles, RelativeSpacing, RootPadding, RootTextRoles, RootTitleSpacing,
-    SequentialGradient, SignificanceGeometry, SizedPointTheme, SolidStrokeTheme, StrokeRoles,
-    StrokeTheme, SummaryStrokeRoles, SupplementalPointTheme, SurfaceTheme, TextPanelSpacing,
-    TextTheme, Theme, ThemeBuilder, TickTheme, TypographyTheme, ValueShelfSpacing,
-};
-pub use values::{BooleanValues, CategoryValues, NumericValues, SourceRows};
+pub use numeric::format::NumericFormat;
+pub use output::value::Output;
+pub use text::value::Text;
+pub use theme::paint::Color;
+pub use theme::value::Theme;
+pub use values::{BooleanValues, CategoryValues, NumericValues};

@@ -1,4 +1,5 @@
 use super::*;
+use crate::coordinates::TickGeneration;
 use crate::decorations::legend::discrete::scoped::SUPPRESSED_GUIDES;
 use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::fit::FitScope;
@@ -6,7 +7,6 @@ use crate::orchestrator::assignment::{
     GuideTrialAssignment, ParentInsets, PlotAllocationInputs, PlotMeasureDimensions,
 };
 use crate::orchestrator::root::{Root, RootSource};
-use crate::TickGeneration;
 
 fn with_composed<T>(
     source: &Plot,
@@ -47,7 +47,7 @@ fn with_composed<T>(
                     content_preference: None,
                     insets: ParentInsets::consumed(round, &registered.scope.address),
                     guide: GuideTrialAssignment {
-                        edge: crate::LegendPosition::Auto,
+                        edge: crate::guides::LegendPosition::Auto,
                         compact: false,
                         allocation: None,
                     },
@@ -153,9 +153,10 @@ fn categorical_trajectory_generation_refuses_before_fonts_in_standalone_and_canv
     let theme = crate::Theme::publication()
         .customize()
         .font_stack(
-            crate::FontStack::new([
-                crate::FontFamily::named("Absent categorical interval font").unwrap()
-            ])
+            crate::text::FontStack::new([crate::text::FontFamily::named(
+                "Absent categorical interval font",
+            )
+            .unwrap()])
             .unwrap(),
         )
         .unwrap()
@@ -173,7 +174,7 @@ fn categorical_trajectory_generation_refuses_before_fonts_in_standalone_and_canv
         crate::NumericValues::new("value", [1.0, 2.0]),
         crate::CategoryValues::new("group", ["a", "a"]).unwrap(),
     )
-    .x_category_labels(crate::CategoryLabelSelection::every(2).unwrap());
+    .x_category_labels(crate::coordinates::CategoryLabelSelection::every(2).unwrap());
     assert!(matches!(numeric.preflight(), Err(crate::Error::Data(_))));
     for generation in [
         TickGeneration::additive(1.0).unwrap(),

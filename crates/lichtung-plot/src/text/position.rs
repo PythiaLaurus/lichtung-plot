@@ -1,7 +1,7 @@
 //! Typed scientific, panel and owning-output references for authored annotations.
 
 use super::layout::Finite;
-use crate::{DataAreaCorner, Result};
+use crate::{coordinates::DataAreaCorner, Result};
 pub(crate) mod resolve;
 
 /// A typed scientific point, independent of drawing instructions.

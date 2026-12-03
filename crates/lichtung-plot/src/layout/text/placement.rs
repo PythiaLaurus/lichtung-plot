@@ -6,7 +6,10 @@ use crate::render::backend::{
     PlannedTextOrigin, PlannedTextPlacement, Point2D, TextAnchor as BackendAnchor,
 };
 use crate::text::layout::VerticalAnchor;
-use crate::{Error, TextAnchor, TextOffsetFrame};
+use crate::{
+    text::{TextAnchor, TextOffsetFrame},
+    Error,
+};
 
 pub(crate) fn resolve(
     default: PlannedTextPlacement,
@@ -74,7 +77,10 @@ pub(crate) fn remeasure(
     old: &ResolvedTextPlan,
     new: &ResolvedTextPlan,
 ) -> Result<PlannedTextPlacement, Error> {
-    let instructions = old.request.as_ref().map(crate::TextLayout::instructions);
+    let instructions = old
+        .request
+        .as_ref()
+        .map(crate::text::TextLayout::instructions);
     let anchor = instructions
         .and_then(|request| request.anchor)
         .unwrap_or_else(|| from_default(placement));
@@ -110,9 +116,12 @@ pub(crate) fn at(
     anchor: TextAnchor,
     rotation: f64,
     reverse_lines: bool,
-    offset: Option<crate::TextOffset>,
+    offset: Option<crate::text::TextOffset>,
 ) -> Result<PlannedTextPlacement, Error> {
-    let instructions = plan.request.as_ref().map(crate::TextLayout::instructions);
+    let instructions = plan
+        .request
+        .as_ref()
+        .map(crate::text::TextLayout::instructions);
     let rotation = plan.selected_rotation.map_or_else(
         || {
             instructions
@@ -179,7 +188,7 @@ pub(crate) fn at(
         PlannedTextPlacement::middle(canonical.position.value(), alignment, rotation);
     placement.reverse_lines = reverse_lines;
     if instructions.is_some_and(|request| {
-        request.rotation_mode == Some(crate::TextRotationMode::AlignAfterRotation)
+        request.rotation_mode == Some(crate::text::TextRotationMode::AlignAfterRotation)
     }) {
         let bounds = logical_bounds(placement, plan)?;
         let x = bounds.x0 + anchor.horizontal.get() * bounds.width();
@@ -254,17 +263,17 @@ pub(crate) fn contain(
         .request
         .as_ref()
         .and_then(|request| request.instructions().overflow.as_ref())
-        .map_or(crate::TextFailure::Error, |overflow| overflow.failure);
+        .map_or(crate::text::TextFailure::Error, |overflow| overflow.failure);
     match failure {
-        crate::TextFailure::Error => Err(scope
+        crate::text::TextFailure::Error => Err(scope
             .failure(
                 crate::layout::fit::FitKind::Text,
                 format!("transformed text exceeds its assigned region: footprint {bounds:?}, region {region:?}"),
             )
             .into()),
-        crate::TextFailure::Hide => Ok(plan.hide()?),
-        crate::TextFailure::Clip => Ok(plan.clip_region(region)),
-        crate::TextFailure::Visible => Ok(plan),
+        crate::text::TextFailure::Hide => Ok(plan.hide()?),
+        crate::text::TextFailure::Clip => Ok(plan.clip_region(region)),
+        crate::text::TextFailure::Visible => Ok(plan),
     }
 }
 

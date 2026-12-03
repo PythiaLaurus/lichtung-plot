@@ -1,11 +1,56 @@
 """Exact owners, four additional physical formatter slots and Canvas composition."""
 
 import gc
+import inspect
+import sys
+from types import ModuleType
 import weakref
 
 import pytest
 
 import lichtung_plot as lp
+
+
+def test_public_modules_name_the_actual_registered_types():
+    modules = [lp] + [
+        value for name in lp.__all__
+        if isinstance(value := getattr(lp, name), ModuleType)
+    ]
+    for module in modules:
+        assert {name for name in vars(module) if not name.startswith("_")} == set(module.__all__)
+
+    for name, value in vars(lp._native).items():
+        if not name.startswith("_") and inspect.isclass(value):
+            canonical = sys.modules[value.__module__]
+            assert canonical in modules
+            assert getattr(canonical, name) is value
+            assert [module for module in modules if name in vars(module)] == [canonical]
+
+    owners = [
+        getattr(lp.plots, name) for name in lp.plots.__all__
+        if issubclass(getattr(lp.plots, name), lp.Plot)
+    ]
+    assert len(owners) == 25
+    for owner in owners:
+        assert owner.__module__ == "lichtung_plot.plots"
+        assert not hasattr(lp, owner.__name__)
+
+
+def test_named_line_patterns_are_shared_by_theme_interaction_and_guides(tmp_path):
+    color = lp.Color(80, 120, 140)
+    stroke = lp.theme.StrokeTheme(color=color, width=1.5, pattern="short_dash")
+    assert stroke.pattern == "short_dash"
+    assert stroke.copy_with(pattern="medium_dash").pattern == "medium_dash"
+    style = lp.plots.InteractionStyle("treatment", line_pattern=stroke.pattern)
+    assert style.line_pattern == stroke.pattern
+    assert style.copy_with(line_pattern="medium_dash").line_pattern == "medium_dash"
+    with pytest.raises(ValueError):
+        stroke.copy_with(pattern="long_dash")
+    path = tmp_path / "guide"
+    lp.scatter(x=[0., 1., 2.], y=[1., 2., 3.]).guide_horizontal(
+        2., color=color, width=stroke.width, pattern=stroke.pattern,
+    ).svg(path, preserve_text=True)
+    assert 'stroke-dasharray="3 2"' in path.with_suffix(".svg").read_text()
 
 
 def _holder_ids(value):
@@ -31,14 +76,14 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
         .annotations(format)
         .color_label_format(format)
         .continuous_color_scale(
-            lp.ContinuousColorScale.sequential(domain=lp.ColorDomain(0.0, 4.0))
+            lp.scales.ContinuousColorScale.sequential(domain=lp.scales.ColorDomain(0.0, 4.0))
         )
         .color_label("Color")
         .size(1000, 700)
     )
     assert _holder_ids(plot._owner) == [holder, holder]
     copied = plot.copy()
-    assert type(copied) is lp.Heatmap and _holder_ids(copied._owner) == [holder, holder]
+    assert type(copied) is lp.plots.Heatmap and _holder_ids(copied._owner) == [holder, holder]
     canvas = (
         lp.Canvas.grid(1, 2).size(1600, 700)
         .panel(0, 0, copied).panel(0, 1, copied)

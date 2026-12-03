@@ -19,6 +19,7 @@ mod text_layout;
 
 pub(crate) use layout::{measure_root_frame, RootFrameDomainInput};
 
+use crate::formatting::Labels;
 use crate::input::{AxisValues, PlotInput};
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
 use crate::layout::AuthoredAxisSpec;
@@ -29,10 +30,10 @@ use crate::spec::{
     WaterfallLabels,
 };
 use crate::theme::Theme;
-use crate::Labels;
 use crate::{
-    BarInput, BooleanValues, Bounds, CategoryValues, CoefficientInput, HistogramInput,
-    NumericFormat, NumericValues, RaincloudInput, SourceRows,
+    data::{Bounds, SourceRows},
+    plots::{BarInput, CoefficientInput, HistogramInput, RaincloudInput},
+    BooleanValues, CategoryValues, NumericFormat, NumericValues,
 };
 
 /// One configured semantic plot backed by immutable Rust-native values.
@@ -114,7 +115,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{HistogramBins, NumericValues, Plot};
+/// use lichtung_plot::{NumericValues, Plot, stats::HistogramBins};
 /// let plot = Plot::scatter(
 ///     NumericValues::new("x", [1.0]),
 ///     NumericValues::new("y", [2.0]),
@@ -123,7 +124,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{HistogramBins, HistogramInput, NumericValues, Plot};
+/// use lichtung_plot::{NumericValues, Plot, plots::HistogramInput, stats::HistogramBins};
 /// let plot = Plot::histogram(HistogramInput::samples(
 ///     NumericValues::new("value", [1.0]),
 /// )).erase();
@@ -131,7 +132,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{BarInput, CategoryValues, ContinuousColorScale, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, plots::BarInput, scales::ContinuousColorScale};
 /// let plot = Plot::bar(
 ///     CategoryValues::new("category", ["a"]).unwrap(),
 ///     BarInput::estimates(NumericValues::new("value", [1.0])),
@@ -140,13 +141,13 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{HistogramInput, NumericValues, Plot, RawOverlay};
+/// use lichtung_plot::{NumericValues, Plot, plots::{HistogramInput, RawOverlay}};
 /// let plot = Plot::histogram(HistogramInput::samples(NumericValues::new("value", [1.0])));
 /// let _ = plot.raw_overlay(RawOverlay::Points);
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{Bounds, NumericValues, Plot};
+/// use lichtung_plot::{NumericValues, Plot, data::Bounds};
 /// let plot = Plot::regression(
 ///     NumericValues::new("x", [1.0]),
 ///     NumericValues::new("y", [2.0]),
@@ -159,7 +160,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{NumericValues, Plot, Significance, SignificanceMark};
+/// use lichtung_plot::{NumericValues, Plot, elements::{Significance, SignificanceMark}};
 /// let plot = Plot::scatter(
 ///     NumericValues::new("x", [1.0]),
 ///     NumericValues::new("y", [2.0]),
@@ -170,7 +171,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{NumericValues, Plot, Significance, SignificanceMark};
+/// use lichtung_plot::{NumericValues, Plot, elements::{Significance, SignificanceMark}};
 /// let plot = Plot::scatter(
 ///     NumericValues::new("x", [1.0]),
 ///     NumericValues::new("y", [2.0]),
@@ -181,7 +182,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, NumericValues, Plot, Significance, SignificanceMark};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, elements::{Significance, SignificanceMark}};
 /// let plot = Plot::boxplot(
 ///     CategoryValues::new("category", ["a"]).unwrap(),
 ///     NumericValues::new("value", [1.0]),
@@ -192,7 +193,13 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, CoefficientInput, NumericValues, Plot, Significance, SignificanceMark};
+/// use lichtung_plot::{
+///     CategoryValues,
+///     NumericValues,
+///     Plot,
+///     elements::{Significance, SignificanceMark},
+///     plots::CoefficientInput,
+/// };
 /// let plot = Plot::coefficient(
 ///     CategoryValues::new("term", ["a", "b"]).unwrap(),
 ///     CoefficientInput::estimates(NumericValues::new("estimate", [1.0, 2.0])),
@@ -203,7 +210,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, CoefficientInput, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, plots::CoefficientInput};
 /// struct Wrapped(CoefficientInput);
 /// impl Into<CoefficientInput> for Wrapped {
 ///     fn into(self) -> CoefficientInput { self.0 }
@@ -215,7 +222,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{Bounds, CategoryValues, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, data::Bounds};
 /// let plot = Plot::trajectory(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
@@ -248,7 +255,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{Bounds, CategoryValues, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, data::Bounds};
 /// let plot = Plot::line_path(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
@@ -261,7 +268,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, NumericValues, Plot, PointLayer};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, elements::PointLayer};
 /// let plot = Plot::line_path(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
@@ -285,7 +292,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{Bounds, CategoryValues, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, data::Bounds};
 /// let plot = Plot::interaction(
 ///     CategoryValues::new("condition", ["before", "after"]).unwrap(),
 ///     NumericValues::new("estimate", [1.0, 2.0]),
@@ -299,7 +306,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{LinePathStyle, NumericValues, Plot};
+/// use lichtung_plot::{NumericValues, Plot, plots::LinePathStyle};
 /// let plot = Plot::line(
 ///     NumericValues::new("x", [1.0, 2.0]),
 ///     NumericValues::new("y", [2.0, 3.0]),
@@ -325,7 +332,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{BarSpacing, CategoryValues, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, plots::BarSpacing};
 /// let plot = Plot::stacked_bar(
 ///     CategoryValues::new("category", ["a"]).unwrap(),
 ///     NumericValues::new("value", [1.0]),
@@ -355,7 +362,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{BarInput, CategoryValues, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, plots::BarInput};
 /// let plot = Plot::bar(
 ///     CategoryValues::new("category", ["a"]).unwrap(),
 ///     BarInput::estimates(NumericValues::new("value", [1.0])),
@@ -367,7 +374,7 @@ use crate::{
 /// use lichtung_plot::{CategoryValues, NumericValues, Plot};
 /// let plot = Plot::horizontal_bar(
 ///     CategoryValues::new("category", ["a"]).unwrap(),
-///     lichtung_plot::BarInput::estimates(NumericValues::new("value", [1.0])),
+///     lichtung_plot::plots::BarInput::estimates(NumericValues::new("value", [1.0])),
 /// );
 /// let _ = plot.hue(CategoryValues::new("series", ["g"]).unwrap());
 /// ```
@@ -391,7 +398,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, NumericValues, Plot, RaincloudInput};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, plots::RaincloudInput};
 /// let plot = Plot::raincloud(RaincloudInput::samples(
 ///     CategoryValues::new("category", ["a", "a"]).unwrap(),
 ///     NumericValues::new("value", [1.0, 2.0]),
@@ -429,7 +436,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, FacetSpec, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, layout::FacetSpec};
 /// let plot = Plot::matrix(vec![
 ///     NumericValues::new("x", [1.0]),
 ///     NumericValues::new("y", [2.0]),
@@ -440,7 +447,7 @@ use crate::{
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::{CategoryValues, FacetSpec, NumericValues, Plot};
+/// use lichtung_plot::{CategoryValues, NumericValues, Plot, layout::FacetSpec};
 /// let plot = Plot::marginal(
 ///     NumericValues::new("x", [1.0]),
 ///     NumericValues::new("y", [2.0]),
@@ -478,18 +485,18 @@ pub(crate) struct ComposedInputs {
     x_axis_spec: (
         Option<(f64, f64)>,
         crate::layout::RangeProvenance,
-        crate::TickGeneration,
-        crate::CategoryLabelSelection,
+        crate::coordinates::TickGeneration,
+        crate::coordinates::CategoryLabelSelection,
         Option<Arc<NumericFormat>>,
-        Option<Vec<crate::AxisTick>>,
+        Option<Vec<crate::coordinates::AxisTick>>,
     ),
     y_axis_spec: (
         Option<(f64, f64)>,
         crate::layout::RangeProvenance,
-        crate::TickGeneration,
-        crate::CategoryLabelSelection,
+        crate::coordinates::TickGeneration,
+        crate::coordinates::CategoryLabelSelection,
         Option<Arc<NumericFormat>>,
-        Option<Vec<crate::AxisTick>>,
+        Option<Vec<crate::coordinates::AxisTick>>,
     ),
     resolved_facet_x_range: Option<(f64, f64)>,
     global_hue_levels: Option<Vec<String>>,

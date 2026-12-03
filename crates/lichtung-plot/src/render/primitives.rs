@@ -1,8 +1,6 @@
 //! Admitted final primitive payloads. All positions are retained top-down quanta.
 
-use super::backend::{
-    self, FillStyle, GradientStop, LineStyle, Point2D, PointStyle, StrokePattern,
-};
+use super::backend::{self, FillStyle, GradientStop, LineStyle, Point2D, PointStyle};
 use super::backend::{
     PlannedSignificanceCall, PlannedTextOrigin, PlannedTextPlacement, TextAnchor,
 };
@@ -13,7 +11,10 @@ use super::coordinates::{
 use crate::layout::ResolvedTextPlan;
 use crate::layout::{kernel::FinalStage, PixelRect};
 use crate::theme::Color;
-use crate::{Error, PointShape};
+use crate::{
+    style::{LinePattern, PointShape},
+    Error,
+};
 use std::sync::Arc;
 
 #[derive(Debug, PartialEq)]
@@ -279,7 +280,7 @@ fn storage<T>(
 pub(crate) struct CanonicalLineStyle {
     pub(crate) color: Color,
     pub(crate) width: CanonicalCoordinate,
-    pub(crate) pattern: StrokePattern,
+    pub(crate) pattern: LinePattern,
 }
 
 impl CanonicalLineStyle {

@@ -14,6 +14,7 @@ use crate::data::{
 use crate::Error;
 
 use crate::builder::PlotDescription;
+use crate::coordinates::{CategoryOrder, ValueSort};
 use crate::decorations::legend::source::{FillRole, LiteralDomain};
 use crate::decorations::legend::{GuideEntryIdentity, GuideSourceKey};
 use crate::orchestrator::registration::CategoricalBinding;
@@ -25,7 +26,6 @@ use crate::spec::{
 use crate::theme::{AccentColors, CategoryColors};
 #[cfg(test)]
 use crate::Plot;
-use crate::{CategoryOrder, ValueSort};
 
 /// Bar arrangement mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub(crate) fn intrinsic_body_minimum(
     let series = &prepared.series;
     let horizontal = matches!(
         chart.kind(),
-        crate::PlotKind::HorizontalBar | crate::PlotKind::StackedHorizontalBar
+        crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
     );
     let categories = &registered
         .expect("prepared Bar occurrence")
@@ -381,7 +381,8 @@ impl PreparedBars {
             if bar.interval.is_some()
                 && !matches!(
                     chart.kind(),
-                    crate::PlotKind::StackedBar | crate::PlotKind::StackedHorizontalBar
+                    crate::plots::PlotKind::StackedBar
+                        | crate::plots::PlotKind::StackedHorizontalBar
                 )
             {
                 guide.line(
@@ -435,7 +436,8 @@ pub(crate) fn resolved_colors(
         let categories = &axes
             .categories(usize::from(matches!(
                 chart.kind(),
-                crate::PlotKind::HorizontalBar | crate::PlotKind::StackedHorizontalBar
+                crate::plots::PlotKind::HorizontalBar
+                    | crate::plots::PlotKind::StackedHorizontalBar
             )))
             .expect("prepared Bar categories")
             .raw;
@@ -498,7 +500,7 @@ pub(crate) fn automatic_numeric_ink_expansion(
 ) -> Result<Option<crate::layout::interior::DomainExpansion>, crate::layout::fit::PlanError> {
     let horizontal = matches!(
         registered.source.kind(),
-        crate::PlotKind::HorizontalBar | crate::PlotKind::StackedHorizontalBar
+        crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
     );
     let automatic = if horizontal {
         registered.raw_windows()[0].is_none()
@@ -599,7 +601,7 @@ impl BarPayload {
         let clip = crate::render::backend::validate_clip_region(self.clip)?.panel();
         let horizontal = matches!(
             registered.source.kind(),
-            crate::PlotKind::HorizontalBar | crate::PlotKind::StackedHorizontalBar
+            crate::plots::PlotKind::HorizontalBar | crate::plots::PlotKind::StackedHorizontalBar
         );
         let numeric_axis = usize::from(!horizontal);
         let automatic = if horizontal {
@@ -707,7 +709,8 @@ impl BarPayload {
                 .axes
                 .categories(usize::from(matches!(
                     chart.kind(),
-                    crate::PlotKind::HorizontalBar | crate::PlotKind::StackedHorizontalBar
+                    crate::plots::PlotKind::HorizontalBar
+                        | crate::plots::PlotKind::StackedHorizontalBar
                 )))
                 .expect("prepared Bar categories")
                 .raw,
@@ -750,7 +753,7 @@ impl BarPayload {
 pub(crate) fn mode(chart: &crate::builder::PlotDescription) -> BarMode {
     if matches!(
         chart.kind(),
-        crate::PlotKind::StackedBar | crate::PlotKind::StackedHorizontalBar
+        crate::plots::PlotKind::StackedBar | crate::plots::PlotKind::StackedHorizontalBar
     ) {
         BarMode::Stacked
     } else if chart.group_col().is_some() {

@@ -6,23 +6,23 @@ use crate::layout::fit::{self, FitScope};
 use crate::layout::kernel::{root_dimension, FeedbackKind, FeedbackRound};
 use crate::layout::RootSize;
 use crate::layout::{ComponentAddress, PhysicalTextAlignment};
-use crate::{Error, PlotKind};
+use crate::{plots::PlotKind, Error};
 
 pub(crate) struct GuidedPreference {
     pub(crate) descriptor: std::sync::Arc<PreparedGuide>,
-    pub(crate) position: crate::LegendPosition,
+    pub(crate) position: crate::guides::LegendPosition,
 }
 
 impl GuidedPreference {
     pub(crate) fn horizontal(&self) -> bool {
         matches!(
             self.position,
-            crate::LegendPosition::OutsideTopLeft
-                | crate::LegendPosition::OutsideTop
-                | crate::LegendPosition::OutsideTopRight
-                | crate::LegendPosition::OutsideBottomLeft
-                | crate::LegendPosition::OutsideBottom
-                | crate::LegendPosition::OutsideBottomRight
+            crate::guides::LegendPosition::OutsideTopLeft
+                | crate::guides::LegendPosition::OutsideTop
+                | crate::guides::LegendPosition::OutsideTopRight
+                | crate::guides::LegendPosition::OutsideBottomLeft
+                | crate::guides::LegendPosition::OutsideBottom
+                | crate::guides::LegendPosition::OutsideBottomRight
         )
     }
 
@@ -61,13 +61,13 @@ pub(crate) fn guided_preference(
 ) -> Result<Option<GuidedPreference>, Error> {
     let native = matches!(plot.kind(), PlotKind::Heatmap | PlotKind::Beeswarm);
     let position = if native {
-        crate::LegendPosition::OutsideRight
+        crate::guides::LegendPosition::OutsideRight
     } else {
         plot.legend_position_spec()
     };
     if crate::orchestrator::registration::legend_policy(plot, registered)
-        == crate::LegendPolicy::Hidden
-        || (position != crate::LegendPosition::Auto
+        == crate::guides::LegendPolicy::Hidden
+        || (position != crate::guides::LegendPosition::Auto
             && !crate::decorations::plan::is_outside(position))
         || plot.kind() == PlotKind::Matrix
         || (native && crate::orchestrator::registration::continuous_guide_suppressed(registered))
@@ -270,7 +270,7 @@ fn axis_title_style<'a>(
     registered: Option<&'a crate::orchestrator::registration::PlotRegistration<'_>>,
     theme: &'a crate::text::TextRequestContext<'_, '_>,
     side: usize,
-) -> &'a crate::TextTheme {
+) -> &'a crate::theme::TextTheme {
     registered
         .and_then(|registered| registered.axes.coordinate())
         .and_then(|axes| {

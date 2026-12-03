@@ -9,8 +9,12 @@ mod output;
 mod synthetic;
 
 use lichtung_plot::{
-    Canvas, HistogramBins, HistogramComposite, HistogramInput, HistogramKde, HistogramStat, Labels,
-    LegendPolicy, NumericValues, Plot, RegressionBand, Text, TickGeneration,
+    coordinates::TickGeneration,
+    formatting::Labels,
+    guides::LegendPolicy,
+    plots::{HistogramComposite, HistogramInput, HistogramKde},
+    stats::{HistogramBins, HistogramStat, RegressionBand},
+    Canvas, NumericValues, Plot, Text,
 };
 
 fn main() -> lichtung_plot::Result<()> {

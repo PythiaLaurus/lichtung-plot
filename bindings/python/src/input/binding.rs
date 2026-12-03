@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lichtung_plot::{kind, CategoryValues, NumericValues, Plot, SourceRows};
+use lichtung_plot::{data::SourceRows, kind, CategoryValues, NumericValues, Plot};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use ndarray::Array2;
@@ -567,7 +567,7 @@ impl NdColumns {
 
     pub(super) fn with_projection<R>(
         &self,
-        apply: impl FnOnce(nd::ColumnProjection<'_>) -> PyResult<R>,
+        apply: impl FnOnce(nd::binding::ColumnProjection<'_>) -> PyResult<R>,
     ) -> PyResult<R> {
         let views = self
             .columns
@@ -584,7 +584,7 @@ impl NdColumns {
             .map(|(index, name)| (*index, name.as_str()))
             .collect::<Vec<_>>();
         let projection =
-            nd::ColumnProjection::new(self.shape, &entries).map_err(super::nd_error)?;
+            nd::binding::ColumnProjection::new(self.shape, &entries).map_err(super::nd_error)?;
         let projection = if identities.is_empty() {
             projection
         } else {
@@ -644,13 +644,13 @@ impl Y {
         match self {
             Self::NdSelected { selected, columns } => columns.with_projection(|projection| {
                 let (_, shape) = if selected.collection {
-                    nd::NumericSeriesInput::bind_series(
+                    nd::binding::NumericSeriesInput::bind_series(
                         selected.indices.as_slice(),
                         Some(&projection),
                         role,
                     )
                 } else {
-                    nd::NumericSeriesInput::bind_series(
+                    nd::binding::NumericSeriesInput::bind_series(
                         selected.indices[0],
                         Some(&projection),
                         role,
@@ -661,9 +661,13 @@ impl Y {
             }),
             Self::NdDirect { values, rank, .. } => {
                 let (_, shape) = if *rank == 1 {
-                    nd::NumericSeriesInput::bind_series(array::column_values(values), None, role)
+                    nd::binding::NumericSeriesInput::bind_series(
+                        array::column_values(values),
+                        None,
+                        role,
+                    )
                 } else {
-                    nd::NumericSeriesInput::bind_series(values.view(), None, role)
+                    nd::binding::NumericSeriesInput::bind_series(values.view(), None, role)
                 }
                 .map_err(super::nd_error)?;
                 Ok(shape.map_or(1, |(_, columns, _)| columns.len()))
@@ -675,12 +679,12 @@ impl Y {
                 names,
             } => {
                 let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                let projection =
-                    pl::ColumnProjection::new(*rows, &names, columns).map_err(super::pl_error)?;
+                let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
+                    .map_err(super::pl_error)?;
                 let (_, shape) = if selected.collection {
-                    pl::NumericSeriesInput::bind_series(&projection, None, role)
+                    pl::binding::NumericSeriesInput::bind_series(&projection, None, role)
                 } else {
-                    pl::NumericSeriesInput::bind_series(&columns[0], None, role)
+                    pl::binding::NumericSeriesInput::bind_series(&columns[0], None, role)
                 }
                 .map_err(super::pl_error)?;
                 own_numeric_columns(columns)?;
@@ -693,11 +697,11 @@ impl Y {
                 polars_frame_rows,
             } => {
                 let (_, shape) = if *rank == 1 {
-                    pl::NumericSeriesInput::bind_series(&columns[0], None, role)
+                    pl::binding::NumericSeriesInput::bind_series(&columns[0], None, role)
                 } else {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection = pl_direct_projection(*polars_frame_rows, &names, columns)?;
-                    pl::NumericSeriesInput::bind_series(&projection, None, role)
+                    pl::binding::NumericSeriesInput::bind_series(&projection, None, role)
                 }
                 .map_err(super::pl_error)?;
                 own_numeric_columns(columns)?;
@@ -738,8 +742,8 @@ impl Y {
                 names,
             } => {
                 let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                let projection =
-                    pl::ColumnProjection::new(*rows, &names, columns).map_err(super::pl_error)?;
+                let projection = pl::binding::ColumnProjection::new(*rows, &names, columns)
+                    .map_err(super::pl_error)?;
                 let adapter = if let Some(x) = x {
                     if selected.collection {
                         pl::Scatter::new(x, &projection)
@@ -824,13 +828,13 @@ impl Y {
 }
 
 pub(super) fn with_nd_identity<R>(
-    values: &dyn nd::ArraySource,
+    values: &dyn nd::binding::ArraySource,
     name: &str,
-    apply: impl FnOnce(nd::ColumnProjection<'_>) -> PyResult<R>,
+    apply: impl FnOnce(nd::binding::ColumnProjection<'_>) -> PyResult<R>,
 ) -> PyResult<R> {
     let entries = [(0, values)];
     let identities = [(0, name)];
-    let projection = nd::ColumnProjection::new(values.shape(), &entries)
+    let projection = nd::binding::ColumnProjection::new(values.shape(), &entries)
         .map_err(super::nd_error)?
         .with_identities(&identities)
         .map_err(super::nd_error)?;
@@ -885,10 +889,10 @@ pub(super) fn pl_direct_projection<'columns>(
     polars_frame_rows: Option<usize>,
     names: &'columns [&'columns str],
     columns: &'columns [Column],
-) -> PyResult<pl::ColumnProjection<'columns>> {
+) -> PyResult<pl::binding::ColumnProjection<'columns>> {
     match polars_frame_rows {
-        Some(rows) => pl::ColumnProjection::new(rows, names, columns),
-        None => pl::ColumnProjection::from_direct(names, columns),
+        Some(rows) => pl::binding::ColumnProjection::new(rows, names, columns),
+        None => pl::binding::ColumnProjection::from_direct(names, columns),
     }
     .map_err(super::pl_error)
 }
@@ -1008,7 +1012,7 @@ fn selected_series(
                 .iter()
                 .map(|column| column.name().as_str())
                 .collect::<Vec<_>>();
-            if pl::ColumnProjection::numeric_names(&frame) != expected {
+            if pl::binding::ColumnProjection::numeric_names(&frame) != expected {
                 return Err(crate::DataError::new_err(
                     "Polars discovery dtype changed during import",
                 ));
@@ -1060,12 +1064,12 @@ fn prepare_x(
         let source = source.expect("a selection was resolved against data");
         if matches!(source, Source::Polars { .. }) {
             let column = source.polars_column(selected.indices[0], Role::Numeric)?;
-            return pl::NumericInput::bind_numeric_repeated(&column, None, "x", copies)
+            return pl::binding::NumericInput::bind_numeric_repeated(&column, None, "x", copies)
                 .map_err(super::pl_error);
         }
         let columns = NdColumns::prepare(source, &selected.indices, Role::Numeric, roots, aliases)?;
         return columns.with_projection(|projection| {
-            nd::NumericInput::bind_numeric_repeated(
+            nd::binding::NumericInput::bind_numeric_repeated(
                 selected.indices[0],
                 Some(&projection),
                 "x",
@@ -1083,22 +1087,32 @@ fn prepare_x(
     direct.bind_name(value.py(), roots, aliases)?;
     if polars {
         let columns = direct.columns();
-        pl::NumericInput::bind_numeric_repeated(&columns[0], None, "x", copies)
+        pl::binding::NumericInput::bind_numeric_repeated(&columns[0], None, "x", copies)
             .map_err(super::pl_error)
     } else {
         if direct.pandas_name.is_some() {
             let values = direct.numeric()?;
             return with_nd_identity(&values.view(), &direct.names[0], |projection| {
-                nd::NumericInput::bind_numeric_repeated(0usize, Some(&projection), "x", copies)
-                    .map_err(super::nd_error)
+                nd::binding::NumericInput::bind_numeric_repeated(
+                    0usize,
+                    Some(&projection),
+                    "x",
+                    copies,
+                )
+                .map_err(super::nd_error)
             });
         }
         if direct.names[0] != "x" {
             aliases.push(("x".to_owned(), direct.names[0].clone()));
         }
         let values = direct.numeric()?;
-        nd::NumericInput::bind_numeric_repeated(array::column_values(&values), None, "x", copies)
-            .map_err(super::nd_error)
+        nd::binding::NumericInput::bind_numeric_repeated(
+            array::column_values(&values),
+            None,
+            "x",
+            copies,
+        )
+        .map_err(super::nd_error)
     }
 }
 
@@ -1248,7 +1262,8 @@ fn core_category(
     let mut direct = Direct::new(value, Role::Category, "hue")?;
     direct.bind_name(value.py(), roots, aliases)?;
     if let Data::Polars(columns) = &direct.data {
-        return pl::CategoryInput::bind_category(&columns[0], None, "hue").map_err(super::pl_error);
+        return pl::binding::CategoryInput::bind_category(&columns[0], None, "hue")
+            .map_err(super::pl_error);
     }
     let values = direct.category()?;
     CategoryValues::nullable(&direct.names[0], values).map_err(crate::native_error)
@@ -1364,18 +1379,18 @@ pub(crate) fn hue<K: kind::Hue>(
 
 fn nd_direct_category<K: kind::Hue>(
     native: Plot<K>,
-    metadata: nd::BindingMetadata<K>,
+    metadata: nd::binding::BindingMetadata<K>,
     direct: &Direct,
 ) -> PyResult<Config<K>> {
     let values = direct.category()?;
     let values = Array2::from_shape_vec((values.len(), 1), values)
         .map_err(|error| crate::DataError::new_err(error.to_string()))?;
     let view = values.view();
-    let entries: [(usize, &dyn nd::ArraySource); 1] = [(0, &view)];
+    let entries: [(usize, &dyn nd::binding::ArraySource); 1] = [(0, &view)];
     let identities = [(0, direct.names[0].as_str())];
     // A named direct Series carries its own field metadata, but installs no
     // parent lookup source. Repetition/alignment still run in the original ND pair.
-    let projection = nd::ColumnProjection::new(values.dim(), &entries)
+    let projection = nd::binding::ColumnProjection::new(values.dim(), &entries)
         .map_err(super::nd_error)?
         .with_identities(&identities)
         .map_err(super::nd_error)?;
@@ -1480,7 +1495,7 @@ fn rows<K: kind::SourceRows>(
             let adapter = pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone());
             let adapter = if selected.collection {
                 let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                let projection = pl::ColumnProjection::new(shape.0, &names, &columns)
+                let projection = pl::binding::ColumnProjection::new(shape.0, &names, &columns)
                     .map_err(super::pl_error)?;
                 if cells {
                     adapter.source_rows_cells(&projection)
@@ -1554,8 +1569,12 @@ fn attach_ids<K: kind::SourceRows>(
                 ));
             }
             if let Data::Polars(columns) = &direct.data {
-                let rows = pl::SourceRowsInput::bind_source_rows(&columns[0], None, "source rows")
-                    .map_err(super::pl_error)?;
+                let rows = pl::binding::SourceRowsInput::bind_source_rows(
+                    &columns[0],
+                    None,
+                    "source rows",
+                )
+                .map_err(super::pl_error)?;
                 return Ok(config.clone().map_native(|native| native.source_rows(rows)));
             }
             let values = match &direct.data {
@@ -1608,7 +1627,7 @@ fn attach_ids<K: kind::SourceRows>(
 
 fn nd_direct_ids<K: kind::SourceRows>(
     native: Plot<K>,
-    metadata: nd::BindingMetadata<K>,
+    metadata: nd::binding::BindingMetadata<K>,
     values: &Scratch,
     rank: usize,
     cells: bool,
@@ -1655,7 +1674,7 @@ fn nd_direct_ids<K: kind::SourceRows>(
 
 fn nd_column_ids<K: kind::SourceRows>(
     native: Plot<K>,
-    metadata: nd::BindingMetadata<K>,
+    metadata: nd::binding::BindingMetadata<K>,
     values: &[Scratch],
     rank: usize,
     cells: bool,
@@ -1672,7 +1691,7 @@ fn nd_column_ids<K: kind::SourceRows>(
         .enumerate()
         .map(|(index, view)| (index, view.as_ref()))
         .collect::<Vec<_>>();
-    let projection = nd::ColumnProjection::new((first.shape().0, values.len()), &entries)
+    let projection = nd::binding::ColumnProjection::new((first.shape().0, values.len()), &entries)
         .map_err(super::nd_error)?;
     let indices = (0..values.len()).collect::<Vec<_>>();
     let adapter = nd::PlotAdapter::from_parts_with_data(native, metadata, projection)

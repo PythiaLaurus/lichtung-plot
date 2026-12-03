@@ -35,12 +35,12 @@ impl Selection {
     }
 }
 
-#[pyclass(name = "ColumnSelector", module = "lichtung_plot._native")]
+#[pyclass(name = "ColumnSelector", module = "lichtung_plot.data")]
 struct ColumnSelector {
     selection: Option<Selection>,
 }
 
-#[pyclass(name = "ColumnsSelector", module = "lichtung_plot._native")]
+#[pyclass(name = "ColumnsSelector", module = "lichtung_plot.data")]
 struct ColumnsSelector {
     selection: Option<Selection>,
 }

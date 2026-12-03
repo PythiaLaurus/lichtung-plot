@@ -107,13 +107,13 @@ impl LegendDrawPlan {
     }
 }
 
-pub(crate) fn address_role(position: crate::LegendPosition) -> crate::layout::AddressRole {
-    use crate::layout::AddressRole;
-    use crate::LegendPosition::{
+pub(crate) fn address_role(position: crate::guides::LegendPosition) -> crate::layout::AddressRole {
+    use crate::guides::LegendPosition::{
         Auto, OutsideBottom, OutsideBottomLeft, OutsideBottomRight, OutsideLeft, OutsideLeftBottom,
         OutsideLeftTop, OutsideRight, OutsideRightBottom, OutsideRightTop, OutsideTop,
         OutsideTopLeft, OutsideTopRight,
     };
+    use crate::layout::AddressRole;
     match position {
         Auto => AddressRole::OutsideGuideAuto,
         OutsideTopLeft | OutsideTop | OutsideTopRight => AddressRole::OutsideGuideTop,

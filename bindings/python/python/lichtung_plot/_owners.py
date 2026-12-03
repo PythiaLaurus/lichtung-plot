@@ -197,6 +197,7 @@ _UNSET = object()
 
 class Plot(_Handle):
     """Common configuration and output operations of exact plot families."""
+    __module__ = "lichtung_plot"
 
     __slots__ = ("_owner", "__weakref__")
     _owner: _native._PlotOwner
@@ -616,21 +617,21 @@ class _Guides(_Handle):
 
     def guide_horizontal(
         self: _H, y: float, *, color: Color, width: float,
-        pattern: Literal["solid", "dashed"],
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"],
     ) -> _H:
         self._owner.guide_horizontal(y, color, width, pattern)
         return self
 
     def guide_vertical(
         self: _H, x: float, *, color: Color, width: float,
-        pattern: Literal["solid", "dashed"],
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"],
     ) -> _H:
         self._owner.guide_vertical(x, color, width, pattern)
         return self
 
     def guide_segment(
         self: _H, x_start: float, y_start: float, x_end: float, y_end: float,
-        *, color: Color, width: float, pattern: Literal["solid", "dashed"],
+        *, color: Color, width: float, pattern: Literal["solid", "short_dash", "medium_dash", "dashed"],
     ) -> _H:
         self._owner.guide_segment(
             x_start, y_start, x_end, y_end, color, width, pattern
@@ -3428,12 +3429,14 @@ class Scatter(
     _CategoricalScale, _PointAlpha, Plot,
 ):
     """Numeric Scatter with exact native capabilities."""
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
 class Histogram(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _LineAlpha, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     @overload
@@ -3589,6 +3592,7 @@ class Density(
     _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _LineAlpha, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3596,6 +3600,7 @@ class Qq(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def reference_line(self, line: Literal["quartiles", "identity", "hidden"]) -> Qq:
@@ -3608,6 +3613,7 @@ class PointInterval(
     _CategoryOrder, _ZeroLine, _EstimateDetails, _EstimateStatusMethods,
     _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3615,6 +3621,7 @@ class Line(
     _NumericX, _NumericY, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def band(
@@ -3663,6 +3670,7 @@ class Trajectory(
     _NumericX, _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations,
     _Outline, _CategoricalScale, _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3670,6 +3678,7 @@ class LinePath(
     _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def style(self, style: Literal["neutral", "hue"]) -> LinePath:
@@ -3681,6 +3690,7 @@ class Interaction(
     _NumericY, _CategoricalX, _Hue, _Facet, _Guides, _Annotations, _Outline,
     _CategoricalScale, _Markers, _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def connectors(self, visible: bool) -> Interaction:
@@ -3697,6 +3707,7 @@ class Coefficient(
     _EstimateDetails, _EstimateStatusMethods, _SignificanceStyle, _AttachedSignificance,
     _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def reference_line(self, value: float) -> Coefficient:
@@ -3712,6 +3723,7 @@ class Forest(
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _EstimateDetails, _EstimateStatusMethods, _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def scale(self, scale: Literal["linear", "log10"]) -> Forest:
@@ -3723,12 +3735,14 @@ class Dumbbell(
     _NumericX, _CategoricalY, _Group, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
 class Heatmap(
     _CategoricalX, _CategoricalY, _Facet, _Annotations, _ContinuousColor, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     @overload
@@ -3800,6 +3814,7 @@ class Bar(
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _LineAlpha, _FillAlpha,
     _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def spacing(self, spacing: Literal["comfort", "compact"]) -> Bar:
@@ -3812,6 +3827,7 @@ class HorizontalBar(
     _CategoryOrder, _CategoricalScale, _SignificanceStyle, _ZeroLine,
     _LineAlpha, _FillAlpha, _BarPointLayer, _AttachedSignificance, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def spacing(self, spacing: Literal["comfort", "compact"]) -> HorizontalBar:
@@ -3827,6 +3843,7 @@ class StackedBar(
     _NumericY, _CategoricalX, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _FillAlpha, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3834,6 +3851,7 @@ class StackedHorizontalBar(
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _CategoryOrder,
     _CategoricalScale, _SignificanceStyle, _ZeroLine, _FillAlpha, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3842,6 +3860,7 @@ class Boxplot(
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3850,6 +3869,7 @@ class Violin(
     _CategoricalScale, _SignificanceStyle, _Outline, _RawOverlay,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
@@ -3858,6 +3878,7 @@ class Raincloud(
     _CategoricalScale, _SignificanceStyle, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, _PairwiseSignificance, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def hue_label(
@@ -3881,6 +3902,7 @@ class Regression(
     _NumericX, _NumericY, _Facet, _Guides, _Annotations, _Outline,
     _PointAlpha, _LineAlpha, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def band(self, band: Literal["pointwise_mean_95", "hidden"]) -> Regression:
@@ -3892,10 +3914,12 @@ class Marginal(
     _NumericX, _NumericY, _Hue, _Group, _Guides, _Annotations, _Outline,
     _CategoricalScale, _PointAlpha, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
 class Matrix(_Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def matrix_row_text_layout(self, layout: TextLayout) -> Matrix:
@@ -3911,12 +3935,14 @@ class Beeswarm(
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _Outline,
     _ContinuousColor, _ZeroLine, _PointAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
 
 class Waterfall(
     _NumericX, _CategoricalY, _Facet, _Guides, _Annotations, _FillAlpha, Plot,
 ):
+    __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
     def total_labels(self, base: TextInput, terminal: TextInput) -> Waterfall:
@@ -4513,6 +4539,7 @@ def waterfall(
 
 class Canvas:
     """A mutable native grid with insertion-time Plot captures."""
+    __module__ = "lichtung_plot"
 
     __slots__ = ("_owner", "__weakref__")
     _owner: _native._CanvasOwner

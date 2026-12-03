@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use lichtung_plot::{BarInput, CategoryValues, Labels, NumericValues, Plot};
+use lichtung_plot::{formatting::Labels, plots::BarInput, CategoryValues, NumericValues, Plot};
 
 static TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 

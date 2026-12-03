@@ -7,8 +7,12 @@ mod gallery;
 mod output;
 
 use lichtung_plot::{
-    BarInput, Bounds, Canvas, CategoryValues, CoefficientInput, Color, DumbbellEndpoints, Labels,
-    LegendPolicy, LegendPosition, NumericValues, Plot, Text, TickGeneration,
+    coordinates::TickGeneration,
+    data::Bounds,
+    formatting::Labels,
+    guides::{LegendPolicy, LegendPosition},
+    plots::{BarInput, CoefficientInput, DumbbellEndpoints},
+    Canvas, CategoryValues, Color, NumericValues, Plot, Text,
 };
 
 #[expect(

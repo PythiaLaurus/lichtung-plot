@@ -97,7 +97,7 @@ impl Labels {
     /// are checked when the renderer resolves their complete semantic domain.
     ///
     /// ```
-    /// use lichtung_plot::Labels;
+    /// use lichtung_plot::formatting::Labels;
     /// let labels = Labels::humanized().alias("mean_score", " Score\r\n(points) ");
     /// assert_eq!(labels.resolve("mean_score")?, " Score\r\n(points) ");
     /// assert_eq!(labels.resolve("control_group")?, "Control group");

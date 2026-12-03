@@ -91,7 +91,7 @@ pub(crate) fn text_census_labels(
                 let role = if cell.dimensions() == 1 { 1 } else { index };
                 if source.text_layouts().facet[role]
                     .as_ref()
-                    .is_some_and(crate::TextLayout::hidden)
+                    .is_some_and(crate::text::TextLayout::hidden)
                 {
                     continue;
                 }
@@ -939,7 +939,7 @@ mod feedback_tests {
                 crate::NumericValues::new("y", [0.0, 1.0, 1.0, 0.0]),
             )
             .facet(
-                crate::FacetSpec::column(
+                crate::layout::FacetSpec::column(
                     crate::CategoryValues::new("facet", ["first", "first", "second", "second"])
                         .unwrap(),
                 )
@@ -950,10 +950,13 @@ mod feedback_tests {
                 crate::layout::AxisTick::new(1.0, "one"),
             ])
             .text_annotation(
-                crate::PlotTextAnnotation::new(crate::DataAreaCorner::TopLeft, "annotation")
-                    .unwrap(),
+                crate::elements::PlotTextAnnotation::new(
+                    crate::coordinates::DataAreaCorner::TopLeft,
+                    "annotation",
+                )
+                .unwrap(),
             )
-            .legend(crate::LegendPolicy::Hidden)
+            .legend(crate::guides::LegendPolicy::Hidden)
             .size(1200, 800)
             .erase();
             let mut expected = None;

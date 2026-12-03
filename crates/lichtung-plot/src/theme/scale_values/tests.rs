@@ -21,7 +21,7 @@ fn hidden_shared_plots_validate_the_final_palette_domain_before_fonts() {
         .customize()
         .color_scales(scales)
         .font_stack(
-            crate::FontStack::new([crate::FontFamily::named(
+            crate::text::FontStack::new([crate::text::FontFamily::named(
                 "Absent shared palette preflight font",
             )
             .unwrap()])
@@ -36,7 +36,7 @@ fn hidden_shared_plots_validate_the_final_palette_domain_before_fonts() {
             crate::NumericValues::new("y", [2.0, 1.0]),
         )
         .hue(crate::CategoryValues::new("raw", [key, key]).unwrap())
-        .legend(crate::LegendPolicy::Hidden)
+        .legend(crate::guides::LegendPolicy::Hidden)
     };
     let canvas = crate::Canvas::grid(1, 2)
         .unwrap()
@@ -45,7 +45,7 @@ fn hidden_shared_plots_validate_the_final_palette_domain_before_fonts() {
         .unwrap()
         .panel(0, 1, scatter("A B"))
         .unwrap()
-        .legend_policy(crate::CanvasLegendPolicy::Shared);
+        .legend_policy(crate::guides::CanvasLegendPolicy::Shared);
     let discoveries = crate::font::canonical::FONT_DISCOVERY_CALLS.with(std::cell::Cell::get);
     let error = canvas.preflight().unwrap_err();
     assert!(matches!(error, crate::Error::Data(_)), "{error}");

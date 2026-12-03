@@ -2,7 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use lichtung_plot::{Output, PngCompression, PngOptions, PngSizing};
+use lichtung_plot::{
+    output::{PngCompression, PngOptions, PngSizing},
+    Output,
+};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -105,7 +108,7 @@ impl PyPhysicalSize {
     }
 }
 
-#[pyclass(frozen, name = "Output", module = "lichtung_plot._native")]
+#[pyclass(frozen, name = "Output", module = "lichtung_plot")]
 pub(crate) struct PyOutput {
     native: Output,
 }

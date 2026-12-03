@@ -1,8 +1,13 @@
 use super::PlotAdapter;
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, AlphaEncoding, AlphaInput, AlphaValues, AlphaValuesInput, ArraySource,
-    Bounds, CategoryInput, CategoryValues, NumericInput, NumericValues, SourceRowsInput,
+    binding::{
+        AlphaInput, AlphaValuesInput, ArraySource, CategoryInput, NumericInput, SourceRowsInput,
+    },
+    data::Bounds,
+    kind,
+    scales::{AlphaEncoding, AlphaValues},
+    AdapterError, CategoryValues, NumericValues,
 };
 
 fn mapped_numeric(

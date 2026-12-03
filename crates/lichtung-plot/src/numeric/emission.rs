@@ -423,7 +423,7 @@ impl Presentation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{NumericFormat, NumericPrecision};
+    use crate::{formatting::NumericPrecision, NumericFormat};
 
     #[test]
     fn locale_signs_rates_currency_and_literal_affixes_follow_one_emission_order() {

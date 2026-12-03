@@ -727,7 +727,7 @@ pub(crate) struct PlotFrameHeightPreference {
 }
 
 pub(crate) fn completion_frame(
-    kind: crate::PlotKind,
+    kind: crate::plots::PlotKind,
     selected: &PlotMeasureAssignment,
     result: &crate::spec::PlotRenderResult,
 ) -> PixelRect {
@@ -742,7 +742,9 @@ pub(crate) fn completion_frame(
     } else if selected.content_height
         && matches!(
             kind,
-            crate::PlotKind::Heatmap | crate::PlotKind::Beeswarm | crate::PlotKind::Matrix
+            crate::plots::PlotKind::Heatmap
+                | crate::plots::PlotKind::Beeswarm
+                | crate::plots::PlotKind::Matrix
         )
     {
         PixelRect::new(

@@ -37,3 +37,9 @@ pub(crate) use text::{
     TextFitMiss, TextLineHeight, TextLinePlan, TextPlanError, TextPlanInput, TextPlanProvenance,
     TextSourceSpan, CSS_PIXEL_QUANTA,
 };
+
+pub use crate::canvas::{CanvasCategoryLabels, TextPanel};
+pub use crate::significance::FacetCell;
+pub use crate::spec::{FacetScales, FacetSpec};
+pub use crate::theme::composition::RootPadding;
+pub use crate::theme::spacing::RelativeSpacing;

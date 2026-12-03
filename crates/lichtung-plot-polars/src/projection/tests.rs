@@ -1,8 +1,11 @@
 use polars_core::prelude::*;
 
 use crate::{
-    kind, AdapterError, AlphaEncoding, AlphaValues, BooleanInput, CategoryValues, ColumnProjection,
-    Line, Plot, SourceRows, SourceRowsInput,
+    binding::{BooleanInput, ColumnProjection, SourceRowsInput},
+    data::SourceRows,
+    kind,
+    scales::{AlphaEncoding, AlphaValues},
+    AdapterError, CategoryValues, Line, Plot,
 };
 
 #[test]

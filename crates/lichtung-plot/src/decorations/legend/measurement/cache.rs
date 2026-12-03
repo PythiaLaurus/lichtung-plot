@@ -16,7 +16,7 @@ pub(crate) struct GuideMeasurements {
 
 #[derive(Debug)]
 struct CachedMeasurement {
-    layouts: [Option<crate::TextLayout>; 3],
+    layouts: [Option<crate::text::TextLayout>; 3],
     descriptor: Arc<PreparedGuide>,
     owner: ComponentAddress,
     ordinal: u32,

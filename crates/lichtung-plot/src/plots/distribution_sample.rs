@@ -4,7 +4,7 @@ use crate::alpha::{marks::ObservationAlpha, AlphaTarget, AlphaUnitKind, Resolved
 use crate::Error;
 
 use crate::data::PlotData;
-use crate::RawOverlay;
+use crate::plots::RawOverlay;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DistributionObservation {

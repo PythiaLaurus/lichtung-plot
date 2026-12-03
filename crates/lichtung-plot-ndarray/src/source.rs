@@ -3,10 +3,10 @@ use ndarray::{ArrayView2, Axis};
 
 use crate::error::{unsupported_column, BindingResult};
 use crate::input::sealed;
-use crate::{ArrayElement, AxisValues, CategoryValues, NumericValues};
+use crate::{binding::ArrayElement, data::AxisValues, CategoryValues, NumericValues};
 
 /// Sealed array-table inputs: two-dimensional views, `(values, present)` pairs
-/// and explicit [`crate::ColumnProjection`] descriptors.
+/// and explicit [`crate::binding::ColumnProjection`] descriptors.
 /// Rows are observations and selectors always address logical columns.
 pub trait ArraySource: sealed::Sealed {
     #[doc(hidden)]

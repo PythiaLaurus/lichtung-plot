@@ -15,7 +15,7 @@ pub(crate) struct Intrinsics {
     standard: CoordinateLayoutInputs,
     titles: [Option<crate::Text>; 2],
     formats: [Option<std::sync::Arc<crate::numeric::format::NumericFormat>>; 2],
-    category_labels: [crate::CategoryLabelSelection; 2],
+    category_labels: [crate::coordinates::CategoryLabelSelection; 2],
     base_ranges: [(u64, u64); 2],
     logarithmic: bool,
     minimum_body: (f64, f64),
@@ -144,12 +144,12 @@ impl Intrinsics {
             });
             if appearance.hidden()
                 || appearance.layout.is_some_and(|request| {
-                    request.instructions().overlap == Some(crate::TextOverlap::Allow)
+                    request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
                         || request
                             .instructions()
                             .visibility
                             .as_ref()
-                            .is_some_and(crate::TextVisibility::reduces)
+                            .is_some_and(crate::text::TextVisibility::reduces)
                 })
             {
                 continue;

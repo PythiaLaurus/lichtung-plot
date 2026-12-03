@@ -2,8 +2,10 @@
 use crate::error::{binding, length, BindingResult};
 use crate::input::sealed;
 use crate::{
-    AdapterError, Attached, ColumnInput, FacetCell, Pairwise, Significance, SignificanceMark,
-    SignificanceTarget,
+    binding::ColumnInput,
+    elements::{Attached, Pairwise, Significance, SignificanceMark, SignificanceTarget},
+    layout::FacetCell,
+    AdapterError,
 };
 use polars_core::prelude::{Column, DataFrame, Series};
 

@@ -490,7 +490,7 @@ impl GuideSourceKey {
             .iter()
             .chain(self.mapping.style_bindings.line_pattern.iter())
             .any(|binding| matches!(binding, StyleBinding::InteractionGroup { .. }))
-            && (plot.kind() != crate::PlotKind::Interaction
+            && (plot.kind() != crate::plots::PlotKind::Interaction
                 || plot.interaction_styles_spec().is_none())
         {
             return Err(invalid(

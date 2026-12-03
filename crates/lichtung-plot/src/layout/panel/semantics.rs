@@ -25,12 +25,12 @@ pub(crate) enum RangePolicy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AxisSemanticInputs {
-    pub(crate) text_layout: Option<crate::TextLayout>,
+    pub(crate) text_layout: Option<crate::text::TextLayout>,
     pub(crate) provenance: RangeProvenance,
     pub(crate) scale: AxisScale,
     pub(crate) policy: RangePolicy,
-    pub(crate) generation: crate::TickGeneration,
-    pub(crate) category_labels: crate::CategoryLabelSelection,
+    pub(crate) generation: crate::coordinates::TickGeneration,
+    pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
 }
 
@@ -52,8 +52,8 @@ impl AxisSemanticInputs {
                 },
             ),
             AxisIntentRef::MatrixVariable | AxisIntentRef::NativeAmplitude => (
-                crate::TickGeneration::automatic(),
-                crate::CategoryLabelSelection::all(),
+                crate::coordinates::TickGeneration::automatic(),
+                crate::coordinates::CategoryLabelSelection::all(),
                 None,
             ),
         };
@@ -104,7 +104,7 @@ pub(crate) fn range_policies(kind: PlotKind) -> [RangePolicy; 2] {
 /// T5a supplies typography and preferred aspect; mark/density inputs belong to T5c.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CoordinateLayoutInputs {
-    tick_layouts: [Option<crate::TextLayout>; 2],
+    tick_layouts: [Option<crate::text::TextLayout>; 2],
     pub(crate) axes: crate::theme::AxisTheme,
     pub(crate) tick_label: crate::theme::TextTheme,
     pub(crate) axis_title: crate::theme::TextTheme,

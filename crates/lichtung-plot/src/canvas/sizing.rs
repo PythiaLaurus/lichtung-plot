@@ -32,13 +32,13 @@ struct HeightInputs {
     width: i64,
     ranges: [[u64; 2]; 2],
     provenance: [crate::layout::RangeProvenance; 2],
-    generation: [crate::TickGeneration; 2],
-    category_labels: [crate::CategoryLabelSelection; 2],
+    generation: [crate::coordinates::TickGeneration; 2],
+    category_labels: [crate::coordinates::CategoryLabelSelection; 2],
     resolved_x: Option<[u64; 2]>,
     own_insets: [[i64; 4]; 2],
     parent_insets: [i64; 4],
     y_labels: bool,
-    legend: crate::LegendPolicy,
+    legend: crate::guides::LegendPolicy,
     continuous_hidden: bool,
     numeric: crate::numeric::inputs::NumericInputs,
     alpha: crate::alpha::AlphaInputs,
@@ -124,7 +124,7 @@ impl HeightInputs {
         }
 
         let use_kind = if crate::orchestrator::registration::legend_policy(source, Some(registered))
-            == crate::LegendPolicy::Hidden
+            == crate::guides::LegendPolicy::Hidden
         {
             GuideUse::Hidden
         } else if per_plot {
@@ -482,8 +482,8 @@ pub(super) fn axis_inputs(
                 Some(shared.map_or(range, |prior| (prior.0.min(range.0), prior.1.max(range.1))));
         }
         let shared = shared.expect("validated nonempty shared x group");
-        if source.kind() == crate::PlotKind::Forest
-            && source.axis_scale_spec() == crate::AxisScale::Log10
+        if source.kind() == crate::plots::PlotKind::Forest
+            && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10
         {
             if initial_sizing {
                 ranges[0] = base[0];

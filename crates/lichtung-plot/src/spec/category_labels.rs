@@ -16,7 +16,7 @@ pub enum LabelEndpoints {
 
 /// Label eligibility only: categories, ticks, grid lines and marks remain complete.
 /// ```
-/// use lichtung_plot::{CategoryLabelSelection, LabelEndpoints};
+/// use lichtung_plot::{coordinates::CategoryLabelSelection, plots::LabelEndpoints};
 /// let months = CategoryLabelSelection::every(2)?;
 /// let shifted = months.offset(1)?.endpoints(LabelEndpoints::Both);
 /// # let _ = shifted;

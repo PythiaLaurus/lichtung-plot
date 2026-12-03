@@ -1,7 +1,7 @@
 //! Example 03: injecting owned pairwise comparisons into a plot.
 //!
 //! The standalone plot crate performs no hypothesis test. It consumes its own
-//! [`Significance<lichtung_plot::Pairwise>`] display values supplied by the caller.
+//! [`Significance<lichtung_plot::elements::Pairwise>`] display values supplied by the caller.
 //!
 //! This example supplies the adjusted display p-value for each named pair.
 //!
@@ -13,7 +13,10 @@
 #[path = "support/output.rs"]
 mod output;
 
-use lichtung_plot::{CategoryValues, NumericValues, Plot, Significance, SignificanceMark, Theme};
+use lichtung_plot::{
+    elements::{Significance, SignificanceMark},
+    CategoryValues, NumericValues, Plot, Theme,
+};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let directory = output::directory()?;

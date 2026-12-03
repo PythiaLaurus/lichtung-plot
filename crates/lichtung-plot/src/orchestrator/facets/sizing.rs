@@ -11,7 +11,7 @@ use crate::layout::RootSize;
 use crate::layout::{AddressRole, ComponentAddress, PixelRect};
 use crate::orchestrator::registration::RowSelection;
 use crate::orchestrator::root::{GridSlot, PreparedFacetTopology, Root};
-use crate::{Error, FacetCell};
+use crate::{layout::FacetCell, Error};
 
 #[expect(
     clippy::too_many_arguments,
@@ -137,16 +137,16 @@ pub(in crate::orchestrator) fn natural_size(
         ));
     }
     let position = source.legend_position_spec();
-    let outside =
-        position == crate::LegendPosition::Auto || crate::decorations::plan::is_outside(position);
+    let outside = position == crate::guides::LegendPosition::Auto
+        || crate::decorations::plan::is_outside(position);
     let horizontal = matches!(
         position,
-        crate::LegendPosition::OutsideTopLeft
-            | crate::LegendPosition::OutsideTop
-            | crate::LegendPosition::OutsideTopRight
-            | crate::LegendPosition::OutsideBottomLeft
-            | crate::LegendPosition::OutsideBottom
-            | crate::LegendPosition::OutsideBottomRight
+        crate::guides::LegendPosition::OutsideTopLeft
+            | crate::guides::LegendPosition::OutsideTop
+            | crate::guides::LegendPosition::OutsideTopRight
+            | crate::guides::LegendPosition::OutsideBottomLeft
+            | crate::guides::LegendPosition::OutsideBottom
+            | crate::guides::LegendPosition::OutsideBottomRight
     );
     let guide_size = if let Some(guide) = topology.parent_guide.as_ref().filter(|_| outside) {
         crate::decorations::legend::Legend::natural_preference(&guide.descriptor, theme)?

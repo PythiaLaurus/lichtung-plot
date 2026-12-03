@@ -5,8 +5,9 @@ use super::{
     AccentPalette, Color, DataFillTheme, DataLineTheme, DataOutlineTheme, FixedFillTheme,
     OpaqueColor, OutlineTheme, PointOutlineTheme, PointTheme, RelativeSpacing, StrokeTheme,
 };
-use crate::render::backend::{PointStyle, StrokePattern};
-use crate::{Error, PointShape, Result};
+use crate::render::backend::PointStyle;
+use crate::style::LinePattern;
+use crate::{style::PointShape, Error, Result};
 
 fn positive_radius(radius: u32) -> Result<()> {
     if radius == 0 {
@@ -336,36 +337,36 @@ impl MarkTheme {
                 )?,
             )?,
             DataLineRoles::new(
-                DataLineTheme::new(1.8, 255, StrokePattern::Solid)?,
-                DataLineTheme::new(1.4, 255, StrokePattern::Solid)?,
-                DataLineTheme::new(1.6, 255, StrokePattern::Solid)?,
-                DataLineTheme::new(1.2, 255, StrokePattern::Solid)?,
-                DataLineTheme::new(1.8, 255, StrokePattern::Solid)?,
+                DataLineTheme::new(1.8, 255, LinePattern::Solid)?,
+                DataLineTheme::new(1.4, 255, LinePattern::Solid)?,
+                DataLineTheme::new(1.6, 255, LinePattern::Solid)?,
+                DataLineTheme::new(1.2, 255, LinePattern::Solid)?,
+                DataLineTheme::new(1.8, 255, LinePattern::Solid)?,
             )?,
             NeutralPaintRoles::new(foreground, foreground)?,
             StrokeRoles::new(
                 ReferenceStrokeRoles::new(
-                    stroke(0.8, StrokePattern::Solid)?,
-                    stroke(0.7, StrokePattern::MediumDash)?,
-                    stroke(0.8, StrokePattern::Solid)?,
-                    stroke(0.8, StrokePattern::Solid)?,
-                    stroke(1.0, StrokePattern::MediumDash)?,
-                    stroke(1.2, StrokePattern::Solid)?,
+                    stroke(0.8, LinePattern::Solid)?,
+                    stroke(0.7, LinePattern::MediumDash)?,
+                    stroke(0.8, LinePattern::Solid)?,
+                    stroke(0.8, LinePattern::Solid)?,
+                    stroke(1.0, LinePattern::MediumDash)?,
+                    stroke(1.2, LinePattern::Solid)?,
                 )?,
                 ConnectorStrokeRoles::new(
-                    stroke(0.7, StrokePattern::ShortDash)?,
-                    stroke(1.2, StrokePattern::Solid)?,
+                    stroke(0.7, LinePattern::ShortDash)?,
+                    stroke(1.2, LinePattern::Solid)?,
                 )?,
                 SummaryStrokeRoles::new(
-                    stroke(axis_width, StrokePattern::Solid)?,
-                    stroke(axis_width, StrokePattern::Solid)?,
-                    stroke(1.4, StrokePattern::Solid)?,
-                    stroke(1.5, StrokePattern::Solid)?,
+                    stroke(axis_width, LinePattern::Solid)?,
+                    stroke(axis_width, LinePattern::Solid)?,
+                    stroke(1.4, LinePattern::Solid)?,
+                    stroke(1.5, LinePattern::Solid)?,
                 )?,
                 CurveStrokeRoles::new(
-                    stroke(1.0, StrokePattern::Solid)?,
-                    stroke(0.7, StrokePattern::Solid)?,
-                    stroke(1.5, StrokePattern::Solid)?,
+                    stroke(1.0, LinePattern::Solid)?,
+                    stroke(0.7, LinePattern::Solid)?,
+                    stroke(1.5, LinePattern::Solid)?,
                 )?,
             )?,
             CellMarkRoles::new(
@@ -374,7 +375,7 @@ impl MarkTheme {
                 Color::rgb(224, 224, 224),
                 Some(OutlineTheme::new(Color::rgb(255, 255, 255), 0.5)?),
                 Some(OutlineTheme::new(Color::rgb(120, 120, 120), 0.8)?),
-                StrokeTheme::new(Color::rgb(120, 120, 120), 1.0, StrokePattern::Solid)?,
+                StrokeTheme::new(Color::rgb(120, 120, 120), 1.0, LinePattern::Solid)?,
                 relative(0.16)?,
             )?,
             MarkExtentTheme::new(

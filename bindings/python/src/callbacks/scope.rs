@@ -88,16 +88,21 @@ impl ContextKey {
         let reply = unsafe {
             match entry.kind {
                 Kind::Value => context::read_value(
-                    &*entry.pointer.cast::<core::NumericValueContext<'_>>(),
+                    &*entry
+                        .pointer
+                        .cast::<core::formatting::NumericValueContext<'_>>(),
                     request,
                 ),
                 Kind::Set => context::read_set(
-                    &*entry.pointer.cast::<core::NumericSetContext<'_>>(),
+                    &*entry
+                        .pointer
+                        .cast::<core::formatting::NumericSetContext<'_>>(),
                     request,
                 ),
-                Kind::Tick => {
-                    context::read_tick(&*entry.pointer.cast::<core::TickContext<'_>>(), request)
-                }
+                Kind::Tick => context::read_tick(
+                    &*entry.pointer.cast::<core::coordinates::TickContext<'_>>(),
+                    request,
+                ),
             }
         };
         reply.map_err(crate::native_error)
@@ -171,7 +176,7 @@ fn enter(pointer: *const (), kind: Kind) -> ScopeGuard {
 }
 
 pub(crate) fn with_value_context<R>(
-    context: &core::NumericValueContext<'_>,
+    context: &core::formatting::NumericValueContext<'_>,
     call: impl FnOnce(ContextKey) -> R,
 ) -> R {
     let guard = enter(std::ptr::from_ref(context).cast(), Kind::Value);
@@ -179,7 +184,7 @@ pub(crate) fn with_value_context<R>(
 }
 
 pub(crate) fn with_set_context<R>(
-    context: &core::NumericSetContext<'_>,
+    context: &core::formatting::NumericSetContext<'_>,
     call: impl FnOnce(ContextKey) -> R,
 ) -> R {
     let guard = enter(std::ptr::from_ref(context).cast(), Kind::Set);
@@ -187,7 +192,7 @@ pub(crate) fn with_set_context<R>(
 }
 
 pub(crate) fn with_tick_context<R>(
-    context: &core::TickContext<'_>,
+    context: &core::coordinates::TickContext<'_>,
     call: impl FnOnce(ContextKey) -> R,
 ) -> R {
     let guard = enter(std::ptr::from_ref(context).cast(), Kind::Tick);

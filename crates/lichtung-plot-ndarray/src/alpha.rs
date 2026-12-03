@@ -1,7 +1,11 @@
 //! Exact bytes and native mapping declarations, snapshotted at each binding.
 use crate::error::{binding, BindingResult};
 use crate::input::sealed;
-use crate::{AlphaEncoding, AlphaValues, ArrayElement, ArraySource, CategoryInput, CategoryValues};
+use crate::{
+    binding::{ArrayElement, ArraySource, CategoryInput},
+    scales::{AlphaEncoding, AlphaValues},
+    CategoryValues,
+};
 use ndarray::ArrayView1;
 
 impl sealed::Sealed for AlphaEncoding {

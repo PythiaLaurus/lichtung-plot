@@ -2,7 +2,8 @@
 
 import pytest
 
-from lichtung_plot import DataError, Scatter, col, scatter
+from lichtung_plot import DataError, col, scatter
+from lichtung_plot.plots import Scatter
 
 
 def test_partial_date_interval_and_multiindex_queries_fail_even_if_unique():

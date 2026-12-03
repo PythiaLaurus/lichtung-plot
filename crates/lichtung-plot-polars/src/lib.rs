@@ -6,7 +6,7 @@
 //! unchanged, including [`Plot`], [`Error`] and [`Result`]. An explicit `.into()`
 //! moves a configured [`PlotAdapter`] into its exact-family native Plot and ends
 //! source-bound chaining. Single-image output needs no explicit conversion.
-//! [`PlotAdapter::into_parts`] instead preserves source-free [`BindingMetadata`]
+//! [`PlotAdapter::into_parts`] instead preserves source-free [`binding::BindingMetadata`]
 //! for restoring the paired configuration with or without a fresh lookup source.
 //!
 //! Null, present NaN, logical slot order, chunks and scalar-column lengths remain
@@ -14,8 +14,12 @@
 //! The standalone renderer never depends on Polars or this adapter.
 
 mod alpha;
+/// External data and source-binding policies.
+pub mod binding;
 mod boolean;
 mod category;
+/// Native element declarations and local data-binding constructors.
+pub mod elements;
 mod error;
 mod frontend;
 mod input;
@@ -26,22 +30,18 @@ mod provenance;
 mod significance;
 mod snapshot;
 
-pub use alpha::{AlphaInput, AlphaValuesInput};
 pub use error::AdapterError;
 pub use frontend::{
-    Bar, Beeswarm, BindingMetadata, Boxplot, Coefficient, Density, Dumbbell, Forest, Heatmap,
-    Histogram, HorizontalBar, Interaction, Line, LinePath, Marginal, Matrix, PlotAdapter,
-    PointInterval, Qq, Raincloud, Regression, Scatter, StackedBar, StackedHorizontalBar,
-    Trajectory, Violin, Waterfall,
+    Bar, Beeswarm, Boxplot, Coefficient, Density, Dumbbell, Forest, Heatmap, Histogram,
+    HorizontalBar, Interaction, Line, LinePath, Marginal, Matrix, PlotAdapter, PointInterval, Qq,
+    Raincloud, Regression, Scatter, StackedBar, StackedHorizontalBar, Trajectory, Violin,
+    Waterfall,
 };
-pub use input::{
-    AxisInput, BooleanInput, CategoryInput, ColumnInput, ColumnsInput, NumericInput,
-    NumericSeriesInput, SourceRowsInput,
+pub use lichtung_plot::{
+    coordinates, data, formatting, guides, kind, layout, output, plots, scales, stats, style, text,
+    theme, BooleanValues, Canvas, CategoryValues, Color, Error, NumericFormat, NumericValues,
+    Output, Plot, Result, Text, Theme,
 };
-pub use layers::{BarPointLayerAdapter, PointLayerAdapter};
-pub use lichtung_plot::*;
-pub use projection::ColumnProjection;
-pub use significance::*;
 
 #[cfg(test)]
 mod tests;

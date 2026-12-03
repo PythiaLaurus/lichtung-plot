@@ -8,7 +8,10 @@ mod output;
 #[path = "support/synthetic.rs"]
 mod synthetic;
 
-use lichtung_plot::{CategoryValues, Labels, LegendPolicy, NumericValues, Plot, RaincloudInput};
+use lichtung_plot::{
+    formatting::Labels, guides::LegendPolicy, plots::RaincloudInput, CategoryValues, NumericValues,
+    Plot,
+};
 
 fn main() -> lichtung_plot::Result<()> {
     let directory = output::directory()?;

@@ -11,14 +11,14 @@ use crate::values::{is_omitted, omitted};
 
 #[pyclass(
     name = "SiPrefix",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PySiPrefix {
-    pub(crate) native: core::SiPrefix,
+    pub(crate) native: core::formatting::SiPrefix,
 }
 
 #[pymethods]
@@ -26,7 +26,7 @@ impl PySiPrefix {
     #[staticmethod]
     fn from_exponent(exponent: i8) -> PyResult<Self> {
         Ok(Self {
-            native: core::SiPrefix::from_exponent(exponent).map_err(native_error)?,
+            native: core::formatting::SiPrefix::from_exponent(exponent).map_err(native_error)?,
         })
     }
 
@@ -43,14 +43,14 @@ impl PySiPrefix {
 
 #[pyclass(
     name = "NumericCompactRule",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericCompactRule {
-    pub(crate) native: core::NumericCompactRule,
+    pub(crate) native: core::formatting::NumericCompactRule,
 }
 
 #[pymethods]
@@ -59,7 +59,7 @@ impl PyNumericCompactRule {
     #[pyo3(signature = (threshold, divisor, *, prefix, suffix))]
     fn new(threshold: f64, divisor: f64, prefix: String, suffix: String) -> PyResult<Self> {
         Ok(Self {
-            native: core::NumericCompactRule::new(threshold, divisor, prefix, suffix)
+            native: core::formatting::NumericCompactRule::new(threshold, divisor, prefix, suffix)
                 .map_err(native_error)?,
         })
     }
@@ -134,14 +134,14 @@ fn require_omitted(values: &[&Bound<'_, PyAny>]) -> PyResult<()> {
 
 #[pyclass(
     name = "NumericFactor",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericFactor {
-    pub(crate) native: core::NumericFactor,
+    pub(crate) native: core::formatting::NumericFactor,
 }
 
 #[pymethods]
@@ -149,46 +149,48 @@ impl PyNumericFactor {
     #[staticmethod]
     fn automatic_decimal() -> Self {
         Self {
-            native: core::NumericFactor::AutomaticDecimal,
+            native: core::formatting::NumericFactor::AutomaticDecimal,
         }
     }
 
     #[staticmethod]
     fn from_value(value: f64) -> Self {
         Self {
-            native: core::NumericFactor::Value(value),
+            native: core::formatting::NumericFactor::Value(value),
         }
     }
 
     #[staticmethod]
     fn power_of_ten(exponent: String) -> Self {
         Self {
-            native: core::NumericFactor::PowerOfTen(exponent),
+            native: core::formatting::NumericFactor::PowerOfTen(exponent),
         }
     }
 
     #[getter]
     fn kind(&self) -> &'static str {
         match &self.native {
-            core::NumericFactor::AutomaticDecimal => "automatic_decimal",
-            core::NumericFactor::Value(_) => "value",
-            core::NumericFactor::PowerOfTen(_) => "power_of_ten",
+            core::formatting::NumericFactor::AutomaticDecimal => "automatic_decimal",
+            core::formatting::NumericFactor::Value(_) => "value",
+            core::formatting::NumericFactor::PowerOfTen(_) => "power_of_ten",
         }
     }
 
     #[getter]
     fn value(&self) -> Option<f64> {
         match &self.native {
-            core::NumericFactor::Value(value) => Some(*value),
-            core::NumericFactor::AutomaticDecimal | core::NumericFactor::PowerOfTen(_) => None,
+            core::formatting::NumericFactor::Value(value) => Some(*value),
+            core::formatting::NumericFactor::AutomaticDecimal
+            | core::formatting::NumericFactor::PowerOfTen(_) => None,
         }
     }
 
     #[getter]
     fn exponent(&self) -> Option<&str> {
         match &self.native {
-            core::NumericFactor::PowerOfTen(exponent) => Some(exponent),
-            core::NumericFactor::AutomaticDecimal | core::NumericFactor::Value(_) => None,
+            core::formatting::NumericFactor::PowerOfTen(exponent) => Some(exponent),
+            core::formatting::NumericFactor::AutomaticDecimal
+            | core::formatting::NumericFactor::Value(_) => None,
         }
     }
 
@@ -198,21 +200,21 @@ impl PyNumericFactor {
         let value = &value.into_bound(py);
         let exponent = &exponent.into_bound(py);
         let native = match &self.native {
-            core::NumericFactor::AutomaticDecimal => {
+            core::formatting::NumericFactor::AutomaticDecimal => {
                 require_omitted(&[value, exponent])?;
-                core::NumericFactor::AutomaticDecimal
+                core::formatting::NumericFactor::AutomaticDecimal
             }
-            core::NumericFactor::Value(inherited) => {
+            core::formatting::NumericFactor::Value(inherited) => {
                 require_omitted(&[exponent])?;
-                core::NumericFactor::Value(if is_omitted(value) {
+                core::formatting::NumericFactor::Value(if is_omitted(value) {
                     *inherited
                 } else {
                     value.extract()?
                 })
             }
-            core::NumericFactor::PowerOfTen(inherited) => {
+            core::formatting::NumericFactor::PowerOfTen(inherited) => {
                 require_omitted(&[value])?;
-                core::NumericFactor::PowerOfTen(if is_omitted(exponent) {
+                core::formatting::NumericFactor::PowerOfTen(if is_omitted(exponent) {
                     inherited.clone()
                 } else {
                     exponent.extract()?
@@ -223,54 +225,58 @@ impl PyNumericFactor {
     }
 }
 
-fn promotion(value: &str) -> PyResult<core::NumericPromotion> {
+fn promotion(value: &str) -> PyResult<core::formatting::NumericPromotion> {
     match value {
-        "keep_threshold" => Ok(core::NumericPromotion::KeepThreshold),
-        "promote_on_rounding" => Ok(core::NumericPromotion::PromoteOnRounding),
+        "keep_threshold" => Ok(core::formatting::NumericPromotion::KeepThreshold),
+        "promote_on_rounding" => Ok(core::formatting::NumericPromotion::PromoteOnRounding),
         _ => Err(PyValueError::new_err(
             "promotion must be 'keep_threshold' or 'promote_on_rounding'",
         )),
     }
 }
 
-fn automatic_selection<T>(value: &str) -> PyResult<core::NumericSelection<T>> {
+fn automatic_selection<T>(value: &str) -> PyResult<core::formatting::NumericSelection<T>> {
     match value {
-        "per_value" => Ok(core::NumericSelection::PerValue),
-        "whole_set" => Ok(core::NumericSelection::WholeSet),
+        "per_value" => Ok(core::formatting::NumericSelection::PerValue),
+        "whole_set" => Ok(core::formatting::NumericSelection::WholeSet),
         _ => Err(PyValueError::new_err(
             "selection must be 'per_value', 'whole_set', or a correctly typed fixed choice",
         )),
     }
 }
 
-fn si_selection(value: &Bound<'_, PyAny>) -> PyResult<core::NumericSelection<core::SiPrefix>> {
+fn si_selection(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::formatting::NumericSelection<core::formatting::SiPrefix>> {
     if let Ok(prefix) = value.extract::<PyRef<'_, PySiPrefix>>() {
         let choice = prefix.native;
         drop(prefix);
-        Ok(core::NumericSelection::Fixed(choice))
+        Ok(core::formatting::NumericSelection::Fixed(choice))
     } else {
         automatic_selection(value.extract::<&str>()?)
     }
 }
 
-fn compact_selection(value: &Bound<'_, PyAny>) -> PyResult<core::NumericSelection<usize>> {
+fn compact_selection(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::formatting::NumericSelection<usize>> {
     if value.is_instance_of::<PyString>() {
         automatic_selection(value.extract::<&str>()?)
     } else {
-        Ok(core::NumericSelection::Fixed(value.extract()?))
+        Ok(core::formatting::NumericSelection::Fixed(value.extract()?))
     }
 }
 
 #[pyclass(
     name = "NumericPrefixes",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericPrefixes {
-    pub(crate) native: core::NumericPrefixes,
+    pub(crate) native: core::formatting::NumericPrefixes,
 }
 
 #[pymethods]
@@ -278,7 +284,7 @@ impl PyNumericPrefixes {
     #[staticmethod]
     fn none() -> Self {
         Self {
-            native: core::NumericPrefixes::none(),
+            native: core::formatting::NumericPrefixes::none(),
         }
     }
 
@@ -288,7 +294,8 @@ impl PyNumericPrefixes {
         let choice = si_selection(selection)?;
         let promotion = self::promotion(promotion)?;
         Ok(Self {
-            native: core::NumericPrefixes::si(choice, promotion).map_err(native_error)?,
+            native: core::formatting::NumericPrefixes::si(choice, promotion)
+                .map_err(native_error)?,
         })
     }
 
@@ -298,7 +305,7 @@ impl PyNumericPrefixes {
         let choice = compact_selection(selection)?;
         let promotion = self::promotion(promotion)?;
         Ok(Self {
-            native: core::NumericPrefixes::decimal_compact(choice, promotion)
+            native: core::formatting::NumericPrefixes::decimal_compact(choice, promotion)
                 .map_err(native_error)?,
         })
     }
@@ -319,7 +326,7 @@ impl PyNumericPrefixes {
         let choice = compact_selection(selection)?;
         let promotion = self::promotion(promotion)?;
         Ok(Self {
-            native: core::NumericPrefixes::compact(rules, choice, promotion)
+            native: core::formatting::NumericPrefixes::compact(rules, choice, promotion)
                 .map_err(native_error)?,
         })
     }
@@ -329,7 +336,7 @@ impl PyNumericPrefixes {
         let divisor = factor.native.clone();
         drop(factor);
         Ok(Self {
-            native: core::NumericPrefixes::factor(divisor).map_err(native_error)?,
+            native: core::formatting::NumericPrefixes::factor(divisor).map_err(native_error)?,
         })
     }
 }

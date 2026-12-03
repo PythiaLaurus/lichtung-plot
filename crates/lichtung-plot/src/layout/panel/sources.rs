@@ -2,7 +2,7 @@
 
 use super::{AxisSide, AxisTick, Projection};
 use crate::layout::PhysicalTextAlignment;
-use crate::{Error, TickGeneration};
+use crate::{coordinates::TickGeneration, Error};
 
 // Only the automatic candidate program is bounded by this private seed grammar.
 pub(super) const MAX_TICKS: usize = 10_000;
@@ -112,8 +112,8 @@ fn linear_positions(
         (
             step,
             0.0,
-            crate::TickSpace::Data,
-            crate::TickRequirement::Preferred,
+            crate::coordinates::TickSpace::Data,
+            crate::coordinates::TickRequirement::Preferred,
         ),
         maximum,
     )?
@@ -269,9 +269,9 @@ impl Sources {
             || (!generation.is_interval() && generation.get_maximum_count() == Some(1));
         let cap = match &generation {
             value
-                if value
-                    .interval_parameters()
-                    .is_some_and(|parameters| parameters.3 == crate::TickRequirement::Fixed) =>
+                if value.interval_parameters().is_some_and(|parameters| {
+                    parameters.3 == crate::coordinates::TickRequirement::Fixed
+                }) =>
             {
                 1
             }
@@ -330,8 +330,9 @@ impl Sources {
                         && self
                             .generation
                             .interval_parameters()
-                            .is_some_and(|parameters| parameters.2 == crate::TickSpace::Data)
-                    {
+                            .is_some_and(|parameters| {
+                                parameters.2 == crate::coordinates::TickSpace::Data
+                            }) {
                         self.raw.unwrap_or(self.range)
                     } else {
                         self.range
@@ -421,7 +422,7 @@ impl Sources {
             && self
                 .generation
                 .interval_parameters()
-                .is_some_and(|parameters| parameters.2 == crate::TickSpace::Data)
+                .is_some_and(|parameters| parameters.2 == crate::coordinates::TickSpace::Data)
         {
             self.raw = Some(interval::data_range(self.range, self.raw)?);
         }
@@ -498,7 +499,7 @@ impl Sources {
     fn fixed(&self) -> bool {
         self.generation
             .interval_parameters()
-            .is_some_and(|parameters| parameters.3 == crate::TickRequirement::Fixed)
+            .is_some_and(|parameters| parameters.3 == crate::coordinates::TickRequirement::Fixed)
     }
 
     fn interval_positions(
@@ -862,19 +863,19 @@ pub(super) fn labels_fit(
         }
     }
     let allow = appearance.layout.is_some_and(|request| {
-        request.instructions().overlap == Some(crate::TextOverlap::Allow)
+        request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
             || request
                 .instructions()
                 .visibility
                 .as_ref()
-                .is_some_and(crate::TextVisibility::reduces)
+                .is_some_and(crate::text::TextVisibility::reduces)
     });
     let cells = match super::cells::assign(
         ticks,
         false,
         !allow,
         None,
-        &crate::CategoryLabelSelection::all(),
+        &crate::coordinates::CategoryLabelSelection::all(),
         projection,
         side,
         &crate::layout::fit::FitScope::root(),
@@ -973,7 +974,7 @@ pub(super) fn labels_fit(
         let failure = appearance
             .layout
             .and_then(|request| request.instructions().overflow.as_ref())
-            .map_or(crate::TextFailure::Error, |overflow| overflow.failure);
+            .map_or(crate::text::TextFailure::Error, |overflow| overflow.failure);
         return match crate::layout::text::visibility::reduce(
             policy,
             &eligible,

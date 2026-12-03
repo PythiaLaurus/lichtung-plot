@@ -129,7 +129,7 @@ fn singleton_and_space_requests_do_not_substitute_density_or_another_domain() {
         (crate::numeric::binary::units(radical.next_down()).unwrap() + &center).pow(2) < squared
     );
     assert!((crate::numeric::binary::units(radical.next_up()).unwrap() + center).pow(2) > squared);
-    let request = crate::TickGeneration::exact_count(4, TickSpace::Data);
+    let request = crate::coordinates::TickGeneration::exact_count(4, TickSpace::Data);
     assert!(request.clone().maximum_count(Some(3)).is_err());
     assert_eq!(
         request
@@ -140,7 +140,7 @@ fn singleton_and_space_requests_do_not_substitute_density_or_another_domain() {
             .unwrap(),
         request
     );
-    assert!(crate::TickGeneration::target(4)
+    assert!(crate::coordinates::TickGeneration::target(4)
         .unwrap()
         .singleton(TickSingleton::Upper)
         .is_err());

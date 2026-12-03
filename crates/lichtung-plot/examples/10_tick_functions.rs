@@ -4,7 +4,7 @@
 #[path = "support/output.rs"]
 mod output;
 
-use lichtung_plot::{Canvas, NumericFormat, NumericValues, Plot, TickGeneration};
+use lichtung_plot::{coordinates::TickGeneration, Canvas, NumericFormat, NumericValues, Plot};
 
 fn main() -> lichtung_plot::Result<()> {
     let directory = output::directory()?;

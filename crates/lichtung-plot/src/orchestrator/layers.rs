@@ -3,10 +3,10 @@
 use crate::Error;
 
 use crate::builder::PlotDescription;
+use crate::elements::GuideSpec;
 use crate::layout::AxisTick;
 use crate::render::backend::{with_clip, Backend, Point2D};
 use crate::spec::{AxisScale, PlotKind, PlotRenderResult};
-use crate::GuideSpec;
 
 impl PlotDescription {
     pub(crate) fn projected_explicit_x_ticks(&self) -> Result<Option<Vec<f64>>, Error> {

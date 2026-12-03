@@ -14,7 +14,10 @@ mod output;
 mod synthetic;
 
 use lichtung_plot::{
-    CategoryValues, Labels, LegendPolicy, LegendPosition, NumericValues, Plot, TickGeneration,
+    coordinates::TickGeneration,
+    formatting::Labels,
+    guides::{LegendPolicy, LegendPosition},
+    CategoryValues, NumericValues, Plot,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

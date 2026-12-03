@@ -1,6 +1,6 @@
 use super::*;
 use crate::alpha::{AlphaEncoding, AlphaValues};
-use crate::{BarInput, CategoryValues, NumericValues};
+use crate::{plots::BarInput, CategoryValues, NumericValues};
 
 #[test]
 #[expect(
@@ -12,10 +12,11 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
         let category =
             CategoryValues::new("category", ["B", "B", "A", "A", "B", "B", "A", "A"]).unwrap();
         let values = NumericValues::new("value", [1.0, 3.0, 2.0, 4.0, 5.0, 7.0, 6.0, 8.0]);
-        let input = BarInput::samples(values).error_bar(crate::ErrorBar::standard_deviation());
+        let input =
+            BarInput::samples(values).error_bar(crate::stats::ErrorBar::standard_deviation());
         let series =
             CategoryValues::new("cohort", ["u", "u", "v", "v", "u", "u", "v", "v"]).unwrap();
-        let facet = crate::FacetSpec::column(
+        let facet = crate::layout::FacetSpec::column(
             CategoryValues::new("panel", ["L", "L", "L", "L", "R", "R", "R", "R"]).unwrap(),
         );
         let source = if horizontal {
@@ -87,7 +88,9 @@ fn aggregate_uncertainty_alpha_uses_actual_category_series_and_facet_keys_before
             .clone()
             .fill_alpha(0)
             .unwrap()
-            .outline(Some(crate::DataOutlineTheme::mapped(2.375, 61).unwrap()))
+            .outline(Some(
+                crate::theme::DataOutlineTheme::mapped(2.375, 61).unwrap(),
+            ))
             .unwrap();
         let bodies = theme
             .marks

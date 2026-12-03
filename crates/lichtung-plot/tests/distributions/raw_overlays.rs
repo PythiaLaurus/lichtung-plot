@@ -1,4 +1,4 @@
-use lichtung_plot::{Plot, RawOverlay, SourceRows};
+use lichtung_plot::{data::SourceRows, plots::RawOverlay, Plot};
 
 use super::{parse_circles, unique_dir};
 

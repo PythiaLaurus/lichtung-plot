@@ -1,6 +1,6 @@
 //! Deliberate owner-level defaults; authored requests replace these whole values.
 
-use crate::TextLayout;
+use crate::text::TextLayout;
 
 /// An actual guide text role, independent of its shared Theme appearance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

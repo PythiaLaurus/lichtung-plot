@@ -6,10 +6,10 @@ use pyo3::prelude::*;
 
 use crate::values::{is_omitted, omitted, text_intent, PyTextLayout, PyTextTheme};
 
-fn placement(value: &str) -> PyResult<core::NumericUnitPlacement> {
+fn placement(value: &str) -> PyResult<core::formatting::NumericUnitPlacement> {
     match value {
-        "per_label" => Ok(core::NumericUnitPlacement::PerLabel),
-        "shared" => Ok(core::NumericUnitPlacement::Shared),
+        "per_label" => Ok(core::formatting::NumericUnitPlacement::PerLabel),
+        "shared" => Ok(core::formatting::NumericUnitPlacement::Shared),
         _ => Err(PyValueError::new_err(
             "placement must be 'per_label' or 'shared'",
         )),
@@ -18,14 +18,14 @@ fn placement(value: &str) -> PyResult<core::NumericUnitPlacement> {
 
 #[pyclass(
     name = "NumericUnit",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericUnit {
-    pub(crate) native: core::NumericUnit,
+    pub(crate) native: core::formatting::NumericUnit,
 }
 
 #[pymethods]
@@ -34,7 +34,8 @@ impl PyNumericUnit {
     #[pyo3(signature = (text, *, placement, separator = " "))]
     fn new(text: String, placement: &str, separator: &str) -> PyResult<Self> {
         Ok(Self {
-            native: core::NumericUnit::new(text, self::placement(placement)?).separator(separator),
+            native: core::formatting::NumericUnit::new(text, self::placement(placement)?)
+                .separator(separator),
         })
     }
 
@@ -46,8 +47,8 @@ impl PyNumericUnit {
     #[getter]
     fn placement(&self) -> &'static str {
         match self.native.placement() {
-            core::NumericUnitPlacement::PerLabel => "per_label",
-            core::NumericUnitPlacement::Shared => "shared",
+            core::formatting::NumericUnitPlacement::PerLabel => "per_label",
+            core::formatting::NumericUnitPlacement::Shared => "shared",
         }
     }
 
@@ -84,16 +85,16 @@ impl PyNumericUnit {
             separator.extract::<String>()?
         };
         Ok(Self {
-            native: core::NumericUnit::new(text, placement).separator(separator),
+            native: core::formatting::NumericUnit::new(text, placement).separator(separator),
         })
     }
 }
 
 fn instructions(
-    mut native: core::NumericExplanation,
+    mut native: core::formatting::NumericExplanation,
     style: &Bound<'_, PyAny>,
     layout: &Bound<'_, PyAny>,
-) -> PyResult<core::NumericExplanation> {
+) -> PyResult<core::formatting::NumericExplanation> {
     if !is_omitted(style) {
         if style.is_none() {
             native = native.clear_style();
@@ -119,14 +120,14 @@ fn instructions(
 
 #[pyclass(
     name = "NumericExplanation",
-    module = "lichtung_plot",
+    module = "lichtung_plot.formatting",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyNumericExplanation {
-    pub(crate) native: core::NumericExplanation,
+    pub(crate) native: core::formatting::NumericExplanation,
 }
 
 #[pymethods]
@@ -138,7 +139,11 @@ impl PyNumericExplanation {
         let style = &style.into_bound(py);
         let layout = &layout.into_bound(py);
         Ok(Self {
-            native: instructions(core::NumericExplanation::automatic(), style, layout)?,
+            native: instructions(
+                core::formatting::NumericExplanation::automatic(),
+                style,
+                layout,
+            )?,
         })
     }
 
@@ -156,7 +161,7 @@ impl PyNumericExplanation {
         let unset = omitted().into_bound(py);
         let prepared = text_intent(value, style, layout, &unset)?;
         Ok(Self {
-            native: core::NumericExplanation::text(prepared.native),
+            native: core::formatting::NumericExplanation::text(prepared.native),
         })
     }
 

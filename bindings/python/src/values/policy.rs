@@ -11,7 +11,7 @@ use super::theme::{
 use super::{is_omitted, omitted};
 use crate::native_error;
 
-fn map_entries(value: &Bound<'_, PyAny>) -> PyResult<Vec<(String, core::OpaqueColor)>> {
+fn map_entries(value: &Bound<'_, PyAny>) -> PyResult<Vec<(String, core::style::OpaqueColor)>> {
     let entries: Vec<(String, PyRef<'_, PyOpaqueColor>)> = value.extract()?;
     Ok(entries
         .into_iter()
@@ -25,14 +25,14 @@ fn map_entries(value: &Bound<'_, PyAny>) -> PyResult<Vec<(String, core::OpaqueCo
 
 #[pyclass(
     name = "CategoricalColorMap",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyCategoricalColorMap {
-    pub(crate) native: core::CategoricalColorMap,
+    pub(crate) native: core::scales::CategoricalColorMap,
 }
 
 #[pymethods]
@@ -40,7 +40,8 @@ impl PyCategoricalColorMap {
     #[new]
     fn new(entries: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
-            native: core::CategoricalColorMap::new(map_entries(entries)?).map_err(native_error)?,
+            native: core::scales::CategoricalColorMap::new(map_entries(entries)?)
+                .map_err(native_error)?,
         })
     }
 
@@ -74,14 +75,14 @@ impl PyCategoricalColorMap {
 
 #[pyclass(
     name = "CategoricalColorScale",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyCategoricalColorScale {
-    pub(crate) native: core::CategoricalColorScale,
+    pub(crate) native: core::scales::CategoricalColorScale,
 }
 
 #[pymethods]
@@ -91,7 +92,7 @@ impl PyCategoricalColorScale {
         let native = palette.native.clone();
         drop(palette);
         Self {
-            native: core::CategoricalColorScale::from_palette(native),
+            native: core::scales::CategoricalColorScale::from_palette(native),
         }
     }
 
@@ -100,7 +101,7 @@ impl PyCategoricalColorScale {
         let native = map.native.clone();
         drop(map);
         Self {
-            native: core::CategoricalColorScale::from_map(native),
+            native: core::scales::CategoricalColorScale::from_map(native),
         }
     }
 
@@ -149,7 +150,7 @@ impl PyCategoricalColorScale {
                     .clone()
             };
             Ok(Self {
-                native: core::CategoricalColorScale::from_palette(palette),
+                native: core::scales::CategoricalColorScale::from_palette(palette),
             })
         } else {
             if !is_omitted(palette) {
@@ -165,7 +166,7 @@ impl PyCategoricalColorScale {
                     .clone()
             };
             Ok(Self {
-                native: core::CategoricalColorScale::from_map(map),
+                native: core::scales::CategoricalColorScale::from_map(map),
             })
         }
     }
@@ -173,14 +174,14 @@ impl PyCategoricalColorScale {
 
 #[pyclass(
     name = "ColorDomain",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyColorDomain {
-    pub(crate) native: core::ColorDomain,
+    pub(crate) native: core::scales::ColorDomain,
 }
 
 #[pymethods]
@@ -188,7 +189,7 @@ impl PyColorDomain {
     #[new]
     fn new(minimum: f64, maximum: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::ColorDomain::exact(minimum, maximum).map_err(native_error)?,
+            native: core::scales::ColorDomain::exact(minimum, maximum).map_err(native_error)?,
         })
     }
 
@@ -224,14 +225,14 @@ impl PyColorDomain {
 
 #[pyclass(
     name = "ContinuousColorScale",
-    module = "lichtung_plot",
+    module = "lichtung_plot.scales",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyContinuousColorScale {
-    pub(crate) native: core::ContinuousColorScale,
+    pub(crate) native: core::scales::ContinuousColorScale,
 }
 
 #[pymethods]
@@ -245,7 +246,7 @@ impl PyContinuousColorScale {
         let gradient = gradient.map(|value| value.native.clone());
         let domain = domain.map(|value| value.native.clone());
         Ok(Self {
-            native: core::ContinuousColorScale::sequential(gradient, domain)
+            native: core::scales::ContinuousColorScale::sequential(gradient, domain)
                 .map_err(native_error)?,
         })
     }
@@ -260,17 +261,18 @@ impl PyContinuousColorScale {
         let gradient = gradient.map(|value| value.native.clone());
         let domain = domain.map(|value| value.native.clone());
         Ok(Self {
-            native: core::ContinuousColorScale::diverging(center, gradient, domain)
+            native: core::scales::ContinuousColorScale::diverging(center, gradient, domain)
                 .map_err(native_error)?,
         })
     }
 
     #[getter]
-    fn kind(&self) -> &'static str {
-        match self.native.kind() {
-            core::ContinuousScaleKind::Sequential => "sequential",
-            core::ContinuousScaleKind::Diverging => "diverging",
-        }
+    fn kind(&self) -> PyResult<&'static str> {
+        Ok(match self.native.kind() {
+            core::scales::ContinuousScaleKind::Sequential => "sequential",
+            core::scales::ContinuousScaleKind::Diverging => "diverging",
+            _ => return Err(PyValueError::new_err("unsupported native continuous scale")),
+        })
     }
 
     #[getter]
@@ -318,7 +320,7 @@ impl PyContinuousColorScale {
         let sequential_gradient = &sequential_gradient.into_bound(py);
         let diverging_gradient = &diverging_gradient.into_bound(py);
         match self.native.kind() {
-            core::ContinuousScaleKind::Sequential => {
+            core::scales::ContinuousScaleKind::Sequential => {
                 if !is_omitted(center) || !is_omitted(diverging_gradient) {
                     return Err(PyTypeError::new_err(
                         "copy_with edits only the current sequential branch",
@@ -339,11 +341,11 @@ impl PyContinuousColorScale {
                         .map(|value| value.native.clone())
                 };
                 Ok(Self {
-                    native: core::ContinuousColorScale::sequential(gradient, domain)
+                    native: core::scales::ContinuousColorScale::sequential(gradient, domain)
                         .map_err(native_error)?,
                 })
             }
-            core::ContinuousScaleKind::Diverging => {
+            core::scales::ContinuousScaleKind::Diverging => {
                 if !is_omitted(sequential_gradient) {
                     return Err(PyTypeError::new_err(
                         "copy_with edits only the current diverging branch",
@@ -371,58 +373,65 @@ impl PyContinuousColorScale {
                 // Validate the final combination once: either edit alone may be
                 // invalid against the old counterpart while both together are legal.
                 Ok(Self {
-                    native: core::ContinuousColorScale::diverging(center, gradient, domain)
+                    native: core::scales::ContinuousColorScale::diverging(center, gradient, domain)
                         .map_err(native_error)?,
                 })
             }
+            _ => Err(PyValueError::new_err("unsupported native continuous scale")),
         }
     }
 }
 
-fn point_shape(value: &str) -> PyResult<core::PointShape> {
+pub(crate) fn line_pattern(value: &str) -> PyResult<core::style::LinePattern> {
     match value {
-        "circle" => Ok(core::PointShape::Circle),
-        "triangle_up" => Ok(core::PointShape::TriangleUp),
+        "solid" => Ok(core::style::LinePattern::Solid),
+        "short_dash" => Ok(core::style::LinePattern::ShortDash),
+        "medium_dash" => Ok(core::style::LinePattern::MediumDash),
+        "dashed" => Ok(core::style::LinePattern::Dashed),
         _ => Err(PyValueError::new_err(
-            "point_shape must be 'circle' or 'triangle_up'",
+            "pattern must be 'solid', 'short_dash', 'medium_dash', or 'dashed'",
         )),
     }
 }
 
-fn point_shape_name(value: core::PointShape) -> &'static str {
-    match value {
-        core::PointShape::Circle => "circle",
-        core::PointShape::TriangleUp => "triangle_up",
-    }
+pub(crate) fn line_pattern_name(value: core::style::LinePattern) -> PyResult<&'static str> {
+    Ok(match value {
+        core::style::LinePattern::Solid => "solid",
+        core::style::LinePattern::ShortDash => "short_dash",
+        core::style::LinePattern::MediumDash => "medium_dash",
+        core::style::LinePattern::Dashed => "dashed",
+        _ => return Err(PyValueError::new_err("unsupported native line pattern")),
+    })
 }
 
-fn line_pattern(value: &str) -> PyResult<core::LinePattern> {
+pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
     match value {
-        "solid" => Ok(core::LinePattern::Solid),
-        "dashed" => Ok(core::LinePattern::Dashed),
+        "circle" => Ok(core::style::PointShape::Circle),
+        "triangle_up" => Ok(core::style::PointShape::TriangleUp),
         _ => Err(PyValueError::new_err(
-            "line_pattern must be 'solid' or 'dashed'",
+            "shape must be 'circle' or 'triangle_up'",
         )),
     }
 }
 
-fn line_pattern_name(value: core::LinePattern) -> &'static str {
-    match value {
-        core::LinePattern::Solid => "solid",
-        core::LinePattern::Dashed => "dashed",
-    }
+pub(crate) fn point_shape_name(value: core::style::PointShape) -> PyResult<&'static str> {
+    Ok(match value {
+        core::style::PointShape::Circle => "circle",
+        core::style::PointShape::TriangleUp => "triangle_up",
+        _ => return Err(PyValueError::new_err("unsupported native point shape")),
+    })
 }
 
 #[pyclass(
     name = "InteractionStyle",
-    module = "lichtung_plot",
+    module = "lichtung_plot.plots",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PyInteractionStyle {
-    pub(crate) native: core::InteractionStyle,
+    pub(crate) native: core::plots::InteractionStyle,
 }
 
 #[pymethods]
@@ -433,7 +442,7 @@ impl PyInteractionStyle {
         let point_shape = self::point_shape(point_shape)?;
         let line_pattern = self::line_pattern(line_pattern)?;
         Ok(Self {
-            native: core::InteractionStyle::new(group)
+            native: core::plots::InteractionStyle::new(group)
                 .and_then(|value| value.point_shape(point_shape))
                 .and_then(|value| value.line_pattern(line_pattern))
                 .map_err(native_error)?,
@@ -446,12 +455,12 @@ impl PyInteractionStyle {
     }
 
     #[getter]
-    fn point_shape(&self) -> &'static str {
+    fn point_shape(&self) -> PyResult<&'static str> {
         point_shape_name(self.native.get_point_shape())
     }
 
     #[getter]
-    fn line_pattern(&self) -> &'static str {
+    fn line_pattern(&self) -> PyResult<&'static str> {
         line_pattern_name(self.native.get_line_pattern())
     }
 
@@ -474,12 +483,12 @@ impl PyInteractionStyle {
                 group.extract()?
             },
             if is_omitted(point_shape) {
-                self.point_shape()
+                self.point_shape()?
             } else {
                 point_shape.extract()?
             },
             if is_omitted(line_pattern) {
-                self.line_pattern()
+                self.line_pattern()?
             } else {
                 line_pattern.extract()?
             },
@@ -489,14 +498,14 @@ impl PyInteractionStyle {
 
 #[pyclass(
     name = "SignificanceMarkStyle",
-    module = "lichtung_plot",
+    module = "lichtung_plot.elements",
     frozen,
     eq,
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PySignificanceMarkStyle {
-    pub(crate) native: core::SignificanceMarkStyle,
+    pub(crate) native: core::elements::SignificanceMarkStyle,
 }
 
 #[pymethods]
@@ -505,8 +514,12 @@ impl PySignificanceMarkStyle {
     #[pyo3(signature = (*, font_size = 16.0, weight = "normal", gap = 8.0))]
     fn new(font_size: f64, weight: &str, gap: f64) -> PyResult<Self> {
         Ok(Self {
-            native: core::SignificanceMarkStyle::new(font_size, text_weight(weight)?, gap)
-                .map_err(native_error)?,
+            native: core::elements::SignificanceMarkStyle::new(
+                font_size,
+                text_weight(weight)?,
+                gap,
+            )
+            .map_err(native_error)?,
         })
     }
 
@@ -518,9 +531,9 @@ impl PySignificanceMarkStyle {
     #[getter]
     fn weight(&self) -> &'static str {
         match self.native.get_weight() {
-            core::TextWeight::Normal => "normal",
-            core::TextWeight::Semibold => "semibold",
-            core::TextWeight::Bold => "bold",
+            core::text::TextWeight::Normal => "normal",
+            core::text::TextWeight::Semibold => "semibold",
+            core::text::TextWeight::Bold => "bold",
         }
     }
 

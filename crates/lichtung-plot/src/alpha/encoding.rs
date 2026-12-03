@@ -4,17 +4,17 @@ use std::sync::Arc;
 
 use super::{collect_input, numeric_key, validated_name, AlphaValues};
 use crate::data::source::{collect_source, copy_source_string, sort_source_by, source_arc};
-use crate::{Bounds, CategoryValues, Error, Result};
+use crate::{data::Bounds, CategoryValues, Error, Result};
 
 /// One complete explicit alpha-unit binding for a Plot paint target.
 ///
 /// Default is [`Self::theme`]. Observation values align with all original input
-/// slots, independently of diagnostic [`crate::SourceRows`] IDs. Series/aggregate
+/// slots, independently of diagnostic [`crate::data::SourceRows`] IDs. Series/aggregate
 /// values are explicitly keyed; they are never reduced from observation alpha.
 /// Each actual unit must resolve before fonts, even when its alpha is zero.
 ///
 /// ```
-/// use lichtung_plot::{AlphaEncoding, AlphaValues, CategoryValues};
+/// use lichtung_plot::{CategoryValues, scales::{AlphaEncoding, AlphaValues}};
 /// let strokes = AlphaEncoding::keyed(
 ///     [CategoryValues::new("series", ["control", "treated"])?],
 ///     AlphaValues::new("reliability", [128, 230])?,
@@ -25,7 +25,7 @@ use crate::{Bounds, CategoryValues, Error, Result};
 /// ```
 ///
 /// ```compile_fail
-/// use lichtung_plot::AlphaEncoding;
+/// use lichtung_plot::scales::AlphaEncoding;
 /// fn private(value: AlphaEncoding) { let _ = value.binding; }
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

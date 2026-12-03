@@ -67,7 +67,7 @@ pub enum AlphaSemantics {
 /// [`AlphaEncoding`] to select observations, explicit collective keys or bins.
 ///
 /// ```
-/// use lichtung_plot::{AlphaSemantics, AlphaValues, NumericValues};
+/// use lichtung_plot::{NumericValues, scales::{AlphaSemantics, AlphaValues}};
 /// let alpha = AlphaValues::linear(
 ///     NumericValues::new("confidence", [0.0, 0.25, 0.5, 0.75, 1.0]),
 ///     (0.0, 1.0), (0, 255),
@@ -80,7 +80,7 @@ pub enum AlphaSemantics {
 ///
 /// The representation is private:
 /// ```compile_fail
-/// use lichtung_plot::AlphaValues;
+/// use lichtung_plot::scales::AlphaValues;
 /// fn private(values: AlphaValues) { let _ = values.declaration; }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]

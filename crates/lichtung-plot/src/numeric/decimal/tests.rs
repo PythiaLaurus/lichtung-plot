@@ -4,7 +4,7 @@ use super::*;
 fn exact_multiplier_composes_before_rounding_without_binary64_product_loss() {
     let format = crate::NumericFormat::new(
         NumericNotation::Scientific,
-        crate::NumericPrecision::Significant(21),
+        crate::formatting::NumericPrecision::Significant(21),
     )
     .unwrap()
     .multiplier(10.0)
@@ -21,7 +21,7 @@ fn exact_multiplier_composes_before_rounding_without_binary64_product_loss() {
     );
     let large = crate::NumericFormat::new(
         NumericNotation::Scientific,
-        crate::NumericPrecision::Significant(17),
+        crate::formatting::NumericPrecision::Significant(17),
     )
     .unwrap()
     .multiplier(2.0)
@@ -33,7 +33,7 @@ fn exact_multiplier_composes_before_rounding_without_binary64_product_loss() {
     let tiny = crate::NumericFormat::default()
         .multiplier(f64::from_bits(2046_u64 << 52))
         .unwrap()
-        .precision(crate::NumericPrecision::Fractional(20))
+        .precision(crate::formatting::NumericPrecision::Fractional(20))
         .unwrap();
     assert_eq!(
         tiny.format_singleton(f64::from_bits(1), false).unwrap(),
@@ -84,7 +84,7 @@ fn rounding_preserves_signed_neighbors_and_both_tie_parities() {
     ] {
         let format = crate::NumericFormat::new(
             NumericNotation::Decimal,
-            crate::NumericPrecision::Fractional(0),
+            crate::formatting::NumericPrecision::Fractional(0),
         )
         .unwrap()
         .rounding(rounding)

@@ -58,7 +58,7 @@ pub(super) fn intrinsic_width(
     {
         let plan = theme.measure_appearance_text(
             label,
-            theme.guide_text_appearance(crate::GuideTextRole::Number),
+            theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
             PhysicalTextAlignment::Start,
             "continuous guide value width",
         )?;
@@ -74,7 +74,7 @@ pub(super) fn intrinsic_width(
     if let Some(text) = &descriptor.numeric.explanation {
         let candidate = ExactLength::pixels(crate::numeric::slot::preferred_width(
             text,
-            theme.guide_text_appearance(crate::GuideTextRole::Number),
+            theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
             theme,
         )?)?;
         if width.compare(&candidate).is_lt() {
@@ -124,7 +124,7 @@ impl ColorContent {
         let eligible =
             crate::data::source::collect_source((0..descriptor.numeric.labels.len()).map(Ok))?;
         for (index, label) in descriptor.numeric.labels.iter().enumerate() {
-            let appearance = theme.guide_text_appearance(crate::GuideTextRole::Number);
+            let appearance = theme.guide_text_appearance(crate::guides::GuideTextRole::Number);
             let plan = fit::measured(crate::layout::text::request::measure_occurrence(
                 theme,
                 label,
@@ -159,7 +159,7 @@ impl ColorContent {
             .map(|key| {
                 theme.measure_appearance_text(
                     &key.label,
-                    theme.guide_text_appearance(crate::GuideTextRole::Entry),
+                    theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                     PhysicalTextAlignment::Start,
                     "continuous guide missing key",
                 )
@@ -270,9 +270,9 @@ impl ColorContent {
             .map(|text| {
                 crate::numeric::slot::ExplanationPlan::measure(
                     text,
-                    theme.guide_text_appearance(crate::GuideTextRole::Number),
+                    theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                     super::measurement::pixels(width),
-                    crate::TextAlignment::Start,
+                    crate::text::TextAlignment::Start,
                     theme,
                     scope,
                 )
@@ -518,12 +518,12 @@ impl ColorContent {
         };
         let custom = measured.labels.iter().any(|label| {
             label.plan.request.as_ref().is_some_and(|request| {
-                request.instructions().overlap == Some(crate::TextOverlap::Allow)
+                request.instructions().overlap == Some(crate::text::TextOverlap::Allow)
                     || request
                         .instructions()
                         .visibility
                         .as_ref()
-                        .is_some_and(crate::TextVisibility::reduces)
+                        .is_some_and(crate::text::TextVisibility::reduces)
             })
         });
         if !custom && !measured.labels_have_clearance(self.horizontal, metrics.row_gap)? {

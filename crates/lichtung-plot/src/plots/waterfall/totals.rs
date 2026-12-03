@@ -140,13 +140,13 @@ impl PreparedWaterfall {
             let range = axes[0].extent()?.pair();
             let domain = crate::numeric::context::DomainInfo::axis(
                 range,
-                crate::AxisScale::Linear,
+                crate::coordinates::AxisScale::Linear,
                 axes[0].provenance(),
                 Some(range),
             );
             let mut info = input.numeric.context(
-                crate::NumericRole::WaterfallTotals,
-                crate::NumericPurpose::ActualSet,
+                crate::formatting::NumericRole::WaterfallTotals,
+                crate::formatting::NumericPurpose::ActualSet,
                 values,
                 Some(domain),
             )?;
@@ -209,7 +209,7 @@ impl PreparedWaterfall {
     /// Every actual successful source reachable under admitted window feedback.
     pub(crate) fn total_font_sources<'a>(
         &'a self,
-        layout: Option<&'a crate::TextLayout>,
+        layout: Option<&'a crate::text::TextLayout>,
     ) -> impl Iterator<Item = &'a crate::Text> {
         self.total_variants
             .iter()

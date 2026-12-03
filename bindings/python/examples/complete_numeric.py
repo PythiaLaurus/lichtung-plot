@@ -3,15 +3,9 @@
 from pathlib import Path
 import sys
 
-from lichtung_plot import (
-    NumericFormat,
-    NumericLocale,
-    NumericPrecision,
-    NumericPrefixes,
-    NumericUnit,
-    TickGeneration,
-    scatter,
-)
+from lichtung_plot import NumericFormat, scatter
+from lichtung_plot.coordinates import TickGeneration
+from lichtung_plot.formatting import NumericLocale, NumericPrecision, NumericPrefixes, NumericUnit
 
 
 def main(directory: Path) -> None:

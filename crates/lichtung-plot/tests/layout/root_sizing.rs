@@ -2,8 +2,11 @@ use std::path::Path;
 
 use lichtung_plot::layout::SizeUnit;
 use lichtung_plot::{
-    kind, Canvas, CanvasLegendPolicy, CategoryValues, Error, NumericFormat, NumericValues, Output,
-    Plot, PngOptions, PngSizing, TextPanel,
+    guides::CanvasLegendPolicy,
+    kind,
+    layout::TextPanel,
+    output::{PngOptions, PngSizing},
+    Canvas, CategoryValues, Error, NumericFormat, NumericValues, Output, Plot,
 };
 
 #[path = "../support/visual.rs"]
@@ -183,7 +186,7 @@ fn physical_root_is_replaced_by_css_and_canvas_controls_embedded_dimensions() {
     assert_eq!(original.physical_size().unwrap().unit(), SizeUnit::Inch);
 
     let faceted = scatter()
-        .facet(lichtung_plot::FacetSpec::column(
+        .facet(lichtung_plot::layout::FacetSpec::column(
             CategoryValues::new("group", ["A", "B", "A", "B"]).unwrap(),
         ))
         .size_with_unit(210.0, 297.0, SizeUnit::Millimeter)

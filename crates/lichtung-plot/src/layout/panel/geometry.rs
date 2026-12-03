@@ -10,7 +10,7 @@ impl Layout {
                 label: None,
                 ticks: Vec::new(),
                 tick_labels_visible: true,
-                category_labels: crate::CategoryLabelSelection::all(),
+                category_labels: crate::coordinates::CategoryLabelSelection::all(),
                 explicit_ticks: false,
                 assigned_tick_width: None,
                 assigned_cells: None,
@@ -21,7 +21,7 @@ impl Layout {
                 label: None,
                 ticks: Vec::new(),
                 tick_labels_visible: true,
-                category_labels: crate::CategoryLabelSelection::all(),
+                category_labels: crate::coordinates::CategoryLabelSelection::all(),
                 explicit_ticks: false,
                 assigned_tick_width: None,
                 assigned_cells: None,
@@ -39,7 +39,7 @@ impl Layout {
 )]
 pub(crate) fn layout_axis_ticks<'a>(
     exact: Option<crate::orchestrator::registration::ExactTicksRef<'_>>,
-    generation: &crate::TickGeneration,
+    generation: &crate::coordinates::TickGeneration,
     supplied: Vec<AxisTick>,
     projection: &Projection,
     side: AxisSide,

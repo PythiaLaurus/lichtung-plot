@@ -2,8 +2,13 @@
 use super::{context, Context, PlotAdapter};
 use crate::error::{binding, length, BindingResult};
 use crate::{
-    kind, AdapterError, ArraySource, CategoryInput, CategoryValues, ColumnsInput, FacetSpec,
-    NumericInput, NumericSeriesInput, NumericValues, Plot, RaincloudInput, SourceRowsInput,
+    binding::{
+        ArraySource, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput,
+    },
+    kind,
+    layout::FacetSpec,
+    plots::RaincloudInput,
+    AdapterError, CategoryValues, NumericValues, Plot,
 };
 
 #[derive(Clone)]
