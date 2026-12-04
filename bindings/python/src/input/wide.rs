@@ -87,13 +87,13 @@ macro_rules! wide_config {
                 Y::PlDirect {
                     columns,
                     names,
-                    polars_frame_rows,
+                    named_frame_rows,
                     origin,
                     ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection =
-                        binding::pl_direct_projection(*polars_frame_rows, &names, columns)?
+                        binding::pl_direct_projection(*named_frame_rows, &names, columns)?
                             .with_origin(origin)
                             .map_err(super::pl_error)?;
                     let adapter = if let Some(first) = first {
@@ -411,13 +411,13 @@ macro_rules! collection_config {
                 Y::PlDirect {
                     columns,
                     names,
-                    polars_frame_rows,
+                    named_frame_rows,
                     origin,
                     ..
                 } => {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
                     let projection =
-                        binding::pl_direct_projection(*polars_frame_rows, &names, columns)?
+                        binding::pl_direct_projection(*named_frame_rows, &names, columns)?
                             .with_origin(origin)
                             .map_err(super::pl_error)?;
                     Ok(families::from_pl(

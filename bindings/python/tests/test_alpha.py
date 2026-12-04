@@ -322,6 +322,37 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
     assert strokes(plot) == [0.5, 0.25]
 
 
+def test_direct_named_wide_and_independent_positional_selectors(tmp_path):
+    pd = pytest.importorskip("pandas")
+    np = pytest.importorskip("numpy")
+    pl = pytest.importorskip("polars")
+    a, b = 2**80 + 1, ("group", "B")
+    frame = pd.DataFrame([[1., 3.], [2., 4.]], columns=pd.Index([a, b], dtype="object"))
+    supplier = pd.DataFrame({"target": [b, a], "opacity": [.25, .75]})
+    for x in ([0., 1.], pl.Series("x", [0., 1.])):
+        plot = lp.line(x=x, y=frame).legend("hidden")
+        assert list(plot.data(DataRole.GROUP)) == [a, b, a, b]
+        assert plot.data(DataRole.Y).members(1).entries[0].field_key == b
+        plot.line_alpha(Alpha.columns("opacity", column_key="target", data=supplier))
+        keys, values = plot.get_line_alpha().get_keyed()
+        assert list(keys.columns[0].values) == [b, a]
+        assert values.values == (.25, .75)
+        path = tmp_path / "direct-named"
+        plot.svg(path, preserve_text=True)
+        assert [alpha for alpha in alphas(path, "stroke", "polyline") if alpha != 1.] == [.75, .25]
+
+    # The selector table is much narrower and has its own unrelated names.
+    matrix = np.array([[0., 0., 1., 3.], [1., 0., 2., 4.]])
+    plot = lp.line(matrix, x=0, y=lp.cols[3, 2]).legend("hidden")
+    supplier = pd.DataFrame({"target": [2, 3], "opacity": [.25, .75]})
+    plot.line_alpha(Alpha.columns("opacity", column_key="target", data=supplier))
+    keys, _ = plot.get_line_alpha().get_keyed()
+    assert list(keys.columns[0].values) == [2, 3]
+    path = tmp_path / "positional-columns"
+    plot.svg(path, preserve_text=True)
+    assert [alpha for alpha in alphas(path, "stroke", "polyline") if alpha != 1.] == [.75, .25]
+
+
 def test_independent_alpha_keeps_main_capture_and_actual_supplier_fields(tmp_path):
     pd = pytest.importorskip("pandas")
     field = ("treatment", 2**80 + 1)

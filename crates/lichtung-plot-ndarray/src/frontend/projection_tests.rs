@@ -90,6 +90,37 @@ fn reordered_identity_context_binds_only_fresh_roles_without_renaming_old_values
 }
 
 #[test]
+fn independent_column_alpha_uses_the_plot_namespace_and_actual_named_keys() {
+    let (plot, metadata) = selected_line().into_parts();
+    let main = ColumnProjection::from_identities((3, 11), &[(1, "two"), (2, "seven")]).unwrap();
+    let plot = Line::from_parts_with_data(plot, metadata, main).unwrap();
+    let indices = array![[1usize], [2]];
+    let quality = array![[0.25], [0.75]];
+    let indices = indices.view();
+    let quality = quality.view();
+    let columns: [(usize, &dyn ArraySource); 2] = [(0, &indices), (1, &quality)];
+    let supplier = ColumnProjection::new((2, 2), &columns)
+        .unwrap()
+        .with_identities(&[(0, "target"), (1, "quality")])
+        .unwrap();
+    let adapted = plot
+        .line_alpha_columns_from_data(supplier, 0usize, [] as [(&str, usize); 0], 1usize)
+        .unwrap();
+    let (keys, values) = adapted.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(
+        keys.columns()[0]
+            .values
+            .get_strings()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some("two"), Some("seven")]
+    );
+    assert_eq!(values.values(), &[0.25, 0.75]);
+    adapted.render().unwrap();
+}
+
+#[test]
 fn grid_positions_and_per_cell_ids_keep_original_origins_and_two_dimensional_shape() {
     let values = array![[1, 2, 3], [4, 5, 6]];
     let ids = array![[101usize, 102, 103], [104, 105, 106]];

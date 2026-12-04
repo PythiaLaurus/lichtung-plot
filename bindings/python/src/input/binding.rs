@@ -391,14 +391,20 @@ pub(super) struct Direct {
     pub(super) names: Vec<String>,
     // Call-local original key only; published edges belong to InputRoots.keys.
     pub(super) pandas_name: Option<Py<PyAny>>,
-    // Only an actual independent Polars DataFrame has named collection origin.
+    // An actual independently named table keeps its fields on either route.
     // Other direct representations stay local after conversion to PL columns.
-    polars_frame_rows: Option<usize>,
-    raw_fields: Option<Vec<RawKey>>,
+    named_frame_rows: Option<usize>,
+    named_fields: Option<(Vec<RawKey>, Vec<String>)>,
 }
 
 impl Direct {
-    pub(super) fn new(value: &Bound<'_, PyAny>, role: Role, name: &str) -> PyResult<Self> {
+    pub(super) fn new(
+        value: &Bound<'_, PyAny>,
+        role: Role,
+        name: &str,
+        roots: &mut InputRoots,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
         let (data, rank, names) = if super::native_sequence(value) {
             let (data, rank) = Scratch::native(value, role)?;
             let names = local_names(data.shape().1, rank, name);
@@ -415,11 +421,11 @@ impl Direct {
                 rank: 1,
                 names: vec![name.to_owned()],
                 pandas_name: (!label.is_none()).then(|| label.unbind()),
-                polars_frame_rows: None,
-                raw_fields: None,
+                named_frame_rows: None,
+                named_fields: None,
             });
         } else if super::instance(value, "pandas", "DataFrame")? {
-            return Self::pandas_frame(value, role);
+            return Self::pandas_frame(value, role, roots, aliases);
         } else if super::instance(value, "polars", "Series")? {
             let column = super::polars::import_series(value, role_name(role))?;
             let names = vec![column.name().to_string()];
@@ -442,13 +448,14 @@ impl Direct {
                 rank: 2,
                 names: names.clone(),
                 pandas_name: None,
-                polars_frame_rows: Some(shape.0),
-                raw_fields: Some(
+                named_frame_rows: Some(shape.0),
+                named_fields: Some((
                     names
                         .iter()
                         .map(|name| RawKey::from(name.as_str()))
                         .collect(),
-                ),
+                    names.clone(),
+                )),
             });
         } else {
             if selectors::description(value)?.is_some() || value.is_instance_of::<PyString>() {
@@ -465,23 +472,31 @@ impl Direct {
                 "this role requires a one-dimensional variable",
             ));
         }
-        let raw_fields = matches!(&data, Data::Polars(_)).then(|| {
-            names
-                .iter()
-                .map(|name| RawKey::from(name.as_str()))
-                .collect()
+        let named_fields = matches!(&data, Data::Polars(_)).then(|| {
+            (
+                names
+                    .iter()
+                    .map(|name| RawKey::from(name.as_str()))
+                    .collect(),
+                names.clone(),
+            )
         });
         Ok(Self {
             data,
             rank,
             names,
             pandas_name: None,
-            polars_frame_rows: None,
-            raw_fields,
+            named_frame_rows: None,
+            named_fields,
         })
     }
 
-    fn pandas_frame(value: &Bound<'_, PyAny>, role: Role) -> PyResult<Self> {
+    fn pandas_frame(
+        value: &Bound<'_, PyAny>,
+        role: Role,
+        roots: &mut InputRoots,
+        aliases: &mut Vec<(String, String)>,
+    ) -> PyResult<Self> {
         if role == Role::Category {
             return Err(PyTypeError::new_err(
                 "this role requires one direct variable",
@@ -491,11 +506,20 @@ impl Direct {
         let mut columns = Vec::new();
         let mut names = Vec::new();
         let mut raw_fields = Vec::new();
+        let mut displays = Vec::new();
         for (index, key) in table.keys.iter().enumerate() {
-            table.require(key)?;
+            if table.require(key)? != index {
+                return Err(crate::data_error("direct pandas column identity changed"));
+            }
             columns.push(table.import(index, role)?);
-            names.push(key.str()?.extract()?);
-            raw_fields.push(crate::values::data::capture_key(key)?);
+            let token = key_identity(&table, index, roots, aliases)?;
+            let original = roots
+                .field_keys
+                .get(&token)
+                .expect("registered direct field");
+            raw_fields.push(original.0.clone());
+            displays.push(original.1.clone());
+            names.push(token);
         }
         table.verify()?;
         let data = if role == Role::Ids {
@@ -512,8 +536,8 @@ impl Direct {
             rank: 2,
             names,
             pandas_name: None,
-            polars_frame_rows: None,
-            raw_fields: Some(raw_fields),
+            named_frame_rows: Some(table.shape.0),
+            named_fields: Some((raw_fields, displays)),
         })
     }
 
@@ -559,9 +583,7 @@ impl Direct {
                 .as_ref();
             Some((vec![key.clone()], vec![display.clone()]))
         } else {
-            self.raw_fields
-                .as_ref()
-                .map(|keys| (keys.clone(), self.names.clone()))
+            self.named_fields.clone()
         };
         match fields {
             Some((keys, names)) => DataSourceInfo::direct_fields(shape, Some(keys))
@@ -840,7 +862,7 @@ pub(super) enum Y {
         columns: Vec<Column>,
         rank: usize,
         names: Vec<String>,
-        polars_frame_rows: Option<usize>,
+        named_frame_rows: Option<usize>,
         origin: DataSourceInfo,
     },
 }
@@ -967,14 +989,14 @@ impl Y {
                 columns,
                 rank,
                 names,
-                polars_frame_rows,
+                named_frame_rows,
                 ..
             } => {
                 let (_, shape) = if *rank == 1 {
                     pl::binding::NumericSeriesInput::bind_series(&columns[0], None, role)
                 } else {
                     let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-                    let projection = pl_direct_projection(*polars_frame_rows, &names, columns)?;
+                    let projection = pl_direct_projection(*named_frame_rows, &names, columns)?;
                     pl::binding::NumericSeriesInput::bind_series(&projection, None, role)
                 }
                 .map_err(super::pl_error)?;
@@ -1065,11 +1087,11 @@ pub(super) fn with_direct_projection<R>(
 }
 
 pub(super) fn pl_direct_projection<'columns>(
-    polars_frame_rows: Option<usize>,
+    named_frame_rows: Option<usize>,
     names: &'columns [&'columns str],
     columns: &'columns [Column],
 ) -> PyResult<pl::binding::ColumnProjection<'columns>> {
-    match polars_frame_rows {
+    match named_frame_rows {
         Some(rows) => pl::binding::ColumnProjection::new(rows, names, columns),
         None => pl::binding::ColumnProjection::from_direct(names, columns),
     }
@@ -1151,7 +1173,7 @@ pub(super) fn prepare_series(
         let source = source.expect("a selection was resolved against data");
         return selected_series(source, selected, discovery, roots, aliases);
     }
-    let mut direct = Direct::new(value, Role::Numeric, role)?;
+    let mut direct = Direct::new(value, Role::Numeric, role, roots, aliases)?;
     direct.bind_name(value.py(), roots, aliases)?;
     let origin = direct.origin(roots)?;
     if polars {
@@ -1160,7 +1182,7 @@ pub(super) fn prepare_series(
             Some(Source::Polars { names, .. }) => names.clone(),
             _ => Vec::new(),
         };
-        if direct.polars_frame_rows.is_some() {
+        if direct.named_frame_rows.is_some() {
             for name in &direct.names {
                 if !names.contains(name) {
                     names.push(name.clone());
@@ -1171,7 +1193,7 @@ pub(super) fn prepare_series(
             columns: direct.columns(),
             rank: direct.rank,
             names,
-            polars_frame_rows: direct.polars_frame_rows,
+            named_frame_rows: direct.named_frame_rows,
             origin,
         })
     } else {
@@ -1575,7 +1597,7 @@ fn rows<K: kind::SourceRows>(
         source.verify()?;
         (origin, ids)
     } else {
-        let mut direct = Direct::new(value, Role::Ids, "source rows")?;
+        let mut direct = Direct::new(value, Role::Ids, "source rows", &mut roots, &mut aliases)?;
         direct.bind_name(value.py(), &mut roots, &mut aliases)?;
         let origin = direct.origin(&roots)?;
         validate_id_scope(config, &origin, cells)?;

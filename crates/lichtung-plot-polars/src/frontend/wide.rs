@@ -37,6 +37,10 @@ impl Expansion {
     ) -> BindingResult<Self> {
         let mut field = "Variable".to_owned();
         while field == other
+            || origin.selected_keys().is_some_and(|keys| {
+                keys.iter()
+                    .any(|key| matches!(key, RawKey::String(name) if name == &field))
+            })
             || source_names.contains(&field)
             || source.is_some_and(|source| {
                 source
@@ -123,6 +127,17 @@ impl Expansion {
             }
         })?;
         Ok(values.with_field_name(&self.field))
+    }
+
+    pub(super) fn named_columns(&self) -> Option<(&str, &[String], &[RawKey])> {
+        if self.local {
+            return None;
+        }
+        Some((
+            &self.field,
+            &self.keys,
+            self.categories.get_source().selected_keys()?,
+        ))
     }
 }
 

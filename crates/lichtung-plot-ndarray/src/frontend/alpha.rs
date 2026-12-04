@@ -63,7 +63,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
             .as_ref()
             .ok_or_else(|| binding("column alpha", "no generated variable dimension"))?;
         let mut keys = crate::alpha::keys(capture, other_keys)?;
-        keys.push(expansion.column_key(capture, column_key)?);
+        keys.push(expansion.column_key(capture, self.source.as_deref(), column_key)?);
         Ok(keys)
     }
 }

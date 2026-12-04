@@ -155,7 +155,7 @@ impl Scalar {
             let source = source.expect("selection has a source");
             return Self::selected(source, &selected, role, name, roots, aliases);
         }
-        let mut direct = Direct::new(value, role, name)?;
+        let mut direct = Direct::new(value, role, name, roots, aliases)?;
         if direct.rank != 1 {
             return Err(PyTypeError::new_err(format!(
                 "{name} requires a one-dimensional variable"

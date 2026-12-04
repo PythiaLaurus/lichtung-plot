@@ -67,7 +67,7 @@ impl<K: kind::Marker> BindingMetadata<K> {
             .expansion
             .as_ref()
             .ok_or_else(|| binding("column alpha", "no generated variable dimension"))?;
-        expansion.column_key(&Capture::new(source), input)
+        expansion.column_key(&Capture::new(source), source, input)
     }
 
     /// Apply the existing alpha row/cell alignment to a captured host variable.
@@ -113,10 +113,8 @@ impl<K: kind::Marker> BindingMetadata<K> {
     /// The actual generated field and its retained, ordered column identities.
     /// Binding bridges can resolve external keys without consulting a new source.
     #[doc(hidden)]
-    pub fn generated_columns(&self) -> Option<(&str, &[String])> {
-        self.expansion
-            .as_ref()
-            .map(|expansion| (expansion.field.as_str(), expansion.keys.as_slice()))
+    pub fn named_generated_columns(&self) -> Option<(&str, &[String], &[crate::data::RawKey])> {
+        self.expansion.as_ref()?.named_columns()
     }
 }
 

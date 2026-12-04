@@ -55,6 +55,11 @@ pub struct BindingMetadata<K: kind::Marker> {
 }
 
 impl<K: kind::Marker> BindingMetadata<K> {
+    /// Actual generated field and its ordered original named column identities.
+    #[doc(hidden)]
+    pub fn named_generated_columns(&self) -> Option<(&str, &[String], &[crate::data::RawKey])> {
+        self.expansion.as_ref()?.named_columns()
+    }
     /// Resolve an actual generated field's key variable for a binding bridge.
     #[doc(hidden)]
     pub fn column_alpha_key(

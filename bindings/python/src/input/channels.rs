@@ -419,7 +419,7 @@ impl Booleans {
             let origin = core::data::DataSourceInfo::direct_fields(vec![rows, width], Some(keys));
             return Self::columns(columns, 2, "Boolean input".to_owned(), origin);
         }
-        let mut direct = Direct::new(value, Role::Numeric, "Boolean input")?;
+        let mut direct = Direct::new(value, Role::Numeric, "Boolean input", roots, aliases)?;
         if scalar && direct.rank != 1 {
             return Err(PyTypeError::new_err(
                 "estimate status requires one Boolean variable",

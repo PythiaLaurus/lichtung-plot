@@ -6,7 +6,7 @@ use crate::{
     binding::{
         ArraySource, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput,
     },
-    data::{BindingGeneration, DataSourceInfo, KeyValues, RawKey, RawKeyValues},
+    data::{BindingGeneration, DataSourceInfo, KeyValues, RawKey},
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -19,6 +19,8 @@ pub(super) struct Expansion {
     pub(super) keys: Vec<String>,
     pub(super) field: String,
     categories: CategoryValues,
+    indices: Vec<usize>,
+    original: Vec<RawKey>,
     local: bool,
     aliases: Vec<(String, String)>,
 }
@@ -34,6 +36,10 @@ impl Expansion {
         let identities = source.and_then(crate::input::sealed::Sealed::column_identities);
         let mut field = "Variable".to_owned();
         while field == other
+            || origin.selected_keys().is_some_and(|keys| {
+                keys.iter()
+                    .any(|key| matches!(key, RawKey::String(name) if name == &field))
+            })
             || identities
                 .is_some_and(|identities| identities.iter().any(|(_, identity)| *identity == field))
         {
@@ -59,21 +65,15 @@ impl Expansion {
             Vec::new()
         };
         let categories = CategoryValues::new(&field, (0..rows).flat_map(|_| keys.iter().cloned()))?;
-        let original = if local {
-            (0..keys.len())
-                .map(|index| RawKey::Integer(index.into()))
-                .collect()
-        } else {
-            origin.selected_keys().map_or_else(
-                || {
-                    indices
-                        .iter()
-                        .map(|&index| RawKey::Integer(index.into()))
-                        .collect()
-                },
-                <[RawKey]>::to_vec,
-            )
-        };
+        let original = origin.selected_keys().map_or_else(
+            || {
+                indices
+                    .iter()
+                    .map(|&index| RawKey::Integer(index.into()))
+                    .collect()
+            },
+            <[RawKey]>::to_vec,
+        );
         let categories = if original
             .iter()
             .zip(&keys)
@@ -93,6 +93,8 @@ impl Expansion {
             keys,
             field,
             categories,
+            indices,
+            original,
             local,
             aliases,
         })
@@ -100,6 +102,7 @@ impl Expansion {
     pub(super) fn column_key(
         &self,
         capture: &Capture<'_>,
+        namespace: Option<&dyn ArraySource>,
         input: impl SourceRowsInput,
     ) -> BindingResult<CategoryValues> {
         if input.cell_shape().is_some() || input.selected_columns().is_some() {
@@ -110,28 +113,55 @@ impl Expansion {
         }
         let values = capture.bind(input, 1, |input, source| {
             let indices = input.raw_source_rows(source, "column alpha selector")?;
-            let keys = indices
+            let resolved = indices
                 .iter()
-                .map(|&index| {
-                    if self.local {
-                        Ok(format!("__lichtung_variable_{index}"))
-                    } else {
-                        crate::source::identity(source, index, "column alpha selector")
-                    }
-                })
+                .map(|&index| self.resolve_column_key(namespace, index))
                 .collect::<BindingResult<Vec<_>>>()?;
-            Ok(
-                CategoryValues::new(&self.field, keys)?.with_key_values(KeyValues::Raw(
-                    RawKeyValues::new(
-                        &self.field,
-                        indices
-                            .into_iter()
-                            .map(|index| RawKey::Integer(index.into())),
-                    )?,
-                ))?,
-            )
+            let (keys, original): (Vec<_>, Vec<_>) = resolved.into_iter().unzip();
+            Ok(CategoryValues::new(&self.field, keys)?
+                .with_key_values(KeyValues::repeated_keys(&self.field, &original, 1)?)?)
         })?;
         Ok(values.with_field_name(&self.field))
+    }
+
+    pub(super) fn named_columns(&self) -> Option<(&str, &[String], &[RawKey])> {
+        self.categories.get_source().selected_keys()?;
+        Some((&self.field, &self.keys, &self.original))
+    }
+
+    fn resolve_column_key(
+        &self,
+        namespace: Option<&dyn ArraySource>,
+        index: usize,
+    ) -> BindingResult<(String, RawKey)> {
+        if !self.local
+            && self.named_columns().is_some()
+            && namespace
+                .and_then(crate::input::sealed::Sealed::column_identities)
+                .is_some()
+        {
+            let key = crate::source::identity(namespace, index, "column alpha selector")?;
+            let original = self
+                .keys
+                .iter()
+                .position(|known| known == &key)
+                .map_or_else(
+                    || RawKey::from(&key),
+                    |position| self.original[position].clone(),
+                );
+            return Ok((key, original));
+        }
+        // The supplier only contains selector values. It cannot rename the
+        // plot's captured columns or supply a new column identity namespace.
+        if let Some(position) = self.indices.iter().position(|&known| known == index) {
+            return Ok((self.keys[position].clone(), self.original[position].clone()));
+        }
+        let key = if self.local {
+            format!("__lichtung_variable_{index}")
+        } else {
+            crate::source::name(index)
+        };
+        Ok((key, RawKey::Integer(index.into())))
     }
 }
 macro_rules! numeric_family {
@@ -370,8 +400,12 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         if let Some(expansion) = &expansion {
             if !expansion.aliases.is_empty() {
                 let mut labels = self.bindings.labels.clone();
-                for (raw, display) in &expansion.aliases {
-                    labels = labels.capture_alias(raw, None, display);
+                for (position, (raw, display)) in expansion.aliases.iter().enumerate() {
+                    labels = labels.capture_alias(
+                        raw,
+                        Some(expansion.original[position].clone()),
+                        display,
+                    );
                 }
                 self.bindings.labels = labels;
                 self.plot = self.plot.clone().labels(self.bindings.labels.clone());

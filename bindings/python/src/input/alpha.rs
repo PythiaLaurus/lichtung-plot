@@ -557,58 +557,21 @@ impl Keys {
     }
 }
 
-/// A named pandas expansion already owns the actual generated field and its
-/// registered keys. Resolve supplied key cells in the same identity namespace.
+type NamedColumns<'a> = (&'a str, &'a [String], &'a [RawKey]);
+
+/// A named expansion already owns its actual generated field and original
+/// column keys. The supplier can only provide the key cells and values.
 fn named_column_key(
-    columns: (&str, &[String]),
+    columns: NamedColumns<'_>,
     owner: &InputRoots,
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<CategoryValues> {
-    let (field, generated_keys) = columns;
+    let (field, generated_tokens, generated_keys) = columns;
     let fields = Fields::new(value.py(), owner)?;
-    let selected = source
-        .map(|source| source.resolve(value))
-        .transpose()?
-        .flatten();
-    let (cells, origin) = if let Some(selected) = selected {
-        if selected.collection {
-            return Err(PyTypeError::new_err("column_key requires one variable"));
-        }
-        let source = source.expect("selected key variable has a source");
-        let index = selected.indices[0];
-        let cells = match source {
-            Source::Pandas(table) => table.raw_key_column(index)?,
-            _ => array::raw_key_cells(value.py(), &source.numpy_column(index, Role::Category)?)?,
-        };
-        let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
-        (cells, origin)
-    } else if super::native_sequence(value) {
-        let cells = super::entries(value, "column alpha selector")?;
-        let origin = DataSourceInfo::direct(vec![cells.len()]);
-        (cells, origin)
-    } else if super::instance(value, "pandas", "Series")? {
-        let cells = pandas::series_keys(value)?;
-        let name = value.getattr("name")?;
-        let keys = (!name.is_none())
-            .then(|| crate::values::data::capture_key(&name))
-            .transpose()?
-            .map(|key| vec![key]);
-        let origin = DataSourceInfo::direct_fields(vec![cells.len()], keys);
-        (cells, origin)
-    } else {
-        let scalar = Scalar::prepare(
-            None,
-            value,
-            Role::Category,
-            "column alpha selector",
-            roots,
-            aliases,
-        )?;
-        (scalar.raw_key_cells(value.py())?, scalar.source)
-    };
+    let (cells, origin) = column_selector_cells(source, value, roots, aliases)?;
     let mut originals = Vec::with_capacity(cells.len());
     let keys = cells
         .into_iter()
@@ -622,19 +585,27 @@ fn named_column_key(
             // when their selector values come from an independent table.
             // In particular, an unavailable key can only be reused when it
             // is the same captured object, not an equal foreign description.
+            let captured = crate::values::data::capture_key(&key)?;
+            if let Some(position) = generated_keys.iter().position(|actual| actual == &captured) {
+                originals.push(Some(generated_keys[position].clone()));
+                return Ok(Some(generated_tokens[position].clone()));
+            }
             for known in &fields.0 {
-                if generated_keys.contains(&known.token)
-                    && pandas::same_captured_key(&known.key, &key, false)?
+                if let Some(position) = generated_keys
+                    .iter()
+                    .position(|actual| actual == &known.original.0)
                 {
-                    originals.push(Some(known.original.0.clone()));
-                    return Ok(Some(known.token.clone()));
+                    if pandas::same_captured_key(&known.key, &key, false)? {
+                        originals.push(Some(generated_keys[position].clone()));
+                        return Ok(Some(generated_tokens[position].clone()));
+                    }
                 }
             }
             let token = binding::registered_key(
                 &key,
                 roots,
                 aliases,
-                |other| pandas::same_key(other, &key),
+                |other| pandas::same_captured_key(other, &key, false),
                 || Ok(()),
             )?;
             let original = roots
@@ -670,6 +641,54 @@ fn named_column_key(
         .and_then(|keys| keys.with_key_values(original))
         .and_then(|keys| keys.with_source(origin))
         .map_err(crate::native_error)
+}
+
+fn column_selector_cells<'py>(
+    source: Option<&Source<'py>>,
+    value: &Bound<'py, PyAny>,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<(Vec<Bound<'py, PyAny>>, DataSourceInfo)> {
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    Ok(if let Some(selected) = selected {
+        if selected.collection {
+            return Err(PyTypeError::new_err("column_key requires one variable"));
+        }
+        let source = source.expect("selected key variable has a source");
+        let index = selected.indices[0];
+        let cells = match source {
+            Source::Pandas(table) => table.raw_key_column(index)?,
+            _ => array::raw_key_cells(value.py(), &source.numpy_column(index, Role::Category)?)?,
+        };
+        let (_, origin) = source.capture_selection(&selected, roots, aliases)?;
+        (cells, origin)
+    } else if super::native_sequence(value) {
+        let cells = super::entries(value, "column alpha selector")?;
+        let origin = DataSourceInfo::direct(vec![cells.len()]);
+        (cells, origin)
+    } else if super::instance(value, "pandas", "Series")? {
+        let cells = pandas::series_keys(value)?;
+        let name = value.getattr("name")?;
+        let keys = (!name.is_none())
+            .then(|| crate::values::data::capture_key(&name))
+            .transpose()?
+            .map(|key| vec![key]);
+        let origin = DataSourceInfo::direct_fields(vec![cells.len()], keys);
+        (cells, origin)
+    } else {
+        let scalar = Scalar::prepare(
+            None,
+            value,
+            Role::Category,
+            "column alpha selector",
+            roots,
+            aliases,
+        )?;
+        (scalar.raw_key_cells(value.py())?, scalar.source)
+    })
 }
 
 /// Raw typed cells and their original rank; no IDs or generated keys are resolved
@@ -722,7 +741,7 @@ impl ColumnKey {
             });
         }
         let (role, untyped_null) = native_column_key_role(value)?;
-        let mut direct = Direct::new(value, role, "column alpha selector")?;
+        let mut direct = Direct::new(value, role, "column alpha selector", roots, aliases)?;
         direct.bind_name(value.py(), roots, aliases)?;
         let origin = direct.origin(roots)?;
         let (data, nulls) = match direct.data {
@@ -795,33 +814,6 @@ fn native_column_key_role(value: &Bound<'_, PyAny>) -> PyResult<(Role, bool)> {
     ))
 }
 
-struct Namespace {
-    shape: (usize, usize),
-    identities: Option<Vec<(usize, String)>>,
-}
-
-impl Namespace {
-    fn prepare(
-        source: &Source<'_>,
-        roots: &mut InputRoots,
-        aliases: &mut Vec<(String, String)>,
-    ) -> PyResult<Self> {
-        let identities = match source {
-            Source::Numpy { .. } => None,
-            Source::Pandas(table) => Some(
-                (0..table.shape.1)
-                    .map(|index| Ok((index, binding::key_identity(table, index, roots, aliases)?)))
-                    .collect::<PyResult<Vec<_>>>()?,
-            ),
-            Source::Polars { names, .. } => Some(names.iter().cloned().enumerate().collect()),
-        };
-        Ok(Self {
-            shape: source.shape(),
-            identities,
-        })
-    }
-}
-
 #[expect(
     clippy::large_enum_variant,
     reason = "the short-lived bin request retains two independently captured native scalar bindings"
@@ -847,7 +839,6 @@ struct Call<'py> {
     aliases: Vec<(String, String)>,
     variable: Option<Variable<'py>>,
     scope: Scope,
-    namespace: Option<Namespace>,
 }
 
 impl<'py> Call<'py> {
@@ -858,28 +849,15 @@ impl<'py> Call<'py> {
         origin: &Origin<K>,
     ) -> PyResult<Self> {
         let fields = Fields::new(py, roots)?;
-        let named_column_field = match (origin, &roots.keys) {
-            (Origin::Nd(metadata), Some(registry)) => {
-                if let Some((field, keys)) = metadata.generated_columns() {
-                    let registered = keys
-                        .iter()
-                        .map(|key| registry.bind(py).contains(key))
-                        .collect::<PyResult<Vec<_>>>()?;
-                    registered
-                        .iter()
-                        .all(|present| *present)
-                        .then_some((field, keys))
-                } else {
-                    None
-                }
-            }
-            _ => None,
+        let named_column_field = match origin {
+            Origin::Nd(metadata) => metadata.named_generated_columns(),
+            Origin::Polars(metadata) => metadata.named_generated_columns(),
+            Origin::Core => None,
         };
         Self::snapshot(
             py,
             roots,
             Request::parse(args, &fields)?,
-            matches!(origin, Origin::Nd(_)) && named_column_field.is_none(),
             named_column_field,
         )
     }
@@ -890,20 +868,19 @@ impl<'py> Call<'py> {
         args: AlphaBinsArgs<'_, 'py>,
     ) -> PyResult<Self> {
         let fields = Fields::new(py, roots)?;
-        Self::snapshot(py, roots, Request::bins(args, &fields)?, false, None)
+        Self::snapshot(py, roots, Request::bins(args, &fields)?, None)
     }
 
     fn snapshot(
         py: Python<'py>,
         original: &InputRoots,
         request: Request<'_, 'py>,
-        nd_namespace: bool,
-        named_column_field: Option<(&str, &[String])>,
+        named_column_field: Option<NamedColumns<'_>>,
     ) -> PyResult<Self> {
         let mut roots = original.stage(py)?;
         let mut aliases = Vec::new();
         let independent = matches!(&request.source, AlphaSourceArgs::Independent(_));
-        let source = request.source(py, original, nd_namespace)?;
+        let source = request.source(py, original)?;
         let retained_roots = if independent {
             let retained = roots.stage_capture(py, false)?;
             roots.keys = None;
@@ -917,14 +894,6 @@ impl<'py> Call<'py> {
             .input
             .map(|input| Variable::prepare(input, source.as_ref(), &mut roots, &mut aliases))
             .transpose()?;
-        let namespace = if nd_namespace && matches!(&request.scope, ScopeArgs::Columns { .. }) {
-            source
-                .as_ref()
-                .map(|source| Namespace::prepare(source, &mut roots, &mut aliases))
-                .transpose()?
-        } else {
-            None
-        };
         let scope = prepare_scope(
             request.scope,
             source.as_ref(),
@@ -954,7 +923,6 @@ impl<'py> Call<'py> {
             aliases,
             variable,
             scope,
-            namespace,
         })
     }
 
@@ -974,7 +942,7 @@ fn prepare_scope(
     source: Option<&Source<'_>>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-    named_column_field: Option<(&str, &[String])>,
+    named_column_field: Option<NamedColumns<'_>>,
     owner: &InputRoots,
 ) -> PyResult<Scope> {
     Ok(match args {
@@ -1011,20 +979,14 @@ fn prepare_scope(
 }
 
 impl<'py> Request<'_, 'py> {
-    fn source(
-        &self,
-        py: Python<'py>,
-        roots: &InputRoots,
-        nd_namespace: bool,
-    ) -> PyResult<Option<Source<'py>>> {
+    fn source(&self, py: Python<'py>, roots: &InputRoots) -> PyResult<Option<Source<'py>>> {
         match &self.source {
             AlphaSourceArgs::Independent(data) => data
                 .filter(|data| !data.is_none())
                 .map(Source::new)
                 .transpose(),
             AlphaSourceArgs::Main => {
-                let lookup = (nd_namespace && matches!(&self.scope, ScopeArgs::Columns { .. }))
-                    || self.needs_lookup()?;
+                let lookup = self.needs_lookup()?;
                 if lookup {
                     roots
                         .source
@@ -1068,28 +1030,6 @@ impl<'py> Request<'_, 'py> {
             }
         }
         Ok(false)
-    }
-}
-
-impl Call<'_> {
-    fn with_column_namespace<R>(
-        &self,
-        apply: impl FnOnce(Option<nd::binding::ColumnProjection<'_>>) -> PyResult<R>,
-    ) -> PyResult<R> {
-        let Some(namespace) = &self.namespace else {
-            return apply(None);
-        };
-        let Some(identities) = &namespace.identities else {
-            return apply(None);
-        };
-        let identities = identities
-            .iter()
-            .map(|(index, raw)| (*index, raw.as_str()))
-            .collect::<Vec<_>>();
-        let projection =
-            nd::binding::ColumnProjection::from_identities(namespace.shape, &identities)
-                .map_err(super::nd_error)?;
-        apply(Some(projection))
     }
 }
 
@@ -1142,24 +1082,13 @@ macro_rules! nd_column_key {
     }};
 }
 
-fn generated_key<K: kind::Marker>(
-    config: &Config<K>,
-    call: &Call<'_>,
-    key: &ColumnKey,
-) -> PyResult<CategoryValues> {
+fn generated_key<K: kind::Marker>(config: &Config<K>, key: &ColumnKey) -> PyResult<CategoryValues> {
     let result = match &config.origin {
         Origin::Core => return Err(no_generated_dimension()),
-        Origin::Nd(metadata) => call.with_column_namespace(|source| {
-            nd_column_key!(key, |input| {
-                metadata
-                    .column_alpha_key(
-                        source
-                            .as_ref()
-                            .map(|source| source as &dyn nd::binding::ArraySource),
-                        input,
-                    )
-                    .map_err(super::nd_error)
-            })
+        Origin::Nd(metadata) => nd_column_key!(key, |input| {
+            metadata
+                .column_alpha_key(None, input)
+                .map_err(super::nd_error)
         })?,
         Origin::Polars(metadata) => metadata
             .column_alpha_key(None, &key.column()?)
@@ -1209,7 +1138,7 @@ fn encoding<K: kind::Marker>(
                 Some(variable.mapped(failure)?)
             };
             let mut keys = other_keys.native();
-            keys.push(generated_key(config, call, column_key)?);
+            keys.push(generated_key(config, column_key)?);
             let values = mapped.map_or_else(|| variable.raw(), Ok)?;
             AlphaEncoding::keyed(keys, values).map_err(crate::native_error)
         }

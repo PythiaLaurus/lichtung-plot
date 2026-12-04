@@ -307,6 +307,10 @@ identity validator. This supports named column-alpha identity resolution after
 all required values have been snapshotted separately; it does not import an
 unrelated column or turn direct vectors into source columns. The shape remains
 the actual current source shape, not an inferred selector-table shape.
+Independent alpha selectors supply their own observations and coefficients;
+they cannot replace the plot's column namespace. A retained named plot
+namespace resolves current logical positions where one is provided; otherwise
+the captured column identities remain available.
 `new(..., &[])` still rejects. An explicit empty identity table never falls back
 to positional names, and every value/axis/ID lookup of an unprojected column
 still fails. No descriptor or borrowed namespace enters Plot/BindingMetadata.
@@ -330,6 +334,9 @@ checks. Main-source row counts do not constrain independent direct values.
 Independent named DataFrames instead use `new` with their actual rows and the
 ordered unique union of main-source and direct-frame names. Neither form installs
 a lookup context; both remain ordinary non-native-slot inputs.
+The Python bridge preserves the complete original keys of an independently
+supplied named pandas or Polars table, including when its values are transported
+through the other adapter. Direct unnamed rectangles retain local ordinals.
 
 `ColumnProjection::numeric_names(&DataFrame)` shares existing discovery through
 `DataType::is_primitive_numeric()`, preserving source order and typed empty/all-null
