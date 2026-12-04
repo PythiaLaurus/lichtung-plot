@@ -2,10 +2,10 @@ use polars_core::prelude::*;
 
 use crate::{
     binding::{BooleanInput, ColumnProjection, SourceRowsInput},
-    data::SourceRows,
+    data::{RawKey, SourceRows},
     kind,
-    scales::{AlphaEncoding, AlphaValues},
-    AdapterError, CategoryValues, Line, Plot,
+    scales::AlphaValues,
+    AdapterError, Line, Plot,
 };
 
 #[test]
@@ -26,17 +26,25 @@ fn direct_namespace_keeps_local_ordinals_and_cell_authorities() {
         "__lichtung_variable_1",
         "__lichtung_variable_2",
     ];
-    let alpha = AlphaEncoding::keyed(
-        [CategoryValues::new("Variable__", keys).unwrap()],
-        AlphaValues::new("opacity", [80.0 / 255.0, 160.0 / 255.0, 240.0 / 255.0]).unwrap(),
-    )
-    .unwrap();
+    let ordinals = Series::new("column".into(), [0u32, 1, 2]);
+    let alpha = AlphaValues::new("opacity", [80.0 / 255.0, 160.0 / 255.0, 240.0 / 255.0]).unwrap();
     let x = Series::new("time".into(), [0., 1.]);
     for line in [
         Line::new(&x, &direct).unwrap(),
         Line::indexed(&direct).unwrap(),
     ] {
-        let line = line.line_alpha(alpha.clone()).unwrap();
+        let line = line
+            .line_alpha_columns(&ordinals, [] as [(&str, &Series); 0], alpha.clone())
+            .unwrap();
+        let (selectors, values) = line.get_line_alpha().get_keyed().unwrap();
+        let column = &selectors.columns()[0];
+        let expected = [0usize, 1, 2].map(|index| RawKey::Integer(index.into()));
+        assert_eq!(column.key, RawKey::from("Variable__"));
+        assert_eq!(
+            column.values.get_raw().unwrap().iter().collect::<Vec<_>>(),
+            expected.iter().map(Some).collect::<Vec<_>>()
+        );
+        assert_eq!(values.values(), alpha.values());
         let (native, _metadata) = line.clone().into_parts();
         assert_eq!(
             native
@@ -46,7 +54,8 @@ fn direct_namespace_keeps_local_ordinals_and_cell_authorities() {
                 .collect::<Vec<_>>(),
             [(keys[0], "same"), (keys[1], "same"), (keys[2], "Column 3")]
         );
-        assert!(matches!(native.preflight(), Err(crate::Error::Render(_))));
+        // Equal display labels retain separate original local keys.
+        native.preflight().unwrap();
         let renamed: Plot<kind::Line> = line
             .column_labels(["First", "Second", "Third"])
             .unwrap()
