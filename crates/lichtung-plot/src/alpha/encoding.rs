@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::{collect_input, numeric_key, validated_alpha, validated_name, AlphaValues};
 use crate::data::source::{collect_source, copy_source_string, sort_source_by, source_arc};
 use crate::{
-    data::{Bounds, KeyColumns, NamedKeyValues, RawKey, RawKeyValues},
+    data::{Bounds, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues},
     CategoryValues, Error, Result,
 };
 
@@ -53,8 +53,8 @@ impl Eq for Binding {}
 struct SelectorTable {
     columns: KeyColumns,
     member_keys: Option<RawKeyValues>,
-    fields: Vec<String>,
-    rows: Vec<Vec<String>>,
+    fields: Vec<RawKey>,
+    rows: Vec<Vec<Vec<u8>>>,
     order: Vec<usize>,
 }
 
@@ -367,8 +367,8 @@ impl AlphaEncoding {
         &self,
         unit: AlphaUnitKind,
         original_len: usize,
-        required_fields: &[&str],
-        facet_fields: &[&str],
+        required_fields: &[RawKey],
+        facet_fields: &[RawKey],
     ) -> Result<PreparedAlpha> {
         match &self.binding {
             Binding::Theme | Binding::Fixed(_) | Binding::Single(_) => {}
@@ -405,15 +405,39 @@ impl AlphaEncoding {
 
 impl SelectorTable {
     fn new(keys: impl IntoIterator<Item = CategoryValues>, len: usize) -> Result<Self> {
-        let mut keys = collect_input(keys)?;
+        let keys = collect_input(keys)?;
         let columns = collect_source(keys.iter().map(|column| {
+            let values = match column.key_values() {
+                KeyValues::Strings(values) => {
+                    // The selector's target field is not its supplier's field.
+                    // Keep the original supplying column on readback even when
+                    // the target has a different name or complete raw identity.
+                    let source = values.get_source();
+                    let source_field = source
+                        .selected_keys()
+                        .filter(|keys| keys.len() == 1)
+                        .and_then(|_| source.field(0));
+                    let name = values.original_name().to_owned();
+                    let values = values.with_field_name(&name);
+                    KeyValues::Strings(if let Some((key, name)) = source_field {
+                        values.with_field_key(key, name)
+                    } else {
+                        values
+                    })
+                }
+                values => values,
+            };
             Ok(NamedKeyValues {
                 key: column.original_field(),
-                values: column.key_values(),
+                values,
             })
         }))?;
-        sort_source_by(&mut keys, |a, b| a.name().cmp(b.name()))?;
-        let fields = collect_source(keys.iter().map(|column| {
+        let mut keys = collect_source(keys.into_iter().map(|column| {
+            let field = column.original_field();
+            Ok((crate::data::key_bytes(&field)?, field, column))
+        }))?;
+        sort_source_by(&mut keys, |a, b| a.0.cmp(&b.0))?;
+        let fields = collect_source(keys.iter().map(|(_, field, column)| {
             if column.len() != len {
                 return Err(Error::Data(
                     format!(
@@ -424,7 +448,8 @@ impl SelectorTable {
                     .into(),
                 ));
             }
-            validated_name(copy_source_string(column.name())?)
+            validated_name(copy_source_string(column.name())?)?;
+            Ok(field.clone())
         }))?;
         if fields.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Error::Data(
@@ -432,8 +457,8 @@ impl SelectorTable {
             ));
         }
         let rows = collect_source((0..len).map(|index| {
-            collect_source(keys.iter().map(|column| {
-                let raw = column.get(index).flatten().ok_or_else(|| {
+            collect_source(keys.iter().map(|(_, _, column)| {
+                let raw = column.key_at(index).ok_or_else(|| {
                     Error::Data(
                         format!(
                             "alpha selector {:?} is missing at index {index}",
@@ -442,7 +467,7 @@ impl SelectorTable {
                         .into(),
                     )
                 })?;
-                copy_source_string(raw)
+                crate::data::key_bytes(&raw)
             }))
         }))?;
         let mut order = collect_source((0..len).map(Ok))?;
@@ -456,9 +481,9 @@ impl SelectorTable {
         })
     }
 
-    fn validate_schema(&self, required: &[&str], facets: &[&str]) -> Result<()> {
+    fn validate_schema(&self, required: &[RawKey], facets: &[RawKey]) -> Result<()> {
         for field in &self.fields {
-            if !required.contains(&field.as_str()) && !facets.contains(&field.as_str()) {
+            if !required.contains(field) && !facets.contains(field) {
                 return Err(Error::Data(
                     format!("alpha selector {field:?} is not an actual unit or owning facet field")
                         .into(),
@@ -475,11 +500,11 @@ impl SelectorTable {
         Ok(())
     }
 
-    fn tuple<'a>(&self, keys: &[(&str, &'a str)]) -> Result<Vec<&'a str>> {
-        for (index, &(field, value)) in keys.iter().enumerate() {
+    fn tuple(&self, keys: &[(RawKey, RawKey)]) -> Result<Vec<Vec<u8>>> {
+        for (index, (field, value)) in keys.iter().enumerate() {
             if keys[..index]
                 .iter()
-                .any(|&(other, raw)| other == field && raw != value)
+                .any(|(other, raw)| other == field && raw != value)
             {
                 return Err(Error::Data(
                     format!("actual alpha unit has conflicting raw values for field {field:?}")
@@ -489,27 +514,24 @@ impl SelectorTable {
         }
         collect_source(self.fields.iter().map(|field| {
             keys.iter()
-                .find(|(name, _)| *name == field)
-                .map(|(_, raw)| *raw)
+                .find(|(name, _)| name == field)
                 .ok_or_else(|| {
                     Error::Data(
                         format!("actual alpha unit has no value for selector field {field:?}")
                             .into(),
                     )
                 })
+                .and_then(|(_, raw)| crate::data::key_bytes(raw))
         }))
     }
 
-    fn compare_row(&self, index: usize, tuple: &[&str]) -> std::cmp::Ordering {
-        self.rows[index]
-            .iter()
-            .map(String::as_str)
-            .cmp(tuple.iter().copied())
+    fn compare_row(&self, index: usize, tuple: &[Vec<u8>]) -> std::cmp::Ordering {
+        self.rows[index].as_slice().cmp(tuple)
     }
 }
 
 impl PreparedAlpha {
-    pub(crate) fn selector_fields(&self) -> &[String] {
+    pub(crate) fn selector_fields(&self) -> &[RawKey] {
         match &self.encoding.binding {
             Binding::Keyed(table, _) => &table.fields,
             Binding::Bins(table, _) => &table.facets.fields,
@@ -583,7 +605,7 @@ impl PreparedAlpha {
         self.resolved(0)
     }
 
-    pub(crate) fn keyed(&self, keys: &[(&str, &str)]) -> Result<Option<ResolvedAlpha>> {
+    pub(crate) fn keyed(&self, keys: &[(RawKey, RawKey)]) -> Result<Option<ResolvedAlpha>> {
         if !matches!(self.unit, AlphaUnitKind::Series | AlphaUnitKind::Aggregate) {
             return Err(Error::Data(
                 "alpha source requires a series or aggregate unit".into(),
@@ -610,7 +632,7 @@ impl PreparedAlpha {
     pub(crate) fn bin(
         &self,
         bounds: (f64, f64),
-        facets: &[(&str, &str)],
+        facets: &[(RawKey, RawKey)],
     ) -> Result<Option<ResolvedAlpha>> {
         if self.unit != AlphaUnitKind::Bin {
             return Err(Error::Data("alpha source requires a bin unit".into()));

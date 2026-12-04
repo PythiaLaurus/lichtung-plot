@@ -2,18 +2,26 @@ use super::{Plot, PlotDescription};
 use crate::alpha::{
     AlphaEncoding, AlphaInputs, AlphaTarget, AlphaUnitKind, PreparedAlpha, ResolvedAlpha,
 };
+use crate::{data::RawKey, CategoryValues};
 
-pub(crate) struct ScopedAlpha<'a> {
+pub(crate) struct ScopedAlpha {
     prepared: PreparedAlpha,
-    facets: Vec<(&'a str, &'a str)>,
+    facets: Vec<(RawKey, RawKey)>,
 }
 
-impl ScopedAlpha<'_> {
+fn raw_unit(values: &CategoryValues, level: &str) -> crate::Result<(RawKey, RawKey)> {
+    let key = values.key_for_level(level).ok_or_else(|| {
+        crate::Error::Render("actual alpha unit has no original category key".into())
+    })?;
+    Ok((values.original_field(), key))
+}
+
+impl ScopedAlpha {
     pub(crate) fn bin(&self, bounds: (f64, f64)) -> crate::Result<Option<ResolvedAlpha>> {
         self.prepared.bin(bounds, &self.facets)
     }
 
-    pub(crate) fn keyed(&self, unit: &[(&str, &str)]) -> crate::Result<Option<ResolvedAlpha>> {
+    pub(crate) fn keyed(&self, unit: &[(RawKey, RawKey)]) -> crate::Result<Option<ResolvedAlpha>> {
         if self.prepared.selector_fields().is_empty() {
             return self.prepared.keyed(&[]);
         }
@@ -33,8 +41,19 @@ impl ScopedAlpha<'_> {
         chart: &PlotDescription,
         identity: &crate::data::CollectivePair,
     ) -> crate::Result<Option<ResolvedAlpha>> {
-        let group = chart.group_name().zip(identity.group.as_deref());
-        let hue = chart.hue_name().zip(identity.hue.as_deref());
+        if self.prepared.selector_fields().is_empty() {
+            return self.prepared.keyed(&[]);
+        }
+        let group = chart
+            .legend_group_values()
+            .zip(identity.group.as_deref())
+            .map(|(values, level)| raw_unit(values, level))
+            .transpose()?;
+        let hue = chart
+            .legend_hue_values()
+            .zip(identity.hue.as_deref())
+            .map(|(values, level)| raw_unit(values, level))
+            .transpose()?;
         match (group, hue) {
             (Some(group), Some(hue)) => self.keyed(&[group, hue]),
             (Some(group), None) => self.keyed(&[group]),
@@ -45,11 +64,15 @@ impl ScopedAlpha<'_> {
 
     pub(crate) fn aggregate(
         &self,
-        category: (&str, &str),
-        series: Option<(&str, &str)>,
+        category: (&CategoryValues, &str),
+        series: Option<(&CategoryValues, &str)>,
     ) -> crate::Result<Option<ResolvedAlpha>> {
+        if self.prepared.selector_fields().is_empty() {
+            return self.prepared.keyed(&[]);
+        }
+        let category = raw_unit(category.0, category.1)?;
         if let Some(series) = series {
-            self.keyed(&[category, series])
+            self.keyed(&[category, raw_unit(series.0, series.1)?])
         } else {
             self.keyed(&[category])
         }
@@ -219,12 +242,12 @@ impl PlotDescription {
         &self,
         target: AlphaTarget,
         unit: AlphaUnitKind,
-        required_fields: &[&str],
+        required_fields: &[RawKey],
     ) -> Result<PreparedAlpha, crate::Error> {
         let mut facets = Vec::new();
         if let Some(facet) = &self.payload.facet {
             crate::data::source::reserve_source(&mut facets, 3)?;
-            facets.extend(facet.values().map(crate::CategoryValues::name));
+            facets.extend(facet.values().map(CategoryValues::original_field));
         }
         let original_len = if let Some(geometry) = self.raincloud_geometry_input() {
             geometry.data.point_y.len()
@@ -237,43 +260,45 @@ impl PlotDescription {
             .prepare(unit, original_len, required_fields, &facets)
     }
 
-    pub(crate) fn prepare_scoped_alpha<'a>(
-        &'a self,
+    pub(crate) fn prepare_scoped_alpha(
+        &self,
         target: AlphaTarget,
         unit: AlphaUnitKind,
-        required_fields: &[&str],
-        facet: Option<crate::orchestrator::registration::FacetSelector<'a, 'a>>,
-    ) -> crate::Result<ScopedAlpha<'a>> {
+        required_fields: &[RawKey],
+        facet: Option<crate::orchestrator::registration::FacetSelector<'_, '_>>,
+    ) -> crate::Result<ScopedAlpha> {
         let prepared = self.prepare_alpha(target, unit, required_fields)?;
         let mut facets = Vec::new();
         if let Some(facet) = facet {
             for (_, values, raw) in facet.fields() {
                 if !prepared
                     .selector_fields()
-                    .iter()
-                    .any(|field| field == values.name())
+                    .contains(&values.original_field())
                 {
                     continue;
                 }
                 crate::data::source::reserve_source(&mut facets, 1)?;
-                facets.push((values.name(), raw));
+                facets.push(raw_unit(values, raw)?);
             }
         }
         Ok(ScopedAlpha { prepared, facets })
     }
 
-    pub(crate) fn prepare_collective_alpha<'a>(
-        &'a self,
+    pub(crate) fn prepare_collective_alpha(
+        &self,
         target: AlphaTarget,
         unit: AlphaUnitKind,
         include_hue: bool,
-        facet: Option<crate::orchestrator::registration::FacetSelector<'a, 'a>>,
-    ) -> crate::Result<ScopedAlpha<'a>> {
+        facet: Option<crate::orchestrator::registration::FacetSelector<'_, '_>>,
+    ) -> crate::Result<ScopedAlpha> {
         let mut fields = Vec::new();
         crate::data::source::reserve_source(&mut fields, 2)?;
-        fields.extend(self.group_name());
+        fields.extend(
+            self.legend_group_values()
+                .map(CategoryValues::original_field),
+        );
         if include_hue {
-            fields.extend(self.hue_name());
+            fields.extend(self.legend_hue_values().map(CategoryValues::original_field));
         }
         self.prepare_scoped_alpha(target, unit, &fields, facet)
     }

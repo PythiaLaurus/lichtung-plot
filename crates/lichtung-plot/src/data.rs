@@ -12,6 +12,7 @@ pub use binding::{
 };
 pub(crate) use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
+pub(crate) use key::key_bytes;
 pub use key::{
     IntervalClosed, IntervalKey, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues,
     UnavailableKey,

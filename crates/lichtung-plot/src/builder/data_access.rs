@@ -768,7 +768,16 @@ fn key_components(keys: &data::KeyColumns, components: &mut Vec<DataComponentInf
         let path = vec!["keys".into(), ComponentPathPart::Key(column.key.clone())];
         match &column.values {
             KeyValues::Strings(values) => DataComponentInfo::category(path, values),
-            KeyValues::Raw(values) => DataComponentInfo::raw_keys(path, values, Some(&column.key)),
+            KeyValues::Raw(values) => {
+                let field = values
+                    .get_source()
+                    .selected_keys()
+                    .and_then(|keys| match keys {
+                        [key] => Some(key),
+                        _ => None,
+                    });
+                DataComponentInfo::raw_keys(path, values, field)
+            }
         }
     }));
 }

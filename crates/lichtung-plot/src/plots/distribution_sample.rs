@@ -154,11 +154,14 @@ pub(crate) fn prepare_scoped(
     if groups.is_empty() {
         return Err(Error::Data(format!("{family}: no groups").into()));
     }
-    let category = data.column(x_column)?.name();
+    let crate::data::DataColumn::Category(category) = data.column(x_column)? else {
+        unreachable!("prepared distribution category")
+    };
+    let series_values = chart.legend_group_values();
     let mut fields = Vec::new();
     crate::data::source::reserve_source(&mut fields, 2)?;
-    fields.push(category);
-    fields.extend(chart.group_name());
+    fields.push(category.original_field());
+    fields.extend(series_values.map(crate::CategoryValues::original_field));
     let line_alpha = chart.prepare_scoped_alpha(
         AlphaTarget::Line,
         AlphaUnitKind::Aggregate,
@@ -173,7 +176,7 @@ pub(crate) fn prepare_scoped(
     )?;
     for group in &mut groups {
         let key = (category, group.label.as_str());
-        let series = chart.group_name().zip(group.group_label.as_deref());
+        let series = series_values.zip(group.group_label.as_deref());
         group.line_alpha = line_alpha.aggregate(key, series)?;
         group.fill_alpha = fill_alpha.aggregate(key, series)?;
     }

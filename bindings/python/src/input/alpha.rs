@@ -267,7 +267,13 @@ struct FieldArg<'py> {
 type FieldArgs<'py> = Vec<FieldArg<'py>>;
 
 /// A pinned snapshot of the original owner's registry, never the staged additions.
-struct Fields<'py>(Vec<(String, Bound<'py, PyAny>)>);
+struct Fields<'py>(Vec<FieldIdentity<'py>>);
+
+struct FieldIdentity<'py> {
+    token: String,
+    key: Bound<'py, PyAny>,
+    original: std::sync::Arc<(RawKey, String)>,
+}
 
 impl<'py> Fields<'py> {
     fn new(py: Python<'py>, roots: &InputRoots) -> PyResult<Self> {
@@ -277,7 +283,19 @@ impl<'py> Fields<'py> {
             .map(|keys| {
                 keys.bind(py)
                     .iter()
-                    .map(|(raw, key)| Ok((raw.extract::<String>()?, key)))
+                    .map(|(raw, key)| {
+                        let raw = raw.extract::<String>()?;
+                        let original = roots
+                            .field_keys
+                            .get(&raw)
+                            .expect("registered key metadata")
+                            .clone();
+                        Ok(FieldIdentity {
+                            token: raw,
+                            key,
+                            original,
+                        })
+                    })
                     .collect::<PyResult<Vec<_>>>()
             })
             .transpose()?
@@ -295,24 +313,20 @@ impl<'py> Fields<'py> {
             ));
         };
         let query = query.bind(value.py());
-        let mut matched = None;
-        for (raw, key) in &self.0 {
-            if pandas::same_key(key, query)? {
-                if matched.is_some() {
+        let mut matched: Option<&FieldIdentity<'_>> = None;
+        for field in &self.0 {
+            if pandas::same_key(&field.key, query)? {
+                if matched.is_some_and(|prior| prior.original.0 != field.original.0) {
                     return Err(PyKeyError::new_err(
                         "the alpha semantic pandas key has more than one bound identity",
                     ));
                 }
-                matched = Some((
-                    raw.clone(),
-                    Some((
-                        crate::values::data::capture_key(key)?,
-                        key.str()?.extract()?,
-                    )),
-                ));
+                matched = Some(field);
             }
         }
-        matched.ok_or_else(|| PyKeyError::new_err("the alpha semantic pandas key is not bound"))
+        matched
+            .map(|field| (field.token.clone(), Some(field.original.as_ref().clone())))
+            .ok_or_else(|| PyKeyError::new_err("the alpha semantic pandas key is not bound"))
     }
 
     fn pairs(&self, value: Option<&Bound<'py, PyAny>>) -> PyResult<FieldArgs<'py>> {
@@ -546,12 +560,15 @@ impl Keys {
 /// A named pandas expansion already owns the actual generated field and its
 /// registered keys. Resolve supplied key cells in the same identity namespace.
 fn named_column_key(
-    field: &str,
+    columns: (&str, &[String]),
+    owner: &InputRoots,
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<CategoryValues> {
+    let (field, generated_keys) = columns;
+    let fields = Fields::new(value.py(), owner)?;
     let selected = source
         .map(|source| source.resolve(value))
         .transpose()?
@@ -601,6 +618,18 @@ fn named_column_key(
                 return Ok(None);
             }
             key.hash()?;
+            // Generated keys address the original plot's column domain, even
+            // when their selector values come from an independent table.
+            // In particular, an unavailable key can only be reused when it
+            // is the same captured object, not an equal foreign description.
+            for known in &fields.0 {
+                if generated_keys.contains(&known.token)
+                    && pandas::same_captured_key(&known.key, &key, false)?
+                {
+                    originals.push(Some(known.original.0.clone()));
+                    return Ok(Some(known.token.clone()));
+                }
+            }
             let token = binding::registered_key(
                 &key,
                 roots,
@@ -836,7 +865,10 @@ impl<'py> Call<'py> {
                         .iter()
                         .map(|key| registry.bind(py).contains(key))
                         .collect::<PyResult<Vec<_>>>()?;
-                    registered.iter().all(|present| *present).then_some(field)
+                    registered
+                        .iter()
+                        .all(|present| *present)
+                        .then_some((field, keys))
                 } else {
                     None
                 }
@@ -866,7 +898,7 @@ impl<'py> Call<'py> {
         original: &InputRoots,
         request: Request<'_, 'py>,
         nd_namespace: bool,
-        named_column_field: Option<&str>,
+        named_column_field: Option<(&str, &[String])>,
     ) -> PyResult<Self> {
         let mut roots = original.stage(py)?;
         let mut aliases = Vec::new();
@@ -874,6 +906,8 @@ impl<'py> Call<'py> {
         let source = request.source(py, original, nd_namespace)?;
         let retained_roots = if independent {
             let retained = roots.stage_capture(py, false)?;
+            roots.keys = None;
+            roots.field_keys.clear();
             roots.source_ref = source.as_ref().map(|_| DataSourceRef::capture());
             Some(retained)
         } else {
@@ -897,6 +931,7 @@ impl<'py> Call<'py> {
             &mut roots,
             &mut aliases,
             named_column_field,
+            original,
         )?;
         if let Some(source) = &source {
             source.verify()?;
@@ -907,7 +942,9 @@ impl<'py> Call<'py> {
         let roots = if let Some(mut retained) = retained_roots {
             // Keep the actual native display projection of the independent
             // binding without retaining its foreign table or key registry.
-            retained.field_keys = roots.field_keys;
+            for (token, field) in roots.field_keys {
+                retained.field_keys.entry(token).or_insert(field);
+            }
             retained
         } else {
             roots
@@ -937,7 +974,8 @@ fn prepare_scope(
     source: Option<&Source<'_>>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-    named_column_field: Option<&str>,
+    named_column_field: Option<(&str, &[String])>,
+    owner: &InputRoots,
 ) -> PyResult<Scope> {
     Ok(match args {
         ScopeArgs::Row => Scope::Row,
@@ -949,8 +987,8 @@ fn prepare_scope(
             other_keys,
         } => {
             let mut keys = Keys::prepare(other_keys, source, roots, aliases)?;
-            if let Some(field) = named_column_field {
-                let column = named_column_key(field, source, column_key, roots, aliases)?;
+            if let Some(columns) = named_column_field {
+                let column = named_column_key(columns, owner, source, column_key, roots, aliases)?;
                 keys.0.push(column);
                 Scope::Keyed(keys)
             } else {

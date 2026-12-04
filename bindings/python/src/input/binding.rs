@@ -663,26 +663,32 @@ pub(super) fn registered_key(
         .iter()
         .map(|(raw, key)| Ok((raw.extract::<String>()?, key)))
         .collect::<PyResult<Vec<_>>>()?;
+    let mut captured = None;
     for (raw, known) in known {
-        if matches(&known)? {
-            let mut original = crate::values::data::capture_key(key)?;
-            if let Some(previous) = roots.field_keys.get(&raw) {
-                crate::values::data::reuse_unavailable(&mut original, &previous.0);
-            }
+        if matches(&known)? && pandas::same_captured_key(&known, key, false)? {
+            let previous = roots.field_keys.get(&raw).expect("registered key metadata");
             let display = key.str()?.extract::<String>()?;
             verify()?;
-            roots
-                .field_keys
-                .insert(raw.clone(), std::sync::Arc::new((original, display)));
-            return Ok(raw);
+            if previous.1 == display {
+                return Ok(raw);
+            }
+            // A later capture may have a different authored display. Retain
+            // its actual key, but give that declaration its own projection.
+            captured = Some((previous.0.clone(), display));
         }
     }
     let id = NEXT_KEY
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .map_err(|_| crate::data_error("Python key identity space exhausted"))?;
     let raw = format!("__lichtung_python_key_{id}");
-    let display = key.str()?.extract::<String>()?;
-    let original = crate::values::data::capture_key(key)?;
+    let (original, display) = if let Some(captured) = captured {
+        captured
+    } else {
+        (
+            crate::values::data::capture_key(key)?,
+            key.str()?.extract::<String>()?,
+        )
+    };
     verify()?;
     registry.set_item(&raw, key)?;
     roots.field_keys.insert(

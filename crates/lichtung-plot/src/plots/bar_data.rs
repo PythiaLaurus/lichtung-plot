@@ -946,17 +946,19 @@ pub(crate) fn prepare_scoped<'a>(
     annotations: impl IntoIterator<Item = &'a crate::significance::SignificanceAnnotation>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>), Error> {
     let (mut prepared, categories, series, hues) = prepare_core(chart, data, mode, facet)?;
-    let category = data
-        .column(
-            chart
-                .x_col()
-                .ok_or_else(|| Error::Data("bar category column is missing".into()))?,
-        )?
-        .name();
+    let crate::data::DataColumn::Category(category) = data.column(
+        chart
+            .x_col()
+            .ok_or_else(|| Error::Data("bar category column is missing".into()))?,
+    )?
+    else {
+        unreachable!("prepared bar category")
+    };
+    let series_values = chart.legend_group_values();
     let mut fields = Vec::new();
     crate::data::source::reserve_source(&mut fields, 2)?;
-    fields.push(category);
-    fields.extend(chart.group_name());
+    fields.push(category.original_field());
+    fields.extend(series_values.map(crate::CategoryValues::original_field));
     let fill_alpha = chart.prepare_scoped_alpha(
         AlphaTarget::Fill,
         AlphaUnitKind::Aggregate,
@@ -975,9 +977,7 @@ pub(crate) fn prepare_scoped<'a>(
     };
     for bar in &mut prepared.bars {
         let key = (category, categories[bar.category_index].as_str());
-        let series = chart
-            .group_name()
-            .zip(bar.series_index.map(|index| series[index].as_str()));
+        let series = series_values.zip(bar.series_index.map(|index| series[index].as_str()));
         bar.fill_alpha = fill_alpha.aggregate(key, series)?;
         if let Some(alpha) = line_alpha.as_ref().filter(|_| bar.interval.is_some()) {
             bar.line_alpha = alpha.aggregate(key, series)?;
@@ -1121,7 +1121,7 @@ fn sampling_unit_keys(data: PlotData<'_, '_>, column: &str) -> Result<Vec<Vec<u8
         let key = values
             .key_at(data.row_index(row))
             .ok_or_else(|| Error::Data("bar sampling unit has no original key".into()))?;
-        seed::key_bytes(&key)
+        crate::data::key_bytes(&key)
     }))
 }
 

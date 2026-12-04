@@ -308,7 +308,7 @@ impl<'py> Table<'py> {
 /// A locator may compare different original types as equal. Snapshot keys
 /// must retain their original type. The selected Series name may use pandas'
 /// equivalent scalar boxing (e.g. a NumPy integer instead of a Python int).
-fn same_captured_key(
+pub(super) fn same_captured_key(
     original: &Bound<'_, PyAny>,
     current: &Bound<'_, PyAny>,
     exact_types: bool,

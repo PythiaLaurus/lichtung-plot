@@ -311,12 +311,39 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
 
     assert strokes(plot) == [0.75, 0.25]
     assert strokes(plot.copy().line_alpha(saved)) == [0.75, 0.25]
+    fresh = pd.DataFrame({"x": [0., 1.], a: [1., 2.], b: [3., 4.]})
+    independent = lp.line(fresh, x="x", y=lp.cols[a, b]).legend("hidden").line_alpha(saved)
+    assert strokes(independent) == [0.25, 0.75]
     assert calls == [0., 0.25, 0.5, 0.75, 1.]
     with pytest.raises((TypeError, lp.DataError, KeyError)):
         plot.line_alpha(Alpha.columns("quality", column_key=[a, b], data=None))
     assert plot.get_line_alpha() == saved
     plot.line_alpha(Alpha.columns([0.5, 0.25], column_key=[b, a], data=None))
     assert strokes(plot) == [0.5, 0.25]
+
+
+def test_independent_alpha_keeps_main_capture_and_actual_supplier_fields(tmp_path):
+    pd = pytest.importorskip("pandas")
+    field = ("treatment", 2**80 + 1)
+    main = pd.DataFrame([[0., 1., "A"], [1., 2., "A"], [0., 3., "B"], [1., 4., "B"]],
+                        columns=pd.Index([17, "y", field], dtype="object"))
+    aux = pd.DataFrame([[.75, "B"], [.25, "A"]], columns=pd.Index([17.0, "hk"], dtype="object"))
+    plot = lp.line(main, x=lp.col[17], y="y", group=lp.col[field]).size(1000, 700)
+    path = tmp_path / "independent-alpha"
+    plot.svg(path, preserve_text=True)
+    assert "17" in texts(path)
+    plot.line_alpha(Alpha.keyed(lp.col[17.0], keys=[(lp.col[field], "hk")], data=aux))
+    plot.svg(path, preserve_text=True)
+    assert "17" in texts(path) and "17.0" not in texts(path)
+    keys, values = plot.get_line_alpha().get_keyed()
+    assert keys.columns[0].key == field
+    assert tuple(keys.columns[0].values) == ("B", "A")
+    entries = plot.data(DataRole.LINE_ALPHA).members(0).entries
+    assert [(entry.source.selected_keys, entry.field_key) for entry in entries] == [((17.0,), 17.0), (("hk",), "hk")]
+    assert plot.data(DataRole.X).members(0).entries[0].field_key == 17
+    other = lp.line(main.copy(), x=lp.col[17], y="y", group=lp.col[field]).size(1000, 700)
+    other.line_alpha(plot.get_line_alpha()).svg(path, preserve_text=True)
+    assert {0.25, 0.75}.issubset(alphas(path, "stroke", "polyline"))
 
 
 def test_alpha_readback_owns_original_values_mapping_examples_and_bin_bounds(tmp_path):
@@ -454,6 +481,7 @@ def test_generated_column_keys_preserve_nested_unavailable_identity():
     plot = lp.line(table, x="x", y=lp.cols[key, "other"])
     for _ in range(2):
         plot.line_alpha(Alpha.columns([0.25, 0.75], column_key=[key, "other"], data=None))
+        plot.preflight()
         captured = plot.get_line_alpha().get_keyed()[0].columns[0].values[0]
         if _ == 0:
             original = captured
@@ -461,3 +489,10 @@ def test_generated_column_keys_preserve_nested_unavailable_identity():
             assert captured == original
     assert captured[0] == "nested"
     assert captured[1].reason
+    # The same reason and Python equality cannot confer a captured identity
+    # on a different unavailable key.
+    different = plot.copy().line_alpha(
+        Alpha.columns([0.25, 0.75], column_key=[("nested", Key()), "other"], data=None)
+    )
+    with pytest.raises(lp.DataError):
+        different.preflight()

@@ -254,8 +254,14 @@ pub(crate) fn prepare(
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let mut fields = Vec::new();
     crate::data::source::reserve_source(&mut fields, 2)?;
-    fields.push(input.data.category_dimension.as_str());
-    fields.extend(input.data.hue_dimension.as_deref());
+    fields.push(crate::data::RawKey::from(&input.data.category_dimension));
+    fields.extend(
+        input
+            .data
+            .hue_dimension
+            .as_deref()
+            .map(crate::data::RawKey::from),
+    );
     let line_alpha =
         chart.prepare_scoped_alpha(AlphaTarget::Line, AlphaUnitKind::Aggregate, &fields, None)?;
     let fill_alpha =
@@ -293,16 +299,26 @@ pub(crate) fn prepare(
                             value: alpha.observation(slot, slot)?,
                         })
                     }))?;
+                let mut units = Vec::new();
+                crate::data::source::reserve_source(&mut units, fields.len())?;
+                units.push((
+                    fields[0].clone(),
+                    input
+                        .data
+                        .category
+                        .key_at(row)
+                        .expect("validated summary category"),
+                ));
+                if let Some(values) = &input.data.hue {
+                    units.push((
+                        fields[1].clone(),
+                        values.key_at(row).expect("validated summary hue"),
+                    ));
+                }
                 Ok(PreparedRaincloudGroup {
                     alphas,
-                    line_alpha: line_alpha.aggregate(
-                        (&input.data.category_dimension, category),
-                        input.data.hue_dimension.as_deref().zip(hue),
-                    )?,
-                    fill_alpha: fill_alpha.aggregate(
-                        (&input.data.category_dimension, category),
-                        input.data.hue_dimension.as_deref().zip(hue),
-                    )?,
+                    line_alpha: line_alpha.keyed(&units)?,
+                    fill_alpha: fill_alpha.keyed(&units)?,
                     category: crate::data::source::copy_source_string(category)?,
                     hue: hue
                         .map(crate::data::source::copy_source_string)

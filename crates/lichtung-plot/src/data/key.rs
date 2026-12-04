@@ -11,10 +11,12 @@ use std::{
 use super::{
     binding::VectorSource, DataSourceInfo, Date, Duration, ExactInteger, LocalTimestamp, Timestamp,
 };
+mod encoding;
 use crate::{
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
     CategoryValues, Error, Result,
 };
+pub(crate) use encoding::key_bytes;
 
 /// The original identity of a bound external or native key.
 #[derive(Debug, Clone)]
