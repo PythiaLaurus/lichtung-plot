@@ -18,7 +18,7 @@ use pyo3::types::{PyFloat, PyString};
 
 use super::array::{self, Role, Scratch};
 use super::binding::{self, Data, Direct, Source};
-use super::columns::{self, Scalar};
+use super::columns::{self, Scalar, ScalarValues};
 use super::families;
 use super::selectors::{self, Selection};
 use super::{pandas, Config, InputRoots, Origin, Prepared};
@@ -1025,21 +1025,12 @@ impl<'py> Request<'_, 'py> {
             _ => {}
         }
         for value in values {
-            if !direct(value)? {
+            if !binding::direct_container(value)? {
                 return Ok(true);
             }
         }
         Ok(false)
     }
-}
-
-fn direct(value: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(super::native_sequence(value)
-        || super::instance(value, "numpy", "ndarray")?
-        || super::instance(value, "pandas", "Series")?
-        || super::instance(value, "pandas", "DataFrame")?
-        || super::instance(value, "polars", "Series")?
-        || super::instance(value, "polars", "DataFrame")?)
 }
 
 impl Call<'_> {
@@ -1150,7 +1141,8 @@ fn encoding<K: kind::Marker>(
     match &call.scope {
         Scope::Row | Scope::Cells => {
             let values = variable.mapped(failure)?;
-            let rows = matches!(&call.scope, Scope::Row);
+            let rows = matches!(&call.scope, Scope::Row)
+                && matches!(&variable.values.values, ScalarValues::Imported(_));
             let values = match &config.origin {
                 Origin::Core => values,
                 Origin::Nd(metadata) => metadata

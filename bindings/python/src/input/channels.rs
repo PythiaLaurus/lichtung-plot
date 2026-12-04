@@ -327,17 +327,22 @@ impl Booleans {
                 ));
             }
             let source = binding::Source::new(value)?;
-            let columns = (0..source.shape().1)
-                .map(|index| source.numpy_column(index, Role::Numeric))
-                .collect::<PyResult<Vec<_>>>()?;
             let binding::Source::Pandas(table) = &source else {
                 unreachable!()
             };
+            let mut columns = Vec::new();
+            for (index, key) in table.keys.iter().enumerate() {
+                if table.require(key)? != index {
+                    return Err(crate::data_error("pandas Boolean column identity changed"));
+                }
+                columns.push(source.numpy_column(index, Role::Numeric)?);
+            }
             let keys = table
                 .keys
                 .iter()
                 .map(crate::values::data::capture_key)
                 .collect::<PyResult<Vec<_>>>()?;
+            source.verify()?;
             let (rows, width) = table.shape;
             let origin = core::data::DataSourceInfo::direct_fields(vec![rows, width], Some(keys));
             return Self::columns(columns, 2, "Boolean input".to_owned(), origin);
@@ -445,21 +450,26 @@ pub(crate) fn highlight_cells(
 ) -> PyResult<Prepared<kind::Heatmap>> {
     let mut roots = roots.stage(value.py())?;
     let mut aliases = Vec::new();
-    let values = Booleans::prepare(&mut roots, value, false, &mut aliases)?;
-    if values.rank == 2 {
-        let expected = match &config.origin {
-            Origin::Core => None,
-            Origin::Nd(metadata) => metadata.cell_shape(),
-            Origin::Polars(metadata) => metadata.cell_shape(),
+    let values =
+        if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
+            values.native.clone()
+        } else {
+            let values = Booleans::prepare(&mut roots, value, false, &mut aliases)?;
+            if values.rank == 2 {
+                let expected = match &config.origin {
+                    Origin::Core => None,
+                    Origin::Nd(metadata) => metadata.cell_shape(),
+                    Origin::Polars(metadata) => metadata.cell_shape(),
+                };
+                if expected != Some(values.bools().dim()) {
+                    return Err(crate::data_error(format!(
+                        "heatmap highlights require cell shape {expected:?}, got {:?}",
+                        values.bools().dim(),
+                    )));
+                }
+            }
+            values.native()?
         };
-        if expected != Some(values.bools().dim()) {
-            return Err(crate::data_error(format!(
-                "heatmap highlights require cell shape {expected:?}, got {:?}",
-                values.bools().dim(),
-            )));
-        }
-    }
-    let values = values.native()?;
     let config = match &config.origin {
         Origin::Core => config
             .clone()
@@ -513,8 +523,12 @@ pub(crate) fn estimate_status_boolean<K: kind::EstimateStatus>(
 ) -> PyResult<Prepared<K>> {
     let mut roots = roots.stage(value.py())?;
     let mut aliases = Vec::new();
-    let values = Booleans::prepare(&mut roots, value, true, &mut aliases)?;
-    let values = values.native()?;
+    let values =
+        if let Ok(values) = value.extract::<PyRef<'_, crate::values::data::PyBooleanValues>>() {
+            values.native.clone()
+        } else {
+            Booleans::prepare(&mut roots, value, true, &mut aliases)?.native()?
+        };
     let config = match &config.origin {
         Origin::Core => Config {
             native: config

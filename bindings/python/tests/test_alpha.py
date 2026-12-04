@@ -6,7 +6,7 @@ import math
 import pytest
 
 import lichtung_plot as lp
-from lichtung_plot.data import Wide
+from lichtung_plot.data import DataRole, Wide
 from lichtung_plot.scales import Alpha, AlphaValues
 
 SVG = "{http://www.w3.org/2000/svg}"
@@ -180,6 +180,13 @@ def test_wide_row_cell_and_column_bindings_use_real_expanded_members(tmp_path):
         assert [float(node.get("fill-opacity", "1")) for node in original] == [0.25, 0.25, 0.75, 0.75]
         assert plot.get_point_alpha().values.values == (0.25, 0.25, 0.75, 0.75)
 
+        owned_x = plot.data(DataRole.X)
+        plot.point_alpha(owned_x.numeric(), linear=((0., 1.), (.25, .75)))
+        assert plot.get_point_alpha().values.values == (.25, .25, .75, .75)
+        assert plot.data(DataRole.POINT_ALPHA).info.source == owned_x.info.source
+        plot.point_alpha(owned_x.numeric())
+        assert plot.get_point_alpha().values.values == (0., 0., 1., 1.)
+
         plot.hue(Wide.cells(["wet", "dry", "dry", "wet"])).point_alpha(
             Wide.cells([0.0, 0.5, 0.75, 1.0])
         )
@@ -187,6 +194,9 @@ def test_wide_row_cell_and_column_bindings_use_real_expanded_members(tmp_path):
         colors = [node.get("fill") for node in expanded]
         assert colors[0] == colors[3] != colors[1] == colors[2]
         assert [float(node.get("fill-opacity", "1")) for node in expanded] == [0.0, 0.5, 0.75, 1.0]
+        native_hue = plot.data(DataRole.HUE).category()
+        plot.point_alpha(native_hue, categories=lambda level: .25 if level == "wet" else .75)
+        assert plot.get_point_alpha().values.values == (.25, .75, .75, .25)
 
         plot.hue(Wide.columns()).source_rows(Wide.cells([100, 101, 200, 201]))
         colors = [node.get("fill") for node in points()]
@@ -210,6 +220,11 @@ def test_wide_row_cell_and_column_bindings_use_real_expanded_members(tmp_path):
     assert plain.get_point_alpha().values.values == (0.5, 128 / 255)
     with pytest.raises(TypeError):
         plain.point_alpha(prepared, linear=((0, 1), (0, 1)))
+    rectangle = lp.scatter(x=[0., 1.], y=[[.1, .2], [.3, .4]])
+    native = rectangle.data(DataRole.Y).numeric()
+    rectangle.point_alpha(native, linear=((0., 1.), (0., 1.)))
+    assert rectangle.get_point_alpha().values.values == (.1, .2, .3, .4)
+    rectangle.preflight()
 
 
 def test_wide_facet_axes_choose_scopes_independently(tmp_path):

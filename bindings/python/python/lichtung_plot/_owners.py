@@ -115,7 +115,7 @@ if TYPE_CHECKING:
     )
     _CategoryInput: TypeAlias = _NativeCategoryColumn | _Array | _Series | _SingleColumn | _native.CategoryValues | _native.RawKeyValues | _native.AxisValues
     _BooleanColumnInput: TypeAlias = (
-        _NativeBooleanColumn | _Array | _Series | _SingleColumn
+        _NativeBooleanColumn | _Array | _Series | _SingleColumn | _native.BooleanValues
     )
     _BooleanInput: TypeAlias = (
         _BooleanColumnInput | _NativeBooleanRectangle | _Table | ColumnsSelector
@@ -130,7 +130,7 @@ if TYPE_CHECKING:
         | ColumnsSelector
     )
     _AlphaInput: TypeAlias = (
-        list[int] | list[float] | tuple[float, ...] | _Array | _Series | _SingleColumn
+        list[int] | list[float] | tuple[float, ...] | _Array | _Series | _SingleColumn | _native.NumericValues | _native.AxisValues
     )
     _IdInput: TypeAlias = (
         list[int] | tuple[int, ...] | _Array | _Series | _SingleColumn

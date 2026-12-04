@@ -363,7 +363,7 @@ fn role_name(role: Role) -> &'static str {
     }
 }
 
-fn direct_container(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+pub(super) fn direct_container(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     use crate::values::data::{
         access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
     };

@@ -51,6 +51,11 @@ def test_heatmap_cell_highlights_and_row_metadata_use_one_binding(tmp_path):
         return svg
 
     selected = render(chart, "selected")
+    from lichtung_plot.data import DataRole
+    original = chart.data(DataRole.HIGHLIGHT_CELLS)
+    replayed = chart.copy().highlight_cells(original.boolean())
+    assert replayed.data(DataRole.HIGHLIGHT_CELLS).info.source == original.info.source
+    assert render(replayed, "native-highlight") == selected
     with pytest.raises(DataError):
         chart.highlight_cells([[True, False], [False, True], [True, False]])
     assert render(chart, "failed-update") == selected

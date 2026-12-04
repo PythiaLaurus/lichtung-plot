@@ -81,6 +81,8 @@ def test_estimate_status_owns_original_mapping_and_capture():
             "available": [True, False],
             "status": ["yes", "unknown"],
         })
+        if constructor is pd.DataFrame:
+            table = table.astype({name: "Float64" for name in ("estimate", "lower", "upper")})
         plot = point_interval(
             table, category="sample", estimate="estimate", lower="lower", upper="upper",
         )
@@ -92,6 +94,10 @@ def test_estimate_status_owns_original_mapping_and_capture():
         assert original.get_categorical() is None
         assert original.source.selector.kind is BindingSelectorKind.KEY
         assert original.source.selected_keys == ("available",)
+        replayed = plot.copy().estimate_status_boolean(original.get_boolean())
+        assert replayed.get_estimate_status().source == original.source
+        assert replayed.get_estimate_status().statuses == original.statuses
+        replayed.preflight()
         mapping = [("unused", "estimated"), ("unknown", "not_estimable"), ("yes", "estimated")]
         plot.estimate_status_categorical("status", mapping)
         declaration = plot.get_estimate_status()

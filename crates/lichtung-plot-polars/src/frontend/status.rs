@@ -12,6 +12,12 @@ impl<K: kind::EstimateStatus> PlotAdapter<'_, K> {
         mut self,
         input: impl BooleanInput,
     ) -> std::result::Result<Self, AdapterError> {
+        if input.cell_shape(self.source)?.is_some() {
+            return Err(crate::error::binding(
+                "estimate status",
+                "expected one Boolean variable, not a cell grid",
+            ));
+        }
         let capture = self.capture();
         let values = capture.bind(input, 1, |input, source| {
             input.bind_boolean(source, "estimate status")
