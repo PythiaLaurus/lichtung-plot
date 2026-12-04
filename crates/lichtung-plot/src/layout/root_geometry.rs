@@ -153,6 +153,23 @@ fn round_pixels(numerator: BigUint, denominator: &BigUint, ceil: bool) -> Result
         .map_err(|_| Error::Render("computed PNG dimensions exceed the conversion limit".into()))
 }
 
+/// PNG pHYs is integer pixels per meter. An inch is exactly 127/5000 m.
+pub(crate) fn dpi_to_pixels_per_meter(dpi: f64) -> Result<u32> {
+    let density = ExactLength::binary64(dpi)?;
+    let pixels = round_pixels(
+        density.numerator * 5000_u32,
+        &(density.denominator * 127_u32),
+        false,
+    )
+    .map_err(|_| Error::Render(format!("png dpi is too large to encode: {dpi}").into()))?;
+    if pixels == 0 {
+        return Err(Error::Render(
+            format!("png dpi is too small to encode: {dpi}").into(),
+        ));
+    }
+    Ok(pixels)
+}
+
 /// One immutable root geometry. The viewport is the actual CSS page size;
 /// the layout budget is the largest inward quantum-aligned rectangle. The
 /// residual belongs to the root, never to a raster target or child allocation.
@@ -297,7 +314,7 @@ impl RootSize {
             PngSizing::Source | PngSizing::Scale(_) | PngSizing::Dpi(_) => {
                 let scale = match sizing {
                     PngSizing::Source => 1.0,
-                    PngSizing::Scale(scale) | PngSizing::Dpi(scale) => f64::from(scale),
+                    PngSizing::Scale(scale) | PngSizing::Dpi(scale) => scale,
                     _ => unreachable!("scale-based raster sizing"),
                 };
                 let scale = ExactLength::binary64(scale)?;
@@ -362,5 +379,11 @@ mod tests {
         )
         .unwrap();
         assert!(beyond.validate_raster_source(32_768, 100_000_000).is_err());
+        let density_tie = 7.9375_f64;
+        assert_eq!(
+            dpi_to_pixels_per_meter(f64::from_bits(density_tie.to_bits() - 1)).unwrap(),
+            312
+        );
+        assert_eq!(dpi_to_pixels_per_meter(density_tie).unwrap(), 313);
     }
 }

@@ -37,7 +37,7 @@ pub(crate) use panel::{
 pub(crate) use panel::{
     AuthoredAxisSpec, Axis, AxisSide, AxisSystemPlan, Layout, Projection, RawWindow,
 };
-pub(crate) use root_geometry::RootSize;
+pub(crate) use root_geometry::{dpi_to_pixels_per_meter, RootSize};
 pub use root_geometry::{PhysicalSize, SizeUnit};
 #[allow(unused_imports)]
 pub(crate) use text::{

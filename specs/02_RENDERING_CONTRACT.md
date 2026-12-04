@@ -516,16 +516,19 @@ canonical accessible text, selected line structure and validated CSS stack,
 without embedding fonts. Conversion never relayouts or changes the scene.
 
 PNG normalizes the outlined native scene with usvg and samples geometric
-coverage with tiny-skia. Tile-local premultiplied binary64 source-over
-compositing applies the device's opacity operands before final straight RGBA8
+coverage with tiny-skia. Its original binary64 opacity operands remain attached
+to the normalized paint identities, independently of usvg's binary32 opacity
+fields; the frozen outlined bytes are unchanged. Tile-local premultiplied
+binary64 source-over compositing applies those operands before final straight RGBA8
 sampling; no per-mark byte alpha is introduced. Isolated groups composite
 their children first, then apply group opacity and clipping once. Final
 channels use nearest/ties-to-even rounding. `png` uses 300 DPI and
 Balanced compression; `png_preview` uses source sampling, Balanced and
 no physical-density metadata; `png_with_options` uses its call's exact sizing/
 compression. Output width/height remain canonical, not the raster target.
-Source, Scale and DPI round each exact mathematical CSS length times the requested
-scale or DPI/96 to nearest positive pixel, with half-pixel ties rounded upward.
+Source, Scale and DPI round each exact mathematical CSS length times the represented
+binary64 requested scale or DPI/96 to nearest positive pixel, with half-pixel ties
+rounded upward. DPI metadata uses the exact 127/5000-meter inch conversion.
 Width and Height retain the specified integer axis and ceil the companion axis
 using the exact original aspect ratio. Physical SVG roots retain authored unit
 lengths and the binary64 CSS viewBox. Raster conversion uses the same frozen page

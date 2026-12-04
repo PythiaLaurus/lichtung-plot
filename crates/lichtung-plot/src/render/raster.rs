@@ -4,12 +4,190 @@
 //! the completed pixel is encoded as straight RGBA8.
 
 use resvg::{tiny_skia as skia, usvg};
+use std::fmt::Write as _;
 
 use crate::{Error, Result};
 
 const TILE: u32 = 256;
+const OPACITY_ID: &str = "__lichtung_raster_opacity_";
 
 type Pixel = [f64; 4];
+
+#[derive(Clone, Copy)]
+struct Opacity {
+    fill: f64,
+    stroke: f64,
+    group: f64,
+}
+
+impl Default for Opacity {
+    fn default() -> Self {
+        Self {
+            fill: 1.0,
+            stroke: 1.0,
+            group: 1.0,
+        }
+    }
+}
+
+impl Opacity {
+    fn present(node: roxmltree::Node<'_, '_>) -> bool {
+        ["fill-opacity", "stroke-opacity", "opacity"]
+            .iter()
+            .any(|attribute| node.has_attribute(*attribute))
+    }
+
+    fn read(node: roxmltree::Node<'_, '_>) -> Result<Self> {
+        let coefficient = |attribute| -> Result<f64> {
+            let Some(value) = node.attribute(attribute) else {
+                return Ok(1.0);
+            };
+            let value = value
+                .parse::<f64>()
+                .map_err(|_| Error::Render("invalid opacity in the frozen native scene".into()))?;
+            if !(0.0..=1.0).contains(&value) {
+                return Err(Error::Render(
+                    "invalid opacity in the frozen native scene".into(),
+                ));
+            }
+            Ok(value)
+        };
+        let opacity = Self {
+            fill: coefficient("fill-opacity")?,
+            stroke: coefficient("stroke-opacity")?,
+            group: coefficient("opacity")?,
+        };
+        // The native vocabulary has explicit path paints, and independently
+        // composited groups. No inherited or CSS opacity is emitted.
+        if (node.tag_name().name() == "g" && (opacity.fill < 1.0 || opacity.stroke < 1.0))
+            || (node.tag_name().name() != "g" && opacity.group < 1.0)
+        {
+            return Err(Error::Render(
+                "unsupported opacity in the frozen native scene".into(),
+            ));
+        }
+        Ok(opacity)
+    }
+}
+
+/// Geometry normalization keeps the source's paint identities. usvg's opacity
+/// fields are binary32, so retain the original binary64 operands separately.
+pub(super) struct RasterScene {
+    tree: usvg::Tree,
+    opacities: Vec<Opacity>,
+    _opacity_storage: crate::operation::Scratch,
+}
+
+impl RasterScene {
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
+        let svg = std::str::from_utf8(bytes)
+            .map_err(|error| Error::Render(format!("invalid frozen SVG: {error}").into()))?;
+        let parse = |source: &str| {
+            usvg::Tree::from_str(source, &usvg::Options::default()).map_err(|error| {
+                Error::Render(format!("parse svg for png rasterization: {error}").into())
+            })
+        };
+        if !svg.contains("opacity=") {
+            return Ok(Self {
+                tree: parse(svg)?,
+                opacities: Vec::new(),
+                _opacity_storage: crate::operation::scratch(0)?,
+            });
+        }
+        let document = roxmltree::Document::parse(svg).map_err(|error| {
+            Error::Render(format!("parse native opacity operands: {error}").into())
+        })?;
+        let mut count = 0_usize;
+        for (index, node) in document.descendants().enumerate() {
+            if index % 64 == 0 {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::work(1)?;
+            if node
+                .attribute("id")
+                .is_some_and(|id| id.starts_with(OPACITY_ID))
+            {
+                return Err(Error::Render(
+                    "reserved raster paint identity in native SVG".into(),
+                ));
+            }
+            count += usize::from(Opacity::present(node));
+        }
+        if count == 0 {
+            return Ok(Self {
+                tree: parse(svg)?,
+                opacities: Vec::new(),
+                _opacity_storage: crate::operation::scratch(0)?,
+            });
+        }
+        let opacity_storage =
+            crate::operation::scratch(count as u128 * std::mem::size_of::<Opacity>() as u128)?;
+        let mut opacities = Vec::new();
+        opacities.try_reserve_exact(count).map_err(|error| {
+            Error::Render(format!("raster opacity reservation: {error}").into())
+        })?;
+        // Add stable identifiers only to paint-bearing nodes. This scratch
+        // document has identical geometry and paints to the frozen SVG; the
+        // immutable outlined bytes themselves are never modified.
+        let id_bytes = OPACITY_ID.len() + count.ilog10() as usize + 1 + " id=\"\"".len();
+        let capacity = count
+            .checked_mul(id_bytes)
+            .and_then(|extra| svg.len().checked_add(extra))
+            .ok_or_else(|| Error::Render("raster SVG identity storage overflow".into()))?;
+        let _normalized_storage = crate::operation::scratch(capacity as u128)?;
+        let mut normalized = String::new();
+        normalized.try_reserve_exact(capacity).map_err(|error| {
+            Error::Render(format!("raster SVG identity reservation: {error}").into())
+        })?;
+        let mut cursor = 0;
+        for (index, node) in document.descendants().enumerate() {
+            if index % 64 == 0 {
+                crate::operation::checkpoint()?;
+            }
+            crate::operation::work(1)?;
+            if !Opacity::present(node) {
+                continue;
+            }
+            let index = opacities.len();
+            opacities.push(Opacity::read(node)?);
+            if let Some(id) = node.attribute_node("id") {
+                let range = id.range_value();
+                normalized.push_str(&svg[cursor..range.start]);
+                write!(normalized, "{OPACITY_ID}{index}").expect("write to reserved string");
+                cursor = range.end;
+            } else {
+                let end = node.range().start + 1 + node.tag_name().name().len();
+                normalized.push_str(&svg[cursor..end]);
+                write!(normalized, " id=\"{OPACITY_ID}{index}\"")
+                    .expect("write to reserved string");
+                cursor = end;
+            }
+        }
+        normalized.push_str(&svg[cursor..]);
+        drop(document);
+        let tree = parse(&normalized)?;
+        Ok(Self {
+            tree,
+            opacities,
+            _opacity_storage: opacity_storage,
+        })
+    }
+
+    pub(super) fn size(&self) -> skia::Size {
+        self.tree.size()
+    }
+
+    fn opacity(&self, id: &str) -> Result<Opacity> {
+        let Some(index) = id.strip_prefix(OPACITY_ID) else {
+            return Ok(Opacity::default());
+        };
+        index
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| self.opacities.get(index).copied())
+            .ok_or_else(|| Error::Render("unknown raster paint identity".into()))
+    }
+}
 
 fn storage<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
     let mut result = Vec::new();
@@ -183,6 +361,7 @@ fn path(
     transform: skia::Transform,
     tile: &mut Tile,
     region: skia::IntRect,
+    opacity: Opacity,
 ) -> Result<()> {
     if !path.is_visible() {
         return Ok(());
@@ -202,18 +381,24 @@ fn path(
             let Some(stroke) = path.stroke() else {
                 continue;
             };
+            if opacity.stroke >= 1.0 && stroke.opacity().get() < 1.0 {
+                return Err(Error::Render("untracked native stroke opacity".into()));
+            }
             let (paint, color) = coverage_paint(stroke.paint(), antialias)?;
             crate::operation::work(area)?;
             samples.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
-            (color, stroke.opacity())
+            (color, opacity.stroke)
         } else {
             let Some(fill) = path.fill() else { continue };
+            if opacity.fill >= 1.0 && fill.opacity().get() < 1.0 {
+                return Err(Error::Render("untracked native fill opacity".into()));
+            }
             let (paint, color) = coverage_paint(fill.paint(), antialias)?;
             crate::operation::work(area)?;
             samples.fill_path(path.data(), &paint, fill_rule(fill.rule()), transform, None);
-            (color, fill.opacity())
+            (color, opacity.fill)
         };
-        tile.paint(region, &samples, color, f64::from(opacity.get()));
+        tile.paint(region, &samples, color, opacity);
     }
     Ok(())
 }
@@ -272,7 +457,12 @@ fn clip_mask(
     Ok(mask)
 }
 
-fn group(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> Result<()> {
+fn group(
+    scene: &RasterScene,
+    source: &usvg::Group,
+    transform: skia::Transform,
+    tile: &mut Tile,
+) -> Result<()> {
     if source.mask().is_some()
         || !source.filters().is_empty()
         || source.blend_mode() != usvg::BlendMode::Normal
@@ -281,11 +471,15 @@ fn group(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> R
             "unsupported group effect in the frozen native raster scene".into(),
         ));
     }
-    if !source.should_isolate() {
-        return children(source, transform, tile);
+    let opacity = scene.opacity(source.id())?.group;
+    if opacity >= 1.0 && source.opacity().get() < 1.0 {
+        return Err(Error::Render("untracked native group opacity".into()));
+    }
+    if !source.should_isolate() && opacity >= 1.0 {
+        return children(scene, source, transform, tile);
     }
     let mut layer = Tile::new(tile.region)?;
-    children(source, transform, &mut layer)?;
+    children(scene, source, transform, &mut layer)?;
     let area = tile.region.width() as usize * tile.region.height() as usize;
     let _mask_storage = crate::operation::scratch(if source.clip_path().is_some() {
         area as u128
@@ -303,11 +497,16 @@ fn group(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> R
         })
         .transpose()?;
     crate::operation::work(area)?;
-    tile.composite(&layer, mask.as_ref(), f64::from(source.opacity().get()));
+    tile.composite(&layer, mask.as_ref(), opacity);
     Ok(())
 }
 
-fn children(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -> Result<()> {
+fn children(
+    scene: &RasterScene,
+    source: &usvg::Group,
+    transform: skia::Transform,
+    tile: &mut Tile,
+) -> Result<()> {
     for (index, node) in source.children().iter().enumerate() {
         if index % 64 == 0 {
             crate::operation::checkpoint()?;
@@ -317,8 +516,10 @@ fn children(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -
             continue;
         };
         match node {
-            usvg::Node::Path(value) => path(value, transform, tile, region)?,
-            usvg::Node::Group(value) => group(value, transform, tile)?,
+            usvg::Node::Path(value) => {
+                path(value, transform, tile, region, scene.opacity(value.id())?)?;
+            }
+            usvg::Node::Group(value) => group(scene, value, transform, tile)?,
             _ => {
                 return Err(Error::Render(
                     "raster publication requires the outlined native scene".into(),
@@ -335,7 +536,22 @@ fn children(source: &usvg::Group, transform: skia::Transform, tile: &mut Tile) -
     reason = "final straight samples are clamped and rounded to the complete byte range"
 )]
 fn rgba8(pixel: Pixel) -> [u8; 4] {
-    let sample = |value: f64| (value.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
+    let sample = |value: f64| {
+        let value = value.clamp(0.0, 1.0);
+        let scaled = value * 255.0;
+        let mut rounded = scaled.round_ties_even();
+        if scaled.fract().to_bits() == 0.5_f64.to_bits() {
+            // A rounded multiply can create a false tie. The fused residual
+            // recovers which side of the half-byte the represented value lies.
+            let residual = value.mul_add(255.0, -scaled);
+            if residual < 0.0 {
+                rounded = scaled.floor();
+            } else if residual > 0.0 {
+                rounded = scaled.ceil();
+            }
+        }
+        rounded as u8
+    };
     let alpha = sample(pixel[3]);
     if alpha == 0 {
         [0; 4]
@@ -352,7 +568,7 @@ fn rgba8(pixel: Pixel) -> [u8; 4] {
 /// Tile-local premultiplied binary64 compositing bounds working storage by
 /// the actual tile and isolated-group depth, rather than the entire page.
 pub(super) fn render(
-    tree: &usvg::Tree,
+    scene: &RasterScene,
     transform: skia::Transform,
     size: skia::IntSize,
 ) -> Result<Vec<u8>> {
@@ -374,7 +590,7 @@ pub(super) fn render(
             )
             .expect("nonempty raster tile");
             let mut tile = Tile::new(region)?;
-            children(tree.root(), transform, &mut tile)?;
+            children(scene, scene.tree.root(), transform, &mut tile)?;
             let span = region.width() as usize;
             crate::operation::work(tile.pixels.len())?;
             for (row, pixels) in tile.pixels.chunks_exact(span).enumerate() {
@@ -408,10 +624,16 @@ mod tests {
           </g>
           <rect x="340" y="2" width="40" height="16" fill="#B43214" fill-opacity="0.5"/>
           <rect x="350" y="2" width="40" height="16" fill="#B43214" fill-opacity="0.5"/>
+          <g id="precise" opacity="0.49999999999999994">
+            <rect x="400" y="2" width="20" height="16" fill="#B43214"/>
+            <rect x="405" y="2" width="20" height="16" fill="#B43214"/>
+          </g>
+          <rect x="440" y="2" width="20" height="16" fill="#B43214" fill-opacity="0.49999999999999994"/>
+          <path d="M 480 2 L 480 18" fill="none" stroke="#B43214" stroke-width="8" stroke-opacity="0.49999999999999994"/>
         </svg>"##;
-        let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap();
+        let scene = RasterScene::parse(svg.as_bytes()).unwrap();
         let pixels = render(
-            &tree,
+            &scene,
             skia::Transform::identity(),
             skia::IntSize::from_wh(520, 20).unwrap(),
         )
@@ -423,5 +645,17 @@ mod tests {
         assert_eq!(at(280), &[0, 0, 0, 0]);
         assert_eq!(at(345), &[180, 50, 20, 128]);
         assert_eq!(at(355), &[180, 50, 20, 191]);
+        assert_eq!(at(412), &[180, 50, 20, 127]);
+        assert_eq!(at(450), &[180, 50, 20, 127]);
+        assert_eq!(at(480), &[180, 50, 20, 127]);
+    }
+
+    #[test]
+    fn final_sampling_disambiguates_a_rounded_half_byte() {
+        // This represented alpha is just below 1.5/255, although the
+        // ordinary binary64 multiply rounds its product to exactly 1.5.
+        let alpha = 1.5 / 255.0;
+        assert_eq!(rgba8([alpha, alpha, alpha, alpha]), [255, 255, 255, 1]);
+        assert_eq!(rgba8([0.5, 0.5, 0.5, 0.5]), [255, 255, 255, 128]);
     }
 }

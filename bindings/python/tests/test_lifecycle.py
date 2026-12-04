@@ -3,6 +3,7 @@
 import asyncio
 from contextvars import copy_context
 import gc
+import math
 from pathlib import Path
 import struct
 import weakref
@@ -226,6 +227,19 @@ def test_physical_root_preserves_original_request_and_exact_sampling(tmp_path):
     assert struct.unpack(">II", (tmp_path / "width.png").read_bytes()[16:24]) == (700, 1000)
     plot.size(769, 288, unit="pt").png(tmp_path / "points", dpi=180)
     assert struct.unpack(">II", (tmp_path / "points.png").read_bytes()[16:24]) == (1923, 720)
+
+    # Both sides of an exact half-pixel boundary must survive Python and
+    # native option binding all the way to the device's integer sampling.
+    plot.size(800, 600)
+    for owner in (plot, Canvas.grid(1, 1).panel(0, 0, plot).size(800, 600), plot.render()):
+        for option, tie in (("scale", 1.015625), ("dpi", 97.5)):
+            for value, expected in ((math.nextafter(tie, 0.), 812), (tie, 813)):
+                owner.png(tmp_path / "tie", **{option: value})
+                assert struct.unpack(">II", (tmp_path / "tie.png").read_bytes()[16:24]) == (expected, 609)
+    too_wide = plot.size(32769, 600).render()
+    with pytest.raises(RenderError, match="png scale must be positive"):
+        too_wide.png(tmp_path / "invalid-scale", scale=0.)
+    assert not (tmp_path / "invalid-scale.png").exists()
 
     with pytest.raises(TypeError):
         plot.size(640.5, 480)

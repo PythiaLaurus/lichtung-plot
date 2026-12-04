@@ -132,7 +132,10 @@ fn frozen_publication_checks_cancellation_at_install_and_retries() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("result.svg");
     fs::write(&path, "previous").unwrap();
-    let output = plot().render().unwrap();
+    let figure = plot()
+        .point_alpha(lichtung_plot::scales::AlphaEncoding::fixed(1.0).unwrap())
+        .unwrap();
+    let output = figure.render().unwrap();
 
     let token = CancelToken::new();
     let at_install = Arc::new(AtomicBool::new(false));
@@ -169,7 +172,7 @@ fn frozen_publication_checks_cancellation_at_install_and_retries() {
 
     // A budget refusal on first outline derivation must not be cached on the
     // frozen output. Re-use a fresh scene to exercise that path.
-    let fresh = plot().render().unwrap();
+    let fresh = figure.render().unwrap();
     let refused =
         fresh.svg_with_operation(&path, &OperationOptions::default().memory_limit_bytes(1));
     assert!(matches!(refused, Err(Error::Render(_))));
@@ -179,8 +182,8 @@ fn frozen_publication_checks_cancellation_at_install_and_retries() {
     output.svg(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), first);
 
-    // With the outline already retained, the target RGBA buffer is the first
-    // charged PNG allocation. A real resource refusal precedes staging.
+    // With the outline already retained and opaque paints, the target RGBA
+    // buffer is the first charged PNG allocation. Refusal precedes staging.
     let png = directory.path().join("result.png");
     let raw = 800 * 600 * 4;
     let refused = fresh.png_preview_with_operation(

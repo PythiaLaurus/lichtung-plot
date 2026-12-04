@@ -19,10 +19,10 @@ pub(crate) enum Terminal {
 
 impl Terminal {
     pub(crate) fn png(
-        dpi: Option<f32>,
+        dpi: Option<f64>,
         width: Option<u32>,
         height: Option<u32>,
-        scale: Option<f32>,
+        scale: Option<f64>,
         compression: &str,
     ) -> PyResult<Self> {
         let sizing = match (dpi, width, height, scale) {
@@ -223,10 +223,10 @@ impl PyOutput {
     fn png(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
-        dpi: Option<f32>,
+        dpi: Option<f64>,
         width: Option<u32>,
         height: Option<u32>,
-        scale: Option<f32>,
+        scale: Option<f64>,
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
         memory_limit_bytes: Option<u64>,

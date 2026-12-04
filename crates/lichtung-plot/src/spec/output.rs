@@ -25,9 +25,9 @@ pub enum PngSizing {
     Source,
     /// Render at a print-oriented DPI, treating SVG CSS pixels as 96 DPI.
     /// Also writes matching DPI metadata to the PNG file.
-    Dpi(f32),
+    Dpi(f64),
     /// Multiply SVG canvas width and height by this scale factor.
-    Scale(f32),
+    Scale(f64),
     /// Set the output width in pixels and preserve aspect ratio.
     Width(u32),
     /// Set the output height in pixels and preserve aspect ratio.

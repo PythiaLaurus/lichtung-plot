@@ -40,7 +40,9 @@ def test_current_operation_options_and_frozen_retry(tmp_path):
         assert error.value.diagnostic.details.resource is BudgetResource.WORK
         assert not (tmp_path / "too-little.svg").exists()
 
-    output = plot.render()
+    # An opaque frozen scene needs no separate precision paint operands;
+    # its first native sample allocation is exactly the complete RGBA buffer.
+    output = plot.copy().point_alpha(fixed=1.).render()
     destination = tmp_path / "out.svg"
     destination.write_bytes(b"previous")
     with pytest.raises(CancelledError):

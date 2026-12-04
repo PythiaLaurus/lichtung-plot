@@ -58,7 +58,16 @@ fn svg_keeps_full_alpha_and_png_samples_it_at_the_device_boundary() {
         NumericValues::new("y", [0.83, 1.83, 1.33, 1.33]),
     )
     .point_alpha(lichtung_plot::scales::AlphaEncoding::observations(
-        lichtung_plot::scales::AlphaValues::new("alpha", [0.5, 128.0 / 255.0, 0.5, 0.5]).unwrap(),
+        lichtung_plot::scales::AlphaValues::new(
+            "alpha",
+            [
+                f64::from_bits(0.5_f64.to_bits() - 1),
+                128.0 / 255.0,
+                0.5,
+                0.5,
+            ],
+        )
+        .unwrap(),
     ))
     .unwrap()
     .hide_point_outline()
@@ -74,7 +83,11 @@ fn svg_keeps_full_alpha_and_png_samples_it_at_the_device_boundary() {
     output.svg_preserve_text(&svg_path).unwrap();
     output.png_preview(&png_path).unwrap();
     let svg = std::fs::read_to_string(svg_path).unwrap();
-    assert_eq!(svg.matches("fill-opacity=\"0.5\"").count(), 3);
+    assert_eq!(svg.matches("fill-opacity=\"0.5\"").count(), 2);
+    assert_eq!(
+        svg.matches("fill-opacity=\"0.49999999999999994\"").count(),
+        1
+    );
     assert_eq!(
         svg.matches("fill-opacity=\"0.5019607843137255\"").count(),
         1
@@ -90,6 +103,6 @@ fn svg_keeps_full_alpha_and_png_samples_it_at_the_device_boundary() {
             reason = "the actual point centers lie within the positive raster viewport"
         )]
         let pixel = png.pixel(x.floor() as u32, y.floor() as u32).unwrap();
-        assert_eq!(pixel.alpha(), if index < 2 { 128 } else { 191 });
+        assert_eq!(pixel.alpha(), [127, 128, 191, 191][index]);
     }
 }

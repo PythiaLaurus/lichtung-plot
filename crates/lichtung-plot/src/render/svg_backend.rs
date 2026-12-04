@@ -1102,10 +1102,9 @@ pub(crate) fn rasterize_svg_bytes_to_png(
         ));
     }
     crate::operation::checkpoint()?;
-    let tree = resvg::usvg::Tree::from_data(svg_data, &resvg::usvg::Options::default())
-        .map_err(|e| Error::Render(format!("parse svg for png rasterization: {e}").into()))?;
+    let scene = super::raster::RasterScene::parse(svg_data)?;
     crate::operation::checkpoint()?;
-    let source_size = tree.size();
+    let source_size = scene.size();
     let (width, height) = plan.source.dimensions()?;
     // The SVG reader stores lengths in binary32 and converts physical units
     // there. Check against the canonical viewport at its native precision;
@@ -1121,7 +1120,7 @@ pub(crate) fn rasterize_svg_bytes_to_png(
     }
     let transform = png_transform(source_size, plan.target_size);
 
-    let samples = super::raster::render(&tree, transform, plan.target_size)?;
+    let samples = super::raster::render(&scene, transform, plan.target_size)?;
     encode_png(
         &samples,
         plan.target_size,
@@ -1150,13 +1149,12 @@ impl PngTargetPlan {
     ) -> Result<Self, Error> {
         #[cfg(test)]
         PNG_TARGET_PLAN_CALLS.with(|calls| calls.set(calls.get() + 1));
-        validate_png_options(options)?;
         let (width, height) = source.raster_dimensions(options.sizing)?;
         crate::scene::validate_png_target_dimensions(width, height)?;
         let target_size = resvg::tiny_skia::IntSize::from_wh(width, height)
             .ok_or_else(|| Error::Render("computed zero-sized png output".into()))?;
         let dpi = match options.sizing {
-            PngSizing::Dpi(dpi) => Some(dpi_to_pixels_per_meter(dpi)?),
+            PngSizing::Dpi(dpi) => Some(crate::layout::dpi_to_pixels_per_meter(dpi)?),
             _ => None,
         };
         Ok(Self {
@@ -1167,11 +1165,11 @@ impl PngTargetPlan {
     }
 }
 
-fn validate_png_options(options: &PngOptions) -> Result<(), Error> {
+pub(crate) fn validate_png_options(options: &PngOptions) -> Result<(), Error> {
     match options.sizing {
         PngSizing::Source => Ok(()),
-        PngSizing::Dpi(dpi) => ensure_positive_finite(f64::from(dpi), "png dpi"),
-        PngSizing::Scale(scale) => ensure_positive_finite(f64::from(scale), "png scale"),
+        PngSizing::Dpi(dpi) => ensure_positive_finite(dpi, "png dpi"),
+        PngSizing::Scale(scale) => ensure_positive_finite(scale, "png scale"),
         PngSizing::Width(width) => ensure_positive_dimension(width, "png width"),
         PngSizing::Height(height) => ensure_positive_dimension(height, "png height"),
     }
@@ -1302,32 +1300,6 @@ fn map_png_compression(compression: PngCompression) -> png::Compression {
         PngCompression::Balanced => png::Compression::Balanced,
         PngCompression::High => png::Compression::High,
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "DPI metadata is range-checked before rounding to PNG pixels-per-meter"
-)]
-fn dpi_to_pixels_per_meter(dpi: f32) -> Result<u32, Error> {
-    let pixels_per_meter = f64::from(dpi) / 0.0254;
-    if !(pixels_per_meter.is_finite() && pixels_per_meter > 0.0) {
-        return Err(Error::Render(
-            format!("png dpi must be positive and finite; got {dpi}").into(),
-        ));
-    }
-    let pixels_per_meter = pixels_per_meter.round();
-    if pixels_per_meter < 1.0 {
-        return Err(Error::Render(
-            format!("png dpi is too small to encode: {dpi}").into(),
-        ));
-    }
-    if pixels_per_meter > f64::from(u32::MAX) {
-        return Err(Error::Render(
-            format!("png dpi is too large to encode: {dpi}").into(),
-        ));
-    }
-    Ok(pixels_per_meter as u32)
 }
 
 /// SVG-backed `Backend` implementation.

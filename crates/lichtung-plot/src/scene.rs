@@ -107,6 +107,7 @@ impl RenderedScene {
         options: &PngOptions,
         parser_limit: usize,
     ) -> Result<Vec<u8>, Error> {
+        crate::render::svg_backend::validate_png_options(options)?;
         self.validate_png_source_limits()?;
         let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options)?;
         let outlined = if let Some(bytes) = self.outlined_svg.get() {
@@ -240,6 +241,15 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("scene dimensions"));
+        let invalid = PngOptions {
+            sizing: crate::output::PngSizing::Scale(0.0),
+            ..PngOptions::default()
+        };
+        assert!(direct_scene(MAX_EXPORT_DIMENSION + 1, 1, 1)
+            .png_bytes(&invalid)
+            .unwrap_err()
+            .to_string()
+            .contains("png scale must be positive"));
         assert!(direct_scene(10_000, 10_000, 1)
             .validate_png_source_limits()
             .is_ok());
