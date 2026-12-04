@@ -9,6 +9,7 @@ use crate::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum FeedbackKind {
     AxisGutter,
+    AxisHorizontalEnvelope,
     SharedAlignment,
     OwnedInk,
     // The cell width and content height are one quantized, replaceable parent
@@ -689,17 +690,7 @@ impl FeedbackRound {
     }
 
     pub(crate) fn insets_quanta(&self, target: &ComponentAddress, kind: FeedbackKind) -> [i64; 4] {
-        let index = find_index(&self.state.consumed, |entry| {
-            entry.target == *target
-                && entry.kind == kind
-                && matches!(entry.value, FeedbackValue::Insets(_))
-        });
-        index.map_or([0; 4], |index| {
-            let FeedbackValue::Insets(values) = self.state.consumed[index].value else {
-                unreachable!("matched inset feedback")
-            };
-            values
-        })
+        Self::read_insets(&self.state.consumed, target, kind)
     }
 
     #[expect(
@@ -707,17 +698,78 @@ impl FeedbackRound {
         reason = "legacy pixel adapters consume exact-root-bounded layout quanta"
     )]
     pub(crate) fn next_insets(&self, target: &ComponentAddress, kind: FeedbackKind) -> [f64; 4] {
-        let index = find_index(&self.state.next, |entry| {
+        Self::read_insets(&self.state.next, target, kind).map(|value| value as f64 / 1024.0)
+    }
+
+    fn read_insets(
+        entries: &[FeedbackEntry],
+        target: &ComponentAddress,
+        kind: FeedbackKind,
+    ) -> [i64; 4] {
+        let index = find_index(entries, |entry| {
             entry.target == *target
                 && entry.kind == kind
                 && matches!(entry.value, FeedbackValue::Insets(_))
         });
-        index.map_or([0.0; 4], |index| {
-            let FeedbackValue::Insets(values) = self.state.next[index].value else {
+        index.map_or([0; 4], |index| {
+            let FeedbackValue::Insets(values) = entries[index].value else {
                 unreachable!("matched inset feedback")
             };
-            values.map(|value| value as f64 / 1024.0)
+            values
         })
+    }
+
+    fn axis_allocation(entries: &[FeedbackEntry], target: &ComponentAddress) -> [i64; 4] {
+        let measured = Self::read_insets(entries, target, FeedbackKind::AxisGutter);
+        let envelope = Self::read_insets(entries, target, FeedbackKind::AxisHorizontalEnvelope);
+        std::array::from_fn(|side| measured[side].max(envelope[side]))
+    }
+
+    pub(crate) fn assigned_axis_gutters_quanta(&self, target: &ComponentAddress) -> [i64; 4] {
+        Self::axis_allocation(&self.state.consumed, target)
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "axis allocation is root-bounded"
+    )]
+    pub(crate) fn assigned_axis_gutters(&self, target: &ComponentAddress) -> [f64; 4] {
+        self.assigned_axis_gutters_quanta(target)
+            .map(|value| value as f64 / 1024.0)
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "axis allocation is root-bounded"
+    )]
+    pub(crate) fn next_axis_gutters(&self, target: &ComponentAddress) -> [f64; 4] {
+        Self::axis_allocation(&self.state.next, target).map(|value| value as f64 / 1024.0)
+    }
+
+    /// Publish the current measured gutter separately from the horizontal band
+    /// already admitted at this fixed width. Automatic height derives from the
+    /// remaining body width, so contracting that band can reselect a wider
+    /// vertical tick set and cause a feedback cycle. Both requests consume the
+    /// same band once; a separate OwnedInk reserve remains additional.
+    pub(crate) fn request_axis_gutters(
+        &mut self,
+        source: &ComponentAddress,
+        target: &ComponentAddress,
+        values: [f64; 4],
+        automatic_height: bool,
+    ) -> Result<Option<FeedbackRequestId>, Error> {
+        let measured = self.request_insets(source, target, FeedbackKind::AxisGutter, values)?;
+        if automatic_height {
+            let envelope = self.request_insets(
+                source,
+                target,
+                FeedbackKind::AxisHorizontalEnvelope,
+                [values[0], values[1], 0.0, 0.0],
+            )?;
+            Ok(measured.or(envelope))
+        } else {
+            Ok(measured)
+        }
     }
 
     pub(crate) fn request_insets(
@@ -730,6 +782,7 @@ impl FeedbackRound {
         if !matches!(
             kind,
             FeedbackKind::AxisGutter
+                | FeedbackKind::AxisHorizontalEnvelope
                 | FeedbackKind::SharedAlignment
                 | FeedbackKind::OwnedInk
                 | FeedbackKind::ContentHeight
@@ -747,7 +800,12 @@ impl FeedbackRound {
             }
             *output = LayoutScalar::from_css_pixels(value, SpatialRounding::Ceil)?.0;
         }
-        if matches!(kind, FeedbackKind::SharedAlignment | FeedbackKind::OwnedInk) {
+        if matches!(
+            kind,
+            FeedbackKind::SharedAlignment
+                | FeedbackKind::OwnedInk
+                | FeedbackKind::AxisHorizontalEnvelope
+        ) {
             if let Some(index) = find_index(&self.state.next, |entry| {
                 entry.target == *target && entry.kind == kind
             }) {

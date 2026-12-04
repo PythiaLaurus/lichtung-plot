@@ -113,15 +113,10 @@ impl HeightInputs {
         let source = registered.source;
         let child =
             ComponentAddress::root().child(AddressRole::CanvasCell, owner.leaf_slot_index())?;
-        let mut own_insets = [[0; 4]; 2];
-        for (target, kind) in own_insets
-            .iter_mut()
-            .zip([FeedbackKind::AxisGutter, FeedbackKind::OwnedInk])
-        {
-            for (target, value) in target.iter_mut().zip(round.insets(&child, kind)) {
-                *target = crate::layout::kernel::nearest_spatial_quanta(value)?;
-            }
-        }
+        let own_insets = [
+            round.assigned_axis_gutters_quanta(&child),
+            round.insets_quanta(&child, FeedbackKind::OwnedInk),
+        ];
 
         let use_kind = if crate::orchestrator::registration::legend_policy(source, Some(registered))
             == crate::guides::LegendPolicy::Hidden
@@ -308,7 +303,7 @@ pub(super) fn measured_preference(
             )?);
         }
     }
-    let gutters = round.insets(owner, FeedbackKind::AxisGutter);
+    let gutters = round.assigned_axis_gutters(owner);
     let ink = round.insets(owner, FeedbackKind::OwnedInk);
     crate::layout::kernel::required_length(
         height + gutters[2] + gutters[3] + ink[2] + ink[3] + local_text_height,
@@ -530,7 +525,7 @@ pub(super) fn grid_gutters(
             u32::try_from(index)
                 .map_err(|_| Error::Render("Canvas content address overflow".into()))?,
         )?;
-        let [left, right, bottom, top] = round.insets(&owner, FeedbackKind::AxisGutter);
+        let [left, right, bottom, top] = round.assigned_axis_gutters(&owner);
         let ink = round.insets(&owner, FeedbackKind::OwnedInk);
         gutters.push((
             index / source.columns,
@@ -629,7 +624,7 @@ pub(super) fn measure(
             u32::try_from(index)
                 .map_err(|_| Error::Render("Canvas content address overflow".into()))?,
         )?;
-        let [left, right, bottom, top] = round.insets(&owner, FeedbackKind::AxisGutter);
+        let [left, right, bottom, top] = round.assigned_axis_gutters(&owner);
         let ink = round.insets(&owner, FeedbackKind::OwnedInk);
         gutters.push((
             index / source.columns,

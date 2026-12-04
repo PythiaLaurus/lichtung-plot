@@ -20,6 +20,21 @@ def text_values(root):
     return ["".join(node.itertext()) for node in root.iter(f"{SVG}text")]
 
 
+def assert_automatic_height(owner, natural, width):
+    # Width-only and bounded-width requests keep automatic height. These
+    # inputs also exercise widths near a change in numeric tick selection.
+    natural_width = int(natural.width)
+    for sized in (owner.copy().width(natural_width), owner.copy().max_width(natural_width)):
+        output = sized.render()
+        assert (output.width, output.height) == (natural.width, natural.height)
+    output = owner.copy().width(width).render()
+    assert output.width == width and output.height > 0
+    bounded = owner.copy().max_width(width).render()
+    assert 0 < bounded.width <= width and bounded.height > 0
+    explicit = owner.copy().size(1200, 1000).render()
+    assert (explicit.width, explicit.height) == (1200, 1000)
+
+
 def panel_marks(root, levels):
     # Actual panel surfaces, in the native first-observed row-major facet order.
     # No fixed coordinates or generated field/clip IDs enter the expectation.
@@ -163,9 +178,10 @@ def test_supplied_histogram_errors_axis_names_and_snapshots(tmp_path):
     assert tuple(captured.get_bins().bin_height) == (0.25,) * 3
     assert tuple(captured.get_kde().get_precomputed()[0]) == (0., 1., 2., 3., 4.)
     path = tmp_path / "supplied-names"
-    plot.svg(path, preserve_text=True)
+    output = plot.svg(path, preserve_text=True)
     texts = text_values(scene(path))
     assert "Displayed X" in texts and "Displayed Y" in texts
+    assert_automatic_height(plot, output, 693)
     with pytest.raises(lp.DataError, match="declared statistic"):
         plot.copy().stat("count").preflight()
     with pytest.raises(lp.DataError, match="density bin heights"):
@@ -430,9 +446,11 @@ def test_histogram_native_science_per_call_budget_and_panel_identity():
     table = pd.DataFrame({"value": [1., 11., 2., 12.], "panel": ["a", "b", "a", "b"]})
     plot = lp.histogram(table, samples="value").bins(count=1).source_rows([10, 20, 30, 40])
     canvas = lp.Canvas.grid(1, 2).panel(0, 1, plot)
-    canvas_entry, = canvas.render_with_results().results
+    combined = canvas.render_with_results()
+    canvas_entry, = combined.results
     assert canvas_entry.panel == lp.layout.PanelPath.root().panel(0, 1)
     assert canvas_entry.layers == (canvas.element_ref(lp.elements.LayerSlot.PRIMARY, panel=canvas_entry.panel),)
+    assert_automatic_height(canvas, combined.output, 744)
     plot.facet_column("panel")
     panel = lp.layout.PanelPath.root().facet(lp.layout.FacetCell.single("b"))
     standalone = plot.stat_result(panel=panel)
@@ -537,6 +555,7 @@ def test_fit_result_uses_actual_prediction_and_original_observation_domains(tmp_
     same = plot.render_with_results()
     actual = same.results[0].value
     assert list(actual.groups()[0].predictions.fitted) == list(pred.fitted)
+    assert_automatic_height(plot, same.output, 687)
     plot.svg(tmp_path / "plain-fit", preserve_text=True)
     same.output.svg(tmp_path / "same-fit", preserve_text=True)
     assert (tmp_path / "plain-fit.svg").read_bytes() == (tmp_path / "same-fit.svg").read_bytes()

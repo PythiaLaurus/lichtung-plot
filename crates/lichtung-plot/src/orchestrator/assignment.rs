@@ -121,7 +121,7 @@ impl ParentInsets {
     ) -> Self {
         use crate::layout::kernel::FeedbackKind;
         Self {
-            axis_gutter: round.insets_quanta(address, FeedbackKind::AxisGutter),
+            axis_gutter: round.assigned_axis_gutters_quanta(address),
             owned_ink: round.insets_quanta(address, FeedbackKind::OwnedInk),
             shared_alignment: round.insets_quanta(address, FeedbackKind::SharedAlignment),
         }

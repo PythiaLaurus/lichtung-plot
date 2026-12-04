@@ -141,6 +141,35 @@ fn feedback_cycles_exhaustion_and_unchanged_misses_never_finalize() {
 }
 
 #[test]
+fn automatic_axis_allocation_retains_only_the_measured_horizontal_band() {
+    let owner = ComponentAddress::root();
+    for automatic_height in [false, true] {
+        let mut first = FeedbackRound::new(None, 0).unwrap();
+        first
+            .request_axis_gutters(&owner, &owner, [90., 10., 20., 5.], automatic_height)
+            .unwrap();
+        let first = first.finish();
+        let mut second = FeedbackRound::new(Some(&first), 1).unwrap();
+        second
+            .request_axis_gutters(&owner, &owner, [81., 12., 18., 4.], automatic_height)
+            .unwrap();
+        let next = second.next_axis_gutters(&owner);
+        let expected = [if automatic_height { 90. } else { 81. }, 12., 18., 4.];
+        assert_eq!(next.map(f64::to_bits), expected.map(f64::to_bits));
+        let second = second.finish();
+        let third = FeedbackRound::new(Some(&second), 2).unwrap();
+        assert_eq!(
+            third.insets_quanta(&owner, FeedbackKind::AxisGutter),
+            [81 * 1024, 12 * 1024, 18 * 1024, 4 * 1024]
+        );
+        assert_eq!(
+            third.assigned_axis_gutters(&owner).map(f64::to_bits),
+            next.map(f64::to_bits)
+        );
+    }
+}
+
+#[test]
 fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
     for request in [
         RootRequest::Natural,

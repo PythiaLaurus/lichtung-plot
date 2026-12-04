@@ -483,7 +483,7 @@ pub(crate) fn plot_size(
         0.0
     })?;
     let owner = ComponentAddress::root().child(crate::layout::AddressRole::PlotBody, 0)?;
-    let gutters = round.insets(&owner, FeedbackKind::AxisGutter);
+    let gutters = round.assigned_axis_gutters(&owner);
     let ink = round.insets(&owner, FeedbackKind::OwnedInk);
     let left = if gutters[0] > 0.0 {
         gutters[0]

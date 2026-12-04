@@ -221,8 +221,7 @@ pub(super) fn native_parent(
             AddressRole::FacetCell,
             u32::try_from(index).map_err(|_| Error::Render("facet address overflowed".into()))?,
         )?;
-        let [left, right, bottom, top] =
-            super::tracks::cell_gutters(round, &address, content_sizing);
+        let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
         let registered = &root.plots[index];
         let measured = super::rendering::strip_requirement(
             probes[index]
@@ -440,32 +439,22 @@ pub(super) fn native_parent(
         round.begin_owner(&address)?;
         round.observe_box(cell)?;
         round.observe_layout(&result.result.layout)?;
-        let measured = round.request_insets(
+        let measured = round.request_axis_gutters(
             &address,
             &address,
-            FeedbackKind::AxisGutter,
             [
                 requirement.left,
                 requirement.right,
                 requirement.bottom,
                 requirement.top,
             ],
+            content_sizing,
         )?;
-        let envelope = if content_sizing {
-            round.request_insets(
-                &address,
-                &address,
-                FeedbackKind::OwnedInk,
-                [requirement.left, requirement.right, 0.0, 0.0],
-            )?
-        } else {
-            None
-        };
-        if measured.is_some() || envelope.is_some() {
+        if measured.is_some() {
             round.miss(
                 &address,
                 FitKind::Tick,
-                &[measured, envelope],
+                &[measured],
                 "facet cell requires measured decoration gutters",
             )?;
         }

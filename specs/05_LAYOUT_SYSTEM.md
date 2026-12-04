@@ -916,20 +916,22 @@ Only these named consequences transfer:
 | Consequence | Update |
 | --- | --- |
 | Axis gutter | Actual complete thickness replaces estimate |
+| Axis horizontal envelope | Automatic-height panel/track retains the coordinatewise maximum of its measured left/right gutter band |
 | Shared alignment | Coordinatewise maxima of nonnegative member leading/trailing panel-to-cell extents raise corresponding tracks |
 | Owned ink | Nearest containing sequence/Grid gains outward reserves by coordinatewise max with already consumed cumulative reserves, applied once |
 | Automatic domain | Union prepared base, prior cumulative envelope and new source-backed request; exact-domain changes are terminal |
 | ContentHeight | Replace the scoped guided-cell measured height, including contraction; never cumulative ink or width reselection |
 
-For automatic-height facet grids, the horizontal decoration bands also retain
-the cumulative actual measured left/right extents, using Owned ink at the
-corresponding FacetGrid cell. The selected axis gutter continues to record its
+For automatic-height single plots, Canvas tracks and facet grids, the horizontal
+decoration bands retain the cumulative actual measured left/right extents at
+their corresponding owner. The selected axis gutter continues to record its
 actual thickness. Allocation takes the componentwise maximum of the two; the
-band is reserved only once. Otherwise a wider vertical tick set selected at
-a taller height could narrow the column, reduce the preferred row height, and
-then alternate with a narrower tick set. The larger already measured band is
-legitimate grid space even when the final axis ink is narrower. This policy does
-not lock a tick set, borrow a failed plan, or affect exact-height facet sizing.
+band is reserved only once. Independent Owned ink reserves are additional.
+Otherwise a wider vertical tick set selected at a taller height could narrow
+the remaining body, reduce the preferred row height, and then alternate with a
+narrower tick set. The larger already measured band is legitimate space even
+when the final axis ink is narrower. This policy does not lock a tick set,
+borrow a failed plan, or affect exact-height sizing.
 
 Requests name source,target,kind and resolvable predicate; conflicting nonaggregating
 identities are internal errors. Shared guide merging is preparation, not feedback.

@@ -2616,7 +2616,7 @@ impl Canvas {
                 u32::try_from(index)
                     .map_err(|_| Error::Render("canvas grid address overflowed".into()))?,
             )?;
-            let [left, right, bottom, top] = round.insets(&address, FeedbackKind::AxisGutter);
+            let [left, right, bottom, top] = round.assigned_axis_gutters(&address);
             let owned = round.insets(&address, FeedbackKind::OwnedInk);
             let top = top + owned[3];
             requirements.push((
@@ -2913,16 +2913,16 @@ impl Canvas {
                     .map_err(|_| Error::Render("canvas grid address overflowed".into()))?,
             )?;
             round.observe_box(cells[index].expect("measured owner assignment"))?;
-            if let Some(request) = round.request_insets(
+            if let Some(request) = round.request_axis_gutters(
                 &address,
                 &address,
-                crate::layout::kernel::FeedbackKind::AxisGutter,
                 [
                     requirement.left,
                     requirement.right,
                     requirement.bottom,
                     requirement.top,
                 ],
+                content_sizing,
             )? {
                 round.miss(
                     &address,

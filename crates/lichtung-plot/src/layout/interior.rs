@@ -602,29 +602,6 @@ pub(crate) fn merge_mark_domain_expansions(
     existing
 }
 
-/// Insets use the existing spatial quantization and operation-owned feedback.
-/// Requests replace stale effects through FeedbackRound. Adapters do not own
-/// retry loops or root alternatives.
-pub(crate) enum InteriorReserveRequest {
-    AxisGutter([f64; 4]),
-    OwnedInk([f64; 4]),
-}
-
-impl InteriorReserveRequest {
-    pub(crate) fn submit(
-        self,
-        round: &mut FeedbackRound,
-        source: &ComponentAddress,
-        target: &ComponentAddress,
-    ) -> Result<Option<FeedbackRequestId>, Error> {
-        let (kind, insets) = match self {
-            Self::AxisGutter(insets) => (FeedbackKind::AxisGutter, insets),
-            Self::OwnedInk(insets) => (FeedbackKind::OwnedInk, insets),
-        };
-        round.request_insets(source, target, kind, insets)
-    }
-}
-
 /// One selected immutable mark scene and its canonical painted geometry.
 #[derive(Debug)]
 pub(crate) struct SelectedMarkPlan {

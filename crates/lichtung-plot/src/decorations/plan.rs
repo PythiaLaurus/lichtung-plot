@@ -6,7 +6,7 @@ use crate::decorations::legend::discrete::scoped::{GuideAllocation, GuideConsump
 use crate::decorations::legend::discrete::GuideSlot;
 use crate::decorations::legend::{GuidePlacement, Legend, LegendBox};
 use crate::layout::fit::{FitFailure, FitScope};
-use crate::layout::interior::{ClearanceAxis, DomainExpansion, InteriorReserveRequest};
+use crate::layout::interior::{ClearanceAxis, DomainExpansion};
 use crate::layout::kernel::{FeedbackKind, FeedbackRound, FitKind, FrameRequirements};
 use crate::layout::AddressRole;
 use crate::layout::ComponentAddress;
@@ -467,7 +467,7 @@ pub(crate) fn plan_plot(
                 &discrete_guide.expect("contributing panel guide").owner,
                 scope.ordinal,
             );
-            let gutters = round.insets(address, FeedbackKind::AxisGutter);
+            let gutters = round.assigned_axis_gutters(address);
             let ink = round.insets(address, FeedbackKind::OwnedInk);
             let gap = Legend::outside_gap(
                 &discrete_guide.expect("contributing panel guide").descriptor,
@@ -596,7 +596,7 @@ fn content_frame(
 ) -> Result<(PixelRect, f64), Error> {
     let plot = factory.registered.source;
     let ranges = factory.content_ranges(entry, round);
-    let mut insets = round.insets(address, FeedbackKind::AxisGutter);
+    let mut insets = round.assigned_axis_gutters(address);
     for (inset, ink) in insets
         .iter_mut()
         .zip(round.insets(address, FeedbackKind::OwnedInk))
@@ -848,7 +848,7 @@ fn plan_plot_attempt(
                 .map_or(range, |base| (base.0.min(range.0), base.1.max(range.1)))
         });
     let discovery_panel = if let Some(guide) = &assigned_guide {
-        let mut gutters = round.insets(address, FeedbackKind::AxisGutter);
+        let mut gutters = round.assigned_axis_gutters(address);
         for (gutter, ink) in gutters
             .iter_mut()
             .zip(round.insets(address, FeedbackKind::OwnedInk))
@@ -886,7 +886,7 @@ fn plan_plot_attempt(
         (result, geometry)
     } else {
         let width = if assigned_guide.is_some() {
-            let gutters = round.insets(address, FeedbackKind::AxisGutter);
+            let gutters = round.assigned_axis_gutters(address);
             let ink = round.insets(address, FeedbackKind::OwnedInk);
             (discovery_panel.width() + gutters[0] + gutters[1] + ink[0] + ink[1] - minimum.0)
                 .max(0.0)
@@ -1070,7 +1070,7 @@ fn plan_plot_attempt(
         }
     }
     let gutter_request =
-        InteriorReserveRequest::AxisGutter(gutters).submit(round, address, address)?;
+        round.request_axis_gutters(address, address, gutters, selected.content_height)?;
     if gutter_request.is_some() {
         round.miss(
             address,
@@ -1303,8 +1303,8 @@ fn plan_plot_attempt(
         // overflow from its provisional cell. A child reserve would count it twice.
         // A pending axis gutter already moves this ink inward next round. Only
         // the residual overflow belongs to the containing-frame ink reserve.
-        let next_axis_gutters = round.next_insets(address, FeedbackKind::AxisGutter);
-        let current_axis_gutters = round.insets(address, FeedbackKind::AxisGutter);
+        let next_axis_gutters = round.next_axis_gutters(address);
+        let current_axis_gutters = round.assigned_axis_gutters(address);
         for (index, extra) in overflow.iter_mut().enumerate() {
             *extra = (*extra - (next_axis_gutters[index] - current_axis_gutters[index]).max(0.0))
                 .max(0.0);
@@ -1319,7 +1319,7 @@ fn plan_plot_attempt(
                 *reserve += extra.ceil();
             }
             ink_request =
-                InteriorReserveRequest::OwnedInk(reserves).submit(round, address, address)?;
+                round.request_insets(address, address, FeedbackKind::OwnedInk, reserves)?;
             round.miss(
                 address,
                 FitKind::TrackOrResidual,
@@ -1329,7 +1329,7 @@ fn plan_plot_attempt(
         }
         chrome.observe_feedback(round)?;
     }
-    let mut next_gutters = round.next_insets(address, FeedbackKind::AxisGutter);
+    let mut next_gutters = round.next_axis_gutters(address);
     for (gutter, ink) in next_gutters
         .iter_mut()
         .zip(round.next_insets(address, FeedbackKind::OwnedInk))
