@@ -16,6 +16,20 @@
   Direct native Scatter columns retain their original source and field.
 - Bootstrap cell streams and sampling-unit ordering use complete original keys,
   independent of display aliases or private renderer projections.
+- Natural-height plots, facets and Canvas panels share a measured horizontal
+  axis envelope, avoiding cyclic height and tick-gutter assignments.
+- Original pandas captures revalidate all bound fields before committing.
+  Scientific and supplemental bindings preserve actual category, series,
+  facet and member identities across independent captures and native readback.
+- PNG sizing and opacity composition preserve binary64 operands, including
+  neighboring values on opposite sides of a raster or alpha rounding tie.
+- Scientific density profiles retain distinct representable nodes and actual
+  normalizing values. Independently requested regional results prepare only
+  the selected scientific region and the groups required by its normalization.
+- Native font checks and generic family selection retain the actual host
+  preferences and discovered source identities.
+- Scientific budget refusals retain their data-error classification within
+  independent preparation and drawing requests.
 
 ### Changed
 
