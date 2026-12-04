@@ -43,12 +43,17 @@ thread_local! {
 pub(super) fn scientific_rows(
     source: &PlotDescription,
     cell: &crate::layout::FacetCell,
-) -> Result<RowSelection, Error> {
+) -> Result<(crate::layout::FacetCell, RowSelection), Error> {
     let selectors = data::facet_selectors(source)?;
     let (_, panels) = data::extract_facet_rows(source, selectors)?;
+    let facet = source.facet_spec().expect("validated facet selectors");
     panels
         .into_iter()
-        .find_map(|(_, actual, rows)| (actual == *cell).then_some(rows))
+        .find_map(|(_, actual, rows)| {
+            facet
+                .matches_original_cell(&actual, cell)
+                .then_some((actual, rows))
+        })
         .ok_or_else(|| Error::Data("selected facet has no scientific observations".into()))
 }
 

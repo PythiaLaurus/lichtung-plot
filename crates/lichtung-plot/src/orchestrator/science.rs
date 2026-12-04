@@ -60,7 +60,7 @@ pub(crate) fn collect(
         if let Some((row, column)) = registered.scope.numeric_owner.canvas {
             panel = panel.panel(row, column);
         }
-        if let Some(facet) = &registered.scope.numeric_owner.facet {
+        if let Some(facet) = &registered.scope.numeric_owner.original_facet {
             panel = panel.facet(facet.clone());
         }
         match &registered.family {
@@ -274,7 +274,8 @@ pub(crate) fn with_scope<T>(
                     "select the actual facet panel for a scientific result".into(),
                 ));
             };
-            (super::facets::scientific_rows(source, cell)?, Some(cell))
+            let (actual, rows) = super::facets::scientific_rows(source, cell)?;
+            (rows, Some(actual))
         } else {
             if !panel.is_root()
                 && !matches!(
@@ -295,7 +296,7 @@ pub(crate) fn with_scope<T>(
             0,
             crate::layout::ComponentAddress::root(),
             rows,
-            facet,
+            facet.as_ref(),
             None,
         )?;
         let row_source = crate::data::source::RowSourceContext::new(source, &scope, &operation);

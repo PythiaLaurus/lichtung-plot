@@ -284,6 +284,7 @@ fn finish_shared(
     owner.shared = true;
     owner.canvas = None;
     owner.facet = None;
+    owner.original_facet = None;
     let mut scope = String::new();
     let prefix = "shared continuous ";
     let length = prefix

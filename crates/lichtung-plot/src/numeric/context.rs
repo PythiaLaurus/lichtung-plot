@@ -121,7 +121,10 @@ pub enum NumericIdentity<'a> {
 pub(crate) struct OwnerInfo {
     pub(crate) kind: Option<PlotKind>,
     pub(crate) canvas: Option<(usize, usize)>,
+    // The selection program consumes renderer levels; public occurrence
+    // identities and callbacks expose the actual bound keys.
     pub(crate) facet: Option<FacetCell>,
+    pub(crate) original_facet: Option<FacetCell>,
     pub(crate) shared: bool,
     pub(crate) scope: Option<String>,
 }
@@ -140,7 +143,7 @@ impl<'a> NumericOwner<'a> {
     }
     /// Raw facet levels.
     pub fn facet_cell(&self) -> Option<&'a FacetCell> {
-        self.0.facet.as_ref()
+        self.0.original_facet.as_ref()
     }
     /// Whether this one result is shared by contributing owners.
     pub const fn is_shared(&self) -> bool {

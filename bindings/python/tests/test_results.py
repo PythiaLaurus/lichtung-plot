@@ -392,6 +392,49 @@ def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_
     assert list(saved.get_significance_split().get_wrap()) == [b]
     second.preflight()
 
+
+def test_scientific_results_and_callbacks_use_original_facet_cells():
+    import pandas as pd
+    from lichtung_plot.data import DataRole as R, Wide
+    from lichtung_plot.elements import LayerSlot
+    from lichtung_plot.layout import FacetCell, PanelPath
+
+    a, b = 2**80 + 1, ("sample", 2)
+    table = pd.DataFrame({"category": ["A", "B"], a: [1., 2.], b: [3., 4.]})
+    plot = lp.boxplot(table, category="category", value=lp.cols[a, b]).facet_column(Wide.columns())
+    seen = set()
+
+    def format_ticks(context):
+        facet = context.owner.facet_cell
+        if facet is not None:
+            seen.add(facet.single_level)
+        return context.format_builtin()
+
+    plot.y_tick_format(lp.NumericFormat.set_function(format_ticks))
+    entries = plot.render_with_results().results
+    assert [entry.panel for entry in entries] == [PanelPath.root().facet(FacetCell.single(key)) for key in (a, b)]
+    assert seen == {a, b}
+    for entry, key, expected in zip(entries, (a, b), ([1., 2.], [3., 4.])):
+        independent = plot.stat_result(panel=entry.panel)
+        assert list(independent.median) == list(entry.value.median) == expected
+        assert entry.layers == (plot.element_ref(LayerSlot.PRIMARY, panel=entry.panel),)
+        members = independent.members(0, domain=independent.domains()[0].reference)
+        assert {relation.field_key for relation in members.entries} == {key}
+
+    # Crossed, sparse panels use complete original keys on both axes, and
+    # independently present row/column levels do not create an empty owner.
+    wide = lp.line(table.assign(x=[0., 1.]), x="x", y=lp.cols[a, b])
+    rows = wide.data(R.GROUP).value
+    crossed = lp.boxplot(category=["A", "A", "B", "B"], value=[1., 3., 2., 4.]).source_rows([11, 21, 31, 41])
+    crossed.facet_grid(rows, ["left", "right", "left", "right"]).size(1200, 900)
+    paths = [PanelPath.root().facet(FacetCell.grid(a, "left")), PanelPath.root().facet(FacetCell.grid(b, "right"))]
+    entries = crossed.render_with_results().results
+    assert [entry.panel for entry in entries] == paths
+    for entry, expected in zip(entries, ([1., 2.], [3., 4.])):
+        assert list(crossed.stat_result(panel=entry.panel).median) == list(entry.value.median) == expected
+    with pytest.raises(lp.DataError, match="no actual panel"):
+        crossed.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().facet(FacetCell.grid(a, "right")))
+
 def test_histogram_same_preparation_results_and_supply(tmp_path):
     from lichtung_plot.stats import BinField
 

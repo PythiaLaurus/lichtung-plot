@@ -38,10 +38,15 @@ impl PlotDescription {
                 if let Some((row, column)) = cell.get_grid() {
                     facet
                         .row_values()
-                        .is_some_and(|values| has_facet_key(values, row))
-                        && facet
-                            .column_values()
-                            .is_some_and(|values| has_facet_key(values, column))
+                        .zip(facet.column_values())
+                        .is_some_and(|(rows, columns)| {
+                            // Independently observed row and column levels need
+                            // not form an actual occupied cell in a sparse grid.
+                            (0..rows.len().min(columns.len())).any(|slot| {
+                                rows.key_at(slot).as_ref() == Some(row)
+                                    && columns.key_at(slot).as_ref() == Some(column)
+                            })
+                        })
                 } else if let Some(level) = cell.get_single() {
                     let single = match (
                         facet.row_values(),

@@ -594,16 +594,24 @@ impl PyFacetCellView {
 #[pymethods]
 impl PyFacetCellView {
     #[getter]
-    fn single_level(&self, py: Python<'_>) -> PyResult<Option<String>> {
-        Ok(self.snapshot(py)?.single_level().map(str::to_owned))
+    fn single_level(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.snapshot(py)?
+            .get_single()
+            .map(|key| crate::values::data::key_object(py, key))
+            .transpose()
     }
 
     #[getter]
-    fn grid_levels(&self, py: Python<'_>) -> PyResult<Option<(String, String)>> {
-        Ok(self
-            .snapshot(py)?
-            .grid_levels()
-            .map(|(row, column)| (row.to_owned(), column.to_owned())))
+    fn grid_levels(&self, py: Python<'_>) -> PyResult<Option<(Py<PyAny>, Py<PyAny>)>> {
+        self.snapshot(py)?
+            .get_grid()
+            .map(|(row, column)| {
+                Ok((
+                    crate::values::data::key_object(py, row)?,
+                    crate::values::data::key_object(py, column)?,
+                ))
+            })
+            .transpose()
     }
 }
 

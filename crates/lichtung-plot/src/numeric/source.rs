@@ -100,6 +100,11 @@ impl OwnerInfo {
                 .as_ref()
                 .map(crate::layout::FacetCell::try_copy)
                 .transpose()?,
+            original_facet: self
+                .original_facet
+                .as_ref()
+                .map(crate::layout::FacetCell::try_copy)
+                .transpose()?,
             shared: self.shared,
             scope: self
                 .scope
@@ -116,6 +121,16 @@ impl OwnerInfo {
             kind: Some(source.kind()),
             canvas: None,
             facet: facet.map(crate::layout::FacetCell::try_copy).transpose()?,
+            original_facet: facet
+                .map(|panel| {
+                    source
+                        .facet_spec()
+                        .and_then(|spec| spec.original_cell(panel))
+                        .ok_or_else(|| {
+                            Error::Render("prepared facet occurrence has no original key".into())
+                        })
+                })
+                .transpose()?,
             shared: false,
             scope: None,
         })
