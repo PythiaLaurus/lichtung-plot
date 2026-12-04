@@ -181,6 +181,11 @@ fn project_guide(
         let point = projection.project(x, y);
         Point2D::new(point.0, point.1)
     });
+    if same_coordinate(points[0].x, points[1].x) && same_coordinate(points[0].y, points[1].y) {
+        return Err(Error::Render(
+            format!("guide {index}: nonzero clipped segment collapses at 1/1024 CSS-pixel coordinate precision").into(),
+        ));
+    }
     Ok(Some((points, guide.line_style(theme))))
 }
 

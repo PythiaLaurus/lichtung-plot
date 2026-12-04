@@ -87,6 +87,10 @@ def test_reference_guides_resolve_independent_theme_fields_and_exact_window(tmp_
     assert path.with_suffix(".svg").read_text() == svg
     with pytest.raises(lp.DataError, match="finite"):
         plot.copy().guide_horizontal(float("nan")).preflight()
+    with pytest.raises(lp.RenderError, match="nonzero clipped segment collapses"):
+        plot.copy().guide_segment(1., 1., 1. + 1e-8, 1.).preflight()
+    with pytest.raises(lp.RenderError, match="nonzero clipped segment collapses"):
+        plot.copy().guide_segment(-1., 1., 1e-8, 1.).preflight()
     with pytest.raises(lp.DataError):
         plot.guide_horizontal(1., width=0.)
     with pytest.raises(lp.DataError, match="numeric x"):
