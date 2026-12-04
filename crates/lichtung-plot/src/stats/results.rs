@@ -401,7 +401,9 @@ impl StatResult {
             .ok_or_else(|| {
                 Error::Data(
                     Diagnostic::new(
-                        DiagnosticKind::UnknownKey { key: None },
+                        DiagnosticKind::UnknownKey {
+                            key: Some(crate::data::RawKey::from(field.name())),
+                        },
                         format!("scientific result has no {field:?} field"),
                     )
                     .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),

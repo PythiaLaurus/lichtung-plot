@@ -58,11 +58,7 @@ pub(crate) fn layout_axis_ticks<'a>(
         crate::render::backend::reserve_text_records(&mut retained, ticks.raw.len())?;
         for index in 0..ticks.raw.len() {
             let (position, source) = ticks.tick(index)?;
-            let mut label = String::new();
-            label
-                .try_reserve_exact(source.len())
-                .map_err(|error| Error::Render(error.to_string().into()))?;
-            label.push_str(source);
+            let label = crate::data::source::copy_source_string(source)?;
             retained.push(AxisTick::new(position, label));
         }
         return Ok(NumericTickPlan {

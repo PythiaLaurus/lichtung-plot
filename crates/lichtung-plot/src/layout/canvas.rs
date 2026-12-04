@@ -220,10 +220,7 @@ fn try_wrap_text(
 ) -> Result<Vec<String>, Error> {
     theme
         .plan_text(text, appearance, maximum_width, alignment, role, false)
-        .and_then(|plan| {
-            plan.into_line_texts()
-                .map_err(|error| Error::Render(error.to_string().into()))
-        })
+        .and_then(|plan| plan.into_line_texts().map_err(Error::from))
 }
 
 #[cfg(test)]

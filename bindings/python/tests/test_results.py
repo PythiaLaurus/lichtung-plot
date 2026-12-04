@@ -475,7 +475,7 @@ def test_histogram_same_preparation_results_and_supply(tmp_path):
     assert replay.denominator is None
     assert replay.kde_bandwidth is None
     assert list(replay.geometry.get_bins().bin_height) == list(result.geometry.get_bins().bin_height)
-    with pytest.raises(lp.DataError) as absent:
+    with pytest.raises(KeyError) as absent:
         replay.bins.values(BinField.COUNT)
     assert absent.value.diagnostic.kind == lp.errors.DiagnosticKind.UNKNOWN_KEY
     assert replay.bins.members(BinField.DENSITY)[0].entries
@@ -510,9 +510,11 @@ def test_histogram_native_science_per_call_budget_and_panel_identity():
     token.cancel()
     with pytest.raises(lp.errors.CancelledError):
         plot.stat_result(panel=panel, cancel=token)
-    with pytest.raises(lp.RenderError) as budget:
-        plot.stat_result(panel=panel, work_limit=0)
-    assert budget.value.diagnostic.kind == lp.errors.DiagnosticKind.BUDGET_EXCEEDED
+    for limit in ({"work_limit": 0}, {"memory_limit_bytes": 0}):
+        with pytest.raises(lp.DataError) as budget:
+            plot.stat_result(panel=panel, **limit)
+        assert budget.value.diagnostic.kind == lp.errors.DiagnosticKind.BUDGET_EXCEEDED
+        assert budget.value.diagnostic.context.operation is lp.errors.OperationPhase.PREPARE
     assert list(plot.stat_result(panel=panel).bins.values(BinField.COUNT)) == [2]
 
 def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_path):
@@ -523,6 +525,11 @@ def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_
     plot.source_rows([21, 22, 23, 24, 25, 26])
     with pytest.raises(lp.DataError):
         plot.stat_result()
+    with pytest.raises(KeyError) as missing:
+        plot.stat_result(group=lp.data.GroupKey.single("not a group"))
+    assert missing.value.diagnostic.kind is lp.errors.DiagnosticKind.UNKNOWN_KEY
+    assert missing.value.diagnostic.details.key == ("not a group",)
+    assert missing.value.diagnostic.context.operation is lp.errors.OperationPhase.PREPARE
     run = plot.render_with_results()
     assert [e.group.keys for e in run.results] == [("b",), ("a",)]
     for entry, ids in zip(run.results, ([21, 23, 25], [22, 24, 26])):
@@ -539,7 +546,7 @@ def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_
         assert [m.row_id for m in result.members(len(x) - 1).entries[0].members] == ids
         standalone = plot.stat_result(group=entry.group)
         assert list(standalone.fields.values(DensityField.DENSITY)) == list(y)
-        with pytest.raises(lp.DataError):
+        with pytest.raises(KeyError):
             result.fields.values(FitField.X)
         # Native result columns are directly usable as ordinary numeric inputs.
         lp.line(x=x, y=y).svg(tmp_path / f"given-{ids[0]}")
@@ -606,7 +613,7 @@ def test_fit_result_uses_actual_prediction_and_original_observation_domains(tmp_
     hidden = plot.band("hidden").stat_result()
     assert hidden.groups()[0].predictions.bounds is None
     assert list(hidden.stat_fields().values(FitField.X)) == [0., 4.]
-    with pytest.raises(lp.DataError):
+    with pytest.raises(KeyError):
         hidden.stat_fields().values(FitField.LOWER)
 
 
@@ -653,7 +660,7 @@ def test_bar_summary_results_use_actual_reductions_and_explicit_intervals():
         given = factory(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
                         lower=result.values(F.LOWER), upper=result.values(F.UPPER))
         result = given.stat_result()
-        with pytest.raises(lp.DataError):
+        with pytest.raises(KeyError):
             result.values(F.N)
         assert list(result.values(F.ESTIMATE)) == [3., 5.]
         assert result.members(F.ESTIMATE)[0].entries
@@ -677,7 +684,7 @@ def test_interaction_and_waterfall_results_have_real_domains():
     assert list(r.values(F.X)) == ["A", "B", "A", "B"]
     assert list(r.values(F.GROUP)) == ["one", "one", "two", "two"]
     assert list(r.values(F.LOWER)) == [0., 1., 2., 3.]
-    with pytest.raises(lp.DataError):
+    with pytest.raises(KeyError):
         r.values(F.N)
     waterfall = lp.waterfall(category=["A", "B", "C"], delta=[2., -1., 4.],
                              base=10.).source_rows([50, 60, 70])
@@ -898,10 +905,10 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     assert list(r.values(F.UPPER)) == [4., None]
     assert list(forest.stat_result().values(F.ESTIMATE)) == [2., None]
     for supplied in (forest, point, lp.coefficient(term=["effect"], estimate=[3.])):
-        with pytest.raises(lp.DataError):
+        with pytest.raises(KeyError):
             supplied.stat_result().values(F.N)
     coefficient = lp.coefficient(term=["effect"], estimate=[3.])
-    with pytest.raises(lp.DataError):
+    with pytest.raises(KeyError):
         coefficient.stat_result().values(F.LOWER)
 
 

@@ -498,9 +498,10 @@ fn diagnostic_error(py: Python<'_>, diagnostic: Diagnostic, data: bool) -> PyRes
     let (error, field) = match diagnostic.kind() {
         DiagnosticKind::UnknownKey { key }
             if data
-                && (inspection
-                    || diagnostic.context().operation() == Some(OperationPhase::Bind))
-                && (key.is_some() || diagnostic.context().role().is_some()) =>
+                && (key.is_some()
+                    || ((inspection
+                        || diagnostic.context().operation() == Some(OperationPhase::Bind))
+                        && diagnostic.context().role().is_some())) =>
         {
             let key = if let Some(key) = key {
                 key_object(py, key)?

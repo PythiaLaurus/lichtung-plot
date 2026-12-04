@@ -681,11 +681,19 @@ fn prepare_density_ordered(
         });
     }
     if curves.is_empty() {
-        if selected.is_some() {
-            return Err(Error::Data(crate::errors::Diagnostic::new(
-                crate::errors::DiagnosticKind::UnknownKey { key: None },
-                "density has no result for the selected group",
-            )));
+        if let Some((_, selected)) = selected {
+            return Err(Error::Data(
+                crate::errors::Diagnostic::new(
+                    crate::errors::DiagnosticKind::UnknownKey {
+                        key: Some(crate::data::RawKey::Tuple(selected.keys().to_vec())),
+                    },
+                    "density has no result for the selected group",
+                )
+                .with_context(
+                    crate::errors::ErrorContext::new()
+                        .with_operation(crate::errors::OperationPhase::Prepare),
+                ),
+            ));
         }
         return Err(Error::Data(
             "density: value column contains no observations".into(),

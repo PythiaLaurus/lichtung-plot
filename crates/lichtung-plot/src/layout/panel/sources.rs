@@ -221,8 +221,7 @@ pub(super) fn span_quanta(span: f64) -> Result<i64, Error> {
     if span < 1.0 / 1024.0 {
         return Ok(0);
     }
-    crate::layout::maximum_width_quanta(span)
-        .map_err(|error| Error::Render(error.to_string().into()))
+    crate::layout::maximum_width_quanta(span).map_err(Error::from)
 }
 
 struct Sources {
@@ -653,9 +652,7 @@ impl NumericTickPlan {
                     explanation.as_str(),
                     None,
                 )
-                .map_err(|error| {
-                    Error::Render(format!("numeric explanation admission: {error}").into())
-                })?;
+                .map_err(|error| Error::from(error).with_prefix("numeric explanation admission"))?;
         }
         Ok(Some(Self {
             ticks,
@@ -859,7 +856,7 @@ pub(super) fn labels_fit(
                     None,
                 )
                 .map_err(|error| {
-                    Error::Render(format!("numeric axis candidate text admission: {error}").into())
+                    Error::from(error).with_prefix("numeric axis candidate text admission")
                 })?;
         }
     }
@@ -903,7 +900,7 @@ pub(super) fn labels_fit(
                 } else {
                     cell.capacity()
                 })
-                .map_err(|error| Error::Render(error.to_string().into()))?,
+                .map_err(Error::from)?,
                 PhysicalTextAlignment::Center,
                 "x-axis tick label",
             ),

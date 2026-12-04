@@ -241,6 +241,7 @@ impl FontError {
             Diagnostic, DiagnosticKind, ErrorContext, MissingResource, OperationPhase,
         };
         let message = self.to_string();
+        let phase = crate::operation::current_phase().unwrap_or(OperationPhase::Prepare);
         let resource = match self {
             Self::Reservation(error) => return error,
             Self::Io { source, .. } => return crate::Error::Io(source),
@@ -280,14 +281,19 @@ impl FontError {
                         },
                         message,
                     )
-                    .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                    .with_context(ErrorContext::new().with_operation(phase)),
                 );
             }
-            _ => return crate::Error::Render(message.into()),
+            _ => {
+                return crate::Error::Render(
+                    Diagnostic::new(DiagnosticKind::Message, message)
+                        .with_context(ErrorContext::new().with_operation(phase)),
+                )
+            }
         };
         crate::Error::Render(
             Diagnostic::new(DiagnosticKind::MissingResource(resource), message)
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
+                .with_context(ErrorContext::new().with_operation(phase)),
         )
     }
 }
@@ -709,16 +715,17 @@ impl FontStack {
 
     pub(crate) fn try_copy(&self) -> Result<Self, FontError> {
         let mut families = Vec::new();
-        families
-            .try_reserve_exact(self.len())
-            .map_err(|_| FontError::Allocation("font stack entries"))?;
+        try_reserve_exact(&mut families, self.len(), "font stack entries")?;
         for family in self {
             let kind = match &family.kind {
                 FontFamilyKind::Named(name) => {
                     let mut retained = String::new();
-                    retained
-                        .try_reserve_exact(name.len())
-                        .map_err(|_| FontError::Allocation("font family name"))?;
+                    reserve_string_prepared_or_local(
+                        &mut retained,
+                        name.len(),
+                        "font family name",
+                        None,
+                    )?;
                     retained.push_str(name);
                     FontFamilyKind::Named(retained)
                 }
@@ -997,19 +1004,12 @@ impl ResolvedFontPair {
         )?;
         for unit in &self.selected_units {
             let mut source = String::new();
-            if let Some(stage) = stage.as_deref_mut() {
-                stage
-                    .reserve_prepared_string(
-                        &mut source,
-                        unit.source.len(),
-                        "font unit source copy",
-                    )
-                    .map_err(FontError::Reservation)?;
-            } else {
-                source
-                    .try_reserve_exact(unit.source.len())
-                    .map_err(|_| FontError::Allocation("font unit source copy"))?;
-            }
+            reserve_string_prepared_or_local(
+                &mut source,
+                unit.source.len(),
+                "font unit source copy",
+                stage.as_deref_mut(),
+            )?;
             source.push_str(&unit.source);
             selected_units.push(SelectedFontUnit {
                 source,
@@ -1555,6 +1555,7 @@ impl PreparedFontEnvironment {
             .checked_add(usize::from(source.contains('\u{ad}')))
             .ok_or(FontError::Arithmetic("font source scalar count overflow"))?;
         let mut scalars = Vec::new();
+        crate::operation::work(count).map_err(FontError::Reservation)?;
         reserve_cached_with_stage(&mut scalars, count, stage.as_deref_mut())?;
         scalars.extend(source.chars());
         if source.contains('\u{ad}') {
@@ -1565,15 +1566,12 @@ impl PreparedFontEnvironment {
             .map_err(|error| core.admission_error(error, Some(stack)))?;
         core.prepare_source_units(ordinal, source, stage.as_deref_mut())?;
         let mut retained = String::new();
-        if let Some(stage) = stage.as_deref_mut() {
-            stage
-                .reserve_prepared_string(&mut retained, source.len(), "admitted text source")
-                .map_err(FontError::Reservation)?;
-        } else {
-            retained
-                .try_reserve_exact(source.len())
-                .map_err(|_| FontError::Allocation("admitted text source"))?;
-        }
+        reserve_string_prepared_or_local(
+            &mut retained,
+            source.len(),
+            "admitted text source",
+            stage.as_deref_mut(),
+        )?;
         reserve_cached_with_stage(&mut core.prepared_pairs[index].sources, 1, stage)?;
         retained.push_str(source);
         core.prepared_pairs[index].sources.push(retained);
@@ -1780,9 +1778,13 @@ impl CanonicalFontCore {
                     })?;
                 let mut covered = true;
                 for scalar in unit.chars() {
+                    if is_nonpainting_control(scalar) {
+                        continue;
+                    }
+                    crate::operation::work(1).map_err(FontError::Reservation)?;
                     #[cfg(test)]
                     FONT_SELECTION_PROBES.with(|calls| calls.set(calls.get() + 1));
-                    if !is_nonpainting_control(scalar) && parsed.glyph_index(scalar).is_none() {
+                    if parsed.glyph_index(scalar).is_none() {
                         covered = false;
                         break;
                     }
@@ -1794,15 +1796,12 @@ impl CanonicalFontCore {
             }
             let mut retained = String::new();
 
-            if let Some(stage) = prepared_stage.as_deref_mut() {
-                stage
-                    .reserve_prepared_string(&mut retained, unit.len(), "font unit source")
-                    .map_err(FontError::Reservation)?;
-            } else {
-                retained
-                    .try_reserve_exact(unit.len())
-                    .map_err(|_| FontError::Allocation("font unit source"))?;
-            }
+            reserve_string_prepared_or_local(
+                &mut retained,
+                unit.len(),
+                "font unit source",
+                prepared_stage.as_deref_mut(),
+            )?;
 
             reserve_cached_with_stage(
                 &mut self.prepared_pairs[index].resolved.selected_units,
@@ -3605,19 +3604,12 @@ fn reserve_family_stack_names(
             kind: match &preference.kind {
                 FontFamilyKind::Named(name) => {
                     let mut reserved = String::new();
-                    if let Some(stage) = prepared_stage.as_deref_mut() {
-                        stage
-                            .reserve_prepared_string(
-                                &mut reserved,
-                                name.len(),
-                                "prepared font family name",
-                            )
-                            .map_err(FontError::Reservation)?;
-                    } else {
-                        reserved
-                            .try_reserve_exact(name.len())
-                            .map_err(|_| FontError::Allocation("prepared font family name"))?;
-                    }
+                    reserve_string_prepared_or_local(
+                        &mut reserved,
+                        name.len(),
+                        "prepared font family name",
+                        prepared_stage.as_deref_mut(),
+                    )?;
                     FontFamilyKind::Named(reserved)
                 }
                 FontFamilyKind::Generic(family) => FontFamilyKind::Generic(*family),

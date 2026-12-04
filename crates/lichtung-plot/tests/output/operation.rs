@@ -59,6 +59,19 @@ fn budget_and_cancellation_are_owned_by_the_current_call() {
         kde_with_operation(&samples, &grid, &exact).unwrap(),
         reference
     );
+    let Err(Error::Data(diagnostic)) =
+        kde_with_operation(&samples, &grid, &exact.memory_limit_bytes(23))
+    else {
+        panic!("expected scientific storage admission refusal");
+    };
+    assert!(matches!(
+        diagnostic.kind(),
+        DiagnosticKind::BudgetExceeded {
+            resource: BudgetResource::MemoryBytes,
+            required: 24,
+            limit: 23,
+        }
+    ));
 
     let figure = plot();
     let refused = figure.render_with_operation(&OperationOptions::default().memory_limit_bytes(1));

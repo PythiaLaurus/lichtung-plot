@@ -242,7 +242,7 @@ pub fn ols_with_operation(
     y: &[f64],
     options: &crate::operation::OperationOptions,
 ) -> Result<(f64, f64, f64), Error> {
-    crate::operation::run(options, || {
+    crate::operation::run_scientific(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let coefficients = OlsFit::new(x, y)?.coefficients();
         crate::operation::checkpoint()?;

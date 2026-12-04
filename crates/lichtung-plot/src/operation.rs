@@ -123,6 +123,7 @@ impl OperationOptions {
 
 struct Operation {
     options: OperationOptions,
+    scientific: bool,
     phase: Cell<OperationPhase>,
     retained: Cell<u128>,
     scratch: Cell<u128>,
@@ -158,7 +159,7 @@ impl Operation {
             format!("operation {resource:?} requires {required}, exceeding the limit {limit}"),
         )
         .with_context(ErrorContext::new().with_operation(self.phase.get()));
-        if scientific {
+        if scientific || self.scientific {
             Error::Data(diagnostic)
         } else {
             Error::Render(diagnostic)
@@ -207,8 +208,25 @@ impl Drop for Scope {
 }
 
 pub(crate) fn run<T>(options: &OperationOptions, execute: impl FnOnce() -> Result<T>) -> Result<T> {
+    run_scoped(options, false, execute)
+}
+
+/// Independent scientific preparation has no layout or device resources.
+pub(crate) fn run_scientific<T>(
+    options: &OperationOptions,
+    execute: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    run_scoped(options, true, execute)
+}
+
+fn run_scoped<T>(
+    options: &OperationOptions,
+    scientific: bool,
+    execute: impl FnOnce() -> Result<T>,
+) -> Result<T> {
     let current = Rc::new(Operation {
         options: options.clone(),
+        scientific,
         phase: Cell::new(OperationPhase::Check),
         retained: Cell::new(0),
         scratch: Cell::new(0),
@@ -217,6 +235,10 @@ pub(crate) fn run<T>(options: &OperationOptions, execute: impl FnOnce() -> Resul
     let _scope = Scope(ACTIVE.with(|active| active.replace(Some(current))));
     checkpoint()?;
     execute()
+}
+
+pub(crate) fn current_phase() -> Option<OperationPhase> {
+    ACTIVE.with_borrow(|active| active.as_ref().map(|active| active.phase.get()))
 }
 
 /// Application callbacks may start independent operations or edit a declaration.

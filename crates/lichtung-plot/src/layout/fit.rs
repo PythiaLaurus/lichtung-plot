@@ -254,7 +254,7 @@ pub(crate) fn intrinsic_widths<'a>(
     )?;
     let requirements = unwrapped
         .intrinsic_from_analysis(1)
-        .map_err(|error| Error::Render(format!("{owner}: {error}").into()))?;
+        .map_err(|error| Error::from(error).with_prefix(owner))?;
     let floor_appearance = appearance
         .layout
         .and_then(|request| request.instructions().fit)
@@ -274,7 +274,7 @@ pub(crate) fn intrinsic_widths<'a>(
                 appearance.exact_override,
             )?
             .intrinsic_from_analysis(1)
-            .map_err(|error| Error::Render(format!("{owner}: {error}").into()))?
+            .map_err(|error| Error::from(error).with_prefix(owner))?
     } else {
         requirements
     };

@@ -599,11 +599,11 @@ impl crate::text::TextRequestContext<'_, '_> {
 
         let appearance = self.typography.get_axes().get_tick_label();
         let height = crate::layout::maximum_width_quanta(available_height)
-            .map_err(|error| crate::Error::Render(format!("axis row height: {error}").into()))?;
+            .map_err(|error| Error::from(error).with_prefix("axis row height"))?;
         let count = i64::try_from(labels.clone().count().max(1))
             .map_err(|_| crate::Error::Render("axis row count overflowed".into()))?;
         let pitch = crate::layout::maximum_width_quanta(appearance.line_pitch_pixels())
-            .map_err(|error| crate::Error::Render(format!("axis row pitch: {error}").into()))?;
+            .map_err(|error| Error::from(error).with_prefix("axis row pitch"))?;
         if height < 0 || pitch <= 0 {
             return Err(crate::Error::Render(
                 "axis row allocation requires nonnegative height and positive text pitch".into(),
@@ -634,9 +634,7 @@ impl crate::text::TextRequestContext<'_, '_> {
             };
             input.provenance.pair_ordinal = environment
                 .admit_text(&appearance.stack, appearance.weight.into(), source, None)
-                .map_err(|error| {
-                    Error::Render(format!("axis intrinsic text admission: {error}").into())
-                })?;
+                .map_err(|error| Error::from(error).with_prefix("axis intrinsic text admission"))?;
 
             let (cached, query_key) = self.cached_text_query(&input, Some(preferred_lines))?;
             let preferred_width = if let Some(CachedTextResult::PreferredWidth(width)) = cached {
@@ -646,9 +644,7 @@ impl crate::text::TextRequestContext<'_, '_> {
                     plan
                 } else {
                     let plan = environment.plan_text(input.clone()).map_err(|error| {
-                        crate::Error::Render(
-                            format!("axis intrinsic text analysis: {error}").into(),
-                        )
+                        Error::from(error).with_prefix("axis intrinsic text analysis")
                     })?;
                     self.cache_text_query(
                         &input,
@@ -671,9 +667,7 @@ impl crate::text::TextRequestContext<'_, '_> {
                     analysis
                         .intrinsic_from_analysis(preferred_lines)
                         .map_err(|error| {
-                            crate::Error::Render(
-                                format!("axis intrinsic text requirements: {error}").into(),
-                            )
+                            Error::from(error).with_prefix("axis intrinsic text requirements")
                         })?;
                 self.cache_text_query(
                     &input,
@@ -792,9 +786,7 @@ impl crate::text::TextRequestContext<'_, '_> {
         let result = match cached {
             Some(CachedTextResult::Plan(plan)) => return Ok(plan),
             Some(CachedTextResult::Reflow(plan)) => {
-                let (source, stack) = plan
-                    .analysis_profile()
-                    .map_err(|error| Error::Render(error.to_string().into()))?;
+                let (source, stack) = plan.analysis_profile().map_err(Error::from)?;
                 plan.reflow(TextPlanInput {
                     source,
                     stack,
@@ -975,9 +967,9 @@ impl crate::text::TextRequestContext<'_, '_> {
             shaping_entry: query_key.shaping_entry.unwrap_or(exact_record.entry),
             shaping_state: query_key.shaping_state,
             unwrapped_width: match &result {
-                CachedTextResult::Plan(plan) => plan.unwrapped_fit_width().map_err(|error| {
-                    Error::Render(format!("cached paragraph fit: {error}").into())
-                })?,
+                CachedTextResult::Plan(plan) => plan
+                    .unwrapped_fit_width()
+                    .map_err(|error| Error::from(error).with_prefix("cached paragraph fit"))?,
                 CachedTextResult::PreferredWidth(_) | CachedTextResult::Reflow(_) => None,
             },
             source,
@@ -1192,9 +1184,7 @@ impl TextTheme {
 
     pub(crate) fn try_copy(&self) -> Result<Self, Error> {
         Self::new(
-            self.stack
-                .try_copy()
-                .map_err(|error| Error::Render(error.to_string().into()))?,
+            self.stack.try_copy().map_err(Error::from)?,
             self.get_color(),
             self.get_font_size(),
             self.get_weight(),

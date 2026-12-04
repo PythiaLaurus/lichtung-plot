@@ -161,8 +161,7 @@ impl PreparedGuide {
                 theme.guide_text_appearance(crate::guides::GuideTextRole::Title),
                 false,
                 stage.as_deref_mut(),
-            )
-            .map_err(|error| Error::Render(error.to_string().into()))?;
+            )?;
             let eligible =
                 crate::data::source::collect_source((0..section.entries().len()).map(Ok))?;
             for (index, entry) in section.entries().iter().enumerate() {
@@ -183,8 +182,7 @@ impl PreparedGuide {
                     theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                     false,
                     stage.as_deref_mut(),
-                )
-                .map_err(|error| Error::Render(error.to_string().into()))?;
+                )?;
             }
             if let GuideSectionBody::ContinuousColor(color) = &section.body {
                 let eligible =
@@ -205,8 +203,7 @@ impl PreparedGuide {
                         &[],
                         theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                         stage.as_deref_mut(),
-                    )
-                    .map_err(|error| Error::Render(error.to_string().into()))?;
+                    )?;
                 }
                 PreparedTextRequirement::push_authored(
                     requirements,
@@ -217,8 +214,7 @@ impl PreparedGuide {
                     theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
                     false,
                     stage.as_deref_mut(),
-                )
-                .map_err(|error| Error::Render(error.to_string().into()))?;
+                )?;
                 if let Some(missing) = &color.missing {
                     PreparedTextRequirement::push_into(
                         requirements,
@@ -229,8 +225,7 @@ impl PreparedGuide {
                         &[],
                         theme.guide_text_appearance(crate::guides::GuideTextRole::Entry),
                         stage.as_deref_mut(),
-                    )
-                    .map_err(|error| Error::Render(error.to_string().into()))?;
+                    )?;
                 }
             }
         }
@@ -245,7 +240,69 @@ fn add(target: &mut u32, value: u32) -> Result<()> {
 }
 
 fn incompatible(context: &str) -> Error {
-    Error::Render(format!("{context} requires compatible semantic titles, labels, and styles; glyphs must match exactly").into())
+    use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+    let constraint = "compatible semantic titles, labels, and styles; glyphs must match exactly";
+    Error::Render(
+        Diagnostic::new(
+            DiagnosticKind::InvalidValue {
+                value: None,
+                constraint: constraint.into(),
+            },
+            format!("{context} requires {constraint}"),
+        )
+        .with_context(
+            ErrorContext::new().with_operation(
+                crate::operation::current_phase().unwrap_or(OperationPhase::Prepare),
+            ),
+        ),
+    )
+}
+
+fn incompatible_entry(context: &str, entry: &PreparedGuideEntry, reason: &str) -> Error {
+    use crate::data::RawKey;
+    use crate::errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase};
+    let (binding, value) = match &entry.identity {
+        GuideEntryIdentity::Category { field, value } => {
+            (Some(field.key().clone()), Some(value.key().clone()))
+        }
+        GuideEntryIdentity::Pair {
+            group_field,
+            group_value,
+            hue_field,
+            hue_value,
+        } => (
+            Some(RawKey::Tuple(vec![
+                group_field.key().clone(),
+                hue_field.key().clone(),
+            ])),
+            Some(RawKey::Tuple(vec![
+                group_value.key().clone(),
+                hue_value.key().clone(),
+            ])),
+        ),
+        _ => (None, None),
+    };
+    let message = if let Some(value) = &value {
+        format!("{context} requires compatible semantic titles, labels, and styles: raw identity {value:?} has {reason}")
+    } else {
+        format!("{context} requires compatible semantic titles, labels, and styles: {reason}")
+    };
+    let mut error_context = ErrorContext::new()
+        .with_operation(crate::operation::current_phase().unwrap_or(OperationPhase::Prepare));
+    if let Some(binding) = binding {
+        error_context = error_context.with_binding(binding);
+    }
+    Error::Render(
+        Diagnostic::new(
+            DiagnosticKind::InvalidValue {
+                value,
+                constraint: "one raw guide identity must have a consistent display label and glyph"
+                    .into(),
+            },
+            message,
+        )
+        .with_context(error_context),
+    )
 }
 
 fn merge_entry(
@@ -256,16 +313,17 @@ fn merge_entry(
     for existing in entries.iter_mut() {
         if existing.identity == entry.identity {
             if existing.display_label != entry.display_label {
-                return Err(Error::Render(format!(
-                    "{context} requires compatible semantic titles, labels, and styles: conflicting labels for raw identity {:?}",
-                    entry.identity
-                ).into()));
+                return Err(incompatible_entry(context, &entry, "conflicting labels"));
             }
             if existing.key != entry.key {
-                return Err(Error::Render(format!(
-                    "{context} requires compatible semantic titles, labels, and styles: raw identity {:?} from {:?} has incompatible {}; glyphs must match exactly",
-                    entry.identity, entry.sources.first(), existing.key.mismatched_component(&entry.key),
-                ).into()));
+                return Err(incompatible_entry(
+                    context,
+                    &entry,
+                    &format!(
+                        "incompatible {}; glyphs must match exactly",
+                        existing.key.mismatched_component(&entry.key),
+                    ),
+                ));
             }
             let length = existing
                 .sources

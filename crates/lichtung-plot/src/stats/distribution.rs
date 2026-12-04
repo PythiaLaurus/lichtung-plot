@@ -45,7 +45,7 @@ pub fn kde_with_operation(
     grid_points: &[f64],
     options: &crate::operation::OperationOptions,
 ) -> Result<Vec<f64>, crate::Error> {
-    crate::operation::run(options, || {
+    crate::operation::run_scientific(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let densities = kde_in_operation(samples, grid_points)?;
         crate::operation::checkpoint()?;
@@ -325,7 +325,7 @@ pub fn quantile_with_operation(
     q: f64,
     options: &crate::operation::OperationOptions,
 ) -> Result<f64, crate::Error> {
-    crate::operation::run(options, || {
+    crate::operation::run_scientific(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let result = quantile_in_operation(samples, q)?;
         crate::operation::checkpoint()?;

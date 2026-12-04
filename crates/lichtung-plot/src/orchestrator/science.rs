@@ -263,7 +263,7 @@ pub(crate) fn with_scope<T>(
     options: &OperationOptions,
     compute: impl FnOnce(PlotData<'_, '_>, &ElementRef) -> Result<T>,
 ) -> Result<T> {
-    crate::operation::run(options, || {
+    crate::operation::run_scientific(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
         source.validate_value_alignment()?;
         source.validate_channel_configuration(source.kind())?;

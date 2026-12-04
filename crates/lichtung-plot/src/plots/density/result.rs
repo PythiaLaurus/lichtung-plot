@@ -175,7 +175,9 @@ impl DensityResult {
             [result] => Ok(result.clone()),
             [] => Err(Error::Data(
                 Diagnostic::new(
-                    DiagnosticKind::UnknownKey { key: None },
+                    DiagnosticKind::UnknownKey {
+                        key: group.map(|group| crate::data::RawKey::Tuple(group.keys().to_vec())),
+                    },
                     "density has no result for the selected group",
                 )
                 .with_context(ErrorContext::new().with_operation(OperationPhase::Prepare)),
