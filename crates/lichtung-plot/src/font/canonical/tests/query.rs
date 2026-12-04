@@ -81,7 +81,12 @@ fn font_reports_group_real_variants_and_keep_unknown_source_issues() {
     let mut core = catalog(
         root.path(),
         &HostGenericNames {
-            serif: Some("Actual Serif".into()),
+            serif: vec![
+                "Missing Preferred".into(),
+                "Actual Serif".into(),
+                "None Family".into(),
+            ],
+            monospace: vec!["None Family".into(), "Actual Serif".into()],
             ..HostGenericNames::default()
         },
     );
@@ -103,6 +108,7 @@ fn font_reports_group_real_variants_and_keep_unknown_source_issues() {
             "None Family",
             "Unverified Family",
             "Missing",
+            "monospace",
         ])
         .unwrap(),
     )
@@ -119,6 +125,10 @@ fn font_reports_group_real_variants_and_keep_unknown_source_issues() {
         .source_issues
         .iter()
         .any(|issue| issue.path.ends_with("duplicate-bad.ttf")));
+    assert!(!reports[0]
+        .source_issues
+        .iter()
+        .any(|issue| issue.path.ends_with("unknown.ttf")));
     assert_eq!(reports[2].support, FontSupport::Partial);
     assert_eq!(reports[2].variants.len(), 2);
     assert_eq!(
@@ -139,7 +149,34 @@ fn font_reports_group_real_variants_and_keep_unknown_source_issues() {
         .source_issues
         .iter()
         .any(|issue| issue.path.ends_with("unknown.ttf")));
+    // Discovery fixes the generic before candidate admission. A confirmed
+    // but rejected first family must not move to a later usable family.
+    assert_eq!(reports[6].family.as_deref(), Some("None Family"));
+    assert_eq!(reports[6].support, FontSupport::None);
     assert_eq!(FONT_SELECTION_PROBES.with(std::cell::Cell::get), before);
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "redox"))
+))]
+#[test]
+fn configured_generics_keep_complete_preference_lists() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("fonts.conf");
+    fs::write(&path, r"<fontconfig>
+      <alias><family>sans-serif</family><prefer><family>missing</family><family>first</family></prefer><accept><family>acceptable</family></accept></alias>
+      <alias><family>serif</family><prefer><family>unrelated</family></prefer></alias>
+      <alias><family>sans serif</family><prefer><family>second</family></prefer><default><family>default</family></default></alias>
+    </fontconfig>").unwrap();
+    let mut config = BoundedFontConfig::default();
+    assert!(merge_fontconfig_root(&mut config, &path, None).unwrap());
+    let names =
+        configured_generic_names(&config.aliases, &["sans-serif", "sans serif"], None).unwrap();
+    assert_eq!(
+        names,
+        ["missing", "first", "second", "acceptable", "default"]
+    );
 }
 
 #[cfg(unix)]

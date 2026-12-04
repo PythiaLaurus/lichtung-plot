@@ -517,7 +517,7 @@ fn family_report(
     for file in &core.index {
         let matched = file.faces.iter().any(|face| matching(face, name));
         if let Some(failure) = &file.failure {
-            if matched || failure.incomplete_index {
+            if matched || (family.is_none() && failure.incomplete_index) {
                 uncertain |= failure.incomplete_index;
                 source_issues.push(issue(
                     &file.path,
@@ -530,7 +530,7 @@ fn family_report(
             // An unaddressable face does not establish a family or variant.
             uncertain = true;
             // Once materialized, the admission diagnostic is more specific.
-            if !file.is_materialized() {
+            if !file.is_materialized() && (matched || family.is_none()) {
                 source_issues.push(issue(&file.path, *index, (*reason).to_owned()));
             }
         }
@@ -550,7 +550,11 @@ fn family_report(
         let known = entry
             .face_index
             .and_then(|index| indexed.faces.iter().find(|face| face.index == index));
-        if known.is_none_or(|face| matching(face, name)) {
+        let relevant = known.map_or_else(
+            || family.is_none() || indexed.faces.iter().any(|face| matching(face, name)),
+            |face| matching(face, name),
+        );
+        if relevant {
             source_issues.push(issue(
                 &file.canonical_path,
                 entry.face_index,

@@ -2,6 +2,7 @@ from builtins import tuple as _tuple
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
 from datetime import date, datetime, timedelta
 from os import PathLike
+from pathlib import Path
 from typing import ContextManager, Generic, Literal, NoReturn, TypeAlias, TypeVar, final, overload
 
 from ._owners import _CategoryInput, _DataSource
@@ -1234,7 +1235,7 @@ class FontVariantReport:
 class FontSourceIssue:
     def __new__(cls, _unavailable: NoReturn, /) -> FontSourceIssue: ...
     @property
-    def path(self) -> str: ...
+    def path(self) -> Path: ...
     @property
     def face_index(self) -> int | None: ...
     @property

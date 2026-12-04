@@ -311,8 +311,11 @@ impl FontError {
         }
         matches!(
             source.kind(),
-            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+            std::io::ErrorKind::PermissionDenied
+                | std::io::ErrorKind::ResourceBusy
+                | std::io::ErrorKind::WouldBlock
         ) || (cfg!(unix) && source.raw_os_error() == Some(5)) // EIO on the actual file.
+            || (cfg!(windows) && matches!(source.raw_os_error(), Some(23 | 30 | 32 | 33 | 1117)))
     }
 }
 #[derive(Debug)]
@@ -1157,11 +1160,11 @@ struct SourceRoot {
 
 #[derive(Debug, Default)]
 struct HostGenericNames {
-    serif: Option<String>,
-    sans_serif: Option<String>,
-    cursive: Option<String>,
-    fantasy: Option<String>,
-    monospace: Option<String>,
+    serif: Vec<String>,
+    sans_serif: Vec<String>,
+    cursive: Vec<String>,
+    fantasy: Vec<String>,
+    monospace: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -2393,7 +2396,7 @@ impl CanonicalFontCore {
         let operation = preparation.operation.clone();
         let mut database = Database::new();
 
-        apply_host_generics(&mut database, generics);
+        apply_host_generics(&mut database, &index, generics)?;
 
         if scalar_presence.len() != SCALAR_MAP_WORDS {
             return Err(FontError::Arithmetic("Unicode scalar presence map"));
@@ -3666,22 +3669,84 @@ fn scalar_presence_map() -> Result<Vec<u64>, FontError> {
     Ok(presence)
 }
 
-fn apply_host_generics(database: &mut Database, generics: &HostGenericNames) {
-    if let Some(name) = &generics.serif {
+fn apply_host_generics(
+    database: &mut Database,
+    index: &[index::IndexedFontFile],
+    generics: &HostGenericNames,
+) -> Result<(), FontError> {
+    // Fix the host's first discovered configured family before loading any
+    // face. A later failed admission must not switch this generic identity.
+    let resolve = |candidates: &[String]| -> Result<Option<String>, FontError> {
+        for candidate in candidates {
+            crate::operation::checkpoint().map_err(FontError::Reservation)?;
+            let folded = fold_family_name(candidate)?;
+            for name in index
+                .iter()
+                .flat_map(|file| &file.faces)
+                .flat_map(|face| &face.names)
+            {
+                crate::operation::work(1).map_err(FontError::Reservation)?;
+                if name.folded == folded {
+                    return Ok(Some(copy_name_with_stage(candidate, None)?));
+                }
+            }
+        }
+        // Keep an unmatched configured mapping unmatched. Empty configuration
+        // retains the host database default.
+        candidates
+            .first()
+            .map(|name| copy_name_with_stage(name, None))
+            .transpose()
+    };
+    if let Some(name) = resolve(&generics.serif)? {
         database.set_serif_family(name);
     }
-    if let Some(name) = &generics.sans_serif {
+    if let Some(name) = resolve(&generics.sans_serif)? {
         database.set_sans_serif_family(name);
     }
-    if let Some(name) = &generics.cursive {
+    if let Some(name) = resolve(&generics.cursive)? {
         database.set_cursive_family(name);
     }
-    if let Some(name) = &generics.fantasy {
+    if let Some(name) = resolve(&generics.fantasy)? {
         database.set_fantasy_family(name);
     }
-    if let Some(name) = &generics.monospace {
+    if let Some(name) = resolve(&generics.monospace)? {
         database.set_monospace_family(name);
     }
+    Ok(())
+}
+
+#[cfg(all(
+    unix,
+    not(any(target_os = "macos", target_os = "android", target_os = "redox"))
+))]
+fn configured_generic_names(
+    aliases: &[fontconfig_parser::Alias],
+    names: &[&str],
+    mut prepared_stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
+) -> Result<Vec<String>, FontError> {
+    let matching = || {
+        aliases.iter().filter(|alias| {
+            names
+                .iter()
+                .any(|name| alias.alias.eq_ignore_ascii_case(name))
+        })
+    };
+    let mut candidates = Vec::new();
+    for name in matching()
+        .flat_map(|alias| &alias.prefer)
+        .chain(matching().flat_map(|alias| &alias.accept))
+        .chain(matching().flat_map(|alias| &alias.default))
+    {
+        reserve_prepared_or_local(
+            &mut candidates,
+            1,
+            "fontconfig generic names",
+            prepared_stage.as_deref_mut(),
+        )?;
+        candidates.push(copy_name_with_stage(name, prepared_stage.as_deref_mut())?);
+    }
+    Ok(candidates)
 }
 
 #[cfg(all(
@@ -4354,24 +4419,16 @@ fn platform_sources(
         )?;
     }
 
-    let mut generics = HostGenericNames::default();
-    for alias in &config.aliases {
-        let name = alias
-            .prefer
-            .first()
-            .or_else(|| alias.accept.first())
-            .or_else(|| alias.default.first())
-            .cloned();
-        let Some(name) = name else { continue };
-        match alias.alias.to_lowercase().as_str() {
-            "serif" => generics.serif = Some(name),
-            "sans-serif" | "sans serif" => generics.sans_serif = Some(name),
-            "monospace" => generics.monospace = Some(name),
-            "cursive" => generics.cursive = Some(name),
-            "fantasy" => generics.fantasy = Some(name),
-            _ => {}
-        }
-    }
+    let mut names = |names: &[&str]| {
+        configured_generic_names(&config.aliases, names, prepared_stage.as_deref_mut())
+    };
+    let generics = HostGenericNames {
+        serif: names(&["serif"])?,
+        sans_serif: names(&["sans-serif", "sans serif"])?,
+        monospace: names(&["monospace"])?,
+        cursive: names(&["cursive"])?,
+        fantasy: names(&["fantasy"])?,
+    };
 
     let paths = if config.dirs.is_empty() {
         let mut paths = vec![

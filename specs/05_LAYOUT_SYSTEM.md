@@ -528,8 +528,11 @@ Mirror admitted rows into fontdb0.23.0 without using its PostScript-name gate.
 ID6 is optional, not a family/identity requirement. Family occurrences are every ID16 typographic and
 ID1 legacy record decoded by ttf-parser 0.25.1. Match named families with Unicode 16
 NFKC-casefold. Generics use the resulting database's host family_name without
-project global remap; these names are fixed before materialization and do not
-depend on admitted faces. An unmatched generic contributes none. Source extension
+project global remap. For fontconfig host aliases, retain the complete configured
+prefer, accept and default lists in directive order within each precedence
+class, and resolve the first discovered name against the operation's index.
+These names are fixed before materialization and do not depend on admitted
+faces. An unmatched generic contributes none. Source extension
 of an existing pair does not materialize files; a later new pair uses the same
 index and can append materialized files without changing earlier selections.
 

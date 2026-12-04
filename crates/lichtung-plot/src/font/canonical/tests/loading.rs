@@ -51,7 +51,7 @@ fn indexed_environment(root: &Path, generic: &str) -> PreparedFontEnvironment {
         CanonicalFontCore::from_index(
             index,
             &HostGenericNames {
-                sans_serif: Some(generic.into()),
+                sans_serif: vec![generic.into()],
                 ..HostGenericNames::default()
             },
             FontPreparation::new(),

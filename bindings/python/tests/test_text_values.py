@@ -1,6 +1,7 @@
 """Complete authored text programs through immutable values and real title slots."""
 
 from inspect import signature
+from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
@@ -127,6 +128,7 @@ def test_font_selections_are_original_ordered_values_and_discovery_is_native(tmp
     assert not reports[-1].variants
     # The mapped name, not a fuzzy substitute for the literal name, is checked.
     for report in reports:
+        assert all(isinstance(issue.path, Path) for issue in report.source_issues)
         if report.discovery == "found":
             assert report.family in names
             identities = [(variant.style, variant.weight, variant.width) for variant in report.variants]
