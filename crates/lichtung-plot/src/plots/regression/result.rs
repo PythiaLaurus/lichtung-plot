@@ -336,8 +336,8 @@ impl super::PreparedRegression {
                 * 2
                 * (std::mem::size_of::<f64>() + std::mem::size_of::<Option<f64>>()) as u128,
         )?;
-        let original_x = raw_x.select(&original_slots);
-        let original_y = raw_y.select(&original_slots);
+        let original_x = raw_x.select(&original_slots)?;
+        let original_y = raw_y.select(&original_slots)?;
         let mut domains = ResultDomains::default();
         let components = crate::data::source::collect_source(
             [

@@ -237,7 +237,7 @@ impl RawKeyValues {
         }))?;
         Ok(Self {
             name: Arc::from(name),
-            source: VectorSource::direct(codes.len()),
+            source: VectorSource::direct_nullable(codes.len(), codes.iter().any(Option::is_none)),
             codes: codes.into(),
             levels: levels.into(),
         })
@@ -271,7 +271,11 @@ impl RawKeyValues {
     /// Retain the actual original selected source of this key variable.
     #[doc(hidden)]
     pub fn with_source(mut self, source: DataSourceInfo) -> Result<Self> {
-        self.source = VectorSource::repeated(source, 1, self.len())?;
+        self.source = VectorSource::repeated(source, 1, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.codes[slot].is_some(),
+        )?;
         Ok(self)
     }
 
@@ -309,7 +313,7 @@ impl RawKeyValues {
                     .cloned()
             }),
         )?;
-        selected.source = self.source.select(indices);
+        selected.source = self.source.select(indices)?;
         Ok(selected)
     }
 

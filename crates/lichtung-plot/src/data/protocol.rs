@@ -483,7 +483,10 @@ impl DataDomainInfo {
     }
     /// Explicit original per-axis keys, when supplied.
     pub fn axis_keys(&self) -> Option<&[RawKeyValues]> {
-        None
+        // Current keyed domains are one-dimensional. Their actual ordered
+        // member keys also describe that axis. Unkeyed array domains have
+        // only their original positional index space.
+        self.keys.as_ref().map(std::slice::from_ref)
     }
     /// Explicit unique original source IDs in this domain.
     pub fn source_rows(&self) -> Option<&SourceRows> {
@@ -1163,6 +1166,7 @@ impl SourceRelation {
         let info = relation.source.info();
         let member_shape = info.member_shape();
         let mut field_key = relation.field.clone();
+        let mut field_position = None;
         let mut key = None;
         let field_axis = info.generation() == Some(BindingGeneration::ColumnNames)
             || info.grid_axis() == Some(1);
@@ -1193,6 +1197,7 @@ impl SourceRelation {
                 .cloned();
             if let Some(key) = key {
                 field_key = Some(key);
+                field_position = Some(selected_column);
                 (
                     SourceCoordinate::Rows,
                     vec![info.source_shape()[0]],
@@ -1220,6 +1225,9 @@ impl SourceRelation {
             {
                 field_key = info.selected_keys().and_then(|keys| keys.first()).cloned();
             }
+            if field_key.is_some() {
+                field_position = Some(0);
+            }
             (
                 SourceCoordinate::Rows,
                 vec![*info.source_shape().first()?],
@@ -1232,6 +1240,7 @@ impl SourceRelation {
             address,
             key,
             field_key,
+            field_position,
         })
     }
 }
@@ -1242,6 +1251,7 @@ struct OriginalAddress {
     address: MemberAddress,
     key: Option<RawKey>,
     field_key: Option<RawKey>,
+    field_position: Option<usize>,
 }
 
 impl DataComponentInfo {
@@ -1253,21 +1263,25 @@ impl DataComponentInfo {
             address,
             key,
             field_key,
+            field_position,
         } = relation.original_address(member)?;
         let info = relation.source.info();
         let mut row_id = None;
         let mut rows = None;
         let mut row_identity = None;
         if coordinate == SourceCoordinate::Rows
-            && relation.source.is_identity()
+            && relation.source.has_distinct_rows()
             && info.generation().is_none()
             && info.member_shape().len() == 1
-            && relation.length == info.member_shape()[0]
-            && bound.shape() == info.member_shape()
         {
             row_id = bound.source_rows().and_then(|rows| rows.get(member));
-            rows = bound.source_rows().cloned();
-            if rows.is_some() {
+            if relation.source.is_identity()
+                && relation.length == info.member_shape()[0]
+                && bound.shape() == info.member_shape()
+            {
+                rows = bound.source_rows().cloned();
+            }
+            if row_id.is_some() {
                 if let DomainIdentity::Bound { revision, .. } = &bound.reference.0 {
                     row_identity = Some(revision.clone());
                 }
@@ -1279,8 +1293,16 @@ impl DataComponentInfo {
             row_identity,
         });
         let mut component = self.clone();
+        component.shape = match coordinate {
+            SourceCoordinate::Rows => Arc::from(shape.as_slice()),
+            SourceCoordinate::Fields | SourceCoordinate::Array => Arc::from(info.member_shape()),
+        };
+        component.has_nulls = relation.source.original_has_nulls(field_position);
         if let Some(field) = &field_key {
             component.path = Arc::from([ComponentPathPart::Key(field.clone())]);
+            if let Some((_, name)) = field_position.and_then(|position| info.field(position)) {
+                component.name = Some(name);
+            }
         }
         // The capture describes the selected field, not unselected foreign fields.
         Some(SourceMembersEntry {
@@ -1290,7 +1312,11 @@ impl DataComponentInfo {
                 reference,
                 shape: shape.into(),
                 source_rows: rows,
-                keys: None,
+                keys: if coordinate == SourceCoordinate::Fields {
+                    relation.source.field_axis_keys().cloned()
+                } else {
+                    None
+                },
                 components: Arc::from([component]),
             },
             member_limit: None,

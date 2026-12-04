@@ -107,7 +107,7 @@ pub(crate) fn observations<'a>(
             .map(|observation| Ok(observation.alpha.slot)),
     )?;
     let groups = keys_for_slots(chart, &slots)?;
-    let values = input.numeric()?.select(&slots);
+    let values = input.numeric()?.select(&slots)?;
     let members = crate::data::source::collect_source(
         slots
             .iter()

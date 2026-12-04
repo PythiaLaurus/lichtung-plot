@@ -315,18 +315,14 @@ impl AlphaValues {
             })
         }))?;
         let members = match &self.data.members {
-            AlphaMembers::Undeclared(source) => {
-                AlphaMembers::Undeclared(select_numeric(source, &indices))
-            }
-            AlphaMembers::Numeric(source) => {
-                AlphaMembers::Numeric(select_numeric(source, &indices))
-            }
+            AlphaMembers::Undeclared(source) => AlphaMembers::Undeclared(source.select(&indices)?),
+            AlphaMembers::Numeric(source) => AlphaMembers::Numeric(source.select(&indices)?),
             AlphaMembers::Categorical(source, members) => AlphaMembers::Categorical(
                 select_categories(source, &indices)?,
                 collect_source(indices.iter().map(|&i| Ok(members[i])))?,
             ),
             AlphaMembers::Threshold(source, members) => AlphaMembers::Threshold(
-                select_numeric(source, &indices),
+                source.select(&indices)?,
                 collect_source(indices.iter().map(|&i| Ok(members[i])))?,
             ),
         };
@@ -474,10 +470,6 @@ impl TryFrom<NumericValues> for AlphaValues {
             AlphaDeclaration::default(),
         )
     }
-}
-
-fn select_numeric(source: &NumericValues, indices: &[usize]) -> NumericValues {
-    source.select(indices)
 }
 
 fn select_categories(source: &KeyValues, indices: &[usize]) -> Result<KeyValues> {

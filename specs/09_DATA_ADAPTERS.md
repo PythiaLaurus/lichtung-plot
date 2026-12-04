@@ -337,6 +337,11 @@ a lookup context; both remain ordinary non-native-slot inputs.
 The Python bridge preserves the complete original keys of an independently
 supplied named pandas or Polars table, including when its values are transported
 through the other adapter. Direct unnamed rectangles retain local ordinals.
+Member relations describe the captured source field's shape, name and original
+validity, including after expansion or selection. Interleaved fields do not
+share a combined null flag. A fully captured named field axis retains its
+original ordered keys. Distinct gathered source rows can carry known explicit
+IDs; repeated cell-to-row relations do not acquire per-cell IDs at the source.
 
 `ColumnProjection::numeric_names(&DataFrame)` shares existing discovery through
 `DataType::is_primitive_numeric()`, preserving source order and typed empty/all-null

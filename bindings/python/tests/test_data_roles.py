@@ -204,6 +204,49 @@ def test_independent_composite_domains_and_original_values():
     assert rain.data_roles(role=R.VALUE) == ()
 
 
+def test_wide_source_domains_describe_original_fields_and_validity():
+    pd = pytest.importorskip("pandas")
+    frame = pd.DataFrame({
+        "A": pd.array([1., 2.], dtype="Float64"),
+        "B": pd.array([3., None], dtype="Float64"),
+    })
+    plot = lp.line(frame, by_row_position=True, y=lp.cols["B", "A"])
+    y = plot.data(R.Y)
+    assert y.info.shape == (4,)
+    for slot, key, has_nulls in ((0, "B", True), (1, "A", False)):
+        entry, = y.members(slot).entries
+        component, = entry.domain.components
+        assert entry.field_key == key
+        assert entry.domain.shape == component.shape == (2,)
+        assert component.name == key
+        assert component.has_nulls is has_nulls
+    generated = plot.data(R.GROUP)
+    entry, = generated.members(0).entries
+    assert entry.members[0].key == "B"
+    assert entry.members[0].address.value == 1
+    assert list(entry.domain.keys) == ["A", "B"]
+    assert [list(axis) for axis in entry.domain.axis_keys] == [["A", "B"]]
+    assert entry.domain.components[0].shape == (2,)
+
+
+def test_gathered_raincloud_geometry_retains_known_observation_ids():
+    plot = lp.raincloud(category=["A", "B", "A", "B"], value=[1., 4., 2., 5.])
+    plot.source_rows([10, 20, 30, 40])
+    geometry = plot.stat_result()
+    assert geometry.domains()[2].source_rows == (10, 30, 20, 40)
+    supplied = lp.raincloud(geometry=geometry)
+    raw = supplied.data(R.GEOMETRY)
+    domain = raw.info.domains[2]
+    assert domain.source_rows == (10, 30, 20, 40)
+    entries = raw.members(1, domain=domain.reference).entries
+    observed = next(entry for entry in entries if entry.domain.components[0].name == "value")
+    assert observed.members[0].address.value == 2
+    assert observed.members[0].row_id == 30
+    replay = supplied.stat_result()
+    members = replay.members(1, domain=replay.domains()[2].reference)
+    assert any(member.row_id == 30 for entry in members.entries for member in entry.members)
+
+
 def test_matrix_and_grid_addresses_follow_original_members():
     np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")

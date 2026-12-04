@@ -45,7 +45,7 @@ fn result_for_slots(
             crate::data::source::reserve_source(&mut columns, 1)?;
             columns.push((
                 field.into(),
-                DataPayload::Numeric(value.numeric()?.select(slots)),
+                DataPayload::Numeric(value.numeric()?.select(slots)?),
             ));
         }
     }

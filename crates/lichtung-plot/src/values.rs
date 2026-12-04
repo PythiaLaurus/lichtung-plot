@@ -149,7 +149,10 @@ impl NumericValues {
             .collect::<Vec<_>>();
         Self {
             name: Arc::from(name.into()),
-            source: VectorSource::direct(values.len()),
+            source: VectorSource::direct_nullable(
+                values.len(),
+                !matches!(&validity, Validity::All),
+            ),
             values: values.into(),
             validity,
             field_key: None,
@@ -205,7 +208,11 @@ impl NumericValues {
         source: DataSourceInfo,
         copies: usize,
     ) -> crate::Result<Self> {
-        self.source = VectorSource::repeated(source, copies, self.len())?;
+        self.source = VectorSource::repeated(source, copies, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 
@@ -216,7 +223,11 @@ impl NumericValues {
         source: DataSourceInfo,
         slots: Vec<usize>,
     ) -> crate::Result<Self> {
-        self.source = VectorSource::gathered(source, slots, self.len())?;
+        self.source = VectorSource::gathered(source, slots, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 
@@ -240,7 +251,7 @@ impl NumericValues {
         (index < self.len()).then(|| self.source.slot(index))
     }
 
-    pub(crate) fn select(&self, indices: &[usize]) -> Self {
+    pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
         let mut values = Self::nullable(
             self.raw_name(),
             indices
@@ -248,8 +259,8 @@ impl NumericValues {
                 .map(|&index| self.get(index).expect("validated numeric selection")),
         );
         values.field_key.clone_from(&self.field_key);
-        values.source = self.source.select(indices);
-        values
+        values.source = self.source.select(indices)?;
+        Ok(values)
     }
 
     /// Number of values, including nulls.
@@ -376,7 +387,10 @@ impl CategoryValues {
         Ok(Self {
             name: Arc::from(name),
             levels: levels.into(),
-            source: VectorSource::direct(codes.len()),
+            source: VectorSource::direct_nullable(
+                codes.len(),
+                valid.iter().any(|present| !present),
+            ),
             codes: codes.into(),
             validity: Validity::from_flags(&valid),
             original_keys: None,
@@ -469,6 +483,13 @@ impl CategoryValues {
                 "category projection must preserve the distinct original keys".into(),
             ));
         }
+        let source = match &keys {
+            crate::data::KeyValues::Strings(values) => values.vector_source(),
+            crate::data::KeyValues::Raw(values) => values.vector_source(),
+        };
+        if self.source.info() == source.info() {
+            self.source.retain_original_validity(source);
+        }
         self.original_keys = Some(Arc::new(keys));
         Ok(self)
     }
@@ -509,7 +530,11 @@ impl CategoryValues {
         source: DataSourceInfo,
         copies: usize,
     ) -> crate::Result<Self> {
-        self.source = VectorSource::repeated(source, copies, self.len())?;
+        self.source = VectorSource::repeated(source, copies, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 
@@ -520,14 +545,22 @@ impl CategoryValues {
         source: DataSourceInfo,
         slots: Vec<usize>,
     ) -> crate::Result<Self> {
-        self.source = VectorSource::gathered(source, slots, self.len())?;
+        self.source = VectorSource::gathered(source, slots, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 
     /// Retain the actual repeating selected-column identity relation.
     #[doc(hidden)]
     pub fn with_cycled_source(mut self, source: DataSourceInfo) -> crate::Result<Self> {
-        self.source = VectorSource::cycled(source, self.len())?;
+        self.source = VectorSource::cycled(source, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 
@@ -559,7 +592,7 @@ impl CategoryValues {
                 .map(|&index| self.get(index).expect("validated category selection")),
         )?;
         values.field_key.clone_from(&self.field_key);
-        values.source = self.source.select(indices);
+        values.source = self.source.select(indices)?;
         values.original_keys = self
             .original_keys
             .as_ref()
@@ -711,7 +744,10 @@ impl BooleanValues {
         Self {
             name: Arc::from(name.into()),
             field_key: None,
-            source: VectorSource::direct(values.len()),
+            source: VectorSource::direct_nullable(
+                values.len(),
+                !matches!(&validity, Validity::All),
+            ),
             values: values.into(),
             validity,
         }
@@ -752,7 +788,11 @@ impl BooleanValues {
         source: DataSourceInfo,
         copies: usize,
     ) -> crate::Result<Self> {
-        self.source = VectorSource::repeated(source, copies, self.len())?;
+        self.source = VectorSource::repeated(source, copies, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 
@@ -763,7 +803,11 @@ impl BooleanValues {
         source: DataSourceInfo,
         slots: Vec<usize>,
     ) -> crate::Result<Self> {
-        self.source = VectorSource::gathered(source, slots, self.len())?;
+        self.source = VectorSource::gathered(source, slots, self.len())?.with_original_validity(
+            self.len(),
+            self.has_nulls(),
+            |slot| self.validity.is_valid(slot),
+        )?;
         Ok(self)
     }
 

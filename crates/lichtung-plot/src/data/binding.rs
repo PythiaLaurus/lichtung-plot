@@ -417,7 +417,7 @@ impl DataSourceInfo {
 #[derive(Debug, Clone)]
 pub(crate) struct VectorSource {
     info: DataSourceInfo,
-    slots: SlotProjection,
+    projection: Option<Arc<SourceProjection>>,
 }
 
 #[derive(Debug, Clone)]
@@ -428,16 +428,52 @@ enum SlotProjection {
     Gathered(Arc<[usize]>),
 }
 
+#[derive(Debug, Clone)]
+struct SourceProjection {
+    slots: SlotProjection,
+    original_nulls: bool,
+    field_nulls: Option<Arc<[bool]>>,
+    distinct_rows: bool,
+    field_axis_keys: Option<Arc<super::RawKeyValues>>,
+}
+
+impl Default for SourceProjection {
+    fn default() -> Self {
+        Self {
+            slots: SlotProjection::Identity,
+            original_nulls: false,
+            field_nulls: None,
+            distinct_rows: true,
+            field_axis_keys: None,
+        }
+    }
+}
+
 impl VectorSource {
     pub(crate) fn direct(len: usize) -> Self {
         Self::new(DataSourceInfo::direct(vec![len]))
     }
 
+    pub(crate) fn direct_nullable(len: usize, has_nulls: bool) -> Self {
+        let mut source = Self::direct(len);
+        if has_nulls {
+            source.projection_mut().original_nulls = true;
+        }
+        source
+    }
+
     pub(crate) fn new(info: DataSourceInfo) -> Self {
         Self {
             info,
-            slots: SlotProjection::Identity,
+            projection: None,
         }
+    }
+
+    fn projection_mut(&mut self) -> &mut SourceProjection {
+        Arc::make_mut(
+            self.projection
+                .get_or_insert_with(|| Arc::new(SourceProjection::default())),
+        )
     }
 
     pub(crate) fn repeated(info: DataSourceInfo, copies: usize, len: usize) -> Result<Self> {
@@ -446,14 +482,13 @@ impl VectorSource {
                 "captured source shape and repetition must match the actual value count".into(),
             ));
         }
-        Ok(Self {
-            info,
-            slots: if copies == 1 {
-                SlotProjection::Identity
-            } else {
-                SlotProjection::Repeated(copies)
-            },
-        })
+        let mut source = Self::new(info);
+        if copies != 1 {
+            let projection = source.projection_mut();
+            projection.slots = SlotProjection::Repeated(copies);
+            projection.distinct_rows = false;
+        }
+        Ok(source)
     }
 
     pub(crate) fn cycled(info: DataSourceInfo, len: usize) -> Result<Self> {
@@ -463,9 +498,15 @@ impl VectorSource {
                 "captured column identity count must divide the actual value count".into(),
             ));
         }
+        let field_axis_keys = complete_field_axis(&info)?;
         Ok(Self {
             info,
-            slots: SlotProjection::Cycled(count),
+            projection: Some(super::source::source_arc(SourceProjection {
+                slots: SlotProjection::Cycled(count),
+                distinct_rows: false,
+                field_axis_keys,
+                ..SourceProjection::default()
+            })?),
         })
     }
 
@@ -479,9 +520,16 @@ impl VectorSource {
                 "captured source slots must match the actual value domain".into(),
             ));
         }
+        let distinct_rows = info.member_shape().len() == 1 && distinct_slots(&slots)?;
+        let field_axis_keys = complete_field_axis(&info)?;
         Ok(Self {
             info,
-            slots: SlotProjection::Gathered(slots.into()),
+            projection: Some(super::source::source_arc(SourceProjection {
+                slots: SlotProjection::Gathered(slots.into()),
+                distinct_rows,
+                field_axis_keys,
+                ..SourceProjection::default()
+            })?),
         })
     }
 
@@ -490,26 +538,143 @@ impl VectorSource {
     }
 
     pub(crate) fn slot(&self, index: usize) -> usize {
-        match &self.slots {
-            SlotProjection::Identity => index,
-            SlotProjection::Repeated(copies) => index / copies,
-            SlotProjection::Cycled(count) => index % count,
-            SlotProjection::Gathered(slots) => slots[index],
+        match self
+            .projection
+            .as_deref()
+            .map(|projection| &projection.slots)
+        {
+            None | Some(SlotProjection::Identity) => index,
+            Some(SlotProjection::Repeated(copies)) => index / copies,
+            Some(SlotProjection::Cycled(count)) => index % count,
+            Some(SlotProjection::Gathered(slots)) => slots[index],
         }
     }
 
     pub(crate) fn is_identity(&self) -> bool {
-        matches!(self.slots, SlotProjection::Identity)
+        self.projection
+            .as_deref()
+            .is_none_or(|entry| matches!(entry.slots, SlotProjection::Identity))
     }
 
-    pub(crate) fn select(&self, indices: &[usize]) -> Self {
-        Self {
-            info: self.info.clone(),
-            slots: SlotProjection::Gathered(
-                indices.iter().map(|&index| self.slot(index)).collect(),
-            ),
+    pub(crate) fn has_distinct_rows(&self) -> bool {
+        self.info.member_shape().len() == 1
+            && self
+                .projection
+                .as_deref()
+                .is_none_or(|entry| entry.distinct_rows)
+    }
+
+    pub(crate) fn field_axis_keys(&self) -> Option<&super::RawKeyValues> {
+        self.projection.as_deref()?.field_axis_keys.as_deref()
+    }
+
+    /// Retain captured presence before selection or interleaving can hide
+    /// which original field actually contained missing values.
+    pub(crate) fn with_original_validity(
+        mut self,
+        length: usize,
+        has_nulls: bool,
+        is_valid: impl Fn(usize) -> bool,
+    ) -> Result<Self> {
+        if !has_nulls && self.projection.is_none() {
+            return Ok(self);
+        }
+        let mut field_nulls = None;
+        if has_nulls && self.info.selected_keys().is_some() {
+            if let [_, width] = self.info.member_shape() {
+                let mut fields = Vec::new();
+                super::source::reserve_source(&mut fields, *width)?;
+                fields.resize(*width, false);
+                crate::operation::work(length)?;
+                for slot in 0..length {
+                    if !is_valid(slot) {
+                        fields[self.slot(slot) % width] = true;
+                    }
+                }
+                field_nulls = Some(fields.into());
+            }
+        }
+        let projection = self.projection_mut();
+        projection.original_nulls = has_nulls;
+        projection.field_nulls = field_nulls;
+        Ok(self)
+    }
+
+    pub(crate) fn original_has_nulls(&self, field: Option<usize>) -> bool {
+        let Some(projection) = self.projection.as_deref() else {
+            return false;
+        };
+        field
+            .and_then(|field| projection.field_nulls.as_ref()?.get(field).copied())
+            .unwrap_or(projection.original_nulls)
+    }
+
+    pub(crate) fn retain_original_validity(&mut self, source: &Self) {
+        if let Some(original) = source.projection.as_deref() {
+            let projection = self.projection_mut();
+            projection.original_nulls = original.original_nulls;
+            projection.field_nulls.clone_from(&original.field_nulls);
+            projection.distinct_rows &= original.distinct_rows;
+            projection
+                .field_axis_keys
+                .clone_from(&original.field_axis_keys);
         }
     }
+
+    pub(crate) fn select(&self, indices: &[usize]) -> Result<Self> {
+        let slots =
+            super::source::collect_source(indices.iter().map(|&index| Ok(self.slot(index))))?;
+        let distinct_rows = self.has_distinct_rows() && distinct_slots(&slots)?;
+        let mut projection = self.projection.as_deref().cloned().unwrap_or_default();
+        projection.slots = SlotProjection::Gathered(slots.into());
+        projection.distinct_rows = distinct_rows;
+        Ok(Self {
+            info: self.info.clone(),
+            projection: Some(super::source::source_arc(projection)?),
+        })
+    }
+}
+
+fn complete_field_axis(info: &DataSourceInfo) -> Result<Option<Arc<super::RawKeyValues>>> {
+    if info.generation() != Some(BindingGeneration::ColumnNames) && info.grid_axis() != Some(1) {
+        return Ok(None);
+    }
+    let (Some(keys), Some(&width)) = (info.selected_keys(), info.source_shape().get(1)) else {
+        return Ok(None);
+    };
+    if keys.len() != width {
+        // Unselected fields have no captured keys.
+        return Ok(None);
+    }
+    let mut ordered = Vec::new();
+    super::source::reserve_source(&mut ordered, width)?;
+    ordered.resize(width, None);
+    for (slot, key) in keys.iter().enumerate() {
+        let position = info
+            .selected_indices()
+            .and_then(|indices| indices.get(slot))
+            .copied()
+            .unwrap_or(slot);
+        let Some(target) = ordered.get_mut(position) else {
+            return Ok(None);
+        };
+        if target.replace(key.clone()).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(Arc::new(super::RawKeyValues::nullable(
+        "field", ordered,
+    )?)))
+}
+
+fn distinct_slots(slots: &[usize]) -> Result<bool> {
+    crate::operation::work(slots.len())?;
+    if slots.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Ok(true);
+    }
+    let mut sorted = super::source::collect_source(slots.iter().copied().map(Ok))?;
+    super::source::sort_source_by(&mut sorted, usize::cmp)?;
+    Ok(sorted.windows(2).all(|pair| pair[0] != pair[1]))
 }
 
 /// Native value bridge for attaching a verified adapter source capture.
@@ -586,7 +751,12 @@ impl CapturedValue for AxisValues {
             Self::Category(values) => Self::Category(values.retain(source, copies, field)?),
             Self::Keys(values) => {
                 let len = values.len();
-                Self::Keys(values.with_vector_source(VectorSource::repeated(source, copies, len)?))
+                let source = VectorSource::repeated(source, copies, len)?.with_original_validity(
+                    len,
+                    values.has_nulls(),
+                    |slot| values.is_valid(slot) == Some(true),
+                )?;
+                Self::Keys(values.with_vector_source(source))
             }
         })
     }
