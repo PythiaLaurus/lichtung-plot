@@ -677,10 +677,6 @@ pub(super) fn registered_key(
             captured = Some((previous.0.clone(), display));
         }
     }
-    let id = NEXT_KEY
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .map_err(|_| crate::data_error("Python key identity space exhausted"))?;
-    let raw = format!("__lichtung_python_key_{id}");
     let (original, display) = if let Some(captured) = captured {
         captured
     } else {
@@ -690,7 +686,42 @@ pub(super) fn registered_key(
         )
     };
     verify()?;
-    registry.set_item(&raw, key)?;
+    retain_key(key, original, display, roots, aliases)
+}
+
+/// A native key is already captured, including unavailable identity. Its
+/// projection must not be reconstructed through a foreign equality protocol.
+pub(super) fn registered_native_key(
+    key: &Bound<'_, PyAny>,
+    original: &RawKey,
+    display: String,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<String> {
+    if let Some((token, _)) = roots
+        .field_keys
+        .iter()
+        .find(|(_, known)| &known.0 == original && known.1 == display)
+    {
+        return Ok(token.clone());
+    }
+    retain_key(key, original.clone(), display, roots, aliases)
+}
+
+fn retain_key(
+    key: &Bound<'_, PyAny>,
+    original: RawKey,
+    display: String,
+    roots: &mut InputRoots,
+    aliases: &mut Vec<(String, String)>,
+) -> PyResult<String> {
+    let id = NEXT_KEY
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .map_err(|_| crate::data_error("Python key identity space exhausted"))?;
+    let raw = format!("__lichtung_python_key_{id}");
+    let py = key.py();
+    let registry = roots.keys.get_or_insert_with(|| PyDict::new(py).unbind());
+    registry.bind(py).set_item(&raw, key)?;
     roots.field_keys.insert(
         raw.clone(),
         std::sync::Arc::new((original, display.clone())),

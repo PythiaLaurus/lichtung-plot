@@ -246,19 +246,51 @@ pub(crate) fn y_labels(
     roots: &InputRoots,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<Prepared<kind::Heatmap>> {
-    one_category(
+    let mut staged = roots.stage(value.py())?;
+    let mut aliases = Vec::new();
+    let values = Scalar::fresh(
+        &mut staged,
+        value,
+        Role::Category,
+        "row labels",
+        &mut aliases,
+    )?
+    .category_on_route("row labels", 1, matches!(&config.origin, Origin::Polars(_)))?;
+    let original = values.key_values();
+    let labels = (0..values.len())
+        .map(|slot| {
+            let missing = || crate::data_error(format!("row labels: missing label at slot {slot}"));
+            match &original {
+                core::data::KeyValues::Strings(keys) => keys
+                    .get(slot)
+                    .flatten()
+                    .map(str::to_owned)
+                    .ok_or_else(missing),
+                core::data::KeyValues::Raw(keys) => {
+                    let key = keys.get(slot).flatten().ok_or_else(missing)?;
+                    let token = values.get(slot).flatten().expect("aligned original key");
+                    if let Some(captured) =
+                        staged.field_keys.get(token).filter(|field| &field.0 == key)
+                    {
+                        Ok(captured.1.clone())
+                    } else {
+                        crate::values::data::key_object(value.py(), key)?
+                            .bind(value.py())
+                            .str()?
+                            .extract()
+                    }
+                }
+                _ => Err(PyTypeError::new_err("unsupported row label type")),
+            }
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    no_input(
         config,
         roots,
-        value,
-        "row labels",
-        CategoryScope::Cells,
-        |_, _| {
-            Err(crate::data_error(
-                "axis metadata requires a rectangular heatmap",
-            ))
-        },
-        nd::PlotAdapter::row_labels,
-        pl::PlotAdapter::row_labels,
+        value.py(),
+        |adapter| adapter.y_labels(labels.clone()),
+        |adapter| adapter.y_labels(labels.clone()),
+        "axis metadata requires a rectangular heatmap",
     )
 }
 

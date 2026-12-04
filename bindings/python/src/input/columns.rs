@@ -46,20 +46,35 @@ fn owned_scalar(
         AxisValues::Numeric(values) if role != Role::Ids => ScalarValues::Numeric(values),
         AxisValues::Category(values) if role == Role::Category => ScalarValues::Category(values),
         AxisValues::Keys(keys) if role == Role::Category => {
-            use crate::values::data::{capture_key, key_object};
+            use crate::values::data::key_object;
             let mut projection = Vec::with_capacity(keys.len());
             // Reuse the ordinary raw-key registration, comparing exact captured keys.
             // Equal display text never identifies two different original keys.
-            for key in keys.iter() {
+            let source = keys.get_source();
+            for (slot, key) in keys.iter().enumerate() {
                 projection.push(
                     key.map(|key| {
                         let object = key_object(value.py(), key)?;
-                        binding::registered_key(
+                        let display = if source.generation()
+                            == Some(lichtung_plot::data::BindingGeneration::ColumnNames)
+                        {
+                            source
+                                .field(keys.source_slot(slot).expect("actual original slot"))
+                                .filter(|(actual, _)| actual == key)
+                                .map(|(_, display)| display)
+                        } else {
+                            None
+                        };
+                        let display = match display {
+                            Some(display) => display,
+                            None => object.bind(value.py()).str()?.extract()?,
+                        };
+                        binding::registered_native_key(
                             object.bind(value.py()),
+                            key,
+                            display,
                             roots,
                             aliases,
-                            |known| Ok(capture_key(known)? == *key),
-                            || Ok(()),
                         )
                     })
                     .transpose()?,

@@ -67,3 +67,28 @@ def test_heatmap_cell_highlights_and_row_metadata_use_one_binding(tmp_path):
         fill=[1., 2., 3., 4., 5., 6.],
     ).size(800, 600).highlight_cells([True, False, False, False, True, False])
     render(records, "record-cells")
+
+
+def test_heatmap_raw_row_labels_retain_captured_display_only(tmp_path):
+    pd = pytest.importorskip("pandas")
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole as R
+
+    class ForeignKey:
+        def __str__(self):
+            return "Foreign field"
+
+    first, second = 2**60 + 1, ForeignKey()
+    frame = pd.DataFrame([[1., 2.]], columns=pd.Index([first, second], dtype="object"))
+    keys = lp.line(frame, by_row_position=True, y=lp.cols[first, second]).data(R.HUE).value
+    chart = heatmap(grid=[[1., 2.], [3., 4.]]).size(900, 600)
+    original = chart.data(R.Y)
+    chart.y_labels(keys)
+    assert list(chart.data(R.Y)) == list(original) == [0, 0, 1, 1]
+    assert chart.data(R.Y).info.reference == original.info.reference
+    path = tmp_path / "raw-row-labels"
+    chart.svg(path, preserve_text=True)
+    svg = path.with_suffix(".svg").read_text()
+    assert f">{first}</text>" in svg
+    assert ">Foreign field</text>" in svg
+    assert "__lichtung_python_key_" not in svg

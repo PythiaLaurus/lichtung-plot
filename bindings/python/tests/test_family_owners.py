@@ -160,6 +160,36 @@ def test_ordinary_bar_point_layers_use_effective_theme_and_exact_series_centers(
             assert texts.count("S1") == texts.count("S2") == 1
 
 
+def test_bar_point_layers_match_original_keys_across_owned_captures(tmp_path):
+    pd = pytest.importorskip("pandas")
+    from lichtung_plot.data import DataRole as R
+
+    first, second = 2**60 + 1, ("field", 2)
+    frame = pd.DataFrame([[1., 2.]], columns=pd.Index([first, second], dtype="object"))
+    main = lp.line(frame, by_row_position=True, y=lp.cols[first, second]).data(R.HUE).value
+    reverse = lp.line(frame, by_row_position=True, y=lp.cols[second, first]).data(R.HUE).value
+    assert list(main) == [first, second]
+    assert list(reverse) == [second, first]
+    for constructor in (lp.bar, lp.horizontal_bar):
+        for series_keys in (False, True):
+            chart = constructor(
+                category=["A", "A"] if series_keys else main, estimate=[1., 2.],
+                series=main if series_keys else None,
+            ).legend("hidden").size(1150, 700)
+            chart.point_layer(
+                category=["A", "A"] if series_keys else reverse, value=[3., 4.],
+                series=reverse if series_keys else None,
+            )
+            layer = chart.read_element(chart.element_ref(0))
+            role = R.SERIES if series_keys else R.CATEGORY
+            assert list(layer.values(role)) == list(reverse)
+            path = tmp_path / f"raw-points-{constructor.__name__}-{series_keys}"
+            chart.svg(path, preserve_text=True)
+            svg = path.with_suffix(".svg").read_text()
+            assert "__lichtung_python_key_" not in svg
+            assert svg.count("<circle") == 2
+
+
 def test_builtin_frame_and_cell_defaults_can_be_restored():
     for factory in (lp.Theme.publication, lp.Theme.nature, lp.Theme.science, lp.Theme.chi):
         theme = factory()

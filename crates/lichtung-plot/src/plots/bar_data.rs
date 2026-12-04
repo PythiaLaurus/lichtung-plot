@@ -1341,6 +1341,12 @@ fn prepare_point_layers(
         ));
     }
     let has_series = source.group_col().is_some();
+    let category_keys = crate::significance::category_keys(
+        source,
+        source.kind() == crate::plots::PlotKind::Bar,
+        categories,
+    )?;
+    let series_keys = crate::significance::series_keys(source, series_order)?;
     let mut points = Vec::new();
     for (layer_index, layer) in source.bar_point_layers().iter().enumerate() {
         let context = format!("bar point layer {layer_index}");
@@ -1351,16 +1357,15 @@ fn prepare_point_layers(
         }
         let category_values = |values: &crate::CategoryValues| {
             crate::data::source::collect_source((0..values.len()).map(|row| {
-                match values.get(row) {
-                    Some(Some(value)) => crate::data::source::copy_source_string(value),
-                    _ => Err(Error::Data(
+                values.key_at(row).ok_or_else(|| {
+                    Error::Data(
                         format!(
                             "{context}: value {:?} contains null at source row {row}",
-                            values.name()
+                            values.original_name()
                         )
                         .into(),
-                    )),
-                }
+                    )
+                })
             }))
         };
         let layer_categories = category_values(layer.category_values())?;
@@ -1385,7 +1390,7 @@ fn prepare_point_layers(
         }
         let style = layer.point_style(theme);
         for row in 0..values.len() {
-            let category_index = categories
+            let category_index = category_keys
                 .iter()
                 .position(|value| value == &layer_categories[row])
                 .ok_or_else(|| {
@@ -1400,7 +1405,7 @@ fn prepare_point_layers(
             let series_index = series
                 .as_ref()
                 .map(|series_values| {
-                    series_order
+                    series_keys
                         .iter()
                         .position(|value| value == &series_values[row])
                         .ok_or_else(|| {
