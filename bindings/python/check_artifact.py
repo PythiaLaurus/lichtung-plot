@@ -108,6 +108,7 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
             require(line in notice.splitlines()[:10], f"stale third-party notice: {line}")
     files = contents(path)
     wheel = path.suffix == ".whl"
+    extensions = []
     if wheel:
         require(bool(platform), "wheel inspection requires an expected platform tag")
         info_root = f"lichtung_plot-{version}.dist-info"
@@ -159,10 +160,26 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
     )
     for name, data in licenses.items():
         require(files.get(license_prefix + name) == data, f"license payload differs: {name}")
-    for name in ("__init__.py", "_owners.py", "_native.pyi", "py.typed"):
+    package_source = project / "python/lichtung_plot"
+    expected_package = {
+        member.relative_to(package_source).as_posix(): member.read_bytes()
+        for member in package_source.rglob("*")
+        if member.is_file() and (member.suffix in (".py", ".pyi") or member.name == "py.typed")
+    }
+    actual_package = {
+        name.removeprefix(package_prefix): data
+        for name, data in files.items()
+        if name.startswith(package_prefix) and name not in extensions
+    }
+    require(
+        actual_package.keys() == expected_package.keys(),
+        "Python payload names differ: "
+        f"missing {sorted(expected_package.keys() - actual_package.keys())}, "
+        f"unexpected {sorted(actual_package.keys() - expected_package.keys())}",
+    )
+    for name, data in expected_package.items():
         require(
-            files.get(package_prefix + name)
-            == (project / "python/lichtung_plot" / name).read_bytes(),
+            actual_package[name] == data,
             f"Python payload differs: {name}",
         )
     urls = {f"{name}, {url}" for name, url in config["urls"].items()}

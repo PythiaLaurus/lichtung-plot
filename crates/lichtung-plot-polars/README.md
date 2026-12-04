@@ -66,7 +66,7 @@ and supplied Raincloud point alpha follows original point rows, not summary orde
 `Line::from_data(&frame, "time", ["a", "b"])` preserves actual x with ordered
 many-y series. `indexed` methods explicitly choose row position; distribution
 `columns` methods explicitly choose column-category samples. Row, expanded-cell
-and generated-column bindings have explicit scopes. Statuses, exact-byte/native
+and generated-column bindings have explicit scopes. Statuses, binary64 proportional
 alpha mappings, keyed/bin alpha and independent significance result tables bind
 directly. Mapping callbacks materialize once and preserve native declarations.
 The previous public value-conversion functions are not a second API.

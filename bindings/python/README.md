@@ -143,7 +143,7 @@ opaque text-position values are available.
 | Value | Read-only fields |
 | --- | --- |
 | `Theme` | `typography`, `surfaces`, `axes`, `legend`, `composition`, `marks`, `annotations`, `color_scales`. |
-| `TextTheme` | `stack`, `color`, `font_size`, `weight`, `line_height`. |
+| `TextTheme` | `family` (ordered list), `color`, `font_size`, `weight`, `line_height`. |
 | `Text` | `source`, optional `style`, optional `layout`. |
 | `TextLayout` | Optional `alignment`, `fit_priority`, `direction`, `rotation_mode`, `offset`, `bounds`, `wrapping`, `overlap`, `fit`, `orientation`, `anchor`, `overflow`, `visibility`. |
 | `TextOffset` / `TextBounds` | `dx`, `dy`, `frame` / optional `max_width`, `max_height`, `max_lines`. |
@@ -341,11 +341,11 @@ Install [lichtung-plot from PyPI](https://pypi.org/project/lichtung-plot/):
 python -m pip install lichtung-plot
 ```
 
-The `0.1.0` release includes wheels for Linux x86-64 (glibc 2.28 or newer),
-Windows x86-64 (tested on Windows Server 2022), and macOS arm64 (macOS 15.0
-deployment target). The wheels were tested on ordinary CPython 3.10 and 3.13.
-See the [release notes](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.1.0)
-for platform details and download checksums.
+The wheel targets are Linux x86-64 (glibc 2.28 or newer), Windows x86-64
+(Windows Server 2022), and macOS arm64 (macOS 15.0 deployment target). Native
+wheels use the CPython 3.10 stable ABI. See the
+[release notes](https://github.com/PythiaLaurus/lichtung-plot/releases)
+for release-specific platform verification and download checksums.
 
 A matching wheel does not need a Rust compiler; building from source requires
 Rust 1.96 or newer. For an offline install of a matching wheel, use
