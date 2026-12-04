@@ -379,3 +379,28 @@ def test_constructor_channels_share_the_pinned_data_capture():
     key.armed = True
     with pytest.raises(DataError, match="bound column identity changed"):
         lp.density(frame, value=col[17], hue=col[key])
+
+
+def test_independent_histogram_kde_rechecks_earlier_selected_columns():
+    pd = pytest.importorskip("pandas")
+    import lichtung_plot as lp
+
+    auxiliary = pd.DataFrame([[0.], [1.], [2.]], columns=pd.Index([17], dtype="object"))
+
+    class ReentrantSeries(pd.Series):
+        def to_numpy(self, *args, **kwargs):
+            auxiliary.columns = pd.Index([17.0], dtype="object")
+            return super().to_numpy(*args, **kwargs)
+
+    plot = lp.histogram(samples=[0., 1., 2.]).stat("density")
+    with pytest.raises(DataError, match="bound column identity changed"):
+        plot.composite_precomputed_kde_from_data(
+            auxiliary, x=col[17], y=ReentrantSeries([.25, .5, .25]),
+        )
+    assert plot.stat_result().geometry.get_kde() is None
+    field = ("density", 2**80 + 1)
+    supplied = pd.DataFrame({"x": [0., 1., 2.], field: [.25, float("nan"), .25]})
+    plot.composite_precomputed_kde_from_data(supplied, x="x", y=col[field])
+    with pytest.raises(DataError, match="density.*present finite") as error:
+        plot.stat_result()
+    assert error.value.diagnostic.context.binding == field

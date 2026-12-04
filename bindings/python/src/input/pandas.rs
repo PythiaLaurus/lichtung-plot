@@ -570,5 +570,15 @@ pub(super) fn series_values(series: &Bound<'_, PyAny>, role: Role) -> PyResult<S
     let payload = array.call_method("to_numpy", (), Some(&kwargs))?;
     let payload = array::list_payload(&payload)?;
     let missing = array::missing(&mask, &[rows])?;
+    if series.len()? != rows {
+        return Err(crate::data_error(
+            "pandas Series length changed during input preparation",
+        ));
+    }
+    if !series.getattr("dtype")?.eq(&dtype)? {
+        return Err(PyTypeError::new_err(
+            "pandas Series logical dtype changed during input preparation",
+        ));
+    }
     array::boxed(&payload, &missing, (rows, 1), kind)
 }

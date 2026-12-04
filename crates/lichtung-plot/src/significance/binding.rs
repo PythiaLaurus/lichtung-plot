@@ -186,6 +186,20 @@ impl SignificanceTargetInput {
 }
 
 impl SignificanceMarkInput {
+    fn original(self) -> Result<Self> {
+        match self {
+            Self::Categories { values, mapping } => {
+                let KeyValues::Strings(values) = values.key_values() else {
+                    return Err(Error::Data(
+                        "significance mark mapping requires string category keys".into(),
+                    ));
+                };
+                Ok(Self::Categories { values, mapping })
+            }
+            input => Ok(input),
+        }
+    }
+
     fn decode(&self) -> Result<Sequence<SignificanceMark>> {
         Ok(match self {
             Self::PValues(values) => Sequence::many(crate::data::source::collect_source(
@@ -286,6 +300,7 @@ pub fn significance_attached(
     // Facet inputs are admitted before endpoint and mark values, as in the original producers.
     let decoded_facets = facets.decode()?;
     let decoded_target = target.decode()?;
+    let marks = marks.original()?;
     let decoded_marks = marks.decode()?;
     let count = count(
         &[decoded_target.shape(), decoded_marks.shape()],
@@ -315,6 +330,7 @@ pub fn significance_pairwise(
     let decoded_facets = facets.decode()?;
     let decoded_left = left.decode()?;
     let decoded_right = right.decode()?;
+    let marks = marks.original()?;
     let decoded_marks = marks.decode()?;
     let count = count(
         &[

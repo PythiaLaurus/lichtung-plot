@@ -46,7 +46,7 @@ fn owned_scalar(
         AxisValues::Numeric(values) if role != Role::Ids => ScalarValues::Numeric(values),
         AxisValues::Category(values) if role == Role::Category => ScalarValues::Category(values),
         AxisValues::Keys(keys) if role == Role::Category => {
-            use crate::values::data::key_object;
+            use crate::values::data::{key_display, key_object};
             let mut projection = Vec::with_capacity(keys.len());
             // Reuse the ordinary raw-key registration, comparing exact captured keys.
             // Equal display text never identifies two different original keys.
@@ -55,20 +55,7 @@ fn owned_scalar(
                 projection.push(
                     key.map(|key| {
                         let object = key_object(value.py(), key)?;
-                        let display = if source.generation()
-                            == Some(lichtung_plot::data::BindingGeneration::ColumnNames)
-                        {
-                            source
-                                .field(keys.source_slot(slot).expect("actual original slot"))
-                                .filter(|(actual, _)| actual == key)
-                                .map(|(_, display)| display)
-                        } else {
-                            None
-                        };
-                        let display = match display {
-                            Some(display) => display,
-                            None => object.bind(value.py()).str()?.extract()?,
-                        };
+                        let display = key_display(value.py(), &keys, slot, key)?;
                         binding::registered_native_key(
                             object.bind(value.py()),
                             key,
@@ -80,6 +67,10 @@ fn owned_scalar(
                     .transpose()?,
                 );
             }
+            let field = source
+                .selected_keys()
+                .filter(|keys| keys.len() == 1 && source.generation().is_none())
+                .and_then(|_| source.field(0));
             let values = CategoryValues::nullable(keys.name(), projection)
                 .map_err(crate::native_error)?
                 .with_source_slots(
@@ -91,7 +82,11 @@ fn owned_scalar(
                 .map_err(crate::native_error)?
                 .with_key_values(lichtung_plot::data::KeyValues::Raw(keys))
                 .map_err(crate::native_error)?;
-            ScalarValues::Category(values)
+            ScalarValues::Category(if let Some((key, name)) = field {
+                values.with_field_key(key, name)
+            } else {
+                values
+            })
         }
         _ => {
             return Err(PyTypeError::new_err(

@@ -353,6 +353,7 @@ def test_original_significance_declarations_keep_result_sources_and_mapping(tmp_
         new = saved[2].binding
         marks, authored = new.marks.get_categories()
         assert list(marks) == ["pass", "fail"]
+        assert marks.name == "grade"
         assert authored == tuple(mapping)
         assert saved[2].mark == "*" and saved[3].mark == 0.15
         assert new.marks.sources[0].reference == new.get_attached().sources[0].reference
@@ -900,6 +901,27 @@ def test_supplied_raincloud_group_keys_join_independent_sources_without_estimati
     labels = text_values(scene(tmp_path / "supplied"))
     assert str(a) in labels
     assert str(b) in labels
+
+
+def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_labels(tmp_path):
+    import pandas as pd
+
+    class ExternalKey:
+        def __hash__(self):
+            return 879
+
+        def __str__(self):
+            return "External key"
+
+    stamp, external = pd.Timestamp("2022-01-02", tz="UTC"), ExternalKey()
+    data = pd.DataFrame([[1., 4.], [2., 5.], [3., 7.]], columns=pd.Index([stamp, external], dtype="object"))
+    original = lp.raincloud(data, value=lp.cols[stamp, external], by_column_name=True)
+    result = original.stat_result()
+    supplied = lp.raincloud(geometry=result).size(1000, 700)
+    supplied.svg(tmp_path / "retained.svg", preserve_text=True)
+    labels = text_values(scene(tmp_path / "retained"))
+    assert str(stamp) in labels and str(external) in labels
+    assert list(supplied.stat_result().category) == list(result.category)
 
 
 def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path):

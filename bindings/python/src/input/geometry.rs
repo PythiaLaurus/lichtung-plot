@@ -464,13 +464,10 @@ pub(crate) fn owned_raincloud(
             aliases.push((column.name().to_owned(), column.original_name().to_owned()));
         }
         if let core::data::KeyValues::Raw(keys) = column.key_values() {
-            for (token, key) in column.iter().zip(keys.iter()) {
+            for (slot, (token, key)) in column.iter().zip(keys.iter()).enumerate() {
                 if let (Some(token), Some(key)) = (token, key) {
                     if !roots.field_keys.contains_key(token) {
-                        let display = crate::values::data::key_object(py, key)?
-                            .bind(py)
-                            .str()?
-                            .extract::<String>()?;
+                        let display = crate::values::data::key_display(py, &keys, slot, key)?;
                         roots.field_keys.insert(
                             token.to_owned(),
                             std::sync::Arc::new((key.clone(), display.clone())),
@@ -520,6 +517,9 @@ pub(crate) fn composite_precomputed_kde(
         &mut aliases,
     )?
     .numeric("KDE y")?;
+    if let Some(source) = &source {
+        source.verify()?;
+    }
     let config = match &config.origin {
         Origin::Core => config.clone().map_native(|native| {
             native.composite(core::plots::HistogramComposite::KdeAndRug(

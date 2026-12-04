@@ -246,6 +246,10 @@ impl RawKeyValues {
     pub fn name(&self) -> &str {
         &self.name
     }
+    pub(crate) fn with_name(mut self, name: &str) -> Self {
+        self.name = Arc::from(name);
+        self
+    }
     /// Number of original slots.
     pub fn len(&self) -> usize {
         self.codes.len()

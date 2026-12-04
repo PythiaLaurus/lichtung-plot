@@ -136,19 +136,35 @@ fn aligned(domain: &str, expected: usize, columns: &[(&str, usize)]) -> Result<(
 }
 
 pub(crate) fn finite(values: &NumericValues, row: usize, role: &str) -> Result<f64, Error> {
-    values
-        .get(row)
-        .flatten()
-        .filter(|value| value.is_finite())
-        .ok_or_else(|| {
-            Error::Data(
+    let value = values.get(row).flatten();
+    value.filter(|value| value.is_finite()).ok_or_else(|| {
+        use crate::{
+            data::{MemberAddress, RawKey},
+            errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
+        };
+        let binding = values
+            .field_key()
+            .cloned()
+            .unwrap_or_else(|| RawKey::from(values.name()));
+        Error::Data(
+            Diagnostic::new(
+                DiagnosticKind::InvalidValue {
+                    value: value.map(RawKey::Float),
+                    constraint: "present finite numeric value".to_owned(),
+                },
                 format!(
                     "{role} column {:?} requires a present finite value at row {row}",
                     values.name()
-                )
-                .into(),
+                ),
             )
-        })
+            .with_context(
+                ErrorContext::new()
+                    .with_operation(OperationPhase::Prepare)
+                    .with_binding(binding)
+                    .with_member(MemberAddress::Slot(row)),
+            ),
+        )
+    })
 }
 
 pub(crate) fn category_value<'a>(
@@ -160,7 +176,7 @@ pub(crate) fn category_value<'a>(
         Error::Data(
             format!(
                 "{role} column {:?} has a missing key at row {row}",
-                values.name()
+                values.original_name()
             )
             .into(),
         )

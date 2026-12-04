@@ -484,6 +484,86 @@ pub(crate) fn key_object(py: Python<'_>, key: &RawKey) -> PyResult<Py<PyAny>> {
     })
 }
 
+/// Preserve a generated column's captured display, or format its owning native
+/// key without exposing the address of a temporary Python wrapper.
+pub(crate) fn key_display(
+    py: Python<'_>,
+    values: &RawKeyValues,
+    slot: usize,
+    key: &RawKey,
+) -> PyResult<String> {
+    let source = values.get_source();
+    if source.generation() == Some(lichtung_plot::data::BindingGeneration::ColumnNames) {
+        if let Some((actual, name)) = values.source_slot(slot).and_then(|slot| source.field(slot)) {
+            if &actual == key {
+                return Ok(name);
+            }
+        }
+    }
+    native_key_display(py, key)
+}
+
+fn native_key_display(py: Python<'_>, key: &RawKey) -> PyResult<String> {
+    Ok(match key {
+        RawKey::Instant(value) => {
+            let zone = match value.zone() {
+                Some(TimeZone::Iana(name)) => name.clone(),
+                Some(TimeZone::FixedOffset(offset)) => format!("UTC offset {offset}s"),
+                _ => "Unix epoch".to_owned(),
+            };
+            format!("{} ns ({zone})", value.unix_ns())
+        }
+        RawKey::LocalTimestamp(value) => {
+            let date = value.date();
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:09}",
+                date.year(),
+                date.month(),
+                date.day(),
+                value.hour(),
+                value.minute(),
+                value.second(),
+                value.nanos()
+            )
+        }
+        RawKey::Duration(value) => format!("{} ns", value.nanoseconds()),
+        RawKey::Unavailable(value) => format!("Unavailable key ({})", value.reason()),
+        RawKey::Interval(value) => {
+            let closed = value.closed();
+            let left = if matches!(closed, IntervalClosed::Left | IntervalClosed::Both) {
+                '['
+            } else {
+                '('
+            };
+            let right = if matches!(closed, IntervalClosed::Right | IntervalClosed::Both) {
+                ']'
+            } else {
+                ')'
+            };
+            format!(
+                "{left}{}, {}{right}",
+                native_key_display(py, value.left())?,
+                native_key_display(py, value.right())?
+            )
+        }
+        RawKey::Tuple(values) => {
+            let parts = values
+                .iter()
+                .map(|key| {
+                    if matches!(key, RawKey::String(_)) {
+                        key_object(py, key)?.bind(py).repr()?.extract()
+                    } else {
+                        native_key_display(py, key)
+                    }
+                })
+                .collect::<PyResult<Vec<String>>>()?;
+            let comma = if parts.len() == 1 { "," } else { "" };
+            format!("({}{comma})", parts.join(", "))
+        }
+        _ => key_object(py, key)?.bind(py).str()?.extract()?,
+    })
+}
+
 pub(crate) fn exact_integer(value: &Bound<'_, PyAny>) -> PyResult<ExactInteger> {
     // Normalize admitted integer scalars to an exact Python int before
     // using its arbitrary-precision integer protocol.

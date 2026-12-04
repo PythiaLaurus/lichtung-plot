@@ -274,10 +274,7 @@ pub(crate) fn y_labels(
                     {
                         Ok(captured.1.clone())
                     } else {
-                        crate::values::data::key_object(value.py(), key)?
-                            .bind(value.py())
-                            .str()?
-                            .extract()
+                        crate::values::data::key_display(value.py(), keys, slot, key)
                     }
                 }
                 _ => Err(PyTypeError::new_err("unsupported row label type")),

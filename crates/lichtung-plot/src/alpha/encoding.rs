@@ -407,25 +407,27 @@ impl SelectorTable {
     fn new(keys: impl IntoIterator<Item = CategoryValues>, len: usize) -> Result<Self> {
         let keys = collect_input(keys)?;
         let columns = collect_source(keys.iter().map(|column| {
+            let source = column.get_source();
+            let source_field = source
+                .selected_keys()
+                .filter(|keys| keys.len() == 1 && source.generation().is_none())
+                .and_then(|_| source.field(0));
             let values = match column.key_values() {
                 KeyValues::Strings(values) => {
                     // The selector's target field is not its supplier's field.
                     // Keep the original supplying column on readback even when
                     // the target has a different name or complete raw identity.
-                    let source = values.get_source();
-                    let source_field = source
-                        .selected_keys()
-                        .filter(|keys| keys.len() == 1)
-                        .and_then(|_| source.field(0));
-                    let name = values.original_name().to_owned();
-                    let values = values.with_field_name(&name);
                     KeyValues::Strings(if let Some((key, name)) = source_field {
-                        values.with_field_key(key, name)
+                        values.with_field_name(&name).with_field_key(key, name)
                     } else {
                         values
                     })
                 }
-                values => values,
+                KeyValues::Raw(values) => KeyValues::Raw(if let Some((_, name)) = source_field {
+                    values.with_name(&name)
+                } else {
+                    values
+                }),
             };
             Ok(NamedKeyValues {
                 key: column.original_field(),

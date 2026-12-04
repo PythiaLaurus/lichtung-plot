@@ -292,6 +292,7 @@ def test_alpha_columns_bind_original_named_keys_and_independent_source_once(tmp_
     saved = plot.get_line_alpha()
     keys, values = saved.get_keyed()
     assert tuple(keys.columns[0].values) == (a, b)
+    assert keys.columns[0].values.name == "keys"
     assert keys.columns[0].values.levels == (a, b)
     assert values.values == (0.25, 0.75)
     assert values.name == values.get_numeric_source().name == "quality"

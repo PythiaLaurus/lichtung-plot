@@ -677,6 +677,13 @@ fn column_selector_cells<'py>(
             .transpose()?
             .map(|key| vec![key]);
         let origin = DataSourceInfo::direct_fields(vec![cells.len()], keys);
+        let origin = if name.is_none() {
+            origin
+        } else {
+            origin
+                .with_selected_names(vec![name.str()?.extract()?])
+                .map_err(crate::native_error)?
+        };
         (cells, origin)
     } else {
         let scalar = Scalar::prepare(
