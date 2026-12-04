@@ -545,6 +545,29 @@ def test_histogram_produced_geometry_uses_the_supply_admission():
     assert geometry.get_rug() is None
     assert lp.histogram(geometry=geometry).stat_result().geometry.get_rug() is None
 
+
+def test_scientific_components_retain_actual_direct_supply_and_axis_types():
+    import pandas as pd
+    from lichtung_plot.data import AxisValueType
+
+    bins = pd.DataFrame({"left": [0., 1.], "right": [1., 2.], "height": [.5, .5]})
+    supplied = lp.histogram(bins, bin_lower="left", bin_upper="right", bin_height="height",
+                            bin_stat="density").stat_result()
+    components = {component.path[0].value: component for component in supplied.bins.domains()[0].components}
+    for field, key in (("lower", "left"), ("upper", "right"), ("density", "height")):
+        source, = components[field].sources
+        assert source.selected_keys == (key,)
+        assert components[field].name == key
+    assert components["center"].sources == ()
+    assert components["width"].sources == ()
+    sampled = lp.histogram(samples=[0., 1., 2.]).bins(count=2).stat_result()
+    assert all(not component.sources for component in sampled.bins.domains()[0].components)
+
+    box = lp.boxplot(category=["A", "A", "B", "B"], value=[1., 2., 3., 4.]).stat_result()
+    component = box.domains()[0].components[0]
+    assert component.axis_type is AxisValueType.CATEGORY
+    assert len(component.sources) == 1
+
 def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_path):
     from lichtung_plot.stats import DensityField, FitField, Kernel
     import numpy as np

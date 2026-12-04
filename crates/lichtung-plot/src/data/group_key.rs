@@ -237,7 +237,7 @@ impl GroupKeys {
 
     pub(crate) fn components(&self) -> crate::Result<Vec<super::DataComponentInfo>> {
         super::source::collect_source(self.columns.iter().enumerate().map(|(index, column)| {
-            super::DataComponentInfo::scientific_at(
+            super::DataComponentInfo::captured_at(
                 vec![
                     "groups".into(),
                     "columns".into(),

@@ -187,6 +187,15 @@ pub enum AxisValueType {
     Duration,
 }
 
+fn payload_axis_type(value: &DataPayload) -> Option<AxisValueType> {
+    match value {
+        DataPayload::Axis(AxisValues::Numeric(_)) => Some(AxisValueType::Numeric),
+        DataPayload::Axis(AxisValues::Category(_)) => Some(AxisValueType::Category),
+        DataPayload::Axis(AxisValues::Keys(_)) => Some(AxisValueType::Keys),
+        _ => None,
+    }
+}
+
 /// A step through a real native composite field.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ComponentPathPart {
@@ -217,6 +226,7 @@ pub struct DataComponentInfo {
     path: Arc<[ComponentPathPart]>,
     name: Option<String>,
     value_type: DataValueType,
+    axis_type: Option<AxisValueType>,
     shape: Arc<[usize]>,
     nullable: bool,
     has_nulls: bool,
@@ -242,6 +252,7 @@ impl DataComponentInfo {
             path: path.into(),
             name: name.map(str::to_owned),
             value_type,
+            axis_type: None,
             shape: Arc::from([length]),
             nullable,
             has_nulls,
@@ -345,36 +356,90 @@ impl DataComponentInfo {
     }
 
     pub(crate) fn scientific_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
-        let (semantic, length, has_nulls) = match value {
-            DataPayload::Numeric(values) => (values.name(), values.len(), values.has_nulls()),
-            DataPayload::Integer(values) => (
-                values.name(),
+        let mut component = Self::captured_at(path, value)?;
+        // Newly computed results are not independently supplied native columns.
+        component.relation = None;
+        Ok(component)
+    }
+
+    /// Describe an actual original input column retained in a scientific result.
+    pub(crate) fn captured(name: &str, value: &DataPayload) -> Result<Self> {
+        Self::captured_at(
+            vec![ComponentPathPart::Field(super::source::copy_source_string(
+                name,
+            )?)],
+            value,
+        )
+    }
+
+    pub(crate) fn captured_at(path: Vec<ComponentPathPart>, value: &DataPayload) -> Result<Self> {
+        let mut component = match value {
+            DataPayload::Numeric(values) => Self::numeric(path, values),
+            DataPayload::Category(values) => Self::category(path, values),
+            DataPayload::RawKeys(values) => Self::raw_keys(path, values, None),
+            DataPayload::Boolean(values) => Self::boolean(path, values),
+            DataPayload::Integer(values) => Self::vector(
+                path,
+                Some(values.name()),
+                DataValueType::Integer,
+                values.vector_source(),
+                None,
                 values.len(),
-                values.iter().any(|v| v.is_none()),
+                true,
+                values.iter().any(|value| value.is_none()),
             ),
-            DataPayload::Category(values) => (values.name(), values.len(), values.has_nulls()),
-            DataPayload::RawKeys(values) => (
-                values.name(),
-                values.len(),
-                values.iter().any(|v| v.is_none()),
-            ),
-            DataPayload::Boolean(values) => (values.name(), values.len(), values.has_nulls()),
-            DataPayload::Axis(values) => (
-                values.name(),
-                values.len(),
-                (0..values.len()).any(|slot| values.is_valid(slot) != Some(true)),
-            ),
+            DataPayload::Axis(values) => match values {
+                AxisValues::Numeric(values) => Self::numeric(path, values),
+                AxisValues::Category(values) => Self::category(path, values),
+                AxisValues::Keys(values) => Self::raw_keys(path, values, None),
+            },
+            DataPayload::EstimateStatuses(statuses) => Self {
+                path: path.into(),
+                name: None,
+                value_type: DataValueType::EstimateStatuses,
+                axis_type: None,
+                shape: Arc::from([statuses.len()]),
+                nullable: false,
+                has_nulls: false,
+                relation: None,
+            },
             _ => return Err(Error::Render("unsupported scientific field payload".into())),
         };
-        Ok(Self {
-            path: path.into(),
-            name: Some(super::source::copy_source_string(semantic)?),
-            value_type: value.value_type(),
-            shape: Arc::from([length]),
-            nullable: true,
-            has_nulls,
-            relation: None,
-        })
+        component.value_type = value.value_type();
+        component.axis_type = payload_axis_type(value);
+        Ok(component)
+    }
+
+    /// Proven direct supply is identified by its actual original source
+    /// selection appearing in the result relation, never by vector length.
+    pub(crate) fn scientific_with_members(
+        name: &str,
+        value: &DataPayload,
+        members: &[Option<SourceMembers>],
+    ) -> Result<Self> {
+        let mut component = Self::captured(name, value)?;
+        if let Some(source) = component
+            .relation
+            .as_ref()
+            .map(|relation| relation.source.info())
+        {
+            let mut supplied = false;
+            for entries in members.iter().flatten() {
+                crate::operation::work(entries.entries().len())?;
+                if entries
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.source() == source)
+                {
+                    supplied = true;
+                    break;
+                }
+            }
+            if !supplied {
+                component.relation = None;
+            }
+        }
+        Ok(component)
     }
 
     /// The actual native getter path.
@@ -395,7 +460,7 @@ impl DataComponentInfo {
     }
     /// Axis type, when the component itself is an axis.
     pub fn axis_type(&self) -> Option<AxisValueType> {
-        None
+        self.axis_type
     }
     /// Actual value shape.
     pub fn shape(&self) -> Option<&[usize]> {
@@ -733,12 +798,7 @@ impl DataValue {
                 selector = None;
             }
         }
-        let axis_type = match &value {
-            DataPayload::Axis(AxisValues::Numeric(_)) => Some(AxisValueType::Numeric),
-            DataPayload::Axis(AxisValues::Category(_)) => Some(AxisValueType::Category),
-            DataPayload::Axis(AxisValues::Keys(_)) => Some(AxisValueType::Keys),
-            _ => None,
-        };
+        let axis_type = payload_axis_type(&value);
         let array_type = match &value {
             DataPayload::Array(array) => Some(array.array_type()),
             _ => None,

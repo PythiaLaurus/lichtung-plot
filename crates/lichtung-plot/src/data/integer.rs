@@ -168,7 +168,10 @@ impl IntegerValues {
         let values = super::source::collect_source(values.into_iter().map(Ok))?;
         Ok(Self {
             name: Arc::from(name.into()),
-            source: super::binding::VectorSource::direct(values.len()),
+            source: super::binding::VectorSource::direct_nullable(
+                values.len(),
+                values.iter().any(Option::is_none),
+            ),
             values: values.into(),
         })
     }
@@ -177,6 +180,10 @@ impl IntegerValues {
     #[doc(hidden)]
     pub fn get_source(&self) -> &super::DataSourceInfo {
         self.source.info()
+    }
+
+    pub(crate) fn vector_source(&self) -> &super::binding::VectorSource {
+        &self.source
     }
 
     /// The semantic column name.

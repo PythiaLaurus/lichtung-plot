@@ -82,10 +82,10 @@ impl super::PreparedQq {
                 .copied(),
         )?;
         let theoretical = numeric_column("theoretical", self.theoretical.iter().copied())?;
-        let observed = numeric_column(
-            samples.info().name().unwrap_or("value"),
-            self.observed.iter().copied(),
+        let slots = crate::data::source::collect_source(
+            self.alphas.iter().map(|observation| Ok(observation.slot)),
         )?;
+        let observed = samples.numeric()?.select(&slots)?;
         let members = crate::data::source::collect_source(self.alphas.iter().map(|observation| {
             Ok(Some(SourceMembers::from_slots(
                 &[&samples],
@@ -100,7 +100,11 @@ impl super::PreparedQq {
             ]
             .into_iter()
             .map(|(name, value)| {
-                DataComponentInfo::scientific(name, &DataPayload::Numeric(value.clone()))
+                DataComponentInfo::scientific_with_members(
+                    name,
+                    &DataPayload::Numeric(value.clone()),
+                    &members,
+                )
             }),
         )?;
         let mut domains = ResultDomains::default();

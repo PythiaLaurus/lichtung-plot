@@ -345,7 +345,11 @@ impl StatResult {
                 {
                     return Err(Error::Render("duplicate field in scientific result".into()));
                 }
-                components.push(DataComponentInfo::scientific(field.name(), value)?);
+                components.push(DataComponentInfo::scientific_with_members(
+                    field.name(),
+                    value,
+                    &input.members,
+                )?);
             }
             let reference = DataDomainRef::scientific(owner, input.group.as_ref());
             let mut info = DataDomainInfo::bound(

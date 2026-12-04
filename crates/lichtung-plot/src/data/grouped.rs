@@ -61,7 +61,7 @@ impl GroupedObservations {
     ) -> Result<Self> {
         let mut components = groups.components()?;
         super::source::reserve_source(&mut components, 1)?;
-        components.push(DataComponentInfo::scientific(
+        components.push(DataComponentInfo::captured(
             "values",
             &DataPayload::Numeric(values.clone()),
         )?);

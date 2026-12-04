@@ -67,7 +67,7 @@ impl RaincloudGeometry {
         profiles: Option<DensityProfiles>,
     ) -> Result<Self> {
         let key_component = |name, keys: KeyValues| {
-            DataComponentInfo::scientific(
+            DataComponentInfo::captured(
                 name,
                 &match keys {
                     KeyValues::Strings(values) => DataPayload::Category(values),
@@ -88,7 +88,7 @@ impl RaincloudGeometry {
                 components.push(key_component(name, keys)?);
             }
         }
-        for (components, fields) in [
+        for (index, (components, fields)) in [
             (
                 &mut summary,
                 &[
@@ -111,12 +111,16 @@ impl RaincloudGeometry {
                     ("normalized_strip", &self.data.normalized_strip),
                 ][..],
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             crate::data::source::reserve_source(components, fields.len())?;
             for (name, value) in fields {
-                components.push(DataComponentInfo::scientific(
+                components.push(DataComponentInfo::scientific_with_members(
                     name,
                     &DataPayload::Numeric((*value).clone()),
+                    &relations[index],
                 )?);
             }
         }

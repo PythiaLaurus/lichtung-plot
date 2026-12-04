@@ -100,7 +100,11 @@ fn push_numeric_domain(
     members: Vec<Option<SourceMembers>>,
 ) -> Result<()> {
     let components = crate::data::source::collect_source(columns.iter().map(|(name, value)| {
-        DataComponentInfo::scientific(name, &DataPayload::Numeric((*value).clone()))
+        DataComponentInfo::scientific_with_members(
+            name,
+            &DataPayload::Numeric((*value).clone()),
+            &members,
+        )
     }))?;
     domains.push(owner, None, components, members)?;
     Ok(())

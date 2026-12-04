@@ -349,7 +349,9 @@ impl super::PreparedRegression {
                 ("leverage", DataPayload::Numeric(leverage.clone())),
             ]
             .into_iter()
-            .map(|(name, values)| DataComponentInfo::scientific(name, &values)),
+            .map(|(name, values)| {
+                DataComponentInfo::scientific_with_members(name, &values, &observations_members)
+            }),
         )?;
         domains.push_info(
             DataDomainInfo::bound(
