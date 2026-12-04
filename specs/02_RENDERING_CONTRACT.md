@@ -732,8 +732,9 @@ do not become part of the authored configuration or frozen scene.
   PNG scanlines, and 64-KiB artifact write blocks. Counts are for the actual
   path taken; they are not a common wall-time unit across algorithms.
   Refused work or capacity produces BudgetExceeded with required usage,
-  limit, resource and phase. Independent scientific preparation reports
-  these refusals as data errors, including its source and result storage;
+  limit, resource and phase. Scientific preparation, both independent and
+  within a drawing, reports its refusals as data errors, including its
+  source and result storage;
   layout and device admission use rendering errors. The scientific algorithm, precision and content
   do not change to fit a budget.
 - Python pins the actual input snapshot before detaching for native work.

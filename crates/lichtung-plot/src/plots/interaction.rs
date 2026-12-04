@@ -319,6 +319,7 @@ pub(crate) fn prepare(
     parent: Option<&ObservedCollectives>,
     collectives: Option<&[crate::data::CollectivePair]>,
 ) -> Result<(PreparedInteraction, Vec<String>), Error> {
+    let _scientific = crate::operation::scientific_preparation();
     data.validate_row_source()?;
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
     let x_col = chart

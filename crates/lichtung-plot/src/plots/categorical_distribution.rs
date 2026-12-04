@@ -209,6 +209,7 @@ impl PreparedDistribution {
         data: PlotData<'_, '_>,
         facet: Option<crate::data::FacetAxisSources<'_>>,
     ) -> Result<(Self, Vec<String>, Vec<String>), Error> {
+        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let (prepared, categories, hues) = match chart.kind() {
             PlotKind::Boxplot => {

@@ -492,6 +492,7 @@ pub(crate) fn prepare(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
 ) -> Result<(PreparedWaterfall, Vec<String>), Error> {
+    let _scientific = crate::operation::scientific_preparation();
     let label_col = chart
         .x_col()
         .ok_or_else(|| Error::Data("waterfall: label column not set".into()))?;

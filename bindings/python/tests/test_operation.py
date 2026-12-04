@@ -77,6 +77,20 @@ def test_current_operation_options_and_frozen_retry(tmp_path):
             query(cancel=token)
 
 
+def test_scientific_memory_admission_within_drawing():
+    # The small input is admitted, but the actual bin storage requires
+    # more than 64 KiB even before font preparation.
+    histogram = lp.histogram(samples=[0., 1.]).bins(count=10_000)
+    for owner in (histogram, lp.Canvas.grid(1, 1).panel(0, 0, histogram)):
+        with pytest.raises(lp.DataError) as error:
+            owner.render(memory_limit_bytes=65_536)
+        diagnostic = error.value.diagnostic
+        assert diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
+        assert diagnostic.context.operation is OperationPhase.PREPARE
+        assert diagnostic.details.resource is BudgetResource.MEMORY_BYTES
+        assert diagnostic.details.required > diagnostic.details.limit == 65_536
+
+
 def test_cancel_running_callback_and_restore_original_application_error(tmp_path):
     plot = figure()
     token = CancelToken()

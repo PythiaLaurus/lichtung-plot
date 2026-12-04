@@ -513,6 +513,7 @@ pub(crate) fn prepare_estimate_tuples(
     require_intervals: bool,
 ) -> Result<Vec<Option<EstimateTuple>>, Error> {
     use crate::data::source::collect_source;
+    let _scientific = crate::operation::scientific_preparation();
     let estimate_col = chart
         .x_col()
         .ok_or_else(|| Error::Data(format!("{family}: estimate column not set").into()))?;

@@ -172,6 +172,7 @@ impl HistogramSemantics {
         data: PlotData<'_, '_>,
         owner: &crate::theme::Theme,
     ) -> Result<(Self, [(f64, f64); 2]), Error> {
+        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let curve_alpha = source
             .prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Single, &[])?

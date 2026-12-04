@@ -53,6 +53,7 @@ pub(crate) fn collect(
     if !operation.captures_results() {
         return Ok(Arc::from([]));
     }
+    let _scientific = crate::operation::scientific_preparation();
     let mut results = Vec::new();
     for registered in plots {
         crate::operation::checkpoint()?;

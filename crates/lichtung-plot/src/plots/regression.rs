@@ -213,10 +213,15 @@ impl PreparedRegression {
         Ok(entries)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "actual observations, fit, prediction and optional interval share one scientific preparation"
+    )]
     pub(crate) fn new(
         chart: &crate::builder::PlotDescription,
         data: PlotData<'_, '_>,
     ) -> Result<(Self, [(f64, f64); 2]), Error> {
+        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
         let line_alpha = chart

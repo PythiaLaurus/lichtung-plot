@@ -145,6 +145,7 @@ impl PreparedQq {
         chart: &crate::builder::PlotDescription,
         data: PlotData<'_, '_>,
     ) -> Result<Self, Error> {
+        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
         let line_alpha = chart

@@ -462,6 +462,7 @@ pub(crate) fn prepare_axes(
     plot_id: &PlotOccurrenceId,
     collectives: Option<&[crate::data::CollectivePair]>,
 ) -> Result<(PreparedMatrixAxes, PreparedAxesOwner, Vec<String>), Error> {
+    let _scientific = crate::operation::scientific_preparation();
     #[cfg(test)]
     crate::plots::shared_x::AXIS_PREPARATIONS.with(|count| count.set(count.get() + 1));
     let mut cols = Vec::new();

@@ -1012,6 +1012,7 @@ fn prepare_core(
     mode: BarMode,
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
+    let _scientific = crate::operation::scientific_preparation();
     data.validate_row_source()?;
     let x_col = chart
         .x_col()

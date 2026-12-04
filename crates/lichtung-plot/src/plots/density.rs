@@ -278,6 +278,7 @@ impl PreparedDensity {
         collectives: Option<&[crate::data::CollectivePair]>,
         group: Option<&crate::data::GroupKey>,
     ) -> Result<Self, Error> {
+        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let column = chart
             .x_col()

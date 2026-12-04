@@ -1010,6 +1010,7 @@ pub(crate) fn prepare(
     data: crate::data::PlotData<'_, '_>,
     plot_id: &PlotOccurrenceId,
 ) -> Result<(PreparedMarginal, PreparedAxesOwner, Vec<String>), Error> {
+    let _scientific = crate::operation::scientific_preparation();
     let (mut groups, hues) = build_groups(chart, data)?;
     let fill_alpha = chart.prepare_collective_alpha(
         AlphaTarget::Fill,
@@ -1118,6 +1119,7 @@ fn region_curves(
     range: (f64, f64),
     side: usize,
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
+    let _scientific = crate::operation::scientific_preparation();
     let n_grid = 80;
     let grid =
         crate::data::source::collect_source((0..n_grid).map(|index| {

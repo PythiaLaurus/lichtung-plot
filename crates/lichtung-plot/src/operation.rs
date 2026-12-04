@@ -123,7 +123,7 @@ impl OperationOptions {
 
 struct Operation {
     options: OperationOptions,
-    scientific: bool,
+    scientific: Cell<bool>,
     phase: Cell<OperationPhase>,
     retained: Cell<u128>,
     scratch: Cell<u128>,
@@ -159,7 +159,7 @@ impl Operation {
             format!("operation {resource:?} requires {required}, exceeding the limit {limit}"),
         )
         .with_context(ErrorContext::new().with_operation(self.phase.get()));
-        if scientific || self.scientific {
+        if scientific || self.scientific.get() {
             Error::Data(diagnostic)
         } else {
             Error::Render(diagnostic)
@@ -226,7 +226,7 @@ fn run_scoped<T>(
 ) -> Result<T> {
     let current = Rc::new(Operation {
         options: options.clone(),
-        scientific,
+        scientific: Cell::new(scientific),
         phase: Cell::new(OperationPhase::Check),
         retained: Cell::new(0),
         scratch: Cell::new(0),
@@ -239,6 +239,27 @@ fn run_scoped<T>(
 
 pub(crate) fn current_phase() -> Option<OperationPhase> {
     ACTIVE.with_borrow(|active| active.as_ref().map(|active| active.phase.get()))
+}
+
+/// Preserve scientific admission errors when a drawing also prepares science.
+/// The drawing's existing counters continue across this scope.
+pub(crate) struct ScientificPreparation(Option<(Rc<Operation>, bool)>);
+
+impl Drop for ScientificPreparation {
+    fn drop(&mut self) {
+        if let Some((operation, previous)) = &self.0 {
+            operation.scientific.set(*previous);
+        }
+    }
+}
+
+pub(crate) fn scientific_preparation() -> ScientificPreparation {
+    ScientificPreparation(ACTIVE.with_borrow(|active| {
+        active.as_ref().map(|operation| {
+            let previous = operation.scientific.replace(true);
+            (Rc::clone(operation), previous)
+        })
+    }))
 }
 
 /// Application callbacks may start independent operations or edit a declaration.
