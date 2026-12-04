@@ -144,3 +144,23 @@ def test_beeswarm_optional_and_fixed_colors_do_not_train_color_guides(tmp_path):
         plain[0].color_label("Undefined").preflight()
     with pytest.raises((KeyError, lp.DataError)):
         lp.beeswarm(frame, category="category", value="value", color="#123456")
+
+
+def test_beeswarm_packing_is_independent_of_fixed_fill_opacity(tmp_path):
+    def points(color, alpha=None):
+        plot = lp.beeswarm(category=["A"] * 4, value=[1.] * 4, color=color)
+        plot.hide_point_outline().x_limits(0., 2.).size(800, 600)
+        if alpha is not None:
+            plot.point_alpha(fixed=alpha)
+        path = tmp_path / "packed"
+        plot.svg(path, preserve_text=True)
+        return [
+            (node.get("cx"), node.get("cy"), float(node.get("fill-opacity", "1")))
+            for node in ET.parse(path.with_suffix(".svg")).iter(SVG + "circle")
+        ]
+
+    opaque = points(lp.Color(1, 2, 3))
+    assert len({(x, y) for x, y, _ in opaque}) == 4
+    transparent = [(x, y, 0.) for x, y, _ in opaque]
+    assert points(lp.Color(1, 2, 3, alpha=0.)) == transparent
+    assert points(lp.Color(1, 2, 3), alpha=0.) == transparent
