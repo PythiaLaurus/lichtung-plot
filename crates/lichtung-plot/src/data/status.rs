@@ -48,10 +48,22 @@ impl EstimateStatusBinding {
     }
 
     /// Map the exact supplied categories with the original ordered declaration.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the owning category input retains its exact original projection"
+    )]
     pub fn categorical<S: AsRef<str>>(
         values: CategoryValues,
         mapping: impl IntoIterator<Item = (S, EstimateStatus)>,
     ) -> Result<Self> {
+        let values = match values.key_values() {
+            super::KeyValues::Strings(values) => values,
+            super::KeyValues::Raw(_) => {
+                return Err(Error::Data(
+                    "estimate status mapping requires string category keys".into(),
+                ))
+            }
+        };
         let mapping =
             super::source::collect_source(mapping.into_iter().map(|(key, status)| {
                 Ok((super::source::copy_source_string(key.as_ref())?, status))

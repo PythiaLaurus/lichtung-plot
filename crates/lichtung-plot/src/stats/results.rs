@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::{
     data::{
-        DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataValueType, GroupKey,
-        MemberAddress, SourceMembers,
+        DataComponentInfo, DataDomainInfo, DataDomainRef, DataPayload, DataRole, DataValueType,
+        GroupKey, MemberAddress, SourceMembers,
     },
     elements::ElementRef,
     errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
@@ -80,6 +80,14 @@ pub enum StatField {
     Summary(SummaryField),
     /// Actual ordered cumulative contribution field.
     Waterfall(WaterfallField),
+    /// An explicitly retained original field of this actual preparation.
+    Original(DataRole),
+}
+
+impl From<DataRole> for StatField {
+    fn from(value: DataRole) -> Self {
+        Self::Original(value)
+    }
 }
 
 impl From<BinField> for StatField {
@@ -121,6 +129,7 @@ impl StatField {
             Self::Fit(field) => field.name(),
             Self::Summary(field) => field.name(),
             Self::Waterfall(field) => field.name(),
+            Self::Original(role) => role.as_str(),
         }
     }
 }
@@ -301,6 +310,49 @@ pub(crate) struct StatDomainInput {
     pub(crate) group: Option<GroupKey>,
     pub(crate) keys: Option<crate::data::RawKeyValues>,
     pub(crate) rows: Option<crate::data::SourceRows>,
+}
+
+/// Actual complete category address of a result row, with a single tuple key
+/// kept distinct from a combination of two or more grouping columns.
+pub(crate) fn result_keys(
+    columns: &[(StatField, DataPayload)],
+    fields: &[StatField],
+) -> Result<crate::data::RawKeyValues> {
+    use crate::data::{KeyValues, RawKey, RawKeyValues};
+    let keys = crate::data::source::collect_source(fields.iter().map(|field| {
+        match columns
+            .iter()
+            .find(|(candidate, _)| candidate == field)
+            .map(|(_, value)| value)
+        {
+            Some(DataPayload::Category(values)) => Ok(values.key_values()),
+            Some(DataPayload::RawKeys(values)) => Ok(KeyValues::Raw(values.clone())),
+            _ => Err(Error::Render(
+                "result member key field is not an actual category column".into(),
+            )),
+        }
+    }))?;
+    let length = keys
+        .first()
+        .ok_or_else(|| Error::Render("result member keys require an actual dimension".into()))?
+        .len();
+    if keys.iter().any(|column| column.len() != length) {
+        return Err(Error::Render(
+            "result member key columns do not align".into(),
+        ));
+    }
+    let values = crate::data::source::collect_source((0..length).map(|slot| {
+        let parts = crate::data::source::collect_source(keys.iter().map(|column| {
+            column
+                .key_at(slot)
+                .ok_or_else(|| Error::Render("result member key is missing".into()))
+        }))?;
+        Ok(match parts.as_slice() {
+            [key] => key.clone(),
+            _ => RawKey::Tuple(parts),
+        })
+    }))?;
+    RawKeyValues::new("group", values)
 }
 
 impl StatResult {

@@ -232,8 +232,11 @@ pub(super) fn parent_orders(
     if independent_collectives {
         let channels =
             crate::data::observed_source_collectives(source, "facet collective channels")?;
-        groups = Some(channels.group_levels);
-        hues = Some(channels.hue_levels);
+        groups = source
+            .group_col()
+            .is_some()
+            .then_some(channels.group_levels);
+        hues = source.hue_col().is_some().then_some(channels.hue_levels);
         collectives = Some(channels.identities);
     } else if let Some(group_column) = source.group_col() {
         let column = source.data_column(group_column).ok_or_else(|| {

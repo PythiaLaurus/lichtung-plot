@@ -2,6 +2,7 @@
 
 from enum import Enum as _Enum
 from typing import TypeAlias as _TypeAlias
+from .data import DataRole as _DataRole
 
 
 from ._native import (
@@ -79,7 +80,7 @@ class Kernel(_Enum):
     GAUSSIAN = "gaussian"
 
 
-StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField
+StatField: _TypeAlias = BinField | DensityField | FitField | SummaryField | WaterfallField | _DataRole
 FitResponse: _TypeAlias = _NumericValues
 ScientificResult: _TypeAlias = _HistogramResult | _DensityResult | _ProbabilityPlotResult | FitResult | StatResult | _BoxSummary | _DensityProfiles | _RaincloudGeometry
 

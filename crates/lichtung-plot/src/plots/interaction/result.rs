@@ -4,7 +4,10 @@ use crate::{
     builder::PlotDescription,
     data::{DataPayload, DataRole, PlotData, SourceMembers},
     elements::ElementRef,
-    stats::{results::numeric_column, StatResult, SummaryField},
+    stats::{
+        results::{numeric_column, result_keys, StatDomainInput},
+        StatResult, SummaryField,
+    },
     Result,
 };
 
@@ -89,7 +92,21 @@ impl super::PreparedInteraction {
         let members = crate::data::source::collect_source(
             cells().map(|cell| Ok(Some(SourceMembers::from_slots(&inputs, [cell.alpha.slot])?))),
         )?;
-        StatResult::single_domain(owner, None, columns, members)
+        let mut key_fields = vec![SummaryField::X.into(), SummaryField::Group.into()];
+        if chart.legend_hue_values().is_some() && !chart.same_group_hue_field() {
+            key_fields.push(SummaryField::Hue.into());
+        }
+        let keys = result_keys(&columns, &key_fields)?;
+        StatResult::from_domains(
+            owner,
+            [StatDomainInput {
+                columns,
+                members,
+                group: None,
+                keys: Some(keys),
+                rows: None,
+            }],
+        )
     }
 }
 
@@ -98,7 +115,15 @@ fn prepare_result(
     data: PlotData<'_, '_>,
     owner: &ElementRef,
 ) -> Result<StatResult> {
-    let (marks, conditions) = super::prepare(chart, data, None, None)?;
+    let parent = if data.is_full_plot() {
+        None
+    } else {
+        Some(crate::data::observed_source_collectives(
+            chart,
+            "interaction",
+        )?)
+    };
+    let (marks, conditions) = super::prepare(chart, data, parent.as_ref(), None)?;
     marks.scientific_result(chart, owner, &conditions)
 }
 

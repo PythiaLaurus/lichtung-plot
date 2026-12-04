@@ -5,7 +5,7 @@ use crate::{
     data::{DataPayload, DataRole, PlotData, SourceMembers},
     elements::ElementRef,
     stats::{
-        results::{numeric_column, StatDomainInput},
+        results::{numeric_column, result_keys, StatDomainInput},
         StatResult, WaterfallField,
     },
     Result,
@@ -65,6 +65,7 @@ impl super::PreparedWaterfall {
                 )?),
             ),
         ];
+        let keys = result_keys(&columns, &[WaterfallField::Category.into()])?;
         StatResult::from_domains(
             owner,
             [
@@ -72,7 +73,7 @@ impl super::PreparedWaterfall {
                     columns,
                     members: direct,
                     group: None,
-                    keys: None,
+                    keys: Some(keys.clone()),
                     rows: None,
                 },
                 StatDomainInput {
@@ -85,7 +86,7 @@ impl super::PreparedWaterfall {
                     )],
                     members: starts,
                     group: None,
-                    keys: None,
+                    keys: Some(keys.clone()),
                     rows: None,
                 },
                 StatDomainInput {
@@ -98,7 +99,7 @@ impl super::PreparedWaterfall {
                     )],
                     members: ends,
                     group: None,
-                    keys: None,
+                    keys: Some(keys),
                     rows: None,
                 },
             ],

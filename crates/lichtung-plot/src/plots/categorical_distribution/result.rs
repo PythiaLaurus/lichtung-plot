@@ -46,16 +46,8 @@ pub(crate) fn keys_for_slots(chart: &PlotDescription, slots: &[usize]) -> Result
             }
         }
         if let Some(field) = facet.wrap_values() {
-            let dimension = GroupDimensionRef::Named(
-                field
-                    .field_key()
-                    .cloned()
-                    .unwrap_or_else(|| RawKey::from(field.original_name())),
-            );
-            if !dimensions.contains(&dimension) {
-                dimensions.push(dimension);
-                columns.push(AxisValues::Category(field.select(slots)?));
-            }
+            dimensions.push(GroupDimension::FacetColumn.into());
+            columns.push(AxisValues::Category(field.select(slots)?));
         }
     }
     GroupKeys::new(dimensions, columns)

@@ -1613,6 +1613,9 @@ fn apply_category_order(
                         ).into())
                     })?;
             }
+            sort_source_by(&mut prepared.bars, |left, right| {
+                (left.category_index, left.series_index).cmp(&(right.category_index, right.series_index))
+            })?;
             Ok(())
         }
         CategoryOrder::Value(sort) if mode == BarMode::Single => {

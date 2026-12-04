@@ -49,6 +49,15 @@ fn result_for_slots(
             ));
         }
     }
+    if let Some(statuses) = chart.estimate_status_values() {
+        let retained =
+            crate::data::source::collect_source(slots.iter().map(|&slot| Ok(statuses[slot])))?;
+        crate::data::source::reserve_source(&mut columns, 1)?;
+        columns.push((
+            DataRole::EstimateStatus.into(),
+            DataPayload::EstimateStatuses(retained.into()),
+        ));
+    }
     let inputs = crate::data::source::collect_source(
         originals
             .iter()

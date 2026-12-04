@@ -6,7 +6,7 @@ use crate::{
     data::{DataPayload, DataRole, ExactInteger, IntegerValues, PlotData, SourceMembers},
     elements::ElementRef,
     stats::{
-        results::{nullable_column, numeric_column},
+        results::{nullable_column, numeric_column, result_keys, StatDomainInput},
         StatResult, SummaryField,
     },
     Result,
@@ -143,7 +143,21 @@ impl PreparedBars {
                 capture.slots.iter().map(|&row| data.row_index(row)),
             )?))
         }))?;
-        StatResult::single_domain(owner, None, columns, members)
+        let mut key_fields = vec![SummaryField::X.into()];
+        if !series.is_empty() {
+            key_fields.push(SummaryField::Group.into());
+        }
+        let keys = result_keys(&columns, &key_fields)?;
+        StatResult::from_domains(
+            owner,
+            [StatDomainInput {
+                columns,
+                members,
+                group: None,
+                keys: Some(keys),
+                rows: None,
+            }],
+        )
     }
 }
 
@@ -152,8 +166,21 @@ fn prepare_result(
     data: PlotData<'_, '_>,
     layer: &ElementRef,
 ) -> Result<StatResult> {
+    let parent = if data.is_full_plot() {
+        None
+    } else {
+        Some(crate::data::observed_source_collectives(
+            source,
+            "bar facet channels",
+        )?)
+    };
+    let facet = parent.as_ref().map(|parent| crate::data::FacetAxisSources {
+        hues: Some(&parent.hue_levels),
+        groups: Some(&parent.group_levels),
+        conditions: None,
+    });
     let (marks, categories, series, _) =
-        super::prepare_core(source, data, super::mode(source), None)?;
+        super::prepare_core(source, data, super::mode(source), facet)?;
     marks.scientific_result(source, data, layer, &categories, &series)
 }
 

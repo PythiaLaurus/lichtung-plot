@@ -206,6 +206,17 @@ fn field_input(value: &Bound<'_, PyAny>) -> PyResult<StatField> {
                 .ok_or_else(|| PyTypeError::new_err("unknown scientific field"));
         }
     }
+    if value
+        .is_instance(&PyModule::import(value.py(), "lichtung_plot.data")?.getattr("DataRole")?)?
+    {
+        return lichtung_plot::data::DataRole::from_name(&enum_value(
+            value,
+            "lichtung_plot.data",
+            "DataRole",
+        )?)
+        .map(Into::into)
+        .ok_or_else(|| PyTypeError::new_err("unknown original scientific field"));
+    }
     Err(PyTypeError::new_err("expected a typed scientific field"))
 }
 
@@ -216,6 +227,9 @@ fn field_object(py: Python<'_>, field: StatField) -> PyResult<Py<PyAny>> {
         StatField::Fit(field) => enum_member(py, STATS, "FitField", field.name()),
         StatField::Summary(field) => enum_member(py, STATS, "SummaryField", field.name()),
         StatField::Waterfall(field) => enum_member(py, STATS, "WaterfallField", field.name()),
+        StatField::Original(role) => {
+            enum_member(py, "lichtung_plot.data", "DataRole", role.as_str())
+        }
         _ => Err(PyTypeError::new_err("unsupported scientific field")),
     }
 }

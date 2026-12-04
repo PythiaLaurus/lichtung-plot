@@ -605,6 +605,11 @@ group, if one is present. Scientific fields have producer-specific identities,
 owned native values and explicit domains. Field lookup is typed; equal lengths
 do not join independent domains. The result domain belongs to that result,
 whereas SourceMembers reference the original captured sources and member slots.
+Scientific summary domains retain their actual complete category and group
+keys in preparation order. Explicitly supplied estimate status is retained
+as an original scientific field (DataRole::EstimateStatus/ESTIMATE_STATUS),
+aligned with the admitted estimate tuple. Absence of a status declaration
+does not manufacture an input field.
 
 An exact producer's `stat_result` prepares the scientific values without
 font discovery, layout negotiation, scene capture or publication. Shared row

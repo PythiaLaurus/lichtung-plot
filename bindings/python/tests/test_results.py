@@ -956,6 +956,7 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
 
 def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows():
     from lichtung_plot.stats import SummaryField as F
+    from lichtung_plot.data import DataRole as R
     point = lp.point_interval(category=[" A ", "B"], estimate=[2., None],
                               lower=[1., None], upper=[4., None]).estimate_status(["estimated", "not_estimable"])
     point.source_rows([80, 40]).category_order(["B", "A"])
@@ -965,6 +966,10 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     assert list(result.values(F.LOWER)) == [None, 1.]
     assert result.domains()[0].source_rows == (40, 80)
     assert list(result.domains()[0].keys) == ["B", " A "]
+    assert result.values(R.ESTIMATE_STATUS) == ("not_estimable", "estimated")
+    replay = lp.point_interval(category=result.values(F.X), estimate=result.values(F.ESTIMATE),
+                               lower=result.values(F.LOWER), upper=result.values(F.UPPER))
+    replay.estimate_status(result.values(R.ESTIMATE_STATUS)).preflight()
     assert all([member.row_id for member in relation.members] == [40] for relation in result.members(F.ESTIMATE)[0].entries)
     assert list(point.render_with_results().results[0].value.values(F.ESTIMATE)) == [None, 2.]
 
@@ -975,6 +980,7 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     assert list(r.values(F.ESTIMATE)) == [2., None]
     assert list(r.values(F.LOWER)) == [1., None]
     assert list(r.values(F.UPPER)) == [4., None]
+    assert r.values(R.ESTIMATE_STATUS) == ("estimated", "not_estimable")
     assert list(forest.stat_result().values(F.ESTIMATE)) == [2., None]
     for supplied in (forest, point, lp.coefficient(term=["effect"], estimate=[3.])):
         with pytest.raises(KeyError):
@@ -982,6 +988,46 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     coefficient = lp.coefficient(term=["effect"], estimate=[3.])
     with pytest.raises(KeyError):
         coefficient.stat_result().values(F.LOWER)
+    with pytest.raises(KeyError):
+        coefficient.stat_result().values(R.ESTIMATE_STATUS)
+
+
+def test_scientific_category_addresses_and_parent_group_orders():
+    from lichtung_plot.stats import SummaryField as F, WaterfallField as W
+    from lichtung_plot.layout import PanelPath
+
+    bar = lp.bar(category=["A", "A", "B", "B"], estimate=[1., 2., 3., 4.],
+                 series=["s1", "s2", "s1", "s2"]).category_order(["B", "A"])
+    expected = [("B", "s1"), ("B", "s2"), ("A", "s1"), ("A", "s2")]
+    for result in (bar.stat_result(), bar.render_with_results().results[0].value):
+        assert list(zip(result.values(F.X), result.values(F.GROUP))) == expected
+        assert list(result.domains()[0].keys) == expected
+        assert list(result.values(F.ESTIMATE)) == [3., 4., 1., 2.]
+
+    waterfall = lp.waterfall(category=["A", "B"], delta=[2., -1.], base=0.).stat_result()
+    assert [list(domain.keys) for domain in waterfall.domains()] == [["A", "B"]] * 3
+    assert list(waterfall.values(W.END)) == [2., 1.]
+
+    plot = lp.interaction(condition=["X", "Y", "X", "Y"], group=["A", "A", "B", "B"],
+                          estimate=[1., 2., 3., 4.], lower=[0., 1., 2., 3.],
+                          upper=[2., 3., 4., 5.]).styles([
+        lp.plots.InteractionStyle("A"), lp.plots.InteractionStyle("B"),
+    ]).facet_column(["one", "one", "two", "two"]).size(1200, 600)
+    panel = PanelPath.root().facet("two")
+    standalone = plot.stat_result(panel=panel)
+    assert list(standalone.domains()[0].keys) == [("X", "B"), ("Y", "B")]
+    retained = next(entry.value for entry in plot.render_with_results().results if entry.panel == panel)
+    assert list(retained.domains()[0].keys) == list(standalone.domains()[0].keys)
+
+    import pandas as pd
+    from lichtung_plot.data import GroupDimension
+    frame = pd.DataFrame({"batch": ["A", "A", "B", "B"], "value": [1., 2., 3., 4.]})
+    box = lp.boxplot(frame, category="batch", value="value").facet_wrap(
+        pd.Series(["one", "one", "two", "two"], name="batch"), columns=2,
+    )
+    grouped = box.stat_result(panel=panel).groups
+    assert grouped.dimensions == ("batch", GroupDimension.FACET_COLUMN)
+    assert grouped.keys[0].keys == ("B", "two")
 
 
 def test_bootstrap_uses_original_facet_and_sampling_unit_keys():
