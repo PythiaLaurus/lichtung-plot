@@ -544,3 +544,26 @@ def test_generated_column_keys_preserve_nested_unavailable_identity():
         plot.copy().line_alpha(
             Alpha.columns([0.25, 0.75], column_key=[("nested", float("nan")), "other"], data=None)
         ).preflight()
+
+
+def test_alpha_retains_actual_field_names_without_authoring_name_validation():
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    for constructor in (pd.DataFrame, pl.DataFrame):
+        for name in ("", " untrimmed ", "a\tb"):
+            table = constructor({"x": [0., 1.], "y": [1., 2.], name: [.25, .75]})
+            plot = lp.scatter(table, x="x", y="y").legend("hidden")
+            plot.point_alpha(lp.col[name])
+            original = plot.get_point_alpha().values
+            assert original.name == original.get_numeric_source().name == name
+            plot.point_alpha(original.get_numeric_source(), linear=((0., 1.), (0., 1.)))
+            assert plot.get_point_alpha().values.name == name
+            plot.preflight()
+            table = constructor({"x": [0., 1.], "y": [1., 2.], name: ["A", "B"]})
+            plot = lp.scatter(table, x="x", y="y").legend("hidden")
+            plot.point_alpha(lp.col[name], categories=lambda value: .25 if value == "A" else .75)
+            original = plot.get_point_alpha().values
+            assert original.name == original.get_category_source().name == name
+            plot.point_alpha(original.get_category_source(), categories=lambda value: .25 if value == "A" else .75)
+            assert plot.get_point_alpha().values.name == name
+            plot.preflight()

@@ -2,8 +2,8 @@
 //! final coefficients, scientific membership, numeric text and complete mapping recipes.
 
 use super::{
-    collect_input, numeric_key, validated_alpha, validated_name, AlphaDeclaration, AlphaMapping,
-    AlphaMembers, AlphaValues,
+    collect_input, numeric_key, validated_alpha, AlphaDeclaration, AlphaMapping, AlphaMembers,
+    AlphaValues,
 };
 use crate::data::source::{collect_source, copy_source_string, reserve_source, sort_source_by};
 use crate::data::RawKey;
@@ -121,7 +121,7 @@ pub(super) fn builtin(
 ) -> Result<AlphaValues> {
     let domain = domain(raw_domain)?;
     let range = (validated_alpha(range.0)?, validated_alpha(range.1)?);
-    let name = validated_name(copy_source_string(source.raw_name())?)?;
+    let name = copy_source_string(source.raw_name())?;
     let coordinates = if logarithmic {
         if domain.0 <= 0.0 {
             return Err(Error::Data(
@@ -195,7 +195,7 @@ pub(super) fn continuous(
     mut f: impl FnMut(f64) -> f64,
 ) -> Result<AlphaValues> {
     let domain = domain(raw_domain)?;
-    let name = validated_name(copy_source_string(source.raw_name())?)?;
+    let name = copy_source_string(source.raw_name())?;
     let members = numeric_members(source, false)?;
     let representatives = representatives(domain)?;
     let examples = guide_presentation(&representatives, None)?;
@@ -256,7 +256,7 @@ pub(super) fn categorical(
     source: &CategoryValues,
     mut f: impl FnMut(&str) -> f64,
 ) -> Result<AlphaValues> {
-    let name = validated_name(copy_source_string(source.name())?)?;
+    let name = copy_source_string(source.name())?;
     let original = source.key_values();
     let source = original
         .get_strings()
@@ -299,7 +299,7 @@ pub(super) fn threshold(
     boundaries: impl IntoIterator<Item = f64>,
     alphas: impl IntoIterator<Item = f64>,
 ) -> Result<AlphaValues> {
-    let name = validated_name(copy_source_string(source.raw_name())?)?;
+    let name = copy_source_string(source.raw_name())?;
     let boundaries = collect_input(boundaries)?;
     if boundaries.iter().any(|value| !value.is_finite())
         || boundaries.windows(2).any(|pair| pair[0] >= pair[1])

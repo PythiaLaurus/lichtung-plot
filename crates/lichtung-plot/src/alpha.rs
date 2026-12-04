@@ -337,7 +337,7 @@ impl AlphaValues {
     #[must_use]
     pub fn name(&self) -> &str {
         if let Some(values) = self.get_numeric_source() {
-            if values.name().is_empty() {
+            if values.name().is_empty() && values.field_key().is_none() {
                 &self.name
             } else {
                 values.name()
@@ -449,12 +449,12 @@ impl TryFrom<NumericValues> for AlphaValues {
     type Error = Error;
 
     fn try_from(source: NumericValues) -> Result<Self> {
-        let name = if source.raw_name().is_empty() {
+        let name = if source.raw_name().is_empty() && source.field_key().is_none() {
             "Alpha"
         } else {
             source.raw_name()
         };
-        let name = validated_name(crate::data::source::copy_source_string(name)?)?;
+        let name = crate::data::source::copy_source_string(name)?;
         let values = collect_source((0..source.len()).map(|index| {
             let value = source.get(index).flatten().ok_or_else(|| {
                 Error::Data(format!("alpha source {name:?} is missing at index {index}").into())

@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use super::{collect_input, numeric_key, validated_alpha, validated_name, AlphaValues};
-use crate::data::source::{collect_source, copy_source_string, sort_source_by, source_arc};
+use super::{collect_input, numeric_key, validated_alpha, AlphaValues};
+use crate::data::source::{collect_source, sort_source_by, source_arc};
 use crate::{
     data::{Bounds, KeyColumns, KeyValues, NamedKeyValues, RawKey, RawKeyValues},
     CategoryValues, Error, Result,
@@ -448,7 +448,6 @@ impl SelectorTable {
                     .into(),
                 ));
             }
-            validated_name(copy_source_string(column.name())?)?;
             Ok(field.clone())
         }))?;
         if fields.windows(2).any(|pair| pair[0] == pair[1]) {
