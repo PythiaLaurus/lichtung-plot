@@ -509,9 +509,17 @@ pub(crate) fn prepare_axes(
     };
     let mut diagonal_density = Vec::new();
     crate::data::source::reserve_source(&mut diagonal_density, cols.len())?;
+    let count = groups.iter().map(|group| group.alphas.len()).sum();
     let diagonals =
         crate::data::source::collect_source(cols.iter().enumerate().map(|(index, column)| {
-            let (density, maximum) = prepare_density(chart, &groups, index, column, ranges[index])?;
+            let (density, maximum) =
+                prepare_density(chart, &groups, index, column, ranges[index], count)?;
+            if maximum <= 0.0 {
+                return Err(Error::Data(
+                    format!("matrix: column {column:?} produced no positive finite KDE density")
+                        .into(),
+                ));
+            }
             diagonal_density.push(axis_source(
                 AxisSlot::MatrixDiagonalDensity(index),
                 (0.0, maximum),
@@ -1167,17 +1175,11 @@ fn prepare_density(
     col_idx: usize,
     column: &str,
     range: (f64, f64),
+    count: usize,
 ) -> Result<(MatrixDensity, f64), Error> {
-    let (d_lo, d_hi) = range;
-    let grid_pts = crate::data::source::collect_source(
-        (0..KDE_POINTS).map(|i| Ok(d_lo + (d_hi - d_lo) * (i as f64 / (KDE_POINTS - 1) as f64))),
-    )?;
-
-    // The actual common-normalization denominator spans all admitted groups.
-    let count = groups
-        .iter()
-        .map(|group| group.columns[col_idx].len())
-        .sum::<usize>();
+    let grid_pts = crate::stats::distribution::representable_grid(range, KDE_POINTS)?;
+    // The common denominator spans all groups, even if only one group is
+    // requested for an independent scientific result.
     let n_total = count as f64;
     let curves = crate::data::source::collect_source(groups.iter().map(|group| {
         let values = gaussian_kde(
@@ -1203,9 +1205,9 @@ fn prepare_density(
         .iter()
         .flat_map(MatrixCurve::weighted_values)
         .fold(0.0_f64, f64::max);
-    if !d_max.is_finite() || d_max <= 0.0 {
+    if !d_max.is_finite() {
         return Err(Error::Data(
-            format!("matrix: column {column:?} produced no positive finite KDE density").into(),
+            format!("matrix: column {column:?} produced non-finite KDE density").into(),
         ));
     }
     Ok((

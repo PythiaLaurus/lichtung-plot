@@ -20,7 +20,14 @@ impl super::PreparedMatrixAxes {
         owner: &ElementRef,
         column: usize,
     ) -> Result<Vec<DensityResult>> {
-        diagonal_results(chart, owner, &self.groups, column, &self.diagonals[column])
+        diagonal_results(
+            chart,
+            owner,
+            &self.groups,
+            column,
+            column,
+            &self.diagonals[column],
+        )
     }
 }
 
@@ -29,6 +36,7 @@ fn diagonal_results(
     owner: &ElementRef,
     groups: &[super::HueGroup],
     column: usize,
+    sample_column: usize,
     density: &super::MatrixDensity,
 ) -> Result<Vec<DensityResult>> {
     let variables = chart.matrix_variables().expect("actual matrix variables");
@@ -62,7 +70,7 @@ fn diagonal_results(
                 name: variable.values.name(),
                 grid: &density.positions,
                 densities: &curve.values,
-                bandwidth: group.bandwidths[column],
+                bandwidth: group.bandwidths[sample_column],
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
                     values: &display,
@@ -104,21 +112,39 @@ fn prepare_result(
     data: PlotData<'_, '_>,
     owner: &ElementRef,
     column: usize,
+    selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let variables = chart.matrix_variables().expect("actual matrix variables");
-    let cols = crate::data::source::collect_source(
-        variables.columns().map(|values| Ok(values.raw_name())),
-    )?;
-    let (groups, _) = super::build_groups(chart, &cols, data, None)?;
-    let range = super::matrix_support_range(
-        &groups,
-        column,
-        cols[column],
-        chart.group_name(),
-        chart.hue_name(),
-    )?;
-    let (density, _) = super::prepare_density(chart, &groups, column, cols[column], range)?;
-    diagonal_results(chart, owner, &groups, column, &density)
+    let name = variables
+        .get_at(column)
+        .expect("actual diagonal variable")
+        .values
+        .raw_name();
+    let (groups, _) = super::build_groups(chart, &[name], data, None)?;
+    let range =
+        super::matrix_support_range(&groups, 0, name, chart.group_name(), chart.hue_name())?;
+    let count = groups.iter().map(|group| group.alphas.len()).sum();
+    let groups = if let Some(selected) = selected {
+        let mut retained = Vec::new();
+        for group in groups {
+            if crate::data::group_key::CollectiveKeys::new(chart, &group.identity)?
+                .key()
+                .as_ref()
+                == Some(selected)
+            {
+                crate::data::source::reserve_source(&mut retained, 1)?;
+                retained.push(group);
+            }
+        }
+        retained
+    } else {
+        groups
+    };
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (density, _) = super::prepare_density(chart, &groups, 0, name, range, count)?;
+    diagonal_results(chart, owner, &groups, column, 0, &density)
 }
 
 impl crate::Plot<crate::kind::Matrix> {
@@ -160,7 +186,48 @@ impl crate::Plot<crate::kind::Matrix> {
         let chart = self.description();
         let column = column_index(chart, panel)?;
         crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
-            DensityResult::select(prepare_result(chart, data, owner, column)?, group)
+            DensityResult::select(prepare_result(chart, data, owner, column, group)?, group)
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn independent_diagonal_estimates_only_the_requested_group_with_common_normalization() {
+    use crate::stats::distribution::KDE_CALLS;
+    use crate::stats::DensityField;
+    use crate::{CategoryValues, NumericValues, Plot};
+
+    let plot = Plot::matrix(vec![
+        NumericValues::new("x", [0., 1., 2., 10., 12.]),
+        NumericValues::new("y", [1., 3., 4., 5., 6.]),
+    ])
+    .group(CategoryValues::new("group", ["A", "A", "A", "B", "B"]).unwrap());
+    let panel = PanelPath::root().matrix("x", "x");
+    let group = GroupKey::single("B");
+    KDE_CALLS.with(|count| count.set(0));
+    let selected = plot.stat_result_group(&panel, &group).unwrap();
+    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 1);
+    let run = plot.render_with_results().unwrap();
+    assert_eq!(KDE_CALLS.with(std::cell::Cell::get), 5);
+    let result = run
+        .results()
+        .iter()
+        .find(|entry| entry.panel() == &panel && entry.group() == Some(&group))
+        .unwrap();
+    let crate::stats::ScientificResult::Density(result) = result.value() else {
+        panic!("actual diagonal")
+    };
+    let crate::data::DataPayload::Numeric(selected_values) =
+        selected.fields().values(DensityField::Density).unwrap()
+    else {
+        panic!("numeric density")
+    };
+    let crate::data::DataPayload::Numeric(actual_values) =
+        result.fields().values(DensityField::Density).unwrap()
+    else {
+        panic!("numeric density")
+    };
+    assert_eq!(selected_values, actual_values);
+    assert_eq!(selected.common_norm_count(), result.common_norm_count());
 }
