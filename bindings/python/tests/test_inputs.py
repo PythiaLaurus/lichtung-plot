@@ -333,3 +333,49 @@ def test_schema_reentry_rechecks_earlier_bound_keys():
         frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=columns)
         x, y = columns.to_list()
         scatter(frame, x=col[x], y=col[y]).preflight()
+
+
+def test_constructor_channels_share_the_pinned_data_capture():
+    pd = pytest.importorskip("pandas")
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole as R
+
+    frame = pd.DataFrame({
+        "x": [1., 2., 3.], "y": [4., 5., 6.],
+        "h": ["H", "H", "H"], "g": ["A", "A", "B"],
+    })
+    for plot in (
+        lp.density(frame, value="y", hue="h", group="g"),
+        lp.scatter(frame, x="x", y="y", hue="h"),
+        lp.line(frame, x="x", y=lp.cols["x", "y"], hue="h", group="g"),
+        lp.boxplot(frame, value="y", category="g", series="h"),
+        lp.marginal(frame, x="x", y="y", hue="h", group="g"),
+        lp.bar(frame, category="g", estimate="y", series="h"),
+        lp.matrix(frame, variables=lp.cols["x", "y"], hue="h", group="g"),
+    ):
+        sources = {info.source for info in plot.data_roles() if info.source is not None}
+        assert len(sources) == 1
+    plot = lp.density(frame, value="y", hue="h", group="g")
+    original = plot.data(R.VALUE).info.source
+    plot.hue("h")
+    rebound = plot.data(R.HUE).info.source
+    assert rebound != original and rebound.same_source(original)
+    assert plot.data(R.GROUP).info.source == original
+
+    class Key:
+        armed = False
+
+        def __hash__(self):
+            return 712
+
+        def __str__(self):
+            if self.armed:
+                self.armed = False
+                frame.columns = pd.Index([17.0, self], dtype="object")
+            return "hue"
+
+    key = Key()
+    frame = pd.DataFrame([[1., "A"], [2., "B"]], columns=pd.Index([17, key], dtype="object"))
+    key.armed = True
+    with pytest.raises(DataError, match="bound column identity changed"):
+        lp.density(frame, value=col[17], hue=col[key])

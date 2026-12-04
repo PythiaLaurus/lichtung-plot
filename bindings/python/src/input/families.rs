@@ -267,7 +267,7 @@ macro_rules! bind_role {
 macro_rules! record {
     ($function:ident, $args:ident, $kind:ident, $method:ident,
         ($($field:ident: $role:ident),+), ($($policy:ident),*), $native:expr,
-        ($($optional:ident),*)) => {
+        ($($optional:ident => $attach:ident),*)) => {
         pub(crate) fn $function(
             data: Option<&Bound<'_, PyAny>>, args: $args<'_, '_>,
         ) -> PyResult<Prepared<kind::$kind>> {
@@ -286,23 +286,20 @@ macro_rules! record {
             } else {
                 from_nd(nd::$kind::$method($($field,)+ $($policy),*).map_err(super::nd_error)?)
             };
+            $(let config = super::channels::$attach(config, source.as_ref(), &mut roots, &mut aliases, args.$optional)?;)*
             if let Some(source) = &source { source.verify()?; }
-            let prepared = finish(config, roots, aliases);
-            $(let prepared = if let Some(value) = args.$optional.filter(|value| !value.is_none()) {
-                super::$optional(&prepared.config, &prepared.roots, value)?
-            } else { prepared };)*
-            Ok(prepared)
+            Ok(finish(config, roots, aliases))
         }
     };
 }
 
-record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(value), (hue, group));
+record!(density, DensityArgs, Density, new, (value: numeric), (), Plot::density(value), (hue => initial_hue, group => initial_group));
 record!(qq, QqArgs, Qq, new, (value: numeric), (), Plot::qq(value), ());
 record!(point_interval, PointIntervalArgs, PointInterval, new,
     (category: category, estimate: numeric, lower: numeric, upper: numeric), (),
     Plot::point_interval(category, estimate, core::data::Bounds::new(lower, upper)), ());
 record!(trajectory, TrajectoryArgs, Trajectory, new,
-    (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue));
+    (x: axis, y: numeric, group: category), (), Plot::trajectory(x, y, group), (hue => initial_hue));
 
 pub(crate) fn line_path(
     data: Option<&Bound<'_, PyAny>>,
@@ -369,20 +366,17 @@ pub(crate) fn line_path(
             .map_err(super::nd_error)?,
         )
     };
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let prepared = finish(config, roots, aliases);
-    if let Some(value) = args.hue.filter(|value| !value.is_none()) {
-        super::channels::initial_hue(&prepared.config, &prepared.roots, value)
-    } else {
-        Ok(prepared)
-    }
+    Ok(finish(config, roots, aliases))
 }
 
 record!(interaction, InteractionArgs, Interaction, new,
     (condition: category, estimate: numeric, group: category, lower: numeric, upper: numeric), (),
-    Plot::interaction(condition, estimate, group, core::data::Bounds::new(lower, upper)), (hue));
+    Plot::interaction(condition, estimate, group, core::data::Bounds::new(lower, upper)), (hue => initial_hue));
 record!(forest, ForestArgs, Forest, new,
     (term: category, estimate: numeric, lower: numeric, upper: numeric), (reference),
     Plot::forest(term, estimate, core::data::Bounds::new(lower, upper), reference), ());
@@ -395,7 +389,7 @@ record!(stacked_horizontal_bar, StackedHorizontalBarArgs, StackedHorizontalBar, 
 record!(regression, RegressionArgs, Regression, new,
     (x: numeric, y: numeric), (), Plot::regression(x, y), ());
 record!(marginal, MarginalArgs, Marginal, new,
-    (x: numeric, y: numeric), (), Plot::marginal(x, y), (hue, group));
+    (x: numeric, y: numeric), (), Plot::marginal(x, y), (hue => initial_hue, group => initial_group));
 pub(crate) fn beeswarm(
     data: Option<&Bound<'_, PyAny>>,
     args: BeeswarmArgs<'_, '_>,
@@ -534,14 +528,17 @@ pub(crate) fn dumbbell(
     } else {
         from_nd(nd::Dumbbell::new(category, left, right, args.endpoints).map_err(super::nd_error)?)
     };
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let mut prepared = finish(config, roots, aliases);
-    if let Some(value) = args.group.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_group(&prepared.config, &prepared.roots, value)?;
-    }
-    Ok(prepared)
+    Ok(finish(config, roots, aliases))
 }
 
 pub(crate) fn coefficient(
@@ -764,15 +761,17 @@ macro_rules! bar {
             } else {
                 from_nd(nd::$kind::estimates(category, value).map_err(super::nd_error)?)
             };
+            let config = super::channels::initial_series(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.series,
+            )?;
             if let Some(source) = &source {
                 source.verify()?;
             }
-            let mut prepared = finish(config, roots, aliases);
-            if let Some(value) = args.series.filter(|value| !value.is_none()) {
-                prepared =
-                    super::channels::initial_series(&prepared.config, &prepared.roots, value)?;
-            }
-            Ok(prepared)
+            Ok(finish(config, roots, aliases))
         }
     };
 }

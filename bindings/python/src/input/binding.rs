@@ -1372,17 +1372,15 @@ pub(crate) fn scatter(
         )?)
     };
     let config = y.construct(x)?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, hue)?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let mut prepared = Prepared {
+    Ok(Prepared {
         config: defaults(config, &roots, aliases),
         roots,
-    };
-    if let Some(value) = hue.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
-    }
-    Ok(prepared)
+    })
 }
 
 fn core_numeric(

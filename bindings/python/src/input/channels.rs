@@ -19,7 +19,6 @@ use super::{Config, InputRoots, Origin, Prepared};
 pub(super) enum CategoryScope {
     Rows,
     Cells,
-    InitialRows,
 }
 
 #[expect(
@@ -42,8 +41,7 @@ pub(super) fn one_category<K: kind::Marker>(
         core::CategoryValues,
     ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
 ) -> PyResult<Prepared<K>> {
-    let mut roots =
-        roots.stage_capture(value.py(), !matches!(scope, CategoryScope::InitialRows))?;
+    let mut roots = roots.stage(value.py())?;
     let copies = if matches!(scope, CategoryScope::Cells) {
         1
     } else {
@@ -52,27 +50,37 @@ pub(super) fn one_category<K: kind::Marker>(
     let mut aliases = Vec::new();
     let values = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?
         .category_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?;
-    let config = match &config.origin {
+    let config = apply_category(config.clone(), values, native, ndarray, polars)?;
+    Ok(families::finish(config, roots, aliases))
+}
+
+fn apply_category<K: kind::Marker>(
+    config: Config<K>,
+    values: core::CategoryValues,
+    native: impl FnOnce(Plot<K>, core::CategoryValues) -> PyResult<Plot<K>>,
+    ndarray: impl FnOnce(
+        nd::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<nd::PlotAdapter<'static, K>, nd::AdapterError>,
+    polars: impl FnOnce(
+        pl::PlotAdapter<'static, K>,
+        core::CategoryValues,
+    ) -> Result<pl::PlotAdapter<'static, K>, pl::AdapterError>,
+) -> PyResult<Config<K>> {
+    Ok(match config.origin {
         Origin::Core => Config {
-            native: native(config.native.clone(), values)?,
+            native: native(config.native, values)?,
             origin: Origin::Core,
         },
         Origin::Nd(metadata) => from_nd(
-            ndarray(
-                nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone()),
-                values,
-            )
-            .map_err(super::nd_error)?,
+            ndarray(nd::PlotAdapter::from_parts(config.native, metadata), values)
+                .map_err(super::nd_error)?,
         ),
         Origin::Polars(metadata) => from_pl(
-            polars(
-                pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone()),
-                values,
-            )
-            .map_err(super::pl_error)?,
+            polars(pl::PlotAdapter::from_parts(config.native, metadata), values)
+                .map_err(super::pl_error)?,
         ),
-    };
-    Ok(families::finish(config, roots, aliases))
+    })
 }
 
 macro_rules! category_channel {
@@ -98,12 +106,44 @@ macro_rules! category_channel {
 category_channel!(hue, hue, Hue, hue, Rows);
 category_channel!(group, group, Group, group, Rows);
 category_channel!(series, series, Series, series, Rows);
-category_channel!(initial_hue, hue, Hue, hue, InitialRows);
-category_channel!(initial_group, group, Group, group, InitialRows);
-category_channel!(initial_series, series, Series, series, InitialRows);
 category_channel!(hue_cells, hue_cells, Hue, hue, Cells);
 category_channel!(group_cells, group_cells, Group, group, Cells);
 category_channel!(series_cells, series_cells, Series, series, Cells);
+
+// Constructor channels are part of the same pinned source capture as the
+// required variables. Do not reopen or recapture that table during attachment.
+macro_rules! initial_category {
+    ($function:ident, $capability:ident, $method:ident) => {
+        pub(super) fn $function<K: kind::$capability>(
+            config: Config<K>,
+            source: Option<&binding::Source<'_>>,
+            roots: &mut InputRoots,
+            aliases: &mut Vec<(String, String)>,
+            value: Option<&Bound<'_, PyAny>>,
+        ) -> PyResult<Config<K>> {
+            let Some(value) = value.filter(|value| !value.is_none()) else {
+                return Ok(config);
+            };
+            let role = stringify!($method);
+            let values = Scalar::prepare(source, value, Role::Category, role, roots, aliases)?
+                .category_on_route(
+                    role,
+                    config.row_copies(),
+                    matches!(&config.origin, Origin::Polars(_)),
+                )?;
+            apply_category(
+                config,
+                values,
+                |plot, values| Ok(plot.$method(values)),
+                |adapter, values| adapter.$method(values),
+                |adapter, values| adapter.$method(values),
+            )
+        }
+    };
+}
+initial_category!(initial_hue, Hue, hue);
+initial_category!(initial_group, Group, group);
+initial_category!(initial_series, Series, series);
 
 pub(super) fn no_input<K: kind::Marker>(
     config: &Config<K>,

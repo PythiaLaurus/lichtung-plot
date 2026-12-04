@@ -232,17 +232,19 @@ pub(crate) fn line(
         )
     };
     let config = line_config(&y, x)?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let mut prepared = families::finish(config, roots, aliases);
-    if let Some(value) = args.hue.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
-    }
-    if let Some(value) = args.group.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_group(&prepared.config, &prepared.roots, value)?;
-    }
-    Ok(prepared)
+    Ok(families::finish(config, roots, aliases))
 }
 
 macro_rules! distribution {
@@ -336,14 +338,12 @@ fn distribution_samples<K: kind::Series>(
     } else {
         construct(&values, category)?
     };
+    let config =
+        super::channels::initial_series(config, source.as_ref(), &mut roots, &mut aliases, series)?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let mut prepared = families::finish(config, roots, aliases);
-    if let Some(value) = series.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_series(&prepared.config, &prepared.roots, value)?;
-    }
-    Ok(prepared)
+    Ok(families::finish(config, roots, aliases))
 }
 
 distribution!(boxplot, BoxplotArgs, Boxplot, boxplot_config, Plot::boxplot);
@@ -554,17 +554,19 @@ pub(crate) fn matrix(
         ));
     }
     let config = matrix_config(&values)?;
+    let config =
+        super::channels::initial_hue(config, source.as_ref(), &mut roots, &mut aliases, args.hue)?;
+    let config = super::channels::initial_group(
+        config,
+        source.as_ref(),
+        &mut roots,
+        &mut aliases,
+        args.group,
+    )?;
     if let Some(source) = &source {
         source.verify()?;
     }
-    let mut prepared = families::finish(config, roots, aliases);
-    if let Some(value) = args.hue.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_hue(&prepared.config, &prepared.roots, value)?;
-    }
-    if let Some(value) = args.group.filter(|value| !value.is_none()) {
-        prepared = super::channels::initial_group(&prepared.config, &prepared.roots, value)?;
-    }
-    Ok(prepared)
+    Ok(families::finish(config, roots, aliases))
 }
 
 pub(crate) fn line_band(
