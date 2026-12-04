@@ -1,8 +1,10 @@
 //! Public pandas interfaces, exact complete keys, and bound-only value imports.
 
+use std::cell::Cell;
+
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyInt, PyList, PySlice, PyString, PyTuple};
+use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyList, PySlice, PyString, PyTuple};
 
 use super::array::{self, Dtype, Role, Scratch};
 
@@ -11,6 +13,7 @@ pub(super) struct Table<'py> {
     columns: Bound<'py, PyAny>,
     pub(super) keys: Vec<Bound<'py, PyAny>>,
     pub(super) shape: (usize, usize),
+    bound: Vec<Cell<bool>>,
 }
 
 impl<'py> Table<'py> {
@@ -32,18 +35,44 @@ impl<'py> Table<'py> {
         Ok(Self {
             object: object.clone(),
             columns,
+            bound: keys.iter().map(|_| Cell::new(false)).collect(),
             keys,
             shape,
         })
     }
 
     pub(super) fn verify(&self) -> PyResult<()> {
+        let columns = self.object.getattr("columns")?;
         if self.object.getattr("shape")?.extract::<(usize, usize)>()? != self.shape
-            || !self
-                .object
-                .getattr("columns")?
+            || !columns
                 .call_method1("equals", (&self.columns,))?
                 .extract::<bool>()?
+        {
+            return Err(crate::data_error(
+                "pandas schema changed during input preparation",
+            ));
+        }
+        if self.bound.iter().any(Cell::get) {
+            let keys = columns.call_method0("to_list")?.cast_into::<PyList>()?;
+            if keys.len() != self.keys.len() {
+                return Err(crate::data_error(
+                    "pandas schema changed during input preparation",
+                ));
+            }
+            // Canonical Index equality does not prove the original declaration
+            // still has the same type, or the same unavailable object identity.
+            // Check every selected slot, including ones imported before a later
+            // field's hash/equality/display callback reentered the host table.
+            for (index, (original, bound)) in self.keys.iter().zip(&self.bound).enumerate() {
+                if bound.get() && !same_captured_key(original, &keys.get_item(index)?, true)? {
+                    return Err(crate::data_error(
+                        "pandas bound column identity changed during input preparation",
+                    ));
+                }
+            }
+        }
+        if !self.object.getattr("columns")?.is(&columns)
+            || self.object.getattr("shape")?.extract::<(usize, usize)>()? != self.shape
         {
             return Err(crate::data_error(
                 "pandas schema changed during input preparation",
@@ -52,7 +81,7 @@ impl<'py> Table<'py> {
         Ok(())
     }
 
-    /// None is a missing complete key, never a request for direct-data fallback.
+    /// Registry probes require a unique complete locator, without selecting data.
     pub(super) fn exact(&self, query: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
         self.locate(query, true)
     }
@@ -185,22 +214,27 @@ impl<'py> Table<'py> {
     pub(super) fn require(&self, query: &Bound<'_, PyAny>) -> PyResult<usize> {
         // Preserve pandas/user exception context on the actual requested key.
         // Registry probes alone interpret get_loc's missing-key protocol.
-        self.locate(query, false)?.ok_or_else(|| {
+        let index = self.locate(query, false)?.ok_or_else(|| {
             crate::errors::key_error(
                 query,
                 lichtung_plot::errors::OperationPhase::Bind,
                 "expected one exact complete pandas column label",
             )
-        })
+        })?;
+        self.bound[index].set(true);
+        Ok(index)
     }
 
     fn verify_column(&self, index: usize) -> PyResult<()> {
+        self.bound[index].set(true);
         self.verify()?;
         // Index.equals alone can equate missing labels which the actual locator
         // distinguishes. Reprove this bound slot against current original keys
         // before/after iloc; unused duplicate labels remain metadata-only.
         let current = Self::new(&self.object)?;
-        if current.exact(&self.keys[index])? != Some(index) {
+        if current.exact(&self.keys[index])? != Some(index)
+            || !same_captured_key(&self.keys[index], &current.keys[index], true)?
+        {
             return Err(crate::data_error(
                 "pandas bound column identity changed during input preparation",
             ));
@@ -215,7 +249,10 @@ impl<'py> Table<'py> {
             .object
             .getattr("iloc")?
             .get_item((PySlice::full(self.object.py()), index))?;
-        if !complete_equal(&series.getattr("name")?, &self.keys[index])? {
+        let name = series.getattr("name")?;
+        if !complete_equal(&name, &self.keys[index])?
+            || !same_captured_key(&self.keys[index], &name, false)?
+        {
             return Err(crate::data_error(
                 "pandas selected a different column during preparation",
             ));
@@ -266,6 +303,55 @@ impl<'py> Table<'py> {
         self.verify()?;
         Ok(result)
     }
+}
+
+/// A locator may compare different original types as equal. Snapshot keys
+/// must retain their original type. The selected Series name may use pandas'
+/// equivalent scalar boxing (e.g. a NumPy integer instead of a Python int).
+fn same_captured_key(
+    original: &Bound<'_, PyAny>,
+    current: &Bound<'_, PyAny>,
+    exact_types: bool,
+) -> PyResult<bool> {
+    use crate::values::data::capture_key;
+    use lichtung_plot::data::RawKey;
+    if original.is(current) {
+        return Ok(true);
+    }
+    if exact_types && !original.get_type().is(current.get_type()) {
+        return Ok(false);
+    }
+    if let (Ok(left), Ok(right)) = (original.cast::<PyTuple>(), current.cast::<PyTuple>()) {
+        if left.len() != right.len() {
+            return Ok(false);
+        }
+        for (left, right) in left.iter().zip(right.iter()) {
+            if !same_captured_key(&left, &right, exact_types)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    let original_key = capture_key(original)?;
+    let current_key = capture_key(current)?;
+    if original_key == current_key {
+        return Ok(true);
+    }
+    // Pandas can box a missing floating key afresh without changing its
+    // complete identity. Only actual NaN scalars with identical binary64 bits
+    // qualify here; equal descriptions of arbitrary unavailable objects do not.
+    if matches!(
+        (&original_key, &current_key),
+        (RawKey::Unavailable(_), RawKey::Unavailable(_))
+    ) && (original.is_instance_of::<PyFloat>()
+        || super::instance(original, "numpy", "floating")?)
+        && (current.is_instance_of::<PyFloat>() || super::instance(current, "numpy", "floating")?)
+    {
+        let original: f64 = original.extract()?;
+        let current: f64 = current.extract()?;
+        return Ok(original.is_nan() && original.to_bits() == current.to_bits());
+    }
+    Ok(false)
 }
 
 /// Object singleton equality proves complete values without invoking a query API.

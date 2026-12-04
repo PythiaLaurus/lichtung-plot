@@ -258,3 +258,78 @@ def test_schema_reentry_cannot_attach_old_key_to_a_new_position():
         plot.hue(col[key])
     assert registry(plot) is before
     plot.hue("different")
+
+
+def test_schema_reentry_preserves_actual_original_key_type():
+    pd = pytest.importorskip("pandas")
+
+    class Key:
+        frame = None
+        armed = False
+
+        def __hash__(self):
+            if self.armed:
+                self.armed = False
+                self.frame.columns = pd.Index([17.0, self], dtype="object")
+            return 721
+
+        def __str__(self):
+            return "response"
+
+    # Canonical pandas lookup regards 17 and 17.0 as equal. A change from
+    # one original declaration to the other during capture is still real.
+    key = Key()
+    frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=pd.Index([17, key], dtype="object"))
+    key.frame, key.armed = frame, True
+    with pytest.raises(DataError, match="bound column identity changed"):
+        scatter(frame, x=col[17], y=col[key])
+    assert isinstance(frame.columns[0], float)
+
+    chart = scatter(frame, x=col[17], y=col[key])
+    from lichtung_plot.data import DataRole
+    captured = chart.data(DataRole.X).members(0).entries[0].field_key
+    assert isinstance(captured, float) and captured == 17.0
+
+
+def test_schema_reentry_rechecks_earlier_bound_keys():
+    pd = pytest.importorskip("pandas")
+    from decimal import Decimal
+    from fractions import Fraction
+    from lichtung_plot import regression
+
+    class Key:
+        frame = None
+        replacement = None
+        armed = False
+
+        def __hash__(self):
+            return 991
+
+        def __str__(self):
+            if self.armed:
+                self.armed = False
+                self.frame.columns = pd.Index([self.replacement, self], dtype="object")
+            return "response"
+
+    # Regression binds x first. Capturing the later y display name triggers
+    # a canonically equal schema change to the already-captured original x.
+    for original, replacement in (
+        (17, 17.0),
+        (Decimal(17), Fraction(17, 1)),
+        (Decimal(17), Decimal("17.0")),
+        (("field", Decimal(17)), ("field", Fraction(17, 1))),
+    ):
+        key = Key()
+        columns = pd.Index([original, key], dtype="object")
+        assert columns.equals(pd.Index([replacement, key], dtype="object"))
+        frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=columns)
+        key.frame, key.replacement, key.armed = frame, replacement, True
+        with pytest.raises(DataError, match="bound column identity changed"):
+            regression(frame, x=col[original], y=col[key])
+
+    # Pandas may allocate a fresh scalar for a legitimate selected key. The
+    # normal integer and missing-float index boxing remains admissible.
+    for columns in (pd.Index([17, 2**60]), pd.Index([17., float("nan")])):
+        frame = pd.DataFrame([[1., 2.], [3., 4.]], columns=columns)
+        x, y = columns.to_list()
+        scatter(frame, x=col[x], y=col[y]).preflight()
