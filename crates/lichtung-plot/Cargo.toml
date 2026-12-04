@@ -25,17 +25,16 @@ unicode-script.workspace = true
 unicode-segmentation.workspace = true
 png.workspace = true
 resvg.workspace = true
+roxmltree.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))'.dependencies]
 fontconfig-parser.workspace = true
-roxmltree.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
 [dev-dependencies]
-roxmltree.workspace = true
 # Assert the actual tables shared with rustybuzz, not only its package version.
 unicode-ccc.workspace = true
 unicode-bidi-mirroring.workspace = true
