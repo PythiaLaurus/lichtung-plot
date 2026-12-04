@@ -1,5 +1,6 @@
 """Cancellation and resource limits at the actual native operation boundaries."""
 
+import _thread
 import os
 import signal
 import sys
@@ -154,24 +155,55 @@ def test_same_owner_recursive_render_fails_but_independent_nested_calls_work():
     assert checked
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX thread-directed interrupt")
 def test_native_checkpoint_restores_keyboard_interrupt_identity(tmp_path):
-    output = figure().render()
-    output.svg(tmp_path / "outlined")
+    plot = figure()
     destination = tmp_path / "interrupted.png"
     destination.write_bytes(b"previous")
     interrupt = KeyboardInterrupt("application signal handler")
     main = threading.get_ident()
     ready = threading.Event()
-    start = threading.Event()
+    request = threading.Event()
+    finished = threading.Event()
+    entered = threading.Event()
+    observed = []
+
+    def formatter(context):
+        result = context.format_builtin()
+        if not entered.is_set():
+            # Release the sender only after this actual native operation has
+            # entered native formatting and finished the callback's work.
+            entered.set()
+            request.set()
+        return result
+
+    plot.x_tick_format(lp.NumericFormat.value_function(formatter))
 
     def request_interrupt():
         ready.set()
-        assert start.wait(10)
-        signal.pthread_kill(main, signal.SIGINT)
+        while request.wait(10):
+            request.clear()
+            if finished.is_set():
+                return
+            if os.name == "posix":
+                signal.pthread_kill(main, signal.SIGINT)
+            else:
+                # Schedule CPython's actual SIGINT handler on Windows.
+                _thread.interrupt_main(signal.SIGINT)
 
     def handler(_signum, _frame):
-        raise interrupt
+        if finished.is_set() or observed:
+            return
+        # Observe the actual active native phase. A signal delivered during
+        # layout or before native entry cannot satisfy this write checkpoint.
+        try:
+            plot.preflight()
+        except lp.RenderError as error:
+            diagnostic = error.diagnostic
+            assert diagnostic.kind is DiagnosticKind.REENTRANT_OPERATION
+            if diagnostic.details.active is OperationPhase.WRITE:
+                observed.append(diagnostic.details.active)
+                raise interrupt
+            request.set()
 
     worker = threading.Thread(target=request_interrupt)
     previous_handler = signal.signal(signal.SIGINT, handler)
@@ -179,19 +211,23 @@ def test_native_checkpoint_restores_keyboard_interrupt_identity(tmp_path):
     try:
         worker.start()
         assert ready.wait(10)
-        # No timed sleep: the waiting thread acquires the interpreter when the
-        # current call detaches for native preparation/encoding.
+        # Let the sender acquire the interpreter on actual native detach,
+        # with a handshake through earlier phases until the write checkpoint.
         sys.setswitchinterval(60.0)
-        start.set()
         with pytest.raises(KeyboardInterrupt) as error:
-            output.png(destination, width=4096)
+            plot.png(destination, width=4096)
         assert error.value is interrupt
+        assert entered.is_set()
+        assert observed == [OperationPhase.WRITE]
         assert destination.read_bytes() == b"previous"
     finally:
-        sys.setswitchinterval(interval)
-        worker.join(10)
+        # Keep the harmless finished handler installed until the sender exits.
+        finished.set()
+        request.set()
+        worker.join()
         signal.signal(signal.SIGINT, previous_handler)
+        sys.setswitchinterval(interval)
     assert not worker.is_alive()
     assert not list(tmp_path.glob(".lichtung-tmp-*"))
-    output.png_preview(destination)
+    plot.render().png_preview(destination)
     assert destination.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
