@@ -159,8 +159,10 @@ impl PyCanvasOwner {
 #[pymethods]
 impl PyCanvasOwner {
     #[staticmethod]
-    fn grid(py: Python<'_>, rows: usize, columns: usize) -> PyResult<Self> {
+    fn grid(py: Python<'_>, rows: &Bound<'_, PyAny>, columns: &Bound<'_, PyAny>) -> PyResult<Self> {
         let default_theme = PyTheme::capture_default(py)?;
+        let rows = crate::input::numeric_argument(rows)?;
+        let columns = crate::input::numeric_argument(columns)?;
         Ok(Self {
             native: Some(Arc::new(
                 Canvas::grid(rows, columns)
@@ -196,11 +198,11 @@ impl PyCanvasOwner {
     #[pyo3(signature = (row, column, plot, *, row_span=1, column_span=1, overwrite=false))]
     fn panel(
         slf: &Bound<'_, Self>,
-        row: usize,
-        column: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
         plot: &Bound<'_, PyPlotOwner>,
-        row_span: usize,
-        column_span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
         overwrite: bool,
     ) -> PyResult<()> {
         let (plot, mut incoming_roots) = plot.try_borrow()?.snapshot(slf.py())?;
@@ -252,8 +254,8 @@ impl PyCanvasOwner {
 
     fn text_panel(
         slf: &Bound<'_, Self>,
-        row: usize,
-        column: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
         title: &Bound<'_, PyAny>,
         body: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
@@ -300,8 +302,8 @@ impl PyCanvasOwner {
 
     fn column_header(
         slf: &Bound<'_, Self>,
-        start_column: usize,
-        span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] start_column: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] span: usize,
         text: &Bound<'_, PyAny>,
         style: &Bound<'_, PyAny>,
         layout: &Bound<'_, PyAny>,
@@ -313,8 +315,8 @@ impl PyCanvasOwner {
 
     fn row_header(
         slf: &Bound<'_, Self>,
-        start_row: usize,
-        span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] start_row: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] span: usize,
         text: &Bound<'_, PyAny>,
         style: &Bound<'_, PyAny>,
         layout: &Bound<'_, PyAny>,
@@ -326,7 +328,7 @@ impl PyCanvasOwner {
 
     fn row_title(
         slf: &Bound<'_, Self>,
-        row: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
         text: &Bound<'_, PyAny>,
         style: &Bound<'_, PyAny>,
         layout: &Bound<'_, PyAny>,
@@ -446,19 +448,34 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.labels(native)))
     }
 
-    fn width(slf: &Bound<'_, Self>, width: u32) -> PyResult<()> {
+    fn width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: u32,
+    ) -> PyResult<()> {
         Self::update(slf, |canvas| Ok(canvas.width(width)))
     }
 
-    fn max_width(slf: &Bound<'_, Self>, maximum: u32) -> PyResult<()> {
+    fn max_width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
+    ) -> PyResult<()> {
         Self::update(slf, |canvas| Ok(canvas.max_width(maximum)))
     }
 
-    fn size(slf: &Bound<'_, Self>, width: u32, height: u32) -> PyResult<()> {
+    fn size(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: u32,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
         Self::update(slf, |canvas| Ok(canvas.size(width, height)))
     }
 
-    fn size_with_unit(slf: &Bound<'_, Self>, width: f64, height: f64, unit: &str) -> PyResult<()> {
+    fn size_with_unit(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: f64,
+        unit: &str,
+    ) -> PyResult<()> {
         let unit = policy::size_unit(unit)?;
         Self::update(slf, |canvas| canvas.size_with_unit(width, height, unit))
     }
@@ -533,8 +550,8 @@ impl PyCanvasOwner {
     fn preflight(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<()> {
         Self::with_snapshot(
             slf,
@@ -547,8 +564,8 @@ impl PyCanvasOwner {
     fn render(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::with_snapshot(
             slf,
@@ -562,8 +579,8 @@ impl PyCanvasOwner {
     fn render_with_results(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<values::results::PyRenderWithResults> {
         let native = Self::with_snapshot(
             slf,
@@ -579,8 +596,8 @@ impl PyCanvasOwner {
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(
             slf,
@@ -598,14 +615,14 @@ impl PyCanvasOwner {
     fn png(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
-        dpi: Option<f64>,
-        width: Option<u32>,
-        height: Option<u32>,
-        scale: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] dpi: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(
             slf,
@@ -620,8 +637,8 @@ impl PyCanvasOwner {
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(
             slf,

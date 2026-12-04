@@ -10,7 +10,8 @@ fn relative(value: &Bound<'_, PyAny>) -> PyResult<core::layout::RelativeSpacing>
     if let Ok(value) = value.extract::<PyRef<'_, PyRelativeSpacing>>() {
         Ok(value.native.clone())
     } else {
-        core::layout::RelativeSpacing::new(value.extract::<f64>()?).map_err(native_error)
+        core::layout::RelativeSpacing::new(crate::input::numeric_argument(value)?)
+            .map_err(native_error)
     }
 }
 

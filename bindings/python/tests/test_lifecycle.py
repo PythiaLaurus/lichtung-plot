@@ -380,6 +380,60 @@ def test_theme_context_is_captured_before_foreign_input_conversion():
                 manager.__exit__(None, None, None)
         assert _context_plot().get_default_theme() == paper
 
+    entered.clear()
+
+    class ReentrantDimension:
+        def __index__(self):
+            manager = Theme.context(detail)
+            manager.__enter__()
+            entered.append(manager)
+            return 1
+
+    with Theme.context(paper):
+        try:
+            page = Canvas.grid(ReentrantDimension(), 1)
+            assert entered
+            assert page.get_default_theme() == paper
+        finally:
+            for manager in reversed(entered):
+                manager.__exit__(None, None, None)
+
+
+def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.layout import Length, RelativeSpacing
+
+    plot = scatter(x=[0., 1.], y=[1., 2.]).size(800, 600)
+    canvas = Canvas.grid(1, 1).panel(0, 0, plot)
+    output = plot.render()
+    for owner in (plot, canvas):
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            owner.size(True, 600)
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            owner.size(True, 100., unit="mm")
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            owner.render(work_limit=True)
+    for owner in (plot, canvas, output):
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            owner.png(tmp_path / "boolean", dpi=True)
+        with pytest.raises(TypeError, match="[Bb]oolean"):
+            owner.png(tmp_path / "boolean", width=True)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        plot.guide_horizontal(True)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        plot.guide_horizontal(1., width=True)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        Canvas.grid(True, 1)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        lp.histogram(samples=[0., 1.]).bins(count=True)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        RelativeSpacing(True)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        Length.px(True)
+    with pytest.raises(TypeError, match="[Bb]oolean"):
+        lp.text.font_families(memory_limit_bytes=True)
+    assert not (tmp_path / "boolean.png").exists()
+
 
 def test_directional_root_lengths_and_independent_grid_gaps(tmp_path: Path) -> None:
     import lichtung_plot as lp

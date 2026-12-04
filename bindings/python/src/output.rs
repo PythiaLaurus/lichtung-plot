@@ -204,8 +204,8 @@ impl PyOutput {
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<Self> {
         Self::publish(
             slf,
@@ -223,14 +223,14 @@ impl PyOutput {
     fn png(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
-        dpi: Option<f64>,
-        width: Option<u32>,
-        height: Option<u32>,
-        scale: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] dpi: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<Self> {
         Self::publish(
             slf,
@@ -245,8 +245,8 @@ impl PyOutput {
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<Self> {
         Self::publish(
             slf,

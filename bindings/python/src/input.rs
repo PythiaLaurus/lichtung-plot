@@ -217,6 +217,18 @@ pub(crate) fn native_sequence(value: &Bound<'_, PyAny>) -> bool {
     value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>()
 }
 
+/// Numeric arguments must not silently accept Python or NumPy Boolean values.
+pub(crate) fn numeric_argument<'a, 'py, T: FromPyObject<'a, 'py>>(
+    value: &'a Bound<'py, PyAny>,
+) -> PyResult<T> {
+    if value.is_instance_of::<PyBool>() || instance(value, "numpy", "bool_")? {
+        return Err(PyTypeError::new_err(
+            "Boolean values are not numeric arguments",
+        ));
+    }
+    value.extract().map_err(Into::into)
+}
+
 fn nd_error(error: lichtung_plot_ndarray::AdapterError) -> PyErr {
     use lichtung_plot_ndarray::AdapterError;
     let message = error.to_string();

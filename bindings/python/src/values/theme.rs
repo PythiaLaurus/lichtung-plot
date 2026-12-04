@@ -363,14 +363,17 @@ pub(crate) struct PyRelativeSpacing {
 #[pymethods]
 impl PyRelativeSpacing {
     #[new]
-    fn new(value: f64) -> PyResult<Self> {
+    fn new(#[pyo3(from_py_with = crate::input::numeric_argument)] value: f64) -> PyResult<Self> {
         Ok(Self {
             native: core::layout::RelativeSpacing::new(value).map_err(native_error)?,
         })
     }
 
     #[staticmethod]
-    fn ratio(numerator: u32, denominator: u32) -> PyResult<Self> {
+    fn ratio(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] numerator: u32,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] denominator: u32,
+    ) -> PyResult<Self> {
         Ok(Self {
             native: core::layout::RelativeSpacing::ratio(numerator, denominator)
                 .map_err(native_error)?,
@@ -390,7 +393,7 @@ impl PyRelativeSpacing {
         if is_omitted(value) {
             Ok(self.clone())
         } else {
-            Self::new(value.extract()?)
+            Self::new(crate::input::numeric_argument(value)?)
         }
     }
 }

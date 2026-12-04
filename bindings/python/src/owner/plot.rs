@@ -1517,19 +1517,29 @@ owner_api! {
         })
     }
 
-    fn width(slf: &Bound<'_, Self>, width: u32) -> PyResult<()> {
+    fn width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: u32,
+    ) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(All, native, plot => plot.width(width))
         })
     }
 
-    fn max_width(slf: &Bound<'_, Self>, maximum: u32) -> PyResult<()> {
+    fn max_width(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: u32,
+    ) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(All, native, plot => plot.max_width(maximum))
         })
     }
 
-    fn size(slf: &Bound<'_, Self>, width: u32, height: u32) -> PyResult<()> {
+    fn size(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: u32,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: u32,
+    ) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(All, native, plot => plot.size(width, height))
         })
@@ -1537,8 +1547,8 @@ owner_api! {
 
     fn size_with_unit(
         slf: &Bound<'_, Self>,
-        width: f64,
-        height: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: f64,
         unit: &str,
     ) -> PyResult<()> {
         let unit = policy::size_unit(unit)?;
@@ -1616,13 +1626,21 @@ owner_api! {
         })
     }
 
-    fn x_limits(slf: &Bound<'_, Self>, minimum: f64, maximum: f64) -> PyResult<()> {
+    fn x_limits(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] minimum: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: f64,
+    ) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(NumericX, native, plot => plot.x_limits(minimum, maximum))
         })
     }
 
-    fn y_limits(slf: &Bound<'_, Self>, minimum: f64, maximum: f64) -> PyResult<()> {
+    fn y_limits(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] minimum: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: f64,
+    ) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(NumericY, native, plot => plot.y_limits(minimum, maximum))
         })
@@ -1792,8 +1810,8 @@ owner_api! {
         let width_present = !width.is(unset);
         let bins = match (count_present, width_present) {
             (false, false) => core::stats::HistogramBins::Auto,
-            (true, false) => core::stats::HistogramBins::Count(count.extract()?),
-            (false, true) => core::stats::HistogramBins::Width(width.extract()?),
+            (true, false) => core::stats::HistogramBins::Count(crate::input::numeric_argument(count)?),
+            (false, true) => core::stats::HistogramBins::Width(crate::input::numeric_argument(width)?),
             (true, true) => return Err(PyTypeError::new_err(
                 "histogram count and width are mutually exclusive",
             )),
@@ -1830,7 +1848,10 @@ owner_api! {
         })
     }
 
-    fn coefficient_reference_line(slf: &Bound<'_, Self>, value: f64) -> PyResult<()> {
+    fn coefficient_reference_line(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] value: f64,
+    ) -> PyResult<()> {
         Self::update(slf, |native| {
             map_capability!(Coefficient, native, plot => plot.reference_line(value))
         })
@@ -1925,8 +1946,11 @@ owner_api! {
     }
 
     fn guide_horizontal(
-        slf: &Bound<'_, Self>, y: f64,
-        color: Option<PyRef<'_, PyColor>>, width: Option<f32>, pattern: Option<&str>,
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
+        color: Option<PyRef<'_, PyColor>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
+        pattern: Option<&str>,
     ) -> PyResult<()> {
         let guide = guide_style(core::elements::GuideSpec::horizontal(y), color, width, pattern)?;
         Self::update(slf, |native| {
@@ -1935,8 +1959,11 @@ owner_api! {
     }
 
     fn guide_vertical(
-        slf: &Bound<'_, Self>, x: f64,
-        color: Option<PyRef<'_, PyColor>>, width: Option<f32>, pattern: Option<&str>,
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
+        color: Option<PyRef<'_, PyColor>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
+        pattern: Option<&str>,
     ) -> PyResult<()> {
         let guide = guide_style(core::elements::GuideSpec::vertical(x), color, width, pattern)?;
         Self::update(slf, |native| {
@@ -1946,8 +1973,14 @@ owner_api! {
 
     #[allow(clippy::too_many_arguments, reason = "scientific endpoints and independent visual overrides")]
     fn guide_segment(
-        slf: &Bound<'_, Self>, x_start: f64, y_start: f64, x_end: f64, y_end: f64,
-        color: Option<PyRef<'_, PyColor>>, width: Option<f32>, pattern: Option<&str>,
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] x_start: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] y_start: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] x_end: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] y_end: f64,
+        color: Option<PyRef<'_, PyColor>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
+        pattern: Option<&str>,
     ) -> PyResult<()> {
         let guide = guide_style(core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end), color, width, pattern)?;
         Self::update(slf, |native| {
@@ -1977,8 +2010,8 @@ owner_api! {
     fn preflight(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<()> {
         Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.preflight_with_operation(options)))
     }
@@ -1987,8 +2020,8 @@ owner_api! {
     fn render(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(PyOutput::new)
     }
@@ -1996,7 +2029,8 @@ owner_api! {
     #[pyo3(signature = (*, cancel=None, memory_limit_bytes=None, work_limit=None))]
     fn render_with_results(
         slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>, work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<values::results::PyRenderWithResults> {
         let native = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
         Ok(values::results::PyRenderWithResults { native })
@@ -2006,7 +2040,9 @@ owner_api! {
     fn stat_result(
         slf: &Bound<'_, Self>, panel: Option<&values::data::access::PyPanelPath>,
         group: Option<&values::data::access::PyGroupKey>,
-        cancel: Option<PyRef<'_, PyCancelToken>>, memory_limit_bytes: Option<u64>, work_limit: Option<u64>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<Py<PyAny>> {
         use core::stats::ScientificResult;
         let panel = panel.map_or_else(core::layout::PanelPath::root, |panel| panel.native.clone());
@@ -2052,8 +2088,8 @@ owner_api! {
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(slf, path, Terminal::Svg { preserve_text }, operation::options(cancel, memory_limit_bytes, work_limit))
     }
@@ -2063,14 +2099,14 @@ owner_api! {
     fn png(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
-        dpi: Option<f64>,
-        width: Option<u32>,
-        height: Option<u32>,
-        scale: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] dpi: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(slf, path, Terminal::png(dpi, width, height, scale, compression)?, operation::options(cancel, memory_limit_bytes, work_limit))
     }
@@ -2080,8 +2116,8 @@ owner_api! {
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        memory_limit_bytes: Option<u64>,
-        work_limit: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
         Self::publish(slf, path, Terminal::preview(), operation::options(cancel, memory_limit_bytes, work_limit))
     }

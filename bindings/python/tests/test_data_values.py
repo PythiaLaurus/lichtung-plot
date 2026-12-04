@@ -5,7 +5,7 @@ import pytest
 
 from lichtung_plot import Color, DataError, Text, point_interval
 from lichtung_plot.data import (
-    ArrayElementType, BindingSelectorKind, DateValues, Duration, DurationUnit, DurationValues,
+    ArrayElementType, BindingSelectorKind, DataRole, DateValues, Duration, DurationUnit, DurationValues,
     NdArray, TimeValues,
 )
 
@@ -19,6 +19,7 @@ def test_native_arrays_keep_shape_and_original_slots():
     assert array.array_type.rank == 2
     assert math.copysign(1., array[0, 0]) == -1.
     assert array[0, 1] is None and not array.is_valid((0, 1))
+    assert array.is_valid(index=(0, 0))
     assert math.isnan(array[0, 2]) and array.is_valid((0, 2))
     assert array[1, 0] == float("inf") and array.is_valid((1, 0))
     assert array[-1, -1] == 6.
@@ -51,6 +52,9 @@ def test_exact_temporal_columns_and_arrays():
     assert times[0].unix_ns == -1000
     assert times[0].offset_seconds == 0
     assert not times.is_valid(1)
+    assert times.is_valid(index=0)
+    values = point_interval(category=["a"], estimate=[1.], lower=[0.], upper=[2.]).data(DataRole.ESTIMATE).value
+    assert values.is_valid(index=0)
     elapsed = DurationValues("elapsed", [-17, None, timedelta(microseconds=4)], unit=DurationUnit.MICROSECOND)
     assert elapsed.unit is DurationUnit.MICROSECOND
     assert elapsed[0].nanoseconds == -17000

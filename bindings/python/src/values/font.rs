@@ -152,8 +152,8 @@ impl PyFontSourceIssue {
 fn font_families(
     py: Python<'_>,
     cancel: Option<PyRef<'_, PyCancelToken>>,
-    memory_limit_bytes: Option<u64>,
-    work_limit: Option<u64>,
+    #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+    #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
 ) -> PyResult<Vec<String>> {
     crate::callbacks::with_operation(
         py,
@@ -171,8 +171,8 @@ fn check_fonts(
     families: Option<&Bound<'_, PyAny>>,
     all: bool,
     cancel: Option<PyRef<'_, PyCancelToken>>,
-    memory_limit_bytes: Option<u64>,
-    work_limit: Option<u64>,
+    #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
+    #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
 ) -> PyResult<Vec<PyFontFamilyReport>> {
     let scope = match (families, all) {
         (None, true) => FontScope::All,

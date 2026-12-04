@@ -56,8 +56,8 @@ macro_rules! column_value {
                 ($read)(value.py(), item)
             }
 
-            fn is_valid(&self, value: &Bound<'_, PyAny>) -> PyResult<bool> {
-                let at = index(value, self.native.len())?;
+            fn is_valid(&self, index: &Bound<'_, PyAny>) -> PyResult<bool> {
+                let at = self::index(index, self.native.len())?;
                 Ok(self.native.is_valid(at).expect("checked value index"))
             }
             $($extra)*
@@ -1164,8 +1164,8 @@ impl PyNdArray {
             .fold(0, |offset, (at, extent)| offset * extent + at);
         array_item(&self.native, offset, at.py())
     }
-    fn is_valid(&self, at: &Bound<'_, PyAny>) -> PyResult<bool> {
-        let indices = array_indices(&self.native.shape(), at)?;
+    fn is_valid(&self, index: &Bound<'_, PyAny>) -> PyResult<bool> {
+        let indices = array_indices(&self.native.shape(), index)?;
         Ok(self.native.is_valid(&indices).expect("checked array index"))
     }
     fn __iter__(&self) -> PyNdArrayIter {
