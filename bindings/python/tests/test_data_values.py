@@ -71,6 +71,44 @@ def test_exact_temporal_columns_and_arrays():
     assert grid[0, 0].unix_ns == -1 and not grid.is_valid((0, 1))
     durations = NdArray((1, 1), [Duration(-17)], element=ArrayElementType.DURATION)
     assert durations[0, 0].nanoseconds == -17
+    assert tuple(DateValues("boundary", [date.min, date.max])) == (date.min, date.max)
+    boundary = TimeValues("instant", [datetime.min.replace(tzinfo=timezone.utc),
+                                      datetime.max.replace(tzinfo=timezone.utc)])
+    assert boundary[0].unix_ns == -62135596800000000000
+    assert boundary[1].unix_ns == 253402300799999999000
+
+
+def test_original_validity_and_signed_selection_across_providers():
+    import lichtung_plot as lp
+    np = pytest.importorskip("numpy")
+    pd = pytest.importorskip("pandas")
+    pl = pytest.importorskip("polars")
+    series = pd.Series(pd.arrays.FloatingArray(
+        np.array([float("nan"), -0., 1.]), np.array([False, False, True]),
+    ))
+    values = lp.scatter(x=[0., 1., 2.], y=series).data(DataRole.Y)
+    assert math.isnan(values[0]) and values.is_valid(0)
+    assert math.copysign(1., values[1]) == -1. and values.is_valid(1)
+    assert values[2] is None and not values.is_valid(2)
+
+    for missing in (float("nan"), pd.NA, pd.NaT):
+        table = pd.DataFrame([[1., 2.], [3., 4.]],
+                             columns=pd.Index([missing, "actual"], dtype="object"))
+        plot = lp.line(table, y=lp.cols[:], by_row_position=True)
+        keys = list(plot.data(DataRole.GROUP))
+        assert isinstance(keys[0], lp.data.UnavailableKey) and keys[0] == keys[2]
+        assert keys[1] == keys[3] == "actual"
+        assert plot.data(DataRole.Y).info.selector.slice == slice(None, None, 1)
+
+    data = [[1., 2., 3.], [4., 5., 6.]]
+    for table, expected in (
+        (np.array(data), [2, 1, 0]),
+        (pd.DataFrame(data, columns=["a", "b", "c"]), ["c", "b", "a"]),
+        (pl.DataFrame({"a": [1., 4.], "b": [2., 5.], "c": [3., 6.]}), ["c", "b", "a"]),
+    ):
+        plot = lp.line(table, y=lp.cols[::-1], by_row_position=True)
+        assert list(plot.data(DataRole.GROUP)) == expected * 2
+        assert plot.data(DataRole.Y).info.selector.slice == slice(None, None, -1)
 
 
 def test_estimate_status_owns_original_mapping_and_capture():
