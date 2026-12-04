@@ -267,6 +267,10 @@ fn histogram_result_preserves_bound_source_and_native_result_identity() {
         run.results()[0].value(),
         ScientificResult::Histogram(_)
     ));
+    let supplied = crate::Histogram::from_geometry(result.geometry().clone());
+    let replay = supplied.stat_result().unwrap();
+    assert_eq!(replay.geometry(), result.geometry());
+    assert!(replay.denominator().is_none());
 }
 
 #[test]

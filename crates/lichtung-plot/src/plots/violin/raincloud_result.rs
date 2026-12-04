@@ -44,12 +44,12 @@ impl super::PreparedViolin {
         let category_dimension = category.original_name();
         let value_name = input.info().name().unwrap_or("value");
         let geometry = RaincloudGeometry::new(
-            if category_dimension.is_empty() {
+            if category_dimension.trim().is_empty() {
                 "category"
             } else {
                 category_dimension
             },
-            if value_name.is_empty() {
+            if value_name.trim().is_empty() {
                 "value"
             } else {
                 value_name
@@ -72,7 +72,7 @@ impl super::PreparedViolin {
         );
         let geometry = if let Some(series) = chart.legend_group_values() {
             geometry.with_hue(
-                if series.original_name().is_empty() {
+                if series.original_name().trim().is_empty() {
                     "series"
                 } else {
                     series.original_name()

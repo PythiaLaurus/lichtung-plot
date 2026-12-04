@@ -570,9 +570,7 @@ fn box_summary_with_source(values: &mut [f64]) -> Result<BoxStatistics, Error> {
     let q1 = crate::stats::distribution::sorted_quantile(values, 0.25);
     let median = crate::stats::distribution::sorted_quantile(values, 0.5);
     let q3 = crate::stats::distribution::sorted_quantile(values, 0.75);
-    let iqr = q3 - q1;
-    let lo_fence = q1 - 1.5 * iqr;
-    let hi_fence = q3 + 1.5 * iqr;
+    let (lo_fence, hi_fence) = crate::stats::distribution::tukey_fences(q1, q3)?;
 
     let lo_whisker = values
         .iter()

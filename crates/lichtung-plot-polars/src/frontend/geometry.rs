@@ -167,6 +167,16 @@ impl PlotAdapter<'_, kind::Raincloud> {
 }
 
 impl PlotAdapter<'_, kind::Histogram> {
+    /// Consume an already owned native histogram geometry directly.
+    pub fn from_geometry(geometry: HistogramGeometry) -> Self {
+        Self::bound(
+            Plot::histogram(HistogramInput::geometry(geometry)),
+            None,
+            None,
+            None,
+        )
+    }
+
     /// Borrow the actual supplied geometry, if any.
     pub fn get_geometry(&self) -> Option<&HistogramGeometry> {
         self.plot.get_geometry()

@@ -109,11 +109,7 @@ impl HistogramRugData {
                 ("rug_top", self.top.len()),
             ],
         )?;
-        if self.x.is_empty() || self.x.len() > MAX_RUGS {
-            return Err(Error::Data(
-                format!("histogram supplied rug requires 1..={MAX_RUGS} segments").into(),
-            ));
-        }
+        validate_rug_count(self.x.len())?;
         for row in 0..self.x.len() {
             let x = finite(&self.x, row, "histogram rug x")?;
             let baseline = finite(&self.baseline, row, "histogram rug baseline")?;
@@ -241,7 +237,7 @@ impl HistogramGeometry {
             self.rug
                 .as_ref()
                 .map(|rug| rug.x.name())
-                .filter(|name| !name.is_empty())
+                .filter(|name| !name.trim().is_empty())
                 .unwrap_or("value")
         })
     }
@@ -250,7 +246,7 @@ impl HistogramGeometry {
     pub fn get_height_dimension(&self) -> &str {
         self.height_dimension.as_deref().unwrap_or_else(|| {
             let name = self.bins.height.name();
-            if name.is_empty() {
+            if name.trim().is_empty() {
                 self.bins.stat.name()
             } else {
                 name
@@ -271,12 +267,6 @@ impl HistogramGeometry {
             let (x, y) = kde
                 .get_precomputed()
                 .expect("supplied curve always owns its columns");
-            if x.len() > MAX_KDE_POINTS {
-                return Err(Error::Data(
-                    format!("histogram supplied KDE exceeds its {MAX_KDE_POINTS} point limit")
-                        .into(),
-                ));
-            }
             validate_kde(x, y, range)?;
         }
         if let Some(rug) = self.get_rug() {
@@ -295,6 +285,11 @@ pub(crate) fn validate_kde(
     if x.len() < 2 {
         return Err(Error::Data(
             "histogram KDE: a precomputed curve requires at least two points".into(),
+        ));
+    }
+    if x.len() > MAX_KDE_POINTS {
+        return Err(Error::Data(
+            format!("histogram supplied KDE exceeds its {MAX_KDE_POINTS} point limit").into(),
         ));
     }
     let mut previous = None;
@@ -324,6 +319,15 @@ pub(crate) fn validate_kde(
     if !positive {
         return Err(Error::Data(
             "histogram KDE: a precomputed density curve must contain a positive density".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_rug_count(count: usize) -> Result<(), Error> {
+    if count == 0 || count > MAX_RUGS {
+        return Err(Error::Data(
+            format!("histogram rug requires 1..={MAX_RUGS} segments").into(),
         ));
     }
     Ok(())

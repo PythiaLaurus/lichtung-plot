@@ -9,6 +9,24 @@ const MAX_DENSITY_PER_GROUP: usize = 2_048;
 const MAX_DENSITY: usize = 1_000_000;
 const MAX_POINTS: usize = 1_000_000;
 
+pub(crate) fn validate_raincloud_counts(
+    groups: usize,
+    density: usize,
+    points: usize,
+) -> Result<(), Error> {
+    if groups == 0 || groups > MAX_GROUPS {
+        return Err(Error::Data(
+            format!("raincloud geometry requires 1..={MAX_GROUPS} summary groups").into(),
+        ));
+    }
+    if density > MAX_DENSITY || points > MAX_POINTS {
+        return Err(Error::Data(
+            "raincloud geometry exceeds its density/raw-point safety limit".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub(crate) struct RaincloudRows {
     pub(crate) density: Vec<usize>,
@@ -309,19 +327,11 @@ impl RaincloudGeometry {
                 aligned(domain, len, &[(hue.name(), hue.len())])?;
             }
         }
-        if self.data.category.is_empty() || self.data.category.len() > MAX_GROUPS {
-            return Err(Error::Data(
-                format!("raincloud geometry requires 1..={MAX_GROUPS} summary groups").into(),
-            ));
-        }
-        if self.data.density_category.len() > MAX_DENSITY
-            || self.data.point_category.len() > MAX_POINTS
-        {
-            return Err(Error::Data(
-                "raincloud geometry exceeds its density/raw-point safety limit".into(),
-            ));
-        }
-        Ok(())
+        validate_raincloud_counts(
+            self.data.category.len(),
+            self.data.density_category.len(),
+            self.data.point_category.len(),
+        )
     }
 
     fn validate_group(&self, row: usize, group: &RaincloudRows) -> Result<(f64, f64), Error> {

@@ -119,7 +119,11 @@ impl HistogramSemantics {
             .x_col()
             .ok_or_else(|| Error::Render("histogram has no sample field".into()))?;
         let name = data.column(name)?.name();
-        let name = if name.is_empty() { "value" } else { name };
+        let name = if name.trim().is_empty() {
+            "value"
+        } else {
+            name
+        };
         let stat = source.histogram_stat_spec();
         let mut geometry = HistogramGeometry::bins(
             numeric("bin_lower", self.bins.iter().map(|bin| bin.lower))?,

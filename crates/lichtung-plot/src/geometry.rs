@@ -6,8 +6,9 @@ mod histogram;
 mod raincloud;
 mod stats;
 
-pub(crate) use histogram::validate_kde;
+pub(crate) use histogram::{validate_kde, validate_rug_count};
 pub use histogram::{HistogramBinsData, HistogramGeometry, HistogramRugData};
+pub(crate) use raincloud::validate_raincloud_counts;
 
 /// Complete supplied raincloud geometry in three independently aligned domains.
 ///

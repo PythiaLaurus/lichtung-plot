@@ -517,6 +517,34 @@ def test_histogram_native_science_per_call_budget_and_panel_identity():
         assert budget.value.diagnostic.context.operation is lp.errors.OperationPhase.PREPARE
     assert list(plot.stat_result(panel=panel).bins.values(BinField.COUNT)) == [2]
 
+
+def test_histogram_produced_geometry_uses_the_supply_admission():
+    values = [1e16 + i for i in (0, 2, 4, 6, 8)]
+    plot = lp.histogram(samples=values).bins(count=2).stat("density").composite("kde_and_rug")
+    geometry = plot.stat_result().geometry
+    x, y = geometry.get_kde().get_precomputed()
+    assert list(x) == values
+    assert all(value > 0. for value in y)
+    replay = lp.histogram(geometry=geometry).stat_result()
+    assert tuple(replay.geometry.get_kde().get_precomputed()[0]) == tuple(x)
+    assert tuple(replay.geometry.get_kde().get_precomputed()[1]) == tuple(y)
+
+    grid = [i / 2048. for i in range(2049)]
+    sample = lp.histogram(samples=[0., .5, 1.]).bins(count=1).stat("density")
+    with pytest.raises(lp.DataError, match="2048 point limit"):
+        sample.composite_precomputed_kde(x=grid, y=[1.] * len(grid)).stat_result()
+    with pytest.raises(lp.DataError, match="2048 point limit"):
+        lp.histogram(bin_lower=[0.], bin_upper=[1.], bin_height=[1.],
+                     bin_stat="density", kde_x=grid, kde_y=[1.] * len(grid)).stat_result()
+
+    theme = lp.Theme.publication()
+    zero_rug = theme.copy_with(marks=theme.marks.copy_with(
+        extents=theme.marks.extents.copy_with(sampled_rug_height=lp.layout.RelativeSpacing(0.))))
+    no_rug = lp.histogram(samples=[0., .5, 1.]).stat("density").composite("kde_and_rug").theme(zero_rug)
+    geometry = no_rug.stat_result().geometry
+    assert geometry.get_rug() is None
+    assert lp.histogram(geometry=geometry).stat_result().geometry.get_rug() is None
+
 def test_density_and_probability_results_keep_actual_groups_and_sorted_rows(tmp_path):
     from lichtung_plot.stats import DensityField, FitField, Kernel
     import numpy as np
@@ -790,6 +818,27 @@ def test_raincloud_geometry_from_actual_sample_preparation_can_be_supplied(tmp_p
     supplied.render().svg(tmp_path / "resupplied.svg")
     with pytest.raises(TypeError):
         lp.raincloud(geometry=geometry, category=["A"], value=[1.])
+
+
+def test_raincloud_geometry_at_narrow_and_separated_finite_scales():
+    for values in ([1., 2., 1e16, 1e16 + 2.],
+                   [1e16, 1e16 + 2., 1e16 + 4., 1e16 + 6.]):
+        plot = lp.raincloud(category=["A", "A", "B", "B"], value=values)
+        geometry = plot.stat_result()
+        for key in ("A", "B"):
+            grid = [y for category, y in zip(geometry.density_category, geometry.density_y) if category == key]
+            widths = [w for category, w in zip(geometry.density_category, geometry.normalized_width) if category == key]
+            assert all(left < right for left, right in zip(grid, grid[1:]))
+            assert widths[0] == widths[-1] == 0.
+            assert max(widths) == 1.
+        supplied = lp.raincloud(geometry=geometry).stat_result()
+        assert tuple(supplied.density_y) == tuple(geometry.density_y)
+        assert tuple(supplied.normalized_width) == tuple(geometry.normalized_width)
+        assert tuple(supplied.point_y) == tuple(geometry.point_y)
+
+    # No successful scientific result can report nonfinite computed fences.
+    with pytest.raises(lp.DataError, match="Tukey fences"):
+        lp.boxplot(category=["A", "A"], value=[-1.7e308, 1.7e308]).stat_result()
 
 
 def test_supplied_raincloud_group_keys_join_independent_sources_without_estimation(tmp_path):

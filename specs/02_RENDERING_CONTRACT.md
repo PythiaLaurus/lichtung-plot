@@ -110,12 +110,22 @@ redefine a supplied statistic. Absent components produce no marks. The inferred
 scientific value dimension uses the original rug x name or "value"; the height
 dimension uses the original bin height name or the statistic name. Explicit
 scientific dimensions and display-title overrides are independent.
+The sample and supplied KDE/rug paths apply the same geometry admission.
+Nominal sampled grids retain distinct representable coordinates and their
+exact endpoints. A sampled rug with zero representable height has no segments.
 Raincloud aligns summary, density and points in three independent domains.
 Summary order determines group order; child membership uses raw category/hue
 strings, retaining within-group input order and original point rows for
 observation alpha. Nullable columns preserve validity, but supplied geometry
 requires present finite values. Private prepared marks/groups are operation
 results; the supplied geometry getters retain original native columns.
+Sampled violin/raincloud retain the nominal 64-node shared support and closing
+seams. At a narrow representable support, repeated rounded coordinates are
+omitted; when a group's interior densities all underflow to zero, additional
+actual observation coordinates are evaluated using its retained bandwidth on
+the same common grid. No artificial positive density or divisor is introduced.
+The resulting raincloud geometry obeys the same group/member admission as
+supplied geometry. Unrepresentable Tukey fences fail scientific preparation.
 Scientific zero, missing, finite-filtering and availability policies belong to
 each closed family input; appearance cannot substitute another source policy.
 

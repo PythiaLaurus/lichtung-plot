@@ -239,13 +239,19 @@ impl HistogramSemantics {
                         "sampled rug height exceeds finite geometry".into(),
                     ));
                 }
-                crate::data::source::collect_source(values.iter().map(|x| {
-                    Ok(RugSegment {
-                        x: *x,
-                        baseline: 0.0,
-                        top,
-                    })
-                }))?
+                if top > 0.0 {
+                    crate::geometry::validate_rug_count(values.len())?;
+                    crate::data::source::collect_source(values.iter().map(|x| {
+                        Ok(RugSegment {
+                            x: *x,
+                            baseline: 0.0,
+                            top,
+                        })
+                    }))?
+                } else {
+                    // A zero-height sampled rug has no actual segments.
+                    Vec::new()
+                }
             } else {
                 Vec::new()
             };
@@ -514,12 +520,11 @@ fn prepare_density_curve(
                 .map_err(|error| error.with_prefix("histogram KDE"))?;
             actual_bandwidth = Some(bandwidth);
 
-            let grid: [f64; KDE_GRID_POINTS] =
-                std::array::from_fn(|index| histogram_grid_coordinate(x_range, index));
+            let grid = crate::stats::distribution::representable_grid(x_range, KDE_GRID_POINTS)?;
             let densities = crate::stats::distribution::gaussian_kde(values, &grid, bandwidth)
                 .map_err(|error| error.with_prefix("histogram KDE"))?;
             let mut curve = Vec::new();
-            crate::data::source::reserve_source(&mut curve, KDE_GRID_POINTS)?;
+            crate::data::source::reserve_source(&mut curve, grid.len())?;
 
             curve.extend(
                 grid.into_iter()
@@ -534,10 +539,6 @@ fn prepare_density_curve(
         }
     };
     Ok((Some(curve), actual_bandwidth))
-}
-
-fn histogram_grid_coordinate(range: (f64, f64), index: usize) -> f64 {
-    range.0 + (range.1 - range.0) * index as f64 / (KDE_GRID_POINTS - 1) as f64
 }
 
 fn supplied_curve(x: &NumericValues, y: &NumericValues) -> Result<Vec<KdePoint>, Error> {

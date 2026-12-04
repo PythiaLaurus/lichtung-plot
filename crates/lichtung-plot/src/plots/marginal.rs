@@ -1155,7 +1155,7 @@ fn validate_marginal_range<'a>(
         let wide = crate::data::min_max(samples.iter().copied(), "marginal")
             .is_ok_and(|(minimum, maximum)| !(maximum - minimum).is_finite());
 
-        if wide || kde_support_range(std::iter::once(samples), MARGINAL_KDE_CUT).is_none() {
+        if wide || kde_support_range(std::iter::once(samples), MARGINAL_KDE_CUT)?.is_none() {
             invalid = Some(group);
             break;
         }
@@ -1335,7 +1335,7 @@ fn kde_visible_support_range<'a>(
     cut: f64,
     visible_fraction: f64,
 ) -> Result<Option<(f64, f64)>, Error> {
-    let Some((support_low, support_high)) = kde_support_range(groups.clone(), cut) else {
+    let Some((support_low, support_high)) = kde_support_range(groups.clone(), cut)? else {
         return Ok(None);
     };
 

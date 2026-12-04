@@ -366,7 +366,13 @@ pub(crate) fn prepare(
     };
     let (sample, categories, hue_levels) =
         crate::plots::distribution_sample::prepare_scoped(chart, data, family, facet)?;
+    let point_count = sample
+        .groups
+        .iter()
+        .map(|group| group.observations.len())
+        .sum();
     if chart.kind() == crate::plots::PlotKind::Raincloud {
+        crate::geometry::validate_raincloud_counts(sample.groups.len(), 0, point_count)?;
         let mut source_rows = Vec::new();
         for group in &sample.groups {
             crate::data::source::reserve_source(&mut source_rows, group.observations.len())?;
@@ -417,32 +423,40 @@ pub(crate) fn prepare(
         crate::data::source::collect_source(group.observations.iter().map(|o| Ok(o.value)))
     }))?;
 
-    let support_range = kde_support_range(extent_groups.iter().map(Vec::as_slice), 2.0)
+    let support_range = kde_support_range(extent_groups.iter().map(Vec::as_slice), 2.0)?
         .ok_or_else(|| Error::Data(format!("{family}: no finite KDE support").into()))?;
-    let grid = crate::data::source::collect_source((0..64).map(|k| {
-        // The zero-density seam must share the exact retained support end,
-        // including when the parent assigns that end as a display limit.
-        Ok(if k == 63 {
-            support_range.1
-        } else {
-            support_range.0 + (support_range.1 - support_range.0) * (k as f64) / 63.0
-        })
-    }))?;
-    let densities = crate::data::source::collect_source(extent_groups.iter().map(|values| {
+    // Make both closing nodes strictly outside the observations when a
+    // bandwidth extension rounds onto an actual sample at a large offset.
+    let support_range = (
+        support_range.0.min(data_y_min.next_down()),
+        support_range.1.max(data_y_max.next_up()),
+    );
+    let mut grid = crate::stats::distribution::representable_grid(support_range, 64)
+        .map_err(|error| error.with_prefix(family))?;
+    let mut densities = crate::data::source::collect_source(extent_groups.iter().map(|values| {
         let summary = violin_summary_with_source(values)?;
         let (densities, bandwidth) = kde_with_bandwidth(values, &grid)?;
         // Closure at the support boundary is a paint rule; retain the actual KDE.
-        let maximum = densities[1..densities.len() - 1]
-            .iter()
-            .copied()
-            .fold(0.0_f64, f64::max);
+        let maximum = interior_peak(&densities);
         Ok(ViolinDensity {
             summary,
             densities,
+            maximum,
             bandwidth,
-            maximum: if maximum <= 0.0 { 1.0 } else { maximum },
         })
     }))?;
+    complete_density_grid(&extent_groups, &mut grid, &mut densities)?;
+    if chart.kind() == crate::plots::PlotKind::Raincloud {
+        let density_count = grid
+            .len()
+            .checked_mul(sample.groups.len())
+            .ok_or_else(|| Error::Data("raincloud density member count overflow".into()))?;
+        crate::geometry::validate_raincloud_counts(
+            sample.groups.len(),
+            density_count,
+            point_count,
+        )?;
+    }
     Ok((
         PreparedViolin {
             sample,
@@ -453,6 +467,61 @@ pub(crate) fn prepare(
         categories,
         hue_levels,
     ))
+}
+
+fn interior_peak(densities: &[f64]) -> f64 {
+    densities[1..densities.len() - 1]
+        .iter()
+        .copied()
+        .fold(0.0_f64, f64::max)
+}
+
+/// Preserve the shared nominal grid. If the common support is much wider than
+/// one group's bandwidth, evaluate additional actual observation coordinates
+/// for groups whose interior samples all rounded to zero. No density value or
+/// display divisor is invented, and the nodes already evaluated are reused.
+fn complete_density_grid(
+    groups: &[Vec<f64>],
+    grid: &mut Vec<f64>,
+    densities: &mut [ViolinDensity],
+) -> Result<(), Error> {
+    let mut extra = crate::data::source::collect_source(
+        groups
+            .iter()
+            .zip(densities.iter())
+            .filter(|(_, density)| density.maximum <= 0.0)
+            .map(|(values, _)| Ok(values[0])),
+    )?;
+    let locate = |points: &[f64], value: f64| {
+        points.binary_search_by(|point| point.partial_cmp(&value).expect("finite KDE coordinate"))
+    };
+    crate::data::source::sort_numeric_source(&mut extra)?;
+    extra.dedup_by(|left, right| f64::partial_cmp(left, right) == Some(std::cmp::Ordering::Equal));
+    extra.retain(|&point| locate(grid, point).is_err());
+    if !extra.is_empty() {
+        let mut merged =
+            crate::data::source::collect_source(grid.iter().chain(&extra).copied().map(Ok))?;
+        crate::data::source::sort_numeric_source(&mut merged)?;
+        for (values, density) in groups.iter().zip(densities.iter_mut()) {
+            let added =
+                crate::stats::distribution::gaussian_kde(values, &extra, density.bandwidth)?;
+            density.densities = crate::data::source::collect_source(merged.iter().map(|&point| {
+                Ok(if let Ok(index) = locate(grid, point) {
+                    density.densities[index]
+                } else {
+                    added[locate(&extra, point).expect("actual new KDE node")]
+                })
+            }))?;
+            density.maximum = interior_peak(&density.densities);
+        }
+        *grid = merged;
+    }
+    if densities.iter().any(|density| density.maximum <= 0.0) {
+        return Err(Error::Data(
+            "categorical density cannot represent a positive interior width".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn measure_marks(
@@ -540,7 +609,7 @@ pub(crate) fn measure_marks(
     let group_active = !group_levels.is_empty();
     let proj = &layout.projection;
 
-    let n_grid: usize = 64;
+    let n_grid = prepared.grid.len();
     let (support_low, support_high) = support_range;
 
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
@@ -874,9 +943,7 @@ fn violin_summary_with_source(values: &[f64]) -> Result<ViolinSummary, Error> {
     let median = crate::stats::distribution::sorted_quantile(&sorted, 0.5);
     let q3 = crate::stats::distribution::sorted_quantile(&sorted, 0.75);
 
-    let iqr = q3 - q1;
-    let lo_fence = q1 - 1.5 * iqr;
-    let hi_fence = q3 + 1.5 * iqr;
+    let (lo_fence, hi_fence) = crate::stats::distribution::tukey_fences(q1, q3)?;
     let lo_whisker = values
         .iter()
         .copied()
