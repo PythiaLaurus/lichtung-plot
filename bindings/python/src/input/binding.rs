@@ -687,7 +687,7 @@ pub(super) fn registered_key(
         .collect::<PyResult<Vec<_>>>()?;
     let mut captured = None;
     for (raw, known) in known {
-        if matches(&known)? && pandas::same_captured_key(&known, key, false)? {
+        if matches(&known)? && pandas::same_captured_key(&known, key, pandas::KeyMatch::Identity)? {
             let previous = roots.field_keys.get(&raw).expect("registered key metadata");
             let display = key.str()?.extract::<String>()?;
             verify()?;

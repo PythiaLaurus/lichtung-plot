@@ -595,7 +595,7 @@ fn named_column_key(
                     .iter()
                     .position(|actual| actual == &known.original.0)
                 {
-                    if pandas::same_captured_key(&known.key, &key, false)? {
+                    if pandas::same_captured_key(&known.key, &key, pandas::KeyMatch::Identity)? {
                         originals.push(Some(generated_keys[position].clone()));
                         return Ok(Some(generated_tokens[position].clone()));
                     }
@@ -605,7 +605,7 @@ fn named_column_key(
                 &key,
                 roots,
                 aliases,
-                |other| pandas::same_captured_key(other, &key, false),
+                |other| pandas::same_captured_key(other, &key, pandas::KeyMatch::Identity),
                 || Ok(()),
             )?;
             let original = roots

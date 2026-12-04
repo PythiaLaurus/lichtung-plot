@@ -64,7 +64,9 @@ impl<'py> Table<'py> {
             // Check every selected slot, including ones imported before a later
             // field's hash/equality/display callback reentered the host table.
             for (index, (original, bound)) in self.keys.iter().zip(&self.bound).enumerate() {
-                if bound.get() && !same_captured_key(original, &keys.get_item(index)?, true)? {
+                if bound.get()
+                    && !same_captured_key(original, &keys.get_item(index)?, KeyMatch::OriginalSlot)?
+                {
                     return Err(crate::data_error(
                         "pandas bound column identity changed during input preparation",
                     ));
@@ -233,7 +235,11 @@ impl<'py> Table<'py> {
         // before/after iloc; unused duplicate labels remain metadata-only.
         let current = Self::new(&self.object)?;
         if current.exact(&self.keys[index])? != Some(index)
-            || !same_captured_key(&self.keys[index], &current.keys[index], true)?
+            || !same_captured_key(
+                &self.keys[index],
+                &current.keys[index],
+                KeyMatch::OriginalSlot,
+            )?
         {
             return Err(crate::data_error(
                 "pandas bound column identity changed during input preparation",
@@ -251,7 +257,7 @@ impl<'py> Table<'py> {
             .get_item((PySlice::full(self.object.py()), index))?;
         let name = series.getattr("name")?;
         if !complete_equal(&name, &self.keys[index])?
-            || !same_captured_key(&self.keys[index], &name, false)?
+            || !same_captured_key(&self.keys[index], &name, KeyMatch::SelectedName)?
         {
             return Err(crate::data_error(
                 "pandas selected a different column during preparation",
@@ -305,20 +311,27 @@ impl<'py> Table<'py> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyMatch {
+    OriginalSlot,
+    SelectedName,
+    Identity,
+}
+
 /// A locator may compare different original types as equal. Snapshot keys
 /// must retain their original type. The selected Series name may use pandas'
 /// equivalent scalar boxing (e.g. a NumPy integer instead of a Python int).
 pub(super) fn same_captured_key(
     original: &Bound<'_, PyAny>,
     current: &Bound<'_, PyAny>,
-    exact_types: bool,
+    mode: KeyMatch,
 ) -> PyResult<bool> {
     use crate::values::data::capture_key;
     use lichtung_plot::data::RawKey;
     if original.is(current) {
         return Ok(true);
     }
-    if exact_types && !original.get_type().is(current.get_type()) {
+    if mode == KeyMatch::OriginalSlot && !original.get_type().is(current.get_type()) {
         return Ok(false);
     }
     if let (Ok(left), Ok(right)) = (original.cast::<PyTuple>(), current.cast::<PyTuple>()) {
@@ -326,7 +339,7 @@ pub(super) fn same_captured_key(
             return Ok(false);
         }
         for (left, right) in left.iter().zip(right.iter()) {
-            if !same_captured_key(&left, &right, exact_types)? {
+            if !same_captured_key(&left, &right, mode)? {
                 return Ok(false);
             }
         }
@@ -339,12 +352,14 @@ pub(super) fn same_captured_key(
     }
     // Pandas can box a missing floating key afresh without changing its
     // complete identity. Only actual NaN scalars with identical binary64 bits
-    // qualify here; equal descriptions of arbitrary unavailable objects do not.
-    if matches!(
-        (&original_key, &current_key),
-        (RawKey::Unavailable(_), RawKey::Unavailable(_))
-    ) && (original.is_instance_of::<PyFloat>()
-        || super::instance(original, "numpy", "floating")?)
+    // qualify here, and only when checking the same pinned source slot.
+    // An independent key join has no such evidence of source identity.
+    if mode != KeyMatch::Identity
+        && matches!(
+            (&original_key, &current_key),
+            (RawKey::Unavailable(_), RawKey::Unavailable(_))
+        )
+        && (original.is_instance_of::<PyFloat>() || super::instance(original, "numpy", "floating")?)
         && (current.is_instance_of::<PyFloat>() || super::instance(current, "numpy", "floating")?)
     {
         let original: f64 = original.extract()?;

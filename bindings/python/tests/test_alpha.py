@@ -527,3 +527,20 @@ def test_generated_column_keys_preserve_nested_unavailable_identity():
     )
     with pytest.raises(lp.DataError):
         different.preflight()
+
+    # A newly boxed NaN can identify a selected slot during pandas schema
+    # verification. Independent supplied keys do not have that slot relation.
+    from lichtung_plot.data import DataRole
+    missing = float("nan")
+    source = pd.DataFrame([[0., 1., 3.], [1., 2., 4.]],
+                          columns=pd.Index(["x", ("nested", missing), "other"], dtype=object))
+    plot = lp.line(source, x="x", y=lp.cols[("nested", missing), "other"])
+    captured = plot.data(DataRole.GROUP)[0]
+    for equivalent in (("nested", missing), captured):
+        plot.copy().line_alpha(
+            Alpha.columns([0.25, 0.75], column_key=[equivalent, "other"], data=None)
+        ).preflight()
+    with pytest.raises(lp.DataError):
+        plot.copy().line_alpha(
+            Alpha.columns([0.25, 0.75], column_key=[("nested", float("nan")), "other"], data=None)
+        ).preflight()
