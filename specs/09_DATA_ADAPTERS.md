@@ -204,6 +204,10 @@ native values can enter the existing adapter alignment checks without reading
 or repeating the foreign source again. Independent alpha selector tables have
 their own capture, while row/cell expansion and generated-key resolution use
 the original adapter's alignment and identity rules.
+The selector's target key remains separate from its actual supplying field name
+and capture. Captured numeric and categorical alpha sources retain their real
+field names, including empty or untrimmed names; explicit authoring of an
+AlphaValues name retains its own constructor validation.
 
 Native original values also include immutable `data::NdArray<T, D>`
 arrays and exact date, instant and elapsed-duration columns. Arrays retain

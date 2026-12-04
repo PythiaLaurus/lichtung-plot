@@ -172,6 +172,8 @@ Beeswarm may bind just category and value, using the theme's primary accent
 and point appearance, or select a complete fixed Color. Neither mode trains a
 continuous scale or contributes to a shared color domain. A continuous color
 label or scale requires actual numeric color values.
+Beeswarm packing retains the complete glyph placement independently of point
+fill opacity, including a wholly transparent fixed Color.
 Point/cell alpha is independent of
 the opaque color gradient. Required labels are endpoints and an interior diverging
 center, or one constant, not every gradient stop. Heatmap missing blocks and
@@ -674,6 +676,10 @@ the marginal closing seam and shared display divisor, and from Matrix's
 common-normalization group weight and weighted density. The independent
 scientific operation selects the actual density region and group; it does not
 require fonts or numeric label formatting.
+Marginal prepares the selected region's actual Scott bandwidths and retains
+its common display divisor across groups. Matrix evaluates only the selected
+diagonal group after determining that variable's common support and total
+count. Both evaluate distinct representable coordinates of their nominal grids.
 
 Supplied estimate-family results retain the admitted original values,
 including null tuples for explicitly unavailable estimates. Category ordering
