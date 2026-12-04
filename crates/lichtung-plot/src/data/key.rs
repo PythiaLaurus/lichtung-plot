@@ -228,6 +228,7 @@ impl RawKeyValues {
                 )
             })?;
             super::source::reserve_source(&mut levels, 1)?;
+            crate::operation::capacity::<(RawKey, u32)>(indices.capacity(), indices.len(), 1)?;
             indices.try_reserve(1).map_err(|error| {
                 Error::Data(format!("raw key dictionary storage: {error}").into())
             })?;
@@ -235,6 +236,11 @@ impl RawKeyValues {
             levels.push(value);
             Ok(Some(index))
         }))?;
+        crate::operation::memory(
+            codes.len() as u128 * std::mem::size_of::<Option<u32>>() as u128
+                + levels.len() as u128 * std::mem::size_of::<RawKey>() as u128
+                + name.len() as u128,
+        )?;
         Ok(Self {
             name: Arc::from(name),
             source: VectorSource::direct_nullable(codes.len(), codes.iter().any(Option::is_none)),

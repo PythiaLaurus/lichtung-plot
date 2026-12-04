@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::data::source::{collect_source, copy_source_string, reserve_source};
 use crate::data::{binding::VectorSource, DataSourceInfo, RawKey};
 use crate::Error;
 
@@ -16,13 +17,20 @@ pub struct SourceRows {
 impl SourceRows {
     /// Construct unique source-row identities.
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Result<Self, Error> {
-        let rows = rows.into_iter().collect::<Vec<_>>();
-        let mut seen = HashSet::with_capacity(rows.len());
-        if let Some(duplicate) = rows.iter().copied().find(|row| !seen.insert(*row)) {
-            return Err(Error::Data(
-                format!("source-row identities must be unique; found duplicate {duplicate}").into(),
-            ));
+        let rows = collect_source(rows.into_iter().map(Ok))?;
+        let mut seen = HashSet::new();
+        crate::operation::capacity::<usize>(seen.capacity(), seen.len(), rows.len())?;
+        seen.try_reserve(rows.len())
+            .map_err(|error| Error::Data(format!("source-row identity storage: {error}").into()))?;
+        for &row in &rows {
+            crate::operation::work(1)?;
+            if !seen.insert(row) {
+                return Err(Error::Data(
+                    format!("source-row identities must be unique; found duplicate {row}").into(),
+                ));
+            }
         }
+        crate::operation::memory(rows.len() as u128 * std::mem::size_of::<usize>() as u128)?;
         Ok(Self {
             source: VectorSource::direct(rows.len()),
             rows: rows.into(),
@@ -91,7 +99,24 @@ impl Validity {
         if flags.iter().all(|valid| *valid) {
             return Self::All;
         }
-        let mut words = vec![0_u64; flags.len().div_ceil(64)];
+        Self::bitmap(flags, vec![0_u64; flags.len().div_ceil(64)])
+    }
+
+    fn try_from_flags(flags: &[bool]) -> crate::Result<Self> {
+        crate::operation::work(flags.len())?;
+        if flags.iter().filter(|&&valid| valid).count() == flags.len() {
+            return Ok(Self::All);
+        }
+        let count = flags.len().div_ceil(64);
+        let mut words = Vec::new();
+        reserve_source(&mut words, count)?;
+        words.resize(count, 0);
+        crate::operation::work(flags.len())?;
+        crate::operation::memory(count as u128 * std::mem::size_of::<u64>() as u128)?;
+        Ok(Self::bitmap(flags, words))
+    }
+
+    fn bitmap(flags: &[bool], mut words: Vec<u64>) -> Self {
         for (index, valid) in flags.iter().copied().enumerate() {
             if valid {
                 words[index / 64] |= 1_u64 << (index % 64);
@@ -252,15 +277,29 @@ impl NumericValues {
     }
 
     pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
-        let mut values = Self::nullable(
-            self.raw_name(),
-            indices
-                .iter()
-                .map(|&index| self.get(index).expect("validated numeric selection")),
-        );
-        values.field_key.clone_from(&self.field_key);
-        values.source = self.source.select(indices)?;
-        Ok(values)
+        let values = collect_source(indices.iter().map(|&index| {
+            self.values.get(index).copied().ok_or_else(|| {
+                Error::Data(format!("numeric selection index {index} is out of bounds").into())
+            })
+        }))?;
+        let validity = if matches!(self.validity, Validity::All) {
+            Validity::All
+        } else {
+            let flags = collect_source(
+                indices
+                    .iter()
+                    .map(|&index| Ok(self.validity.is_valid(index))),
+            )?;
+            Validity::try_from_flags(&flags)?
+        };
+        crate::operation::memory(values.len() as u128 * std::mem::size_of::<f64>() as u128)?;
+        Ok(Self {
+            name: self.name.clone(),
+            values: values.into(),
+            validity,
+            field_key: self.field_key.clone(),
+            source: self.source.select(indices)?,
+        })
     }
 
     /// Number of values, including nulls.
@@ -333,7 +372,7 @@ impl CategoryValues {
     {
         Self::from_optional(
             name.into(),
-            values.into_iter().map(|value| Some(value.into())),
+            values.into_iter().map(|value| Ok(Some(value.into()))),
         )
     }
 
@@ -347,20 +386,23 @@ impl CategoryValues {
     {
         Self::from_optional(
             name.into(),
-            values.into_iter().map(|value| value.map(Into::into)),
+            values.into_iter().map(|value| Ok(value.map(Into::into))),
         )
     }
 
     fn from_optional(
         name: String,
-        values: impl IntoIterator<Item = Option<String>>,
+        values: impl IntoIterator<Item = Result<Option<String>, Error>>,
     ) -> Result<Self, Error> {
-        let values = values.into_iter().collect::<Vec<_>>();
+        let values = collect_source(values.into_iter())?;
         let mut levels = Vec::new();
         let mut indices = HashMap::new();
-        let mut codes = Vec::with_capacity(values.len());
-        let mut valid = Vec::with_capacity(values.len());
+        let mut codes = Vec::new();
+        let mut valid = Vec::new();
+        reserve_source(&mut codes, values.len())?;
+        reserve_source(&mut valid, values.len())?;
         for value in values {
+            crate::operation::work(1)?;
             let Some(value) = value else {
                 valid.push(false);
                 codes.push(0);
@@ -378,21 +420,29 @@ impl CategoryValues {
                         .into(),
                     )
                 })?;
-                indices.insert(value.clone(), code);
+                reserve_source(&mut levels, 1)?;
+                crate::operation::capacity::<(String, u32)>(indices.capacity(), indices.len(), 1)?;
+                indices.try_reserve(1).map_err(|error| {
+                    Error::Data(format!("category dictionary storage: {error}").into())
+                })?;
+                indices.insert(copy_source_string(&value)?, code);
                 levels.push(value);
                 code
             };
             codes.push(code);
         }
+        let validity = Validity::try_from_flags(&valid)?;
+        crate::operation::memory(
+            codes.len() as u128 * std::mem::size_of::<u32>() as u128
+                + levels.len() as u128 * std::mem::size_of::<String>() as u128
+                + name.len() as u128,
+        )?;
         Ok(Self {
             name: Arc::from(name),
             levels: levels.into(),
-            source: VectorSource::direct_nullable(
-                codes.len(),
-                valid.iter().any(|present| !present),
-            ),
+            source: VectorSource::direct_nullable(codes.len(), !matches!(validity, Validity::All)),
             codes: codes.into(),
-            validity: Validity::from_flags(&valid),
+            validity,
             original_keys: None,
             field_key: None,
         })
@@ -464,7 +514,9 @@ impl CategoryValues {
             crate::data::KeyValues::Strings(values) => values.levels().len(),
             crate::data::KeyValues::Raw(values) => values.levels().len(),
         };
-        let mut first_slots = vec![None; self.levels.len()];
+        let mut first_slots = Vec::new();
+        reserve_source(&mut first_slots, self.levels.len())?;
+        first_slots.resize(self.levels.len(), None);
         // Each projected level denotes exactly one original identity, and
         // distinct levels must denote distinct identities.
         let aligned = key_count == self.levels.len()
@@ -585,11 +637,14 @@ impl CategoryValues {
     }
 
     pub(crate) fn select(&self, indices: &[usize]) -> crate::Result<Self> {
-        let mut values = Self::nullable(
-            self.name(),
-            indices
-                .iter()
-                .map(|&index| self.get(index).expect("validated category selection")),
+        let mut values = Self::from_optional(
+            copy_source_string(self.name())?,
+            indices.iter().map(|&index| {
+                let value = self.get(index).ok_or_else(|| {
+                    Error::Data(format!("category selection index {index} is out of bounds").into())
+                })?;
+                value.map(copy_source_string).transpose()
+            }),
         )?;
         values.field_key.clone_from(&self.field_key);
         values.source = self.source.select(indices)?;

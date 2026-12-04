@@ -286,9 +286,18 @@ pub(crate) fn nullable_column(
     values: impl Iterator<Item = Option<f64>>,
 ) -> Result<crate::NumericValues> {
     let values = crate::data::source::collect_source(values.map(Ok))?;
+    crate::operation::work(values.len())?;
+    let bitmap = if values.iter().filter(|value| value.is_none()).count() != 0 {
+        values.len().div_ceil(64)
+    } else {
+        0
+    };
     crate::operation::memory(
         values.len() as u128
-            * (std::mem::size_of::<f64>() + std::mem::size_of::<Option<f64>>()) as u128,
+            * (std::mem::size_of::<f64>()
+                + std::mem::size_of::<Option<f64>>()
+                + std::mem::size_of::<bool>()) as u128
+            + bitmap as u128 * std::mem::size_of::<u64>() as u128,
     )?;
     Ok(crate::NumericValues::nullable(name, values))
 }

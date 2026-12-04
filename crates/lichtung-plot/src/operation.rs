@@ -379,6 +379,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn owning_scientific_columns_admit_their_real_storage() {
+        let options = OperationOptions::default().memory_limit_bytes(0);
+        let categorical = run_scientific(&options, || {
+            crate::CategoryValues::new("category", ["A", "B"])
+        });
+        let rows = run_scientific(&options, || crate::data::SourceRows::new([10, 20]));
+        for error in [categorical.unwrap_err(), rows.unwrap_err()] {
+            let Error::Data(diagnostic) = error else {
+                panic!("scientific storage must report a data error");
+            };
+            assert!(matches!(diagnostic.kind(),
+                DiagnosticKind::BudgetExceeded { resource: BudgetResource::MemoryBytes, required, limit: 0 }
+                if *required > 0));
+        }
+        let original = crate::NumericValues::nullable("v", [Some(-0.), None, Some(f64::NAN)]);
+        let selected = original.select(&[2, 0, 1]).unwrap();
+        assert!(selected.get(0).flatten().unwrap().is_nan());
+        assert_eq!(
+            selected.get(1).flatten().unwrap().to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(selected.get(2), Some(None));
+    }
+
+    #[test]
     fn direct_terminal_consumes_one_shared_render_and_write_budget() {
         let plot = crate::Plot::scatter(
             crate::NumericValues::new("x", [0., 1., 2.]),
