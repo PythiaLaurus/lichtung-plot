@@ -302,7 +302,15 @@ impl crate::Plot<crate::kind::Density> {
     ) -> Result<DensityResult> {
         let chart = self.description();
         crate::orchestrator::science::with_scope(chart, panel, options, |data, layer| {
-            let prepared = super::PreparedDensity::new_selected(chart, data, None, group)?;
+            let parent = (!data.is_full_plot())
+                .then(|| crate::data::observed_source_collectives(chart, "density facet channels"))
+                .transpose()?;
+            let prepared = super::PreparedDensity::new_selected(
+                chart,
+                data,
+                parent.as_ref().map(|parent| parent.identities.as_slice()),
+                group,
+            )?;
             DensityResult::select(prepared.scientific_results(chart, layer)?, group)
         })
     }

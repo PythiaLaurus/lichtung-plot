@@ -37,7 +37,7 @@ use crate::orchestrator::registration::{
 };
 use crate::render::backend::{with_clip, Backend, FillStyle, Point2D};
 use crate::spec::{PlotMeasureContext, PlotRenderResult};
-use crate::stats::distribution::{gaussian_kde, kde_support_range, strict_scott_bandwidth};
+use crate::stats::distribution::{gaussian_kde, representable_grid, strict_scott_bandwidth};
 use crate::theme::{AccentColors, CategoryColors};
 use crate::Error;
 #[cfg(test)]
@@ -59,8 +59,17 @@ struct HueGroup {
     y: Vec<f64>,
     alphas: Vec<ObservationAlpha>,
     fill_alpha: Option<ResolvedAlpha>,
-    x_bandwidth: f64,
-    y_bandwidth: f64,
+    bandwidths: [Option<f64>; 2],
+}
+
+impl HueGroup {
+    fn distribution(&self, side: usize) -> (&[f64], f64) {
+        let values = if side == 0 { &self.x } else { &self.y };
+        (
+            values,
+            self.bandwidths[side].expect("prepared marginal bandwidth"),
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -737,7 +746,6 @@ pub(crate) fn measure(
     let x_densities = &curves.x_densities;
     let y_densities = &curves.y_densities;
     let y_grid = &curves.y_grid;
-    let n_grid = curves.x_grid.len();
 
     let x_dens_max = display_maximum(x_densities);
     let y_dens_max = display_maximum(y_densities);
@@ -838,8 +846,8 @@ pub(crate) fn measure(
         }
         let mut top_poly = Vec::new();
         let mut right_poly = Vec::new();
-        crate::data::source::reserve_source(&mut top_poly, n_grid + 2)?;
-        crate::data::source::reserve_source(&mut right_poly, n_grid + 2)?;
+        crate::data::source::reserve_source(&mut top_poly, curves.x_grid.len() + 2)?;
+        crate::data::source::reserve_source(&mut right_poly, curves.y_grid.len() + 2)?;
         let (top_start, _) = panels[1].projection.project(curves.x_grid[0], 0.0);
         let (_, right_start) = panels[2].projection.project(0.0, curves.y_grid[0]);
         let baseline_y = top_y0 + ink.1 + 2.0 / 1024.0;
@@ -859,8 +867,8 @@ pub(crate) fn measure(
         right_poly.push(Point2D::new(baseline_x, right_start));
         let x_display = crate::stats::distribution::closed_density(&x_densities[gi]);
         let y_display = crate::stats::distribution::closed_density(&y_densities[gi]);
-        for (i, (dx, dy)) in x_display.zip(y_display).enumerate() {
-            let (x, _) = panels[1].projection.project(curves.x_grid[i], 0.0);
+        for (&coordinate, dx) in curves.x_grid.iter().zip(x_display) {
+            let (x, _) = panels[1].projection.project(coordinate, 0.0);
             let y = baseline_y
                 + dx / x_dens_max
                     * theme
@@ -870,7 +878,9 @@ pub(crate) fn measure(
                         .as_f64()
                     * top_span;
             top_poly.push(Point2D::new(x, y));
-            let (_, y) = panels[2].projection.project(0.0, y_grid[i]);
+        }
+        for (&coordinate, dy) in y_grid.iter().zip(y_display) {
+            let (_, y) = panels[2].projection.project(0.0, coordinate);
             let x = baseline_x
                 + dy / y_dens_max
                     * theme
@@ -881,8 +891,12 @@ pub(crate) fn measure(
                     * right_span;
             right_poly.push(Point2D::new(x, y));
         }
-        let (top_end, _) = panels[1].projection.project(curves.x_grid[n_grid - 1], 0.0);
-        let (_, right_end) = panels[2].projection.project(0.0, curves.y_grid[n_grid - 1]);
+        let (top_end, _) = panels[1]
+            .projection
+            .project(*curves.x_grid.last().expect("evaluated grid"), 0.0);
+        let (_, right_end) = panels[2]
+            .projection
+            .project(0.0, *curves.y_grid.last().expect("evaluated grid"));
         top_poly.push(Point2D::new(top_end, baseline_y));
         right_poly.push(Point2D::new(baseline_x, right_end));
         let fill = fill_style(
@@ -1011,7 +1025,7 @@ pub(crate) fn prepare(
     plot_id: &PlotOccurrenceId,
 ) -> Result<(PreparedMarginal, PreparedAxesOwner, Vec<String>), Error> {
     let _scientific = crate::operation::scientific_preparation();
-    let (mut groups, hues) = build_groups(chart, data)?;
+    let (mut groups, hues) = build_groups(chart, data, None)?;
     let fill_alpha = chart.prepare_collective_alpha(
         AlphaTarget::Fill,
         AlphaUnitKind::Series,
@@ -1120,17 +1134,10 @@ fn region_curves(
     side: usize,
 ) -> Result<(Vec<f64>, Vec<Vec<f64>>), Error> {
     let _scientific = crate::operation::scientific_preparation();
-    let n_grid = 80;
-    let grid =
-        crate::data::source::collect_source((0..n_grid).map(|index| {
-            Ok(range.0 + (range.1 - range.0) * (index as f64 / (n_grid - 1) as f64))
-        }))?;
+    let grid = representable_grid(range, 80)?;
+    let channel = if side == 0 { "x" } else { "y" };
     let densities = crate::data::source::collect_source(groups.iter().map(|group| {
-        let (samples, bandwidth, channel) = if side == 0 {
-            (&group.x, group.x_bandwidth, "x")
-        } else {
-            (&group.y, group.y_bandwidth, "y")
-        };
+        let (samples, bandwidth) = group.distribution(side);
         gaussian_kde(samples, &grid, bandwidth).map_err(|error| {
             error.with_prefix(&format!(
                 "marginal: {channel} distribution for {}",
@@ -1138,37 +1145,12 @@ fn region_curves(
             ))
         })
     }))?;
+    if display_maximum(&densities) <= 0.0 {
+        return Err(Error::Data(
+            format!("marginal: {channel} strip has no positive representable density").into(),
+        ));
+    }
     Ok((grid, densities))
-}
-
-fn validate_marginal_range<'a>(
-    groups: &'a [HueGroup],
-    range: (f64, f64),
-    values: impl Fn(&'a HueGroup) -> &'a [f64],
-    channel: &str,
-) -> Result<(), Error> {
-    if range.0.is_finite() && range.1.is_finite() && range.0 < range.1 {
-        return Ok(());
-    }
-    let mut invalid = None;
-    for group in groups {
-        let samples = values(group);
-
-        let wide = crate::data::min_max(samples.iter().copied(), "marginal")
-            .is_ok_and(|(minimum, maximum)| !(maximum - minimum).is_finite());
-
-        if wide || kde_support_range(std::iter::once(samples), MARGINAL_KDE_CUT)?.is_none() {
-            invalid = Some(group);
-            break;
-        }
-    }
-    let group = invalid.map_or_else(
-        || "ungrouped series".to_owned(),
-        |group| group.identity.description(group.collapsed),
-    );
-    Err(Error::Data(format!(
-        "marginal: {channel} distribution for {group}: support/grid is not representable at this numeric scale"
-    ).into()))
 }
 
 fn ranges_from_groups(
@@ -1191,25 +1173,27 @@ fn range_from_groups(
     } else {
         chart.y_axis_spec()
     };
-    let values: fn(&HueGroup) -> &[f64] = if side == 0 {
-        |group| &group.x
-    } else {
-        |group| &group.y
-    };
     let range = crate::data::min_max(
         groups
             .iter()
-            .flat_map(|group| values(group).iter().copied()),
+            .flat_map(|group| group.distribution(side).0.iter().copied()),
         "marginal",
     )?;
-    let range = marginal_display_range(groups.iter().map(values), range, spec)?;
-    validate_marginal_range(groups, range, values, if side == 0 { "x" } else { "y" })?;
+    let range = marginal_display_range(groups, side, range, spec)?;
+    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+        let channel = if side == 0 { "x" } else { "y" };
+        return Err(Error::Data(
+            format!("marginal: {channel} support/grid is not representable at this numeric scale")
+                .into(),
+        ));
+    }
     Ok(range)
 }
 
 fn build_groups(
     chart: &crate::builder::PlotDescription,
     data: crate::data::PlotData<'_, '_>,
+    selected_side: Option<usize>,
 ) -> Result<(Vec<HueGroup>, Vec<String>), Error> {
     let alpha = chart.prepare_alpha(AlphaTarget::Point, AlphaUnitKind::Observation, &[])?;
 
@@ -1261,18 +1245,17 @@ fn build_groups(
             continue;
         }
 
-        let x_bandwidth = strict_scott_bandwidth(&x).map_err(|error| {
-            error.with_prefix(&format!(
-                "marginal: x distribution for {}",
-                identity.description(channels.collapsed)
-            ))
-        })?;
-        let y_bandwidth = strict_scott_bandwidth(&y).map_err(|error| {
-            error.with_prefix(&format!(
-                "marginal: y distribution for {}",
-                identity.description(channels.collapsed)
-            ))
-        })?;
+        let mut bandwidths = [None; 2];
+        for (side, (samples, channel)) in [(&x, "x"), (&y, "y")].into_iter().enumerate() {
+            if selected_side.is_none_or(|selected| selected == side) {
+                bandwidths[side] = Some(strict_scott_bandwidth(samples).map_err(|error| {
+                    error.with_prefix(&format!(
+                        "marginal: {channel} distribution for {}",
+                        identity.description(channels.collapsed)
+                    ))
+                })?);
+            }
+        }
         if let Some(hue) = &identity.hue {
             if !hue_levels.contains(hue) {
                 return Err(Error::Data(
@@ -1287,15 +1270,15 @@ fn build_groups(
             y,
             alphas,
             fill_alpha: None,
-            x_bandwidth,
-            y_bandwidth,
+            bandwidths,
         });
     }
     Ok((groups, hue_levels))
 }
 
-fn marginal_display_range<'a>(
-    groups: impl Iterator<Item = &'a [f64]> + Clone,
+fn marginal_display_range(
+    groups: &[HueGroup],
+    side: usize,
     data_range: (f64, f64),
     spec: &AuthoredAxisSpec,
 ) -> Result<(f64, f64), Error> {
@@ -1304,9 +1287,7 @@ fn marginal_display_range<'a>(
         return Ok(data_display_range);
     }
 
-    let Some(visible_kde_range) =
-        kde_visible_support_range(groups, MARGINAL_KDE_CUT, MARGINAL_KDE_VISIBLE_FRACTION)?
-    else {
+    let Some(visible_kde_range) = kde_visible_support_range(groups, side)? else {
         return Ok(data_display_range);
     };
 
@@ -1325,48 +1306,52 @@ fn marginal_data_display_range(data_range: (f64, f64), spec: &AuthoredAxisSpec) 
     if !(lo.is_finite() && hi.is_finite()) {
         return data_range;
     }
-    if (hi - lo).abs() < f64::EPSILON {
+    if hi <= lo {
         return (lo - 1.0, hi + 1.0);
     }
-    let pad = (hi - lo) * MARGINAL_DATA_MARGIN_FRACTION;
+    let span = hi - lo;
+    let pad = if span.is_finite() {
+        span * MARGINAL_DATA_MARGIN_FRACTION
+    } else {
+        hi * MARGINAL_DATA_MARGIN_FRACTION - lo * MARGINAL_DATA_MARGIN_FRACTION
+    };
     (lo - pad, hi + pad)
 }
 
-fn kde_visible_support_range<'a>(
-    groups: impl Iterator<Item = &'a [f64]> + Clone,
-    cut: f64,
-    visible_fraction: f64,
+fn kde_visible_support_range(
+    groups: &[HueGroup],
+    side: usize,
 ) -> Result<Option<(f64, f64)>, Error> {
-    let Some((support_low, support_high)) = kde_support_range(groups.clone(), cut)? else {
-        return Ok(None);
-    };
-
-    let grid: [f64; MARGINAL_KDE_GRID_POINTS] = std::array::from_fn(|i| {
-        support_low
-            + (support_high - support_low) * (i as f64 / (MARGINAL_KDE_GRID_POINTS - 1) as f64)
-    });
+    let mut support_low = f64::INFINITY;
+    let mut support_high = f64::NEG_INFINITY;
+    for group in groups {
+        let (samples, bandwidth) = group.distribution(side);
+        let (low, high) = crate::data::min_max(samples.iter().copied(), "marginal")?;
+        let lower = low - MARGINAL_KDE_CUT * bandwidth;
+        let upper = high + MARGINAL_KDE_CUT * bandwidth;
+        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+            let channel = if side == 0 { "x" } else { "y" };
+            return Err(Error::Data(format!(
+                "marginal: {channel} distribution for {}: support/grid is not representable at this numeric scale",
+                group.identity.description(group.collapsed)
+            ).into()));
+        }
+        support_low = support_low.min(lower);
+        support_high = support_high.max(upper);
+    }
+    let grid = representable_grid((support_low, support_high), MARGINAL_KDE_GRID_POINTS)?;
 
     let mut low = f64::INFINITY;
     let mut high = f64::NEG_INFINITY;
-    for samples in groups {
-        let densities = match crate::stats::distribution::kde_in_operation(samples, &grid) {
-            Ok(densities) => densities,
-            Err(Error::Data(ref diagnostic))
-                if !matches!(
-                    diagnostic.kind(),
-                    crate::errors::DiagnosticKind::BudgetExceeded { .. }
-                ) =>
-            {
-                continue
-            }
-            Err(error) => return Err(error),
-        };
+    for group in groups {
+        let (samples, bandwidth) = group.distribution(side);
+        let densities = gaussian_kde(samples, &grid, bandwidth)?;
 
         let max_density = densities.iter().fold(0.0_f64, |acc, value| acc.max(*value));
         if max_density <= 0.0 {
             continue;
         }
-        let threshold = max_density * visible_fraction;
+        let threshold = max_density * MARGINAL_KDE_VISIBLE_FRACTION;
 
         for (&x, &density) in grid.iter().zip(densities.iter()) {
             if density >= threshold {

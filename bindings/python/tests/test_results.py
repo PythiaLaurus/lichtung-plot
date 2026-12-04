@@ -924,6 +924,27 @@ def test_raincloud_native_geometry_preserves_captured_temporal_and_unavailable_l
     assert list(supplied.stat_result().category) == list(result.category)
 
 
+def test_marginal_independent_region_keeps_representable_nodes_and_actual_bandwidth():
+    from lichtung_plot.layout import MarginalRegion, PanelPath
+    from lichtung_plot.stats import DensityField
+
+    top = PanelPath.root().marginal(MarginalRegion.TOP)
+    right = PanelPath.root().marginal(MarginalRegion.RIGHT)
+    for values in ([1e16, 1e16 + 2.], [1e-300, 2e-300]):
+        plot = lp.marginal(x=values, y=[1., 1.])
+        result = plot.stat_result(panel=top)
+        grid = tuple(result.fields.values(DensityField.X))
+        assert all(left < right for left, right in zip(grid, grid[1:]))
+        assert (grid[0], grid[-1]) == result.support
+        assert result.display_divisor > 0.
+        assert result.bandwidth > 0.
+        with pytest.raises(lp.DataError, match="constant values"):
+            plot.stat_result(panel=right)
+    plot = lp.marginal(x=[0., 1.], y=[1., 2.]).x_limits(100., 101.)
+    with pytest.raises(lp.DataError, match="no positive representable density"):
+        plot.stat_result(panel=top)
+
+
 def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path):
     import pandas as pd
     from lichtung_plot.layout import PanelPath, MarginalRegion

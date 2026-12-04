@@ -21,7 +21,7 @@ impl super::PreparedMarginal {
         side: usize,
     ) -> Result<Vec<DensityResult>> {
         let (grid, densities) = self.curves.region(side);
-        region_results(chart, owner, side, &self.groups, grid, densities)
+        region_results(chart, owner, side, &self.groups, grid, densities, None)
     }
 }
 
@@ -32,6 +32,7 @@ fn region_results(
     groups: &[super::HueGroup],
     grid: &[f64],
     densities: &[Vec<f64>],
+    selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
     let originals = chart.primary_layer_data(&owner.declaration());
     let role = if side == 0 { DataRole::X } else { DataRole::Y };
@@ -41,22 +42,28 @@ fn region_results(
         .name()
         .unwrap_or(if side == 0 { "x" } else { "y" });
     let divisor = super::display_maximum(densities);
-    crate::data::source::collect_source(groups.iter().zip(densities).map(|(group, density)| {
+    let mut results = Vec::new();
+    for (group, density) in groups.iter().zip(densities) {
+        if let Some(selected) = selected {
+            if crate::data::group_key::CollectiveKeys::new(chart, &group.identity)?
+                .key()
+                .as_ref()
+                != Some(selected)
+            {
+                continue;
+            }
+        }
         let members =
             SourceMembers::from_slots(&[&input], group.alphas.iter().map(|alpha| alpha.slot))?;
         let display = crate::data::source::collect_source(
             crate::stats::distribution::closed_density(density).map(Ok),
         )?;
-        DensityResult::from_curve(
+        let result = DensityResult::from_curve(
             DensityValues {
                 name,
                 grid,
                 densities: density,
-                bandwidth: if side == 0 {
-                    group.x_bandwidth
-                } else {
-                    group.y_bandwidth
-                },
+                bandwidth: group.distribution(side).1,
                 denominator: group.alphas.len(),
                 display: Some(DensityDisplay {
                     values: &display,
@@ -69,8 +76,11 @@ fn region_results(
             owner,
             &group.identity,
             &members,
-        )
-    }))
+        )?;
+        crate::data::source::reserve_source(&mut results, 1)?;
+        results.push(result);
+    }
+    Ok(results)
 }
 
 fn prepare_result(
@@ -78,11 +88,12 @@ fn prepare_result(
     data: PlotData<'_, '_>,
     owner: &ElementRef,
     side: usize,
+    selected: Option<&GroupKey>,
 ) -> Result<Vec<DensityResult>> {
-    let (groups, _) = super::build_groups(chart, data)?;
+    let (groups, _) = super::build_groups(chart, data, Some(side))?;
     let range = super::range_from_groups(chart, &groups, side)?;
     let (grid, densities) = super::region_curves(&groups, range, side)?;
-    region_results(chart, owner, side, &groups, &grid, &densities)
+    region_results(chart, owner, side, &groups, &grid, &densities, selected)
 }
 
 pub(crate) fn region(panel: &PanelPath) -> Result<usize> {
@@ -134,7 +145,7 @@ impl crate::Plot<crate::kind::Marginal> {
         let side = region(panel)?;
         let chart = self.description();
         crate::orchestrator::science::with_scope(chart, panel, options, |data, owner| {
-            DensityResult::select(prepare_result(chart, data, owner, side)?, group)
+            DensityResult::select(prepare_result(chart, data, owner, side, group)?, group)
         })
     }
 }
