@@ -1,0 +1,413 @@
+//! The original opacity-unit relationships and materialized mapping declaration.
+
+use toml_edit::{InlineTable, Item, Value};
+
+use crate::{
+    alpha::{AlphaEncoding, AlphaMapping, AlphaTarget, AlphaValues},
+    data::{KeyColumns, RawKey},
+    recipe::{
+        capture::Capture,
+        codec::{array_items, field, invalid, table, Codec},
+        declaration::{BindingRequirement, BindingValueType, Group},
+        resolve::Resolver,
+    },
+    spec::Bounds,
+    CategoryValues, Result,
+};
+
+use super::extras::Supply;
+
+pub(super) const TARGETS: [(&str, AlphaTarget); 3] = [
+    ("point_alpha", AlphaTarget::Point),
+    ("line_alpha", AlphaTarget::Line),
+    ("fill_alpha", AlphaTarget::Fill),
+];
+
+fn pair(fields: &dyn toml_edit::TableLike, name: &str) -> Result<[f64; 2]> {
+    field::<Vec<f64>>(fields, name, None)?
+        .try_into()
+        .map_err(|_| invalid(format!("{name} requires two endpoints")))
+}
+
+impl Codec for AlphaMapping {
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        let kind = match self {
+            Self::Undeclared => return Value::from("direct"),
+            Self::Linear { domain, range } | Self::Log10 { domain, range } => {
+                fields.insert("domain", crate::recipe::codec::array(domain));
+                fields.insert("range", crate::recipe::codec::array(range));
+                if matches!(self, Self::Linear { .. }) {
+                    "linear"
+                } else {
+                    "log10"
+                }
+            }
+            Self::Threshold { boundaries, alphas } => {
+                fields.insert("boundaries", boundaries.encode());
+                fields.insert("alphas", alphas.encode());
+                "threshold"
+            }
+            Self::Continuous { domain, evaluated } => {
+                fields.insert("domain", crate::recipe::codec::array(domain));
+                let entries: toml_edit::Array = evaluated
+                    .iter()
+                    .map(|(coordinate, alpha)| {
+                        let mut row = InlineTable::new();
+                        row.insert("coordinate", coordinate.encode());
+                        row.insert("alpha", alpha.encode());
+                        Value::from(row)
+                    })
+                    .collect();
+                fields.insert("evaluated", entries.into());
+                "continuous"
+            }
+            Self::Categorical(entries) => {
+                let entries: toml_edit::Array = entries
+                    .iter()
+                    .map(|(key, alpha)| {
+                        let mut row = InlineTable::new();
+                        row.insert("key", key.encode());
+                        row.insert("alpha", alpha.encode());
+                        Value::from(row)
+                    })
+                    .collect();
+                fields.insert("entries", entries.into());
+                "categorical"
+            }
+        };
+        fields.insert("kind", kind.into());
+        fields.into()
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.as_str() == Some("direct") {
+            return Ok(Self::Undeclared);
+        }
+        let fields = table(
+            item,
+            &[
+                "kind",
+                "domain",
+                "range",
+                "boundaries",
+                "alphas",
+                "entries",
+                "evaluated",
+            ],
+        )?;
+        match field::<String>(fields, "kind", None)?.as_str() {
+            "linear" | "log10" => {
+                table(item, &["kind", "domain", "range"])?;
+                let domain = pair(fields, "domain")?;
+                let range = pair(fields, "range")?;
+                if fields.get("kind").and_then(Item::as_str) == Some("linear") {
+                    Ok(Self::Linear { domain, range })
+                } else {
+                    Ok(Self::Log10 { domain, range })
+                }
+            }
+            "threshold" => {
+                table(item, &["kind", "boundaries", "alphas"])?;
+                Ok(Self::Threshold {
+                    boundaries: field(fields, "boundaries", None)?,
+                    alphas: field(fields, "alphas", None)?,
+                })
+            }
+            "continuous" => {
+                table(item, &["kind", "domain", "evaluated"])?;
+                let evaluated = array_items(
+                    fields
+                        .get("evaluated")
+                        .ok_or_else(|| invalid("missing evaluated alpha declarations"))?,
+                )?
+                .map(|item| {
+                    let row = table(item, &["coordinate", "alpha"])?;
+                    Ok((field(row, "coordinate", None)?, field(row, "alpha", None)?))
+                })
+                .collect::<Result<_>>()?;
+                Ok(Self::Continuous {
+                    domain: pair(fields, "domain")?,
+                    evaluated,
+                })
+            }
+            "categorical" => {
+                table(item, &["kind", "entries"])?;
+                let entries = array_items(
+                    fields
+                        .get("entries")
+                        .ok_or_else(|| invalid("missing categorical alpha map"))?,
+                )?
+                .map(|item| {
+                    let row = table(item, &["key", "alpha"])?;
+                    Ok((field(row, "key", None)?, field(row, "alpha", None)?))
+                })
+                .collect::<Result<_>>()?;
+                Ok(Self::Categorical(entries))
+            }
+            _ => Err(invalid("unknown alpha mapping declaration")),
+        }
+    }
+}
+
+fn read_values(group: &mut Group<'_, '_>) -> Result<Supply<AlphaValues>> {
+    let mapping = field(group.fields, "mapping", Some(AlphaMapping::Undeclared))?;
+    let categorical = matches!(mapping, AlphaMapping::Categorical(_));
+    let values = group.required(
+        "values",
+        if categorical {
+            BindingValueType::Category
+        } else {
+            BindingValueType::Numeric
+        },
+    )?;
+    Ok(Box::new(move |resolver| match mapping {
+        AlphaMapping::Categorical(entries) => {
+            AlphaValues::from_declared_categories(&values.category(resolver)?, entries)
+        }
+        mapping => {
+            let source = values.numeric(resolver)?;
+            match mapping {
+                AlphaMapping::Undeclared => AlphaValues::try_from(source),
+                AlphaMapping::Linear {
+                    domain: [a, b],
+                    range: [c, d],
+                } => AlphaValues::linear(source, (a, b), (c, d)),
+                AlphaMapping::Log10 {
+                    domain: [a, b],
+                    range: [c, d],
+                } => AlphaValues::log10(source, (a, b), (c, d)),
+                AlphaMapping::Threshold { boundaries, alphas } => {
+                    AlphaValues::threshold(source, boundaries, alphas)
+                }
+                AlphaMapping::Continuous {
+                    domain: [a, b],
+                    evaluated,
+                } => AlphaValues::from_declared_continuous(&source, (a, b), &evaluated),
+                AlphaMapping::Categorical(_) => unreachable!("categorical mapping handled above"),
+            }
+        }
+    }))
+}
+
+fn read_keys(
+    item: Option<&Item>,
+    path: &str,
+    domain: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<Vec<(RawKey, BindingRequirement)>> {
+    let Some(item) = item else {
+        return Ok(Vec::new());
+    };
+    array_items(item)?
+        .enumerate()
+        .map(|(index, item)| {
+            let mut group = Group::new(
+                item,
+                &["field", "values"],
+                format!("{path}.keys[{index}]"),
+                domain,
+                fallback,
+                requirements,
+            )?;
+            Ok((
+                field(group.fields, "field", None)?,
+                group.required("values", BindingValueType::Key)?,
+            ))
+        })
+        .collect()
+}
+
+fn key_values(
+    keys: Vec<(RawKey, BindingRequirement)>,
+    resolver: &mut Resolver<'_>,
+) -> Result<Vec<CategoryValues>> {
+    keys.into_iter()
+        .map(|(key, requirement)| {
+            let values = requirement.key_category(resolver)?;
+            let name = values.original_name().to_owned();
+            Ok(values.with_field_key(key, name))
+        })
+        .collect()
+}
+
+pub(super) fn read(
+    item: &Item,
+    path: &str,
+    observation_domain: &str,
+    main_binding: Option<&str>,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<Supply<AlphaEncoding>> {
+    if item.as_str() == Some("theme") {
+        return Ok(Box::new(|_| Ok(AlphaEncoding::theme())));
+    }
+    if item.as_float().is_some() || item.as_integer().is_some() {
+        let value = AlphaEncoding::fixed(f64::decode(item, None)?)?;
+        return Ok(Box::new(move |_| Ok(value)));
+    }
+    let fields = table(
+        item,
+        &[
+            "binding", "kind", "values", "mapping", "lower", "upper", "keys",
+        ],
+    )?;
+    let kind = field::<String>(fields, "kind", None)?;
+    let independent = format!("{path}.rows");
+    let (domain, default, allowed) = match kind.as_str() {
+        "observations" => (
+            observation_domain,
+            main_binding,
+            &["binding", "kind", "values", "mapping"][..],
+        ),
+        "single" => ("1", fallback, &["binding", "kind", "values", "mapping"][..]),
+        "keyed" => (
+            independent.as_str(),
+            fallback,
+            &["binding", "kind", "values", "mapping", "keys"][..],
+        ),
+        "bins" => (
+            independent.as_str(),
+            fallback,
+            &[
+                "binding", "kind", "values", "mapping", "keys", "lower", "upper",
+            ][..],
+        ),
+        _ => return Err(invalid("unknown opacity-unit relationship")),
+    };
+    table(item, allowed)?;
+    let mut group = Group::new(item, allowed, path, domain, default, requirements)?;
+    let values = read_values(&mut group)?;
+    match kind.as_str() {
+        "observations" => Ok(Box::new(move |r| {
+            Ok(AlphaEncoding::observations(values(r)?))
+        })),
+        "single" => Ok(Box::new(move |r| AlphaEncoding::single(values(r)?))),
+        "keyed" | "bins" => {
+            let lower = group.optional("lower", BindingValueType::Numeric)?;
+            let upper = group.optional("upper", BindingValueType::Numeric)?;
+            let key_binding = group.binding().map(str::to_owned);
+            let keys = read_keys(
+                fields.get("keys"),
+                path,
+                domain,
+                key_binding.as_deref(),
+                requirements,
+            )?;
+            if kind == "keyed" {
+                if keys.is_empty() {
+                    return Err(invalid("keyed alpha requires selector columns"));
+                }
+                return Ok(Box::new(move |r| {
+                    AlphaEncoding::keyed(key_values(keys, r)?, values(r)?)
+                }));
+            }
+            let (Some(lower), Some(upper)) = (lower, upper) else {
+                return Err(invalid("bins alpha requires lower and upper"));
+            };
+            Ok(Box::new(move |r| {
+                AlphaEncoding::bins(
+                    Bounds::new(lower.numeric(r)?, upper.numeric(r)?),
+                    key_values(keys, r)?,
+                    values(r)?,
+                )
+            }))
+        }
+        _ => unreachable!("validated alpha relationship"),
+    }
+}
+
+fn capture_values(
+    values: &AlphaValues,
+    capture: &mut Capture,
+    name: &str,
+    path: &str,
+) -> Result<Value> {
+    if let Some(source) = values.get_numeric_source() {
+        capture.numeric(source, name, &format!("{path}.values"))
+    } else {
+        capture.keys(
+            values
+                .get_category_source()
+                .expect("actual categorical alpha source"),
+            name,
+            &format!("{path}.values"),
+        )
+    }
+}
+
+fn capture_keys(keys: &KeyColumns, capture: &mut Capture, name: &str, path: &str) -> Result<Value> {
+    let items = keys
+        .columns()
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let mut fields = InlineTable::new();
+            fields.insert("field", crate::recipe::capture::portable_key(&column.key)?);
+            fields.insert(
+                "values",
+                capture.keys(
+                    &column.values,
+                    &format!("{name}_key"),
+                    &format!("{path}.keys[{index}].values"),
+                )?,
+            );
+            Ok(Value::from(fields))
+        })
+        .collect::<Result<toml_edit::Array>>()?;
+    Ok(items.into())
+}
+
+pub(super) fn capture(
+    encoding: &AlphaEncoding,
+    capture: &mut Capture,
+    name: &str,
+    path: &str,
+) -> Result<Value> {
+    if encoding.is_theme() {
+        return Ok("theme".into());
+    }
+    if let Some(fixed) = encoding.get_fixed() {
+        return Ok(fixed.encode());
+    }
+    capture.table_group(name, |capture| {
+        let mut fields = InlineTable::new();
+        let kind = if encoding.get_observations().is_some() {
+            "observations"
+        } else if encoding.get_single().is_some() {
+            "single"
+        } else if let Some((keys, _)) = encoding.get_keyed() {
+            fields.insert("keys", capture_keys(keys, capture, name, path)?);
+            "keyed"
+        } else {
+            let (bounds, keys, _) = encoding.get_bins().expect("actual bin alpha");
+            fields.insert(
+                "lower",
+                capture.numeric(
+                    bounds.lower(),
+                    &format!("{name}_lower"),
+                    &format!("{path}.lower"),
+                )?,
+            );
+            fields.insert(
+                "upper",
+                capture.numeric(
+                    bounds.upper(),
+                    &format!("{name}_upper"),
+                    &format!("{path}.upper"),
+                )?,
+            );
+            if !keys.is_empty() {
+                fields.insert("keys", capture_keys(keys, capture, name, path)?);
+            }
+            "bins"
+        };
+        fields.insert("kind", kind.into());
+        let values = encoding.values().expect("actual bound opacity");
+        fields.insert("values", capture_values(values, capture, name, path)?);
+        if !matches!(values.get_mapping(), AlphaMapping::Undeclared) {
+            fields.insert("mapping", values.get_mapping().encode());
+        }
+        Ok(fields.into())
+    })
+}

@@ -23,6 +23,21 @@ enum StatusSource {
 }
 
 impl EstimateStatusBinding {
+    pub(crate) fn from_status_names(values: &CategoryValues) -> Result<Self> {
+        let statuses = super::source::collect_source(values.iter().enumerate().map(
+            |(slot, value)| match value {
+                Some("estimated") => Ok(EstimateStatus::Estimated),
+                Some("not_estimable") => Ok(EstimateStatus::NotEstimable),
+                _ => Err(Error::Data(
+                    format!("invalid or missing estimate status at slot {slot}").into(),
+                )),
+            },
+        ))?;
+        Ok(Self {
+            statuses: statuses.into(),
+            source: StatusSource::Direct(values.vector_source().clone()),
+        })
+    }
     /// Capture explicitly supplied typed statuses.
     pub fn new(statuses: impl IntoIterator<Item = EstimateStatus>) -> Self {
         let statuses: Arc<[_]> = statuses.into_iter().collect();

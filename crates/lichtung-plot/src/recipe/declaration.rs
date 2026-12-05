@@ -17,10 +17,14 @@ pub enum BindingValueType {
     Numeric,
     /// Exact categorical values.
     Category,
+    /// Exact original keys of an explicitly keyed relation.
+    Key,
     /// Boolean values.
     Boolean,
     /// Exact nonnegative record identities.
     RecordId,
+    /// Explicit estimate availability values.
+    EstimateStatus,
     /// An ordered collection of numeric variables.
     NumericVariables,
 }
@@ -82,6 +86,15 @@ impl BindingRequirement {
             .category(&self.reference)
             .map_err(|error| self.context(error))
     }
+    pub(crate) fn key_category(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<crate::CategoryValues> {
+        resolver
+            .key_category(&self.reference)
+            .map_err(|error| self.context(error))
+    }
+
     pub(crate) fn boolean(&self, resolver: &mut Resolver<'_>) -> Result<crate::BooleanValues> {
         resolver
             .boolean(&self.reference)

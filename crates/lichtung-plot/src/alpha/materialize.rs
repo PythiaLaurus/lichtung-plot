@@ -256,42 +256,146 @@ pub(super) fn categorical(
     source: &CategoryValues,
     mut f: impl FnMut(&str) -> f64,
 ) -> Result<AlphaValues> {
-    let name = copy_source_string(source.name())?;
     let original = source.key_values();
-    let source = original
+    let values = original
         .get_strings()
         .ok_or_else(|| Error::Data("categorical alpha requires actual string categories".into()))?;
-    // Validate the complete source before invoking any application function.
-    let raw = collect_source((0..source.len()).map(|index| {
-        source.get(index).flatten().ok_or_else(|| {
-            Error::Data(format!("alpha source {name:?} is missing at index {index}").into())
-        })
+    // Check the complete actual source before invoking application code.
+    for (index, value) in values.iter().enumerate() {
+        crate::operation::check()?;
+        if value.is_none() {
+            return Err(Error::Data(
+                format!(
+                    "alpha source {:?} is missing at index {index}",
+                    source.name()
+                )
+                .into(),
+            ));
+        }
+    }
+    let entries = collect_source(values.levels().iter().map(|category| {
+        Ok((
+            RawKey::String(copy_source_string(category)?),
+            validated_alpha(f(category))?,
+        ))
     }))?;
-    let mut indices = std::collections::HashMap::new();
-    indices
-        .try_reserve(source.levels().len())
-        .map_err(|error| {
+    AlphaValues::from_declared_categories(source, entries)
+}
+
+impl AlphaValues {
+    // An evaluated table is an actual finite mapping, never an interpolation
+    // rule or a serialized application function. New coordinates must belong
+    // to the retained declaration (after the original clamping rule).
+    pub(crate) fn from_declared_continuous(
+        source: &NumericValues,
+        raw_domain: (f64, f64),
+        entries: &[(f64, f64)],
+    ) -> Result<Self> {
+        let domain = domain(raw_domain)?;
+        let members = numeric_members(source, false)?;
+        let name = copy_source_string(source.raw_name())?;
+        let table = collect_source(entries.iter().map(|&(coordinate, alpha)| {
+            if !coordinate.is_finite() || coordinate < domain.0 || coordinate > domain.1 {
+                return Err(Error::Data(
+                    "alpha evaluated coordinate lies outside its domain".into(),
+                ));
+            }
+            Ok((numeric_key(coordinate), validated_alpha(alpha)?))
+        }))?;
+        if table
+            .windows(2)
+            .any(|pair| f64::from_bits(pair[0].0) >= f64::from_bits(pair[1].0))
+        {
+            return Err(Error::Data(
+                "alpha evaluated coordinates must be unique and ascending".into(),
+            ));
+        }
+        let representatives = representatives(domain)?;
+        for key in members
+            .iter()
+            .map(|&key| clamped_key(key, domain))
+            .chain(representatives.iter().map(|&value| numeric_key(value)))
+        {
+            crate::operation::check()?;
+            if table
+                .binary_search_by(|(value, _)| {
+                    f64::from_bits(*value).total_cmp(&f64::from_bits(key))
+                })
+                .is_err()
+            {
+                return Err(Error::Data(
+                    format!(
+                        "alpha mapping has no declared value for {}",
+                        f64::from_bits(key)
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let examples = guide_presentation(&representatives, None)?;
+        finish_continuous(
+            source,
+            name,
+            &members,
+            domain,
+            |table| {
+                Ok(AlphaMapping::Continuous {
+                    domain: [raw_domain.0, raw_domain.1],
+                    evaluated: table
+                        .into_iter()
+                        .map(|(key, alpha)| (f64::from_bits(key), alpha))
+                        .collect(),
+                })
+            },
+            examples,
+            table,
+        )
+    }
+
+    pub(crate) fn from_declared_categories(
+        source: &CategoryValues,
+        mut entries: Vec<(RawKey, f64)>,
+    ) -> Result<Self> {
+        let name = copy_source_string(source.name())?;
+        let original = source.key_values();
+        let values = original.get_strings().ok_or_else(|| {
+            Error::Data("categorical alpha requires actual string categories".into())
+        })?;
+        let mut indices = std::collections::HashMap::new();
+        indices.try_reserve(entries.len()).map_err(|error| {
             Error::Render(format!("alpha category index reservation: {error}").into())
         })?;
-    for (index, category) in source.levels().iter().enumerate() {
-        indices.insert(category.as_str(), index);
+        for (index, (key, alpha)) in entries.iter_mut().enumerate() {
+            let RawKey::String(key) = key else {
+                return Err(Error::Data(
+                    "categorical alpha mapping requires string keys".into(),
+                ));
+            };
+            *alpha = validated_alpha(*alpha)?;
+            if indices.insert(key.as_str(), index).is_some() {
+                return Err(Error::Data("duplicate categorical alpha key".into()));
+            }
+        }
+        let members = collect_source(values.iter().enumerate().map(|(index, key)| {
+            let key = key.ok_or_else(|| {
+                Error::Data(format!("alpha source {name:?} is missing at index {index}").into())
+            })?;
+            indices.get(key).copied().ok_or_else(|| {
+                Error::Data(format!("alpha mapping has no declared value for {key:?}").into())
+            })
+        }))?;
+        let values = collect_source(members.iter().map(|&index| Ok(entries[index].1)))?;
+        Self::from_parts(
+            name,
+            values,
+            AlphaMembers::Categorical(original, members),
+            AlphaDeclaration {
+                mapping: AlphaMapping::Categorical(entries),
+                examples: Vec::new(),
+                labels: Vec::new(),
+            },
+        )
     }
-    let members = collect_source(raw.iter().map(|category| Ok(indices[category])))?;
-    let entries = collect_source(source.levels().iter().map(|category| {
-        let retained = copy_source_string(category)?;
-        Ok((RawKey::String(retained), validated_alpha(f(category))?))
-    }))?;
-    let values = collect_source(members.iter().map(|&index| Ok(entries[index].1)))?;
-    AlphaValues::from_parts(
-        name,
-        values,
-        AlphaMembers::Categorical(original, members),
-        AlphaDeclaration {
-            mapping: AlphaMapping::Categorical(entries),
-            examples: Vec::new(),
-            labels: Vec::new(),
-        },
-    )
 }
 
 pub(super) fn threshold(

@@ -381,44 +381,79 @@ fn add_indirect_requirements(bindings: &mut [BindingInfo]) -> Result<()> {
     Ok(())
 }
 
+enum RolePart<'a> {
+    Field(&'a str),
+    Index(usize),
+}
+
+// Role paths are emitted by the same declaration groups that consume them.
+// Array indices address actual declarations, not source rows or panel cells.
+fn role_parts(role: &str) -> Result<Vec<RolePart<'_>>> {
+    let mut parts = Vec::new();
+    for part in role.split('.') {
+        let mut fields = part.split('[');
+        let name = fields
+            .next()
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| invalid("empty role field"))?;
+        parts.push(RolePart::Field(name));
+        for index in fields {
+            let index = index
+                .strip_suffix(']')
+                .and_then(|index| index.parse::<usize>().ok())
+                .ok_or_else(|| invalid(format!("invalid role address {role:?}")))?;
+            parts.push(RolePart::Index(index));
+        }
+    }
+    Ok(parts)
+}
+
 fn group_bindings<'a>(document: &'a DocumentMut, role: &str) -> Result<Vec<&'a str>> {
     let mut names = Vec::new();
-    let mut fields = document.as_item();
-    let mut parts = role.split('.').peekable();
+    let mut item = document.as_item();
+    let mut parts = role_parts(role)?.into_iter().peekable();
     while let Some(part) = parts.next() {
-        let table = fields
-            .as_table_like()
-            .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
-        if let Some(name) = table.get("binding").and_then(Item::as_str) {
-            names.push(name);
-        }
-        if parts.peek().is_none() {
-            break;
-        }
-        fields = table
-            .get(part)
-            .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
+        let next = match part {
+            RolePart::Field(name) => {
+                let fields = item
+                    .as_table_like()
+                    .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
+                if let Some(name) = fields.get("binding").and_then(Item::as_str) {
+                    names.push(name);
+                }
+                if parts.peek().is_none() {
+                    break;
+                }
+                fields.get(name)
+            }
+            RolePart::Index(index) => item.get(index),
+        };
+        item = next.ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
     }
     Ok(names)
 }
 
 fn set_reference(document: &mut DocumentMut, role: &str, value: Value) -> Result<()> {
-    let mut fields = document.as_item_mut();
-    let mut parts = role.split('.').peekable();
+    let mut item = document.as_item_mut();
+    let mut parts = role_parts(role)?.into_iter().peekable();
     while let Some(part) = parts.next() {
-        let table = fields
-            .as_table_like_mut()
-            .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
-        table.remove("binding");
-        if parts.peek().is_none() {
-            table.insert(part, Item::Value(value));
-            return Ok(());
-        }
-        fields = table
-            .get_mut(part)
-            .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
+        let next = match part {
+            RolePart::Field(name) => {
+                let fields = item
+                    .as_table_like_mut()
+                    .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
+                fields.remove("binding");
+                if parts.peek().is_none() {
+                    fields.insert(name, Item::Value(value));
+                    return Ok(());
+                }
+                fields.get_mut(name)
+            }
+            RolePart::Index(index) => item.get_mut(index),
+        };
+        item = next.ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
     }
-    Err(invalid("empty role path"))
+    Err(invalid("role path does not select a data field"))
 }
 
 impl<K: crate::kind::Marker> crate::Plot<K> {

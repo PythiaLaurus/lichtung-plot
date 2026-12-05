@@ -3,7 +3,6 @@
 use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
-    alpha::AlphaTarget,
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
@@ -16,13 +15,16 @@ use crate::{
     },
     spec::{
         AxisScale, BarSpacing, CategoryOrder, HeatmapAnnotations, HeatmapLayout, HistogramBins,
-        HistogramComposite, HistogramStat, LegendComposition, LegendPolicy, LegendPosition,
-        LinePathStyle, PlotKind, QqLine, RawOverlay, RegressionBand, ValueSort,
+        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
+        QqLine, RawOverlay, RegressionBand, ValueSort,
     },
-    Result, Text, Theme,
+    NumericFormat, Result, Text, Theme,
 };
 
 use super::{Plot, PlotDescription};
+
+mod extras;
+mod opacity;
 
 choice!(AxisScale {Linear=>"linear",Log10=>"log10"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
@@ -197,34 +199,6 @@ impl Codec for RootRequest {
     }
 }
 
-fn encode_text(text: &Text) -> Result<Value> {
-    if text.get_layout().is_some() {
-        return Err(invalid(
-            "text layout declaration is not yet covered by this codec",
-        ));
-    }
-    if let Some(style) = text.get_style() {
-        let mut value = InlineTable::new();
-        value.insert("source", Value::from(text.as_str()));
-        value.insert("style", style.encode());
-        Ok(value.into())
-    } else {
-        Ok(Value::from(text.as_str()))
-    }
-}
-
-fn decode_text(item: &Item) -> Result<Text> {
-    if let Some(source) = item.as_str() {
-        return Ok(Text::new(source));
-    }
-    let fields = table(item, &["source", "style"])?;
-    let mut value = Text::new(field::<String>(fields, "source", None)?);
-    if let Some(style) = fields.get("style") {
-        value = value.style(crate::theme::TextTheme::decode(style, None)?);
-    }
-    Ok(value)
-}
-
 fn authored<T: Codec + PartialEq>(fields: &mut InlineTable, name: &str, value: &T, default: &T) {
     if value != default {
         fields.insert(name, value.encode());
@@ -273,6 +247,27 @@ const CONFIG_FIELDS: &[&str] = &[
     "labels",
     "band",
     "axes",
+    "text_layouts",
+    "panel_text_annotations",
+    "heatmap_null_row_annotations",
+    "waterfall_labels",
+    "color_label_format",
+    "estimate_labels",
+    "total_format",
+    "heatmap_annotations",
+    "categorical_color_scale",
+    "continuous_color_scale",
+    "significance_mark_style",
+    "interaction_styles",
+    "guides",
+    "facet",
+    "histogram_composite",
+    "point_layers",
+    "bar_point_layers",
+    "estimate_status",
+    "point_alpha",
+    "line_alpha",
+    "fill_alpha",
 ];
 
 type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
@@ -335,7 +330,7 @@ impl Blueprint {
             prose.push(
                 fields
                     .get(name)
-                    .map(decode_text)
+                    .map(|value| Text::decode(value, None))
                     .transpose()?
                     .unwrap_or(Text::UNSET),
             );
@@ -406,6 +401,34 @@ impl Blueprint {
         } else {
             None
         };
+        let text_layouts = field(
+            fields,
+            "text_layouts",
+            Some(crate::text::roles::TextRoles::default()),
+        )?;
+        let panel_text_annotations = field(fields, "panel_text_annotations", Some(Vec::new()))?;
+        let heatmap_null_row_annotations =
+            field(fields, "heatmap_null_row_annotations", Some(Vec::new()))?;
+        let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
+        let color_label_format =
+            read_format(fields, "color_label_format")?.map(std::sync::Arc::new);
+        let estimate_labels = read_format(fields, "estimate_labels")?;
+        let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
+        let heatmap_annotations = match fields.get("heatmap_annotations") {
+            None => HeatmapAnnotations::Hidden,
+            Some(value) if value.as_str() == Some("hidden") => HeatmapAnnotations::Hidden,
+            Some(value) => HeatmapAnnotations::Values(
+                NumericFormat::from_recipe_value(value)
+                    .map_err(|error| error.with_prefix("heatmap_annotations"))?,
+            ),
+        };
+        let additional = extras::read(
+            fields,
+            path,
+            binding.as_deref().or(fallback),
+            fallback,
+            requirements,
+        )?;
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
                 description.title = title;
@@ -448,6 +471,14 @@ impl Blueprint {
                 payload.coefficient_reference_line = coefficient_reference_line;
                 payload.axis_scale = axis_scale;
                 payload.labels = labels;
+                payload.text_layouts = text_layouts;
+                payload.panel_text_annotations = panel_text_annotations;
+                payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
+                payload.waterfall_labels = waterfall_labels;
+                payload.color_label_format = color_label_format;
+                payload.estimate_labels = estimate_labels;
+                payload.total_format = total_format;
+                payload.heatmap_annotations = heatmap_annotations;
                 payload.axes = axes;
                 payload.line_band = band
                     .map(|(lower, upper)| {
@@ -457,7 +488,7 @@ impl Blueprint {
                         ))
                     })
                     .transpose()?;
-                Ok(())
+                additional(description, resolver)
             },
         );
         Ok(Self {
@@ -517,6 +548,14 @@ fn encode_labels(labels: &crate::formatting::Labels) -> Value {
     fields.into()
 }
 
+fn read_format(fields: &dyn toml_edit::TableLike, name: &str) -> Result<Option<NumericFormat>> {
+    fields
+        .get(name)
+        .map(NumericFormat::from_recipe_value)
+        .transpose()
+        .map_err(|error| error.with_prefix(name))
+}
+
 fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     let fields = table(item, &["x", "y"])?;
     let mut axes = [AuthoredAxisSpec::default(), AuthoredAxisSpec::default()];
@@ -524,7 +563,10 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
         let Some(item) = fields.get(key) else {
             continue;
         };
-        let fields = table(item, &["window", "ticks"])?;
+        let fields = table(
+            item,
+            &["window", "ticks", "generation", "format", "category_labels"],
+        )?;
         if let Some(window) = fields.get("window") {
             let values = Vec::<f64>::decode(window, None)?;
             let [lower, upper] = values.as_slice() else {
@@ -547,6 +589,16 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             }
             axis.exact_ticks = Some(values);
         }
+        if let Some(generation) = fields.get("generation") {
+            axis.generation = crate::coordinates::TickGeneration::from_recipe_value(generation)
+                .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?;
+        }
+        axis.format = read_format(fields, "format")?.map(std::sync::Arc::new);
+        axis.category_labels = field(
+            fields,
+            "category_labels",
+            Some(crate::coordinates::CategoryLabelSelection::all()),
+        )?;
         axis.validate(key)?;
     }
     Ok(axes)
@@ -555,14 +607,6 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
 fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
     let mut fields = InlineTable::new();
     for (axis, key) in axes.iter().zip(["x", "y"]) {
-        if !axis.generation.is_automatic()
-            || axis.format.is_some()
-            || !axis.category_labels.is_all()
-        {
-            return Err(invalid(format!(
-                "{key}_axis: authored generation/format/selection requires its declaration codec"
-            )));
-        }
         let mut value = InlineTable::new();
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
@@ -578,6 +622,25 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
                 })
                 .collect();
             value.insert("ticks", Value::from(values));
+        }
+        if !axis.generation.is_automatic() {
+            value.insert(
+                "generation",
+                axis.generation
+                    .recipe_value()
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?,
+            );
+        }
+        if let Some(format) = &axis.format {
+            value.insert(
+                "format",
+                format
+                    .recipe_value()
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.format")))?,
+            );
+        }
+        if !axis.category_labels.is_all() {
+            value.insert("category_labels", axis.category_labels.encode());
         }
         if !value.is_empty() {
             fields.insert(key, value.into());
@@ -607,11 +670,8 @@ impl PlotDescription {
             ("color_label", &payload.color_label),
             ("raincloud_hue_label", &payload.raincloud_hue_label),
         ] {
-            if text.is_provided() {
-                fields.insert(
-                    name,
-                    encode_text(text).map_err(|error| error.with_prefix(name))?,
-                );
+            if *text != Text::UNSET {
+                fields.insert(name, text.encode());
             }
         }
         if let Some(theme) = &payload.theme {
@@ -755,6 +815,50 @@ impl PlotDescription {
         if payload.labels != crate::formatting::Labels::default() {
             fields.insert("labels", encode_labels(&payload.labels));
         }
+        authored(
+            &mut fields,
+            "text_layouts",
+            &payload.text_layouts,
+            &crate::text::roles::TextRoles::default(),
+        );
+        if !payload.panel_text_annotations.is_empty() {
+            fields.insert(
+                "panel_text_annotations",
+                payload.panel_text_annotations.encode(),
+            );
+        }
+        if !payload.heatmap_null_row_annotations.is_empty() {
+            fields.insert(
+                "heatmap_null_row_annotations",
+                payload.heatmap_null_row_annotations.encode(),
+            );
+        }
+        if let Some(value) = &payload.waterfall_labels {
+            fields.insert("waterfall_labels", value.encode());
+        }
+        for (name, value) in [
+            ("color_label_format", payload.color_label_format.as_deref()),
+            ("estimate_labels", payload.estimate_labels.as_ref()),
+            ("total_format", payload.total_format.as_deref()),
+        ] {
+            if let Some(value) = value {
+                fields.insert(
+                    name,
+                    value
+                        .recipe_value()
+                        .map_err(|error| error.with_prefix(name))?,
+                );
+            }
+        }
+        if let HeatmapAnnotations::Values(format) = &payload.heatmap_annotations {
+            fields.insert(
+                "heatmap_annotations",
+                format
+                    .recipe_value()
+                    .map_err(|error| error.with_prefix("heatmap_annotations"))?,
+            );
+        }
+        extras::capture(self, context, path, &mut fields)?;
         let axes = encode_axes(&payload.axes)?;
         if axes
             .as_inline_table()
@@ -767,57 +871,7 @@ impl PlotDescription {
 
     fn check_recipe_configuration(&self) -> Result<()> {
         let payload = &self.payload;
-        for (name, present) in [
-            (
-                "significance_mark_style",
-                self.significance_mark_style.is_some(),
-            ),
-            (
-                "alpha",
-                [AlphaTarget::Point, AlphaTarget::Line, AlphaTarget::Fill]
-                    .iter()
-                    .any(|target| !payload.alpha.get(*target).is_theme()),
-            ),
-            (
-                "text_layouts",
-                *payload.text_layouts != crate::text::roles::RoleInstructions::default(),
-            ),
-            ("significance", !payload.significance.is_empty()),
-            (
-                "histogram_composite",
-                *payload.histogram_composite != HistogramComposite::default(),
-            ),
-            ("color_label_format", payload.color_label_format.is_some()),
-            (
-                "continuous_color_scale",
-                payload.continuous_color_scale.is_some(),
-            ),
-            (
-                "heatmap_annotations",
-                payload.heatmap_annotations != HeatmapAnnotations::default(),
-            ),
-            (
-                "heatmap_null_row_annotations",
-                !payload.heatmap_null_row_annotations.is_empty(),
-            ),
-            ("estimate_labels", payload.estimate_labels.is_some()),
-            ("estimate_status", payload.estimate_status.is_some()),
-            ("facet", payload.facet.is_some()),
-            ("interaction_styles", payload.interaction_styles.is_some()),
-            (
-                "categorical_color_scale",
-                payload.categorical_color_scale.is_some(),
-            ),
-            ("waterfall_labels", payload.waterfall_labels.is_some()),
-            ("total_format", payload.total_format.is_some()),
-            ("guides", !payload.guides.is_empty()),
-            ("point_layers", !payload.point_layers.is_empty()),
-            ("bar_point_layers", !payload.bar_point_layers.is_empty()),
-            (
-                "panel_text_annotations",
-                !payload.panel_text_annotations.is_empty(),
-            ),
-        ] {
+        for (name, present) in [("significance", !payload.significance.is_empty())] {
             if present {
                 return Err(invalid(format!(
                     "plot.{name}: authored declaration requires its configuration codec"

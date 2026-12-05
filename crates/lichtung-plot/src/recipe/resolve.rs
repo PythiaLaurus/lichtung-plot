@@ -271,6 +271,10 @@ impl<'a> Resolver<'a> {
         self.vector(reference, super::bindings::Column::category_values)
     }
 
+    pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
+        self.vector(reference, super::bindings::Column::key_category)
+    }
+
     pub(crate) fn boolean(&mut self, reference: &DataReference) -> Result<BooleanValues> {
         self.vector(reference, |column, name, _| column.boolean_values(name))
     }

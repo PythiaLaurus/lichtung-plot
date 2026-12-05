@@ -10,6 +10,8 @@ use super::locale::NumericLocale;
 use super::prefixes::{selection::SelectedScale, NumericPrefixes};
 use crate::{Error, Result};
 
+mod recipe;
+
 /// Exact precision or one uniformly selected precision for a complete numeric set.
 /// Construction through [`NumericFormat`] validates all bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

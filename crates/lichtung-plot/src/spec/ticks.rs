@@ -1,6 +1,7 @@
 use crate::{Error, Result};
 
 pub(crate) mod function;
+mod recipe;
 pub use function::{TickContext, TickPositions};
 
 /// One validated selection for generated numeric tick positions.

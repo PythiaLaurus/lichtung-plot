@@ -123,3 +123,23 @@ impl CategoryLabelSelection {
         round.observe_count(self.endpoints as usize)
     }
 }
+
+impl crate::recipe::codec::Codec for CategoryLabelSelection {
+    fn encode(&self) -> toml_edit::Value {
+        let mut fields = toml_edit::InlineTable::new();
+        fields.insert("stride", self.stride.encode());
+        fields.insert("offset", self.offset.encode());
+        fields.insert("endpoints", self.endpoints.encode());
+        fields.into()
+    }
+    fn decode(item: &toml_edit::Item, _: Option<Self>) -> Result<Self> {
+        use crate::recipe::codec::{field, table};
+        if item.as_str() == Some("all") {
+            return Ok(Self::all());
+        }
+        let fields = table(item, &["stride", "offset", "endpoints"])?;
+        Ok(Self::every(field(fields, "stride", None)?)?
+            .offset(field(fields, "offset", Some(0))?)?
+            .endpoints(field(fields, "endpoints", Some(LabelEndpoints::None))?))
+    }
+}

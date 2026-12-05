@@ -125,6 +125,15 @@ impl NumericExplanation {
     }
 }
 
+impl crate::recipe::codec::Codec for NumericExplanation {
+    fn encode(&self) -> toml_edit::Value {
+        self.0.encode()
+    }
+    fn decode(item: &toml_edit::Item, _: Option<Self>) -> Result<Self> {
+        Text::decode(item, None).map(|value| Self(Arc::new(value)))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct UnitPolicy {
     pub(super) unit: Option<NumericUnit>,

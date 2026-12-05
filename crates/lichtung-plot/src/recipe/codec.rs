@@ -83,7 +83,19 @@ macro_rules! signed_integer {
         }
     )+};
 }
-signed_integer!(i32, isize);
+signed_integer!(i8, i16, i32, isize, u8);
+
+impl Codec for usize {
+    fn encode(&self) -> Value {
+        crate::data::ExactInteger::from(*self).encode()
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        crate::data::ExactInteger::decode(item, None)?
+            .to_usize()
+            .ok_or_else(|| invalid("expected a nonnegative integer in the native index range"))
+    }
+}
 
 impl Codec for f64 {
     fn encode(&self) -> Value {
@@ -250,4 +262,13 @@ pub(crate) use {choice, default_field, encode_field, record, retained};
 
 pub(crate) fn array<T: Codec>(values: &[T]) -> Value {
     Value::Array(values.iter().map(Codec::encode).collect::<Array>())
+}
+
+pub(crate) fn array_items(item: &Item) -> Result<impl ExactSizeIterator<Item = &Item>> {
+    let count = item
+        .as_array()
+        .map(toml_edit::Array::len)
+        .or_else(|| item.as_array_of_tables().map(toml_edit::ArrayOfTables::len))
+        .ok_or_else(|| invalid("expected an ordered array of declarations"))?;
+    Ok((0..count).map(move |index| item.get(index).expect("actual array entry")))
 }

@@ -20,7 +20,8 @@ use super::{
     pandas,
 };
 use crate::values::data::{
-    capture_key, PyBooleanValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+    capture_key, PyBooleanValues, PyCategoryValues, PyEstimateStatusBinding, PyNumericValues,
+    PyRawKeyValues,
 };
 
 pub(crate) type Failures = Arc<Mutex<Option<PyErr>>>;
@@ -77,6 +78,17 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
         return Ok(BindingObject::keys(value.native.clone(), false));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, PyEstimateStatusBinding>>() {
+        let values = lichtung_plot::CategoryValues::new(
+            "estimate_status",
+            value.native.statuses().iter().map(|status| match status {
+                lichtung_plot::data::EstimateStatus::Estimated => "estimated",
+                lichtung_plot::data::EstimateStatus::NotEstimable => "not_estimable",
+            }),
+        )
+        .map_err(crate::native_error)?;
+        return Ok(BindingObject::category(values));
     }
     if let Ok(mapping) = value.cast::<PyDict>() {
         let mut fields = Vec::new();

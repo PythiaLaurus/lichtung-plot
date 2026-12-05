@@ -7,12 +7,18 @@ use crate::{
     BooleanValues, CategoryValues, NumericValues, Result,
 };
 
-use super::{codec::invalid, keys::selector_pending, resolve::DataReference, RecipeWarning};
+use super::{
+    codec::{invalid, Codec},
+    keys::selector_pending,
+    resolve::DataReference,
+    RecipeWarning,
+};
 
 pub(crate) struct Capture {
     groups: Vec<Group>,
     names: Vec<String>,
     prefix: String,
+    table_base: Option<String>,
     pub(crate) warnings: Vec<RecipeWarning>,
 }
 
@@ -32,8 +38,10 @@ struct Captured {
 enum Snapshot {
     Numeric(NumericValues),
     Category(CategoryValues),
+    Raw(crate::data::RawKeyValues),
     Boolean(BooleanValues),
     Rows(SourceRows),
+    Status(crate::data::EstimateStatusBinding),
 }
 
 impl Snapshot {
@@ -62,10 +70,15 @@ impl Snapshot {
             (Self::Category(a), Self::Category(b)) => {
                 compare!(a, b, |row| a.key_at(row), |row| b.key_at(row))
             }
+            (Self::Raw(a), Self::Raw(b)) => compare!(a, b, |row| a.get(row), |row| b.get(row)),
             (Self::Boolean(a), Self::Boolean(b)) => {
                 compare!(a, b, |row| a.get(row), |row| b.get(row))
             }
             (Self::Rows(a), Self::Rows(b)) => compare!(a, b, |row| a.get(row), |row| b.get(row)),
+            (Self::Status(a), Self::Status(b)) => {
+                let (a, b) = (a.statuses(), b.statuses());
+                compare!(a, b, |row| a.get(row), |row| b.get(row))
+            }
             _ => Ok(None),
         }
     }
@@ -87,8 +100,20 @@ impl Capture {
             groups: Vec::new(),
             names: Vec::new(),
             prefix: String::new(),
+            table_base: None,
             warnings: Vec::new(),
         }
+    }
+
+    pub(crate) fn table_group<T>(
+        &mut self,
+        base: &str,
+        call: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let previous = self.table_base.replace(base.to_owned());
+        let result = call(self);
+        self.table_base = previous;
+        result
     }
 
     fn name(&mut self, base: &str) -> String {
@@ -128,8 +153,12 @@ impl Capture {
                     return Ok(name);
                 }
             }
-            let base = source.binding_name().unwrap_or("data");
-            let name = self.name(base);
+            let base = source
+                .binding_name()
+                .or(self.table_base.as_deref())
+                .unwrap_or("data")
+                .to_owned();
+            let name = self.name(&base);
             self.groups.push(Group {
                 name: name.clone(),
                 sources: vec![capture],
@@ -235,6 +264,34 @@ impl Capture {
         )
     }
 
+    pub(crate) fn keys(
+        &mut self,
+        values: &crate::data::KeyValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        match values {
+            crate::data::KeyValues::Strings(values) => self.category(values, role, field),
+            crate::data::KeyValues::Raw(values) => {
+                if values.get_source().generation().is_some()
+                    || !values.vector_source().is_identity()
+                {
+                    return Err(invalid(format!(
+                        "{field}: projected key source needs its collection declaration"
+                    )));
+                }
+                self.reference(
+                    values.get_source(),
+                    vec![Snapshot::Raw(values.clone())],
+                    values.name(),
+                    role,
+                    field,
+                    false,
+                )
+            }
+        }
+    }
+
     pub(crate) fn boolean(
         &mut self,
         values: &BooleanValues,
@@ -262,6 +319,21 @@ impl Capture {
             vec![Snapshot::Rows(values.clone())],
             "row_id",
             role,
+            field,
+            false,
+        )
+    }
+
+    pub(crate) fn statuses(
+        &mut self,
+        values: &crate::data::EstimateStatusBinding,
+        field: &str,
+    ) -> Result<Value> {
+        self.reference(
+            values.get_source(),
+            vec![Snapshot::Status(values.clone())],
+            "estimate_status",
+            "estimate_status",
             field,
             false,
         )
@@ -338,4 +410,11 @@ pub(crate) fn group_record(mode: &str, fields: InlineTable) -> Value {
     let mut input = InlineTable::new();
     input.insert(mode, fields.into());
     input.into()
+}
+
+pub(crate) fn portable_key(key: &crate::data::RawKey) -> Result<Value> {
+    if selector_pending(&BindingSelector::Key(key.clone())) {
+        return Err(invalid("original authored key has no portable declaration"));
+    }
+    Ok(key.encode())
 }

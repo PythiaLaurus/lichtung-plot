@@ -308,6 +308,37 @@ impl BindingInput for &crate::data::IntegerValues {
     }
 }
 
+fn status_object<'a>(values: &[crate::data::EstimateStatus]) -> Result<BindingObject<'a>> {
+    let values = CategoryValues::new(
+        "estimate_status",
+        values.iter().map(|status| match status {
+            crate::data::EstimateStatus::Estimated => "estimated",
+            crate::data::EstimateStatus::NotEstimable => "not_estimable",
+        }),
+    )?;
+    Ok(BindingObject::category(values))
+}
+impl BindingInput for &crate::data::EstimateStatusBinding {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        status_object(self.statuses())
+    }
+}
+impl BindingInput for &[crate::data::EstimateStatus] {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        status_object(self)
+    }
+}
+impl BindingInput for &Vec<crate::data::EstimateStatus> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        status_object(self)
+    }
+}
+impl<const N: usize> BindingInput for &[crate::data::EstimateStatus; N] {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        status_object(self.as_slice())
+    }
+}
+
 fn native_variables<'a>(values: &[NumericValues]) -> Result<BindingObject<'a>> {
     let rows = values
         .first()
@@ -944,6 +975,43 @@ impl Column {
                 projection.categories(values, name)
             }
             _ => Err(invalid("categorical role requires actual category keys")),
+        }
+    }
+
+    pub(super) fn key_category(
+        &self,
+        name: &str,
+        projection: &mut KeyProjection,
+    ) -> Result<CategoryValues> {
+        use crate::data::source::collect_source;
+        let keys = match self {
+            Self::Category(_) | Self::Text { .. } => return self.category_values(name, projection),
+            Self::Keys { values, .. } => values.clone(),
+            Self::Numeric(values) => {
+                RawKeyValues::nullable(name, values.iter().map(|value| value.map(RawKey::Float)))?
+            }
+            Self::Boolean(values) => {
+                RawKeyValues::nullable(name, values.iter().map(|value| value.map(RawKey::Boolean)))?
+            }
+            Self::Rows(values) => RawKeyValues::new(
+                name,
+                values.iter().map(|value| RawKey::Integer(value.into())),
+            )?,
+        };
+        if keys
+            .levels()
+            .iter()
+            .all(|key| matches!(key, RawKey::String(_)))
+        {
+            let values = collect_source(keys.iter().map(|key| {
+                Ok(key.map(|key| match key {
+                    RawKey::String(value) => value.clone(),
+                    _ => unreachable!("actual string key column"),
+                }))
+            }))?;
+            CategoryValues::nullable(name, values)
+        } else {
+            projection.categories(&keys, name)
         }
     }
 

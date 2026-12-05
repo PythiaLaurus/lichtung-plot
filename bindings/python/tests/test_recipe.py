@@ -220,3 +220,88 @@ def test_recaptured_fields_keep_compatible_batches_and_actual_labels():
     duplicated = pd.DataFrame([[0., 20., 10, 11], [2., 24., 12, 13]],
                               columns=["time_mm", "mean_value", "unused", "unused"])
     assert list(plot.get_recipe().build({"data": duplicated}).data(DataRole.Y).numeric()) == [20., 24.]
+
+def test_recipe_native_text_numeric_and_independent_point_layer(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.coordinates import TickGeneration
+    from lichtung_plot.text import TextLayout, TextFit
+    from lichtung_plot.formatting import NumericLocale
+
+    x, y = [0., 1., 2., 3.], [2., 3., 2.5, 4.]
+    confidence = [0., 0.25, 0.5, 1.]
+    px, py = [1., 2.], [3.2, 2.8]
+    format = lp.NumericFormat.from_specifier(".1f").copy_with(
+        locale=NumericLocale.named("fr-FR"), suffix=" s"
+    )
+    calls = []
+    def mapper(value):
+        calls.append(value)
+        return 0.2 + 0.8 * value
+    plot = (lp.line(x=x, y=y).size(1000, 720)
+            .title(lp.Text("Observed curve", layout=TextLayout(
+                alignment="start", fit=TextFit.shrink_to(12.0))))
+            .x_tick_generation(TickGeneration.exact_count(4))
+            .x_tick_format(format)
+            .guide_horizontal(2.5, color=Color(25, 130, 100, alpha=0.5), width=1.5)
+            .point_layer(x=px, y=py, color=Color(25, 130, 100, alpha=0.5),
+                         radius=5, alpha=0.6, legend_label="Selected observations")
+            .point_alpha(confidence, continuous=((0., 1.), mapper))
+            .line_alpha(fixed=0.5))
+    called = len(calls)
+    path = tmp_path / "line.toml"
+    recipe = plot.recipe(path)
+    bindings = {"x": x, "y": y, "point_alpha": confidence, "points_x": px, "points_y": py}
+    restored = Recipe.read(path).build(bindings)
+    assert restored.render().encode("svg") == plot.render().encode("svg")
+    assert restored.get_line_alpha().get_fixed() == 0.5
+    assert restored.get_point_alpha().values.get_mapping().get_continuous() == (
+        plot.get_point_alpha().values.get_mapping().get_continuous())
+    assert len(calls) == called
+    with pytest.raises(DataError, match="no declared value"):
+        recipe.build({**bindings, "point_alpha": [0.0, 0.37, 0.5, 1.0]})
+
+    marked = path.read_bytes()
+    plot.x_tick_format(lp.NumericFormat(value_function=lambda _: "custom"))
+    with pytest.raises(DataError, match="callback"):
+        plot.recipe(path)
+    assert path.read_bytes() == marked
+
+
+def test_recipe_facet_and_explicit_status_keep_actual_configuration():
+    import lichtung_plot as lp
+    from lichtung_plot.text import TextLayout
+
+    x, y = [0., 1., 2., 3.], [2., 3., 4., 5.]
+    region = ["west", "west", "east", "east"]
+    p = (lp.line(x=x, y=y).size(1000, 720)
+         .facet_wrap(region, 2).facet_scales("free_x")
+         .x_tick_text_layout(TextLayout(alignment="center")))
+    r = p.get_recipe()
+    actual = r.build({"x": x, "y": y, "facet_wrap": region})
+    assert actual.render().encode("svg") == p.render().encode("svg")
+
+    term, estimates = ["A", "B"], [1., None]
+    statuses = ["estimated", "not_estimable"]
+    p = lp.coefficient(term=term, estimate=estimates).estimate_status(statuses)
+    r = p.get_recipe()
+    actual = r.build({"term": term, "estimate": estimates, "estimate_status": statuses})
+    assert actual.get_estimate_status().statuses == p.get_estimate_status().statuses
+    assert actual.render().encode("svg") == p.render().encode("svg")
+
+def test_recipe_color_domains_and_supplied_histogram_overlay_preserve_geometry():
+    import lichtung_plot as lp
+    from lichtung_plot.scales import ColorDomain, ContinuousColorScale
+
+    x, y, fill = ["a", "b", "a", "b"], ["one", "one", "two", "two"], [-1., 1., None, None]
+    plot = (lp.heatmap(x=x, y=y, fill=fill).size(900, 650)
+            .continuous_color_scale(ContinuousColorScale.diverging(0., domain=ColorDomain(-2., 2.)))
+            .annotations(lp.NumericFormat.from_specifier(".1f"))
+            .heatmap_null_row_annotation("two", "Not available"))
+    r = plot.get_recipe()
+    assert r.build({"x": x, "y": y, "fill": fill}).render().encode("svg") == plot.render().encode("svg")
+
+    samples = [0., 1., 2., 3., 4., 5.]
+    kx, ky = [0., 2.5, 5.], [0.1, 0.2, 0.1]
+    plot = lp.histogram(samples=samples).stat("density").bins(count=5).composite_precomputed_kde(x=kx, y=ky)
+    r = plot.get_recipe()
+    assert r.build({"values": samples, "kde_x": kx, "kde_y": ky}).render().encode("svg") == plot.render().encode("svg")

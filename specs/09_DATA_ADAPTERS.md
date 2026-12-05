@@ -753,3 +753,32 @@ scientific preparation, including local domain and categorical scale
 requirements. It does not resolve a font environment, measure layout or
 publish an image. Rebuilt figures retain their concrete native family and
 use the ordinary native publication and composition terminals.
+
+### Authored Configuration in Recipes
+
+The native declaration codecs retain entire text values, including absent
+content with local appearance, a supplied default layout, semantic
+coordinates, and the actual owner-level text roles. Numeric formats retain
+their complete normalized policy, including locale tokens, grouping, signs,
+field width, exact factor/prefix selection, literal units and explanation
+text. Generated ticks preserve their actual locator branch, coordinate
+space, singleton and cap; exact ticks and category-label selection remain
+separate instructions. Nonportable position and numeric formatting
+callbacks fail extraction at their actual field, before replacing a file.
+
+Color scales retain their actual palette/map and exact or automatic domain
+selection. Supplemental point layers, supplied histogram curves, facets
+and estimate-status bindings use their original input roles and independent
+relationship dimensions. Array indices in a requirement path identify
+actual ordered layer declarations, never observation indices. A point-layer
+role such as `plot.point_layers[0].x` is directly editable.
+
+Theme alpha is an omitted/reset instruction, Fixed is a literal coefficient
+with no binding, and Single retains a one-value input and explicit broadcast.
+Observations, Keyed and Bins retain their actual supply domains, original
+value source and complete key columns or exact bounds. An alpha mapping
+retains the normalized declared policy: linear, logarithmic, threshold,
+categorical or an already-materialized finite continuous table. Restoring
+a materialized table uses exact declared coordinates after clamping and
+rejects unknown coordinates. It never interpolates a new mapping, invokes
+the old application function or derives its inputs from rendered opacity.

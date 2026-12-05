@@ -12,6 +12,7 @@ pub(crate) mod plot_input;
 mod readers;
 pub(crate) mod resolve;
 mod source;
+mod text;
 mod theme;
 
 use std::path::{Path, PathBuf};
