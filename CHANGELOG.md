@@ -30,6 +30,10 @@
   preferences and discovered source identities.
 - Scientific budget refusals retain their data-error classification within
   independent preparation and drawing requests.
+- Ordinary automatic continuous axes add margins to the actual data and mark
+  extents before selecting ticks, avoiding unnecessary empty space and
+  common coincident ticks at the frame corners. Explicit windows and anchored
+  baselines retain their semantics.
 
 ### Changed
 

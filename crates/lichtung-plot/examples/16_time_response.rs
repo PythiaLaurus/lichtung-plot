@@ -53,8 +53,6 @@ fn main() -> lichtung_plot::Result<()> {
     .labels(Labels::raw())
     .theme(gallery::theme()?)
     .size(840, 560)
-    .x_limits(0.0, 24.0)
-    .y_limits(0.2, 1.1)
     .x_tick_generation(TickGeneration::target(6)?)
     .title("The response unfolds over time")
     .subtitle("Distinct dynamics, with the uncertainty kept visible")

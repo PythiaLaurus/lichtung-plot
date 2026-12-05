@@ -14,7 +14,7 @@ pub(crate) enum RangeProvenance {
 /// Automatic range rule; configured/shared provenance suppresses local broadening.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RangePolicy {
-    ContinuousNice,
+    ContinuousMargin,
     AnchoredZero,
     HistogramEdges,
     QqFinite,
@@ -88,7 +88,7 @@ impl AxisSemanticInputs {
 pub(crate) fn range_policies(kind: PlotKind) -> [RangePolicy; 2] {
     match kind {
         PlotKind::Bar | PlotKind::StackedBar | PlotKind::Density => {
-            [RangePolicy::ContinuousNice, RangePolicy::AnchoredZero]
+            [RangePolicy::ContinuousMargin, RangePolicy::AnchoredZero]
         }
         PlotKind::HorizontalBar | PlotKind::StackedHorizontalBar => {
             [RangePolicy::AnchoredZero, RangePolicy::CategorySlots]
@@ -97,7 +97,7 @@ pub(crate) fn range_policies(kind: PlotKind) -> [RangePolicy; 2] {
         PlotKind::Qq => [RangePolicy::QqFinite; 2],
         PlotKind::PointInterval => [RangePolicy::PointIntervalFinite; 2],
         PlotKind::Marginal => [RangePolicy::MarginalSupport; 2],
-        _ => [RangePolicy::ContinuousNice; 2],
+        _ => [RangePolicy::ContinuousMargin; 2],
     }
 }
 

@@ -50,8 +50,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .labels(Labels::raw())
     .theme(gallery::theme()?)
     .size(840, 560)
-    .x_limits(0.0, 12.5)
-    .y_limits(0.0, 80.0)
     .x_tick_generation(TickGeneration::target(6)?)
     .y_tick_generation(TickGeneration::target(5)?)
     .title("Two enzymes, different saturation")

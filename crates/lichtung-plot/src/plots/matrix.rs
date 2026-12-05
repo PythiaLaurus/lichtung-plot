@@ -501,7 +501,7 @@ pub(crate) fn prepare_axes(
             slot,
             space: AxisSpace::Continuous(crate::coordinates::AxisScale::Linear),
         },
-        range_policy: layout::RangePolicy::ContinuousNice,
+        range_policy: layout::RangePolicy::ContinuousMargin,
         base_seed: Some(DisplayExtent { lower, upper }),
         base_provenance: layout::RangeProvenance::Automatic,
         categories: None,

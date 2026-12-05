@@ -717,6 +717,10 @@ center. Exact labels need not be unique; nonempty strings fit whole unless their
 axis TextLayout explicitly admits adaptation. Empty exact labels retain tick/grid
 positions without text baseline/ink/gutter/collision.
 Candidate/final placement share canonical anchor and actual-ink predicate.
+Vertical numeric labels use the same perpendicular text width in candidate
+selection and final measurement, with authored text bounds still in force.
+Their actual footprint determines the gutter; categorical row-width
+preferences do not reflow a fitted numeric label.
 
 From outside, top/left order is title, labels, ticks, stroke; bottom/right from
 panel is stroke, ticks, labels, title. Labels are projected overlays, not a parallel

@@ -337,7 +337,7 @@ impl Layout {
                 if axis.source == TickSource::SUPPLIED {
                     super::RangePolicy::CategorySlots
                 } else {
-                    super::RangePolicy::ContinuousNice
+                    super::RangePolicy::ContinuousMargin
                 },
             )
         })
@@ -571,47 +571,27 @@ impl Axis {
         if let Some(width) = self.assigned_tick_width {
             return Ok(width);
         }
-        if self.source == TickSource::EXACT {
-            let mut width = 1.0 / 1024.0;
-            let eligible = crate::data::source::collect_source(
-                self.ticks
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, tick)| !tick.label.is_empty())
-                    .map(|(index, _)| Ok(index)),
-            )?;
-            let appearance = theme.tick_text_appearance(AxisSide::Left);
-            for &index in &eligible {
-                if !appearance.includes(index, &eligible) {
-                    continue;
-                }
-                let tick = &self.ticks[index];
-                let plan = theme.measure_appearance_text(
-                    &tick.label,
-                    appearance,
-                    PhysicalTextAlignment::End,
-                    "y-axis exact tick label",
-                )?;
-                width = f64::max(width, plan.occupied_size().0.max(plan.fit_width()));
-            }
-            Ok(width)
-        } else {
-            let eligible = crate::data::source::collect_source(
-                self.category_labels.indices(self.ticks.len()).map(Ok),
-            )?;
-            theme.intrinsic_tick_label_width(
-                eligible
-                    .iter()
-                    .copied()
-                    .filter(|&index| {
-                        theme
-                            .tick_text_appearance(AxisSide::Left)
-                            .includes(index, &eligible)
-                    })
-                    .map(|index| self.ticks[index].label.as_str()),
-                panel.height(),
-            )
+        if self.source != TickSource::SUPPLIED {
+            // Numeric source selection measures each vertical label against its
+            // actual cell height with unconstrained perpendicular width. The
+            // final gutter must follow that same complete text request.
+            return Ok(f64::from(u32::MAX));
         }
+        let eligible = crate::data::source::collect_source(
+            self.category_labels.indices(self.ticks.len()).map(Ok),
+        )?;
+        theme.intrinsic_tick_label_width(
+            eligible
+                .iter()
+                .copied()
+                .filter(|&index| {
+                    theme
+                        .tick_text_appearance(AxisSide::Left)
+                        .includes(index, &eligible)
+                })
+                .map(|index| self.ticks[index].label.as_str()),
+            panel.height(),
+        )
     }
 
     #[allow(clippy::too_many_lines)]

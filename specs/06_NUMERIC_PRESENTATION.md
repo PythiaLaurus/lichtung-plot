@@ -456,7 +456,7 @@ x_tick_generation/y_tick_generation use the existing 17 NumericX/15 NumericY gat
 in `crates/lichtung-plot/src/kind.rs`. Each replaces that axis's whole instruction. Any/Heatmap/Matrix
 gain no attachment. Actual categorical axes reject non-Automatic choices before
 fonts; interval scale-kind mismatch rejects. Counts do not change scientific
-limits, transforms, format or nice-range policy.
+limits, transforms, format or automatic display-range policy.
 
 Exact x_ticks/y_ticks have nonempty finite strictly ascending data positions in
 the resolved display domain and retain verbatim source labels, including empty labels.
@@ -493,8 +493,15 @@ allocation and no lossy float conversion of a lattice index.
 Additive first tries requested step, then step times1,2,3,5 by decades, omitting
 exact duplicates. Stop after first finite decade base beyond max absolute domain
 or before next nonfinite base; original midpoint last. No interval subsequences.
-Nice-range broadening separately retains seed5,5% margin and its own grammar;
-these are not generated-count controls.
+Ordinary unanchored automatic linear display windows extend the actual finite
+geometry extent by 5% of its span at each end, before independent tick
+generation. They do not round the data extent to a nice lattice first.
+Constant and extreme ranges retain finite representability checks, and
+automatic ink requirements can extend the window further. Anchored automatic
+range broadening retains its separate seed5 and 5% margin grammar; real zero
+baselines and explicit windows retain their semantics. None of these range
+policies is a generated-count control. An exact or coincident generated tick
+may still occupy a window endpoint.
 
 Forest Automatic intersects integral sources with[-323,308]. With>=2 integrals,
 try full list first, then evenly indexed subsets in descending size up to measured

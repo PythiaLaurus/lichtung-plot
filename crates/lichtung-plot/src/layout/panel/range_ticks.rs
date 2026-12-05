@@ -9,10 +9,23 @@ pub(crate) fn continuous_auto_range(
     limits: Option<(f64, f64)>,
 ) -> Result<(f64, f64), Error> {
     if let Some(limits) = limits {
-        Ok(limits)
-    } else {
-        broaden_nice_range(range, NICE_RANGE_SEED_COUNT, DEFAULT_RANGE_MARGIN_FRACTION)
+        return Ok(limits);
     }
+    if !(range.0.is_finite() && range.1.is_finite()) {
+        return Ok(range);
+    }
+    let lo = range.0.min(range.1);
+    let hi = range.0.max(range.1);
+    // The display window follows the actual geometry. Rounding to a nice
+    // lattice before adding the margin can introduce large empty regions and
+    // put the next locator's first tick exactly on the panel corner.
+    let (lo, hi) = if lo >= hi {
+        nice_range(lo, lo, NICE_RANGE_SEED_COUNT)?
+    } else {
+        (lo, hi)
+    };
+    let padding = relative_padding(lo, hi);
+    Ok((pad_down(lo, padding), pad_up(hi, padding)))
 }
 
 pub(crate) fn anchored_auto_range(
@@ -95,34 +108,8 @@ fn pad_down(value: f64, padding: f64) -> f64 {
     }
 }
 
-fn broaden_nice_range(
-    range: (f64, f64),
-    target_ticks: usize,
-    margin_fraction: f64,
-) -> Result<(f64, f64), Error> {
-    if !(range.0.is_finite() && range.1.is_finite()) {
-        return Ok(range);
-    }
-    let lo = range.0.min(range.1);
-    let hi = range.0.max(range.1);
-    let (nice_min, nice_max) = nice_range(lo, hi, target_ticks)?;
-    let broadened = if lo.total_cmp(&hi).is_eq() {
-        let pad = (nice_max - nice_min).abs() * margin_fraction;
-        (nice_min - pad, nice_max + pad)
-    } else {
-        let margin =
-            ((nice_max - nice_min).abs() * margin_fraction).max((hi - lo) * margin_fraction);
-        (nice_min - margin, nice_max + margin)
-    };
-    if broadened.0.is_finite() && broadened.1.is_finite() && broadened.0 < broadened.1 {
-        Ok(broadened)
-    } else {
-        Ok((lo, hi))
-    }
-}
-
 /// The range owner's snapping grammar is deliberately independent of tick sources.
-pub(crate) fn nice_range(lo: f64, hi: f64, target_ticks: usize) -> Result<(f64, f64), Error> {
+fn nice_range(lo: f64, hi: f64, target_ticks: usize) -> Result<(f64, f64), Error> {
     if !(lo.is_finite() && hi.is_finite()) || lo > hi || target_ticks == 0 {
         return Ok((lo, hi));
     }
@@ -219,5 +206,39 @@ fn snapped_tick_count(lo: f64, hi: f64, step: f64) -> Option<usize> {
         Some(intervals.round() as usize + 1)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_windows_pad_actual_geometry_and_keep_authored_or_anchored_edges() {
+        // Previously snapped to [-20, 80] and padded to [-25, 85].
+        let extent = (-1.8, 70.5);
+        let padding = (extent.1 - extent.0) * DEFAULT_RANGE_MARGIN_FRACTION;
+        assert_eq!(
+            continuous_auto_range(extent, None).unwrap(),
+            (extent.0 - padding, extent.1 + padding)
+        );
+        let limits = (0.0, 80.0);
+        assert_eq!(continuous_auto_range(extent, Some(limits)).unwrap(), limits);
+        assert_eq!(
+            anchored_auto_range((0.0, 70.5), None, 0.0)
+                .unwrap()
+                .0
+                .to_bits(),
+            0.0_f64.to_bits()
+        );
+        for range in [(1.0, 1.0), (0.0, 0.0), (-f64::MAX, f64::MAX)] {
+            let (lo, hi) = continuous_auto_range(range, None).unwrap();
+            assert!(lo.is_finite() && hi.is_finite() && lo < hi);
+            assert!(lo <= range.0 && hi >= range.1);
+        }
+        assert_eq!(
+            continuous_auto_range((-0.0, 0.0), None).unwrap(),
+            continuous_auto_range((0.0, 0.0), None).unwrap()
+        );
     }
 }

@@ -115,7 +115,6 @@ fn main() -> lichtung_plot::Result<()> {
         NumericValues::new("Absorbance at 254 nm (AU)", absorbance),
     )
     .labels(Labels::raw())
-    .x_limits(0.0, 70.0)
     .x_tick_generation(TickGeneration::target(6)?)
     .x_label("Aliquot dissolved carbon (mg C/L)")
     .y_label("Treatment stage")

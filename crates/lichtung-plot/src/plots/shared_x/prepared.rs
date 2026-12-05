@@ -1425,8 +1425,6 @@ fn prepare(
     reference_config: Option<ReferenceAxisConfig<'_>>,
     mut prepared_axes: Option<PreparedAxesOwner>,
 ) -> Result<PreparedAxesOwner, Error> {
-    // Two scalar domain results and their fixed five-sample nice-range seeds.
-
     #[cfg(test)]
     super::AXIS_PREPARATIONS.with(|count| count.set(count.get() + 1));
     macro_rules! marks {

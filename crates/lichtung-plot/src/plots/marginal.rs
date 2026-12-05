@@ -1084,7 +1084,7 @@ pub(crate) fn prepare(
                 lower: 0.0,
                 upper: 1.0,
             },
-            layout::RangePolicy::ContinuousNice,
+            layout::RangePolicy::ContinuousMargin,
             layout::RangeProvenance::Automatic,
             std::sync::OnceLock::from(crate::Text::UNSET),
         )

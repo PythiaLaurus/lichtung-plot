@@ -49,7 +49,7 @@ fn main() -> lichtung_plot::Result<()> {
     let intervals = Plot::point_interval(media.clone(), titers.clone(), titer_bounds.clone())
         .zero_line()
         .labels(Labels::raw())
-        .x_limits(0.0, 85.0)
+        .x_limits(-4.25, 89.25)
         .x_tick_generation(TickGeneration::target(5)?)
         .x_label("After-hold titer (mg/L)")
         .y_label("Medium")
@@ -88,7 +88,7 @@ fn main() -> lichtung_plot::Result<()> {
         )?,
     )
     .labels(Labels::raw())
-    .x_limits(0.0, 85.0)
+    .x_limits(-4.25, 89.25)
     .x_tick_generation(TickGeneration::target(5)?)
     .x_label("Product titer (mg/L)")
     .y_label("Medium")
