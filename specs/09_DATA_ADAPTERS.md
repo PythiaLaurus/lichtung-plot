@@ -669,3 +669,87 @@ anchors and frozen outputs with equivalent peer-language single-page guides.
 Cross-adapter native identity and handoff are exercised by ordinary public-API
 consumers, not dependencies of the Book command. Its production command does not
 depend on the renderer.
+
+## Native Recipe Input Binding
+
+A complete editable recipe records logical input requirements and the original
+selection rule. Observations, validity bitmaps and foreign table objects are
+supplied separately. The core owns `Recipe`, `BindingInfo`, `BindingRequirement`,
+`BindingSource`, `Bindings` and the native role evaluator. `BindingRequirement`
+reports the actual role path, logical value type and related dimensions; it
+does not retain the old number of observations as a new required shape. For
+default-reference chains, each source also reports the dependent roles with
+their ordered `binding_path` and `selectors`. The role path still addresses
+the actual declaration being edited; the chain reports which selections
+produce that input when the defaults are used.
+
+The two Rust adapters implement the core's parameterized input protocol for
+their actual external container types. The marker is inferred from normal
+`recipe.build_with([("data", &frame)])` and `Bindings::bind` calls. A registry
+can contain differently typed vectors, tables and nested named collections.
+Registration does not convert the inputs. A successful build owns its actual
+native values; it retains neither the borrow nor the foreign lookup context.
+Python uses the same evaluator and the existing admitted container bridges.
+
+Each binding has a unique logical name and an optional complete default source:
+a local file or a reference to another declared binding, with an explicit
+selection. Declaration structure and all reference dependencies are validated
+before selecting inputs. Undefined names and cycles fail even when an in-memory
+replacement would otherwise bypass that source. The adopted sources share one
+operation-local read/selection context. An in-memory replacement bypasses the
+entire corresponding default, including paths, format inference, key mapping
+and reading options; no fallback is consulted after a replacement fails.
+Unused registry values need not be converted.
+
+The selection grammar distinguishes original keys, signed logical indices,
+ordered collections, slices, all columns, and numeric-only discovery. Named
+members of a structured object have no implied table axis. Dynamic discovery
+requires a real logical column axis and actual logical numeric types. Direct
+vectors preserve their declared semantic names separately from binding names.
+Automatic binding groups use actual logical-source and capture evidence.
+A later capture of overlapping fields shares the earlier source only when
+their retained native observations and validity agree; conflicting captures
+require independent inputs. Unrelated direct values stay independent.
+A captured verbatim field-label rule follows the eventual selected field
+(`verbatim_label`); renderer tokens and data-derived aliases are generated
+again from the new original identities. The original key's type is part of its identity: an integer key is not a
+positional selection, a tuple is one complete key, and an unresolved key
+cannot silently become another field. Portable keys preserve exact integer
+and temporal values and finite binary64 keys. A missing portable key is an
+explicit unresolved declaration rather than a guessed column.
+
+The six local readers are ordinary internal core dependencies. CSV and TSV
+retain original text tokens, with the declared delimiter, encoding, header,
+schema and missing-token policy. Each actual consuming role interprets the
+tokens independently, respecting declared binary32 precision for numeric
+interpretation. JSON uses explicit members and logical vector/rectangle
+shape; repeated object members are rejected. Integer tokens retain exact
+record identities, including integer zero written with a negative sign,
+while numeric consumption retains that sign. NPY and NPZ preserve the admitted
+array rank, dtype, logical coordinate order and declared byte order; NPZ
+members remain independently shaped and are selected by their real member
+keys. Parquet supplies actual schema, nullable primitive values, dictionary
+identities and exact supported temporal values; only adopted fields are
+decoded. Local sources are resolved when used, with explicit format taking
+precedence over suffix selection. The renderer has no network reader.
+
+`key_map` is an optional property of an adopted file source. It resolves
+logical keys against actual file keys or positions simultaneously, preserving
+the real column order and dtype. Repeated mappings of one actual field and
+ambiguous key lookups fail. Referenced objects, explicit inner selectors and
+in-memory replacements all use the same original-selector protocol.
+
+`get_recipe` captures a declaration independently of rendering. `recipe(path)`
+writes it atomically and returns that same declaration. `Recipe.read(path)`
+accepts a real local TOML document without reading its data sources or resolving
+fonts. `rename_binding`, `set_selector`, `set_binding_source` and `add_binding`
+modify only the declaration, validating references before installation.
+Writing to another directory retains the base of fixed relative paths and
+fixed relative template prefixes; a path whose base depends on a leading
+variable expression retains that expression. No variable must exist merely
+to read, edit, or write the recipe.
+`Recipe.check` evaluates the used bindings and the actual font-independent
+scientific preparation, including local domain and categorical scale
+requirements. It does not resolve a font environment, measure layout or
+publish an image. Rebuilt figures retain their concrete native family and
+use the ordinary native publication and composition terminals.

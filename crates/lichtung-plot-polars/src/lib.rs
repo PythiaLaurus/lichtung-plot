@@ -27,6 +27,9 @@ mod input;
 mod layers;
 mod numeric;
 mod projection;
+mod recipe_input;
+#[doc(hidden)]
+pub use recipe_input::{recipe_column, PolarsBinding};
 mod provenance;
 mod significance;
 mod snapshot;

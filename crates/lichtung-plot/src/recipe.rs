@@ -1,10 +1,28 @@
 //! Portable native declarations stored in versioned TOML documents.
 //! Reading and extracting declarations never prepares a rendered scene.
 
-mod codec;
+mod bindings;
+pub(crate) mod capture;
+pub(crate) mod codec;
+pub(crate) mod declaration;
+mod document;
+pub(crate) mod figure;
+mod keys;
+pub(crate) mod plot_input;
+mod readers;
+pub(crate) mod resolve;
+mod source;
 mod theme;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub use crate::data::BindingSelector;
+pub use bindings::{
+    BindingArguments, BindingColumnType, BindingField, BindingInput, BindingObject, Bindings,
+};
+pub use declaration::{BindingRequirement, BindingValueType};
+pub use figure::RecipeFigure;
+pub use source::{BindingSource, BindingSourceInput};
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
@@ -13,7 +31,7 @@ use crate::{
     Result, Theme,
 };
 
-use codec::{invalid, table, Codec};
+use codec::{invalid, Codec};
 
 /// Initial stable recipe grammar version. Compatible declaration additions
 /// do not depend on the package's patch version.
@@ -26,6 +44,60 @@ pub const RECIPE_VERSION: &str = "0.3.0";
 #[derive(Debug, Clone)]
 pub struct Recipe {
     document: DocumentMut,
+    base: PathBuf,
+    bindings: Vec<BindingInfo>,
+    warnings: Vec<RecipeWarning>,
+}
+
+/// One logical source and the actual declarations consuming it.
+#[derive(Debug, Clone)]
+pub struct BindingInfo {
+    name: String,
+    source: Option<BindingSource>,
+    requirements: Vec<BindingRequirement>,
+}
+impl BindingInfo {
+    /// Logical binding name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// Authored default source, if any.
+    pub fn source(&self) -> Option<&BindingSource> {
+        self.source.as_ref()
+    }
+    /// Actual role requirements across the document.
+    pub fn requirements(&self) -> &[BindingRequirement] {
+        &self.requirements
+    }
+}
+
+/// A recoverable unresolved original key in a declaration.
+#[derive(Debug, Clone)]
+pub struct RecipeWarning {
+    field: String,
+    binding: String,
+    reason: String,
+}
+impl RecipeWarning {
+    pub(crate) fn new(field: &str, binding: &str, reason: &str) -> Self {
+        Self {
+            field: field.to_owned(),
+            binding: binding.to_owned(),
+            reason: reason.to_owned(),
+        }
+    }
+    /// Actual authored field.
+    pub fn field(&self) -> &str {
+        &self.field
+    }
+    /// Logical binding consuming the original key.
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+    /// Reason the key is still required.
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
 }
 
 impl Recipe {
@@ -36,7 +108,12 @@ impl Recipe {
             unreachable!("complete theme table")
         };
         document["theme"] = Item::Table(section(value));
-        Self { document }
+        Self {
+            document,
+            base: PathBuf::new(),
+            bindings: Vec::new(),
+            warnings: Vec::new(),
+        }
     }
 
     /// Read a versioned recipe from a real local TOML file.
@@ -53,28 +130,20 @@ impl Recipe {
             let document = source
                 .parse::<DocumentMut>()
                 .map_err(|error| invalid(format!("recipe {}: {error}", path.display())))?;
-            let recipe = Self { document };
-            recipe
-                .validate()
+            let (bindings, warnings) = Self::inventory(&document)
                 .map_err(|error| error.with_prefix(&format!("recipe {}", path.display())))?;
-            Ok(recipe)
+            let absolute = std::path::absolute(path)?;
+            let base = absolute
+                .parent()
+                .ok_or_else(|| invalid("recipe path has no directory"))?
+                .to_owned();
+            Ok(Self {
+                document,
+                base,
+                bindings,
+                warnings,
+            })
         })
-    }
-
-    fn validate(&self) -> Result<()> {
-        let root = self.document.as_item();
-        let fields = table(root, &["recipe_version", "theme"])?;
-        let version = fields
-            .get("recipe_version")
-            .and_then(Item::as_str)
-            .ok_or_else(|| invalid("missing recipe_version"))?;
-        if version != RECIPE_VERSION {
-            return Err(invalid(format!(
-                "recipe_version must be {RECIPE_VERSION:?}, got {version:?}"
-            )));
-        }
-        self.theme()?;
-        Ok(())
     }
 
     /// Restore the independent Theme declaration. No construction context
@@ -101,8 +170,9 @@ impl Recipe {
         operation::run(options, || self.write_document(path.as_ref()))
     }
 
-    fn write_document(&self, path: &Path) -> Result<()> {
-        let source = self.document.to_string();
+    pub(crate) fn write_document(&self, path: &Path) -> Result<()> {
+        let document = self.document_for_path(path)?;
+        let source = document.to_string();
         operation::checkpoint()?;
         crate::orchestrator::write_atomic(path, source.as_bytes())
     }

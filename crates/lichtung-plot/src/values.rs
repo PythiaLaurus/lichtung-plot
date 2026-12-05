@@ -145,6 +145,11 @@ pub struct NumericValues {
 }
 
 impl NumericValues {
+    pub(crate) fn with_value_name(mut self, name: &str) -> Self {
+        self.name = Arc::from(name);
+        self.field_key = None;
+        self
+    }
     /// Construct complete numeric values.
     #[must_use]
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = f64>) -> Self {
@@ -765,6 +770,11 @@ pub struct BooleanValues {
 }
 
 impl BooleanValues {
+    pub(crate) fn with_value_name(mut self, name: &str) -> Self {
+        self.name = Arc::from(name);
+        self.field_key = None;
+        self
+    }
     /// Construct complete Boolean values.
     #[must_use]
     pub fn new(name: impl Into<String>, values: impl IntoIterator<Item = bool>) -> Self {

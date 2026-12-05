@@ -30,6 +30,22 @@ macro_rules! scratch {
                 match self { $(Self::$variant(values) => Box::new(values.view())),+ }
             }
 
+            pub(super) fn recipe_vector<'a>(&self,name:&str)->PyResult<lichtung_plot::recipe::BindingObject<'a>> {
+                use lichtung_plot::recipe::{BindingColumnType,BindingObject};
+                use nd::binding::ArrayElement;
+                match self {
+                    $(Self::$variant(values)=>{
+                        if values.ncols()!=1 {return Err(crate::data_error("recipe vector requires one logical column"));}
+                        let dtype=if <$ty as ArrayElement>::NUMERIC {BindingColumnType::Numeric}
+                            else if <$ty as ArrayElement>::CATEGORY{BindingColumnType::Category}
+                            else {BindingColumnType::Boolean};
+                        let keys=lichtung_plot::data::RawKeyValues::nullable(name,values.iter().map(ArrayElement::recipe_key))
+                            .map_err(crate::native_error)?;
+                        Ok(BindingObject::typed_keys(keys,dtype))
+                    }),+
+                }
+            }
+
             pub(super) fn shape(&self) -> (usize, usize) {
                 match self { $(Self::$variant(values) => values.dim()),+ }
             }

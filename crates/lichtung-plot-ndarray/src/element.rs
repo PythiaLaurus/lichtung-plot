@@ -112,6 +112,8 @@ pub trait ArrayElement: sealed::Sealed + std::fmt::Debug {
     fn id(&self) -> Option<usize> {
         None
     }
+    #[doc(hidden)]
+    fn recipe_key(&self) -> Option<crate::data::RawKey>;
 }
 
 macro_rules! source_numeric {
@@ -121,6 +123,7 @@ macro_rules! source_numeric {
             const ID: bool = true;
             fn numeric(&self) -> Option<f64> { self.to_f64() }
             fn id(&self) -> Option<usize> { self.to_usize() }
+            fn recipe_key(&self)->Option<crate::data::RawKey>{Some(crate::data::RawKey::Integer((*self).into()))}
         }
     )+};
 }
@@ -130,6 +133,7 @@ macro_rules! source_float {
         impl ArrayElement for $ty {
             const NUMERIC: bool = true;
             fn numeric(&self) -> Option<f64> { self.to_f64() }
+            fn recipe_key(&self)->Option<crate::data::RawKey>{Some(crate::data::RawKey::Float(f64::from(*self)))}
         }
     )+};
 }
@@ -139,17 +143,26 @@ impl ArrayElement for bool {
     fn boolean(&self) -> Option<bool> {
         Some(*self)
     }
+    fn recipe_key(&self) -> Option<crate::data::RawKey> {
+        Some(crate::data::RawKey::Boolean(*self))
+    }
 }
 impl ArrayElement for String {
     const CATEGORY: bool = true;
     fn category(&self) -> Option<&str> {
         Some(self)
     }
+    fn recipe_key(&self) -> Option<crate::data::RawKey> {
+        Some(crate::data::RawKey::String(self.clone()))
+    }
 }
 impl ArrayElement for &str {
     const CATEGORY: bool = true;
     fn category(&self) -> Option<&str> {
         Some(self)
+    }
+    fn recipe_key(&self) -> Option<crate::data::RawKey> {
+        Some(crate::data::RawKey::String(self.to_string()))
     }
 }
 impl<T: ArrayElement> ArrayElement for Option<T>
@@ -171,5 +184,8 @@ where
     }
     fn id(&self) -> Option<usize> {
         self.as_ref().and_then(ArrayElement::id)
+    }
+    fn recipe_key(&self) -> Option<crate::data::RawKey> {
+        self.as_ref().and_then(ArrayElement::recipe_key)
     }
 }

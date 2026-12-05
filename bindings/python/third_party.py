@@ -89,6 +89,38 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
                     raise ValueError(f"unverified registry notice: {key}/{relative}")
                 add(data, f"{key[0]} {key[1]} / {relative}", [key])
                 found = True
+        if key == ("flatbuffers", "25.12.19"):
+            # Published Rust archive omits Google's repository-root LICENSE.
+            # Retain that exact upstream text and every packaged Rust header.
+            vcs = json.loads((root / ".cargo_vcs_info.json").read_text())
+            if vcs["git"]["sha1"] != "7e163021e59cca4f8e1e35a7c828b5c6b7915953":
+                raise ValueError("review FlatBuffers license supplement")
+            upstream = (project / "licenses/upstream/flatbuffers-25.12.19-LICENSE").read_bytes()
+            if digest(upstream) != "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30":
+                raise ValueError("unverified FlatBuffers upstream license")
+            add(upstream, "flatbuffers 25.12.19 / upstream LICENSE at 7e163021e59cca4f8e1e35a7c828b5c6b7915953", [key])
+            with tarfile.open(cached) as archive:
+                for path in sorted(root.rglob("*.rs")):
+                    relative = path.relative_to(root).as_posix()
+                    original = archive.extractfile(f"{key[0]}-{key[1]}/{relative}")
+                    data = path.read_bytes()
+                    if original is None or data != original.read():
+                        raise ValueError(f"unverified FlatBuffers source: {relative}")
+                    if data.startswith(b"/*\n * Copyright"):
+                        end = data.index(b"*/") + 2
+                        add(data[:end] + b"\n", f"flatbuffers 25.12.19 / {relative} original license header", [key])
+            found = True
+        elif key == ("npyz", "0.9.1"):
+            # The pinned release states its two original copyrights and MIT
+            # grant in the packaged README, rather than in a standalone file.
+            with tarfile.open(cached) as archive:
+                original = archive.extractfile("npyz-0.9.1/README.md")
+                data = (root / "README.md").read_bytes()
+                if original is None or data != original.read():
+                    raise ValueError("unverified npyz original attribution")
+                start = data.index(b"## License\n")
+                add(data[start:], "npyz 0.9.1 / README.md License section", [key])
+            found = True
         if not found:
             raise ValueError(f"no packaged legal text for {key}")
 
@@ -149,6 +181,8 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
         "Text bodies are deduplicated only by their full SHA256, not by license name.",
         "Canonical terms supplement, never replace, the original attribution files.",
         "polars-arrow's MIT text is supplemented from the same Polars source commit.",
+        "FlatBuffers retains its pinned upstream LICENSE and packaged source notices.",
+        "npyz retains the two original copyright notices in its packaged README.",
         "See RUST-LIBRARY-LICENSE.html for Rust's complete standard-library notices.",
         "No Python providers, system fonts or system dynamic libraries are bundled.",
         "",

@@ -1,0 +1,1061 @@
+//! The closed native family input declarations. Scientific values themselves
+//! stay in their independently supplied bindings.
+
+use toml_edit::{InlineTable, Item, Value};
+
+use crate::{
+    data::AxisValues,
+    input::{HistogramInput, PlotInput, RaincloudInput},
+    plots::{
+        BarInput, CoefficientInput, DumbbellEndpoints, HistogramGeometry, PlotKind,
+        RaincloudGeometry,
+    },
+    scales::ColorSource,
+    spec::{Bootstrap, Bounds, ErrorBar, ErrorBarKind, HistogramKde, HistogramStat},
+    Result,
+};
+
+use super::{
+    capture::{group_record, Capture},
+    codec::{choice, field, invalid, table, Codec},
+    declaration::{BindingRequirement, BindingValueType, Group},
+    resolve::Resolver,
+};
+
+pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInput>>;
+
+use BindingValueType::{Category, Numeric, NumericVariables};
+
+choice!(HistogramStat {Count=>"count",Probability=>"probability",Density=>"density"});
+
+fn required<'a>(item: &'a dyn toml_edit::TableLike, name: &str) -> Result<&'a Item> {
+    item.get(name)
+        .ok_or_else(|| invalid(format!("missing input field {name:?}")))
+}
+
+fn numeric_bounds(
+    lower: &BindingRequirement,
+    upper: &BindingRequirement,
+    resolver: &mut Resolver<'_>,
+) -> Result<Bounds> {
+    Ok(Bounds::new(
+        lower.numeric(resolver)?,
+        upper.numeric(resolver)?,
+    ))
+}
+
+fn optional_bounds(
+    group: &mut Group<'_, '_>,
+) -> Result<Option<(BindingRequirement, BindingRequirement)>> {
+    let lower = group.optional("lower", Numeric)?;
+    let upper = group.optional("upper", Numeric)?;
+    match (lower, upper) {
+        (None, None) => Ok(None),
+        (Some(lower), Some(upper)) => Ok(Some((lower, upper))),
+        _ => Err(invalid("lower and upper must be supplied together")),
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "closed family and input-mode dispatch with actual native constructors"
+)]
+pub(crate) fn read(
+    input: &Item,
+    kind: PlotKind,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    let input = input
+        .as_table_like()
+        .ok_or_else(|| invalid("plot.input must be a table with one actual input mode"))?;
+    if input.len() != 1 {
+        return Err(invalid("exactly one plot input mode is required"));
+    }
+    let (mode, item) = input.iter().next().expect("one mode");
+    let prefix = format!("{path}.input.{mode}");
+    let domain = format!("{path}.rows");
+    macro_rules! group {
+        ($allowed:expr) => {
+            Group::new(item, $allowed, &prefix, &domain, fallback, requirements)
+        };
+    }
+
+    macro_rules! simple {
+        ($variant:ident,$($name:ident : $type:ident => $read:ident),+ $(,)?)=>{
+            {
+                let mut group=group!(&[$(stringify!($name)),+])?;
+                $(let $name=group.required(stringify!($name),$type)?;)+
+                Ok(Box::new(move |resolver|Ok(PlotInput::$variant {$($name:$name.$read(resolver)?,)+})))
+            }
+        };
+    }
+    match (kind, mode) {
+        (PlotKind::Scatter, "xy") => simple!(Scatter,x:Numeric=>numeric,y:Numeric=>numeric),
+        (PlotKind::Regression, "xy") => simple!(Regression,x:Numeric=>numeric,y:Numeric=>numeric),
+        (PlotKind::Marginal, "xy") => simple!(Marginal,x:Numeric=>numeric,y:Numeric=>numeric),
+        (PlotKind::Density, "samples") => simple!(Density,values:Numeric=>numeric),
+        (PlotKind::Qq, "samples") => simple!(Qq,values:Numeric=>numeric),
+        (PlotKind::Boxplot, "samples") => {
+            simple!(Boxplot,category:Category=>category,value:Numeric=>numeric)
+        }
+        (PlotKind::Violin, "samples") => {
+            simple!(Violin,category:Category=>category,value:Numeric=>numeric)
+        }
+        (PlotKind::Heatmap, "cells") => {
+            simple!(Heatmap,x:Category=>category,y:Category=>category,fill:Numeric=>numeric)
+        }
+        (PlotKind::StackedBar, "estimates") => {
+            simple!(StackedBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
+        }
+        (PlotKind::StackedHorizontalBar, "estimates") => {
+            simple!(StackedHorizontalBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
+        }
+        (PlotKind::Line | PlotKind::Trajectory, "xy") => {
+            let mut group = group!(&["x", "y", "x_type", "group"])?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let categorical = match x_type.as_str() {
+                "numeric" => false,
+                "category" => true,
+                _ => return Err(invalid("x_type must be numeric or category")),
+            };
+            let x = group.required("x", if categorical { Category } else { Numeric })?;
+            let y = group.required("y", Numeric)?;
+            let groups = if kind == PlotKind::Trajectory {
+                Some(group.required("group", Category)?)
+            } else {
+                if group.fields.contains_key("group") {
+                    return Err(invalid("ordinary Line configures group on the plot"));
+                }
+                None
+            };
+            Ok(Box::new(move |resolver| {
+                let x = if categorical {
+                    AxisValues::Category(x.category(resolver)?)
+                } else {
+                    AxisValues::Numeric(x.numeric(resolver)?)
+                };
+                let y = y.numeric(resolver)?;
+                Ok(if let Some(group) = groups {
+                    PlotInput::Trajectory {
+                        x,
+                        y,
+                        group: group.category(resolver)?,
+                    }
+                } else {
+                    PlotInput::Line { x, y }
+                })
+            }))
+        }
+        (PlotKind::LinePath, "xy") => {
+            let mut group = group!(&["x", "y", "group"])?;
+            let x = group.required("x", Numeric)?;
+            let y = group.required("y", Numeric)?;
+            let group = group.optional("group", Category)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::LinePath {
+                    x: x.numeric(resolver)?,
+                    y: y.numeric(resolver)?,
+                    group: group
+                        .as_ref()
+                        .map(|value| value.category(resolver))
+                        .transpose()?,
+                })
+            }))
+        }
+        (
+            PlotKind::PointInterval
+            | PlotKind::Forest
+            | PlotKind::Coefficient
+            | PlotKind::Interaction,
+            "intervals" | "estimates",
+        ) => {
+            let label = match kind {
+                PlotKind::PointInterval => "category",
+                PlotKind::Interaction => "condition",
+                _ => "term",
+            };
+            let mut allowed = vec![label, "estimate", "lower", "upper"];
+            if kind == PlotKind::Interaction {
+                allowed.push("group");
+            }
+            if kind == PlotKind::Forest {
+                allowed.push("reference");
+            }
+            let mut group = group!(&allowed)?;
+            let category = group.required(label, Category)?;
+            let estimate = group.required("estimate", Numeric)?;
+            let bounds = optional_bounds(&mut group)?;
+            if kind != PlotKind::Coefficient && bounds.is_none() {
+                return Err(invalid("interval input requires lower and upper"));
+            }
+            let reference: f64 = if kind == PlotKind::Forest {
+                field(group.fields, "reference", Some(0.0))?
+            } else {
+                0.0
+            };
+            let groups = if kind == PlotKind::Interaction {
+                Some(group.required("group", Category)?)
+            } else {
+                None
+            };
+            Ok(Box::new(move |resolver| {
+                let category = category.category(resolver)?;
+                let estimate = estimate.numeric(resolver)?;
+                let bounds = bounds
+                    .map(|(lower, upper)| numeric_bounds(&lower, &upper, resolver))
+                    .transpose()?;
+                Ok(match kind {
+                    PlotKind::PointInterval => PlotInput::PointInterval {
+                        category,
+                        estimate,
+                        bounds: bounds.expect("required bounds"),
+                    },
+                    PlotKind::Forest => PlotInput::Forest {
+                        term: category,
+                        estimate,
+                        bounds: bounds.expect("required bounds"),
+                        reference,
+                    },
+                    PlotKind::Coefficient => {
+                        let input = bounds.map_or_else(
+                            || CoefficientInput::estimates(estimate.clone()),
+                            |bounds| {
+                                CoefficientInput::estimates_with_intervals(estimate.clone(), bounds)
+                            },
+                        );
+                        PlotInput::Coefficient {
+                            term: category,
+                            input,
+                        }
+                    }
+                    PlotKind::Interaction => PlotInput::Interaction {
+                        condition: category,
+                        estimate,
+                        bounds: bounds.expect("required bounds"),
+                        group: groups.expect("required group").category(resolver)?,
+                    },
+                    _ => unreachable!("interval kind"),
+                })
+            }))
+        }
+        (PlotKind::Dumbbell, "endpoints") => {
+            let mut group = group!(&[
+                "category",
+                "left",
+                "right",
+                "left_label",
+                "left_color",
+                "right_label",
+                "right_color"
+            ])?;
+            let category = group.required("category", Category)?;
+            let left = group.required("left", Numeric)?;
+            let right = group.required("right", Numeric)?;
+            let endpoints = DumbbellEndpoints::new(
+                field::<String>(group.fields, "left_label", None)?,
+                field(group.fields, "left_color", None)?,
+                field::<String>(group.fields, "right_label", None)?,
+                field(group.fields, "right_color", None)?,
+            )?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Dumbbell {
+                    category: category.category(resolver)?,
+                    left: left.numeric(resolver)?,
+                    right: right.numeric(resolver)?,
+                    endpoints,
+                })
+            }))
+        }
+        (PlotKind::Bar | PlotKind::HorizontalBar, "samples" | "estimates") => {
+            let samples = mode == "samples";
+            let mut allowed = vec!["category", "value"];
+            if samples {
+                allowed.extend(["error_bar", "units"]);
+            } else {
+                allowed.extend(["lower", "upper"]);
+            }
+            let mut group = group!(&allowed)?;
+            let category = group.required("category", Category)?;
+            let value = group.required("value", Numeric)?;
+            let bounds = optional_bounds(&mut group)?;
+            let error_bar = if samples {
+                Some(field(group.fields, "error_bar", Some(ErrorBar::default()))?)
+            } else {
+                None
+            };
+            let units = group.optional("units", Category)?;
+            Ok(Box::new(move |resolver| {
+                let values = value.numeric(resolver)?;
+                let input = if let Some(mut error_bar) = error_bar {
+                    if let Some(units) = units {
+                        if let ErrorBarKind::ConfidenceInterval(spec) = &mut error_bar.0 {
+                            if let crate::spec::ConfidenceIntervalAlgorithm::Bootstrap(bootstrap) =
+                                &mut spec.algorithm
+                            {
+                                *bootstrap = bootstrap.clone().units(units.category(resolver)?);
+                            } else {
+                                return Err(invalid("sampling units require bootstrap"));
+                            }
+                        } else {
+                            return Err(invalid("sampling units require bootstrap"));
+                        }
+                    }
+                    BarInput::samples(values).error_bar(error_bar).into()
+                } else if let Some((lower, upper)) = bounds {
+                    BarInput::estimates_with_error_bars(
+                        values,
+                        numeric_bounds(&lower, &upper, resolver)?,
+                    )
+                } else {
+                    BarInput::estimates(values)
+                };
+                let category = category.category(resolver)?;
+                Ok(if kind == PlotKind::Bar {
+                    PlotInput::Bar { category, input }
+                } else {
+                    PlotInput::HorizontalBar { category, input }
+                })
+            }))
+        }
+        (PlotKind::Histogram, "samples") => {
+            let mut group = group!(&["values"])?;
+            let values = group.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Histogram {
+                    input: HistogramInput::samples(values.numeric(resolver)?),
+                })
+            }))
+        }
+        (PlotKind::Histogram, "geometry") => {
+            read_histogram_geometry(item, &prefix, fallback, requirements)
+        }
+        (PlotKind::Raincloud, "samples") => {
+            let mut group = group!(&["category", "values"])?;
+            let category = group.required("category", Category)?;
+            let values = group.required("values", Numeric)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Raincloud {
+                    input: RaincloudInput::samples(
+                        category.category(resolver)?,
+                        values.numeric(resolver)?,
+                    ),
+                })
+            }))
+        }
+        (PlotKind::Raincloud, "geometry") => {
+            read_raincloud_geometry(item, &prefix, fallback, requirements)
+        }
+        (PlotKind::Matrix, "columns") => {
+            let mut group = group!(&["variables"])?;
+            let variables = group.required("variables", NumericVariables)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Matrix {
+                    variables: crate::data::VariableValues::from_columns(
+                        variables.variables(resolver)?,
+                    ),
+                })
+            }))
+        }
+        (PlotKind::Beeswarm, "samples") => {
+            let mut group = group!(&["category", "value", "color", "fixed_color"])?;
+            let category = group.required("category", Category)?;
+            let value = group.required("value", Numeric)?;
+            let color = group.optional("color", Numeric)?;
+            let fixed_color: Option<crate::Color> = field(group.fields, "fixed_color", Some(None))?;
+            if color.is_some() && fixed_color.is_some() {
+                return Err(invalid("color sources are mutually exclusive"));
+            }
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Beeswarm {
+                    category: category.category(resolver)?,
+                    value: value.numeric(resolver)?,
+                    color: if let Some(color) = color {
+                        Some(ColorSource::Numeric(color.numeric(resolver)?))
+                    } else {
+                        fixed_color.map(ColorSource::Fixed)
+                    },
+                })
+            }))
+        }
+        (PlotKind::Waterfall, "deltas") => {
+            let mut group = group!(&["labels", "deltas", "base"])?;
+            let labels = group.required("labels", Category)?;
+            let deltas = group.required("deltas", Numeric)?;
+            let base = field(group.fields, "base", Some(0.0))?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Waterfall {
+                    labels: labels.category(resolver)?,
+                    deltas: deltas.numeric(resolver)?,
+                    base,
+                })
+            }))
+        }
+        _ => Err(invalid(format!(
+            "{} has no input mode {mode:?}",
+            kind.name()
+        ))),
+    }
+}
+
+impl Codec for ErrorBar {
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        let kind = match self.kind() {
+            ErrorBarKind::Hidden => "hidden",
+            ErrorBarKind::StandardDeviation(value) => {
+                fields.insert("scale", value.get_scale().encode());
+                "standard_deviation"
+            }
+            ErrorBarKind::StandardError(value) => {
+                fields.insert("scale", value.get_scale().encode());
+                "standard_error"
+            }
+            ErrorBarKind::PercentileInterval(value) => {
+                fields.insert("level", value.get_level().encode());
+                "percentile_interval"
+            }
+            ErrorBarKind::ConfidenceInterval(value) => {
+                fields.insert("level", value.get_level().encode());
+                if let Some(bootstrap) = value.get_bootstrap() {
+                    fields.insert("algorithm", Value::from("bootstrap"));
+                    fields.insert(
+                        "resamples",
+                        crate::data::ExactInteger::from(bootstrap.get_resamples()).encode(),
+                    );
+                    fields.insert(
+                        "seed",
+                        crate::data::ExactInteger::from(bootstrap.get_seed()).encode(),
+                    );
+                } else {
+                    fields.insert("algorithm", Value::from("student_t"));
+                }
+                "confidence_interval"
+            }
+        };
+        fields.insert("kind", Value::from(kind));
+        fields.into()
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(
+            item,
+            &["kind", "scale", "level", "algorithm", "resamples", "seed"],
+        )?;
+        let kind: String = field(fields, "kind", None)?;
+        Ok(match kind.as_str() {
+            "hidden" => {
+                table(item, &["kind"])?;
+                Self::hidden()
+            }
+            "standard_deviation" => {
+                table(item, &["kind", "scale"])?;
+                Self::standard_deviation()
+                    .scale(field(fields, "scale", Some(1.0))?)?
+                    .into()
+            }
+            "standard_error" => {
+                table(item, &["kind", "scale"])?;
+                Self::standard_error()
+                    .scale(field(fields, "scale", Some(1.0))?)?
+                    .into()
+            }
+            "percentile_interval" => {
+                table(item, &["kind", "level"])?;
+                Self::percentile_interval()
+                    .level(field(fields, "level", Some(0.95))?)?
+                    .into()
+            }
+            "confidence_interval" => {
+                let spec =
+                    Self::confidence_interval().level(field(fields, "level", Some(0.95))?)?;
+                let algorithm: String = field(fields, "algorithm", Some("bootstrap".to_owned()))?;
+                match algorithm.as_str() {
+                    "student_t" => {
+                        table(item, &["kind", "level", "algorithm"])?;
+                        spec.student_t().into()
+                    }
+                    "bootstrap" => {
+                        let resamples: crate::data::ExactInteger =
+                            field(fields, "resamples", Some(1000_u32.into()))?;
+                        let seed: crate::data::ExactInteger =
+                            field(fields, "seed", Some(0_u32.into()))?;
+                        spec.bootstrap(
+                            Bootstrap::new()
+                                .resamples(
+                                    resamples.to_usize().ok_or_else(|| {
+                                        invalid("invalid bootstrap resample count")
+                                    })?,
+                                )?
+                                .seed(
+                                    seed.to_u128()
+                                        .and_then(|value| u64::try_from(value).ok())
+                                        .ok_or_else(|| invalid("invalid bootstrap seed"))?,
+                                ),
+                        )
+                        .into()
+                    }
+                    _ => return Err(invalid("unknown confidence interval algorithm")),
+                }
+            }
+            _ => return Err(invalid("unknown error bar kind")),
+        })
+    }
+}
+
+fn read_histogram_geometry(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    let fields = table(
+        item,
+        &["bins", "kde", "rug", "value_dimension", "height_dimension"],
+    )?;
+    let mut bins = Group::new(
+        required(fields, "bins")?,
+        &["lower", "upper", "height", "stat"],
+        format!("{path}.bins"),
+        format!("{path}.bins.rows"),
+        fallback,
+        requirements,
+    )?;
+    let lower = bins.required("lower", Numeric)?;
+    let upper = bins.required("upper", Numeric)?;
+    let height = bins.required("height", Numeric)?;
+    let stat = field(bins.fields, "stat", Some(HistogramStat::Count))?;
+    let kde = if let Some(kde) = fields.get("kde") {
+        let mut group = Group::new(
+            kde,
+            &["x", "density"],
+            format!("{path}.kde"),
+            format!("{path}.kde.rows"),
+            fallback,
+            requirements,
+        )?;
+        Some((
+            group.required("x", Numeric)?,
+            group.required("density", Numeric)?,
+        ))
+    } else {
+        None
+    };
+    let rug = if let Some(rug) = fields.get("rug") {
+        let mut group = Group::new(
+            rug,
+            &["x", "baseline", "top"],
+            format!("{path}.rug"),
+            format!("{path}.rug.rows"),
+            fallback,
+            requirements,
+        )?;
+        Some((
+            group.required("x", Numeric)?,
+            group.required("baseline", Numeric)?,
+            group.required("top", Numeric)?,
+        ))
+    } else {
+        None
+    };
+    let value_dimension: Option<String> = field(fields, "value_dimension", Some(None))?;
+    let height_dimension: Option<String> = field(fields, "height_dimension", Some(None))?;
+    Ok(Box::new(move |resolver| {
+        let mut geometry = HistogramGeometry::bins(
+            lower.numeric(resolver)?,
+            upper.numeric(resolver)?,
+            height.numeric(resolver)?,
+            stat,
+        );
+        if let Some((x, density)) = kde {
+            geometry = geometry.kde(x.numeric(resolver)?, density.numeric(resolver)?);
+        }
+        if let Some((x, baseline, top)) = rug {
+            geometry = geometry.rug(
+                x.numeric(resolver)?,
+                baseline.numeric(resolver)?,
+                top.numeric(resolver)?,
+            );
+        }
+        if let Some(value) = value_dimension {
+            geometry = geometry.value_dimension(value);
+        }
+        if let Some(value) = height_dimension {
+            geometry = geometry.height_dimension(value);
+        }
+        Ok(PlotInput::Histogram {
+            input: HistogramInput::geometry(geometry),
+        })
+    }))
+}
+
+fn read_raincloud_geometry(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildInput> {
+    let fields = table(
+        item,
+        &[
+            "summary",
+            "density",
+            "points",
+            "category_dimension",
+            "value_dimension",
+            "hue_dimension",
+        ],
+    )?;
+    let category_dimension: String = field(fields, "category_dimension", None)?;
+    let value_dimension: String = field(fields, "value_dimension", None)?;
+    let hue_dimension: Option<String> = field(fields, "hue_dimension", Some(None))?;
+    let mut summary = Group::new(
+        required(fields, "summary")?,
+        &["category", "hue", "q1", "median", "q3"],
+        format!("{path}.summary"),
+        format!("{path}.summary.rows"),
+        fallback,
+        requirements,
+    )?;
+    let category = summary.required("category", Category)?;
+    let q1 = summary.required("q1", Numeric)?;
+    let median = summary.required("median", Numeric)?;
+    let q3 = summary.required("q3", Numeric)?;
+    let summary_hue = summary.optional("hue", Category)?;
+    let mut density = Group::new(
+        required(fields, "density")?,
+        &["category", "hue", "y", "normalized_width"],
+        format!("{path}.density"),
+        format!("{path}.density.rows"),
+        fallback,
+        requirements,
+    )?;
+    let density_category = density.required("category", Category)?;
+    let density_y = density.required("y", Numeric)?;
+    let normalized_width = density.required("normalized_width", Numeric)?;
+    let density_hue = density.optional("hue", Category)?;
+    let mut points = Group::new(
+        required(fields, "points")?,
+        &["category", "hue", "y", "normalized_strip"],
+        format!("{path}.points"),
+        format!("{path}.points.rows"),
+        fallback,
+        requirements,
+    )?;
+    let point_category = points.required("category", Category)?;
+    let point_y = points.required("y", Numeric)?;
+    let normalized_strip = points.required("normalized_strip", Numeric)?;
+    let point_hue = points.optional("hue", Category)?;
+    if [
+        summary_hue.is_some(),
+        density_hue.is_some(),
+        point_hue.is_some(),
+    ]
+    .iter()
+    .any(|has_hue| *has_hue != hue_dimension.is_some())
+    {
+        return Err(invalid(
+            "raincloud hue requires its scientific dimension and all three domain roles",
+        ));
+    }
+    Ok(Box::new(move |resolver| {
+        let mut geometry = RaincloudGeometry::new(
+            category_dimension,
+            value_dimension,
+            category.category(resolver)?,
+            q1.numeric(resolver)?,
+            median.numeric(resolver)?,
+            q3.numeric(resolver)?,
+            density_category.category(resolver)?,
+            density_y.numeric(resolver)?,
+            normalized_width.numeric(resolver)?,
+            point_category.category(resolver)?,
+            point_y.numeric(resolver)?,
+            normalized_strip.numeric(resolver)?,
+        );
+        if let Some(name) = hue_dimension {
+            geometry = geometry.with_hue(
+                name,
+                summary_hue.expect("checked hue").category(resolver)?,
+                density_hue.expect("checked hue").category(resolver)?,
+                point_hue.expect("checked hue").category(resolver)?,
+            );
+        }
+        Ok(PlotInput::Raincloud {
+            input: RaincloudInput::geometry(geometry),
+        })
+    }))
+}
+#[expect(
+    clippy::too_many_lines,
+    reason = "exhaustively extract the native input variants without a second input model"
+)]
+pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> Result<Value> {
+    macro_rules! group {
+        ($mode:literal,$($name:ident : $value:expr => $method:ident),+ $(,)?)=>{
+            {
+                let mut fields=InlineTable::new();
+                $(fields.insert(stringify!($name),context.$method($value,stringify!($name),&format!("{path}.input.{}.{name}",$mode,name=stringify!($name)))?);)+
+                Ok(group_record($mode,fields))
+            }
+        };
+    }
+    let mut fields = InlineTable::new();
+    macro_rules! put {
+        ($mode:expr, $role:literal,$value:expr,$method:ident) => {
+            fields.insert(
+                $role,
+                context.$method($value, $role, &format!("{path}.input.{}.{}", $mode, $role))?,
+            );
+        };
+    }
+    macro_rules! put_bounds {
+        ($mode:expr,$bounds:expr) => {
+            put!($mode, "lower", $bounds.lower(), numeric);
+            put!($mode, "upper", $bounds.upper(), numeric);
+        };
+    }
+    match input {
+        PlotInput::Scatter { x, y }
+        | PlotInput::Regression { x, y }
+        | PlotInput::Marginal { x, y } => group!("xy",x:x=>numeric,y:y=>numeric),
+        PlotInput::Density { values } | PlotInput::Qq { values } => {
+            group!("samples",values:values=>numeric)
+        }
+        PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value } => {
+            group!("samples",category:category=>category,value:value=>numeric)
+        }
+        PlotInput::Heatmap { x, y, fill } => {
+            group!("cells",x:x=>category,y:y=>category,fill:fill=>numeric)
+        }
+        PlotInput::StackedBar {
+            category,
+            value,
+            series,
+        }
+        | PlotInput::StackedHorizontalBar {
+            category,
+            value,
+            series,
+        } => {
+            group!("estimates",category:category=>category,value:value=>numeric,series:series=>category)
+        }
+        PlotInput::Line { x, y } | PlotInput::Trajectory { x, y, .. } => {
+            match x {
+                AxisValues::Numeric(x) => {
+                    put!("xy", "x", x, numeric);
+                }
+                AxisValues::Category(x) => {
+                    put!("xy", "x", x, category);
+                    fields.insert("x_type", Value::from("category"));
+                }
+                AxisValues::Keys(_) => {
+                    return Err(invalid("direct raw-key axis is not a valid native figure"))
+                }
+            }
+            put!("xy", "y", y, numeric);
+            if let PlotInput::Trajectory { group, .. } = input {
+                put!("xy", "group", group, category);
+            }
+            Ok(group_record("xy", fields))
+        }
+        PlotInput::LinePath { x, y, group } => {
+            put!("xy", "x", x, numeric);
+            put!("xy", "y", y, numeric);
+            if let Some(group) = group {
+                put!("xy", "group", group, category);
+            }
+            Ok(group_record("xy", fields))
+        }
+        PlotInput::PointInterval {
+            category,
+            estimate,
+            bounds,
+        } => {
+            put!("intervals", "category", category, category);
+            put!("intervals", "estimate", estimate, numeric);
+            put_bounds!("intervals", bounds);
+            Ok(group_record("intervals", fields))
+        }
+        PlotInput::Forest {
+            term,
+            estimate,
+            bounds,
+            reference,
+        } => {
+            put!("intervals", "term", term, category);
+            put!("intervals", "estimate", estimate, numeric);
+            put_bounds!("intervals", bounds);
+            fields.insert("reference", reference.encode());
+            Ok(group_record("intervals", fields))
+        }
+        PlotInput::Coefficient { term, input } => {
+            let mode = if input.bounds().is_some() {
+                "intervals"
+            } else {
+                "estimates"
+            };
+            put!(mode, "term", term, category);
+            put!(mode, "estimate", input.values(), numeric);
+            if let Some(bounds) = input.bounds() {
+                put_bounds!(mode, bounds);
+            }
+            Ok(group_record(mode, fields))
+        }
+        PlotInput::Interaction {
+            condition,
+            estimate,
+            group,
+            bounds,
+        } => {
+            put!("intervals", "condition", condition, category);
+            put!("intervals", "estimate", estimate, numeric);
+            put!("intervals", "group", group, category);
+            put_bounds!("intervals", bounds);
+            Ok(group_record("intervals", fields))
+        }
+        PlotInput::Dumbbell {
+            category,
+            left,
+            right,
+            endpoints,
+        } => {
+            put!("endpoints", "category", category, category);
+            put!("endpoints", "left", left, numeric);
+            put!("endpoints", "right", right, numeric);
+            fields.insert("left_label", Value::from(endpoints.left_label()));
+            fields.insert("right_label", Value::from(endpoints.right_label()));
+            fields.insert("left_color", endpoints.left_color().encode());
+            fields.insert("right_color", endpoints.right_color().encode());
+            Ok(group_record("endpoints", fields))
+        }
+        PlotInput::Bar { category, input } | PlotInput::HorizontalBar { category, input } => {
+            let mode = if input.is_samples() {
+                "samples"
+            } else {
+                "estimates"
+            };
+            put!(mode, "category", category, category);
+            put!(mode, "value", input.values(), numeric);
+            if let Some(bounds) = input.bounds() {
+                put_bounds!(mode, bounds);
+            }
+            if let Some(error) = input.error_bar() {
+                fields.insert("error_bar", error.encode());
+                if let ErrorBarKind::ConfidenceInterval(interval) = error.kind() {
+                    if let Some(units) = interval
+                        .get_bootstrap()
+                        .and_then(|bootstrap| bootstrap.units.as_ref())
+                    {
+                        put!(mode, "units", units, category);
+                    }
+                }
+            }
+            Ok(group_record(mode, fields))
+        }
+        PlotInput::Histogram { input } => {
+            if let Some(values) = input.samples_input() {
+                return group!("samples",values:values=>numeric);
+            }
+            capture_histogram(input.get_geometry().expect("histogram mode"), context, path)
+        }
+        PlotInput::Raincloud { input } => {
+            if let Some((category, values)) = input.samples_input() {
+                return group!("samples",category:category=>category,values:values=>numeric);
+            }
+            capture_raincloud(
+                input.geometry_input().expect("raincloud mode"),
+                context,
+                path,
+            )
+        }
+        PlotInput::Matrix { variables } => {
+            let first = variables
+                .get_at(0)
+                .ok_or_else(|| invalid("Matrix has no original variables"))?;
+            let source = first.values.get_source();
+            let field = format!("{path}.input.columns.variables");
+            let reference = if source.selected_shape().len() == 2
+                && variables
+                    .variables()
+                    .iter()
+                    .all(|variable| variable.values.get_source() == source)
+            {
+                context.variables(source, variables.variables(), &field)?
+            } else {
+                context.independent("variables")
+            };
+            fields.insert("variables", reference);
+            Ok(group_record("columns", fields))
+        }
+        PlotInput::Beeswarm {
+            category,
+            value,
+            color,
+        } => {
+            put!("samples", "category", category, category);
+            put!("samples", "value", value, numeric);
+            match color {
+                Some(ColorSource::Numeric(values)) => {
+                    put!("samples", "color", values, numeric);
+                }
+                Some(ColorSource::Fixed(color)) => {
+                    fields.insert("fixed_color", color.encode());
+                }
+                None => {}
+            }
+            Ok(group_record("samples", fields))
+        }
+        PlotInput::Waterfall {
+            labels,
+            deltas,
+            base,
+        } => {
+            put!("deltas", "labels", labels, category);
+            put!("deltas", "deltas", deltas, numeric);
+            fields.insert("base", base.encode());
+            Ok(group_record("deltas", fields))
+        }
+    }
+}
+
+fn capture_histogram(
+    geometry: &HistogramGeometry,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let prefix = format!("{path}.input.geometry");
+    let mut fields = InlineTable::new();
+    let mut bins = InlineTable::new();
+    let values = geometry.get_bins();
+    for (name, values) in [
+        ("lower", values.bin_lower()),
+        ("upper", values.bin_upper()),
+        ("height", values.bin_height()),
+    ] {
+        bins.insert(
+            name,
+            context.numeric(
+                values,
+                &format!("bins_{name}"),
+                &format!("{prefix}.bins.{name}"),
+            )?,
+        );
+    }
+    bins.insert("stat", values.bin_stat().encode());
+    fields.insert("bins", bins.into());
+    if let Some(HistogramKde::Precomputed { x, y }) = geometry.get_kde() {
+        let mut kde = InlineTable::new();
+        kde.insert(
+            "x",
+            context.numeric(x, "kde_x", &format!("{prefix}.kde.x"))?,
+        );
+        kde.insert(
+            "density",
+            context.numeric(y, "kde_density", &format!("{prefix}.kde.density"))?,
+        );
+        fields.insert("kde", kde.into());
+    }
+    if let Some(rug) = geometry.get_rug() {
+        let mut values = InlineTable::new();
+        for (name, values_in_column) in [
+            ("x", rug.rug_x()),
+            ("baseline", rug.rug_baseline()),
+            ("top", rug.rug_top()),
+        ] {
+            values.insert(
+                name,
+                context.numeric(
+                    values_in_column,
+                    &format!("rug_{name}"),
+                    &format!("{prefix}.rug.{name}"),
+                )?,
+            );
+        }
+        fields.insert("rug", values.into());
+    }
+    if let Some(value) = geometry.authored_value_dimension() {
+        fields.insert("value_dimension", Value::from(value));
+    }
+    if let Some(value) = geometry.authored_height_dimension() {
+        fields.insert("height_dimension", Value::from(value));
+    }
+    Ok(group_record("geometry", fields))
+}
+
+fn capture_raincloud(
+    geometry: &RaincloudGeometry,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
+    let prefix = format!("{path}.input.geometry");
+    let data = &geometry.data;
+    let mut fields = InlineTable::new();
+    fields.insert(
+        "category_dimension",
+        Value::from(geometry.category_dimension()),
+    );
+    fields.insert("value_dimension", Value::from(geometry.value_dimension()));
+    if let Some(name) = geometry.hue_dimension() {
+        fields.insert("hue_dimension", Value::from(name));
+    }
+    for (domain, category, hue, numeric) in [
+        (
+            "summary",
+            &data.category,
+            data.hue.as_ref(),
+            vec![("q1", &data.q1), ("median", &data.median), ("q3", &data.q3)],
+        ),
+        (
+            "density",
+            &data.density_category,
+            data.density_hue.as_ref(),
+            vec![
+                ("y", &data.density_y),
+                ("normalized_width", &data.normalized_width),
+            ],
+        ),
+        (
+            "points",
+            &data.point_category,
+            data.point_hue.as_ref(),
+            vec![
+                ("y", &data.point_y),
+                ("normalized_strip", &data.normalized_strip),
+            ],
+        ),
+    ] {
+        let mut values = InlineTable::new();
+        values.insert(
+            "category",
+            context.category(
+                category,
+                &format!("{domain}_category"),
+                &format!("{prefix}.{domain}.category"),
+            )?,
+        );
+        if let Some(hue) = hue {
+            values.insert(
+                "hue",
+                context.category(
+                    hue,
+                    &format!("{domain}_hue"),
+                    &format!("{prefix}.{domain}.hue"),
+                )?,
+            );
+        }
+        for (name, column) in numeric {
+            values.insert(
+                name,
+                context.numeric(
+                    column,
+                    &format!("{domain}_{name}"),
+                    &format!("{prefix}.{domain}.{name}"),
+                )?,
+            );
+        }
+        fields.insert(domain, values.into());
+    }
+    Ok(group_record("geometry", fields))
+}

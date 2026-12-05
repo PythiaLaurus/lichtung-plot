@@ -1,20 +1,201 @@
 //! Python handles for the core's versioned native declaration documents.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
-use lichtung_plot::recipe::Recipe;
-use pyo3::prelude::*;
+use lichtung_plot::{
+    data::{BindingSelector, BindingSlice, ExactInteger, RawKey},
+    recipe::{
+        BindingInfo, BindingRequirement, BindingSource, Bindings, Recipe, RecipeFigure,
+        RecipeWarning,
+    },
+};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyDict, PyList, PySlice, PyString, PyTuple},
+};
 
 use crate::{
     callbacks,
+    input::recipe::{Failures, PythonBinding},
     operation::{self, PyCancelToken},
-    values::PyTheme,
+    values::{
+        data::{capture_key, exact_integer, source::PyBindingSelector},
+        PyTheme,
+    },
 };
+
+#[pyclass(
+    name = "BindingSource",
+    module = "lichtung_plot.recipe",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+struct PyBindingSource {
+    native: BindingSource,
+}
+#[pymethods]
+impl PyBindingSource {
+    #[getter]
+    fn path(&self) -> Option<PathBuf> {
+        self.native.path().map(std::path::Path::to_owned)
+    }
+    #[getter]
+    fn binding(&self) -> Option<&str> {
+        self.native.reference().map(|(name, _)| name)
+    }
+    #[getter]
+    fn selector(&self) -> Option<PyBindingSelector> {
+        self.native
+            .reference()
+            .map(|(_, selector)| PyBindingSelector {
+                native: selector.clone(),
+            })
+    }
+}
+
+#[pyclass(
+    name = "BindingRequirement",
+    module = "lichtung_plot.recipe",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+struct PyBindingRequirement {
+    native: BindingRequirement,
+}
+#[pymethods]
+impl PyBindingRequirement {
+    #[getter]
+    fn role(&self) -> &str {
+        self.native.role()
+    }
+    #[getter]
+    fn selector(&self) -> PyBindingSelector {
+        PyBindingSelector {
+            native: self.native.selector().clone(),
+        }
+    }
+    #[getter]
+    fn binding_path(&self) -> Vec<&str> {
+        self.native.binding_path().collect()
+    }
+    #[getter]
+    fn selectors(&self) -> Vec<PyBindingSelector> {
+        self.native
+            .selectors()
+            .cloned()
+            .map(|native| PyBindingSelector { native })
+            .collect()
+    }
+    #[getter]
+    fn value_type(&self) -> &'static str {
+        use lichtung_plot::recipe::BindingValueType::{
+            Boolean, Category, Numeric, NumericVariables, RecordId,
+        };
+        match self.native.value_type() {
+            Numeric => "numeric",
+            Category => "category",
+            Boolean => "boolean",
+            RecordId => "record_id",
+            NumericVariables => "numeric_variables",
+            _ => unreachable!("current native value requirements"),
+        }
+    }
+    #[getter]
+    fn shape(&self) -> Vec<String> {
+        self.native.shape().to_vec()
+    }
+}
+
+#[pyclass(
+    name = "BindingInfo",
+    module = "lichtung_plot.recipe",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+struct PyBindingInfo {
+    native: BindingInfo,
+}
+#[pymethods]
+impl PyBindingInfo {
+    #[getter]
+    fn name(&self) -> &str {
+        self.native.name()
+    }
+    #[getter]
+    fn source(&self) -> Option<PyBindingSource> {
+        self.native
+            .source()
+            .cloned()
+            .map(|native| PyBindingSource { native })
+    }
+    #[getter]
+    fn requirements(&self) -> Vec<PyBindingRequirement> {
+        self.native
+            .requirements()
+            .iter()
+            .cloned()
+            .map(|native| PyBindingRequirement { native })
+            .collect()
+    }
+}
+
+#[pyclass(
+    name = "RecipeIssue",
+    module = "lichtung_plot.recipe",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+struct PyRecipeIssue {
+    native: RecipeWarning,
+}
+#[pymethods]
+impl PyRecipeIssue {
+    #[getter]
+    fn field(&self) -> &str {
+        self.native.field()
+    }
+    #[getter]
+    fn binding(&self) -> &str {
+        self.native.binding()
+    }
+    #[getter]
+    fn reason(&self) -> &str {
+        self.native.reason()
+    }
+}
 
 #[pyclass(name = "Recipe", module = "lichtung_plot.recipe", skip_from_py_object)]
 #[derive(Clone)]
 pub(crate) struct PyRecipe {
     pub(crate) native: Recipe,
+}
+
+impl PyRecipe {
+    pub(crate) fn extracted(py: Python<'_>, native: Recipe) -> PyResult<Self> {
+        if !native.warnings().is_empty() {
+            let message = native
+                .warnings()
+                .iter()
+                .map(|warning| format!("{} — {}", warning.field(), warning.reason()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            py.import("warnings")?.call_method1(
+                "warn",
+                (
+                    format!("Exported recipe contains unresolved fields:\n{message}"),
+                    py.import("lichtung_plot.recipe")?
+                        .getattr("RecipeWarning")?,
+                ),
+            )?;
+        }
+        Ok(Self { native })
+    }
 }
 
 #[pymethods]
@@ -34,7 +215,6 @@ impl PyRecipe {
         .map(|native| Self { native })
     }
 
-    /// Restore an independent native Theme without consulting the context.
     fn theme(&self) -> PyResult<PyTheme> {
         self.native
             .theme()
@@ -42,12 +222,40 @@ impl PyRecipe {
             .map_err(crate::native_error)
     }
 
-    /// Build the actual object described by this declaration.
-    fn build(&self) -> PyResult<PyTheme> {
-        self.theme()
+    #[pyo3(signature=(bindings=None,*,cancel=None))]
+    fn build(
+        slf: &Bound<'_, Self>,
+        bindings: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<Py<PyAny>> {
+        let figure = evaluate(
+            slf,
+            bindings,
+            operation::options(cancel),
+            |recipe, bindings, operation| recipe.build_with_operation(bindings, operation),
+        )?;
+        match figure {
+            RecipeFigure::Theme(theme) => {
+                Ok(Py::new(slf.py(), PyTheme { native: *theme })?.into_any())
+            }
+            figure => crate::owner::PyPlotOwner::from_recipe(slf.py(), figure),
+        }
     }
 
-    /// Write this declaration to the supplied local TOML file.
+    #[pyo3(signature=(bindings=None,*,cancel=None))]
+    fn check(
+        slf: &Bound<'_, Self>,
+        bindings: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<()> {
+        evaluate(
+            slf,
+            bindings,
+            operation::options(cancel),
+            |recipe, bindings, operation| recipe.check_with_operation(bindings, operation),
+        )
+    }
+
     #[pyo3(signature=(path,*,cancel=None))]
     fn write(
         slf: &Bound<'_, Self>,
@@ -64,8 +272,410 @@ impl PyRecipe {
             move |operation| native.write_with_operation(path, operation),
         )
     }
+
+    fn bindings(&self) -> Vec<PyBindingInfo> {
+        self.native
+            .bindings()
+            .iter()
+            .cloned()
+            .map(|native| PyBindingInfo { native })
+            .collect()
+    }
+
+    fn warnings(&self) -> Vec<PyRecipeIssue> {
+        self.native
+            .warnings()
+            .iter()
+            .cloned()
+            .map(|native| PyRecipeIssue { native })
+            .collect()
+    }
+
+    fn rename_binding<'py>(
+        slf: &Bound<'py, Self>,
+        old: &str,
+        new: &str,
+    ) -> PyResult<Bound<'py, Self>> {
+        slf.borrow_mut()
+            .native
+            .rename_binding(old, new)
+            .map_err(crate::native_error)?;
+        Ok(slf.clone())
+    }
+
+    #[pyo3(signature=(role,selector=None,*,key=None,keys=None,index=None,indices=None,all=false,numeric_only=false))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the mutually exclusive original selector forms are explicit"
+    )]
+    fn set_selector<'py>(
+        slf: &Bound<'py, Self>,
+        role: &str,
+        selector: Option<&Bound<'_, PyAny>>,
+        key: Option<&Bound<'_, PyAny>>,
+        keys: Option<&Bound<'_, PyAny>>,
+        index: Option<isize>,
+        indices: Option<&Bound<'_, PyAny>>,
+        all: bool,
+        numeric_only: bool,
+    ) -> PyResult<Bound<'py, Self>> {
+        let selection = selection(selector, key, keys, index, indices, all, numeric_only)?;
+        slf.borrow_mut()
+            .native
+            .set_selector(role, selection)
+            .map_err(crate::native_error)?;
+        Ok(slf.clone())
+    }
+
+    #[pyo3(signature=(name,path=None,*,binding=None,key=None,keys=None,index=None,indices=None,format=None,delimiter=None,encoding=None,has_header=None,schema=None,null_values=None,key_map=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the actual local source declaration and reader options"
+    )]
+    fn set_binding_source<'py>(
+        slf: &Bound<'py, Self>,
+        name: &str,
+        path: Option<&Bound<'_, PyAny>>,
+        binding: Option<String>,
+        key: Option<&Bound<'_, PyAny>>,
+        keys: Option<&Bound<'_, PyAny>>,
+        index: Option<isize>,
+        indices: Option<&Bound<'_, PyAny>>,
+        format: Option<String>,
+        delimiter: Option<String>,
+        encoding: Option<String>,
+        has_header: Option<bool>,
+        schema: Option<&Bound<'_, PyDict>>,
+        null_values: Option<&Bound<'_, PyAny>>,
+        key_map: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let selection = selection(None, key, keys, index, indices, false, false)?;
+        let source = source(
+            path,
+            binding,
+            selection,
+            format,
+            delimiter,
+            encoding,
+            has_header,
+            schema,
+            null_values,
+            key_map,
+        )?;
+        slf.borrow_mut()
+            .native
+            .set_binding_source(name, source)
+            .map_err(crate::native_error)?;
+        Ok(slf.clone())
+    }
+
+    #[pyo3(signature=(name,path=None,*,binding=None,key=None,keys=None,index=None,indices=None,format=None,delimiter=None,encoding=None,has_header=None,schema=None,null_values=None,key_map=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the same complete declaration as set_binding_source"
+    )]
+    fn add_binding<'py>(
+        slf: &Bound<'py, Self>,
+        name: &str,
+        path: Option<&Bound<'_, PyAny>>,
+        binding: Option<String>,
+        key: Option<&Bound<'_, PyAny>>,
+        keys: Option<&Bound<'_, PyAny>>,
+        index: Option<isize>,
+        indices: Option<&Bound<'_, PyAny>>,
+        format: Option<String>,
+        delimiter: Option<String>,
+        encoding: Option<String>,
+        has_header: Option<bool>,
+        schema: Option<&Bound<'_, PyDict>>,
+        null_values: Option<&Bound<'_, PyAny>>,
+        key_map: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let selection = selection(None, key, keys, index, indices, false, false)?;
+        let source = source(
+            path,
+            binding,
+            selection,
+            format,
+            delimiter,
+            encoding,
+            has_header,
+            schema,
+            null_values,
+            key_map,
+        )?;
+        slf.borrow_mut()
+            .native
+            .add_binding(name, source)
+            .map_err(crate::native_error)?;
+        Ok(slf.clone())
+    }
+}
+
+fn evaluate<T: Send>(
+    slf: &Bound<'_, PyRecipe>,
+    bindings: Option<&Bound<'_, PyAny>>,
+    options: lichtung_plot::operation::OperationOptions,
+    call: impl FnOnce(
+            &Recipe,
+            &Bindings<'_>,
+            &lichtung_plot::operation::OperationOptions,
+        ) -> lichtung_plot::Result<T>
+        + Send,
+) -> PyResult<T> {
+    let native = slf.borrow().native.clone();
+    let mut sources = Vec::new();
+    if let Some(bindings) = bindings {
+        for item in bindings.call_method0("items")?.try_iter()? {
+            let item = item?.cast_into::<PyTuple>()?;
+            if item.len() != 2 {
+                return Err(PyTypeError::new_err(
+                    "bindings must contain name/value pairs",
+                ));
+            }
+            sources.push((
+                item.get_item(0)?.extract::<String>()?,
+                item.get_item(1)?.unbind(),
+            ));
+        }
+    }
+    let failures: Failures = Arc::new(Mutex::new(None));
+    let errors = Arc::clone(&failures);
+    let result = callbacks::with_operation(slf.py(), Vec::new(), None, options, move |operation| {
+        let mut bindings = Bindings::new();
+        for (name, value) in sources {
+            bindings = bindings.bind(name, PythonBinding::new(value, failures.clone()))?;
+        }
+        call(&native, &bindings, operation)
+    });
+    let error = errors
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(error) = error {
+        return Err(error);
+    }
+    result
+}
+
+fn keys_from(value: &Bound<'_, PyAny>) -> PyResult<Vec<RawKey>> {
+    if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "keys requires an ordered collection of complete keys",
+        ));
+    }
+    value.try_iter()?.map(|item| capture_key(&item?)).collect()
+}
+
+fn positions(value: &Bound<'_, PyAny>) -> PyResult<BindingSelector> {
+    if value.is_instance_of::<PySlice>() {
+        let start = value.getattr("start")?.extract()?;
+        let stop = value.getattr("stop")?.extract()?;
+        let stride = value.getattr("step")?;
+        let stride = if stride.is_none() {
+            ExactInteger::from(1)
+        } else {
+            exact_integer(&stride)?
+        };
+        BindingSlice::new(start, stop, stride)
+            .map(BindingSelector::Slice)
+            .map_err(crate::native_error)
+    } else if let Ok(value) = value.cast::<PyDict>() {
+        for key in value.keys().iter() {
+            if !matches!(key.extract::<String>()?.as_str(), "start" | "stop" | "step") {
+                return Err(PyTypeError::new_err("unknown slice field"));
+            }
+        }
+        let start = value
+            .get_item("start")?
+            .map(|value| value.extract())
+            .transpose()?;
+        let stop = value
+            .get_item("stop")?
+            .map(|value| value.extract())
+            .transpose()?;
+        let stride = value
+            .get_item("step")?
+            .map(|value| exact_integer(&value))
+            .transpose()?
+            .unwrap_or_else(|| 1.into());
+        BindingSlice::new(start, stop, stride)
+            .map(BindingSelector::Slice)
+            .map_err(crate::native_error)
+    } else {
+        value.extract::<Vec<isize>>().map(BindingSelector::Indices)
+    }
+}
+
+fn direct_selector(value: &Bound<'_, PyAny>) -> PyResult<BindingSelector> {
+    if let Ok(selector) = value.extract::<PyRef<'_, PyBindingSelector>>() {
+        return Ok(selector.native.clone());
+    }
+    if value.is_instance_of::<PyString>() {
+        return Ok(BindingSelector::Key(capture_key(value)?));
+    }
+    if value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>() {
+        return keys_from(value).map(BindingSelector::Keys);
+    }
+    if value.is_instance_of::<PySlice>() {
+        return positions(value);
+    }
+    if let Ok(dict) = value.cast::<PyDict>() {
+        if dict.len() != 1 {
+            return Err(PyTypeError::new_err(
+                "selector requires exactly one selection rule",
+            ));
+        }
+        let (key, value) = dict.iter().next().expect("one selector field");
+        return match key.extract::<String>()?.as_str() {
+            "key" => capture_key(&value).map(BindingSelector::Key),
+            "keys" => keys_from(&value).map(BindingSelector::Keys),
+            "index" => value.extract::<isize>().map(BindingSelector::Index),
+            "indices" => positions(&value),
+            "all" if value.extract::<bool>()? => Ok(BindingSelector::All),
+            "numeric_only" if value.extract::<bool>()? => Ok(BindingSelector::NumericOnly),
+            _ => Err(PyTypeError::new_err("unknown selection rule")),
+        };
+    }
+    Err(PyTypeError::new_err(
+        "supply a string, ordered key collection, or explicit key/index selector",
+    ))
+}
+
+fn selection(
+    selector: Option<&Bound<'_, PyAny>>,
+    key: Option<&Bound<'_, PyAny>>,
+    keys: Option<&Bound<'_, PyAny>>,
+    index: Option<isize>,
+    indices: Option<&Bound<'_, PyAny>>,
+    all: bool,
+    numeric_only: bool,
+) -> PyResult<BindingSelector> {
+    let supplied = [
+        selector.is_some(),
+        key.is_some(),
+        keys.is_some(),
+        index.is_some(),
+        indices.is_some(),
+        all,
+        numeric_only,
+    ];
+    if supplied.iter().filter(|&&value| value).count() > 1 {
+        return Err(PyTypeError::new_err(
+            "selection rules are mutually exclusive",
+        ));
+    }
+    if let Some(value) = selector {
+        return direct_selector(value);
+    }
+    if let Some(value) = key {
+        return capture_key(value).map(BindingSelector::Key);
+    }
+    if let Some(value) = keys {
+        return keys_from(value).map(BindingSelector::Keys);
+    }
+    if let Some(value) = index {
+        return Ok(BindingSelector::Index(value));
+    }
+    if let Some(value) = indices {
+        return positions(value);
+    }
+    if all {
+        return Ok(BindingSelector::All);
+    }
+    if numeric_only {
+        return Ok(BindingSelector::NumericOnly);
+    }
+    Ok(BindingSelector::Whole)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "complete local source options are shared by both declaration edits"
+)]
+fn source(
+    path: Option<&Bound<'_, PyAny>>,
+    binding: Option<String>,
+    selection: BindingSelector,
+    format: Option<String>,
+    delimiter: Option<String>,
+    encoding: Option<String>,
+    has_header: Option<bool>,
+    schema: Option<&Bound<'_, PyDict>>,
+    null_values: Option<&Bound<'_, PyAny>>,
+    key_map: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<BindingSource>> {
+    let reading_options = format.is_some()
+        || delimiter.is_some()
+        || encoding.is_some()
+        || has_header.is_some()
+        || schema.is_some()
+        || null_values.is_some()
+        || key_map.is_some();
+    if let Some(binding) = binding {
+        if path.is_some() || reading_options {
+            return Err(PyTypeError::new_err(
+                "binding reference cannot include file options",
+            ));
+        }
+        return Ok(Some(BindingSource::binding(binding).selector(selection)));
+    }
+    if selection != BindingSelector::Whole {
+        return Err(PyTypeError::new_err(
+            "source selection requires an actual binding reference",
+        ));
+    }
+    let Some(path) = path else {
+        if reading_options {
+            return Err(PyTypeError::new_err("reading options require a local path"));
+        }
+        return Ok(None);
+    };
+    let mut source = BindingSource::file(path.extract::<PathBuf>()?);
+    if let Some(value) = format {
+        source = source.format(value);
+    }
+    if let Some(value) = delimiter {
+        source = source.delimiter(value);
+    }
+    if let Some(value) = encoding {
+        source = source.encoding(value);
+    }
+    if let Some(value) = has_header {
+        source = source.has_header(value);
+    }
+    if let Some(values) = schema {
+        let entries = values
+            .iter()
+            .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<String>()?)))
+            .collect::<PyResult<Vec<_>>>()?;
+        source = source.schema(entries);
+    }
+    if let Some(values) = null_values {
+        if let Ok(values) = values.cast::<PyDict>() {
+            let entries = values
+                .iter()
+                .map(|(key, value)| Ok((key.extract::<String>()?, value.extract::<Vec<String>>()?)))
+                .collect::<PyResult<Vec<_>>>()?;
+            source = source.field_null_values(entries);
+        } else {
+            source = source.null_values(values.extract::<Vec<String>>()?);
+        }
+    }
+    if let Some(values) = key_map {
+        let entries = values
+            .iter()
+            .map(|(key, value)| Ok((capture_key(&key)?, direct_selector(&value)?)))
+            .collect::<PyResult<Vec<_>>>()?;
+        source = source.key_map(entries);
+    }
+    Ok(Some(source))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_class::<PyRecipe>()
+    module.add_class::<PyRecipe>()?;
+    module.add_class::<PyBindingInfo>()?;
+    module.add_class::<PyBindingRequirement>()?;
+    module.add_class::<PyBindingSource>()?;
+    module.add_class::<PyRecipeIssue>()
 }

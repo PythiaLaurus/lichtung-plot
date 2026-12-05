@@ -536,6 +536,9 @@ impl<K: crate::kind::Marker> Plot<K> {
 impl Canvas {
     compose_methods!();
 }
+impl crate::recipe::RecipeFigure {
+    compose_methods!();
+}
 impl Output {
     compose_methods!();
 }

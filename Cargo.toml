@@ -41,6 +41,18 @@ data-url = "=0.3.2"
 svgtypes = "=0.16.1"
 kurbo = "=0.13.1"
 toml_edit = "=0.25.21"
+chrono = { version = "=0.4.45", default-features = false, features = ["std"] }
+csv = "=1.4.0"
+encoding_rs = "=0.8.44"
+serde = "=1.0.229"
+serde_json = { version = "=1.0.154", features = ["arbitrary_precision", "raw_value"] }
+npyz = { version = "=0.9.1", features = ["half"] }
+zip = { version = "=0.6.6", default-features = false, features = ["deflate"] }
+arrow-array = "=60.2.0"
+arrow-schema = "=60.2.0"
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow", "snap"] }
+bytes = "1"
+half = "2"
 simplecss = "=0.2.2"
 url = "=2.5.8"
 percent-encoding = "=2.3.2"

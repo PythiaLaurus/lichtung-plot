@@ -206,6 +206,31 @@ impl PreparedPlot {
 }
 
 impl PyPlotOwner {
+    pub(crate) fn from_recipe(
+        py: Python<'_>,
+        figure: core::recipe::RecipeFigure,
+    ) -> PyResult<Py<PyAny>> {
+        use core::recipe::RecipeFigure;
+        macro_rules! restored {
+            ([$($kind:ident),+])=>{
+                match figure {
+                    $(RecipeFigure::$kind(native)=>(stringify!($kind),NativePlot::$kind(input::Config{native,origin:input::Origin::Core})),)+
+                    _=>return Err(PyTypeError::new_err("recipe does not describe a plot")),
+                }
+            };
+        }
+        let (class, native) = all_families!(restored,);
+        let owner = Self {
+            native: Some(Arc::new(native)),
+            roots: PlotRoots::default(),
+            inputs: input::InputRoots::default(),
+        };
+        let class = py.import("lichtung_plot._owners")?.getattr(class)?;
+        Ok(class
+            .call_method1("_from_owner", (Py::new(py, owner)?,))?
+            .unbind())
+    }
+
     fn from_prepared(prepared: PreparedPlot, default_theme: Option<core::Theme>) -> Self {
         let native =
             all_families!(map_all, prepared.native, plot => plot.default_theme(default_theme));
@@ -1990,6 +2015,25 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(TextAnnotation, native, plot => plot.text_annotation(annotation))
         })
+    }
+
+    #[pyo3(signature=(*,cancel=None))]
+    fn get_recipe(slf:&Bound<'_,Self>,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
+        let (native,pins)=slf.borrow().snapshot(slf.py())?;
+        let declaration=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
+            all_families!(call_configs,native.as_ref(),config=>config.native.get_recipe_with_operation(operation))
+        })?;
+        crate::recipe::PyRecipe::extracted(slf.py(),declaration)
+    }
+
+    #[pyo3(signature=(path,*,cancel=None))]
+    fn recipe(slf:&Bound<'_,Self>,path:&Bound<'_,PyAny>,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
+        let path=path.extract::<std::path::PathBuf>()?;
+        let (native,pins)=slf.borrow().snapshot(slf.py())?;
+        let declaration=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
+            all_families!(call_configs,native.as_ref(),config=>config.native.recipe_with_operation(&path,operation))
+        })?;
+        crate::recipe::PyRecipe::extracted(slf.py(),declaration)
     }
 
     #[pyo3(signature = (*, cancel = None))]

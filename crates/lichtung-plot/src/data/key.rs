@@ -63,6 +63,35 @@ impl From<&String> for RawKey {
     }
 }
 
+impl From<ExactInteger> for RawKey {
+    fn from(value: ExactInteger) -> Self {
+        Self::Integer(value)
+    }
+}
+macro_rules! integer_keys {
+    ($($type:ty),+) => {$(
+        impl From<$type> for RawKey {
+            fn from(value:$type)->Self {Self::Integer(value.into())}
+        }
+    )+};
+}
+integer_keys!(i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize);
+impl From<bool> for RawKey {
+    fn from(value: bool) -> Self {
+        Self::Boolean(value)
+    }
+}
+impl From<f64> for RawKey {
+    fn from(value: f64) -> Self {
+        Self::Float(value)
+    }
+}
+impl<A: Into<RawKey>, B: Into<RawKey>> From<(A, B)> for RawKey {
+    fn from((first, second): (A, B)) -> Self {
+        Self::Tuple(vec![first.into(), second.into()])
+    }
+}
+
 impl PartialEq for RawKey {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {

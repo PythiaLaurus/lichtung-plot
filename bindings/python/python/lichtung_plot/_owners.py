@@ -234,6 +234,13 @@ class Plot(_Handle):
         instance._owner = owner
         return instance
 
+    def get_recipe(self, *, cancel: CancelToken | None = None) -> _native.Recipe:
+        return self._owner.get_recipe(cancel=cancel)
+
+    def recipe(self, path: str | PathLike[str] | PathLike[bytes], *,
+               cancel: CancelToken | None = None) -> _native.Recipe:
+        return self._owner.recipe(path, cancel=cancel)
+
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
 

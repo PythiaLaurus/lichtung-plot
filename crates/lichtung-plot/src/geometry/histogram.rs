@@ -142,6 +142,13 @@ pub struct HistogramGeometry {
 }
 
 impl HistogramGeometry {
+    pub(crate) fn authored_value_dimension(&self) -> Option<&str> {
+        self.value_dimension.as_deref()
+    }
+
+    pub(crate) fn authored_height_dimension(&self) -> Option<&str> {
+        self.height_dimension.as_deref()
+    }
     /// Supply ordered, contiguous bin edges and their already computed heights.
     ///
     /// The declared statistic is the meaning of those heights. It is never

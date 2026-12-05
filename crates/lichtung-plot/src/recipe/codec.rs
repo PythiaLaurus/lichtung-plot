@@ -5,16 +5,16 @@ use toml_edit::{Array, Item, TableLike, Value};
 
 use crate::{Error, Result};
 
-pub(super) trait Codec: Sized {
+pub(crate) trait Codec: Sized {
     fn encode(&self) -> Value;
     fn decode(item: &Item, base: Option<Self>) -> Result<Self>;
 }
 
-pub(super) fn invalid(message: impl Into<String>) -> Error {
+pub(crate) fn invalid(message: impl Into<String>) -> Error {
     Error::Data(message.into().into())
 }
 
-pub(super) fn table<'a>(item: &'a Item, fields: &[&str]) -> Result<&'a dyn TableLike> {
+pub(crate) fn table<'a>(item: &'a Item, fields: &[&str]) -> Result<&'a dyn TableLike> {
     let table = item
         .as_table_like()
         .ok_or_else(|| invalid("expected a TOML table"))?;
@@ -26,7 +26,7 @@ pub(super) fn table<'a>(item: &'a Item, fields: &[&str]) -> Result<&'a dyn Table
     Ok(table)
 }
 
-pub(super) fn field<T: Codec>(table: &dyn TableLike, name: &str, base: Option<T>) -> Result<T> {
+pub(crate) fn field<T: Codec>(table: &dyn TableLike, name: &str, base: Option<T>) -> Result<T> {
     if let Some(value) = table.get(name) {
         T::decode(value, base).map_err(|error| error.with_prefix(name))
     } else {
@@ -67,6 +67,23 @@ impl Codec for u32 {
             .ok_or_else(|| invalid("expected an unsigned 32-bit integer"))
     }
 }
+
+macro_rules! signed_integer {
+    ($($type:ty),+) => {$(
+        impl Codec for $type {
+            fn encode(&self) -> Value {
+                Value::from(i64::try_from(*self).expect("native signed integer representation"))
+            }
+
+            fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+                item.as_integer()
+                    .and_then(|value| Self::try_from(value).ok())
+                    .ok_or_else(|| invalid("expected an integer in the native range"))
+            }
+        }
+    )+};
+}
+signed_integer!(i32, isize);
 
 impl Codec for f64 {
     fn encode(&self) -> Value {
@@ -229,8 +246,8 @@ macro_rules! choice {
     };
 }
 
-pub(super) use {choice, default_field, encode_field, record, retained};
+pub(crate) use {choice, default_field, encode_field, record, retained};
 
-pub(super) fn array<T: Codec>(values: &[T]) -> Value {
+pub(crate) fn array<T: Codec>(values: &[T]) -> Value {
     Value::Array(values.iter().map(Codec::encode).collect::<Array>())
 }

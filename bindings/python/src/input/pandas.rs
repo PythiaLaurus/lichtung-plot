@@ -290,7 +290,7 @@ impl<'py> Table<'py> {
         Ok(keys)
     }
 
-    pub(super) fn numeric_indices(&self) -> PyResult<Vec<usize>> {
+    pub(super) fn dtypes(&self) -> PyResult<Vec<Bound<'py, PyAny>>> {
         // dtypes is schema metadata, not a whole-table observation conversion.
         let dtypes = self.object.getattr("dtypes")?.call_method0("to_list")?;
         let dtypes = dtypes.cast::<PyList>()?;
@@ -299,9 +299,13 @@ impl<'py> Table<'py> {
                 "pandas dtype metadata changed during preparation",
             ));
         }
+        Ok(dtypes.iter().collect())
+    }
+
+    pub(super) fn numeric_indices(&self) -> PyResult<Vec<usize>> {
         let mut result = Vec::new();
-        for (index, dtype) in dtypes.iter().enumerate() {
-            if logical_dtype(&dtype)?.is_some_and(Dtype::numeric) {
+        for (index, dtype) in self.dtypes()?.iter().enumerate() {
+            if logical_dtype(dtype)?.is_some_and(Dtype::numeric) {
                 self.require(&self.keys[index])?;
                 result.push(index);
             }

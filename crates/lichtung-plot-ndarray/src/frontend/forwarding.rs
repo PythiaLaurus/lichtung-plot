@@ -617,3 +617,15 @@ macro_rules! regional_density_result {
 }
 regional_density_result!(Marginal);
 regional_density_result!(Matrix);
+
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Capture the actual native declaration and its input requirements.
+    pub fn get_recipe(&self) -> crate::Result<crate::recipe::Recipe> {
+        self.plot.get_recipe()
+    }
+
+    /// Write this native declaration and return the same Recipe.
+    pub fn recipe(&self, path: impl AsRef<Path>) -> crate::Result<crate::recipe::Recipe> {
+        self.plot.recipe(path)
+    }
+}

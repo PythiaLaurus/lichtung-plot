@@ -149,6 +149,23 @@ pub enum BindingSelector {
 }
 
 impl BindingSelector {
+    /// Select one complete original key.
+    pub fn key(value: impl Into<RawKey>) -> Self {
+        Self::Key(value.into())
+    }
+    /// Select one signed position on the actual logical column axis.
+    pub const fn index(value: isize) -> Self {
+        Self::Index(value)
+    }
+    /// Select an ordered collection of original keys.
+    pub fn keys(values: impl IntoIterator<Item = impl Into<RawKey>>) -> Self {
+        Self::Keys(values.into_iter().map(Into::into).collect())
+    }
+    /// Select ordered signed logical positions.
+    pub fn indices(values: impl IntoIterator<Item = isize>) -> Self {
+        Self::Indices(values.into_iter().collect())
+    }
+
     /// Discriminant of the actual selector.
     pub const fn kind(&self) -> BindingSelectorKind {
         match self {
@@ -274,6 +291,24 @@ impl DataSourceInfo {
         source_shape: Vec<usize>,
         selected_shape: Vec<usize>,
     ) -> Self {
+        Self::selected_optional(
+            reference,
+            selector,
+            keys,
+            Some(indices),
+            source_shape,
+            selected_shape,
+        )
+    }
+
+    pub(crate) fn selected_optional(
+        reference: DataSourceRef,
+        selector: BindingSelector,
+        keys: Option<Vec<RawKey>>,
+        indices: Option<Vec<usize>>,
+        source_shape: Vec<usize>,
+        selected_shape: Vec<usize>,
+    ) -> Self {
         Self(Arc::new(SourceInfo {
             reference,
             binding_name: None,
@@ -283,10 +318,15 @@ impl DataSourceInfo {
             selector: Some(selector),
             selected_keys: keys,
             selected_names: None,
-            selected_indices: Some(indices),
+            selected_indices: indices,
             source_shape,
             selected_shape,
         }))
+    }
+
+    pub(crate) fn named(mut self, name: String) -> Self {
+        Arc::make_mut(&mut self.0).binding_name = Some(name);
+        self
     }
 
     /// Capture the fields of an independently supplied rectangular object.

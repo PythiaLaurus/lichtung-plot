@@ -38,6 +38,9 @@ mod frontend;
 mod input;
 mod layers;
 mod projection;
+mod recipe_input;
+#[doc(hidden)]
+pub use recipe_input::NdarrayBinding;
 mod significance;
 mod snapshot;
 mod source;

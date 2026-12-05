@@ -35,6 +35,11 @@ impl Source for Canvas {
         self.freeze()
     }
 }
+impl Source for crate::recipe::RecipeFigure {
+    fn frozen(&self) -> Result<Output> {
+        self.freeze()
+    }
+}
 impl Source for Output {
     fn frozen(&self) -> Result<Output> {
         Ok(self.clone())
@@ -294,6 +299,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     terminals!();
 }
 impl Canvas {
+    terminals!();
+}
+impl crate::recipe::RecipeFigure {
     terminals!();
 }
 impl Output {

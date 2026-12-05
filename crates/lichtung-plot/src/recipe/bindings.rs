@@ -1,0 +1,1010 @@
+//! The in-memory side of native Recipe evaluation. Sources are borrowed only
+//! for the operation that actually adopts them; the resulting plot owns values.
+
+use std::{cell::OnceCell, collections::HashSet, marker::PhantomData, rc::Rc};
+
+use crate::{
+    data::{BindingSelector, DataSourceInfo, DataSourceRef, RawKey, RawKeyValues, SourceRows},
+    BooleanValues, CategoryValues, NumericValues, Result,
+};
+
+use super::{
+    codec::invalid,
+    keys::{integer, selector_pending},
+};
+
+/// A lazy native input bridge for adapters. The marker permits another crate
+/// to implement this protocol for its own supported external container.
+#[doc(hidden)]
+pub trait BindingInput<M = ()> {
+    /// Describe this input and provide its actually selected native values.
+    fn binding_object(&self) -> Result<BindingObject<'_>>;
+}
+
+trait Provider {
+    fn object(&self) -> Result<BindingObject<'_>>;
+}
+
+struct Input<T, M>(T, PhantomData<M>);
+
+impl<T: BindingInput<M>, M> Provider for Input<T, M> {
+    fn object(&self) -> Result<BindingObject<'_>> {
+        self.0.binding_object()
+    }
+}
+
+/// A heterogeneous collection of independent named in-memory binding sources.
+/// It can also supply a structured object as one binding.
+#[derive(Default)]
+pub struct Bindings<'a> {
+    inputs: Vec<(RawKey, Box<dyn Provider + 'a>)>,
+}
+
+impl<'a> Bindings<'a> {
+    /// Start an empty binding collection.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Register a borrowed or owned input without reading or converting it.
+    pub fn bind<T: BindingInput<M> + 'a, M: 'a>(
+        mut self,
+        name: impl Into<RawKey>,
+        input: T,
+    ) -> Result<Self> {
+        let key = name.into();
+        if self.inputs.iter().any(|(existing, _)| existing == &key) {
+            return Err(invalid(format!("duplicate binding {key:?}")));
+        }
+        self.inputs.push((key, Box::new(Input(input, PhantomData))));
+        Ok(self)
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &RawKey> {
+        self.inputs.iter().map(|(name, _)| name)
+    }
+
+    pub(super) fn get(&self, name: &RawKey) -> Option<BindingObject<'_>> {
+        let (_, provider) = self.inputs.iter().find(|(key, _)| key == name)?;
+        Some(BindingObject::deferred(move || provider.object()))
+    }
+}
+
+impl BindingInput for &Bindings<'_> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::members(
+            self.inputs
+                .iter()
+                .map(|(key, provider)| {
+                    (
+                        key.clone(),
+                        BindingObject::deferred(move || provider.object()),
+                    )
+                })
+                .collect(),
+        ))
+    }
+}
+
+/// Inferred input protocol for either a heterogeneous collection or an
+/// ordinary homogeneous sequence of `(name, value)` pairs.
+#[doc(hidden)]
+pub trait BindingArguments<M> {
+    /// Borrow one prepared registry of lazy input sources for the operation.
+    fn with_bindings<T>(self, use_bindings: impl FnOnce(&Bindings<'_>) -> Result<T>) -> Result<T>;
+}
+
+/// Marker of an explicitly heterogeneous registry.
+#[doc(hidden)]
+pub struct RegistryArguments;
+/// Marker of a sequence using one input protocol.
+#[doc(hidden)]
+pub struct SequenceArguments<M>(PhantomData<M>);
+
+impl BindingArguments<RegistryArguments> for &Bindings<'_> {
+    fn with_bindings<T>(self, use_bindings: impl FnOnce(&Bindings<'_>) -> Result<T>) -> Result<T> {
+        use_bindings(self)
+    }
+}
+
+impl<I, N, V, M> BindingArguments<SequenceArguments<M>> for I
+where
+    I: IntoIterator<Item = (N, V)>,
+    N: Into<RawKey>,
+    V: BindingInput<M>,
+{
+    fn with_bindings<T>(self, use_bindings: impl FnOnce(&Bindings<'_>) -> Result<T>) -> Result<T> {
+        let mut bindings = Bindings::new();
+        for (name, value) in self {
+            bindings = bindings.bind(name, value)?;
+        }
+        use_bindings(&bindings)
+    }
+}
+
+/// An actual source field and its lazy selected native value. A field without
+/// a key belongs to a positional array, rather than an implicitly named table.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct BindingField<'a> {
+    key: Option<RawKey>,
+    name: String,
+    numeric: bool,
+    value: BindingObject<'a>,
+}
+
+impl<'a> BindingField<'a> {
+    pub(super) fn logical_key(&self) -> Option<&RawKey> {
+        self.key.as_ref()
+    }
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+    pub(super) fn object(&self) -> &BindingObject<'a> {
+        &self.value
+    }
+    /// Register the original field metadata and the provider for its values.
+    pub fn new(
+        key: Option<RawKey>,
+        name: impl Into<String>,
+        numeric: bool,
+        value: BindingObject<'a>,
+    ) -> Self {
+        Self {
+            key,
+            name: name.into(),
+            numeric,
+            value,
+        }
+    }
+}
+
+/// The actual logical source, with shared operation-local lazy evaluation.
+/// Tables expose a column axis; independently named members do not.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct BindingObject<'a>(Rc<Object<'a>>);
+
+enum Object<'a> {
+    Column(Column),
+    Table {
+        rows: usize,
+        fields: Vec<BindingField<'a>>,
+    },
+    Members(Vec<(RawKey, BindingObject<'a>)>),
+    Deferred {
+        load: Box<dyn Fn() -> Result<BindingObject<'a>> + 'a>,
+        ready: OnceCell<BindingObject<'a>>,
+    },
+}
+
+/// Logical dtype evidence of a selected native value column.
+#[doc(hidden)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BindingColumnType {
+    /// An actual primitive numeric column.
+    Numeric,
+    /// String or dictionary category identity.
+    Category,
+    /// An actual Boolean column.
+    Boolean,
+    /// A column without typed values.
+    Null,
+    /// Explicit raw keys or untyped values.
+    Keys,
+}
+
+#[derive(Clone)]
+pub(super) enum Column {
+    Numeric(NumericValues),
+    Category(CategoryValues),
+    Boolean(BooleanValues),
+    Rows(SourceRows),
+    Keys {
+        values: RawKeyValues,
+        dtype: BindingColumnType,
+        integer_negative_zero: std::sync::Arc<[usize]>,
+    },
+    Text {
+        values: CategoryValues,
+        numeric: bool,
+        round_to_f32: bool,
+    },
+}
+
+macro_rules! direct_inputs {
+    ($($native:ty => $method:ident,$variant:ident),+ $(,)?) => {$(
+        impl BindingObject<'_> {
+            #[doc(hidden)]
+            pub fn $method(values: $native) -> Self {
+                Self(Rc::new(Object::Column(Column::$variant(values))))
+            }
+        }
+
+        impl BindingInput for &$native {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(BindingObject::$method((*self).clone()))
+            }
+        }
+
+        impl BindingInput for $native {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                Ok(BindingObject::$method(self.clone()))
+            }
+        }
+    )+};
+}
+// Explicit native conversion methods also let typed adapters preserve their
+// existing native column snapshots without an intermediate list of floats.
+direct_inputs!(
+    NumericValues => numeric, Numeric,
+    CategoryValues => category, Category,
+    BooleanValues => boolean, Boolean,
+    SourceRows => rows, Rows,
+);
+
+impl BindingObject<'_> {
+    /// Capture exact scalar keys, including the logical numeric dtype flag
+    /// for a column that may have no present values.
+    pub fn keys(values: RawKeyValues, numeric: bool) -> Self {
+        Self::typed_keys(
+            values,
+            if numeric {
+                BindingColumnType::Numeric
+            } else {
+                BindingColumnType::Keys
+            },
+        )
+    }
+
+    /// Capture original scalar keys with their actual logical dtype.
+    pub fn typed_keys(values: RawKeyValues, dtype: BindingColumnType) -> Self {
+        Self::keys_with_integer_zero(values, dtype, Vec::new())
+    }
+
+    pub(super) fn keys_with_integer_zero(
+        values: RawKeyValues,
+        dtype: BindingColumnType,
+        negative_zero: Vec<usize>,
+    ) -> Self {
+        Self(Rc::new(Object::Column(Column::Keys {
+            values,
+            dtype,
+            integer_negative_zero: negative_zero.into(),
+        })))
+    }
+
+    pub(super) fn text(values: CategoryValues, numeric: bool, round_to_f32: bool) -> Self {
+        Self(Rc::new(Object::Column(Column::Text {
+            values,
+            numeric,
+            round_to_f32,
+        })))
+    }
+}
+
+impl BindingInput for &RawKeyValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::keys((*self).clone(), false))
+    }
+}
+
+impl BindingInput for RawKeyValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::keys(self.clone(), false))
+    }
+}
+
+impl BindingInput for &crate::data::IntegerValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        let values = RawKeyValues::nullable(
+            self.name(),
+            self.iter().map(|value| value.cloned().map(RawKey::Integer)),
+        )?;
+        Ok(BindingObject::typed_keys(
+            values,
+            BindingColumnType::Numeric,
+        ))
+    }
+}
+
+fn native_variables<'a>(values: &[NumericValues]) -> Result<BindingObject<'a>> {
+    let rows = values
+        .first()
+        .ok_or_else(|| invalid("at least one numeric variable is required"))?
+        .len();
+    let mut fields = Vec::new();
+    for value in values {
+        if value.len() != rows {
+            return Err(invalid(
+                "native variable collection must align on its row axis",
+            ));
+        }
+        let key = value
+            .field_key()
+            .cloned()
+            .unwrap_or_else(|| RawKey::from(value.name()));
+        fields.push(BindingField::new(
+            Some(key),
+            value.name(),
+            true,
+            BindingObject::numeric(value.clone()),
+        ));
+    }
+    Ok(BindingObject::table(rows, fields))
+}
+impl BindingInput for &[NumericValues] {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        native_variables(self)
+    }
+}
+impl BindingInput for &Vec<NumericValues> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        native_variables(self)
+    }
+}
+impl BindingInput for Vec<NumericValues> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        native_variables(self)
+    }
+}
+
+impl<'a> BindingObject<'a> {
+    /// Register a source whose values are read only if actually used.
+    pub fn deferred(load: impl Fn() -> Result<Self> + 'a) -> Self {
+        Self(Rc::new(Object::Deferred {
+            load: Box::new(load),
+            ready: OnceCell::new(),
+        }))
+    }
+
+    /// Register a rectangular source with a real ordered logical column axis.
+    pub fn table(rows: usize, fields: Vec<BindingField<'a>>) -> Self {
+        Self(Rc::new(Object::Table { rows, fields }))
+    }
+
+    /// Register independently shaped named values without a logical column axis.
+    pub fn members(fields: Vec<(RawKey, BindingObject<'a>)>) -> Self {
+        Self(Rc::new(Object::Members(fields)))
+    }
+
+    fn object(&self) -> Result<&Object<'a>> {
+        if let Object::Deferred { load, ready } = self.0.as_ref() {
+            if ready.get().is_none() {
+                crate::operation::checkpoint()?;
+                let value = load()?;
+                let _ = ready.set(value);
+            }
+            return ready.get().expect("loaded binding").object();
+        }
+        Ok(self.0.as_ref())
+    }
+
+    /// Whether this actual vector has a primitive numeric dtype.
+    pub fn numeric_dtype(&self) -> Result<bool> {
+        self.column().map(Column::is_numeric)
+    }
+
+    pub(super) fn shape(&self) -> Result<Vec<usize>> {
+        match self.object()? {
+            Object::Column(column) => Ok(vec![column.len()]),
+            Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
+            Object::Members(_) => Ok(Vec::new()),
+            Object::Deferred { .. } => unreachable!("resolved input"),
+        }
+    }
+
+    pub(super) fn column(&self) -> Result<&Column> {
+        match self.object()? {
+            Object::Column(column) => Ok(column),
+            _ => Err(invalid(
+                "expected a rank-one value, not a table or named object",
+            )),
+        }
+    }
+
+    pub(super) fn table_fields(&self) -> Result<(usize, &[BindingField<'a>])> {
+        match self.object()? {
+            Object::Table { rows, fields } => Ok((*rows, fields)),
+            _ => Err(invalid("expected an object with a logical column axis")),
+        }
+    }
+
+    pub(super) fn select(&self, selector: &BindingSelector) -> Result<Selection<'a>> {
+        if selector_pending(selector) {
+            return Err(invalid("original key is still required"));
+        }
+        if *selector == BindingSelector::Whole {
+            return Ok(Selection {
+                value: self.clone(),
+                source_shape: self.shape()?,
+                keys: None,
+                names: None,
+                positions: None,
+            });
+        }
+        match self.object()? {
+            Object::Table { rows, fields } => select_table(*rows, fields, selector),
+            Object::Members(members) => select_members(members, selector),
+            _ => Err(invalid(
+                "selection requires a logical column axis or named members",
+            )),
+        }
+    }
+
+    pub(super) fn map_keys(&self, mapping: &[(RawKey, BindingSelector)]) -> Result<Self> {
+        if mapping.is_empty() {
+            return Ok(self.clone());
+        }
+        match self.object()? {
+            Object::Table { rows, fields } => {
+                let mut mapped = fields.clone();
+                let mut positions = HashSet::new();
+                for (key, selector) in mapping {
+                    let indices = table_indices(fields, selector)?;
+                    let [index] = indices.as_slice() else {
+                        return Err(invalid("key_map must select one actual field"));
+                    };
+                    if !positions.insert(*index) {
+                        return Err(invalid("key_map references the same actual field twice"));
+                    }
+                    mapped[*index].key = Some(key.clone());
+                    mapped[*index].name = key_name(key);
+                }
+                for (key, _) in mapping {
+                    unique_key(mapped.iter().map(|field| field.key.as_ref()), key)?;
+                }
+                Ok(Self::table(*rows, mapped))
+            }
+            Object::Members(fields) => {
+                let mut mapped = fields.clone();
+                let mut positions = HashSet::new();
+                for (key, selector) in mapping {
+                    let BindingSelector::Key(source) = selector else {
+                        return Err(invalid("named object key_map requires one actual key"));
+                    };
+                    let index = unique_key(fields.iter().map(|(key, _)| Some(key)), source)?;
+                    if !positions.insert(index) {
+                        return Err(invalid("key_map references the same actual member twice"));
+                    }
+                    mapped[index].0 = key.clone();
+                }
+                for (key, _) in mapping {
+                    unique_key(mapped.iter().map(|(key, _)| Some(key)), key)?;
+                }
+                Ok(Self::members(mapped))
+            }
+            _ => Err(invalid("key_map requires actual source fields")),
+        }
+    }
+}
+
+pub(super) struct Selection<'a> {
+    pub(super) value: BindingObject<'a>,
+    source_shape: Vec<usize>,
+    keys: Option<Vec<RawKey>>,
+    names: Option<Vec<String>>,
+    positions: Option<Vec<usize>>,
+}
+
+impl Selection<'_> {
+    pub(super) fn info(
+        &self,
+        source: &DataSourceRef,
+        name: &str,
+        selector: &BindingSelector,
+    ) -> Result<DataSourceInfo> {
+        let shape = self.value.shape()?;
+        let mut info = DataSourceInfo::selected_optional(
+            source.clone(),
+            selector.clone(),
+            self.keys.clone(),
+            self.positions.clone(),
+            self.source_shape.clone(),
+            shape,
+        )
+        .named(name.to_owned());
+        if let Some(names) = &self.names {
+            if self.keys.is_some() {
+                info = info.with_selected_names(names.clone())?;
+            }
+        }
+        Ok(info)
+    }
+
+    pub(super) fn field(&self) -> Option<(RawKey, String)> {
+        let keys = self.keys.as_ref()?;
+        let names = self.names.as_ref()?;
+        match (keys.as_slice(), names.as_slice()) {
+            ([key], [name]) => Some((key.clone(), name.clone())),
+            _ => None,
+        }
+    }
+
+    pub(super) fn name(&self) -> Option<&str> {
+        match self.names.as_deref() {
+            Some([name]) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+fn matching_key(actual: &RawKey, query: &RawKey) -> bool {
+    if actual == query {
+        return true;
+    }
+    match (actual, query) {
+        (RawKey::Instant(actual), RawKey::Instant(query)) => {
+            actual.unix_ns() == query.unix_ns()
+                && actual.zone() == query.zone()
+                && query
+                    .offset_seconds()
+                    .is_none_or(|offset| actual.offset_seconds() == Some(offset))
+                && query.fold().is_none_or(|fold| actual.fold() == Some(fold))
+        }
+        (RawKey::Tuple(actual), RawKey::Tuple(query)) => {
+            actual.len() == query.len()
+                && actual
+                    .iter()
+                    .zip(query)
+                    .all(|(actual, query)| matching_key(actual, query))
+        }
+        _ => false,
+    }
+}
+
+fn unique_key<'a>(fields: impl Iterator<Item = Option<&'a RawKey>>, key: &RawKey) -> Result<usize> {
+    let mut indices = fields.enumerate().filter_map(|(index, candidate)| {
+        candidate
+            .is_some_and(|candidate| matching_key(candidate, key))
+            .then_some(index)
+    });
+    let Some(index) = indices.next() else {
+        return Err(crate::Error::Data(crate::errors::Diagnostic::new(
+            crate::errors::DiagnosticKind::UnknownKey {
+                key: Some(key.clone()),
+            },
+            format!("no exact source key {key:?}"),
+        )));
+    };
+    if indices.next().is_some() {
+        return Err(invalid(format!("source key {key:?} is ambiguous")));
+    }
+    Ok(index)
+}
+
+fn position(value: isize, width: usize) -> Result<usize> {
+    let index = if value < 0 {
+        width.checked_sub(value.unsigned_abs())
+    } else {
+        usize::try_from(value).ok()
+    };
+    index
+        .filter(|&index| index < width)
+        .ok_or_else(|| invalid(format!("column index {value} is outside width {width}")))
+}
+
+fn slice_indices(slice: &crate::data::BindingSlice, width: usize) -> Result<Vec<usize>> {
+    let width =
+        isize::try_from(width).map_err(|_| invalid("column axis exceeds signed index range"))?;
+    let negative = slice.step().is_negative();
+    let endpoint = |value: Option<isize>, default| -> Result<isize> {
+        let Some(value) = value else {
+            return Ok(default);
+        };
+        let resolved = if value < 0 {
+            width.checked_add(value)
+        } else {
+            Some(value)
+        };
+        resolved
+            .filter(|&value| value >= 0 && value <= width && (!negative || value < width))
+            .ok_or_else(|| invalid("slice endpoint is outside the logical column axis"))
+    };
+    let start = endpoint(slice.start(), if negative { width - 1 } else { 0 })?;
+    let stop = endpoint(slice.stop(), if negative { -1 } else { width })?;
+    let stride = slice
+        .step()
+        .to_i128()
+        .and_then(|step| isize::try_from(step).ok());
+    let mut index = start;
+    let mut positions = Vec::new();
+    while if negative { index > stop } else { index < stop } {
+        crate::operation::check()?;
+        positions.push(usize::try_from(index).map_err(|_| invalid("invalid slice index"))?);
+        let Some(next) = stride.and_then(|step| index.checked_add(step)) else {
+            break;
+        };
+        index = next;
+    }
+    Ok(positions)
+}
+
+fn table_indices(fields: &[BindingField<'_>], selector: &BindingSelector) -> Result<Vec<usize>> {
+    let key = |key: &RawKey| unique_key(fields.iter().map(|field| field.key.as_ref()), key);
+    let indices = match selector {
+        BindingSelector::Key(value) => vec![key(value)?],
+        BindingSelector::Keys(values) => values.iter().map(key).collect::<Result<_>>()?,
+        BindingSelector::Index(index) => vec![position(*index, fields.len())?],
+        BindingSelector::Indices(indices) => indices
+            .iter()
+            .map(|&index| position(index, fields.len()))
+            .collect::<Result<_>>()?,
+        BindingSelector::Slice(slice) => slice_indices(slice, fields.len())?,
+        BindingSelector::Whole | BindingSelector::All => (0..fields.len()).collect(),
+        BindingSelector::NumericOnly => fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| field.numeric.then_some(index))
+            .collect(),
+    };
+    check_indices(indices)
+}
+
+fn check_indices(indices: Vec<usize>) -> Result<Vec<usize>> {
+    let mut seen = HashSet::new();
+    if indices.is_empty() {
+        return Err(invalid("selection must not be empty"));
+    }
+    if indices.iter().any(|index| !seen.insert(*index)) {
+        return Err(invalid("duplicate selected source field"));
+    }
+    Ok(indices)
+}
+
+fn select_table<'a>(
+    rows: usize,
+    fields: &[BindingField<'a>],
+    selector: &BindingSelector,
+) -> Result<Selection<'a>> {
+    let indices = table_indices(fields, selector)?;
+    let selected: Vec<_> = indices.iter().map(|&index| fields[index].clone()).collect();
+    let keys = selected.iter().map(|field| field.key.clone()).collect();
+    let names = Some(selected.iter().map(|field| field.name.clone()).collect());
+    let value = if matches!(
+        selector,
+        BindingSelector::Key(_) | BindingSelector::Index(_)
+    ) {
+        let value = selected[0].value.clone();
+        if value.shape()? != [rows] {
+            return Err(invalid(
+                "selected field is not aligned with its table's row axis",
+            ));
+        }
+        value
+    } else {
+        BindingObject::table(rows, selected)
+    };
+    Ok(Selection {
+        value,
+        source_shape: vec![rows, fields.len()],
+        keys,
+        names,
+        positions: Some(indices),
+    })
+}
+
+fn select_members<'a>(
+    members: &[(RawKey, BindingObject<'a>)],
+    selector: &BindingSelector,
+) -> Result<Selection<'a>> {
+    let key = |key: &RawKey| unique_key(members.iter().map(|(key, _)| Some(key)), key);
+    let (indices, single) = match selector {
+        BindingSelector::Key(value) => (vec![key(value)?], true),
+        BindingSelector::Keys(values) => {
+            (values.iter().map(key).collect::<Result<Vec<_>>>()?, false)
+        }
+        _ => {
+            return Err(invalid(
+                "named members have no logical column positions or discovery rule",
+            ))
+        }
+    };
+    let indices = check_indices(indices)?;
+    let selected: Vec<_> = indices
+        .iter()
+        .map(|&index| members[index].clone())
+        .collect();
+    let keys = Some(selected.iter().map(|(key, _)| key.clone()).collect());
+    let names = Some(selected.iter().map(|(key, _)| key_name(key)).collect());
+    let value = if single {
+        selected[0].1.clone()
+    } else {
+        let mut rows = None;
+        let mut fields = Vec::new();
+        for (key, value) in selected {
+            let column = value.column()?;
+            if rows
+                .replace(column.len())
+                .is_some_and(|length| length != column.len())
+            {
+                return Err(invalid("selected member vectors have different lengths"));
+            }
+            fields.push(BindingField::new(
+                Some(key.clone()),
+                key_name(&key),
+                column.is_numeric(),
+                value,
+            ));
+        }
+        BindingObject::table(rows.unwrap_or(0), fields)
+    };
+    Ok(Selection {
+        source_shape: value.shape()?,
+        value,
+        keys,
+        names,
+        positions: None,
+    })
+}
+
+pub(super) fn key_name(key: &RawKey) -> String {
+    match key {
+        RawKey::String(value) => value.clone(),
+        RawKey::Integer(value) => integer(value).to_string(),
+        RawKey::Float(value) => value.to_string(),
+        RawKey::Boolean(value) => value.to_string(),
+        RawKey::Tuple(values) => format!(
+            "({})",
+            values.iter().map(key_name).collect::<Vec<_>>().join(", ")
+        ),
+        RawKey::Date(value) => format!(
+            "{:04}-{:02}-{:02}",
+            value.year(),
+            value.month(),
+            value.day()
+        ),
+        RawKey::Duration(value) => format!("{} ns", value.nanoseconds()),
+        RawKey::Instant(value) => format!("{} ns", value.unix_ns()),
+        RawKey::LocalTimestamp(value) => format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:09}",
+            value.date().year(),
+            value.date().month(),
+            value.date().day(),
+            value.hour(),
+            value.minute(),
+            value.second(),
+            value.nanos()
+        ),
+        RawKey::Interval(value) => format!(
+            "{}{}, {}{}",
+            if matches!(
+                value.closed(),
+                crate::data::IntervalClosed::Left | crate::data::IntervalClosed::Both
+            ) {
+                "["
+            } else {
+                "("
+            },
+            key_name(value.left()),
+            key_name(value.right()),
+            if matches!(
+                value.closed(),
+                crate::data::IntervalClosed::Right | crate::data::IntervalClosed::Both
+            ) {
+                "]"
+            } else {
+                ")"
+            }
+        ),
+        RawKey::Unavailable(value) => value.reason().to_owned(),
+    }
+}
+
+/// Renderer identities are operation-local; neither a token nor a
+/// data-derived alias is persisted in the recipe declaration.
+#[derive(Default)]
+pub(super) struct KeyProjection {
+    tokens: std::collections::HashMap<(RawKey, String), String>,
+    pub(super) labels: crate::formatting::Labels,
+}
+
+impl KeyProjection {
+    pub(super) fn token(&mut self, key: &RawKey, display: &str) -> Result<String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+        let identity = (key.clone(), display.to_owned());
+        if let Some(token) = self.tokens.get(&identity) {
+            return Ok(token.clone());
+        }
+        let index = NEXT_TOKEN
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                value.checked_add(1)
+            })
+            .map_err(|_| invalid("renderer key identity space exhausted"))?;
+        let token = format!("__lichtung_recipe_key_{index}");
+        self.tokens.insert(identity, token.clone());
+        self.labels = std::mem::take(&mut self.labels).capture_alias(
+            token.clone(),
+            Some(key.clone()),
+            display,
+        );
+        Ok(token)
+    }
+
+    fn categories(&mut self, values: &RawKeyValues, name: &str) -> Result<CategoryValues> {
+        let mut levels = std::collections::HashMap::new();
+        for key in values.levels() {
+            crate::operation::check()?;
+            levels.insert(key, self.token(key, &key_name(key))?);
+        }
+        let projected = crate::data::source::collect_source(
+            values
+                .iter()
+                .map(|key| Ok(key.map(|key| levels[key].clone()))),
+        )?;
+        CategoryValues::nullable(name, projected)?
+            .with_key_values(crate::data::KeyValues::Raw(values.clone().with_name(name)))
+    }
+}
+
+impl Column {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::Numeric(values) => values.len(),
+            Self::Category(values) | Self::Text { values, .. } => values.len(),
+            Self::Boolean(values) => values.len(),
+            Self::Rows(values) => values.len(),
+            Self::Keys { values, .. } => values.len(),
+        }
+    }
+
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Self::Numeric(values) => values.name(),
+            Self::Category(values) | Self::Text { values, .. } => values.original_name(),
+            Self::Boolean(values) => values.name(),
+            Self::Rows(_) => "row_id",
+            Self::Keys { values, .. } => values.name(),
+        }
+    }
+
+    pub(super) fn is_numeric(&self) -> bool {
+        match self {
+            Self::Numeric(_) | Self::Rows(_) => true,
+            Self::Keys { dtype, .. } => *dtype == BindingColumnType::Numeric,
+            Self::Text { numeric, .. } => *numeric,
+            _ => false,
+        }
+    }
+
+    pub(super) fn numeric_values(&self, name: &str) -> Result<NumericValues> {
+        use crate::data::source::collect_source;
+        let values = match self {
+            Self::Numeric(values) => return Ok(values.clone().with_value_name(name)),
+            Self::Rows(values) => collect_source(values.iter().map(|value| {
+                crate::numeric::binary::signed_ratio(value.into(), 1_u8.into()).map(Some)
+            }))?,
+            Self::Keys {
+                values,
+                dtype:
+                    BindingColumnType::Numeric | BindingColumnType::Keys | BindingColumnType::Null,
+                integer_negative_zero,
+            } => collect_source(values.iter().enumerate().map(|(row, key)| {
+                if integer_negative_zero.binary_search(&row).is_ok() {
+                    return Ok(Some(-0.0));
+                }
+                key.map(number).transpose()
+            }))?,
+            Self::Text {
+                values,
+                round_to_f32,
+                ..
+            } => collect_source(values.iter().map(|value| {
+                value
+                    .filter(|text| !text.trim().is_empty())
+                    .map(|text| {
+                        let token = text.trim();
+                        let parsed = if *round_to_f32 {
+                            token.parse::<f32>().map(f64::from)
+                        } else {
+                            token.parse::<f64>()
+                        };
+                        parsed.map_err(|_| invalid(format!("invalid numeric token {text:?}")))
+                    })
+                    .transpose()
+            }))?,
+            _ => return Err(invalid("numeric role requires actual numeric values")),
+        };
+        Ok(NumericValues::nullable(name, values))
+    }
+
+    pub(super) fn category_values(
+        &self,
+        name: &str,
+        projection: &mut KeyProjection,
+    ) -> Result<CategoryValues> {
+        match self {
+            Self::Category(values) => match values.key_values() {
+                crate::data::KeyValues::Strings(values) => Ok(values.with_field_name(name)),
+                crate::data::KeyValues::Raw(values) => projection.categories(&values, name),
+            },
+            Self::Text { values, .. } => Ok(values.clone().with_field_name(name)),
+            Self::Keys {
+                values,
+                dtype:
+                    BindingColumnType::Category | BindingColumnType::Keys | BindingColumnType::Null,
+                ..
+            } => {
+                if values
+                    .levels()
+                    .iter()
+                    .all(|key| matches!(key, RawKey::String(_)))
+                {
+                    return CategoryValues::nullable(
+                        name,
+                        values.iter().map(|key| {
+                            key.map(|key| match key {
+                                RawKey::String(value) => value.as_str(),
+                                _ => unreachable!("string key column"),
+                            })
+                        }),
+                    );
+                }
+                projection.categories(values, name)
+            }
+            _ => Err(invalid("categorical role requires actual category keys")),
+        }
+    }
+
+    pub(super) fn boolean_values(&self, name: &str) -> Result<BooleanValues> {
+        use crate::data::source::collect_source;
+        let values = match self {
+            Self::Boolean(values) => return Ok(values.clone().with_value_name(name)),
+            Self::Keys {
+                values,
+                dtype:
+                    BindingColumnType::Boolean | BindingColumnType::Keys | BindingColumnType::Null,
+                ..
+            } => collect_source(values.iter().map(|key| match key {
+                None => Ok(None),
+                Some(RawKey::Boolean(value)) => Ok(Some(*value)),
+                _ => Err(invalid("Boolean role requires Boolean values")),
+            }))?,
+            Self::Text { values, .. } => {
+                collect_source(values.iter().map(|value| match value.map(str::trim) {
+                    None | Some("") => Ok(None),
+                    Some("true" | "True" | "TRUE") => Ok(Some(true)),
+                    Some("false" | "False" | "FALSE") => Ok(Some(false)),
+                    Some(value) => Err(invalid(format!("invalid Boolean token {value:?}"))),
+                }))?
+            }
+            _ => return Err(invalid("Boolean role requires actual Boolean values")),
+        };
+        Ok(BooleanValues::nullable(name, values))
+    }
+
+    pub(super) fn source_rows(&self) -> Result<SourceRows> {
+        let indices: Vec<usize> = match self {
+            Self::Rows(values) => return Ok(values.clone()),
+            Self::Keys { values, .. } => values
+                .iter()
+                .map(|key| match key {
+                    Some(RawKey::Integer(value)) => value
+                        .to_usize()
+                        .ok_or_else(|| invalid("row identity exceeds the native index range")),
+                    _ => Err(invalid("row identities require present exact integers")),
+                })
+                .collect::<Result<_>>()?,
+            Self::Text { values, .. } => values
+                .iter()
+                .map(|text| {
+                    text.and_then(|text| text.trim().parse().ok())
+                        .ok_or_else(|| invalid("invalid exact row identity token"))
+                })
+                .collect::<Result<_>>()?,
+            _ => return Err(invalid("row identities require an exact integer source")),
+        };
+        SourceRows::new(indices)
+    }
+}
+
+fn number(key: &RawKey) -> Result<f64> {
+    match key {
+        RawKey::Integer(value) => crate::numeric::binary::signed_ratio(integer(value), 1_u8.into()),
+        RawKey::Float(value) => Ok(*value),
+        _ => Err(invalid(
+            "numeric role requires a numeric dtype or numeric token",
+        )),
+    }
+}

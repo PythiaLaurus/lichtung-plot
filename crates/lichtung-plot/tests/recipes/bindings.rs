@@ -1,0 +1,371 @@
+use lichtung_plot::{
+    data::DataRole,
+    layout::SizeUnit,
+    recipe::{BindingSelector, BindingSource, Bindings, Recipe, RecipeFigure},
+    NumericValues, Plot, Theme,
+};
+
+fn line_values(figure: RecipeFigure) -> (Vec<f64>, Vec<f64>) {
+    let RecipeFigure::Line(plot) = figure else {
+        panic!("expected a Line")
+    };
+    let x = plot.data(DataRole::X).unwrap().numeric().unwrap();
+    let y = plot.data(DataRole::Y).unwrap().numeric().unwrap();
+    (
+        x.iter().map(Option::unwrap).collect(),
+        y.iter().map(Option::unwrap).collect(),
+    )
+}
+
+#[test]
+fn actual_line_rebuild_uses_new_inputs_and_preserves_physical_size_and_theme_slots() {
+    let directory = tempfile::tempdir().unwrap();
+    let x = NumericValues::new("time", [0., 2.]);
+    let y = NumericValues::new("rain", [21., 24.]);
+    let source = Theme::nature()
+        .with_context(|| Plot::line(x, y))
+        .theme(Theme::chi())
+        .size_with_unit(180., 120., SizeUnit::Millimeter)
+        .unwrap()
+        .title("Rain");
+    let path = directory.path().join("line.toml");
+    let mut recipe = source.recipe(&path).unwrap();
+    assert_eq!(
+        recipe
+            .bindings()
+            .iter()
+            .map(lichtung_plot::recipe::BindingInfo::name)
+            .collect::<Vec<_>>(),
+        ["x", "y"]
+    );
+    recipe.rename_binding("y", "trend").unwrap();
+    let days = NumericValues::new("other", [0., 1., 2.]);
+    let rain = NumericValues::new("other", [20., 21., 23.]);
+    let RecipeFigure::Line(restored) = Theme::science()
+        .with_context(|| recipe.build_with([("x", &days), ("trend", &rain)]))
+        .unwrap()
+    else {
+        panic!("Line")
+    };
+    assert_eq!(restored.get_theme(), Some(&Theme::chi()));
+    assert_eq!(restored.get_default_theme(), Some(&Theme::nature()));
+    assert_eq!(
+        restored
+            .data(DataRole::Y)
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .name(),
+        "rain"
+    );
+    assert_eq!(
+        restored.render().unwrap().physical_size(),
+        source.render().unwrap().physical_size()
+    );
+    assert_eq!(
+        restored
+            .get_recipe()
+            .unwrap()
+            .bindings()
+            .iter()
+            .map(lichtung_plot::recipe::BindingInfo::name)
+            .collect::<Vec<_>>(),
+        ["x", "trend"]
+    );
+    let loaded = Recipe::read(path).unwrap();
+    assert_eq!(
+        line_values(loaded.build_with([("x", &days), ("y", &rain)]).unwrap()),
+        (vec![0., 1., 2.], vec![20., 21., 23.])
+    );
+}
+
+#[test]
+fn file_and_reference_defaults_are_lazy_and_editing_cycles_is_atomic() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("trend.toml");
+    std::fs::write(
+        &file,
+        r#"
+recipe_version = "0.3.0"
+[bindings.data]
+path = "${UNDEFINED_LICHTUNG_RECIPE_DATA_DIR}/rain.unknown"
+format = "unsupported"
+delimiter = "bad"
+[bindings.x]
+binding = "data"
+key = "time"
+[bindings.y]
+binding = "data"
+key = "rain"
+[plot]
+kind = "line"
+[plot.input.xy]
+x = { binding = "x", value_name = "time" }
+y = { binding = "y", value_name = "rain" }
+"#,
+    )
+    .unwrap();
+    let mut recipe = Recipe::read(&file).unwrap();
+    let x = NumericValues::new("x", [0., 2.]);
+    let y = NumericValues::new("y", [20., 23.]);
+    let data = Bindings::new()
+        .bind("time", &x)
+        .unwrap()
+        .bind("rain", &y)
+        .unwrap();
+    let inputs = Bindings::new()
+        .bind("data", &data)
+        .unwrap()
+        .bind("x", &x)
+        .unwrap()
+        .bind("y", &y)
+        .unwrap();
+    assert_eq!(
+        line_values(recipe.build_with(&inputs).unwrap()),
+        (vec![0., 2.], vec![20., 23.])
+    );
+    assert!(recipe.build().is_err());
+    assert!(recipe
+        .set_binding_source("data", BindingSource::binding("x"))
+        .is_err());
+    assert_eq!(
+        line_values(recipe.build_with(&inputs).unwrap()).1,
+        [20., 23.]
+    );
+    recipe.set_binding_source("data", None).unwrap();
+    assert_eq!(
+        line_values(recipe.build_with([("data", &data)]).unwrap()).0,
+        [0., 2.]
+    );
+    assert!(recipe.add_binding("data", None).is_err());
+}
+
+fn file_recipe(path: &std::path::Path, source: &str, input: &str) -> Recipe {
+    std::fs::write(path,format!("recipe_version = \"0.3.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n[plot.input.xy]\n{input}\n")).unwrap();
+    Recipe::read(path).unwrap()
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "compare all six independently written data carriers through one native declaration"
+)]
+fn six_local_readers_use_the_same_native_selection_and_exact_record_ids() {
+    use arrow_array::{Float64Array, RecordBatch, UInt64Array};
+    use npyz::WriterBuilder;
+    use std::{fs::File, io::Write, sync::Arc};
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let recipe_path = root.join("trend.toml");
+    let expected = (vec![0., 2.], vec![20., 23.]);
+    for (name, bytes) in [
+        ("rain.CSV", "day,reading\n0,20\n2,23\n"),
+        ("rain.tsv", "day\treading\n0\t20\n2\t23\n"),
+    ] {
+        std::fs::write(root.join(name), bytes).unwrap();
+        let recipe = file_recipe(
+            &recipe_path,
+            &format!("path = \"{name}\""),
+            "x = \"day\"\ny = \"reading\"",
+        );
+        assert_eq!(line_values(recipe.build().unwrap()), expected);
+    }
+
+    std::fs::write(root.join("rain.json"), r#"{"day":[0,2],"reading":[20,23]}"#).unwrap();
+    let recipe = file_recipe(
+        &recipe_path,
+        "path=\"rain.json\"",
+        "x=\"day\"\ny=\"reading\"",
+    );
+    assert_eq!(line_values(recipe.build().unwrap()), expected);
+
+    let mut array = Vec::new();
+    let mut writer = npyz::WriteOptions::<f64>::new()
+        .default_dtype()
+        .shape(&[2, 2])
+        .order(npyz::Order::Fortran)
+        .writer(&mut array)
+        .begin_nd()
+        .unwrap();
+    writer.extend([0., 2., 20., 23.]).unwrap();
+    writer.finish().unwrap();
+    std::fs::write(root.join("rain.npy"), array).unwrap();
+    let recipe = file_recipe(
+        &recipe_path,
+        "path=\"rain.npy\"\nkey_map={day={index=0},reading={index=1}}",
+        "x=\"day\"\ny=\"reading\"",
+    );
+    assert_eq!(line_values(recipe.build().unwrap()), expected);
+
+    let mut archive = zip::ZipWriter::new(File::create(root.join("rain.npz")).unwrap());
+    for (name, values) in [("day.npy", [0., 2.]), ("reading.npy", [20., 23.])] {
+        archive
+            .start_file(
+                name,
+                zip::write::FileOptions::default()
+                    .compression_method(zip::CompressionMethod::Deflated),
+            )
+            .unwrap();
+        let mut bytes = Vec::new();
+        let mut writer = npyz::WriteOptions::<f64>::new()
+            .default_dtype()
+            .shape(&[2])
+            .writer(&mut bytes)
+            .begin_nd()
+            .unwrap();
+        writer.extend(values).unwrap();
+        writer.finish().unwrap();
+        archive.write_all(&bytes).unwrap();
+    }
+    archive.finish().unwrap();
+    let recipe = file_recipe(
+        &recipe_path,
+        "path=\"rain.npz\"",
+        "x=\"day\"\ny=\"reading\"",
+    );
+    assert_eq!(line_values(recipe.build().unwrap()), expected);
+
+    let batch = RecordBatch::try_from_iter([
+        (
+            "day",
+            Arc::new(Float64Array::from(vec![0., 2.])) as arrow_array::ArrayRef,
+        ),
+        (
+            "reading",
+            Arc::new(Float64Array::from(vec![20., 23.])) as arrow_array::ArrayRef,
+        ),
+        (
+            "id",
+            Arc::new(UInt64Array::from(vec![1_u64 << 53, (1_u64 << 53) + 1]))
+                as arrow_array::ArrayRef,
+        ),
+    ])
+    .unwrap();
+    let mut writer = parquet::arrow::ArrowWriter::try_new(
+        File::create(root.join("rain.parquet")).unwrap(),
+        batch.schema(),
+        None,
+    )
+    .unwrap();
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let recipe = file_recipe(
+        &recipe_path,
+        "path=\"rain.parquet\"",
+        "x=\"day\"\ny=\"reading\"",
+    );
+    assert_eq!(line_values(recipe.build().unwrap()), expected);
+    let mut document = std::fs::read_to_string(&recipe_path).unwrap();
+    document = document.replace("kind = \"line\"", "kind = \"line\"\nsource_rows = \"id\"");
+    std::fs::write(&recipe_path, document).unwrap();
+    let recipe = Recipe::read(&recipe_path).unwrap();
+    let RecipeFigure::Line(plot) = recipe.build().unwrap() else {
+        panic!("Line")
+    };
+    let x = plot.data(DataRole::X).unwrap();
+    assert_eq!(
+        x.source_rows().unwrap().as_slice(),
+        &[1_usize << 53, (1_usize << 53) + 1]
+    );
+}
+
+#[test]
+fn pending_and_raw_keys_are_distinct_from_logical_positions_and_recoverable() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trend.toml");
+    let mut recipe = file_recipe(&path, "path=\"unused.csv\"", "x={key={}}\ny=\"reading\"");
+    assert_eq!(recipe.warnings().len(), 1);
+    let x = NumericValues::new("day", [0., 2.]);
+    let y = NumericValues::new("reading", [20., 23.]);
+    let data = Bindings::new()
+        .bind("day", &x)
+        .unwrap()
+        .bind("reading", &y)
+        .unwrap();
+    assert!(recipe.build_with([("data", &data)]).is_err());
+    recipe.set_selector("plot.input.xy.x", "day").unwrap();
+    assert!(recipe.warnings().is_empty());
+    assert_eq!(
+        line_values(recipe.build_with([("data", &data)]).unwrap()).0,
+        [0., 2.]
+    );
+    recipe
+        .set_selector("plot.input.xy.x", BindingSelector::Index(0))
+        .unwrap();
+    assert!(recipe.build_with([("data", &data)]).is_err());
+}
+
+#[test]
+fn text_precision_and_json_integer_zero_preserve_role_semantics() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let path = root.join("trend.toml");
+    std::fs::write(
+        root.join("trend.csv"),
+        "time,mean\n0,16777217\n1,16777219\n",
+    )
+    .unwrap();
+    let recipe = file_recipe(
+        &path,
+        "path=\"trend.csv\"\nschema={mean=\"f32\"}",
+        "x=\"time\"\ny=\"mean\"",
+    );
+    assert_eq!(
+        line_values(recipe.build().unwrap()).1,
+        [16_777_216., 16_777_220.]
+    );
+    let mut ambiguous = recipe.clone();
+    ambiguous
+        .set_binding_source(
+            "data",
+            BindingSource::file(root.join("trend.csv")).key_map([("mean", "time")]),
+        )
+        .unwrap();
+    assert!(ambiguous.build().is_err());
+
+    std::fs::write(root.join("trend.json"), r#"{"time":[-0,2],"mean":[1,3]}"#).unwrap();
+    let recipe = file_recipe(&path, "path=\"trend.json\"", "x=\"time\"\ny=\"mean\"");
+    assert_eq!(
+        line_values(recipe.build().unwrap()).0[0].to_bits(),
+        (-0.0_f64).to_bits()
+    );
+    let document = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("kind = \"line\"", "kind = \"line\"\nsource_rows=\"time\"");
+    std::fs::write(&path, document).unwrap();
+    let RecipeFigure::Line(plot) = Recipe::read(&path).unwrap().build().unwrap() else {
+        panic!("Line")
+    };
+    assert_eq!(
+        plot.data(DataRole::X)
+            .unwrap()
+            .source_rows()
+            .unwrap()
+            .as_slice(),
+        &[0, 2]
+    );
+}
+
+#[test]
+fn check_prepares_science_without_fonts_or_publication() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("trend.toml");
+    let x = NumericValues::new("time", [0., 2.]);
+    let y = NumericValues::new("rain", [20., 23.]);
+    let recipe = Plot::line(x.clone(), y.clone()).get_recipe().unwrap();
+    let bad = NumericValues::new("rain", [f64::NAN, f64::NAN]);
+    assert!(recipe.check_with([("x", &x), ("y", &bad)]).is_err());
+    recipe.check_with([("x", &x), ("y", &y)]).unwrap();
+    let figure = recipe.build_with([("x", &x), ("y", &y)]).unwrap();
+    assert_eq!(
+        figure.encode(lichtung_plot::output::Format::svg()).unwrap(),
+        figure
+            .render()
+            .unwrap()
+            .encode(lichtung_plot::output::Format::svg())
+            .unwrap()
+    );
+    figure.recipe(&path).unwrap();
+    assert!(path.is_file());
+}

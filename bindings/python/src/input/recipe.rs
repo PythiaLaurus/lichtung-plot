@@ -1,0 +1,347 @@
+//! Adopt the core's actual selected recipe fields through the existing host
+//! container bridges. No Python table or series survives a successful build.
+
+use std::sync::{Arc, Mutex};
+
+use lichtung_plot::{
+    data::{RawKey, RawKeyValues},
+    recipe::{BindingColumnType, BindingField, BindingInput, BindingObject},
+    Error, Result,
+};
+use pyo3::{
+    exceptions::PyTypeError,
+    prelude::*,
+    types::{PyDict, PyFloat},
+};
+
+use super::{
+    array::{self, Dtype, Role},
+    binding::Source,
+    pandas,
+};
+use crate::values::data::{
+    capture_key, PyBooleanValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+};
+
+pub(crate) type Failures = Arc<Mutex<Option<PyErr>>>;
+
+pub(crate) struct PythonBinding {
+    value: Arc<Py<PyAny>>,
+    failures: Failures,
+}
+
+impl PythonBinding {
+    pub(crate) fn new(value: Py<PyAny>, failures: Failures) -> Self {
+        Self {
+            value: Arc::new(value),
+            failures,
+        }
+    }
+}
+
+fn host<T>(
+    failures: &Failures,
+    call: impl for<'py> FnOnce(Python<'py>) -> PyResult<T>,
+) -> Result<T> {
+    match Python::attach(call) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            let mut failure = failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if failure.is_none() {
+                *failure = Some(error);
+            }
+            Err(Error::Data("Python recipe binding failed".into()))
+        }
+    }
+}
+
+impl BindingInput for PythonBinding {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        host(&self.failures, |py| {
+            object(self.value.bind(py), &self.failures)
+        })
+    }
+}
+
+fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
+    if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(BindingObject::numeric(value.native.clone()));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(BindingObject::category(value.native.clone()));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, PyBooleanValues>>() {
+        return Ok(BindingObject::boolean(value.native.clone()));
+    }
+    if let Ok(value) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return Ok(BindingObject::keys(value.native.clone(), false));
+    }
+    if let Ok(mapping) = value.cast::<PyDict>() {
+        let mut fields = Vec::new();
+        for (key, value) in mapping.iter() {
+            let key = capture_key(&key)?;
+            let provider = PythonBinding::new(value.unbind(), failures.clone());
+            let value = BindingObject::deferred(move || {
+                host(&provider.failures, |py| {
+                    object(provider.value.bind(py), &provider.failures)
+                })
+            });
+            fields.push((key, value));
+        }
+        return Ok(BindingObject::members(fields));
+    }
+    if super::instance(value, "numpy", "ndarray")? {
+        let (rows, columns, rank) = array::shape(value)?;
+        if rank == 1 {
+            let (scratch, _) = array::numpy(value)?;
+            return scratch.recipe_vector("value");
+        }
+        return table(value, rows, columns, failures);
+    }
+    if super::instance(value, "pandas", "DataFrame")?
+        || super::instance(value, "polars", "DataFrame")?
+    {
+        let (rows, columns) = value.getattr("shape")?.extract()?;
+        return table(value, rows, columns, failures);
+    }
+    if super::instance(value, "pandas", "Series")? {
+        let name = value.getattr("name")?;
+        let name = if name.is_none() {
+            "value".to_owned()
+        } else {
+            name.str()?.extract()?
+        };
+        let dtype = pandas::logical_dtype(&value.getattr("dtype")?)?;
+        if dtype.is_some_and(Dtype::numeric) || dtype == Some(Dtype::Bool) {
+            return pandas::series_values(value, Role::Numeric)?.recipe_vector(&name);
+        }
+        return raw_vector(&name, pandas::series_keys(value)?);
+    }
+    if super::instance(value, "polars", "Series")? {
+        let column = super::polars::import_series(value, "recipe values")?;
+        return lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error);
+    }
+    if super::native_sequence(value) {
+        return sequence(value);
+    }
+    Err(PyTypeError::new_err(
+        "recipe binding requires a native vector, rectangle, eager table or named object",
+    ))
+}
+
+fn scalar(value: &Bound<'_, PyAny>) -> PyResult<Option<RawKey>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    // Scientific floating values preserve present NaN and the sign of zero;
+    // the key matcher has a different contract for nonportable NaN keys.
+    if value.is_instance_of::<PyFloat>() || super::instance(value, "numpy", "floating")? {
+        return Ok(Some(RawKey::Float(value.extract()?)));
+    }
+    capture_key(value).map(Some)
+}
+
+fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
+    let values = values
+        .into_iter()
+        .map(|value| scalar(&value))
+        .collect::<PyResult<Vec<_>>>()?;
+    let present = values.iter().flatten();
+    let dtype = if present.clone().next().is_none() {
+        BindingColumnType::Null
+    } else if present
+        .clone()
+        .all(|key| matches!(key, RawKey::Integer(_) | RawKey::Float(_)))
+    {
+        BindingColumnType::Numeric
+    } else if present.clone().all(|key| matches!(key, RawKey::String(_))) {
+        BindingColumnType::Category
+    } else if present.clone().all(|key| matches!(key, RawKey::Boolean(_))) {
+        BindingColumnType::Boolean
+    } else {
+        BindingColumnType::Keys
+    };
+    let values = RawKeyValues::nullable(name, values).map_err(crate::native_error)?;
+    Ok(BindingObject::typed_keys(values, dtype))
+}
+
+fn sequence<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+    let values = super::entries(value, "recipe input")?;
+    if !values.first().is_some_and(super::native_sequence) {
+        return raw_vector("value", values);
+    }
+    let rows = values.len();
+    let values = values
+        .iter()
+        .map(|row| super::entries(row, "recipe matrix row"))
+        .collect::<PyResult<Vec<_>>>()?;
+    let columns = values.first().map_or(0, Vec::len);
+    if values.iter().any(|row| row.len() != columns) {
+        return Err(crate::data_error(
+            "recipe matrix rows must have equal widths",
+        ));
+    }
+    let fields = (0..columns)
+        .map(|index| {
+            let name = format!("Column {}", index + 1);
+            let column = values.iter().map(|row| row[index].clone()).collect();
+            let object = raw_vector(&name, column)?;
+            let numeric = object.numeric_dtype().map_err(crate::native_error)?;
+            Ok(BindingField::new(None, name, numeric, object))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(BindingObject::table(rows, fields))
+}
+
+#[derive(Clone)]
+struct Field {
+    key: Option<RawKey>,
+    name: String,
+    numeric: bool,
+    // The original Python label is used only to verify the actual source slot
+    // and never replaces the portable original-key selector.
+    host_key: Option<Arc<Py<PyAny>>>,
+    host_dtype: Arc<Py<PyAny>>,
+}
+
+impl Field {
+    fn verify_dtype(&self, dtype: &Bound<'_, PyAny>) -> PyResult<()> {
+        let previous = self.host_dtype.bind(dtype.py());
+        if !previous.get_type().is(dtype.get_type()) || !previous.eq(dtype)? {
+            return Err(crate::data_error(
+                "recipe source dtype changed during input preparation",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn table<'a>(
+    value: &Bound<'_, PyAny>,
+    rows: usize,
+    columns: usize,
+    failures: &Failures,
+) -> PyResult<BindingObject<'a>> {
+    let source = Source::new(value)?;
+    let fields = describe(&source)?;
+    if source.shape() != (rows, columns) || fields.len() != columns {
+        return Err(crate::data_error("recipe source shape changed"));
+    }
+    source.verify()?;
+    let owner = Arc::new(value.clone().unbind());
+    let result = fields
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(index, field)| {
+            let name = field.name.clone();
+            let key = field.key.clone();
+            let numeric = field.numeric;
+            let owner = owner.clone();
+            let failures = failures.clone();
+            let object = BindingObject::deferred(move || {
+                host(&failures, |py| {
+                    let source = Source::new(owner.bind(py))?;
+                    if source.shape() != (rows, columns) {
+                        return Err(crate::data_error("recipe source shape changed"));
+                    }
+                    let result = match &source {
+                        Source::Numpy { object, .. } => {
+                            field.verify_dtype(&object.getattr("dtype")?)?;
+                            source
+                                .numpy_column(index, Role::Numeric)?
+                                .recipe_vector(&field.name)?
+                        }
+                        Source::Polars { object, names, .. } => {
+                            if names[index] != field.name {
+                                return Err(crate::data_error("recipe source identity changed"));
+                            }
+                            field
+                                .verify_dtype(&object.getattr("schema")?.get_item(&field.name)?)?;
+                            let column = source.polars_column(index, Role::Numeric)?;
+                            lichtung_plot_polars::recipe_column(&column)
+                                .map_err(crate::native_error)?
+                        }
+                        Source::Pandas(table) => {
+                            let prior = field.host_key.as_ref().expect("pandas field");
+                            if !pandas::same_captured_key(
+                                prior.bind(py),
+                                &table.keys[index],
+                                pandas::KeyMatch::OriginalSlot,
+                            )? {
+                                return Err(crate::data_error("recipe source identity changed"));
+                            }
+                            field.verify_dtype(&table.dtypes()?[index])?;
+                            if field.numeric {
+                                table
+                                    .import(index, Role::Numeric)?
+                                    .recipe_vector(&field.name)?
+                            } else {
+                                // Key roles have their own source-validity capture.
+                                raw_vector(&field.name, table.raw_key_column(index)?)?
+                            }
+                        }
+                    };
+                    source.verify()?;
+                    Ok(result)
+                })
+            });
+            BindingField::new(key, name, numeric, object)
+        })
+        .collect();
+    Ok(BindingObject::table(rows, result))
+}
+
+fn describe(source: &Source<'_>) -> PyResult<Vec<Field>> {
+    match source {
+        Source::Numpy { object, shape } => {
+            let dtype = object.getattr("dtype")?;
+            let numeric = array::dtype(&dtype)?.is_some_and(Dtype::numeric);
+            let host_dtype = Arc::new(dtype.unbind());
+            Ok((0..shape.1)
+                .map(|index| Field {
+                    key: None,
+                    name: format!("Column {}", index + 1),
+                    numeric,
+                    host_key: None,
+                    host_dtype: host_dtype.clone(),
+                })
+                .collect())
+        }
+        Source::Polars { object, names, .. } => {
+            let schema = object.getattr("schema")?;
+            names
+                .iter()
+                .map(|name| {
+                    let dtype = schema.get_item(name)?;
+                    Ok(Field {
+                        key: Some(RawKey::from(name)),
+                        name: name.clone(),
+                        numeric: super::polars::primitive_dtype(&dtype)?.is_some(),
+                        host_key: None,
+                        host_dtype: Arc::new(dtype.unbind()),
+                    })
+                })
+                .collect()
+        }
+        Source::Pandas(table) => {
+            let dtypes = table.dtypes()?;
+            table
+                .keys
+                .iter()
+                .zip(dtypes)
+                .map(|(key, dtype)| {
+                    Ok(Field {
+                        key: Some(capture_key(key)?),
+                        name: key.str()?.extract()?,
+                        numeric: pandas::logical_dtype(&dtype)?.is_some_and(Dtype::numeric),
+                        host_key: Some(Arc::new(key.clone().unbind())),
+                        host_dtype: Arc::new(dtype.unbind()),
+                    })
+                })
+                .collect()
+        }
+    }
+}

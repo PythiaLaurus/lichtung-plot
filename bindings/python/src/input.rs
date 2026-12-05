@@ -11,6 +11,7 @@ mod geometry;
 mod layers;
 mod pandas;
 pub(crate) mod polars;
+pub(crate) mod recipe;
 mod selectors;
 mod significance;
 mod wide;

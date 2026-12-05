@@ -82,6 +82,14 @@ impl Labels {
         )
     }
 
+    pub(crate) fn authored_aliases(&self) -> Option<impl Iterator<Item = (&str, &str)> + '_> {
+        self.aliases.as_ref().map(|aliases| {
+            aliases
+                .iter()
+                .map(|(raw, display)| (raw.as_str(), display.as_str()))
+        })
+    }
+
     /// Add one exact raw-identity to display-label mapping.
     #[must_use]
     pub fn alias(mut self, raw: impl Into<String>, display: impl Into<String>) -> Self {

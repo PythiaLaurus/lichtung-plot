@@ -464,6 +464,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
 
 pub(crate) mod data_access;
 mod description;
+pub(crate) mod recipe;
 pub(crate) use description::PlotDescription;
 
 #[derive(Clone, Default)]
