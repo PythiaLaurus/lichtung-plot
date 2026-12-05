@@ -1,6 +1,206 @@
 use super::*;
 
 #[test]
+fn named_slots_select_the_same_owner_and_fill_the_declared_span() {
+    use lichtung_plot::{
+        elements::{ElementQuery, LayerSlot},
+        layout::{PanelPath, ReservedSlot, TextPanel},
+    };
+    let plot = |title| {
+        Plot::scatter(
+            NumericValues::new("x", [0., 1.]),
+            NumericValues::new("y", [1., 2.]),
+        )
+        .title(title)
+    };
+    let at = |panel| ElementQuery::root().panel(panel).slot(LayerSlot::Primary);
+    let coordinate = PanelPath::root().panel(0, 0);
+    let name = PanelPath::root().panel_named("overview");
+    let canvas = Canvas::grid(2, 2)
+        .unwrap()
+        .panel_span(0, 0, 2, 1, plot("Overview"))
+        .unwrap()
+        .reserve(
+            0,
+            1,
+            ReservedSlot::at_least(220., 160.)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .name_panel(0, 1, "detail")
+        .unwrap();
+    let reference = canvas.element_ref(at(coordinate.clone())).unwrap();
+    let named = canvas.clone().name_panel(0, 0, "overview").unwrap();
+    assert_eq!(named.element_ref(at(name)).unwrap(), reference);
+    assert!(named.read_element(&reference).is_ok());
+    assert_eq!(canvas.slots()[0].name(), None);
+
+    let slots = named.slots();
+    assert_eq!(slots.len(), 2);
+    assert_eq!(slots[0].name(), Some("overview"));
+    assert!(slots[0].is_filled());
+    assert_eq!(slots[1].name(), Some("detail"));
+    assert_eq!(
+        (
+            slots[1].row(),
+            slots[1].column(),
+            slots[1].row_span(),
+            slots[1].column_span()
+        ),
+        (0, 1, 2, 1)
+    );
+    assert!(!slots[1].is_filled());
+    assert_eq!(slots[1].reservation(), Some((220., 160.)));
+    let covered = named.clone().name_panel(1, 0, "covered").err().unwrap();
+    assert!(covered.to_string().contains("anchor (0, 0)"));
+    assert!(named.clone().name_panel(0, 1, "overview").is_err());
+    assert!(named
+        .clone()
+        .panel_named("overview", plot("Conflict"))
+        .is_err());
+    assert!(named.clone().panel(1, 1, plot("Covered")).is_err());
+
+    let filled = named.clone().panel_named("detail", plot("Detail")).unwrap();
+    assert_eq!(filled.slots()[1].row_span(), 2);
+    assert!(filled.slots()[1].is_filled());
+    assert_eq!(filled.slots()[1].reservation(), None);
+    assert!(!named.slots()[1].is_filled());
+    let by_anchor = named.clone().panel(0, 1, plot("Detail")).unwrap();
+    assert_eq!(filled.slots(), by_anchor.slots());
+    let svg = render_canvas(&filled, "named-grid").unwrap();
+    assert_eq!(svg.matches(">Overview</text>").count(), 1);
+    assert_eq!(svg.matches(">Detail</text>").count(), 1);
+
+    let replaced = filled
+        .set_panel_named("overview", TextPanel::new("Replacement", "Text").unwrap())
+        .unwrap();
+    assert_eq!(replaced.slots()[0].name(), Some("overview"));
+    assert_eq!(replaced.slots()[0].row_span(), 2);
+    assert!(replaced.read_element(&reference).is_err());
+    let svg = render_canvas(replaced, "named-text-replacement").unwrap();
+    assert!(svg.contains(">Replacement</text>"));
+    assert!(!svg.contains(">Overview</text>"));
+}
+
+#[test]
+fn shared_ranges_resolve_names_and_coordinates_to_the_same_actual_panels() {
+    use lichtung_plot::{
+        coordinates::{AxisRef, TickGeneration},
+        formatting::NumericRangeOrigin,
+        layout::PanelPath,
+        NumericFormat,
+    };
+
+    let child = |x, prefix, shared| {
+        Plot::scatter(
+            NumericValues::new("x", x),
+            NumericValues::new("y", [1., 2.]),
+        )
+        .x_tick_format(NumericFormat::default().prefix(prefix).unwrap())
+        .x_tick_generation(TickGeneration::function(move |context| {
+            let (lower, upper) = context.domain().data_limits().unwrap();
+            if shared {
+                assert_eq!(
+                    context.domain().origin(),
+                    NumericRangeOrigin::ParentResolved
+                );
+                assert!(lower <= 0. && (4. ..10.).contains(&upper));
+                Ok(vec![1., 3.].into())
+            } else {
+                assert_eq!(context.domain().origin(), NumericRangeOrigin::Automatic);
+                assert!(lower > 4. && lower <= 10. && upper >= 12.);
+                Ok(vec![10., 12.].into())
+            }
+        }))
+    };
+    for (overview, detail) in [(0, 1), (1, 0)] {
+        let canvas = Canvas::grid(3, 1)
+            .unwrap()
+            .size(640, 960)
+            .panel(overview, 0, child([0., 2.], "A", true))
+            .unwrap()
+            .name_panel(overview, 0, "overview")
+            .unwrap()
+            .panel(detail, 0, child([1., 4.], "B", true))
+            .unwrap()
+            .name_panel(detail, 0, "detail")
+            .unwrap()
+            .panel(2, 0, child([10., 12.], "C", false))
+            .unwrap();
+        let named = canvas
+            .clone()
+            .range_group(AxisRef::X, ["overview", "detail"])
+            .unwrap();
+        let numeric = canvas
+            .clone()
+            .range_group(AxisRef::X, [(overview, 0), (detail, 0)])
+            .unwrap();
+        let svg = render_canvas(&named, "named-shared-domain").unwrap();
+        assert_eq!(
+            svg,
+            render_canvas(numeric, "numeric-shared-domain").unwrap()
+        );
+        for label in ["A1", "A3", "B1", "B3", "C10", "C12"] {
+            assert!(svg.contains(label), "{label}");
+        }
+        assert!(canvas.clone().range_group(AxisRef::X, ["unknown"]).is_err());
+        assert!(canvas
+            .clone()
+            .range_group(
+                AxisRef::X,
+                [PanelPath::from("overview"), PanelPath::from((overview, 0)),]
+            )
+            .is_err());
+        assert!(named.range_group(AxisRef::X, [(detail, 0)]).is_err());
+        assert!(canvas.range_group(AxisRef::Y, ["overview"]).is_err());
+    }
+    let declared_first = Canvas::grid(2, 1)
+        .unwrap()
+        .range_group(AxisRef::X, [(0, 0), (1, 0)])
+        .unwrap()
+        .panel(0, 0, child([0., 2.], "A", true))
+        .unwrap()
+        .panel(1, 0, child([1., 4.], "B", true))
+        .unwrap();
+    declared_first.preflight().unwrap();
+}
+
+#[test]
+fn reservations_are_real_spanning_minima_without_painted_content() {
+    use lichtung_plot::layout::ReservedSlot;
+    let canvas = Canvas::grid(2, 2)
+        .unwrap()
+        .reserve(
+            0,
+            0,
+            ReservedSlot::at_least(412., 180.)
+                .unwrap()
+                .span(2, 2)
+                .unwrap(),
+        )
+        .unwrap();
+    let frozen = canvas.render().unwrap();
+    assert!(frozen.width() >= 412. && frozen.height() >= 180.);
+    let svg = render_canvas(&canvas, "blank-spanning-reservation").unwrap();
+    assert!(!svg.contains("<text") && !svg.contains("<circle"));
+    assert!(canvas
+        .elements(lichtung_plot::elements::ElementQuery::root())
+        .unwrap()
+        .is_empty());
+    assert!(canvas.clone().size(400, 180).preflight().is_err());
+    let crossed = canvas
+        .row_title(1, "Cannot split reserve")
+        .unwrap()
+        .preflight()
+        .unwrap_err();
+    assert!(crossed
+        .to_string()
+        .contains("cut through a panel footprint"));
+}
+
+#[test]
 fn canvas_region_overwrite_frees_partial_owners_and_renders_only_replacement_anchors() {
     let plot = |title| {
         Plot::scatter(
@@ -13,7 +213,7 @@ fn canvas_region_overwrite_frees_partial_owners_and_renders_only_replacement_anc
         .unwrap()
         .panel_span(0, 0, 2, 2, plot("Removed A"))
         .unwrap()
-        .text_panel(
+        .panel(
             0,
             2,
             lichtung_plot::layout::TextPanel::new("Removed B", "Body").unwrap(),

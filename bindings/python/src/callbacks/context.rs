@@ -112,10 +112,10 @@ pub(super) enum OwnedReply {
     Locale(core::formatting::NumericLocale),
 }
 
-fn axis(value: core::coordinates::CoordinateAxis) -> core::Result<&'static str> {
+fn axis(value: core::coordinates::AxisRef) -> core::Result<&'static str> {
     Ok(match value {
-        core::coordinates::CoordinateAxis::X => "x",
-        core::coordinates::CoordinateAxis::Y => "y",
+        core::coordinates::AxisRef::X => "x",
+        core::coordinates::AxisRef::Y => "y",
         _ => return Err(unsupported_view("coordinate axis")),
     })
 }

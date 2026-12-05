@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::numeric::context::{DomainInfo, OwnerInfo};
 use crate::{
-    coordinates::CoordinateAxis,
+    coordinates::AxisRef,
     formatting::{NumericDomain, NumericOwner},
     Result,
 };
@@ -12,14 +12,14 @@ use crate::{
 /// One immutable, actually assigned numeric-axis view.
 #[derive(Debug, Clone)]
 pub struct TickContext<'a> {
-    pub(crate) axis: CoordinateAxis,
+    pub(crate) axis: AxisRef,
     pub(crate) domain: &'a DomainInfo,
     pub(crate) owner: &'a OwnerInfo,
     pub(crate) span: f64,
 }
 impl<'a> TickContext<'a> {
     /// Horizontal or vertical scientific coordinate.
-    pub const fn axis(&self) -> CoordinateAxis {
+    pub const fn axis(&self) -> AxisRef {
         self.axis
     }
     /// Final resolved scientific domain and provenance.
@@ -84,7 +84,7 @@ impl Eq for Function {}
 pub(crate) struct View {
     pub(crate) owner: OwnerInfo,
     pub(crate) domain: DomainInfo,
-    pub(crate) axis: CoordinateAxis,
+    pub(crate) axis: AxisRef,
     pub(crate) span: u64,
 }
 

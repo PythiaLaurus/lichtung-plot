@@ -17,6 +17,7 @@ pub enum MarginalRegion {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum PanelStep {
     Cell(usize, usize),
+    Named(String),
     Facet(FacetCell),
     Matrix(RawKey, RawKey),
     Marginal(MarginalRegion),
@@ -41,6 +42,13 @@ impl PanelPath {
     #[must_use]
     pub fn panel(mut self, row: usize, column: usize) -> Self {
         self.0.push(PanelStep::Cell(row, column));
+        self
+    }
+
+    /// Select the uniquely named anchor of the current Canvas grid.
+    #[must_use]
+    pub fn panel_named(mut self, name: impl Into<String>) -> Self {
+        self.0.push(PanelStep::Named(name.into()));
         self
     }
 
@@ -71,5 +79,23 @@ impl PanelPath {
 
     pub(crate) fn from_steps(steps: &[PanelStep]) -> Self {
         Self(steps.to_vec())
+    }
+}
+
+impl From<(usize, usize)> for PanelPath {
+    fn from((row, column): (usize, usize)) -> Self {
+        Self::root().panel(row, column)
+    }
+}
+
+impl From<&str> for PanelPath {
+    fn from(name: &str) -> Self {
+        Self::root().panel_named(name)
+    }
+}
+
+impl From<String> for PanelPath {
+    fn from(name: String) -> Self {
+        Self::root().panel_named(name)
     }
 }

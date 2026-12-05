@@ -411,3 +411,15 @@ impl<K: kind::Marker> From<PlotAdapter<'_, K>> for Plot<K> {
         adapter.plot
     }
 }
+
+impl<K: kind::ExactFamily> From<PlotAdapter<'_, K>> for crate::layout::PanelContent {
+    fn from(adapter: PlotAdapter<'_, K>) -> Self {
+        adapter.plot.into()
+    }
+}
+
+impl<K: kind::ExactFamily> From<&PlotAdapter<'_, K>> for crate::layout::PanelContent {
+    fn from(adapter: &PlotAdapter<'_, K>) -> Self {
+        (&adapter.plot).into()
+    }
+}

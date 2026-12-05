@@ -2,6 +2,7 @@ use std::path::Path;
 
 use lichtung_plot::layout::SizeUnit;
 use lichtung_plot::{
+    coordinates::AxisRef,
     guides::CanvasLegendPolicy,
     kind,
     layout::TextPanel,
@@ -275,7 +276,7 @@ fn mixed_canvas(caption: &str, replace_children: bool) -> Canvas {
         .unwrap()
         .panel_span(0, 1, 2, 1, child("Second"))
         .unwrap()
-        .text_panel(
+        .panel(
             1,
             0,
             TextPanel::new(
@@ -287,7 +288,7 @@ fn mixed_canvas(caption: &str, replace_children: bool) -> Canvas {
         .unwrap()
         .column_header(0, 2, "Shared scientific observations")
         .unwrap()
-        .x_range_group([(0, 0), (0, 1)])
+        .range_group(AxisRef::X, [(0, 0), (0, 1)])
         .unwrap()
         .legend_policy(CanvasLegendPolicy::Shared)
         .title("Canvas root title")

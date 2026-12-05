@@ -46,7 +46,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
         .legend_policy(CanvasLegendPolicy::Shared)
         .panel_span(0, 0, 2, 1, source("first"))
         .unwrap()
-        .text_panel(0, 1, TextPanel::new("Text owner", "Body").unwrap())
+        .panel(0, 1, TextPanel::new("Text owner", "Body").unwrap())
         .unwrap()
         .panel(1, 2, source("second").theme(child))
         .unwrap();
@@ -453,7 +453,7 @@ fn position_functions_consume_shared_views_once_and_freeze_without_optional_reus
         .unwrap()
         .panel_span(0, 1, 2, 1, plot([20.0, 120.0]))
         .unwrap()
-        .x_range_group(vec![(0, 0), (0, 1)])
+        .range_group(AxisRef::X, [(0, 0), (0, 1)])
         .unwrap();
     let directory = tempfile::tempdir().unwrap();
     let mut previous = None;

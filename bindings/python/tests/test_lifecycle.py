@@ -101,6 +101,99 @@ def test_native_input_grammar_is_explicit() -> None:
         scatter(x=[0.0])
 
 
+def test_named_slots_and_reservations_use_actual_grid_anchors(tmp_path: Path) -> None:
+    from lichtung_plot import DataError
+    from lichtung_plot.elements import LayerSlot
+    from lichtung_plot.layout import PanelPath, PanelSlot
+
+    plot = scatter(x=[0., 1.], y=[1., 2.]).title("Overview")
+    canvas = Canvas.grid(2, 2).panel(0, 0, plot, row_span=2)
+    coordinate = PanelPath.root().panel(0, 0)
+    reference = canvas.element_ref(LayerSlot.PRIMARY, panel=coordinate)
+    assert canvas.name_panel(0, 0, "overview") is canvas
+    assert canvas.element_ref(LayerSlot.PRIMARY, panel=PanelPath.root().panel("overview")) == reference
+    assert canvas.read_element(reference).reference == reference
+    assert canvas.reserve(0, 1, min_width=220., min_height=160., row_span=2) is canvas
+    canvas.name_panel(0, 1, "detail")
+    first, second = canvas.slots()
+    assert isinstance(first, PanelSlot)
+    assert (first.name, first.row, first.column, first.row_span, first.column_span) == ("overview", 0, 0, 2, 1)
+    assert first.is_filled and first.reservation is None
+    assert not second.is_filled and second.reservation == (220., 160.)
+    with pytest.raises(DataError, match=r"anchor \(0, 0\)"):
+        canvas.name_panel(1, 0, "covered")
+    with pytest.raises(DataError, match="already belongs"):
+        canvas.name_panel(0, 1, "overview")
+    with pytest.raises(KeyError):
+        canvas.panel("unknown", plot)
+    with pytest.raises(DataError):
+        canvas.panel("overview", plot)
+    with pytest.raises(DataError):
+        canvas.panel(1, 1, plot)
+    with pytest.raises(TypeError):
+        canvas.panel("detail", plot, row_span=2)
+    with pytest.raises(DataError, match=r"anchor \(0, 0\)"):
+        canvas.range_group("x", [(1, 0)])
+    with pytest.raises(KeyError):
+        canvas.range_group("x", ["unknown"])
+    with pytest.raises(DataError, match="repeats panel"):
+        canvas.range_group("x", ["overview", coordinate])
+
+    branch = canvas.copy()
+    assert branch.panel("detail", plot=plot.copy().title("Detail")) is branch
+    assert branch.slots()[1].is_filled
+    assert branch.slots()[1].row_span == 2
+    assert branch.slots()[1].reservation is None
+    assert not canvas.slots()[1].is_filled
+    shared = branch.copy()
+    assert shared.range_group("x", ["overview", "detail"]) is shared
+    shared.svg(tmp_path / "filled", preserve_text=True)
+    assert "Detail" in svg_text(tmp_path / "filled.svg")
+    branch.copy().range_group("x", [(0, 0), (0, 1)]).svg(
+        tmp_path / "same-domain", preserve_text=True
+    )
+    assert (tmp_path / "same-domain.svg").read_bytes() == (tmp_path / "filled.svg").read_bytes()
+    assert branch.panel("overview", title="Replaced", body="Text", overwrite=True) is branch
+    assert branch.slots()[0].name == "overview" and branch.slots()[0].row_span == 2
+    with pytest.raises(DataError):
+        branch.read_element(reference)
+    branch.svg(tmp_path / "replaced", preserve_text=True)
+    assert "Replaced" in svg_text(tmp_path / "replaced.svg")
+    assert "Overview" not in svg_text(tmp_path / "replaced.svg")
+
+    blank = Canvas.grid(2, 2).reserve(0, 0, min_width=412., min_height=180., row_span=2, column_span=2)
+    output = blank.render()
+    assert output.width >= 412 and output.height >= 180
+    output.svg(tmp_path / "reserved", preserve_text=True)
+    text = (tmp_path / "reserved.svg").read_text()
+    assert "<text" not in text and "<circle" not in text
+    with pytest.raises(RenderError):
+        blank.copy().size(400, 180).preflight()
+
+def test_range_group_rejects_incompatible_members_at_preflight() -> None:
+    from lichtung_plot import DataError, bar, forest
+
+    plot = scatter(x=[0., 1.], y=[1., 2.])
+    base = Canvas.grid(1, 2).panel(0, 0, plot).name_panel(0, 0, "reference")
+    for incompatible, reason in [
+        (plot.copy().x_limits(0, 1), "explicit x limits"),
+        (bar(category=["A", "B"], estimate=[1., 2.]), "categorical x axis"),
+        (forest(term=["A"], estimate=[2.], lower=[1.], upper=[4.],
+                reference=1.).scale("log10"), "incompatible x-axis scale"),
+    ]:
+        page = base.copy().panel(0, 1, incompatible)
+        with pytest.raises(DataError, match=reason):
+            page.range_group("x", ["reference", (0, 1)]).preflight()
+    with pytest.raises(DataError, match="horizontal axis"):
+        base.range_group("y", ["reference"])
+    with pytest.raises(ValueError, match="share domains"):
+        base.range_group("x", ["reference"], mode="ticks")
+    with pytest.raises(DataError, match="unconfigured panel"):
+        base.copy().reserve(0, 1, min_width=10, min_height=10).range_group(
+            "x", [(0, 0), (0, 1)]
+        ).preflight()
+
+
 def test_canvas_captures_native_configuration_without_python_children(
     tmp_path: Path,
 ) -> None:
@@ -560,7 +653,7 @@ def test_directional_content_insets_use_the_measured_region(tmp_path: Path) -> N
         return words, clips
 
     cases = [
-        ("text-panel", Canvas.grid(1, 1).text_panel(0, 0, title="Probe title", body="Probe body"),
+        ("text-panel", Canvas.grid(1, 1).panel(0, 0, title="Probe title", body="Probe body"),
          {"Probe title": (18, 20), "Probe body": (18, 20)}),
         ("headers", Canvas.grid(1, 1).panel(0, 0, scatter(x=[1, 2], y=[2, 3]))
          .column_header(0, 1, "Column probe").row_header(0, 1, "Row probe").row_title(0, "Title probe"),

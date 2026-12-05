@@ -824,25 +824,52 @@ new roots; fixed dimensions use outer shared axes with corresponding empty cell
 axes, free dimensions local axes with empty outer slots.
 
 Canvas placement uses one canonical payload/footprint record per anchor plus a
-derived occupancy lookup, not separate Plot and TextPanel stores. Grid-sized
-prepared arrays contain values only at anchors, preserving source and CanvasCell
-identity through preparation, guide contribution, child measurement and capture.
+derived occupancy lookup. Each declared owner has an optional exact name unique
+within its grid. Plot, TextPanel and deliberate empty reservations share that
+representation. Grid-sized prepared arrays contain values only at anchors,
+preserving source and CanvasCell identity through preparation, guide contribution,
+child measurement and capture.
 CanvasGridAssignment separates declared row/column boundaries from optional owner
 rectangles. Headers and row titles consume declared boundaries, never an owner's
 rectangle as a surrogate row edge. Only configured anchors are child destinations.
 
-panel_span requests a validated positive rectangular Plot footprint at zero-based
-row/column coordinates. Checked exclusive ends must remain within the declared
-Grid. Validate the whole footprint before insertion, rejecting overlap with any
-Plot/TextPanel owner in either insertion order, including covered nonanchors.
-TextPanels remain single-cell participants on that same occupancy path.
+`panel` and `panel_span` accept native exact-family Plots, including captures
+from the adapters, or a TextPanel. Python selects prose with
+`panel(row, column, title=..., body=...)`. A footprint occupies a validated
+positive rectangle at zero-based row/column coordinates. Checked exclusive ends
+must remain within the declared Grid. Validate the whole footprint before
+insertion, rejecting overlap with any
+other owner in either insertion order, including covered nonanchors.
+
+`reserve` declares an empty owner with finite, nonnegative minimum width and
+height in CSS pixels. Its complete footprint participates in hard and preferred
+track requirements, with internal gaps included once. It has no scientific
+projection, font requirements or drawing of its own. `name_panel` changes only
+the name of an existing anchor; naming a covered cell reports its actual
+anchor. `slots()` lists declared anchors in row-major order with name, row,
+column, both spans, `is_filled` and optional reservation dimensions. Ordinary
+holes and coverage cells are not additional anchors. Strict insertion at the
+anchor of an empty reservation fills that entire declared span; an explicitly
+different multi-cell footprint must not overlap it. Filling consumes the
+reservation and retains the slot name. `panel_named` (Python `panel(name, item)`)
+uses the complete declared footprint.
+
+`PanelPath::panel_named(name)` and Python `PanelPath.panel(name)` resolve the
+name within the addressed Canvas. A numeric anchor and its name select the
+same declaration and the same canonical element/source reference. Naming does
+not renew content identity or make previously obtained references stale.
+Missing names, covered cells and contentless anchors cannot supply scientific
+layers.
 
 `set_panel` / `set_panel_span` explicitly replace a region. Validate positive spans,
 checked bounds and fallible replacement resources before changing any owner. Remove
-every Plot/TextPanel whose footprint shares a cell with the incoming rectangle,
+every owner whose footprint shares a cell with the incoming rectangle,
 including whole footprints whose anchors lie outside it; free their cells outside
 the new rectangle too. Edge-touching without shared cells is not overlap. Empty
-regions admit insertion. Strict and replacement forms use one native placement
+regions admit insertion. Replacing the same complete footprint retains its
+slot name while renewing the content identity; an intersecting replacement
+with a different footprint removes that old slot. Named replacement preserves
+the selected footprint. Strict and replacement forms use one native placement
 path and anchor/occupancy representation; failed validation/resources leave it
 unchanged. Grid dimensions, headers and declared range groups do not implicitly
 change; their normal preflight checks apply to the new topology. Each new export
@@ -850,8 +877,8 @@ prepares the complete composition, not an incremental scene update.
 
 Canvas Clone shares immutable placements and native Plot payloads; editing a
 placement separates the owner/occupancy storage, without cloning unchanged Plot
-payloads. Borrowed `place_panel(..., overwrite)` and `place_text_panel` preserve
-the Canvas on failure; consuming placement builders delegate to that same path.
+payloads. Borrowed `place_panel(..., overwrite)` preserves the Canvas on failure;
+consuming placement builders delegate to that same path.
 An unshared Canvas mutates its existing owner set. This is configuration sharing,
 not shared prepared operations, live child handles or a promise that all Canvas
 fields/copy-on-write separation cost a constant amount.
@@ -875,7 +902,7 @@ visible names cannot replace full raw/order/policy identity. Coordinate range gr
 name anchors only. A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
-Canvas cells are Plot/TextPanel/empty, row-major with all declared holes/trailing
+Canvas cells are Plot/TextPanel/reserved/empty, row-major with all declared holes/trailing
 slots. Spanning records occur once at minimum covered coordinate, ordered header,
 row title, range group,cell, then declaration. Range groups are nonvisual.
 Embedded Plot title/subtitle/caption remain local exactly once; Canvas prose is

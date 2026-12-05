@@ -47,7 +47,9 @@ def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
     same_emitter = format.copy_with()
     plot.x_tick_format(format)
     branch = plot.copy()
-    canvas = Canvas.grid(1, 1).size(1000, 700).panel(0, 0, plot)
+    canvas = (Canvas.grid(1, 1).size(1000, 700)
+              .reserve(0, 0, min_width=100., min_height=100.)
+              .name_panel(0, 0, "capture").panel("capture", plot))
     retained_canvas = canvas.copy()
     plot_ref, callback_ref = weakref.ref(plot), weakref.ref(callback)
     format_ref = weakref.ref(format)
@@ -75,7 +77,7 @@ def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
     frozen = branch.svg(tmp_path / "copy-keeps-callback", preserve_text=True)
     del branch
 
-    canvas.panel(0, 0, figure(), overwrite=True)
+    canvas.panel("capture", title="Replacement", body="Text", overwrite=True)
     gc.collect()
     assert plot_ref() is not None and callback_ref() is not None
     retained_canvas.svg(tmp_path / "retained-capture", preserve_text=True)

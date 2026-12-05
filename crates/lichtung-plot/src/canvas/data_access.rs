@@ -5,25 +5,26 @@ use crate::{
     builder::data_access::{check_element_reference, unique_element},
     data::{DataRoleInfo, DataSelector, DataValue},
     elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot},
-    layout::{PanelPath, PanelStep},
+    layout::PanelPath,
     Error, Result,
 };
 
 impl Canvas {
     fn panel_index(&self, panel: &PanelPath) -> Result<usize> {
-        if let Some(PanelStep::Cell(row, column)) = panel.steps().first() {
-            if self.contains_plot_anchor(*row, *column) {
-                let index = row * self.columns + column;
-                self.placements
-                    .plot(index)
-                    .expect("actual plot anchor")
-                    .check_panel(&panel.steps()[1..])?;
-                return Ok(index);
+        let index = match panel.steps().first() {
+            Some(step) => self.placements.resolve_step(step)?,
+            None => {
+                return Err(Error::Data(
+                    format!("no actual plot anchor at {panel:?}").into(),
+                ));
             }
-        }
-        Err(Error::Data(
-            format!("no actual plot anchor at {panel:?}").into(),
-        ))
+        };
+        let plot = self
+            .placements
+            .plot(index)
+            .ok_or_else(|| Error::Data(format!("no actual plot anchor at {panel:?}").into()))?;
+        plot.check_panel(&panel.steps()[1..])?;
+        Ok(index)
     }
 
     fn placed_layers(
@@ -38,7 +39,12 @@ impl Canvas {
             .plot_identity(index)
             .expect("actual plot placement identity");
         let declaring = PanelPath::root().panel(index / self.columns, index % self.columns);
-        plot.layer_refs(&self.identity, identity, &declaring, panel, slot)
+        // Name and coordinate selectors resolve to the same declaration address.
+        // The placement identity survives naming, so old references remain valid.
+        let mut steps = declaring.steps().to_vec();
+        steps.extend_from_slice(&panel.steps()[1..]);
+        let canonical = PanelPath::from_steps(&steps);
+        plot.layer_refs(&self.identity, identity, &declaring, &canonical, slot)
     }
 
     /// Discover real scientific layers in the canvas or in an actual panel.

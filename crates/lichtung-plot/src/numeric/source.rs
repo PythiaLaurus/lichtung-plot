@@ -1,10 +1,10 @@
 //! Operation and semantic-owner binding, distinct from the normalized policy.
 
 use super::context::{
-    ContextInfo, ContextValue, CoordinateAxis, DomainInfo, Identity, NumericPurpose,
-    NumericRangeOrigin, NumericRole, OwnerInfo,
+    ContextInfo, ContextValue, DomainInfo, Identity, NumericPurpose, NumericRangeOrigin,
+    NumericRole, OwnerInfo,
 };
-use crate::{Error, Result};
+use crate::{coordinates::AxisRef, Error, Result};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NumericBinding<'v> {
@@ -44,15 +44,14 @@ impl NumericBinding<'_> {
         purpose: NumericPurpose,
         domain: Option<DomainInfo>,
     ) -> Result<ContextInfo> {
-        use super::context::CoordinateAxis;
         let values = crate::data::source::collect_source(values.iter().enumerate().map(
             |(index, value)| {
                 let identity = if purpose == NumericPurpose::IntrinsicProbe {
                     Identity::Probe(index)
                 } else {
                     match role {
-                        NumericRole::XAxis => Identity::Tick(CoordinateAxis::X, index),
-                        NumericRole::YAxis => Identity::Tick(CoordinateAxis::Y, index),
+                        NumericRole::XAxis => Identity::Tick(AxisRef::X, index),
+                        NumericRole::YAxis => Identity::Tick(AxisRef::Y, index),
                         NumericRole::ContinuousColor => Identity::GuideTick(index),
                         _ => {
                             return Err(Error::Render(
@@ -148,7 +147,7 @@ pub(crate) struct AxisRequest<'v> {
     pub(crate) binding: NumericBinding<'v>,
     pub(crate) format: Option<&'v crate::NumericFormat>,
     pub(crate) generation: &'v crate::coordinates::TickGeneration,
-    pub(crate) axis: CoordinateAxis,
+    pub(crate) axis: AxisRef,
     pub(crate) domain: DomainInfo,
     pub(crate) phase: AxisNumericPhase,
 }
@@ -177,8 +176,8 @@ impl<'v> AxisRequest<'v> {
             format: authored.format.as_deref(),
             generation: &authored.generation,
             axis: match side {
-                crate::layout::AxisSide::Bottom => CoordinateAxis::X,
-                crate::layout::AxisSide::Left => CoordinateAxis::Y,
+                crate::layout::AxisSide::Bottom => AxisRef::X,
+                crate::layout::AxisSide::Left => AxisRef::Y,
             },
             domain: DomainInfo::axis(
                 range,
@@ -222,8 +221,8 @@ impl<'v> AxisRequest<'v> {
             format: authored.format.as_deref(),
             generation: &authored.generation,
             axis: match side {
-                crate::layout::AxisSide::Bottom => CoordinateAxis::X,
-                crate::layout::AxisSide::Left => CoordinateAxis::Y,
+                crate::layout::AxisSide::Bottom => AxisRef::X,
+                crate::layout::AxisSide::Left => AxisRef::Y,
             },
             domain: DomainInfo::axis(
                 range,
@@ -287,8 +286,8 @@ impl<'v> AxisRequest<'v> {
         source_indices: Option<&[usize]>,
     ) -> Result<ContextInfo> {
         let role = match self.axis {
-            CoordinateAxis::X => NumericRole::XAxis,
-            CoordinateAxis::Y => NumericRole::YAxis,
+            AxisRef::X => NumericRole::XAxis,
+            AxisRef::Y => NumericRole::YAxis,
         };
         let mut info = self
             .binding

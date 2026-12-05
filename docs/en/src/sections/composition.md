@@ -44,15 +44,36 @@ chrome use Canvas appearance, while scientific child marks/axes use Plot appeara
 {{#include ../../../../crates/lichtung-plot/examples/04_canvas_themes.rs:example}}
 ```
 
-Shared ranges and Shared guides are distinct relationships. Matching ranges need
-not imply equal tick-generation or formatting choices. Shared guides retain raw
+Use `range_group("x", ["overview", "detail"])` in Python, or
+`range_group(AxisRef::X, ["overview", "detail"])` in Rust, to share the automatic
+continuous horizontal domain of two named plots. Coordinate pairs also select
+the declared grid anchors. Shared ranges retain individual tick-generation and
+formatting choices. Shared guides retain raw
 identity/paint compatibility and use Canvas composition; conflicting aliases or
 styles fail rather than being merged heuristically. See [themes](#themes).
 
 Configure exact children before insertion. Canvas clones share immutable placements
 until an edit separates them; unchanged native Plot payloads remain shared, without
 live child aliases. For borrowed failure-safe edits, use
-`place_panel(row,column,row_span,column_span,plot,overwrite)` or strict
-`place_text_panel(row,column,panel)`. They retain the Canvas after an error and
-avoid copying an unshared growing owner set. The consuming placement builders use
-that same mutation path. Exports borrow configuration and render anew on every call.
+`place_panel(row,column,row_span,column_span,item,overwrite)`. It retains the
+Canvas after an error and avoids copying an unshared growing owner set. The
+consuming placement builders use that same mutation path. Exports borrow
+configuration and render anew on every call.
+
+Name existing grid anchors with `name_panel(row, column, name)` and read them
+with `slots()`. A name selects the same whole footprint as its numeric anchor.
+Reserve deliberate blank space with `reserve`; its minimum size participates in
+the normal grid allocation. For example, given a Plot `trend` in Python:
+
+```python
+page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "overview")
+page.reserve(0, 1, min_width=160, min_height=96).name_panel(0, 1, "notes")
+page.panel("notes", title="Observations", body="Retained observations.")
+```
+
+The named placement fills the complete reserved footprint. A filled slot
+requires explicit `overwrite=True` to replace it. Rust uses
+`panel_named(name, item)`, `set_panel_named(name, item)`, and
+`reserve(row, column, (min_width, min_height))`; pass a native `TextPanel` to
+`panel` for prose. Scientific references can select a named anchor through
+`PanelPath::panel_named` (Python `PanelPath.root().panel(name)`).

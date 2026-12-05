@@ -129,6 +129,11 @@ def test_root_and_added_layers_have_actual_distinct_domains_and_addresses():
     assert len(infos) == 4
     assert len({info.domain for info in infos}) == 4
     assert canvas.data_roles(panel=left, role=R.Y)[0].reference.owner.panel == left
+    canvas.name_panel(0, 1, "observations")
+    named = PanelPath.root().panel("observations")
+    assert tuple(info.reference for info in canvas.data_roles(panel=named, role=R.Y)) == tuple(
+        info.reference for info in canvas.data_roles(panel=right, role=R.Y)
+    )
     old = canvas.data(canvas.data_roles(panel=right, role=R.Y)[1].reference)
     with pytest.raises(lp.DataError):
         canvas.data(R.Y)

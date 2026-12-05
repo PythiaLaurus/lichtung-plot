@@ -172,6 +172,8 @@ pub(super) fn minimum(
             )?
         } else if let Some(text) = root.canvas_text()[index] {
             text.minimum
+        } else if let Some(minimum) = placements.reservation(index) {
+            minimum
         } else {
             continue;
         };
@@ -619,7 +621,13 @@ fn measure(
             };
             Some((hard, hard.0.max(preferred)))
         } else {
-            root.canvas_text()[index].map(|text| (text.minimum, text.preferred_width))
+            root.canvas_text()[index]
+                .map(|text| (text.minimum, text.preferred_width))
+                .or_else(|| {
+                    placements
+                        .reservation(index)
+                        .map(|minimum| (minimum, minimum.0))
+                })
         };
         let Some((hard, preferred_width)) = minimum else {
             continue;

@@ -504,7 +504,7 @@ fn observe_fixed_fontconfig_candidate_loading() {
     let canvas = || {
         crate::Canvas::grid(1, 1)
             .unwrap()
-            .text_panel(
+            .panel(
                 0,
                 0,
                 crate::layout::TextPanel::new("Font admission", "Actual Canvas text").unwrap(),

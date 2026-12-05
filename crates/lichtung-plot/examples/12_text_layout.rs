@@ -70,7 +70,7 @@ fn main() -> lichtung_plot::Result<()> {
     let output = Canvas::grid(1, 2)?
         .theme(theme)
         .panel(0, 0, plot)?
-        .text_panel(0, 1, panel)?
+        .panel(0, 1, panel)?
         .max_width(1100)
         .svg_preserve_text(&destination)?
         .svg(destination.with_file_name("text_layout_outlined.svg"))?;

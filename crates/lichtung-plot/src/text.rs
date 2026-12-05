@@ -445,7 +445,7 @@ mod tests {
         let canvas = || {
             Canvas::grid(1, 1)
                 .unwrap()
-                .text_panel(0, 0, TextPanel::new("", "body").unwrap())
+                .panel(0, 0, TextPanel::new("", "body").unwrap())
                 .unwrap()
         };
         let errors = [

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::Error;
 
+use crate::coordinates::AxisRef;
 use crate::decorations::legend::discrete::scoped::{
     GuideAllocation, GuideConsumption, SUPPRESSED_GUIDES,
 };
@@ -14,7 +15,7 @@ use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
 use crate::layout::kernel::{FeedbackKind, FitKind};
-use crate::layout::{PixelRect, RootFramePlan};
+use crate::layout::{PanelPath, PanelStep, PixelRect, RootFramePlan};
 use crate::orchestrator::assignment::{
     GuideTrialAssignment, ParentInsets, PlotAllocationInputs, PlotMeasureAssignmentFactory,
     PlotMeasureDimensions, RootAssignment,
@@ -29,16 +30,19 @@ use crate::render::backend::{with_layer, Backend, SurfaceRole};
 use crate::spec::AxisDomain;
 use crate::spec::PlotMeasureContext;
 use crate::theme::ResolvedTheme;
+#[cfg(test)]
+use crate::Plot;
 use crate::{
     formatting::Labels,
     guides::{CanvasLegendPolicy, LegendComposition},
     plots::PlotKind,
-    Output, Plot, Theme,
+    Output, Theme,
 };
 
 mod data_access;
 mod dependencies;
 mod placement;
+pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
 mod sizing;
 pub(crate) use sizing::HeightMeasurements;
@@ -364,7 +368,7 @@ impl Canvas {
         self.placements.plot(row * self.columns + column).is_some()
     }
 
-    /// Place one exact-family chart in an unoccupied zero-based grid cell.
+    /// Place native content at a zero-based grid anchor.
     ///
     /// An already erased plot cannot be inserted:
     ///
@@ -376,16 +380,16 @@ impl Canvas {
     /// ).erase();
     /// let _ = Canvas::grid(1, 1).unwrap().panel(0, 0, erased);
     /// ```
-    pub fn panel<K: crate::kind::ExactFamily>(
+    pub fn panel(
         self,
         row: usize,
         column: usize,
-        plot: Plot<K>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
     ) -> Result<Self, Error> {
-        self.panel_span(row, column, 1, 1, plot)
+        self.panel_span(row, column, 1, 1, item)
     }
 
-    /// Place one Plot across a checked rectangle, including internal track gaps.
+    /// Place native content across a checked rectangle, including internal track gaps.
     /// Only the top-left anchor owns preparation, prose, guides and capture.
     /// ```
     /// use lichtung_plot::{Canvas, NumericValues, Plot};
@@ -396,21 +400,21 @@ impl Canvas {
     /// # let _ = canvas;
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
-    pub fn panel_span<K: crate::kind::ExactFamily>(
+    pub fn panel_span(
         mut self,
         row: usize,
         column: usize,
         row_span: usize,
         column_span: usize,
-        plot: Plot<K>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
     ) -> Result<Self, Error> {
-        self.place_panel(row, column, row_span, column_span, plot, false)?;
+        self.place_panel(row, column, row_span, column_span, item, false)?;
         Ok(self)
     }
 
-    /// Place a chart in one cell, removing every intersecting placement in full.
+    /// Place native content in one cell, removing every intersecting placement in full.
     /// Cells outside this new footprint are freed if their old owner intersects it.
-    /// Use [`Self::panel`] instead to reject all overlap.
+    /// Use [`Self::panel`] instead for strict placement or filling an empty reservation.
     ///
     /// ```
     /// use lichtung_plot::{Canvas, NumericValues, Plot};
@@ -420,48 +424,49 @@ impl Canvas {
     /// # let _ = canvas;
     /// # Ok::<(), lichtung_plot::Error>(())
     /// ```
-    pub fn set_panel<K: crate::kind::ExactFamily>(
+    pub fn set_panel(
         self,
         row: usize,
         column: usize,
-        plot: Plot<K>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
     ) -> Result<Self, Error> {
-        self.set_panel_span(row, column, 1, 1, plot)
+        self.set_panel_span(row, column, 1, 1, item)
     }
 
-    /// Replace an occupied region with one chart, removing whole intersecting
-    /// Plot or TextPanel owners, even when their anchors lie outside the region.
+    /// Replace an occupied region with native content, removing whole intersecting
+    /// owners, even when their anchors lie outside the region.
     /// Edge-touching owners remain intact. Empty space permits ordinary insertion.
     ///
     /// Footprint validation and fallible placement resources precede any removal.
     /// Grid dimensions, headers and explicit range-group requests are unchanged;
     /// their normal preflight checks apply to the resulting topology.
-    pub fn set_panel_span<K: crate::kind::ExactFamily>(
+    pub fn set_panel_span(
         mut self,
         row: usize,
         column: usize,
         row_span: usize,
         column_span: usize,
-        plot: Plot<K>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
     ) -> Result<Self, Error> {
-        self.place_panel(row, column, row_span, column_span, plot, true)?;
+        self.place_panel(row, column, row_span, column_span, item, true)?;
         Ok(self)
     }
 
-    /// Place an owned exact-family Plot without consuming this Canvas on error.
+    /// Place native content without consuming this Canvas on error.
     ///
-    /// `overwrite=false` requires an entirely empty footprint; `true` removes
+    /// `overwrite=false` requires an empty footprint or fills a reservation;
+    /// `true` removes
     /// complete intersecting owners as documented by [`Self::set_panel_span`].
     /// Validation/resources precede mutation. Existing Canvas clones are unchanged,
     /// and an unshared Canvas edits its placements without copying the owner set.
     /// Consuming placement builders delegate to this same operation.
-    pub fn place_panel<K: crate::kind::ExactFamily>(
+    pub fn place_panel(
         &mut self,
         row: usize,
         column: usize,
         row_span: usize,
         column_span: usize,
-        plot: Plot<K>,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
         overwrite: bool,
     ) -> Result<(), Error> {
         let footprint = placement::Footprint {
@@ -470,13 +475,79 @@ impl Canvas {
             row_span,
             column_span,
         };
-        let payload = placement::Payload::Plot(plot.into_description());
+        let payload = item.try_into().map_err(Into::into)?.0;
         let placements = Arc::make_mut(&mut self.placements);
         if overwrite {
             placements.replace(footprint, payload)
         } else {
             placements.insert(footprint, payload)
         }
+    }
+
+    /// Name an existing anchor without changing its content or footprint.
+    pub fn name_panel(mut self, row: usize, column: usize, name: &str) -> Result<Self, Error> {
+        Arc::make_mut(&mut self.placements).name(row, column, name)?;
+        Ok(self)
+    }
+
+    /// Read the declared anchors in row-major order, including reservations.
+    /// Covered cells and ordinary undeclared holes are not separate slots.
+    pub fn slots(&self) -> Vec<PanelSlot> {
+        self.placements.slots().collect()
+    }
+
+    /// Declare a real empty slot with a hard minimum CSS size.
+    pub fn reserve(
+        mut self,
+        row: usize,
+        column: usize,
+        slot: impl TryInto<ReservedSlot, Error: Into<Error>>,
+    ) -> Result<Self, Error> {
+        let slot = slot.try_into().map_err(Into::into)?;
+        Arc::make_mut(&mut self.placements).reserve(row, column, slot)?;
+        Ok(self)
+    }
+
+    /// Fill the entire footprint of a named empty slot.
+    pub fn panel_named(
+        mut self,
+        name: &str,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
+    ) -> Result<Self, Error> {
+        self.place_panel_named(name, item, false)?;
+        Ok(self)
+    }
+
+    /// Explicitly replace the content of a named slot, preserving its footprint.
+    pub fn set_panel_named(
+        mut self,
+        name: &str,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
+    ) -> Result<Self, Error> {
+        self.place_panel_named(name, item, true)?;
+        Ok(self)
+    }
+
+    /// Perform named placement without consuming the Canvas on failure.
+    /// Returns the actual numeric anchor for host-owned callback retention.
+    #[doc(hidden)]
+    pub fn place_panel_named(
+        &mut self,
+        name: &str,
+        item: impl TryInto<PanelContent, Error: Into<Error>>,
+        overwrite: bool,
+    ) -> Result<(usize, usize), Error> {
+        let index = self.placements.named_index(name)?;
+        let footprint = self.placements.footprint(index).expect("named anchor");
+        self.place_panel(
+            footprint.row,
+            footprint.column,
+            footprint.row_span,
+            footprint.column_span,
+            item,
+            overwrite,
+        )?;
+        Ok((footprint.row, footprint.column))
     }
 
     pub(crate) fn owner_topology(&self, index: usize) -> Option<[usize; 6]> {
@@ -545,31 +616,6 @@ impl Canvas {
             row += band.row_span;
         }
         Ok(bands)
-    }
-
-    /// Place one validated text panel in an unoccupied zero-based grid cell.
-    pub fn text_panel(
-        mut self,
-        row: usize,
-        column: usize,
-        panel: TextPanel,
-    ) -> Result<Self, Error> {
-        self.place_text_panel(row, column, panel)?;
-        Ok(self)
-    }
-
-    /// Insert a strict single-cell TextPanel without consuming the Canvas on error.
-    /// Other configuration copies and occupied placements remain unchanged on failure.
-    pub fn place_text_panel(
-        &mut self,
-        row: usize,
-        column: usize,
-        panel: TextPanel,
-    ) -> Result<(), Error> {
-        Arc::make_mut(&mut self.placements).insert(
-            placement::Footprint::cell(row, column),
-            placement::Payload::Text(panel),
-        )
     }
 
     /// Set per-panel, shared, or hidden legend behavior.
@@ -682,36 +728,50 @@ impl Canvas {
         self
     }
 
-    /// Couple the automatic continuous horizontal range of explicit panel cells.
+    /// Couple the automatic continuous horizontal range of declared panels.
     ///
-    /// Grouped cells must contain configured plots without explicit x limits or
-    /// categorical x domains.
-    pub fn x_range_group(
+    /// Select direct grid anchors by coordinate, name or `PanelPath`.
+    /// Coordinate declarations may precede filling those anchors.
+    /// The current domain-sharing capability accepts [`AxisRef::X`]. At
+    /// preparation, members must be configured plots without explicit x limits
+    /// or categorical x domains. Each plot retains its own tick formatting.
+    pub fn range_group<P: Into<PanelPath>>(
         mut self,
-        cells: impl IntoIterator<Item = (usize, usize)>,
+        axis: AxisRef,
+        panels: impl IntoIterator<Item = P>,
     ) -> Result<Self, Error> {
+        if axis != AxisRef::X {
+            return Err(Error::Data(
+                "Canvas range groups require the horizontal axis (x)".into(),
+            ));
+        }
         let mut indices = Vec::new();
-        for (row, column) in cells {
-            if row >= self.rows || column >= self.columns {
+        for panel in panels {
+            let panel = panel.into();
+            let index = match panel.steps() {
+                [PanelStep::Cell(row, column)]
+                    if *row < self.rows
+                        && *column < self.columns
+                        && self.placements.anchor(*row, *column).is_none() =>
+                {
+                    row * self.columns + column
+                }
+                [step] => self.placements.resolve_step(step)?,
+                _ => {
+                    return Err(Error::Data(
+                        format!("Canvas range group requires a direct grid anchor, got {panel:?}")
+                            .into(),
+                    ));
+                }
+            };
+            if indices.contains(&index) || self.range_group_contains(index) {
+                let row = index / self.columns;
+                let column = index % self.columns;
                 return Err(Error::Data(
-                    format!(
-                        "canvas x-range group cell ({row}, {column}) is outside {}x{} grid",
-                        self.rows, self.columns
-                    )
-                    .into(),
+                    format!("Canvas x-range group repeats panel ({row}, {column})").into(),
                 ));
             }
-            let index = row * self.columns + column;
-            if indices.contains(&index)
-                || self
-                    .x_range_groups
-                    .iter()
-                    .any(|group| group.contains(&index))
-            {
-                return Err(Error::Data(
-                    format!("canvas x-range group repeats panel ({row}, {column})").into(),
-                ));
-            }
+            crate::data::source::reserve_source(&mut indices, 1)?;
             indices.push(index);
         }
         if indices.is_empty() {
@@ -719,6 +779,7 @@ impl Canvas {
                 "canvas x-range group must contain at least one panel".into(),
             ));
         }
+        crate::data::source::reserve_source(&mut self.x_range_groups, 1)?;
         self.x_range_groups.push(indices);
         Ok(self)
     }
@@ -823,7 +884,7 @@ impl Canvas {
     /// Set the Canvas root theme.
     ///
     /// Plots without an explicit theme inherit this theme. A theme selected with
-    /// [`Plot::theme`] completely replaces it for that Plot. If this method is
+    /// [`crate::Plot::theme`] completely replaces it for that Plot. If this method is
     /// omitted or cleared, the Canvas root uses its construction default or
     /// [`Theme::publication`].
     #[must_use]
@@ -1027,11 +1088,9 @@ impl Canvas {
         {
             crate::text::validate_for(source, "canvas prose")?;
         }
-        if self.placements.plots().all(|plot| plot.is_none())
-            && self.placements.texts().all(|text| text.is_none())
-        {
+        if self.placements.slots().next().is_none() {
             return Err(Error::Data(
-                "canvas requires at least one configured panel".into(),
+                "canvas requires at least one configured panel or reservation".into(),
             ));
         }
         for plot in self.placements.plots().flatten() {
@@ -1050,7 +1109,10 @@ impl Canvas {
             }
         }
         for group in &self.x_range_groups {
+            let mut shared_scale = None;
             for &index in group {
+                self.placements
+                    .anchor_index(index / self.columns, index % self.columns)?;
                 let plot = self.placements.plot(index).ok_or_else(|| {
                     Error::Data(
                         format!("canvas x-range group references unconfigured panel {index}")
@@ -1071,22 +1133,35 @@ impl Canvas {
                             .into(),
                     ));
                 }
+                // The current shared-x reduction operates in the prepared
+                // display coordinate space. A raw union across different
+                // transformations requires the later general axis-sharing path.
+                let scale = plot.axis_scale_spec();
+                if shared_scale.get_or_insert(scale) != &scale {
+                    return Err(Error::Data(
+                        format!(
+                            "canvas x-range group panel {index} has an incompatible x-axis scale"
+                        )
+                        .into(),
+                    ));
+                }
             }
         }
         for title in &self.row_titles {
-            for (index, plot) in self.placements.plots().enumerate() {
-                let Some(plot) = plot else {
+            for index in 0..self.placements.len() {
+                let Some(footprint) = self.placements.footprint(index) else {
                     continue;
                 };
-                let footprint = self.placements.footprint(index).expect("Plot owner");
                 let end = footprint.row + footprint.row_span;
                 if footprint.row < title.start && title.start < end {
                     return Err(Error::Data(
-                        "Canvas row title would cut through a Plot footprint".into(),
+                        "Canvas row title would cut through a panel footprint".into(),
                     ));
                 }
                 if footprint.row == title.start
-                    && (plot.title_text().is_some() || plot.subtitle_text().is_some())
+                    && self.placements.plot(index).is_some_and(|plot| {
+                        plot.title_text().is_some() || plot.subtitle_text().is_some()
+                    })
                 {
                     return Err(Error::Data(
                         format!(

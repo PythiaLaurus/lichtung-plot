@@ -8,7 +8,7 @@ use lichtung_plot::{
         VariableValues,
     },
     elements::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerSlot},
-    layout::{FacetCell, MarginalRegion, PanelPath},
+    layout::{FacetCell, MarginalRegion, PanelPath, PanelSlot},
 };
 use pyo3::{
     exceptions::PyTypeError,
@@ -50,6 +50,7 @@ macro_rules! reference {
 reference!(PyGroupKey, "GroupKey", "lichtung_plot.data", GroupKey);
 reference!(PyFacetCell, "FacetCell", "lichtung_plot.layout", FacetCell);
 reference!(PyPanelPath, "PanelPath", "lichtung_plot.layout", PanelPath);
+record!(PyPanelSlot, "PanelSlot", "lichtung_plot.layout", PanelSlot);
 reference!(
     PyElementRef,
     "ElementRef",
@@ -335,6 +336,26 @@ fn logical_positions<'py>(
         .collect()
 }
 
+/// Decode a direct grid selector or an explicitly structured panel path.
+pub(crate) fn panel_selector(value: &Bound<'_, PyAny>) -> PyResult<PanelPath> {
+    if let Ok(path) = value.extract::<PyRef<'_, PyPanelPath>>() {
+        return Ok(path.native.clone());
+    }
+    if let Ok(name) = value.cast::<PyString>() {
+        return Ok(PanelPath::from(name.to_str()?));
+    }
+    let pair = value.cast::<PyTuple>().map_err(|_| {
+        PyTypeError::new_err("panel selector must be a name, a (row, column) pair or PanelPath")
+    })?;
+    if pair.len() != 2 {
+        return Err(PyTypeError::new_err("a grid panel requires row and column"));
+    }
+    Ok(PanelPath::from((
+        nonnegative_index(&pair.get_item(0)?)?,
+        nonnegative_index(&pair.get_item(1)?)?,
+    )))
+}
+
 fn nonnegative_index(value: &Bound<'_, PyAny>) -> PyResult<usize> {
     Ok(logical_positions(std::iter::once(value.clone()), None)?[0])
 }
@@ -388,13 +409,21 @@ impl PyPanelPath {
     fn is_root(&self) -> bool {
         self.native.is_root()
     }
-    fn panel(&self, row: &Bound<'_, PyAny>, column: &Bound<'_, PyAny>) -> PyResult<Self> {
-        Ok(Self {
-            native: self
-                .native
+    #[pyo3(signature = (row, column=None))]
+    fn panel(&self, row: &Bound<'_, PyAny>, column: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let native = if let Ok(name) = row.cast::<PyString>() {
+            if column.is_some() {
+                return Err(PyTypeError::new_err("a named panel takes no column"));
+            }
+            self.native.clone().panel_named(name.to_str()?)
+        } else {
+            let column = column
+                .ok_or_else(|| PyTypeError::new_err("a grid panel requires row and column"))?;
+            self.native
                 .clone()
-                .panel(nonnegative_index(row)?, nonnegative_index(column)?),
-        })
+                .panel(nonnegative_index(row)?, nonnegative_index(column)?)
+        };
+        Ok(Self { native })
     }
     fn facet(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
         Ok(Self {
@@ -416,6 +445,38 @@ impl PyPanelPath {
         Ok(Self {
             native: self.native.clone().marginal(region),
         })
+    }
+}
+
+#[pymethods]
+impl PyPanelSlot {
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.native.name()
+    }
+    #[getter]
+    fn row(&self) -> usize {
+        self.native.row()
+    }
+    #[getter]
+    fn column(&self) -> usize {
+        self.native.column()
+    }
+    #[getter]
+    fn row_span(&self) -> usize {
+        self.native.row_span()
+    }
+    #[getter]
+    fn column_span(&self) -> usize {
+        self.native.column_span()
+    }
+    #[getter]
+    fn is_filled(&self) -> bool {
+        self.native.is_filled()
+    }
+    #[getter]
+    fn reservation(&self) -> Option<(f64, f64)> {
+        self.native.reservation()
     }
 }
 
@@ -1305,6 +1366,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyGroupKeys>()?;
     module.add_class::<PyFacetCell>()?;
     module.add_class::<PyPanelPath>()?;
+    module.add_class::<PyPanelSlot>()?;
     module.add_class::<PyElementRef>()?;
     module.add_class::<PyDataRoleRef>()?;
     module.add_class::<PyDataDomainRef>()?;

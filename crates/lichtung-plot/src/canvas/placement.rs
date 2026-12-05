@@ -1,7 +1,14 @@
 //! Canonical payload/footprint owners, with a derived slot-to-anchor lookup.
 
 use crate::builder::PlotDescription;
-use crate::{layout::TextPanel, Error};
+use crate::{
+    data::RawKey,
+    errors::{Diagnostic, DiagnosticKind, ErrorContext, OperationPhase},
+    kind::ExactFamily,
+    layout::{PanelStep, TextPanel},
+    Error, Plot,
+};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Footprint {
@@ -10,21 +17,124 @@ pub(super) struct Footprint {
     pub row_span: usize,
     pub column_span: usize,
 }
-impl Footprint {
-    pub fn cell(row: usize, column: usize) -> Self {
-        Self {
-            row,
-            column,
-            row_span: 1,
-            column_span: 1,
-        }
-    }
-}
-
 #[derive(Clone)]
 pub(super) enum Payload {
     Plot(PlotDescription),
     Text(TextPanel),
+    Reserved((f64, f64)),
+}
+
+/// Native content for a Canvas panel. Plots and TextPanels can be passed
+/// directly; adapters convert their captured native declarations.
+#[derive(Clone)]
+pub struct PanelContent(pub(super) Payload);
+
+impl<K: ExactFamily> From<Plot<K>> for PanelContent {
+    fn from(plot: Plot<K>) -> Self {
+        Self(Payload::Plot(plot.into_description()))
+    }
+}
+
+impl<K: ExactFamily> From<&Plot<K>> for PanelContent {
+    fn from(plot: &Plot<K>) -> Self {
+        Self(Payload::Plot(plot.description().clone()))
+    }
+}
+
+impl From<TextPanel> for PanelContent {
+    fn from(text: TextPanel) -> Self {
+        Self(Payload::Text(text))
+    }
+}
+
+impl From<&TextPanel> for PanelContent {
+    fn from(text: &TextPanel) -> Self {
+        Self(Payload::Text(text.clone()))
+    }
+}
+
+/// A deliberate empty slot with a minimum allocated size in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReservedSlot {
+    minimum: (f64, f64),
+    row_span: usize,
+    column_span: usize,
+}
+
+impl ReservedSlot {
+    /// Reserve one cell with finite nonnegative minimum dimensions.
+    pub fn at_least(min_width: f64, min_height: f64) -> crate::Result<Self> {
+        if ![min_width, min_height]
+            .into_iter()
+            .all(|value| value.is_finite() && value >= 0.0 && value <= f64::from(u32::MAX))
+        {
+            return Err(Error::Data(
+                "reserved slot minimum dimensions must be finite nonnegative layout lengths".into(),
+            ));
+        }
+        Ok(Self {
+            minimum: (min_width, min_height),
+            row_span: 1,
+            column_span: 1,
+        })
+    }
+
+    /// Set the positive row and column spans of this reservation.
+    pub fn span(mut self, rows: usize, columns: usize) -> crate::Result<Self> {
+        if rows == 0 || columns == 0 {
+            return Err(Error::Data("reserved slot spans must be positive".into()));
+        }
+        self.row_span = rows;
+        self.column_span = columns;
+        Ok(self)
+    }
+}
+
+impl TryFrom<(f64, f64)> for ReservedSlot {
+    type Error = Error;
+
+    fn try_from((width, height): (f64, f64)) -> crate::Result<Self> {
+        Self::at_least(width, height)
+    }
+}
+
+/// One declared grid anchor, including its complete footprint and current state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PanelSlot {
+    name: Option<Arc<str>>,
+    footprint: Footprint,
+    reservation: Option<(f64, f64)>,
+}
+
+impl PanelSlot {
+    /// The optional authored name, unique within this grid.
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+    /// Zero-based anchor row.
+    pub const fn row(&self) -> usize {
+        self.footprint.row
+    }
+    /// Zero-based anchor column.
+    pub const fn column(&self) -> usize {
+        self.footprint.column
+    }
+    /// Number of rows owned by this anchor.
+    pub const fn row_span(&self) -> usize {
+        self.footprint.row_span
+    }
+    /// Number of columns owned by this anchor.
+    pub const fn column_span(&self) -> usize {
+        self.footprint.column_span
+    }
+    /// Whether the slot owns actual content.
+    pub const fn is_filled(&self) -> bool {
+        self.reservation.is_none()
+    }
+    /// Authored minimum width and height of a deliberate empty reservation.
+    pub const fn reservation(&self) -> Option<(f64, f64)> {
+        self.reservation
+    }
 }
 
 #[derive(Clone)]
@@ -32,6 +142,20 @@ struct Owner {
     identity: crate::data::InstanceId,
     footprint: Footprint,
     payload: Payload,
+    name: Option<Arc<str>>,
+}
+
+impl Owner {
+    fn slot(&self) -> PanelSlot {
+        PanelSlot {
+            name: self.name.clone(),
+            footprint: self.footprint,
+            reservation: match self.payload {
+                Payload::Reserved(minimum) => Some(minimum),
+                _ => None,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -68,7 +192,7 @@ impl Placements {
     pub fn plot(&self, index: usize) -> Option<&PlotDescription> {
         match &self.owners.get(index)?.as_ref()?.payload {
             Payload::Plot(plot) => Some(plot),
-            Payload::Text(_) => None,
+            Payload::Text(_) | Payload::Reserved(_) => None,
         }
     }
     pub fn plot_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
@@ -78,7 +202,13 @@ impl Placements {
     pub fn text(&self, index: usize) -> Option<&TextPanel> {
         match &self.owners.get(index)?.as_ref()?.payload {
             Payload::Text(text) => Some(text),
-            Payload::Plot(_) => None,
+            Payload::Plot(_) | Payload::Reserved(_) => None,
+        }
+    }
+    pub fn reservation(&self, index: usize) -> Option<(f64, f64)> {
+        match self.owners.get(index)?.as_ref()?.payload {
+            Payload::Reserved(minimum) => Some(minimum),
+            _ => None,
         }
     }
     pub fn plots(&self) -> impl ExactSizeIterator<Item = Option<&PlotDescription>> {
@@ -100,6 +230,91 @@ impl Placements {
         self.occupancy[row * self.columns + column]
     }
 
+    pub fn slots(&self) -> impl Iterator<Item = PanelSlot> + '_ {
+        self.owners.iter().flatten().map(Owner::slot)
+    }
+
+    fn find_named(&self, name: &str) -> Option<usize> {
+        self.owners
+            .iter()
+            .position(|owner| owner.as_ref().and_then(|owner| owner.name.as_deref()) == Some(name))
+    }
+
+    pub fn named_index(&self, name: &str) -> crate::Result<usize> {
+        self.find_named(name).ok_or_else(|| {
+            Error::Data(
+                Diagnostic::new(
+                    DiagnosticKind::UnknownKey {
+                        key: Some(RawKey::from(name)),
+                    },
+                    format!("Canvas has no panel named {name:?}"),
+                )
+                .with_context(ErrorContext::new().with_operation(OperationPhase::Check)),
+            )
+        })
+    }
+
+    pub fn anchor_index(&self, row: usize, column: usize) -> crate::Result<usize> {
+        let index = self.anchor(row, column).ok_or_else(|| {
+            Error::Data(format!("Canvas has no declared slot at ({row}, {column})").into())
+        })?;
+        let owner = self.owners[index].as_ref().expect("occupied anchor");
+        if (owner.footprint.row, owner.footprint.column) != (row, column) {
+            return Err(Error::Data(
+                format!(
+                    "Canvas cell ({row}, {column}) is covered by anchor ({}, {})",
+                    owner.footprint.row, owner.footprint.column
+                )
+                .into(),
+            ));
+        }
+        Ok(index)
+    }
+
+    pub fn resolve_step(&self, step: &PanelStep) -> crate::Result<usize> {
+        match step {
+            PanelStep::Cell(row, column) => self.anchor_index(*row, *column),
+            PanelStep::Named(name) => self.named_index(name),
+            _ => Err(Error::Data(
+                format!("expected a direct Canvas grid anchor, got {step:?}").into(),
+            )),
+        }
+    }
+
+    pub fn name(&mut self, row: usize, column: usize, name: &str) -> crate::Result<()> {
+        let index = self.anchor_index(row, column)?;
+        if name.is_empty() {
+            return Err(Error::Data("Canvas panel name must not be empty".into()));
+        }
+        if let Some(other) = self.find_named(name) {
+            if other != index {
+                let footprint = self.footprint(other).expect("named owner");
+                return Err(Error::Data(
+                    format!(
+                        "Canvas panel name {name:?} already belongs to anchor ({}, {})",
+                        footprint.row, footprint.column
+                    )
+                    .into(),
+                ));
+            }
+        }
+        self.owners[index].as_mut().expect("declared anchor").name =
+            Some(Arc::from(crate::data::source::copy_source_string(name)?));
+        Ok(())
+    }
+
+    pub fn reserve(&mut self, row: usize, column: usize, slot: ReservedSlot) -> crate::Result<()> {
+        self.insert(
+            Footprint {
+                row,
+                column,
+                row_span: slot.row_span,
+                column_span: slot.column_span,
+            },
+            Payload::Reserved(slot.minimum),
+        )
+    }
+
     pub fn insert(&mut self, footprint: Footprint, payload: Payload) -> Result<(), Error> {
         self.place(footprint, payload, Overlap::Reject)
     }
@@ -110,10 +325,29 @@ impl Placements {
 
     fn place(
         &mut self,
-        footprint: Footprint,
+        mut footprint: Footprint,
         payload: Payload,
         overlap: Overlap,
     ) -> Result<(), Error> {
+        // Filling an empty declared anchor consumes its whole slot; an explicit
+        // different spanning rectangle still follows the normal overlap rules.
+        let vacant =
+            if matches!(overlap, Overlap::Reject) && !matches!(payload, Payload::Reserved(_)) {
+                self.anchor(footprint.row, footprint.column)
+                    .filter(|&index| {
+                        self.reservation(index).is_some()
+                            && self.footprint(index).is_some_and(|existing| {
+                                (existing.row, existing.column) == (footprint.row, footprint.column)
+                                    && (existing == footprint
+                                        || (footprint.row_span, footprint.column_span) == (1, 1))
+                            })
+                    })
+            } else {
+                None
+            };
+        if let Some(index) = vacant {
+            footprint = self.footprint(index).expect("reserved anchor");
+        }
         let row_end = footprint
             .row
             .checked_add(footprint.row_span)
@@ -130,19 +364,29 @@ impl Placements {
         if matches!(overlap, Overlap::Reject) {
             for row in footprint.row..row_end {
                 for column in footprint.column..column_end {
-                    if self.occupancy[row * self.columns + column].is_some() {
+                    let occupied = self.occupancy[row * self.columns + column];
+                    if let Some(owner) = occupied.filter(|owner| Some(*owner) != vacant) {
+                        let footprint = self.footprint(owner).expect("occupied anchor");
                         return Err(Error::Data(
-                            format!("Canvas footprint overlaps occupied cell ({row}, {column})")
-                                .into(),
+                            format!(
+                                "Canvas footprint overlaps occupied cell ({row}, {column}) owned by anchor ({}, {})",
+                                footprint.row, footprint.column
+                            ).into(),
                         ));
                     }
                 }
             }
         }
         let anchor = footprint.row * self.columns + footprint.column;
+        let name = self.owners[anchor]
+            .as_ref()
+            .filter(|owner| owner.footprint == footprint)
+            .and_then(|owner| owner.name.clone());
         // All validation and fallible resources precede mutation. Removing a
         // whole owner clears repeated occupancy hits without a second index.
-        if matches!(overlap, Overlap::Replace) {
+        if let Some(index) = vacant {
+            self.remove(index);
+        } else if matches!(overlap, Overlap::Replace) {
             for row in footprint.row..row_end {
                 for column in footprint.column..column_end {
                     if let Some(owner) = self.occupancy[row * self.columns + column] {
@@ -155,6 +399,7 @@ impl Placements {
             identity: crate::data::InstanceId::new(),
             footprint,
             payload,
+            name,
         });
         for row in footprint.row..row_end {
             for column in footprint.column..column_end {

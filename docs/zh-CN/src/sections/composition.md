@@ -36,12 +36,30 @@ Canvas 根依次选择显式主题、捕获的本地缺省或 Publication。没�
 {{#include ../../../../crates/lichtung-plot/examples/04_canvas_themes.rs:example}}
 ```
 
-共享范围和共享图例是不同关系。相同范围不意味着刻度生成或格式化选择相同。
+Python 用 `range_group("x", ["overview", "detail"])`，Rust 用
+`range_group(AxisRef::X, ["overview", "detail"])` 共享两个具名图的自动连续横轴范围。
+也可直接传数字锚点对。各板保留自己的刻度生成及格式化选择。
 Shared 图例保留原始身份／画笔兼容要求，使用 Canvas 的组合策略；alias 或样式冲突
 会报错，不作启发式合并，参见[主题](#themes)。
 
 应在插入前配置精确类型的子图。Canvas 克隆共享不可变放置数据，编辑时分离；未改变的
 原生 Plot 载荷仍共享，但不会与外部子图形成实时别名。需要借用式、失败安全编辑时，使用
-`place_panel(row,column,row_span,column_span,plot,overwrite)` 或严格的
-`place_text_panel(row,column,panel)`。出错后 Canvas 仍可用，未共享时也不复制不断增长的
+`place_panel(row,column,row_span,column_span,item,overwrite)`。
+出错后 Canvas 仍可用，未共享时也不复制不断增长的
 拥有者集合。消费式放置构建器使用同一修改路径，导出借用配置，每次都重新渲染。
+
+用 `name_panel(row,column,name)` 为现有锚点命名，`slots()` 读回真实槽位。
+名称与数字锚点选择同一完整跨度。用 `reserve` 刻意留出空白，其最小尺寸参加网格
+分配。例如，Python 中已有图 `trend`：
+
+```python
+page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "overview")
+page.reserve(0, 1, min_width=160, min_height=96).name_panel(0, 1, "notes")
+page.panel("notes", title="观察", body="保留的观察记录。")
+```
+
+按名填入会占用整个预留跨度。替换已有内容须指定 `overwrite=True`。
+Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
+`reserve(row,column,(min_width,min_height))`；文字板直接把 `TextPanel`
+传给 `panel`。科学引用可用 Rust `PanelPath::panel_named` 或 Python
+`PanelPath.root().panel(name)` 选择具名锚点。

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- Canvas grid anchors can retain unique names and deliberate spanning
+  reservations. Name and coordinate selectors resolve to the same scientific
+  declaration. `slots()` reads the actual footprint and fill state.
+- Native Plot captures from both adapters and TextPanel values can be placed
+  directly with `panel`; Python prose uses `panel(row, column, title=..., body=...)`.
+- `range_group` accepts both named and numeric anchors for horizontal domain
+  sharing. Rust uses `coordinates::AxisRef::X`; `AxisRef` also replaces
+  `CoordinateAxis` in the existing numeric and tick callback APIs.
+
 ### Removed
 
 - Remove the operation-wide `work_limit` and `memory_limit_bytes` parameters in

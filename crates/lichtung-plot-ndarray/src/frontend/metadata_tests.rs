@@ -77,6 +77,27 @@ fn native_queries_preserve_source_lookup() {
     assert_eq!(adapted.get_default_theme(), Some(&theme));
     assert_eq!(adapted.get_labels(), &labels);
     assert!(adapted.get_facet().is_none());
+    let page = crate::Canvas::grid(1, 2)
+        .unwrap()
+        .panel(0, 0, &adapted)
+        .unwrap()
+        .name_panel(0, 0, "overview")
+        .unwrap()
+        .reserve(0, 1, (160., 96.))
+        .unwrap()
+        .name_panel(0, 1, "detail")
+        .unwrap()
+        .panel_named("detail", adapted.clone())
+        .unwrap();
+    assert_eq!(
+        page.data_roles_in(&crate::layout::PanelPath::root().panel_named("overview"))
+            .unwrap()
+            .len(),
+        page.data_roles_in(&crate::layout::PanelPath::root().panel(0, 0))
+            .unwrap()
+            .len()
+    );
+    page.preflight().unwrap();
     let adapted = adapted.facet_column(0usize).unwrap();
     assert!(std::ptr::eq(
         adapted.get_facet().unwrap(),

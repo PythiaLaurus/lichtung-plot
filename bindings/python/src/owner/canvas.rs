@@ -5,10 +5,14 @@ use std::sync::Arc;
 
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
-use lichtung_plot::{Canvas, Text};
-use pyo3::exceptions::{PyMemoryError, PyTypeError};
+use lichtung_plot::{
+    coordinates::AxisRef,
+    layout::{PanelContent, ReservedSlot},
+    Canvas, Text,
+};
+use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::PyTuple;
+use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
@@ -19,6 +23,59 @@ use crate::values::{self, PyLabels, PyTextLayout, PyTheme, TextIntent};
 struct PanelRoots {
     anchor: (usize, usize),
     roots: CallbackRoots,
+}
+
+enum PanelTarget {
+    Grid {
+        row: usize,
+        column: usize,
+        row_span: usize,
+        column_span: usize,
+    },
+    Named(String),
+}
+
+impl PanelTarget {
+    fn parse(target: &Bound<'_, PyAny>, row_span: usize, column_span: usize) -> PyResult<Self> {
+        if let Ok(name) = target.cast::<PyString>() {
+            if (row_span, column_span) != (1, 1) {
+                return Err(PyTypeError::new_err(
+                    "a named panel uses its declared footprint",
+                ));
+            }
+            return Ok(Self::Named(name.to_str()?.to_owned()));
+        }
+        let pair = target.cast::<PyTuple>()?;
+        if pair.len() != 2 {
+            return Err(PyTypeError::new_err("a grid panel requires row and column"));
+        }
+        Ok(Self::Grid {
+            row: crate::input::numeric_argument(&pair.get_item(0)?)?,
+            column: crate::input::numeric_argument(&pair.get_item(1)?)?,
+            row_span,
+            column_span,
+        })
+    }
+
+    fn place(
+        self,
+        canvas: &mut Canvas,
+        content: PanelContent,
+        overwrite: bool,
+    ) -> lichtung_plot::Result<(usize, usize)> {
+        match self {
+            Self::Grid {
+                row,
+                column,
+                row_span,
+                column_span,
+            } => {
+                canvas.place_panel(row, column, row_span, column_span, content, overwrite)?;
+                Ok((row, column))
+            }
+            Self::Named(name) => canvas.place_panel_named(&name, content, overwrite),
+        }
+    }
 }
 
 #[pyclass(name = "_CanvasOwner", module = "lichtung_plot._native")]
@@ -47,6 +104,52 @@ fn fresh_text(intent: TextIntent) -> Text {
 }
 
 impl PyCanvasOwner {
+    fn place_content(
+        slf: &Bound<'_, Self>,
+        target: PanelTarget,
+        content: PanelContent,
+        mut incoming_roots: CallbackRoots,
+        overwrite: bool,
+    ) -> PyResult<()> {
+        let mut retired = Vec::new();
+        let result = (|| {
+            let mut owner = slf.try_borrow_mut()?;
+            let Self { native, roots } = &mut *owner;
+            let native = native.as_mut().ok_or_else(cleared_owner)?;
+            // Prepare every binding-owned allocation before core commits placement.
+            roots
+                .try_reserve(1)
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            retired
+                .try_reserve(roots.len())
+                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            let canvas = Arc::make_mut(native);
+            let placed = target
+                .place(canvas, content, overwrite)
+                .map_err(crate::native_error)?;
+            let mut index = 0;
+            while index < roots.len() {
+                let anchor = roots[index].anchor;
+                if anchor == placed || !canvas.contains_plot_anchor(anchor.0, anchor.1) {
+                    retired.push(roots.swap_remove(index));
+                } else {
+                    index += 1;
+                }
+            }
+            if !incoming_roots.is_empty() {
+                roots.push(PanelRoots {
+                    anchor: placed,
+                    roots: std::mem::take(&mut incoming_roots),
+                });
+            }
+            Ok(())
+        })();
+        // Callable finalizers must run after the mutable owner borrow ends.
+        drop(retired);
+        drop(incoming_roots);
+        result
+    }
+
     fn update(
         slf: &Bound<'_, Self>,
         edit: impl FnOnce(Canvas) -> lichtung_plot::Result<Canvas>,
@@ -195,79 +298,76 @@ impl PyCanvasOwner {
         })
     }
 
-    #[pyo3(signature = (row, column, plot, *, row_span=1, column_span=1, overwrite=false))]
+    #[pyo3(signature = (target, plot, *, row_span=1, column_span=1, overwrite=false))]
     fn panel(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
+        target: &Bound<'_, PyAny>,
         plot: &Bound<'_, PyPlotOwner>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
         #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
         overwrite: bool,
     ) -> PyResult<()> {
-        let (plot, mut incoming_roots) = plot.try_borrow()?.snapshot(slf.py())?;
-        let mut retired = Vec::new();
-        let result = (|| {
-            let mut owner = slf.try_borrow_mut()?;
-            let Self { native, roots } = &mut *owner;
-            let native = native.as_mut().ok_or_else(cleared_owner)?;
-            // Prepare every binding-owned allocation before core commits placement.
-            roots
-                .try_reserve(1)
-                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            retired
-                .try_reserve(roots.len())
-                .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-            let canvas = Arc::make_mut(native);
-            all_families!(call_configs, plot.as_ref(), config => canvas.place_panel(
-                row,
-                column,
-                row_span,
-                column_span,
-                config.native.clone(),
-                overwrite,
-            ))
-            .map_err(crate::native_error)?;
-
-            let mut index = 0;
-            while index < roots.len() {
-                let anchor = roots[index].anchor;
-                if anchor == (row, column) || !canvas.contains_plot_anchor(anchor.0, anchor.1) {
-                    retired.push(roots.swap_remove(index));
-                } else {
-                    index += 1;
-                }
-            }
-            if !incoming_roots.is_empty() {
-                roots.push(PanelRoots {
-                    anchor: (row, column),
-                    roots: std::mem::take(&mut incoming_roots),
-                });
-            }
-            Ok(())
-        })();
-        // Do not let callable finalizers run under the mutable Canvas borrow.
-        drop(retired);
-        drop(incoming_roots);
-        result
+        let target = PanelTarget::parse(target, row_span, column_span)?;
+        let (plot, roots) = plot.try_borrow()?.snapshot(slf.py())?;
+        let content = all_families!(call_configs, plot.as_ref(), config => PanelContent::from(&config.native));
+        Self::place_content(slf, target, content, roots, overwrite)
     }
 
-    fn text_panel(
+    #[pyo3(signature = (target, title, body, unset, *, row_span=1, column_span=1, overwrite=false))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "text content and its placement options are independent"
+    )]
+    fn panel_text(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
+        target: &Bound<'_, PyAny>,
         title: &Bound<'_, PyAny>,
         body: &Bound<'_, PyAny>,
         unset: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
+        overwrite: bool,
     ) -> PyResult<()> {
+        let target = PanelTarget::parse(target, row_span, column_span)?;
         let title = values::text_intent(title, unset, unset, unset)?.native;
         let body = values::text_intent(body, unset, unset, unset)?.native;
         let panel =
             lichtung_plot::layout::TextPanel::new(title, body).map_err(crate::native_error)?;
-        Self::update(slf, |mut canvas| {
-            canvas.place_text_panel(row, column, panel)?;
-            Ok(canvas)
-        })
+        Self::place_content(slf, target, panel.into(), Vec::new(), overwrite)
+    }
+
+    fn name_panel(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
+        name: &str,
+    ) -> PyResult<()> {
+        Self::update(slf, |canvas| canvas.name_panel(row, column, name))
+    }
+
+    fn slots(&self) -> PyResult<Vec<values::data::access::PyPanelSlot>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native
+            .slots()
+            .into_iter()
+            .map(|native| values::data::access::PyPanelSlot { native })
+            .collect())
+    }
+
+    #[pyo3(signature = (row, column, *, min_width, min_height, row_span=1, column_span=1))]
+    fn reserve(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] min_width: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] min_height: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
+    ) -> PyResult<()> {
+        let reservation = ReservedSlot::at_least(min_width, min_height)
+            .and_then(|slot| slot.span(row_span, column_span))
+            .map_err(crate::native_error)?;
+        Self::update(slf, |canvas| canvas.reserve(row, column, reservation))
     }
 
     fn title(
@@ -518,8 +618,28 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.category_labels(policy)))
     }
 
-    fn x_range_group(slf: &Bound<'_, Self>, cells: Vec<(usize, usize)>) -> PyResult<()> {
-        Self::update(slf, |canvas| canvas.x_range_group(cells))
+    #[pyo3(signature = (axis, panels, *, mode="domain"))]
+    fn range_group(
+        slf: &Bound<'_, Self>,
+        axis: &str,
+        panels: Vec<Bound<'_, PyAny>>,
+        mode: &str,
+    ) -> PyResult<()> {
+        let axis = match axis {
+            "x" => AxisRef::X,
+            "y" => AxisRef::Y,
+            _ => return Err(PyValueError::new_err("axis must be 'x' or 'y'")),
+        };
+        if mode != "domain" {
+            return Err(PyValueError::new_err(
+                "Canvas range groups currently share domains",
+            ));
+        }
+        let panels = panels
+            .into_iter()
+            .map(|panel| values::data::access::panel_selector(&panel))
+            .collect::<PyResult<Vec<_>>>()?;
+        Self::update(slf, |canvas| canvas.range_group(axis, panels))
     }
 
     fn clear_title_style(slf: &Bound<'_, Self>) -> PyResult<()> {

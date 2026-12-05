@@ -19,7 +19,7 @@ from typing import (
 from . import _native
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
-from .layout import FacetCell, PanelPath
+from .layout import FacetCell, PanelPath, PanelSlot
 from .operation import CancelToken
 from .scales import Alpha, AlphaValues
 from ._native import (
@@ -2395,32 +2395,85 @@ class Canvas:
         self._owner.labels(labels)
         return self
 
+    @overload
+    def panel(
+        self, row: int, column: int, plot: Plot, *,
+        row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+    ) -> Canvas: ...
+
+    @overload
+    def panel(self, row: str, column: Plot, *, overwrite: bool = False) -> Canvas: ...
+
+    @overload
+    def panel(self, row: str, *, plot: Plot, overwrite: bool = False) -> Canvas: ...
+
+    @overload
+    def panel(
+        self, row: int, column: int, *, title: TextInput, body: TextInput,
+        row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+    ) -> Canvas: ...
+
+    @overload
+    def panel(self, row: str, *, title: TextInput, body: TextInput, overwrite: bool = False) -> Canvas: ...
+
     def panel(
         self,
-        row: int,
-        column: int,
-        plot: Plot,
+        row: int | str,
+        column: int | Plot | None = None,
+        plot: Plot | None = None,
         *,
+        title: TextInput = cast(TextInput, _UNSET),
+        body: TextInput = cast(TextInput, _UNSET),
         row_span: int = 1,
         column_span: int = 1,
         overwrite: bool = False,
     ) -> Canvas:
-        if not isinstance(plot, Plot):
-            raise TypeError("panel requires a Plot")
-        self._owner.panel(
-            row,
-            column,
-            plot._owner,
-            row_span=row_span,
-            column_span=column_span,
-            overwrite=overwrite,
-        )
+        """Place a Plot or a title/body text panel at an anchor or named slot."""
+        target: tuple[int, int] | str
+        if isinstance(row, str):
+            target = row
+            if column is not None:
+                if plot is not None or not isinstance(column, Plot):
+                    raise TypeError("a named panel accepts one content item")
+                plot = column
+        else:
+            if column is None or isinstance(column, Plot):
+                raise TypeError("a grid panel requires row and column")
+            target = (row, column)
+        if title is not _UNSET or body is not _UNSET:
+            if plot is not None or title is _UNSET or body is _UNSET:
+                raise TypeError("panel requires either a Plot or both title and body")
+            self._owner.panel_text(
+                target, title, body, _UNSET,
+                row_span=row_span, column_span=column_span, overwrite=overwrite,
+            )
+        else:
+            if not isinstance(plot, Plot):
+                raise TypeError("panel requires a Plot or title and body")
+            self._owner.panel(
+                target, plot._owner,
+                row_span=row_span, column_span=column_span, overwrite=overwrite,
+            )
         return self
 
-    def text_panel(
-        self, row: int, column: int, *, title: TextInput, body: TextInput
+    def name_panel(self, row: int, column: int, name: str) -> Canvas:
+        """Name an existing grid anchor without changing its content."""
+        self._owner.name_panel(row, column, name)
+        return self
+
+    def slots(self) -> tuple[PanelSlot, ...]:
+        """Read the declared anchors, footprints and reservation states."""
+        return tuple(self._owner.slots())
+
+    def reserve(
+        self, row: int, column: int, *, min_width: float, min_height: float,
+        row_span: int = 1, column_span: int = 1,
     ) -> Canvas:
-        self._owner.text_panel(row, column, title, body, _UNSET)
+        """Reserve a blank grid slot with a minimum CSS size."""
+        self._owner.reserve(
+            row, column, min_width=min_width, min_height=min_height,
+            row_span=row_span, column_span=column_span,
+        )
         return self
 
     def title(
@@ -2557,8 +2610,15 @@ class Canvas:
         self._owner.category_labels(policy)
         return self
 
-    def x_range_group(self, cells: Sequence[tuple[int, int]]) -> Canvas:
-        self._owner.x_range_group(cells)
+    def range_group(
+        self,
+        axis: Literal["x"],
+        panels: Sequence[tuple[int, int] | str | PanelPath],
+        *,
+        mode: Literal["domain"] = "domain",
+    ) -> Canvas:
+        """Share the automatic horizontal domain of the selected grid anchors."""
+        self._owner.range_group(axis, panels, mode=mode)
         return self
 
     def clear_title_style(self) -> Canvas:

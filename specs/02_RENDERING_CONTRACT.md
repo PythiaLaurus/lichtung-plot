@@ -192,10 +192,17 @@ geometry rejects them at runtime. Already faceted plots cannot be Canvas childre
 Matrix remains standalone native. Canvas retains explicit row-major topology,
 empty/trailing cells and spans, and does not compact scientific absence.
 
-Canvas shared-x groups require configured members with continuous automatic x
-domains. Categorical axes, explicit x limits and unconfigured members reject.
-Install the finite strictly ascending domain union before child measurement.
-Shared range alone does not make formats/tick instructions identical.
+Canvas `range_group(AxisRef::X, panels)` (Python `range_group("x", panels)`)
+shares automatic continuous horizontal domains. Select declared direct anchors
+by coordinate, name or `PanelPath`; they resolve to one grid identity, so
+mixed aliases cannot duplicate a member. Covered cells and unknown names reject.
+Coordinate declarations may precede placement; final members must be anchors.
+At preparation members must be configured Plots with continuous automatic x
+domains with a common scale. Categorical axes, different transformations,
+explicit x limits and unconfigured members reject.
+Install the finite strictly ascending domain union before child measurement and
+align the left and right drawing-area gutters. Each member keeps its own
+format and tick instructions.
 
 ### Scientific Windows And Required Content
 

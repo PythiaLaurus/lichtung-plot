@@ -490,10 +490,14 @@ def test_histogram_native_science_cancellation_and_panel_identity():
     table = pd.DataFrame({"value": [1., 11., 2., 12.], "panel": ["a", "b", "a", "b"]})
     plot = lp.histogram(table, samples="value").bins(count=1).source_rows([10, 20, 30, 40])
     canvas = lp.Canvas.grid(1, 2).panel(0, 1, plot)
+    canvas.name_panel(0, 1, "histogram")
     combined = canvas.render_with_results()
     canvas_entry, = combined.results
     assert canvas_entry.panel == lp.layout.PanelPath.root().panel(0, 1)
     assert canvas_entry.layers == (canvas.element_ref(lp.elements.LayerSlot.PRIMARY, panel=canvas_entry.panel),)
+    assert canvas_entry.layers == (canvas.element_ref(
+        lp.elements.LayerSlot.PRIMARY, panel=lp.layout.PanelPath.root().panel("histogram")
+    ),)
     assert_automatic_height(canvas, combined.output, 744)
     plot.facet_column("panel")
     panel = lp.layout.PanelPath.root().facet(lp.layout.FacetCell.single("b"))

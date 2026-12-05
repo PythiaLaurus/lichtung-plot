@@ -4,22 +4,13 @@ use super::format::NumericFormat;
 use super::prefixes::selection::SelectedScale;
 use super::set::FormattedSet;
 use crate::{
-    coordinates::AxisScale,
+    coordinates::{AxisRef, AxisScale},
     formatting::{NumericFactor, NumericLocale, NumericRate, NumericUnit},
     layout::FacetCell,
     plots::PlotKind,
     Result, Text,
 };
 
-/// Scientific coordinate axis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum CoordinateAxis {
-    /// Horizontal coordinate.
-    X,
-    /// Vertical coordinate.
-    Y,
-}
 /// Complete numeric consumer, independent of its selected typography.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -85,7 +76,7 @@ pub enum NumericIdentity<'a> {
     /// A generated position in its original complete source order.
     Tick {
         /// Owning coordinate.
-        axis: CoordinateAxis,
+        axis: AxisRef,
         /// Original occurrence.
         source_index: usize,
     },
@@ -153,7 +144,7 @@ impl<'a> NumericOwner<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Identity {
-    Tick(CoordinateAxis, usize),
+    Tick(AxisRef, usize),
     GuideTick(usize),
     Heatmap(String, String),
     Estimate(String),

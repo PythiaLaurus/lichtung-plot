@@ -4,7 +4,7 @@ from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Output, Theme, scatter
 from lichtung_plot.plots import Scatter
-from lichtung_plot.layout import PhysicalSize
+from lichtung_plot.layout import PanelPath, PanelSlot, PhysicalSize
 
 
 def owner_contract(destination: str) -> None:
@@ -18,6 +18,13 @@ def owner_contract(destination: str) -> None:
         Canvas,
     )
     assert_type(canvas.copy(), Canvas)
+    assert_type(canvas.name_panel(0, 0, "overview"), Canvas)
+    assert_type(canvas.slots(), tuple[PanelSlot, ...])
+    assert_type(PanelPath.root().panel("overview"), PanelPath)
+    assert_type(canvas.range_group("x", ["overview", (0, 1)]), Canvas)
+    assert_type(canvas.panel("overview", plot, overwrite=True), Canvas)
+    assert_type(canvas.panel(0, 1, title="Notes", body="Text"), Canvas)
+    assert_type(canvas.reserve(0, 1, min_width=160., min_height=96.), Canvas)
     with Theme.context(Theme.nature()):
         assert_type(scatter(x=[0.0], y=[1.0]).get_default_theme(), Theme | None)
     assert_type(plot.default_theme(Theme.nature()).theme(None), Scatter)
