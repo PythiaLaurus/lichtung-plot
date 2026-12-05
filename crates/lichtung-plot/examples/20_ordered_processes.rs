@@ -162,7 +162,6 @@ fn main() -> lichtung_plot::Result<()> {
     )
     .total_labels(WaterfallLabels::new("Start", "Finish")?)
     .labels(Labels::raw())
-    .x_tick_generation(TickGeneration::target(5)?)
     .x_label("Oxygen inventory (mg)")
     .y_label("Ordered transfer")
     .title(Text::new("D - Account for signed transfers").style(panel_title))

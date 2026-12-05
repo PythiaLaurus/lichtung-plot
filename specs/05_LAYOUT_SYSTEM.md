@@ -485,8 +485,11 @@ typography or output path. Complete-set metadata retains factor/unit/precision
 and full explanation source even when current label strings happen to agree.
 
 Register numeric roles without expanding a possible numeric alphabet or affix
-boundary grammar. Width/feedback-dependent sources contribute their actual complete
-strings when reached, before any measurement or geometric rejection of that source.
+boundary grammar. Default automatic corner eligibility defines the generated
+position set before formatting, as specified in
+[Numeric Presentation](06_NUMERIC_PRESENTATION.md#complete-source-program).
+Width/feedback-dependent sources contribute their actual complete strings when
+reached, before label measurement or a subsequent fit rejection of that source.
 
 Assign first-use ordinal to each structurally equal `(FontStack,weight)` pair,
 preserving stack entries. Visit census pair ordinal, source record/scalars/unit spans

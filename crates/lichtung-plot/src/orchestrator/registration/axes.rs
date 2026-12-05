@@ -371,6 +371,22 @@ impl<'a> BaseAxisRef<'a> {
 }
 
 impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
+    /// A shared automatic domain still owns its local locator. Configured
+    /// windows and truly anchored axes retain their complete endpoint sources.
+    pub(crate) fn automatic_tick_frame(
+        self,
+        frame: Option<&crate::theme::FrameTheme>,
+    ) -> Option<&crate::theme::FrameTheme> {
+        frame.filter(|_| {
+            self.domain.provenance != RangeProvenance::Configured
+                && self.base.raw_window().is_none()
+                && !matches!(
+                    self.base.source.range_policy,
+                    RangePolicy::AnchoredZero | RangePolicy::CategorySlots
+                )
+        })
+    }
+
     pub(crate) fn semantic_inputs(self) -> crate::layout::AxisSemanticInputs {
         crate::layout::AxisSemanticInputs::new(
             self.base.intent,
@@ -404,6 +420,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             side,
             theme,
             scope,
+            self.automatic_tick_frame(theme.axes.get_frame()),
             || crate::numeric::source::AxisRequest::actual(binding, self, projection, side),
         )
     }

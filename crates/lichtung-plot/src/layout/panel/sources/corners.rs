@@ -1,0 +1,221 @@
+//! Geometric eligibility for the default, unanchored numeric locator.
+
+use super::super::projection::{axis_quanta, projection_key, ratio_position};
+use super::{AxisSide, Projection};
+use crate::layout::kernel::SpatialRounding;
+use crate::theme::{spacing::ExactLength, FrameTheme, TickTheme};
+use crate::{Error, Result};
+
+/// An axis-parallel interval in the same CSS quanta as the painted ticks.
+/// The display domain and the mark projection remain unchanged.
+#[derive(Clone, Copy)]
+pub(super) struct CornerSpan {
+    range: (f64, f64),
+    origin: i64,
+    span: i64,
+    lower: i64,
+    upper: i64,
+}
+
+impl CornerSpan {
+    pub(super) fn new(
+        projection: &Projection,
+        side: AxisSide,
+        frame: Option<&FrameTheme>,
+        ticks: Option<&TickTheme>,
+    ) -> Result<Option<Self>> {
+        let (Some(frame), Some(ticks)) = (frame, ticks) else {
+            return Ok(None);
+        };
+        let range = match side {
+            AxisSide::Bottom => projection.x_range(),
+            AxisSide::Left => projection.y_range(),
+        };
+        // An invisible stroke has no corner ink. Adjacent binary64 endpoints
+        // have no representable interior; retain their existing endpoint source.
+        if frame.get_stroke().get_color().get_alpha() == 0.0
+            || ticks.get_stroke().get_color().get_alpha() == 0.0
+            || range.0.next_up() >= range.1
+        {
+            return Ok(None);
+        }
+
+        let panel = projection.panel_box();
+        let sides = frame.get_sides();
+        let (start, end, lower, upper) = match side {
+            AxisSide::Bottom => (panel.x0, panel.x1, sides.get_left(), sides.get_right()),
+            AxisSide::Left => (panel.y0, panel.y1, sides.get_bottom(), sides.get_top()),
+        };
+        if !lower && !upper {
+            return Ok(None);
+        }
+
+        // Leave one tick length of clear space between the two stroke edges.
+        // Round the complete requirement outward to the native spatial lattice.
+        let clearance = ExactLength::pixels(f64::from(ticks.get_length()))?
+            .add_pixels(f64::from(frame.get_stroke().get_width()) / 2.0)?
+            .add_pixels(f64::from(ticks.get_stroke().get_width()) / 2.0)?
+            .round(SpatialRounding::Ceil)?
+            .quanta();
+        let (origin, span) = axis_quanta(start, end)?;
+        Ok(Some(Self {
+            range,
+            origin,
+            span,
+            lower: if lower { clearance } else { 0 },
+            upper: span - if upper { clearance } else { 0 },
+        }))
+    }
+
+    fn contains(self, value: f64) -> Result<bool> {
+        let key = projection_key(value, self.range)
+            .ok_or_else(|| Error::Render("automatic tick is outside its display domain".into()))?;
+        let center = ratio_position(
+            self.origin,
+            self.span,
+            u128::from(key),
+            u128::from(u64::MAX),
+        )
+        .ok_or_else(|| Error::Render("automatic tick position overflow".into()))?;
+        let offset = center - self.origin;
+        Ok(self.lower <= offset && offset <= self.upper)
+    }
+
+    /// Keep the complete eligible portion of an automatic source, before
+    /// producing numeric operands, labels, and their measured layout.
+    pub(super) fn select(self, mut positions: Vec<f64>) -> Result<Option<Vec<f64>>> {
+        crate::operation::work(positions.len())?;
+        let mut retained = 0;
+        for index in 0..positions.len() {
+            let position = positions[index];
+            if self.contains(position)? {
+                positions[retained] = position;
+                retained += 1;
+            }
+        }
+        positions.truncate(retained);
+        Ok((!positions.is_empty()).then_some(positions))
+    }
+
+    pub(super) fn midpoint(self) -> Result<Option<f64>> {
+        let original = f64::midpoint(self.range.0, self.range.1);
+        if self.contains(original)? {
+            return Ok(Some(original));
+        }
+        if self.lower > self.upper || self.span == 0 {
+            return Ok(None);
+        }
+        // An asymmetric frame can leave its eligible interval away from the
+        // domain midpoint. Use its actual center, then verify the projection
+        // after exact binary64 conversion rather than inventing a position.
+        let offset = self.lower + (self.upper - self.lower) / 2;
+        let value = crate::numeric::binary::affine(
+            self.range.0,
+            self.range.1,
+            usize::try_from(offset)
+                .map_err(|_| Error::Render("automatic tick offset overflow".into()))?,
+            usize::try_from(self.span)
+                .map_err(|_| Error::Render("automatic tick span overflow".into()))?,
+        )?;
+        for candidate in [value, value.next_down(), value.next_up()] {
+            if candidate >= self.range.0 && candidate <= self.range.1 && self.contains(candidate)? {
+                return Ok(Some(candidate));
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        style::LinePattern,
+        theme::{FrameSides, StrokeTheme},
+        Color,
+    };
+
+    fn stroke(width: f32) -> StrokeTheme {
+        StrokeTheme::new(Color::rgb(0, 0, 0), width, LinePattern::Solid).unwrap()
+    }
+
+    #[test]
+    fn clearance_uses_projected_quantum_positions_and_the_real_frame_sides() {
+        let frame = FrameTheme::new(
+            FrameSides::new(true, true, true, true).unwrap(),
+            stroke(0.8),
+        )
+        .unwrap();
+        let ticks = TickTheme::new(stroke(0.8), 5).unwrap();
+        let projection = Projection::new((2.0, 13.0), (2.0, 13.0), (0.1, 440.1, -0.1, 439.9));
+        for side in [AxisSide::Bottom, AxisSide::Left] {
+            let span = CornerSpan::new(&projection, side, Some(&frame), Some(&ticks))
+                .unwrap()
+                .unwrap();
+            assert_eq!(span.lower, 5940);
+            assert_eq!(span.span - span.upper, 5940);
+            assert_eq!(
+                span.select(vec![2.0, 2.1, 2.2, 4.0, 12.8, 12.9, 13.0])
+                    .unwrap()
+                    .unwrap(),
+                [2.2, 4.0, 12.8]
+            );
+        }
+
+        let left = FrameTheme::new(
+            FrameSides::new(false, false, false, true).unwrap(),
+            stroke(0.8),
+        )
+        .unwrap();
+        let span = CornerSpan::new(&projection, AxisSide::Bottom, Some(&left), Some(&ticks))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            span.select(vec![2.0, 4.0, 13.0]).unwrap().unwrap(),
+            [4.0, 13.0]
+        );
+        assert!(
+            CornerSpan::new(&projection, AxisSide::Left, Some(&left), Some(&ticks))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            CornerSpan::new(&projection, AxisSide::Bottom, None, Some(&ticks))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            CornerSpan::new(&projection, AxisSide::Bottom, Some(&frame), None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn singleton_uses_the_eligible_span_and_adjacent_domains_keep_real_positions() {
+        let frame = FrameTheme::new(
+            FrameSides::new(false, false, false, true).unwrap(),
+            stroke(2.0),
+        )
+        .unwrap();
+        let ticks = TickTheme::new(stroke(4.0), 9).unwrap();
+        let projection = Projection::new((0.0, 20.0), (0.0, 1.0), (0.0, 20.0, 0.0, 20.0));
+        let span = CornerSpan::new(&projection, AxisSide::Bottom, Some(&frame), Some(&ticks))
+            .unwrap()
+            .unwrap();
+        // The original midpoint (10) is too close to the visible left side.
+        assert_eq!(span.midpoint().unwrap(), Some(16.0));
+        assert_eq!(
+            span.select(vec![11.0, 12.0, 20.0]).unwrap().unwrap(),
+            [12.0, 20.0]
+        );
+
+        let adjacent =
+            Projection::new((1.0, 1.0_f64.next_up()), (0.0, 1.0), (0.0, 20.0, 0.0, 20.0));
+        assert!(
+            CornerSpan::new(&adjacent, AxisSide::Bottom, Some(&frame), Some(&ticks))
+                .unwrap()
+                .is_none()
+        );
+    }
+}

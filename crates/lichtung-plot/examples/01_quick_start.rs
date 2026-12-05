@@ -50,7 +50,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .labels(Labels::raw())
     .theme(gallery::theme()?)
     .size(840, 560)
-    .x_tick_generation(TickGeneration::target(6)?)
     .y_tick_generation(TickGeneration::target(5)?)
     .title("Two enzymes, different saturation")
     .subtitle("A shared substrate range reveals two response regimes")

@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.2.0 — Unreleased
+## Unreleased
+
+### Fixed
+
+- Default unanchored automatic numeric ticks use the actual frame and tick
+  geometry to avoid the visible corners without changing the display domain.
+  Labels and grid lines follow the same eligible tick positions. Configured
+  ranges, anchored baselines and explicit tick sources retain endpoint semantics.
+
+## 0.2.0 — 2026-12-05
 
 ### Fixed
 

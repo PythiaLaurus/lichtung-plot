@@ -1,11 +1,13 @@
-//! Ordered, bounded numeric sources. A rejected source never materializes a subset.
+//! Ordered, bounded numeric sources, with geometric eligibility for default ticks.
 
 use super::{AxisSide, AxisTick, Projection};
 use crate::layout::PhysicalTextAlignment;
+use crate::theme::FrameTheme;
 use crate::{coordinates::TickGeneration, Error};
 
 // Only the automatic candidate program is bounded by this private seed grammar.
 pub(super) const MAX_TICKS: usize = 10_000;
+mod corners;
 pub(crate) mod count;
 mod function;
 mod geometric;
@@ -134,6 +136,7 @@ pub(super) fn adaptive_positions(
     range: (f64, f64),
     seed: usize,
     maximum: usize,
+    endpoint_fallback: bool,
 ) -> Result<Option<Vec<f64>>, Error> {
     if range.0.next_up() >= range.1 {
         return endpoints(range, maximum);
@@ -175,7 +178,7 @@ pub(super) fn adaptive_positions(
     let Some(positions) = linear_positions(range, step, maximum)? else {
         return Ok(None);
     };
-    if positions.len() < 2 {
+    if positions.len() < 2 && endpoint_fallback {
         endpoints(range, maximum)
     } else {
         Ok(Some(positions))
@@ -239,6 +242,7 @@ struct Sources {
     terminal_emitted: bool,
     raw: Option<(f64, f64)>,
     operands: Option<Vec<crate::numeric::operand::Operand>>,
+    corners: Option<corners::CornerSpan>,
 }
 
 impl Sources {
@@ -304,6 +308,7 @@ impl Sources {
             terminal_emitted: false,
             raw: None,
             operands: None,
+            corners: None,
         })
     }
 
@@ -447,7 +452,9 @@ impl Sources {
             maximum = maximum.min(MAX_TICKS);
         }
         let positions = match kind {
-            SourceKind::Adaptive(seed) => adaptive_positions(self.range, seed, maximum)?,
+            SourceKind::Adaptive(seed) => {
+                adaptive_positions(self.range, seed, maximum, self.corners.is_none())?
+            }
             SourceKind::Additive(step) => self.interval_positions(self.range, step, maximum)?,
             SourceKind::LogInterval(step) => {
                 let clamped = (self.range.0.max(-323.0), self.range.1.min(308.0));
@@ -480,10 +487,19 @@ impl Sources {
                 Some(positions)
             }
             SourceKind::Midpoint => {
-                let mut positions = Vec::new();
-                reserve(&mut positions, 1)?;
-                positions.push(f64::midpoint(self.range.0, self.range.1));
-                Some(positions)
+                let position = if let Some(corners) = self.corners {
+                    corners.midpoint()?
+                } else {
+                    Some(f64::midpoint(self.range.0, self.range.1))
+                };
+                if let Some(position) = position {
+                    let mut positions = Vec::new();
+                    reserve(&mut positions, 1)?;
+                    positions.push(position);
+                    Some(positions)
+                } else {
+                    None
+                }
             }
             SourceKind::Supplied
             | SourceKind::Exact
@@ -492,6 +508,10 @@ impl Sources {
             | SourceKind::Function => {
                 unreachable!("not adaptive sources")
             }
+        };
+        let positions = match (self.corners, positions) {
+            (Some(corners), Some(positions)) => corners.select(positions)?,
+            (_, positions) => positions,
         };
         Ok((source, positions))
     }
@@ -555,9 +575,19 @@ pub(crate) fn numeric_tick_plan(
     theme: &crate::text::TextRequestContext<'_, '_>,
     format: Option<&crate::numeric::source::AxisRequest<'_>>,
     scope: &crate::layout::fit::FitScope,
+    corner_frame: Option<&FrameTheme>,
 ) -> Result<NumericTickPlan, crate::layout::fit::PlanError> {
     NumericTickPlan::measure_selected_source(
-        range, generation, log, projection, side, theme, format, scope, None,
+        range,
+        generation,
+        log,
+        projection,
+        side,
+        theme,
+        format,
+        scope,
+        None,
+        corner_frame,
     )
 }
 
@@ -672,6 +702,7 @@ impl NumericTickPlan {
         format: Option<&crate::numeric::source::AxisRequest<'_>>,
         scope: &crate::layout::fit::FitScope,
         raw: Option<(f64, f64)>,
+        corner_frame: Option<&FrameTheme>,
     ) -> Result<Self, crate::layout::fit::PlanError> {
         if generation.position_function().is_some() {
             return function::plan(range, log, projection, side, theme, format, scope);
@@ -703,10 +734,17 @@ impl NumericTickPlan {
             measured_seed(projection, side, theme)?
         };
 
+        let corners = if generation.is_automatic() {
+            corners::CornerSpan::new(projection, side, corner_frame, theme.axes.get_ticks())?
+        } else {
+            None
+        };
         let mut sources = Sources::new(range, log, generation, upper)?;
         sources.raw = raw;
+        sources.corners = corners;
         loop {
             let (source, positions) = sources.next()?;
+            let corner_miss = source.kind == SourceKind::Midpoint && positions.is_none();
             if let Some(positions) = positions {
                 if positions.is_empty() {
                     return Ok(Self {
@@ -754,6 +792,8 @@ impl NumericTickPlan {
                         crate::layout::fit::FitKind::Tick,
                         if sources.fixed() {
                             "complete fixed interval source does not fit assigned span"
+                        } else if corner_miss {
+                            "automatic tick has no representable position with the required frame corner clearance"
                         } else {
                             "numeric axis terminal midpoint label does not fit assigned span"
                         },

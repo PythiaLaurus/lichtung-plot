@@ -48,10 +48,14 @@ Keep three decisions separate: scientific coordinates/domain, tick **positions**
 (`TickGeneration`) and numeric **spelling** (`NumericFormat`). Limits do not select
 a formatter; suffixes do not change data. Exact `x_ticks`/`y_ticks` are indivisible
 and authoritative in either setter order, including empty labels that keep ticks.
-Ordinary automatic continuous axes leave space around the data before choosing
-ticks. A real bar baseline remains anchored, and explicit `x_limits`/`y_limits`
-remain exact: a requested window beginning at zero may have a zero tick at
-its frame corner.
+Ordinary unanchored automatic continuous axes leave space around the data before
+choosing ticks. Their default locator keeps the tick centers clear of visible
+perpendicular frame sides by one tick length plus the two half stroke widths,
+using the actual projected geometry. Tick labels and grid lines use the same
+eligible positions; the display domain stays unchanged. A real bar baseline,
+explicit `x_limits`/`y_limits` and explicitly selected tick sources retain their
+semantics, including legal endpoint ticks. Adjacent representable domain
+endpoints without an interior value retain their endpoint fallback.
 Generated caps never truncate exact ticks. Actual categorical axes reject numeric
 instructions; Any/Matrix and the special Heatmap axes do not acquire generic numeric setters.
 

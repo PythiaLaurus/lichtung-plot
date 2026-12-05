@@ -1465,5 +1465,6 @@ pub(crate) fn log_tick_plan(
         format.as_ref(),
         scope,
         raw,
+        axis.automatic_tick_frame(theme.axes.get_frame()),
     )
 }

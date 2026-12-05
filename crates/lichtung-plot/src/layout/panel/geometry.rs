@@ -45,6 +45,7 @@ pub(crate) fn layout_axis_ticks<'a>(
     side: AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
+    corner_frame: Option<&crate::theme::FrameTheme>,
     numeric: impl FnOnce() -> Result<Option<crate::numeric::source::AxisRequest<'a>>, Error>,
 ) -> Result<NumericTickPlan, crate::layout::fit::PlanError> {
     let (range, axis) = match side {
@@ -77,6 +78,7 @@ pub(crate) fn layout_axis_ticks<'a>(
             theme,
             numeric()?.as_ref(),
             scope,
+            corner_frame,
         )
     } else {
         Ok(NumericTickPlan {

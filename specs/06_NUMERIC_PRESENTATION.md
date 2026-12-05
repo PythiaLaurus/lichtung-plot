@@ -477,16 +477,18 @@ fatal. No selected-label subsequences or joint-axis source ranks are introduced.
 
 Automatic linear uses `pitch=max(1 quantum,6ch)` and
 `upper_seed=1+min(9999,max(1,span/pitch))`; try desired counts down to1, then the
-original-domain f64::midpoint singleton. No universal five-tick ceiling/target.
+midpoint singleton described below. No universal five-tick ceiling/target.
 For seed k, raw_step=(hi-lo)/k; nonfinite subtraction uses
 `((hi/scale)-(lo/scale))*(scale/k)`, scale=max(abs(lo),abs(hi)). Nonfinite/
 nonpositive raw step locally misses.
 
 Choose greatest table decade<=raw_step and test positive finite factors
 10,5,2.5,2,1 times it (or raw_step alone if no table exponent). Minimize abs(count-k),
-ties keeping earlier larger step. Adjacent endpoints or fewer than2 resulting
-positions use validated[lo,hi]. Automatic candidate-count estimates use binary64
-ceil(lo/step)/floor(hi/step) within[-2^53,2^53]. Actual lattice materialization uses
+ties keeping earlier larger step. Adjacent representable endpoints retain their
+validated [lo,hi] source. Fewer than two resulting positions use that endpoint
+fallback when no automatic corner restriction applies; a restricted source may
+instead retain a single eligible lattice position. Automatic candidate-count
+estimates use binary64 ceil(lo/step)/floor(hi/step) within[-2^53,2^53]. Actual lattice materialization uses
 the shared exact rounding-cell owner below, with checked complete count before
 allocation and no lossy float conversion of a lattice index.
 
@@ -500,14 +502,37 @@ Constant and extreme ranges retain finite representability checks, and
 automatic ink requirements can extend the window further. Anchored automatic
 range broadening retains its separate seed5 and 5% margin grammar; real zero
 baselines and explicit windows retain their semantics. None of these range
-policies is a generated-count control. An exact or coincident generated tick
-may still occupy a window endpoint.
+policies is a generated-count control.
+
+The complete default locator on an unanchored automatic continuous domain
+(including a parent-shared automatic domain) admits ticks only within the
+actual axis's geometric corner clearance. At each end with a visible
+perpendicular frame side and visible tick stroke, the tick center must be at
+least one tick length plus half the frame stroke width and half the tick
+stroke width from that frame side. Round the complete required distance up to
+CSS quanta; use the same projected, nearest-even quantum position as the
+eventual tick. Only a present perpendicular side imposes this restriction;
+an absent or fully transparent frame/tick does not. Matrix uses its actual
+cell frame. The display domain and mark coordinates remain unchanged.
+
+For each ordinary automatic source, retain every eligible position before
+numeric operands, formatting, label measurement, or grid construction. The
+step candidates still depend on the display span. A source with no eligible
+positions locally misses; the terminal singleton first tries the original
+domain midpoint, then the center of the eligible physical interval rounded to
+a representable, actually eligible position. An impossible corner/label fit
+is a contextual fit failure. Adjacent binary64 endpoints without a
+representable interior retain their existing endpoint source. Configured
+windows, real anchored baselines, every nondefault locator or explicit cap,
+and categorical/exact ticks retain their original membership rules, including
+legal endpoint ticks.
 
 Forest Automatic intersects integral sources with[-323,308]. With>=2 integrals,
 try full list first, then evenly indexed subsets in descending size up to measured
 upper count, index `((i*(n-1))+((d-1)/2))/(d-1)`. With<2 use adaptive linear sources
-over exponent domain. Original-domain midpoint last, not re-clamped to integral
-range. Omitted labels use power grammar; explicit format uses mathematical power.
+over exponent domain. The terminal singleton follows the same default corner
+eligibility rule and is not re-clamped to the integral range. Omitted labels
+use power grammar; explicit format uses mathematical power.
 Log10Decades tries positive widened checked d*(1,2,3,5) by decades containing only
 divisible integral exponents; no adaptive/subsequence alternatives, then midpoint.
 Empty intersection records requested miss rather than inventing exponents.

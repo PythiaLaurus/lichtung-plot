@@ -794,6 +794,7 @@ pub(crate) fn measure(
                     layout::AxisSide::Bottom,
                     &axis_theme,
                     &scope,
+                    theme.axes.get_cell_frame(),
                 )?,
                 (row == n - 1).then_some(
                     variables[col]
@@ -812,6 +813,7 @@ pub(crate) fn measure(
                     layout::AxisSide::Left,
                     &axis_theme,
                     &scope,
+                    theme.axes.get_cell_frame(),
                 )?,
                 (col == 0).then_some(
                     variables[row]
@@ -1044,6 +1046,7 @@ struct MatrixTickCache {
     range: [u64; 2],
     span: [u64; 2],
     side: layout::AxisSide,
+    corner_frame: Option<crate::theme::FrameTheme>,
     operation: crate::font::canonical::OperationContext,
 }
 
@@ -1054,6 +1057,7 @@ fn matrix_ticks<'a>(
     side: layout::AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
     scope: &crate::layout::fit::FitScope,
+    corner_frame: Option<&crate::theme::FrameTheme>,
 ) -> Result<&'a layout::NumericTickPlan, crate::layout::fit::PlanError> {
     let environment = theme.text.prepared_font_environment()?;
     let operation = environment
@@ -1071,6 +1075,7 @@ fn matrix_ticks<'a>(
             && cached.range == range_bits
             && cached.span == span
             && cached.side == side
+            && cached.corner_frame.as_ref() == corner_frame
             && cached.standard.matches(theme)?
     } else {
         false
@@ -1086,6 +1091,7 @@ fn matrix_ticks<'a>(
             None,
             scope,
             None,
+            corner_frame,
         )?;
 
         *cached = Some(MatrixTickCache {
@@ -1094,6 +1100,7 @@ fn matrix_ticks<'a>(
             range: range_bits,
             span,
             side,
+            corner_frame: corner_frame.cloned(),
             operation,
         });
     }
