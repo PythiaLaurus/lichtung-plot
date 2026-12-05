@@ -5,6 +5,7 @@ pub mod backend;
 
 pub(crate) mod coordinates;
 pub(crate) mod geometry;
+pub(crate) mod ink;
 pub(crate) mod primitives;
 mod raster;
 

@@ -3,6 +3,8 @@
 use std::fmt::{self, Write as _};
 use std::ops::Range;
 mod composition;
+mod frame;
+pub(crate) use frame::frame_svg;
 
 use crate::theme::{color_from_rgb, Color};
 use crate::Error;
@@ -497,6 +499,35 @@ pub(crate) enum SvgOutlinePlan {
     Composed(crate::composition::FrozenComposition),
 }
 
+/// Device replay changes only authored publication policy. An exclusion
+/// belongs to the original selected base's closed native paint program.
+#[derive(Clone, Copy)]
+pub(crate) struct ReplayPolicy<'a> {
+    pub(crate) outline: bool,
+    pub(crate) paper: bool,
+    pub(crate) unknown_images: bool,
+    pub(crate) exclude: &'a [crate::layout::PaintBatch],
+    pub(crate) parser_limit: Option<usize>,
+}
+
+impl ReplayPolicy<'_> {
+    pub(crate) const fn new(outline: bool) -> Self {
+        Self {
+            outline,
+            paper: true,
+            unknown_images: false,
+            exclude: &[],
+            parser_limit: None,
+        }
+    }
+    fn nested(self) -> Self {
+        Self {
+            exclude: &[],
+            ..self
+        }
+    }
+}
+
 impl SvgOutlinePlan {
     pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
         let source = match self {
@@ -527,7 +558,7 @@ impl SvgOutlinePlan {
     }
     pub(crate) fn count_bytes(&self, size: crate::layout::RootSize) -> Result<usize, Error> {
         let mut count = CountBuffer::default();
-        self.emit(&mut count, size)?;
+        self.emit(&mut count, size, ReplayPolicy::new(true))?;
         Ok(count.len())
     }
 
@@ -540,7 +571,14 @@ impl SvgOutlinePlan {
             limit: Some(limit),
             ..CountBuffer::default()
         };
-        self.emit(&mut count, size)?;
+        self.emit(
+            &mut count,
+            size,
+            ReplayPolicy {
+                parser_limit: Some(limit),
+                ..ReplayPolicy::new(true)
+            },
+        )?;
         Ok(count.len())
     }
 
@@ -549,6 +587,28 @@ impl SvgOutlinePlan {
         size: crate::layout::RootSize,
         count: usize,
     ) -> Result<Vec<u8>, Error> {
+        self.derive_with_policy(size, count, ReplayPolicy::new(true))
+    }
+
+    pub(crate) fn derive_variant(
+        &self,
+        size: crate::layout::RootSize,
+        policy: ReplayPolicy<'_>,
+    ) -> Result<Vec<u8>, Error> {
+        let mut count = CountBuffer {
+            limit: policy.parser_limit,
+            ..CountBuffer::default()
+        };
+        self.emit(&mut count, size, policy)?;
+        self.derive_with_policy(size, count.len(), policy)
+    }
+
+    fn derive_with_policy(
+        &self,
+        size: crate::layout::RootSize,
+        count: usize,
+        policy: ReplayPolicy<'_>,
+    ) -> Result<Vec<u8>, Error> {
         let mut output = WriteBuffer::default();
         crate::operation::check()?;
         output
@@ -556,13 +616,13 @@ impl SvgOutlinePlan {
             .try_reserve_exact(count)
             .map_err(|error| Error::Render(format!("outlined SVG reservation: {error}").into()))?;
         output.fixed = true;
-        self.emit(&mut output, size)?;
+        self.emit(&mut output, size, policy)?;
         if output.len() != count {
             return Err(Error::Render(
                 "outlined SVG differs from counted tokens".into(),
             ));
         }
-        if contains_svg_text(output.text.as_bytes()) {
+        if policy.outline && contains_svg_text(output.text.as_bytes()) {
             return Err(Error::Render(
                 "finalized outlined SVG still contains text elements".into(),
             ));
@@ -570,10 +630,17 @@ impl SvgOutlinePlan {
         Ok(output.text.into_bytes())
     }
 
-    fn emit<S: SvgSink>(&self, output: &mut S, size: crate::layout::RootSize) -> Result<(), Error> {
+    fn emit<S: SvgSink>(
+        &self,
+        output: &mut S,
+        size: crate::layout::RootSize,
+        policy: ReplayPolicy<'_>,
+    ) -> Result<(), Error> {
         let source = match self {
             Self::Ready(source) => source,
-            Self::Composed(plan) => return composition::emit_composition(output, size, plan, true),
+            Self::Composed(plan) => {
+                return composition::emit_composition(output, size, plan, policy)
+            }
         };
         emit_svg_header(output, size)
             .map_err(|_| Error::Render("outlined SVG header emission failed".into()))?;
@@ -583,25 +650,9 @@ impl SvgOutlinePlan {
             let _ = output.write_str(&source.clip_defs);
             let _ = output.write_str("</defs>\n");
         }
-        let _ = output.write_str(&source.root_surfaces);
-        let _ = output.write_str(&source.panel_surfaces);
-        output.check()?;
-        apply_replacements(
-            &source.grid,
-            ReplacementBuffer::Grid,
-            &source.replacements,
-            source.fonts.as_deref(),
-            0..source.grid.len(),
-            output,
-        )?;
-        apply_replacements(
-            &source.body,
-            ReplacementBuffer::Body,
-            &source.replacements,
-            source.fonts.as_deref(),
-            0..source.body.len(),
-            output,
-        )?;
+        for (buffer, part) in source.buffers().into_iter().enumerate() {
+            source.emit_original_range(output, buffer, 0..part.len(), None, policy)?;
+        }
         let _ = output.write_str("</svg>\n");
         output.check()
     }
@@ -2178,6 +2229,7 @@ fn apply_replacements<S: SvgSink>(
     fonts: Option<&FrozenFontRegistry>,
     range: Range<usize>,
     outlined: &mut S,
+    policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
     let mut cursor = range.start;
     for replacement in replacements
@@ -2198,7 +2250,7 @@ fn apply_replacements<S: SvgSink>(
         let _ = outlined.write_str(&source[cursor..replacement.range.start]);
         outlined.check()?;
         match &replacement.kind {
-            ReplacementKind::Text(Some(outline)) => {
+            ReplacementKind::Text(Some(outline)) if policy.outline => {
                 let environment = fonts.ok_or_else(|| {
                     Error::Render(
                         "planned SVG text was serialized without its retained font environment"
@@ -2207,9 +2259,13 @@ fn apply_replacements<S: SvgSink>(
                 })?;
                 SvgBackend::outline_planned_line(environment, outline, outlined)?;
             }
-            ReplacementKind::Text(None) => {}
+            ReplacementKind::Text(_) => {
+                if !policy.outline {
+                    let _ = outlined.write_str(&source[replacement.range.clone()]);
+                }
+            }
             ReplacementKind::Fixed { content, index } => {
-                emit_fixed_content(outlined, content, *index, true)?;
+                emit_fixed_with_policy(outlined, content, *index, policy.nested())?;
             }
         }
         cursor = replacement.range.end;
@@ -2224,12 +2280,21 @@ pub(crate) fn emit_fixed_content<S: SvgSink>(
     index: usize,
     outline: bool,
 ) -> Result<(), Error> {
+    emit_fixed_with_policy(output, content, index, ReplayPolicy::new(outline))
+}
+
+fn emit_fixed_with_policy<S: SvgSink>(
+    output: &mut S,
+    content: &crate::composition::PlacedContent,
+    index: usize,
+    policy: ReplayPolicy<'_>,
+) -> Result<(), Error> {
     emit_fixed_scoped(
         output,
         content,
         &format!("__lichtung_fixed_{index}"),
         &format!("__lichtung_panel_{index}_"),
-        outline,
+        policy,
     )
 }
 
@@ -2238,16 +2303,20 @@ fn emit_fixed_scoped<S: SvgSink>(
     content: &crate::composition::PlacedContent,
     image_id: &str,
     namespace: &str,
-    outline: bool,
+    policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
     let frame = content.frame;
     let object = content.object;
     let (left, top, width, height) = (frame.left(), frame.top(), frame.width(), frame.height());
     let _ = writeln!(output, "<svg x=\"{left}\" y=\"{top}\" width=\"{width}\" height=\"{height}\" viewBox=\"{left} {top} {width} {height}\" overflow=\"hidden\">");
     if let Some(native) = content.native_output() {
-        emit_native_fragment(output, native, object, namespace, outline)?;
+        emit_native_fragment(output, native, object, namespace, policy.nested())?;
     } else {
-        let href = content.href(outline)?;
+        let href = match content.href(policy.outline) {
+            Ok(href) => href,
+            Err(Error::Render(_)) if policy.unknown_images => content.href(false)?,
+            Err(error) => return Err(error),
+        };
         let _ = writeln!(output,
             "<image id=\"{image_id}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{}\" href=\"{href}\"/>",
             object.left(), object.top(), object.width(), object.height(), content.rendering.svg());
@@ -2264,14 +2333,10 @@ fn emit_native_fragment<S: SvgSink>(
     native: &crate::Output,
     object: crate::layout::Rect,
     namespace: &str,
-    outline: bool,
+    policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
-    let bytes = if outline {
-        native.scene().outlined_svg_bytes()?
-    } else {
-        native.scene().svg_bytes()
-    };
-    let source = std::str::from_utf8(bytes)
+    let bytes = native.scene().svg_variant(policy)?;
+    let source = std::str::from_utf8(&bytes)
         .map_err(|error| Error::Render(format!("native fragment UTF-8: {error}").into()))?;
     let document = roxmltree::Document::parse(source)
         .map_err(|error| Error::Render(format!("native fragment XML: {error}").into()))?;
@@ -2349,9 +2414,14 @@ fn emit_native_fragment<S: SvgSink>(
     output.check()
 }
 
-const NATIVE_STROKE_STYLE: &str =
+pub(super) const NATIVE_STROKE_STYLE: &str =
     "line,path,polyline,polygon,circle{vector-effect:non-scaling-stroke}";
 fn emit_svg_header(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> fmt::Result {
+    emit_svg_root(svg, size)?;
+    writeln!(svg, "<style>{NATIVE_STROKE_STYLE}</style>")
+}
+
+fn emit_svg_root(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> fmt::Result {
     let (width, height) = size.dimensions().map_err(|_| fmt::Error)?;
     if let Some(physical) = size.physical_size() {
         let unit = physical.unit().suffix();
@@ -2367,7 +2437,7 @@ fn emit_svg_header(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> 
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\">"
         )?;
     }
-    writeln!(svg, "<style>{NATIVE_STROKE_STYLE}</style>")
+    Ok(())
 }
 
 #[cfg(test)]

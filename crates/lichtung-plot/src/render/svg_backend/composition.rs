@@ -8,14 +8,14 @@ use crate::layout::{Rect, RootSize};
 impl FinalizedSvgOutput {
     pub(crate) fn from_composition(size: RootSize, plan: FrozenComposition) -> Result<Self, Error> {
         let mut count = CountBuffer::default();
-        emit_composition(&mut count, size, &plan, false)?;
+        emit_composition(&mut count, size, &plan, ReplayPolicy::new(false))?;
         let mut output = WriteBuffer::default();
         output
             .text
             .try_reserve_exact(count.len())
             .map_err(|error| Error::Render(format!("composite SVG reservation: {error}").into()))?;
         output.fixed = true;
-        emit_composition(&mut output, size, &plan, false)?;
+        emit_composition(&mut output, size, &plan, ReplayPolicy::new(false))?;
         if output.len() != count.len() {
             return Err(Error::Render(
                 "composite SVG differs from counted tokens".into(),
@@ -30,7 +30,7 @@ impl FinalizedSvgOutput {
 }
 
 impl SvgOutlineSource {
-    fn buffers(&self) -> [&str; 4] {
+    pub(super) fn buffers(&self) -> [&str; 4] {
         [
             &self.root_surfaces,
             &self.panel_surfaces,
@@ -39,15 +39,15 @@ impl SvgOutlineSource {
         ]
     }
 
-    fn emit_original_range<S: SvgSink>(
+    pub(super) fn emit_original_range<S: SvgSink>(
         &self,
         output: &mut S,
         buffer: usize,
         range: Range<usize>,
         viewport: Option<Rect>,
-        outline: bool,
+        policy: ReplayPolicy<'_>,
     ) -> Result<(), Error> {
-        if range.is_empty() {
+        if range.is_empty() || (!policy.paper && buffer < 2) {
             return Ok(());
         }
         let source = self.buffers()[buffer];
@@ -61,7 +61,34 @@ impl SvgOutlineSource {
         if let Some(viewport) = viewport {
             open_viewport(output, viewport);
         }
-        if outline && buffer >= 2 {
+        let mut cursor = range.start;
+        for batch in policy.exclude.iter().filter(|batch| {
+            batch.buffer == buffer && batch.range.start < range.end && batch.range.end > range.start
+        }) {
+            if batch.range.start < cursor || batch.range.end > range.end {
+                return Err(Error::Render(
+                    "excluded paint batch is not a closed range of this replay".into(),
+                ));
+            }
+            self.emit_part(output, buffer, cursor..batch.range.start, policy)?;
+            cursor = batch.range.end;
+        }
+        self.emit_part(output, buffer, cursor..range.end, policy)?;
+        if viewport.is_some() {
+            let _ = output.write_str("</svg>\n");
+        }
+        output.check()
+    }
+
+    fn emit_part<S: SvgSink>(
+        &self,
+        output: &mut S,
+        buffer: usize,
+        range: Range<usize>,
+        policy: ReplayPolicy<'_>,
+    ) -> Result<(), Error> {
+        let source = self.buffers()[buffer];
+        if buffer >= 2 && (policy.outline || !policy.paper) {
             apply_replacements(
                 source,
                 if buffer == 2 {
@@ -73,12 +100,10 @@ impl SvgOutlineSource {
                 self.fonts.as_deref(),
                 range,
                 output,
+                policy,
             )?;
         } else {
             let _ = output.write_str(&source[range]);
-        }
-        if viewport.is_some() {
-            let _ = output.write_str("</svg>\n");
         }
         output.check()
     }
@@ -94,7 +119,7 @@ fn emit_item<S: SvgSink>(
     item: &FrozenPlacement,
     index: usize,
     extent: Rect,
-    outline: bool,
+    policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
     crate::operation::checkpoint()?;
     if item.clip != extent {
@@ -106,7 +131,7 @@ fn emit_item<S: SvgSink>(
         &item.content,
         &format!("{namespace}image"),
         &namespace,
-        outline,
+        policy.nested(),
     )?;
     if item.clip != extent {
         let _ = output.write_str("</svg>\n");
@@ -118,7 +143,7 @@ pub(super) fn emit_composition<S: SvgSink>(
     output: &mut S,
     size: RootSize,
     plan: &FrozenComposition,
-    outline: bool,
+    policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
     emit_svg_header(output, size)
         .map_err(|_| Error::Render("composite SVG header emission failed".into()))?;
@@ -150,18 +175,12 @@ pub(super) fn emit_composition<S: SvgSink>(
                 .filter(|(_, item)| item.cut.is_some_and(|cut| cut.buffer == buffer))
             {
                 let cut = item.cut.expect("filtered closed position");
-                source.emit_original_range(
-                    output,
-                    buffer,
-                    cursor..cut.offset,
-                    viewport,
-                    outline,
-                )?;
-                emit_item(output, item, *index, plan.extent, outline)?;
+                source.emit_original_range(output, buffer, cursor..cut.offset, viewport, policy)?;
+                emit_item(output, item, *index, plan.extent, policy)?;
                 cursor = cut.offset;
                 items.next();
             }
-            source.emit_original_range(output, buffer, cursor..part.len(), viewport, outline)?;
+            source.emit_original_range(output, buffer, cursor..part.len(), viewport, policy)?;
         }
     } else if let FrozenBase::Image(base) = &plan.base {
         emit_fixed_scoped(
@@ -169,7 +188,7 @@ pub(super) fn emit_composition<S: SvgSink>(
             base,
             "__lichtung_composite_base_image",
             "__lichtung_composite_base_",
-            outline,
+            policy.nested(),
         )?;
     }
     for (index, item) in items {
@@ -178,7 +197,7 @@ pub(super) fn emit_composition<S: SvgSink>(
                 "composite lost a closed native paint insertion position".into(),
             ));
         }
-        emit_item(output, item, index, plan.extent, outline)?;
+        emit_item(output, item, index, plan.extent, policy)?;
     }
     let _ = output.write_str("</g>\n</svg>\n");
     output.check()

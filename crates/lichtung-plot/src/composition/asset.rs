@@ -12,7 +12,14 @@ use std::sync::Arc;
 use crate::{Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 pub(crate) use png::{png_samples, PngSamples};
-pub(super) use resources::parse as parse_svg;
+pub(crate) fn png_alpha_ink(
+    bytes: &[u8],
+    object: crate::layout::Rect,
+    clip: crate::layout::Rect,
+    rendering: super::ImageRendering,
+) -> Result<crate::layout::InkExtent> {
+    super::ink::png_ink(&png::decode(bytes, false)?, object, clip, rendering)
+}
 pub(crate) use svg::raster_svg;
 use svg::SvgAsset;
 
@@ -207,6 +214,7 @@ impl ImageAsset {
         object: crate::layout::Rect,
         clip: crate::layout::Rect,
         rendering: super::ImageRendering,
+        view: Option<&AssetView>,
     ) -> Result<crate::layout::InkExtent> {
         use crate::layout::{InkExtent, Rect};
         let Some(clip) = object.intersection(clip) else {
@@ -223,7 +231,15 @@ impl ImageAsset {
             Asset::Svg(asset) => {
                 let source = Rect::new(0., 0., viewport.0, viewport.1)?;
                 let local_clip = super::ink::map_rect(clip, object, source)?;
-                let ink = asset.exact_ink(source, local_clip)?;
+                let ink = if let Some(Ok(href)) = view.and_then(|view| view.outlined.as_ref()) {
+                    let (_, bytes) = read_data_uri(href)?;
+                    let svg = std::str::from_utf8(&bytes).map_err(|error| {
+                        Error::Render(format!("retained outline SVG: {error}").into())
+                    })?;
+                    super::ink::svg_ink(svg, source, local_clip)?
+                } else {
+                    asset.exact_ink(source, local_clip)?
+                };
                 super::ink::map_ink(ink, source, object)
             }
         }

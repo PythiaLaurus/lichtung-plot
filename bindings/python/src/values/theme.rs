@@ -171,7 +171,7 @@ macro_rules! theme_record {
 
 mod chrome;
 mod length;
-pub(super) use length::PyInsets;
+pub(crate) use length::PyInsets;
 mod marks;
 mod paint;
 mod scales;

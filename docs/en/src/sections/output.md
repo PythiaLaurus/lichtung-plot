@@ -67,6 +67,41 @@ A failed binary stream may contain a confirmed prefix, and a failed
 pixel write after it starts may leave its active pixels indeterminate.
 Keep the Output to retry the same frozen picture with another target.
 
+### Publication regions and backgrounds
+
+Use a current-output rectangle, an actual layout reference, or a tight region
+on any publication destination:
+
+```python
+from lichtung_plot.layout import Rect, RectRef, Insets, Length
+from lichtung_plot.output import ExportRegion
+
+out.png("detail", region=Rect(10, 20, 40, 20), scale=2)
+out.svg("data-area", region=RectRef.plot_area("survey"))  # a named Canvas panel
+out.png("paper", region="tight", pad=Insets(
+    left=Length.px(2), right=Length.px(3),
+    top=Length.px(1), bottom=Length.px(4),
+))
+px = out.pixels(region="tight", pad=0, transparent=True)
+```
+
+A numeric `pad` is in CSS pixels. For individual edges use `Length.px` in
+`Insets`, since the ordinary theme shorthand is font-relative.
+`pad="layout"` reuses the actual resolved native root padding.
+Rust attaches `ExportRegion::rect(rect)` or `ExportRegion::tight().pad(insets)`
+to `Format` or `PixelOptions`.
+
+Tight regions ignore structural paper when determining the content boundary.
+They use actual frozen marks, stroke support, glyph outlines, clips and image
+alpha. Use `ExportRegion.tight().include(ref)`, `.exclude(batch.reference)` or
+`.within(rect)` to retain an allocated rectangle, disregard a closed batch's
+boundary contribution, or limit the search. Unknown effects may require an
+explicit rectangle or `ExportRegion.tight().pixel_coverage(scale=2)`; the
+latter uses a sampled alpha boundary at that resolution. Padding never makes
+previously clipped content visible. `transparent=True` removes native
+structural paper (including within fixed native panels); `matte=Color(...)`
+uses an opaque final background. These choices do not modify the original
+scene, even when the chosen rectangle extends outside its viewport.
 ### Dimensions and destinations
 
 Plot/Canvas derive size from content by default. `width(600)` sets exact outer CSS

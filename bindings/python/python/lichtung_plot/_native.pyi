@@ -11,7 +11,7 @@ from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatu
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import GridCellState, LayoutRole, MarginalRegion, PaintRole
 from .composition import ObjectFit, ImageRendering, PositionInput
-from .output import BinaryWriter, FormatName, PixelFormat, PngCompression, RowOrder
+from .output import BinaryWriter, FormatName, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .elements import LayerSlot, SignificanceMark
 from .text import FontDiscovery, FontStyle, FontSupport
 from .plots import PlotKind
@@ -53,6 +53,7 @@ __all__: list[str] = [
     "Placement",
     "Composite",
     "PixelBuffer",
+    "ExportRegion",
     "ImageAsset",
     "ImageFontSubstitution",
     "ObjectPosition",
@@ -4557,6 +4558,24 @@ class Placement:
     ) -> Placement: ...
 
 @final
+class ExportRegion:
+    def __new__(cls, _unavailable: NoReturn, /) -> ExportRegion: ...
+    @staticmethod
+    def full() -> ExportRegion: ...
+    @staticmethod
+    def rect(value: Rect | RectRef) -> ExportRegion: ...
+    @staticmethod
+    def tight() -> ExportRegion: ...
+    def pad(self, value: float | Insets | Literal["layout"]) -> ExportRegion: ...
+    def include(self, reference: RectRef) -> ExportRegion: ...
+    def exclude(self, reference: PaintBatchRef) -> ExportRegion: ...
+    def within(self, value: Rect | RectRef) -> ExportRegion: ...
+    def pixel_coverage(
+        self, *, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+    ) -> ExportRegion: ...
+
+@final
 class PixelBuffer:
     def __new__(cls, _unavailable: NoReturn, /) -> PixelBuffer: ...
     @property
@@ -4584,7 +4603,8 @@ class Composite:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
 
     def encode(
@@ -4592,7 +4612,8 @@ class Composite:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes: ...
 
     def write_to(
@@ -4600,13 +4621,15 @@ class Composite:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> PixelBuffer: ...
 
@@ -4614,6 +4637,7 @@ class Composite:
         self, dst: object, *, width: int | None = None, height: int | None = None,
         stride: int | None = None, dpi: float | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> None: ...
 
@@ -4626,15 +4650,24 @@ class Composite:
     @property
     def output(self) -> Output: ...
     def layout_report(self) -> LayoutReport: ...
-    def svg(self, path: _Path, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output: ...
+    def svg(
+        self, path: _Path, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def png(
         self, path: _Path, *,
         dpi: float | None = None, width: int | None = None, height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def png_preview(
+        self, path: _Path, *, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output: ...
-    def png_preview(self, path: _Path, *, cancel: CancelToken | None = None) -> Output: ...
     def compose(
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
@@ -4708,7 +4741,8 @@ class Output:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
 
     def encode(
@@ -4716,7 +4750,8 @@ class Output:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes: ...
 
     def write_to(
@@ -4724,13 +4759,15 @@ class Output:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output: ...
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> PixelBuffer: ...
 
@@ -4738,6 +4775,7 @@ class Output:
         self, dst: object, *, width: int | None = None, height: int | None = None,
         stride: int | None = None, dpi: float | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> None: ...
 
@@ -4759,7 +4797,11 @@ class Output:
     def copy(self) -> Output: ...
     def layout_report(self) -> LayoutReport: ...
     def image_font_substitutions(self) -> list[ImageFontSubstitution]: ...
-    def svg(self, path: _Path, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output: ...
+    def svg(
+        self, path: _Path, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def png(
         self,
         path: _Path,
@@ -4769,9 +4811,14 @@ class Output:
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def png_preview(
+        self, path: _Path, *, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output: ...
-    def png_preview(self, path: _Path, *, cancel: CancelToken | None = None) -> Output: ...
 
 @final
 class _PlotOwner:
@@ -5317,7 +5364,11 @@ class _PlotOwner:
     def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport: ...
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
     def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults: ...
-    def svg(self, path: _Path, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output: ...
+    def svg(
+        self, path: _Path, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def png(
         self,
         path: _Path,
@@ -5327,9 +5378,14 @@ class _PlotOwner:
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def png_preview(
+        self, path: _Path, *, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output: ...
-    def png_preview(self, path: _Path, *, cancel: CancelToken | None = None) -> Output: ...
 
 @final
 class _CanvasOwner:
@@ -5407,7 +5463,11 @@ class _CanvasOwner:
     def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport: ...
     def render(self, *, cancel: CancelToken | None = None) -> Output: ...
     def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults: ...
-    def svg(self, path: _Path, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output: ...
+    def svg(
+        self, path: _Path, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
     def png(
         self,
         path: _Path,
@@ -5417,16 +5477,22 @@ class _CanvasOwner:
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def png_preview(
+        self, path: _Path, *, region: RegionInput = None, pad: Padding = None,
+        transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output: ...
-    def png_preview(self, path: _Path, *, cancel: CancelToken | None = None) -> Output: ...
 
 def _save_with(
     receiver: _PlotOwner | _CanvasOwner, path: _Path, format: FormatName, *,
     preserve_text: bool | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
-    cancel: CancelToken | None = None,
+    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
 ) -> Output: ...
 
 def _encode(
@@ -5434,7 +5500,8 @@ def _encode(
     preserve_text: bool | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
-    cancel: CancelToken | None = None,
+    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
 ) -> bytes: ...
 
 def _write_to(
@@ -5442,13 +5509,15 @@ def _write_to(
     preserve_text: bool | None = None, dpi: float | None = None,
     width: int | None = None, height: int | None = None,
     scale: float | None = None, compression: PngCompression | None = None,
-    cancel: CancelToken | None = None,
+    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
 ) -> Output: ...
 
 def _pixels(
     receiver: _PlotOwner | _CanvasOwner, *, dpi: float | None = None, width: int | None = None,
     height: int | None = None, scale: float | None = None,
     pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
     matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
 ) -> PixelBuffer: ...
 
@@ -5456,5 +5525,6 @@ def _pixels_into(
     receiver: _PlotOwner | _CanvasOwner, dst: object, *, width: int | None = None, height: int | None = None,
     stride: int | None = None, dpi: float | None = None, scale: float | None = None,
     pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+    region: RegionInput = None, pad: Padding = None, transparent: bool = False,
     matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
 ) -> None: ...

@@ -756,6 +756,7 @@ dependencies = [
  "fontdb",
  "gif",
  "image-webp",
+ "kurbo",
  "moxcms",
  "num-bigint",
  "percent-encoding",

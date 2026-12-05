@@ -6,9 +6,12 @@ use std::sync::{Arc, OnceLock};
 use crate::layout::RootSize;
 use crate::render::svg_backend::{FinalizedSvgOutput, SvgOutlinePlan};
 use crate::{
-    output::{PixelBuffer, PixelOptions, PngOptions, PngSizing},
+    output::{PixelBuffer, PixelOptions, PngSizing},
     Error,
 };
+
+#[cfg(test)]
+use crate::output::PngOptions;
 
 const MAX_EXPORT_DIMENSION: u32 = 32_768;
 const MAX_EXPORT_PIXELS: u32 = 100_000_000;
@@ -121,29 +124,237 @@ impl RenderedScene {
         if report.nodes()[0].ink().clipped(clip) == InkExtent::Empty {
             return Ok(InkExtent::Empty);
         }
-        Ok(InkExtent::Unknown)
+        let bytes = self.svg_variant(crate::render::svg_backend::ReplayPolicy {
+            unknown_images: true,
+            parser_limit: Some(MAX_CONVERSION_SCENE_BYTES),
+            ..crate::render::svg_backend::ReplayPolicy::new(true)
+        })?;
+        let source = std::str::from_utf8(&bytes)
+            .map_err(|error| Error::Render(format!("frozen SVG UTF-8: {error}").into()))?;
+        crate::render::ink::svg_ink(
+            source,
+            self.viewport()?,
+            clip,
+            true,
+            crate::render::ink::Precision::Continuous,
+            InkExtent::Empty,
+        )
+    }
+
+    pub(crate) fn tight_ink(
+        &self,
+        clip: crate::layout::Rect,
+        excluded: &[crate::layout::PaintBatchRef],
+        coverage: Option<PngSizing>,
+        included: crate::layout::InkExtent,
+    ) -> Result<crate::layout::InkExtent, Error> {
+        use crate::layout::{InkExtent, PaintBatch};
+        use crate::render::svg_backend::ReplayPolicy;
+
+        let mut exclude: Vec<PaintBatch> = Vec::new();
+        if !excluded.is_empty() {
+            let report = self.layout_report()?;
+            for reference in excluded {
+                let mut matches = report
+                    .paint_order()
+                    .iter()
+                    .filter(|batch| batch.reference() == reference);
+                let batch = matches
+                    .next()
+                    .filter(|_| matches.next().is_none())
+                    .ok_or_else(|| {
+                        Error::Data(
+                            format!("excluded paint batch is missing or ambiguous: {reference:?}")
+                                .into(),
+                        )
+                    })?;
+                if !exclude.contains(batch) {
+                    crate::data::source::reserve_source(&mut exclude, 1)?;
+                    exclude.push(batch.clone());
+                }
+            }
+            exclude.sort_by_key(|batch| (batch.buffer, batch.range.start));
+        }
+        if coverage.is_none()
+            && matches!(included, InkExtent::Bounds(bounds) if bounds.contains(clip))
+        {
+            return Ok(InkExtent::Bounds(clip));
+        }
+        let policy = ReplayPolicy {
+            outline: true,
+            paper: false,
+            unknown_images: coverage.is_none(),
+            exclude: &exclude,
+            parser_limit: Some(MAX_CONVERSION_SCENE_BYTES),
+        };
+        let bytes = self.svg_variant(policy)?;
+        let source = std::str::from_utf8(&bytes)
+            .map_err(|error| Error::Render(format!("frozen SVG UTF-8: {error}").into()))?;
+        let viewport = self.viewport()?;
+        let Some(sizing) = coverage else {
+            return crate::render::ink::svg_ink(
+                source,
+                viewport,
+                clip,
+                true,
+                crate::render::ink::Precision::OutwardQuantum,
+                included,
+            );
+        };
+        Ok(included.union(self.sampled_ink(clip, viewport, sizing, &bytes, source)?))
+    }
+
+    fn sampled_ink(
+        &self,
+        clip: crate::layout::Rect,
+        viewport: crate::layout::Rect,
+        sizing: PngSizing,
+        bytes: &Arc<[u8]>,
+        source: &str,
+    ) -> Result<crate::layout::InkExtent, Error> {
+        use crate::layout::InkExtent;
+        use crate::render::svg_backend::{frame_svg, PngTargetPlan};
+        let frame = crate::output::RegionPlan {
+            selected: clip,
+            padding: [0.; 4],
+            size: if clip == viewport {
+                self.size
+            } else {
+                RootSize::new(clip.width(), clip.height())
+            },
+            viewport,
+        };
+        let target = PngTargetPlan::new(frame.size, sizing)?;
+        let options = PixelOptions::default().sizing(sizing);
+        let framed = if frame.full_viewport() {
+            Arc::clone(bytes)
+        } else {
+            frame_svg(source, frame, None, None, Some(MAX_CONVERSION_SCENE_BYTES))?.into()
+        };
+        let pixels = crate::render::svg_backend::rasterize_svg_bytes(&framed, target, &options)?;
+        let (width, height) = (pixels.width(), pixels.height());
+        let mut ink = None;
+        for (y, row) in pixels
+            .as_bytes()
+            .chunks_exact(width as usize * 4)
+            .enumerate()
+        {
+            crate::operation::checkpoint()?;
+            for (x, pixel) in row.chunks_exact(4).enumerate() {
+                if pixel[3] != 0 {
+                    let x = u32::try_from(x).expect("admitted raster width");
+                    let y = u32::try_from(y).expect("admitted raster height");
+                    let bounds = ink.get_or_insert([x, y, x + 1, y + 1]);
+                    bounds[0] = bounds[0].min(x);
+                    bounds[1] = bounds[1].min(y);
+                    bounds[2] = bounds[2].max(x + 1);
+                    bounds[3] = bounds[3].max(y + 1);
+                }
+            }
+        }
+        let Some([left, top, right, bottom]) = ink else {
+            return Ok(InkExtent::Empty);
+        };
+        let sx = clip.width() / f64::from(width);
+        let sy = clip.height() / f64::from(height);
+        Ok(InkExtent::Bounds(crate::layout::Rect::new(
+            clip.left() + f64::from(left) * sx,
+            clip.top() + f64::from(top) * sy,
+            f64::from(right - left) * sx,
+            f64::from(bottom - top) * sy,
+        )?))
     }
 
     pub(crate) const fn size(&self) -> RootSize {
         self.size
     }
 
+    pub(crate) fn viewport(&self) -> Result<crate::layout::Rect, Error> {
+        let (width, height) = self.size.dimensions()?;
+        crate::layout::Rect::new(0., 0., width, height)
+    }
+
+    pub(crate) fn resolve_rect(
+        &self,
+        reference: &crate::layout::RectRef,
+    ) -> Result<crate::layout::Rect, Error> {
+        use crate::layout::{Rect, RectRef};
+        if let Some(plan) = self.composition() {
+            let rect = plan.rect(reference)?;
+            let origin = plan.origin();
+            Rect::new(
+                rect.left() + origin.0,
+                rect.top() + origin.1,
+                rect.width(),
+                rect.height(),
+            )
+        } else if *reference == RectRef::viewport() {
+            self.viewport()
+        } else {
+            self.layout_report()?.rect(reference)
+        }
+    }
+
+    pub(crate) fn root_paper(&self) -> Option<crate::Color> {
+        self.layout_report
+            .as_ref()
+            .map(crate::layout::LayoutReport::root_paper)
+    }
+
     /// Borrow the exact canonical SVG bytes.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn svg_bytes(&self) -> &[u8] {
         &self.svg
     }
 
-    pub(crate) fn svg_owned(&self, preserve_text: bool) -> Result<Arc<[u8]>, Error> {
-        if preserve_text {
-            self.validate_preserve_text()?;
-            Ok(Arc::clone(&self.svg))
-        } else {
-            self.outlined_svg_bytes()?;
-            Ok(Arc::clone(
-                self.outlined_svg.get().expect("successful outline"),
-            ))
+    pub(crate) fn svg_variant(
+        &self,
+        policy: crate::render::svg_backend::ReplayPolicy<'_>,
+    ) -> Result<Arc<[u8]>, Error> {
+        if policy.paper && policy.exclude.is_empty() && !policy.unknown_images {
+            if policy.outline {
+                if let Some(limit) = policy.parser_limit {
+                    self.outlined_for_raster(limit)?;
+                } else {
+                    self.outlined_svg_bytes()?;
+                }
+                return Ok(Arc::clone(
+                    self.outlined_svg.get().expect("successful outline"),
+                ));
+            }
+            return Ok(Arc::clone(&self.svg));
         }
+        let bytes = self.outline_plan.derive_variant(self.size, policy)?;
+        Ok(bytes.into())
+    }
+
+    pub(crate) fn publication_svg(
+        &self,
+        frame: crate::output::RegionPlan,
+        outline: bool,
+        transparent: bool,
+        matte: Option<crate::style::OpaqueColor>,
+        parser_limit: Option<usize>,
+    ) -> Result<Arc<[u8]>, Error> {
+        use crate::render::svg_backend::{frame_svg, ReplayPolicy};
+        if !outline {
+            self.validate_preserve_text()?;
+        }
+        let bytes = self.svg_variant(ReplayPolicy {
+            outline,
+            paper: !transparent,
+            unknown_images: false,
+            exclude: &[],
+            parser_limit,
+        })?;
+        if frame.full_viewport() && matte.is_none() {
+            return Ok(bytes);
+        }
+        let source = std::str::from_utf8(&bytes)
+            .map_err(|error| Error::Render(format!("frozen SVG UTF-8: {error}").into()))?;
+        let paper = if transparent { None } else { self.root_paper() };
+        Ok(frame_svg(source, frame, paper, matte, parser_limit)?.into())
     }
 
     pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
@@ -183,16 +394,32 @@ impl RenderedScene {
     ///
     /// Returns an error for invalid or excessive sizing, planned-glyph failures,
     /// SVG parsing failures, allocation failure, or PNG encoding failure.
+    #[cfg(test)]
     pub(crate) fn png_bytes(&self, options: &PngOptions) -> Result<Vec<u8>, Error> {
-        let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options.sizing)?;
+        self.encode_png(
+            &PixelOptions::default().sizing(options.sizing),
+            options.compression,
+        )
+    }
+
+    pub(crate) fn encode_png(
+        &self,
+        options: &PixelOptions,
+        compression: crate::output::PngCompression,
+    ) -> Result<Vec<u8>, Error> {
+        let frame = options.region.resolve(self)?;
+        let target = crate::render::svg_backend::PngTargetPlan::new(
+            frame.size,
+            options.sizing.unwrap_or(PngSizing::Source),
+        )?;
         let dpi = match options.sizing {
-            PngSizing::Dpi(dpi) => Some(crate::layout::dpi_to_pixels_per_meter(dpi)?),
+            Some(PngSizing::Dpi(dpi)) => Some(crate::layout::dpi_to_pixels_per_meter(dpi)?),
             _ => None,
         };
-        let pixels = self.sample_pixels(target, &PixelOptions::default().sizing(options.sizing))?;
+        let pixels = self.sample_pixels(frame, target, options)?;
         let size = resvg::tiny_skia::IntSize::from_wh(pixels.width(), pixels.height())
             .expect("admitted raster size");
-        crate::render::svg_backend::encode_png(pixels.as_bytes(), size, options.compression, dpi)
+        crate::render::svg_backend::encode_png(pixels.as_bytes(), size, compression, dpi)
     }
 
     pub(crate) fn pixels(
@@ -201,27 +428,34 @@ impl RenderedScene {
         expected: Option<(u32, u32)>,
     ) -> Result<PixelBuffer, Error> {
         use crate::render::svg_backend::PngTargetPlan;
+        let frame = options.region.resolve(self)?;
         let target = match (options.sizing, expected) {
-            (None, Some(dimensions)) => PngTargetPlan::for_target(self.size, dimensions)?,
-            (sizing, _) => PngTargetPlan::new(self.size, sizing.unwrap_or(PngSizing::Source))?,
+            (None, Some(dimensions)) => PngTargetPlan::for_target(frame.size, dimensions)?,
+            (sizing, _) => PngTargetPlan::new(frame.size, sizing.unwrap_or(PngSizing::Source))?,
         };
         if expected.is_some_and(|size| size != target.dimensions()) {
             return Err(Error::Data(
                 "pixel target dimensions do not match the requested aspect ratio or sizing".into(),
             ));
         }
-        self.sample_pixels(target, options)
+        self.sample_pixels(frame, target, options)
     }
 
     fn sample_pixels(
         &self,
+        frame: crate::output::RegionPlan,
         target: crate::render::svg_backend::PngTargetPlan,
         options: &PixelOptions,
     ) -> Result<PixelBuffer, Error> {
-        let outlined = self.outlined_for_raster(MAX_CONVERSION_SCENE_BYTES)?;
-        crate::render::svg_backend::rasterize_svg_bytes(outlined, target, options)
+        let outlined = self.publication_svg(
+            frame,
+            true,
+            options.transparent,
+            None,
+            Some(MAX_CONVERSION_SCENE_BYTES),
+        )?;
+        crate::render::svg_backend::rasterize_svg_bytes(&outlined, target, options)
     }
-
     fn outlined_for_raster(&self, parser_limit: usize) -> Result<&[u8], Error> {
         let outlined = if let Some(bytes) = self.outlined_svg.get() {
             validate_parser_bytes(bytes.len(), parser_limit)?;

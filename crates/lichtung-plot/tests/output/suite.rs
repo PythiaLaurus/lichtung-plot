@@ -13,3 +13,4 @@ mod multiformat;
 mod operation;
 mod paths;
 mod png;
+mod regions;

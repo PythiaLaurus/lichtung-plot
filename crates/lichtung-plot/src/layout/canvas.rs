@@ -115,6 +115,8 @@ pub struct CanvasInsets {
 #[cfg_attr(test, derive(PartialEq))]
 pub(crate) struct RootFramePlan {
     pub(crate) root_text: crate::decorations::title_block::plan::RootTitleBlockPlan,
+    /// Root padding alone, before titles and shared scientific decorations.
+    pub(crate) root_padding: [f64; 4],
     /// Plot panel available for data marks, axes, grid, and frame.
     pub panel_box: PixelRect,
     /// Resolved reserved margins.
@@ -187,6 +189,13 @@ impl RootFramePlan {
                 .into());
         }
         let panel_box = plan.reserves.body(outer, &padding)?;
+        let padding_box = padding.inset(outer)?;
+        let root_padding = [
+            padding_box.x0,
+            outer.x1 - padding_box.x1,
+            outer.y1 - padding_box.y1,
+            padding_box.y0,
+        ];
         let insets = CanvasInsets {
             left: panel_box.x0,
             right: outer.x1 - panel_box.x1,
@@ -202,6 +211,7 @@ impl RootFramePlan {
         )?;
         Ok(Self {
             panel_box,
+            root_padding,
             insets,
             root_text: plan,
             native_preference: None,

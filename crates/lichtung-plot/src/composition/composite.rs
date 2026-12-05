@@ -97,7 +97,7 @@ impl FrozenComposition {
         }
     }
 
-    fn rect(&self, reference: &RectRef) -> Result<Rect> {
+    pub(crate) fn rect(&self, reference: &RectRef) -> Result<Rect> {
         if *reference == RectRef::viewport() {
             return Ok(self.original);
         }

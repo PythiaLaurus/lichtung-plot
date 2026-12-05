@@ -531,5 +531,30 @@ fn adapter_publication_retains_source_and_uses_the_native_stream_and_pixels() {
     plot.pixels_into(PixelTarget::rgba8(&mut storage, 60, 42, 240).unwrap())
         .unwrap();
     assert_eq!(storage, pixels.as_bytes());
+    let region =
+        crate::output::ExportRegion::rect(crate::layout::Rect::new(10., 20., 60., 42.).unwrap())
+            .pad(crate::layout::Insets::all(
+                crate::layout::Length::px(2.).unwrap(),
+            ));
+    let options = PixelOptions::default()
+        .region(region.clone())
+        .transparent(true);
+    let cropped = plot.pixels_with_options(options.clone()).unwrap();
+    assert_eq!((cropped.width(), cropped.height()), (64, 46));
+    let mut destination = vec![19; cropped.as_bytes().len()];
+    plot.pixels_into_with_options(
+        PixelTarget::rgba8(&mut destination, 64, 46, 256).unwrap(),
+        options,
+    )
+    .unwrap();
+    assert_eq!(destination, cropped.as_bytes());
+    let format = Format::png()
+        .region(region)
+        .sizing(PngSizing::Source)
+        .transparent(true);
+    let bytes = plot.encode(format.clone()).unwrap();
+    let mut stream = Vec::new();
+    plot.write_to(&mut stream, format).unwrap();
+    assert_eq!(&*bytes, &stream);
     plot.hue("h").unwrap().preflight().unwrap();
 }

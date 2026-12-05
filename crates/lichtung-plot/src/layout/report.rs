@@ -601,6 +601,8 @@ impl GridCellReport {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutReport {
     viewport: Rect,
+    root_padding: [f64; 4],
+    root_paper: crate::Color,
     nodes: std::sync::Arc<[LayoutNode]>,
     grid_cells: std::sync::Arc<[GridCellReport]>,
     paint_order: std::sync::Arc<[PaintBatch]>,
@@ -608,9 +610,17 @@ pub struct LayoutReport {
 }
 
 impl LayoutReport {
-    pub(crate) fn new(viewport: Rect, root: LayoutNode, grid_cells: Vec<GridCellReport>) -> Self {
+    pub(crate) fn new(
+        viewport: Rect,
+        root: LayoutNode,
+        grid_cells: Vec<GridCellReport>,
+        root_padding: [f64; 4],
+        root_paper: crate::Color,
+    ) -> Self {
         Self {
             viewport,
+            root_padding,
+            root_paper,
             nodes: std::sync::Arc::from([root]),
             grid_cells: grid_cells.into(),
             paint_order: std::sync::Arc::from([]),
@@ -669,12 +679,26 @@ impl LayoutReport {
                 .root_text
                 .report_nodes(&PanelPath::root(), height)?,
         );
-        Ok(Self::new(viewport, node, cells))
+        Ok(Self::new(
+            viewport,
+            node,
+            cells,
+            plan.frame.root_padding,
+            plan.root_paint,
+        ))
     }
 
     /// The root's actual frozen viewport.
     pub const fn viewport(&self) -> Rect {
         self.viewport
+    }
+
+    pub(crate) const fn root_padding(&self) -> [f64; 4] {
+        self.root_padding
+    }
+
+    pub(crate) const fn root_paper(&self) -> crate::Color {
+        self.root_paper
     }
 
     /// The actual native layout tree.

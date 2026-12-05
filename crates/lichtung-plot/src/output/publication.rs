@@ -53,8 +53,19 @@ fn encode(output: &Output, format: &Format, default: PngSizing) -> Result<Arc<[u
     operation::phase(OperationPhase::Write)?;
     let scene = output.scene();
     match format.encoding {
-        Encoding::Svg => scene.svg_owned(format.retains_text()),
-        Encoding::Png => Ok(scene.png_bytes(&format.png_options(default))?.into()),
+        Encoding::Svg => scene.publication_svg(
+            format.region.resolve(scene)?,
+            !format.retains_text(),
+            format.transparent,
+            format.matte,
+            None,
+        ),
+        Encoding::Png => Ok(scene
+            .encode_png(
+                &format.pixel_options(default),
+                format.png_options(default).compression,
+            )?
+            .into()),
     }
 }
 

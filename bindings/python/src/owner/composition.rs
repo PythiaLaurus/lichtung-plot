@@ -383,22 +383,36 @@ impl PyComposite {
         compose_receiver(slf.as_any(), asset, kwargs)
     }
 
-    #[pyo3(signature = (path, *, preserve_text = false, cancel = None))]
+    #[pyo3(signature = (path, *, preserve_text = false, region = None, pad = None, transparent = false, matte = None, cancel = None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "explicit publication keywords are public"
+    )]
     fn svg(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
+        region: Option<&Bound<'_, PyAny>>,
+        pad: Option<&Bound<'_, PyAny>>,
+        transparent: bool,
+        matte: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
         crate::owner::publication::save_format(
             slf.as_any(),
             path,
-            Format::svg().preserve_text(preserve_text),
+            crate::output::region::format_frame(
+                Format::svg().preserve_text(preserve_text),
+                region,
+                pad,
+                transparent,
+                matte,
+            )?,
             operation::options(cancel),
         )
     }
 
-    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None))]
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", region = None, pad = None, transparent = false, matte = None, cancel = None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "explicit device and operation keywords are public"
@@ -411,26 +425,46 @@ impl PyComposite {
         #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<u32>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
         compression: &str,
+        region: Option<&Bound<'_, PyAny>>,
+        pad: Option<&Bound<'_, PyAny>>,
+        transparent: bool,
+        matte: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
         crate::owner::publication::save_format(
             slf.as_any(),
             path,
-            png_format(dpi, width, height, scale, compression)?,
+            crate::output::region::format_frame(
+                png_format(dpi, width, height, scale, compression)?,
+                region,
+                pad,
+                transparent,
+                matte,
+            )?,
             operation::options(cancel),
         )
     }
 
-    #[pyo3(signature = (path, *, cancel = None))]
+    #[pyo3(signature = (path, *, region = None, pad = None, transparent = false, matte = None, cancel = None))]
     fn png_preview(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
+        region: Option<&Bound<'_, PyAny>>,
+        pad: Option<&Bound<'_, PyAny>>,
+        transparent: bool,
+        matte: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
         crate::owner::publication::save_format(
             slf.as_any(),
             path,
-            Format::png().sizing(PngSizing::Source),
+            crate::output::region::format_frame(
+                Format::png().sizing(PngSizing::Source),
+                region,
+                pad,
+                transparent,
+                matte,
+            )?,
             operation::options(cancel),
         )
     }

@@ -580,9 +580,13 @@ impl PlacedContent {
             return Ok(InkExtent::Empty);
         };
         match &self.source {
-            FixedSource::Image(asset) => {
-                asset.exact_ink(self.viewport, self.object, clip, self.rendering)
-            }
+            FixedSource::Image(asset) => asset.exact_ink(
+                self.viewport,
+                self.object,
+                clip,
+                self.rendering,
+                self.view.get(),
+            ),
             FixedSource::Frozen(output) => {
                 let source = Rect::new(0., 0., output.width(), output.height())?;
                 let local_clip = super::ink::map_rect(clip, self.object, source)?;

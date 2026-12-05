@@ -9,7 +9,7 @@ use crate::{
     Error, Result,
 };
 
-use super::PngSizing;
+use super::{ExportRegion, PngSizing};
 
 /// Interleaved sRGB byte samples and their alpha representation.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -103,6 +103,8 @@ pub struct PixelOptions {
     pub(crate) format: Option<PixelFormat>,
     pub(crate) row_order: Option<RowOrder>,
     pub(crate) matte: Option<OpaqueColor>,
+    pub(crate) region: ExportRegion,
+    pub(crate) transparent: bool,
 }
 
 impl PixelOptions {
@@ -128,6 +130,18 @@ impl PixelOptions {
     /// Composite the final picture onto this opaque sRGB background.
     pub const fn matte(mut self, color: OpaqueColor) -> Self {
         self.matte = Some(color);
+        self
+    }
+
+    /// Select the publication-only output frame.
+    pub fn region(mut self, region: ExportRegion) -> Self {
+        self.region = region;
+        self
+    }
+
+    /// Remove actual native structural paper from the published pixels.
+    pub const fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
         self
     }
 

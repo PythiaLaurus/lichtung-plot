@@ -69,7 +69,7 @@ impl SvgAsset {
         viewport: crate::layout::Rect,
         clip: crate::layout::Rect,
     ) -> Result<crate::layout::InkExtent> {
-        crate::composition::ink::simple_svg_ink(&self.source, viewport, clip)
+        crate::composition::ink::svg_ink(&self.source, viewport, clip)
     }
 
     pub(super) fn prepare(&self, viewport: (f64, f64)) -> Result<AssetView> {

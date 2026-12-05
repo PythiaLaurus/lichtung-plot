@@ -609,6 +609,53 @@ all active pixels may require replacement. Row padding and storage beyond
 the logical target are never used for working space. The caller excludes
 concurrent mutation or reallocation of the borrowed storage.
 
+### Publication regions and background
+
+Publication framing is call-local. `Format::region(ExportRegion)` and
+`PixelOptions::region(ExportRegion)` use the same resolved rectangle and
+device sizing; the returned Output always retains its complete original
+viewport and physical size. A rectangular region can extend beyond the frozen
+viewport. `Rect` uses current output CSS coordinates; `RectRef` resolves the
+accepted native allocation (or original base viewport) and applies a Composite's
+base-origin translation exactly once. The original object clips and previous
+composition viewports remain effective.
+
+`ExportRegion::tight()` establishes continuous visible content support from
+the frozen path geometry and glyph outlines, stroke geometry, original clips,
+fixed image data and actual placement transforms. Structural root/panel surfaces
+do not enlarge the search. The actual surfaces remain in the publication unless
+transparent output is requested. A stable paint-batch exclusion affects only
+the tight boundary computation, and an included rectangle may retain an actual
+empty reservation. `within` restricts the search. Known-empty searches use their
+viewport; a genuinely unknown contribution that could enlarge the result
+requires another region selection. Complex foreign SVG effects and unproved
+path interactions can be unknown. Explicit `pixel_coverage` instead uses the
+actual nonzero output-alpha samples at the requested independent resolution.
+Continuous bounds are accepted at the outward 1/1024 CSS-pixel quantum, not
+from layout report boxes or a pixel scan. The same primitive geometry supports
+continuous extent proofs for composition expansion.
+
+The selected picture is clipped before adding padding. Ordinary rectangles
+default to zero padding; tight regions default to 9.6 CSS pixels on each edge.
+Explicit padding is finite, nonnegative, absolute CSS pixels. An Insets value
+uses `Length::px` for nonzero edges; it does not reinterpret a font-relative
+length. `pad_layout` uses the actual resolved root's padding captured separately
+from titles and scientific decorations. A flat base cannot supply that policy.
+Padding contains no paint from a neighboring rectangle or content previously
+clipped by a viewport.
+
+`transparent(true)` suppresses only the actual native root and panel paper
+buffers, recursively for fixed native outputs. Authored data marks, legend
+content, text and flat material keep their original paint. Empty padding uses
+the frozen root paper when present and requested; otherwise it is transparent.
+An opaque matte is the final background under the entire picture. The native
+raster path applies it before byte rounding. SVG retains the vector content
+and its clipping, and uses an opaque underlay for the same policy.
+
+Python exposes `region=None|Rect|RectRef|ExportRegion|"tight"`, `pad` (CSS-pixel
+number, absolute Insets, or `"layout"`), `transparent` and `matte` on both
+named and generic SVG/PNG terminals and pixel reads/writes. A region with its
+own padding rejects a second `pad` keyword. Bare four-tuples are not regions.
 ### Fixed sources and device-local conversion
 
 Import from a file resolves its local SVG drawing resources at the referring

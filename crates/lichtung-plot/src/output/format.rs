@@ -1,6 +1,7 @@
 //! Explicit selection of a currently implemented publication device.
 
-use super::{PngCompression, PngOptions, PngSizing};
+use super::{ExportRegion, PixelOptions, PngCompression, PngOptions, PngSizing};
+use crate::style::OpaqueColor;
 use crate::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,9 @@ pub struct Format {
     preserve_text: Option<bool>,
     sizing: Option<PngSizing>,
     compression: Option<PngCompression>,
+    pub(crate) region: ExportRegion,
+    pub(crate) transparent: bool,
+    pub(crate) matte: Option<OpaqueColor>,
 }
 
 impl Format {
@@ -28,15 +32,17 @@ impl Format {
             preserve_text: None,
             sizing: None,
             compression: None,
+            region: ExportRegion::full(),
+            transparent: false,
+            matte: None,
         }
     }
 
     /// PNG with balanced compression and receiver-dependent default sizing.
     pub const fn png() -> Self {
-        Self {
-            encoding: Encoding::Png,
-            ..Self::svg()
-        }
+        let mut format = Self::svg();
+        format.encoding = Encoding::Png;
+        format
     }
 
     /// Select actual retained text instead of frozen glyph outlines in SVG.
@@ -55,6 +61,35 @@ impl Format {
     pub const fn compression(mut self, compression: PngCompression) -> Self {
         self.compression = Some(compression);
         self
+    }
+
+    /// Select the publication-only output frame.
+    pub fn region(mut self, region: ExportRegion) -> Self {
+        self.region = region;
+        self
+    }
+
+    /// Remove semantically identifiable native structural paper.
+    pub const fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+        self
+    }
+
+    /// Place the completed picture over an opaque sRGB background.
+    pub const fn matte(mut self, matte: OpaqueColor) -> Self {
+        self.matte = Some(matte);
+        self
+    }
+
+    pub(crate) fn pixel_options(&self, default: PngSizing) -> PixelOptions {
+        let mut options = PixelOptions::default()
+            .sizing(self.sizing.unwrap_or(default))
+            .region(self.region.clone())
+            .transparent(self.transparent);
+        if let Some(matte) = self.matte {
+            options = options.matte(matte);
+        }
+        options
     }
 
     /// Conventional extension of the selected encoder, including its dot.

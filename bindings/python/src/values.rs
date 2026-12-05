@@ -30,7 +30,7 @@ pub(crate) use scientific::{
     PyStandardError,
 };
 pub(crate) use text::{text_intent, PyText, PyTextLayout, TextIntent};
-pub(crate) use theme::{PyColor, PyOpaqueColor, PyTextTheme, PyTheme};
+pub(crate) use theme::{PyColor, PyInsets, PyOpaqueColor, PyTextTheme, PyTheme};
 
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;

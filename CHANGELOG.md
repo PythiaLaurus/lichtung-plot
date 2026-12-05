@@ -27,6 +27,9 @@
 - Publish SVG and PNG through `save_with`, immutable encoded bytes, or
   caller-owned binary streams. Read immutable sRGB pixel buffers and fill
   checked caller-owned pixel storage, including row padding and signed stride.
+- Select a publication rectangle, a native layout reference or actual tight
+  content bounds, with absolute or root-layout padding. SVG, PNG, streams
+  and pixels share the framing and structural-paper/matte policies.
 
 ### Removed
 

@@ -56,6 +56,36 @@ Rust 用 `PixelTarget::rgba8(&mut dst, width, height, stride)?`
 可选有符号 stride。只修改活动像素字节。流失败可能留下已确认的前缀，
 像素写入开始后的失败可能使活动区域结果未定。保留 Output，即可换目标重试同次画面。
 
+### 出版区域与背景
+
+各出版终端都可选当前输出的矩形、真实版面引用，或实际紧边：
+
+```python
+from lichtung_plot.layout import Rect, RectRef, Insets, Length
+from lichtung_plot.output import ExportRegion
+
+out.png("detail", region=Rect(10, 20, 40, 20), scale=2)
+out.svg("data-area", region=RectRef.plot_area("survey"))  # Canvas 具名面板
+out.png("paper", region="tight", pad=Insets(
+    left=Length.px(2), right=Length.px(3),
+    top=Length.px(1), bottom=Length.px(4),
+))
+px = out.pixels(region="tight", pad=0, transparent=True)
+```
+
+数字 `pad` 以 CSS 像素计；四边 `Insets` 使用 `Length.px`，普通主题中的
+数字简写仍以字体 em 为单位。`pad="layout"` 使用同次原生根已实际解析的内距。
+Rust 在 `Format` 或 `PixelOptions` 上附 `ExportRegion::rect(rect)` 或
+`ExportRegion::tight().pad(insets)`。
+
+紧边计算不让结构纸面撑边，使用已冻结的数据标记、笔画、字形轮廓、裁剪及图片
+alpha。可用 `ExportRegion.tight().include(ref)` 保留实际分配框，
+`.exclude(batch.reference)` 排除某个闭合绘制批次对边界的贡献，
+`.within(rect)` 限定求边范围。无法可靠确定的效果可改用明确矩形，或显式选择
+`ExportRegion.tight().pixel_coverage(scale=2)`，后者使用该分辨率的实际像素
+alpha 边界。留白不会重新露出已裁内容。`transparent=True` 移除真正的原生结构
+纸面，包括固定原生面板内的纸面；`matte=Color(...)` 给最终画面提供不透明底色。
+这些选择均不改原定稿，指定矩形也可以越出原视口。
 ### 尺寸与目的地
 
 Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；

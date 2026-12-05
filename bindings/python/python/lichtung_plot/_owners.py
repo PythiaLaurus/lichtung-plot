@@ -24,7 +24,7 @@ from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
 from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
-from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder
+from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import OpaqueColor
 from .scales import Alpha, AlphaValues
 from ._native import (
@@ -479,12 +479,13 @@ class Plot(_Handle):
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._save_with(
             self._owner, path, format, preserve_text=preserve_text, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
-            cancel=cancel,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def encode(
@@ -492,12 +493,13 @@ class Plot(_Handle):
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes:
         return _native._encode(
             self._owner, format, preserve_text=preserve_text, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
-            cancel=cancel,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def write_to(
@@ -505,38 +507,50 @@ class Plot(_Handle):
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._write_to(
             self._owner, writer, format, preserve_text=preserve_text, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
-            cancel=cancel,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> PixelBuffer:
         return _native._pixels(
             self._owner, dpi=dpi, width=width, height=height, scale=scale,
-            pixel_format=pixel_format, row_order=row_order, matte=matte, cancel=cancel,
+            pixel_format=pixel_format, row_order=row_order, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def pixels_into(
         self, dst: object, *, width: int | None = None, height: int | None = None,
         stride: int | None = None, dpi: float | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> None:
         _native._pixels_into(
             self._owner, dst, width=width, height=height, stride=stride,
             dpi=dpi, scale=scale, pixel_format=pixel_format,
-            row_order=row_order, matte=matte, cancel=cancel,
+            row_order=row_order, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
         )
-    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output:
-        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel)
+    def svg(
+        self, path: PathInput, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.svg(
+            path, preserve_text=preserve_text, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
 
     def png(
         self,
@@ -547,15 +561,23 @@ class Plot(_Handle):
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return self._owner.png(
             path, dpi=dpi, width=width, height=height, scale=scale,
-            compression=compression, cancel=cancel,
+            compression=compression, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
         )
 
-    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None) -> Output:
-        return self._owner.png_preview(path, cancel=cancel)
+    def png_preview(
+        self, path: PathInput, *,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.png_preview(
+            path, region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )
 
 
 class _NumericX(_Handle):
@@ -2825,12 +2847,13 @@ class Canvas:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._save_with(
             self._owner, path, format, preserve_text=preserve_text, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
-            cancel=cancel,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def encode(
@@ -2838,12 +2861,13 @@ class Canvas:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> bytes:
         return _native._encode(
             self._owner, format, preserve_text=preserve_text, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
-            cancel=cancel,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def write_to(
@@ -2851,38 +2875,50 @@ class Canvas:
         preserve_text: bool | None = None, dpi: float | None = None,
         width: int | None = None, height: int | None = None,
         scale: float | None = None, compression: PngCompression | None = None,
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return _native._write_to(
             self._owner, writer, format, preserve_text=preserve_text, dpi=dpi,
             width=width, height=height, scale=scale, compression=compression,
-            cancel=cancel,
+            region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def pixels(
         self, *, dpi: float | None = None, width: int | None = None,
         height: int | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> PixelBuffer:
         return _native._pixels(
             self._owner, dpi=dpi, width=width, height=height, scale=scale,
-            pixel_format=pixel_format, row_order=row_order, matte=matte, cancel=cancel,
+            pixel_format=pixel_format, row_order=row_order, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
         )
 
     def pixels_into(
         self, dst: object, *, width: int | None = None, height: int | None = None,
         stride: int | None = None, dpi: float | None = None, scale: float | None = None,
         pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> None:
         _native._pixels_into(
             self._owner, dst, width=width, height=height, stride=stride,
             dpi=dpi, scale=scale, pixel_format=pixel_format,
-            row_order=row_order, matte=matte, cancel=cancel,
+            row_order=row_order, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
         )
-    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output:
-        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel)
+    def svg(
+        self, path: PathInput, *, preserve_text: bool = False,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.svg(
+            path, preserve_text=preserve_text, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
+        )
 
     def png(
         self,
@@ -2893,12 +2929,20 @@ class Canvas:
         height: int | None = None,
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
-        cancel: CancelToken | None = None,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> Output:
         return self._owner.png(
             path, dpi=dpi, width=width, height=height, scale=scale,
-            compression=compression, cancel=cancel,
+            compression=compression, region=region, pad=pad,
+            transparent=transparent, matte=matte, cancel=cancel,
         )
 
-    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None) -> Output:
-        return self._owner.png_preview(path, cancel=cancel)
+    def png_preview(
+        self, path: PathInput, *,
+        region: RegionInput = None, pad: Padding = None, transparent: bool = False,
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> Output:
+        return self._owner.png_preview(
+            path, region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
+        )

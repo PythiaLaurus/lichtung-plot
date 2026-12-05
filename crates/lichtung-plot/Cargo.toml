@@ -28,6 +28,7 @@ resvg.workspace = true
 base64.workspace = true
 data-url.workspace = true
 svgtypes.workspace = true
+kurbo.workspace = true
 simplecss.workspace = true
 url.workspace = true
 percent-encoding.workspace = true

@@ -26,9 +26,8 @@ use crate::{
     output::{
         parse_compression,
         pixels::{owned_bytes, HostTarget, PyPixelBuffer},
-        png_sizing, PyOutput,
+        png_sizing, region, PyOutput,
     },
-    values::{PyColor, PyOpaqueColor},
 };
 
 struct Kwargs<'a, 'py>(Option<&'a Bound<'py, PyDict>>);
@@ -87,6 +86,10 @@ impl<'py> Kwargs<'_, 'py> {
             "height",
             "scale",
             "compression",
+            "region",
+            "pad",
+            "transparent",
+            "matte",
         ])?;
         let mut format = match name {
             "svg" => Format::svg(),
@@ -111,7 +114,13 @@ impl<'py> Kwargs<'_, 'py> {
         if let Some(compression) = self.value::<String>("compression")? {
             format = format.compression(parse_compression(&compression)?);
         }
-        Ok(format)
+        region::format_frame(
+            format,
+            self.get("region")?.as_ref(),
+            self.get("pad")?.as_ref(),
+            self.value("transparent")?.unwrap_or(false),
+            self.get("matte")?.as_ref(),
+        )
     }
 
     fn pixels(&self, into_target: bool) -> PyResult<PixelOptions> {
@@ -124,6 +133,9 @@ impl<'py> Kwargs<'_, 'py> {
             "pixel_format",
             "row_order",
             "matte",
+            "region",
+            "pad",
+            "transparent",
         ])?;
         if !into_target && self.get("stride")?.is_some() {
             return Err(PyTypeError::new_err(
@@ -152,18 +164,14 @@ impl<'py> Kwargs<'_, 'py> {
             options = options.row_order(order.parse().map_err(crate::native_error)?);
         }
         if let Some(color) = self.get("matte")? {
-            let color = if let Ok(color) = color.extract::<PyRef<'_, PyOpaqueColor>>() {
-                color.native
-            } else {
-                let color = color.extract::<PyRef<'_, PyColor>>()?.native;
-                if color.get_alpha() < 1. {
-                    return Err(crate::data_error("matte requires an opaque color"));
-                }
-                lichtung_plot::style::OpaqueColor::rgb(color.red(), color.green(), color.blue())
-            };
-            options = options.matte(color);
+            options = options.matte(region::matte(&color)?);
         }
-        Ok(options)
+        Ok(options
+            .region(region::region(
+                self.get("region")?.as_ref(),
+                self.get("pad")?.as_ref(),
+            )?)
+            .transparent(self.value("transparent")?.unwrap_or(false)))
     }
 
     fn target(&self, destination: &Bound<'_, PyAny>) -> PyResult<HostTarget> {
