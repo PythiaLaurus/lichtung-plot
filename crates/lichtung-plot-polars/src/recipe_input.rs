@@ -161,6 +161,17 @@ ordered_columns!(Series, ordered_native_series, |series: &Series| {
     recipe_column(&Column::from(series.clone()))
 });
 
+impl<K: crate::kind::Marker> BindingInput<PolarsBinding> for &crate::frontend::PlotAdapter<'_, K> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content((*self).into()))
+    }
+}
+impl<K: crate::kind::Marker> BindingInput<PolarsBinding> for crate::frontend::PlotAdapter<'_, K> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(self.into()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{

@@ -67,6 +67,9 @@ impl BindingInput for PythonBinding {
 }
 
 fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
+    if let Some(content) = crate::owner::composition::recipe_binding_content(value)? {
+        return Ok(BindingObject::content(content));
+    }
     if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(BindingObject::numeric(value.native.clone()));
     }

@@ -167,6 +167,7 @@ pub struct BindingObject<'a>(Rc<Object<'a>>);
 
 enum Object<'a> {
     Column(Column),
+    Content(crate::composition::CompositionSource),
     Table {
         rows: usize,
         fields: Vec<BindingField<'a>>,
@@ -474,6 +475,48 @@ impl<const N: usize> BindingInput for &[crate::data::EstimateStatus; N] {
     }
 }
 
+macro_rules! content_inputs{
+    ($($ty:ty),+)=>{$(
+        impl BindingInput for &$ty{
+            fn binding_object(&self)->Result<BindingObject<'_>>{
+                Ok(BindingObject::content((*self).into()))
+            }
+        }
+        impl BindingInput for $ty{
+            fn binding_object(&self)->Result<BindingObject<'_>>{
+                Ok(BindingObject::content(self.into()))
+            }
+        }
+    )+};
+}
+content_inputs!(
+    crate::composition::ImageAsset,
+    crate::Output,
+    crate::Canvas,
+    crate::layout::TextPanel
+);
+
+impl<K: crate::kind::Marker> BindingInput for &crate::Plot<K> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content((*self).into()))
+    }
+}
+impl<K: crate::kind::Marker> BindingInput for crate::Plot<K> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(self.into()))
+    }
+}
+impl BindingInput for &crate::composition::Composite {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(self.output().into()))
+    }
+}
+impl BindingInput for crate::composition::Composite {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(self.output().into()))
+    }
+}
+
 fn native_variables<'a>(values: &[NumericValues]) -> Result<BindingObject<'a>> {
     let rows = values
         .first()
@@ -571,6 +614,19 @@ impl<'a> BindingObject<'a> {
         Ok(self.0.as_ref())
     }
 
+    /// Adopt an actual native or fixed content snapshot.
+    #[doc(hidden)]
+    pub fn content(value: crate::composition::CompositionSource) -> Self {
+        Self(Rc::new(Object::Content(value)))
+    }
+
+    pub(super) fn content_value(&self) -> Result<crate::composition::CompositionSource> {
+        match self.object()? {
+            Object::Content(value) => Ok(value.clone()),
+            _ => Err(invalid("expected a native or fixed content snapshot")),
+        }
+    }
+
     /// Whether this actual vector has a primitive numeric dtype.
     pub fn numeric_dtype(&self) -> Result<bool> {
         self.column().map(Column::is_numeric)
@@ -580,7 +636,7 @@ impl<'a> BindingObject<'a> {
         match self.object()? {
             Object::Column(column) => Ok(vec![column.len()]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
-            Object::Members(_) => Ok(Vec::new()),
+            Object::Members(_) | Object::Content(_) => Ok(Vec::new()),
             Object::Sequence { rows, .. } => Ok(vec![*rows]),
             Object::Deferred { .. } => unreachable!("resolved input"),
         }

@@ -5,6 +5,7 @@ mod composite;
 mod fixed;
 mod ink;
 mod placement;
+pub(crate) mod recipe;
 pub(crate) use composite::{
     append_slot_placements, FrozenBase, FrozenComposition, FrozenPlacement,
 };
@@ -13,5 +14,6 @@ pub use placement::{CompositionSource, Placement};
 
 pub(crate) use asset::{png_alpha_ink, png_samples, raster_svg, read_data_uri, PngSamples};
 pub use asset::{ImageAsset, ImageFontSubstitution};
-pub(crate) use fixed::{FixedPanel, PlacedContent};
+pub(crate) use fixed::{FixedPanel, FixedSource, PlacedContent};
 pub use fixed::{ImageRendering, ObjectFit, ObjectPosition, PanelImage};
+pub(crate) use placement::Source as DeclaredContent;

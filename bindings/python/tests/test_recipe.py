@@ -585,3 +585,106 @@ def test_generated_alpha_observation_roles_do_not_require_supplied_data():
     built = recipe.build({"data": source})
     assert built.get_point_alpha().values.values == (.2, .8, .2, .8, .2, .8)
     assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+
+def test_canvas_full_and_fillable_layout_retain_spans_and_scientific_names(tmp_path):
+    import lichtung_plot as lp
+    import pandas as pd
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.layout import GridCellState, PanelPath
+
+    data = pd.DataFrame({"day": [0., 1., 2.], "rain": [2., 3., 4.]})
+    with Theme.context(Theme.nature()):
+        canvas = lp.Canvas.grid(2, 2).theme(Theme.science())
+    plot = lp.line(data, x="day", y="rain").default_theme(Theme.chi())
+    canvas.panel(0, 0, plot, row_span=2).name_panel(0, 0, "overview")
+    canvas.panel(0, 1, lp.line(data, x="day", y="rain").theme(Theme.chi())).name_panel(0, 1, "detail")
+    canvas.reserve(1, 1, min_width=120, min_height=60)
+    canvas.range_group("x", ["overview", "detail"]).size(1200, 720)
+    path = tmp_path / "plate.toml"
+    recipe = canvas.recipe(path)
+    assert [binding.name for binding in recipe.bindings()] == ["overview_data", "detail_data"]
+    supplied = {"overview_data": data, "detail_data": data}
+    built = Recipe.read(path).build(supplied)
+    assert isinstance(built, lp.Canvas)
+    assert built.get_theme() == Theme.science()
+    assert built.get_default_theme() == Theme.nature()
+    assert built.render().encode("png", scale=1) == canvas.render().encode("png", scale=1)
+    recipe.set_selector("canvas.panels[1].plot.input.xy.y", key="rain")
+    recipe.check(supplied)
+    role = built.data_roles(role=DataRole.Y, panel=PanelPath.root().panel("overview"))[0]
+    assert list(built.data(role.reference)) == [2., 3., 4.]
+
+    layout = canvas.recipe(path, scope="layout")
+    assert layout.bindings() == []
+    with Theme.context(Theme.publication()):
+        template = Recipe.read(path).build()
+    assert template.get_theme() == Theme.science()
+    assert template.get_default_theme() == Theme.nature()
+    assert [(slot.name, slot.row_span, slot.is_filled, slot.reservation) for slot in template.slots()] == [
+        ("overview", 2, False, None), ("detail", 1, False, None), (None, 1, False, (120., 60.)),
+    ]
+    template.panel("overview", plot)
+    assert template.slots()[0].row_span == 2
+    report = template.layout_report()
+    assert [cell.state for cell in report.grid_cells] == [
+        GridCellState.FILLED, GridCellState.VACANT, GridCellState.COVERED, GridCellState.RESERVED,
+    ]
+    template.panel("detail", plot)
+    assert template.layout_report() is not None
+    assert all(not slot.is_filled for slot in layout.build().slots())
+
+
+def test_canvas_recipe_fixed_sources_and_relative_asset_paths(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.composition import ImageAsset, Placement
+
+    rectangle = b"<svg xmlns='http://www.w3.org/2000/svg' width='24' height='12'><rect width='24' height='12' fill='red'/></svg>"
+    photo = ImageAsset.from_svg_bytes(rectangle)
+    frozen = lp.scatter(x=[1., 2.], y=[2., 3.]).size(500, 400).render()
+    canvas = lp.Canvas.grid(1, 3).size(1500, 500)
+    canvas.panel(0, 0, photo, width=120, fit="contain")
+    canvas.panel(0, 1, frozen)
+    canvas.reserve(0, 2, min_width=120, min_height=60)
+    canvas.panel(Placement(photo, slot=(0, 2), fit="contain"))
+    recipe = canvas.get_recipe()
+    assert [binding.name for binding in recipe.bindings()] == ["panel_0_0_asset", "panel_0_1_frozen", "placement_0_asset"]
+    supplied = {"panel_0_0_asset": photo, "panel_0_1_frozen": frozen, "placement_0_asset": photo}
+    built = recipe.build(supplied)
+    assert [binding.name for binding in built.get_recipe().bindings()] == list(supplied)
+    assert built.render().encode("png", scale=1) == canvas.render().encode("png", scale=1)
+    with pytest.raises(DataError):
+        recipe.build({**supplied, "panel_0_1_frozen": photo})
+
+    file = tmp_path / "image.toml"
+    file.write_text('recipe_version="0.3.0"\n[bindings.photo]\npath="${NO_LICHTUNG_ASSET_DIR}/unavailable.svg"\n'
+                    '[canvas]\nrows=1\ncolumns=2\n'
+                    'panels=[{row=0,column=0,asset="local.svg"}, {row=0,column=1,asset={binding="photo"}}]\n')
+    recipe = Recipe.read(file)
+    other = tmp_path / "other"
+    other.mkdir()
+    recipe.write(other / "copy.toml")
+    (tmp_path / "local.svg").write_bytes(rectangle)
+    rebuilt = Recipe.read(other / "copy.toml").build({"photo": photo})
+    assert rebuilt.render().width > 0
+
+
+def test_canvas_recipe_native_content_and_explicit_binding_owner_names(tmp_path):
+    import lichtung_plot as lp
+    import pandas as pd
+
+    source = pd.DataFrame({"day": [0., 1., 2.], "rain": [1., 2., 3.]})
+    plot = lp.line(source, x="day", y="rain")
+    recipe = plot.get_recipe().rename_binding("data", "trend")
+    left = recipe.build({"trend": source})
+    right = recipe.build({"trend": source})
+    plate = lp.Canvas.grid(1, 2).panel(0, 0, left).name_panel(0, 0, "left").panel(0, 1, right).name_panel(0, 1, "right")
+    assert [binding.name for binding in plate.get_recipe().bindings()] == ["left_trend", "right_trend"]
+
+    path = tmp_path / "native.toml"
+    path.write_text('recipe_version="0.3.0"\n[bindings.model]\n'
+                    '[canvas]\nrows=1\ncolumns=1\npanels=[{row=0,column=0,native={binding="model"}}]\n')
+    built = Recipe.read(path).build({"model": plot})
+    assert built.slots()[0].is_filled
+    assert [binding.name for binding in built.get_recipe().bindings()] == ["model"]
+    with pytest.raises(DataError):
+        Recipe.read(path).build({"model": source})

@@ -89,9 +89,9 @@ fn finite_point(point: (f64, f64)) -> Result<(f64, f64)> {
 /// One fractional coordinate of an actual layout rectangle.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RectAxisPosition {
-    reference: RectRef,
-    axis: AxisRef,
-    fraction: f64,
+    pub(super) reference: RectRef,
+    pub(super) axis: AxisRef,
+    pub(super) fraction: f64,
 }
 
 impl RectAxisPosition {
@@ -116,12 +116,12 @@ impl RectAxisPosition {
 /// A CSS point or a point resolved from the actual frozen layout.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacePoint {
-    target: PointTarget,
-    offset: (f64, f64),
+    pub(super) target: PointTarget,
+    pub(super) offset: (f64, f64),
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum PointTarget {
+pub(super) enum PointTarget {
     Absolute((f64, f64)),
     On(RectRef, Anchor),
     Axes(RectAxisPosition, RectAxisPosition),
@@ -185,12 +185,12 @@ impl TryFrom<(f64, f64)> for PlacePoint {
 #[derive(Debug, Clone, PartialEq)]
 #[must_use]
 pub struct BoxTarget {
-    target: RectTarget,
-    inset: Insets,
+    pub(super) target: RectTarget,
+    pub(super) inset: Insets,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum RectTarget {
+pub(super) enum RectTarget {
     Absolute(Rect),
     Reference(RectRef),
     Corners(Box<(PlacePoint, PlacePoint)>),

@@ -47,6 +47,7 @@ mod plot;
 mod policy;
 pub(crate) mod publication;
 
+pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use plot::PyPlotOwner;
 
 #[derive(Clone, Copy)]

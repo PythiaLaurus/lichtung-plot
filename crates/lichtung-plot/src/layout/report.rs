@@ -110,10 +110,10 @@ impl Rect {
 
 /// A semantic selector for an actual allocated rectangle in a frozen root.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RectRef(RefKind);
+pub struct RectRef(pub(super) RefKind);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum RefKind {
+pub(super) enum RefKind {
     Viewport,
     Slot(usize, usize),
     Panel(PanelPath),
@@ -144,7 +144,7 @@ impl RectRef {
         Self(RefKind::Viewport)
     }
 
-    /// The complete footprint of a deliberate reservation in the root grid.
+    /// The complete footprint of an empty declared slot in the root grid.
     pub const fn slot(row: usize, column: usize) -> Self {
         Self(RefKind::Slot(row, column))
     }
@@ -186,6 +186,8 @@ pub enum LayoutRole {
     ObjectFrame,
     /// Deliberate empty reservation.
     ReservedSlot,
+    /// A declared, currently unfilled template slot.
+    VacantSlot,
     /// Measured plot or root title.
     Title,
     /// Measured plot or root subtitle.
@@ -324,6 +326,7 @@ impl LayoutNode {
         if !matches!(
             self.role,
             LayoutRole::ReservedSlot
+                | LayoutRole::VacantSlot
                 | LayoutRole::Title
                 | LayoutRole::Subtitle
                 | LayoutRole::Caption
@@ -393,6 +396,7 @@ impl LayoutNode {
                 batch.owner() == &self.owner && batch.role() == PaintRole::SharedLegend
             }
             LayoutRole::ReservedSlot
+            | LayoutRole::VacantSlot
             | LayoutRole::Title
             | LayoutRole::Subtitle
             | LayoutRole::Caption
@@ -550,6 +554,8 @@ pub enum GridCellState {
     Filled,
     /// An anchor with a deliberate size reservation.
     Reserved,
+    /// A declared fillable anchor without content.
+    Vacant,
     /// A nonanchor cell occupied by a spanning owner.
     Covered,
 }

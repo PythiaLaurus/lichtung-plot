@@ -235,7 +235,11 @@ impl<'a> Resolver<'a> {
         self.projection.take_labels()
     }
 
-    fn fetch(&mut self, name: &str) -> Result<(BindingObject<'a>, DataSourceRef)> {
+    fn fetch(
+        &mut self,
+        name: &str,
+        content: Option<super::declaration::BindingValueType>,
+    ) -> Result<(BindingObject<'a>, DataSourceRef)> {
         // The complete graph was checked before any evaluation. Follow only
         // adopted dependencies, using an explicit stack even for long chains.
         let mut chain = Vec::new();
@@ -246,20 +250,41 @@ impl<'a> Resolver<'a> {
                 break value.clone();
             }
             let definition = self.definitions.get(current)?;
-            let object = if let Some(input) = self.inputs.get(&RawKey::from(current)) {
-                input
-            } else {
-                let source = definition
-                    .ok_or_else(|| invalid(format!("binding {current:?} requires an input")))?;
-                match &source.source {
-                    Source::File(file) => readers::read(file, self.base)?,
-                    Source::Reference { name, selector } => {
-                        chain.push((current, selector));
-                        current = name;
-                        continue;
+            let object =
+                if let Some(input) = self.inputs.get(&RawKey::from(current)) {
+                    input
+                } else {
+                    let source = definition
+                        .ok_or_else(|| invalid(format!("binding {current:?} requires an input")))?;
+                    match &source.source {
+                        Source::File(file) => match content {
+                            Some(super::declaration::BindingValueType::Asset) => {
+                                if file.format.is_some()
+                                    || file.delimiter.is_some()
+                                    || file.encoding.is_some()
+                                    || file.has_header.is_some()
+                                    || !file.schema.is_empty()
+                                    || !file.key_map.is_empty()
+                                    || file.null_values != super::source::NullValues::None
+                                {
+                                    return Err(invalid(
+                                        "an image asset does not use tabular reading options",
+                                    ));
+                                }
+                                BindingObject::content(self.asset_path(&file.path)?.into())
+                            }
+                            Some(_) => return Err(invalid(
+                                "native and frozen content require an actual in-memory snapshot",
+                            )),
+                            None => readers::read(file, self.base)?,
+                        },
+                        Source::Reference { name, selector } => {
+                            chain.push((current, selector));
+                            current = name;
+                            continue;
+                        }
                     }
-                }
-            };
+                };
             let resolved = (object, DataSourceRef::capture());
             self.cache.insert(current.to_owned(), resolved.clone());
             break resolved;
@@ -272,6 +297,36 @@ impl<'a> Resolver<'a> {
         Ok(resolved)
     }
 
+    pub(crate) fn asset_path(&self, path: &Path) -> Result<crate::composition::ImageAsset> {
+        let path = super::source::expand_path(path, self.base)?;
+        crate::composition::ImageAsset::from_path(path)
+    }
+
+    pub(crate) fn content(
+        &mut self,
+        reference: &DataReference,
+        value_type: super::declaration::BindingValueType,
+    ) -> Result<crate::composition::CompositionSource> {
+        use super::declaration::BindingValueType;
+        use crate::composition::{DeclaredContent, FixedSource};
+        let (object, source) = self.fetch(&reference.binding, Some(value_type))?;
+        let selection = object.select(&reference.selector)?;
+        let mut value = selection.value.content_value()?;
+        value.1 = Some(selection.info(&source, &reference.binding, &reference.selector)?);
+        let actual = match &value.0 {
+            DeclaredContent::Fixed(FixedSource::Image(_)) => BindingValueType::Asset,
+            DeclaredContent::Fixed(FixedSource::Frozen(_)) => BindingValueType::Frozen,
+            _ => BindingValueType::Native,
+        };
+        if actual != value_type {
+            return Err(invalid(format!(
+                "expected {value_type:?} content, got {actual:?}"
+            )));
+        }
+        value.validate_recipe_content()?;
+        Ok(value)
+    }
+
     fn selected(
         &mut self,
         reference: &DataReference,
@@ -280,7 +335,7 @@ impl<'a> Resolver<'a> {
         if selector_pending(&reference.selector) {
             return Err(invalid("original key is still required"));
         }
-        let (data, source) = self.fetch(&reference.binding)?;
+        let (data, source) = self.fetch(&reference.binding, None)?;
         let mut selection = data.select(&reference.selector)?;
         selection.adopt(rectangle)?;
         let info = selection.info(&source, &reference.binding, &reference.selector)?;

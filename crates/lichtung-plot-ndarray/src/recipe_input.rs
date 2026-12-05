@@ -95,6 +95,17 @@ impl<T: ArrayElement> BindingInput<NdarrayBinding> for (ArrayView2<'_, T>, Array
     }
 }
 
+impl<K: crate::kind::Marker> BindingInput<NdarrayBinding> for &crate::frontend::PlotAdapter<'_, K> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content((*self).into()))
+    }
+}
+impl<K: crate::kind::Marker> BindingInput<NdarrayBinding> for crate::frontend::PlotAdapter<'_, K> {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        Ok(BindingObject::content(self.into()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{

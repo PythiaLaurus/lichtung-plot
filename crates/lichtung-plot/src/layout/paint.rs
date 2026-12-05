@@ -135,9 +135,9 @@ impl PaintBatch {
 /// Reference to one actual gap between adjacent closed native batches.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BoundaryRef {
-    owner: PanelPath,
-    behind: Option<PaintBatchRef>,
-    ahead: Option<PaintBatchRef>,
+    pub(super) owner: PanelPath,
+    pub(super) behind: Option<PaintBatchRef>,
+    pub(super) ahead: Option<PaintBatchRef>,
 }
 
 impl BoundaryRef {

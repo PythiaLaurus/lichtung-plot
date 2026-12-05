@@ -104,6 +104,19 @@ fn fresh_text(intent: TextIntent) -> Text {
 }
 
 impl PyCanvasOwner {
+    pub(crate) fn from_recipe(py: Python<'_>, canvas: Canvas) -> PyResult<Py<PyAny>> {
+        let owner = Self {
+            native: Some(Arc::new(canvas)),
+            roots: Vec::new(),
+            slot_roots: Vec::new(),
+        };
+        Ok(py
+            .import("lichtung_plot._owners")?
+            .getattr("Canvas")?
+            .call_method1("_from_owner", (Py::new(py, owner)?,))?
+            .unbind())
+    }
+
     fn place_content(
         slf: &Bound<'_, Self>,
         target: PanelTarget,
@@ -266,6 +279,36 @@ impl PyCanvasOwner {
             roots: Vec::new(),
             slot_roots: Vec::new(),
         })
+    }
+
+    #[pyo3(signature=(*,scope="full",cancel=None))]
+    fn get_recipe(
+        slf: &Bound<'_, Self>,
+        scope: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        let scope = crate::recipe::canvas_scope(scope)?;
+        let declaration =
+            Self::with_snapshot(slf, operation::options(cancel), move |canvas, options| {
+                canvas.get_recipe_with_scope_and_operation(scope, options)
+            })?;
+        crate::recipe::PyRecipe::extracted(slf.py(), declaration)
+    }
+
+    #[pyo3(signature=(path,*,scope="full",cancel=None))]
+    fn recipe(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        scope: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        let scope = crate::recipe::canvas_scope(scope)?;
+        let path = path.extract::<std::path::PathBuf>()?;
+        let declaration =
+            Self::with_snapshot(slf, operation::options(cancel), move |canvas, options| {
+                canvas.recipe_with_scope_and_operation(path, scope, options)
+            })?;
+        crate::recipe::PyRecipe::extracted(slf.py(), declaration)
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {

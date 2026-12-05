@@ -15,6 +15,7 @@ mod path;
 mod place;
 mod position;
 pub use place::{Anchor, BoxTarget, PlacePoint, RectAxisPosition};
+mod recipe;
 mod report;
 pub use facet_binding::FacetBinding;
 pub use position::PositionComponent;

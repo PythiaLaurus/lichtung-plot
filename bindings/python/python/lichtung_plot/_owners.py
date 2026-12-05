@@ -2490,6 +2490,17 @@ class Canvas:
     def grid(rows: int, columns: int) -> Canvas:
         return Canvas._from_owner(_native._CanvasOwner.grid(rows, columns))
 
+    def get_recipe(self, *, scope: Literal["full", "layout"] = "full",
+                   cancel: CancelToken | None = None) -> _native.Recipe:
+        """Extract this complete grid or a fillable layout."""
+        return self._owner.get_recipe(scope=scope, cancel=cancel)
+
+    def recipe(self, path: str | PathLike[str] | PathLike[bytes], *,
+               scope: Literal["full", "layout"] = "full",
+               cancel: CancelToken | None = None) -> _native.Recipe:
+        """Write a native declaration and return that same recipe."""
+        return self._owner.recipe(path, scope=scope, cancel=cancel)
+
     def copy(self) -> Canvas:
         return Canvas._from_owner(self._owner.copy())
 

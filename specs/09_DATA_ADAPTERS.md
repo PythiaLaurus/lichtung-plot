@@ -821,3 +821,23 @@ capability inventory as native typed setters. Inapplicable family, axis,
 text-owner and significance-placement declarations are rejected before data
 resolution. Static alpha mapping declarations likewise validate their domains,
 coefficients and complete tables before reading bound observation values.
+
+### Canvas Recipes
+
+Complete Canvas declarations retain actual named anchors, footprints, independent
+theme slots, prose, guide policies, range groups and ordered reservation
+placements. Plot declarations, text panels, local image paths and typed asset,
+native-configuration or frozen-output requirements remain distinct. A supplied
+native configuration must be portable; it cannot introduce application callbacks
+through a content binding. Bindings shared by explicit declarations remain
+shared across panels. Independent sources receive names based on the actual
+owning panel or placement.
+
+Canvas layout scope retains the grid, footprints, reservations and layout
+policies while removing the previous panel contents and their scientific
+requirements. A vacant slot is a fillable anchor with its full footprint,
+distinct from a deliberate reservation. Filling it by name or anchor restores
+that footprint. Range groups retain their declared members and coordinate only
+actual filled scientific peers. A complete declaration can retain a partially
+filled template through explicit vacant slots; missing content in an ordinary
+full panel remains an error. No measured layout is serialized.

@@ -6,7 +6,7 @@ mod raster_image;
 mod resources;
 mod svg;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::{Error, Result};
@@ -26,7 +26,7 @@ use svg::SvgAsset;
 /// Validated, owned local image input. The source bytes and referenced resources
 /// are retained independently of the caller's buffer or filesystem.
 #[derive(Debug, Clone)]
-pub struct ImageAsset(Arc<Asset>);
+pub struct ImageAsset(Arc<Asset>, Option<Arc<PathBuf>>);
 
 /// An actual external SVG font substitution made while freezing glyphs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,14 +122,18 @@ impl ImageAsset {
     }
 
     pub(super) fn read_path(path: &Path) -> Result<Self> {
-        let bytes = crate::operation::external(|| std::fs::read(path))?;
+        let path = std::path::absolute(path)?;
+        let bytes = crate::operation::external(|| std::fs::read(&path))?;
         crate::operation::checkpoint()?;
-        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-            return Self::read_png(&bytes);
-        }
-        let svg = SvgAsset::from_file(&bytes, path)
-            .map_err(|error| error.with_prefix(&format!("SVG asset {}", path.display())))?;
-        Ok(Self(Arc::new(Asset::Svg(svg))))
+        let mut asset = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Self::read_png(&bytes)?
+        } else {
+            let svg = SvgAsset::from_file(&bytes, &path)
+                .map_err(|error| error.with_prefix(&format!("SVG asset {}", path.display())))?;
+            Self(Arc::new(Asset::Svg(svg)), None)
+        };
+        asset.1 = Some(Arc::new(path));
+        Ok(asset)
     }
 
     /// Capture the supplied PNG's original encoded bytes.
@@ -147,10 +151,13 @@ impl ImageAsset {
 
     fn read_png(bytes: &[u8]) -> Result<Self> {
         let metadata = png::metadata(bytes)?;
-        Ok(Self(Arc::new(Asset::Png {
-            bytes: Arc::from(bytes),
-            metadata,
-        })))
+        Ok(Self(
+            Arc::new(Asset::Png {
+                bytes: Arc::from(bytes),
+                metadata,
+            }),
+            None,
+        ))
     }
 
     /// Capture a self-contained static SVG, without a filesystem base.
@@ -164,8 +171,15 @@ impl ImageAsset {
         options: &crate::operation::OperationOptions,
     ) -> Result<Self> {
         crate::operation::run(options, || {
-            Ok(Self(Arc::new(Asset::Svg(SvgAsset::from_bytes(bytes)?))))
+            Ok(Self(
+                Arc::new(Asset::Svg(SvgAsset::from_bytes(bytes)?)),
+                None,
+            ))
         })
+    }
+
+    pub(super) fn declared_path(&self) -> Option<&Path> {
+        self.1.as_deref().map(PathBuf::as_path)
     }
 
     /// Intrinsic CSS width, if specified by this source.

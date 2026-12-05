@@ -99,6 +99,35 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     })
 }
 
+pub(crate) fn recipe_binding_content(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<CompositionSource>> {
+    if let Ok(asset) = value.extract::<PyRef<'_, PyImageAsset>>() {
+        return Ok(Some((&asset.native).into()));
+    }
+    if let Ok(output) = value.extract::<PyRef<'_, PyOutput>>() {
+        return Ok(Some((&output.native).into()));
+    }
+    if let Ok(composite) = value.extract::<PyRef<'_, PyComposite>>() {
+        return Ok(Some((&composite.native).into()));
+    }
+    let py = value.py();
+    let owners = py.import("lichtung_plot._owners")?;
+    if value.is_instance(&owners.getattr("Plot")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
+        let (native, _pins) = owner.try_borrow()?.snapshot(py)?;
+        return Ok(Some(
+            all_families!(call_configs,native.as_ref(),config=>CompositionSource::from(&config.native)),
+        ));
+    }
+    if value.is_instance(&owners.getattr("Canvas")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyCanvasOwner>()?;
+        let (native, _pins) = owner.try_borrow()?.snapshot(py)?;
+        return Ok(Some(native.as_ref().into()));
+    }
+    Ok(None)
+}
+
 #[pyclass(
     name = "Placement",
     module = "lichtung_plot.composition",

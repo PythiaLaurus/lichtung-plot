@@ -33,6 +33,10 @@ impl PositionComponent {
         }
     }
 
+    pub(crate) fn components(self) -> (f64, f64) {
+        (self.fraction, self.offset)
+    }
+
     pub(crate) fn resolve(self, spare: f64) -> f64 {
         self.fraction * spare + self.offset
     }

@@ -29,8 +29,8 @@ pub enum ObjectFit {
 /// CSS object-position: align the rendered object's size within its frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ObjectPosition {
-    x: PositionComponent,
-    y: PositionComponent,
+    pub(super) x: PositionComponent,
+    pub(super) y: PositionComponent,
 }
 
 impl ObjectPosition {
@@ -218,6 +218,7 @@ impl PanelImage {
         Ok(FixedPanel {
             source,
             frame,
+            requested: self.requested,
             fit: self.fit,
             position: self.position,
             rendering: self.rendering,
@@ -394,11 +395,12 @@ fn positive_size(size: (f64, f64)) -> Result<()> {
 
 #[derive(Debug, Clone)]
 pub(crate) struct FixedPanel {
-    source: FixedSource,
+    pub(super) source: FixedSource,
     frame: Option<(f64, f64)>,
-    fit: ObjectFit,
-    position: ObjectPosition,
-    rendering: ImageRendering,
+    pub(super) requested: [Option<f64>; 2],
+    pub(super) fit: ObjectFit,
+    pub(super) position: ObjectPosition,
+    pub(super) rendering: ImageRendering,
 }
 
 impl FixedPanel {

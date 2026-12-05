@@ -23,6 +23,7 @@ pub(super) enum Payload {
     Text(TextPanel),
     Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
+    Vacant,
 }
 
 /// Content for a Canvas panel. Native Plots, text, fixed local images and
@@ -136,6 +137,7 @@ pub struct PanelSlot {
     name: Option<Arc<str>>,
     footprint: Footprint,
     reservation: Option<(f64, f64)>,
+    filled: bool,
 }
 
 impl PanelSlot {
@@ -161,7 +163,7 @@ impl PanelSlot {
     }
     /// Whether the slot owns actual content.
     pub const fn is_filled(&self) -> bool {
-        self.reservation.is_none()
+        self.filled
     }
     /// Authored minimum width and height of a deliberate empty reservation.
     pub const fn reservation(&self) -> Option<(f64, f64)> {
@@ -174,6 +176,7 @@ struct Owner {
     identity: crate::data::InstanceId,
     footprint: Footprint,
     payload: Payload,
+    content_origin: Option<crate::data::DataSourceInfo>,
     name: Option<Arc<str>>,
 }
 
@@ -182,6 +185,7 @@ impl Owner {
         PanelSlot {
             name: self.name.clone(),
             footprint: self.footprint,
+            filled: !matches!(self.payload, Payload::Reserved(_) | Payload::Vacant),
             reservation: match self.payload {
                 Payload::Reserved(minimum) => Some(minimum),
                 _ => None,
@@ -243,6 +247,28 @@ impl Placements {
             _ => None,
         }
     }
+    pub(super) fn payload(&self, index: usize) -> Option<&Payload> {
+        self.owners.get(index)?.as_ref().map(|owner| &owner.payload)
+    }
+
+    pub(super) fn content_origin(&self, index: usize) -> Option<&crate::data::DataSourceInfo> {
+        self.owners.get(index)?.as_ref()?.content_origin.as_ref()
+    }
+    pub(super) fn set_content_origin(
+        &mut self,
+        index: usize,
+        origin: Option<crate::data::DataSourceInfo>,
+    ) {
+        self.owners[index]
+            .as_mut()
+            .expect("actual content owner")
+            .content_origin = origin;
+    }
+
+    pub(super) fn vacant(&self, index: usize) -> bool {
+        matches!(self.payload(index), Some(Payload::Vacant))
+    }
+
     pub fn reservation(&self, index: usize) -> Option<(f64, f64)> {
         match self.owners.get(index)?.as_ref()?.payload {
             Payload::Reserved(minimum) => Some(minimum),
@@ -373,22 +399,23 @@ impl Placements {
     ) -> Result<(), Error> {
         // Filling an empty declared anchor consumes its whole slot; an explicit
         // different spanning rectangle still follows the normal overlap rules.
-        let vacant =
-            if matches!(overlap, Overlap::Reject) && !matches!(payload, Payload::Reserved(_)) {
-                self.anchor(footprint.row, footprint.column)
-                    .filter(|&index| {
-                        self.reservation(index).is_some()
-                            && self.footprint(index).is_some_and(|existing| {
-                                (existing.row, existing.column) == (footprint.row, footprint.column)
-                                    && (existing == footprint
-                                        || (footprint.row_span, footprint.column_span) == (1, 1))
-                            })
-                    })
-            } else {
-                None
-            };
+        let vacant = if matches!(overlap, Overlap::Reject)
+            && !matches!(payload, Payload::Reserved(_) | Payload::Vacant)
+        {
+            self.anchor(footprint.row, footprint.column)
+                .filter(|&index| {
+                    (self.reservation(index).is_some() || self.vacant(index))
+                        && self.footprint(index).is_some_and(|existing| {
+                            (existing.row, existing.column) == (footprint.row, footprint.column)
+                                && (existing == footprint
+                                    || (footprint.row_span, footprint.column_span) == (1, 1))
+                        })
+                })
+        } else {
+            None
+        };
         if let Some(index) = vacant {
-            footprint = self.footprint(index).expect("reserved anchor");
+            footprint = self.footprint(index).expect("empty declared anchor");
         }
         let row_end = footprint
             .row
@@ -441,6 +468,7 @@ impl Placements {
             identity: crate::data::InstanceId::new(),
             footprint,
             payload,
+            content_origin: None,
             name,
         });
         for row in footprint.row..row_end {

@@ -45,6 +45,7 @@ class LayoutRole(_Enum):
     FROZEN_PANEL = "frozen_panel"
     OBJECT_FRAME = "object_frame"
     RESERVED_SLOT = "reserved_slot"
+    VACANT_SLOT = "vacant_slot"
     TITLE = "title"
     SUBTITLE = "subtitle"
     CAPTION = "caption"
@@ -59,6 +60,7 @@ class GridCellState(_Enum):
     EMPTY = "empty"
     FILLED = "filled"
     RESERVED = "reserved"
+    VACANT = "vacant"
     COVERED = "covered"
 
 class PaintRole(_Enum):

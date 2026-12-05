@@ -13,10 +13,13 @@ use crate::{Canvas, Error, Output, Plot, Result};
 /// A source accepted by final composition. Native declarations, retained
 /// native outputs and sealed local images all retain their actual content.
 #[derive(Clone)]
-pub struct CompositionSource(Source);
+pub struct CompositionSource(
+    pub(crate) Source,
+    pub(crate) Option<crate::data::DataSourceInfo>,
+);
 
 #[derive(Clone)]
-enum Source {
+pub(crate) enum Source {
     Plot(Box<PlotDescription>),
     Canvas(Box<Canvas>),
     Text(TextPanel),
@@ -25,17 +28,17 @@ enum Source {
 
 impl<K: crate::kind::Marker> From<Plot<K>> for CompositionSource {
     fn from(plot: Plot<K>) -> Self {
-        Self(Source::Plot(Box::new(plot.into_description())))
+        Self(Source::Plot(Box::new(plot.into_description())), None)
     }
 }
 impl<K: crate::kind::Marker> From<&Plot<K>> for CompositionSource {
     fn from(plot: &Plot<K>) -> Self {
-        Self(Source::Plot(Box::new(plot.description().clone())))
+        Self(Source::Plot(Box::new(plot.description().clone())), None)
     }
 }
 impl From<Canvas> for CompositionSource {
     fn from(canvas: Canvas) -> Self {
-        Self(Source::Canvas(Box::new(canvas)))
+        Self(Source::Canvas(Box::new(canvas)), None)
     }
 }
 impl From<&Canvas> for CompositionSource {
@@ -45,7 +48,7 @@ impl From<&Canvas> for CompositionSource {
 }
 impl From<TextPanel> for CompositionSource {
     fn from(text: TextPanel) -> Self {
-        Self(Source::Text(text))
+        Self(Source::Text(text), None)
     }
 }
 impl From<&TextPanel> for CompositionSource {
@@ -55,7 +58,7 @@ impl From<&TextPanel> for CompositionSource {
 }
 impl From<Output> for CompositionSource {
     fn from(output: Output) -> Self {
-        Self(Source::Fixed(FixedSource::Frozen(output)))
+        Self(Source::Fixed(FixedSource::Frozen(output)), None)
     }
 }
 impl From<&Output> for CompositionSource {
@@ -65,7 +68,7 @@ impl From<&Output> for CompositionSource {
 }
 impl From<ImageAsset> for CompositionSource {
     fn from(asset: ImageAsset) -> Self {
-        Self(Source::Fixed(FixedSource::Image(asset)))
+        Self(Source::Fixed(FixedSource::Image(asset)), None)
     }
 }
 impl From<&ImageAsset> for CompositionSource {
@@ -140,7 +143,7 @@ impl CompositionSource {
 }
 
 #[derive(Clone)]
-enum Target {
+pub(super) enum Target {
     At(PlacePoint),
     Box(BoxTarget),
 }
@@ -151,18 +154,18 @@ enum Target {
 #[derive(Clone)]
 #[must_use]
 pub struct Placement {
-    source: CompositionSource,
-    target: Target,
-    fit: Option<ObjectFit>,
-    position: Option<ObjectPosition>,
-    anchor: Option<Anchor>,
-    requested: [Option<f64>; 2],
-    rendering: Option<ImageRendering>,
-    boundary: Option<BoundaryRef>,
+    pub(super) source: CompositionSource,
+    pub(super) target: Target,
+    pub(super) fit: Option<ObjectFit>,
+    pub(super) position: Option<ObjectPosition>,
+    pub(super) anchor: Option<Anchor>,
+    pub(super) requested: [Option<f64>; 2],
+    pub(super) rendering: Option<ImageRendering>,
+    pub(super) boundary: Option<BoundaryRef>,
 }
 
 impl Placement {
-    fn new(source: CompositionSource, target: Target) -> Self {
+    pub(super) fn new(source: CompositionSource, target: Target) -> Self {
         Self {
             source,
             target,

@@ -33,6 +33,12 @@ pub enum BindingValueType {
     FacetCells,
     /// An ordered collection of numeric variables.
     NumericVariables,
+    /// A sealed image asset.
+    Asset,
+    /// An existing frozen native output.
+    Frozen,
+    /// An editable native content snapshot.
+    Native,
 }
 
 /// A real role and the relationship its shape bears to other input roles.
@@ -80,6 +86,45 @@ impl BindingRequirement {
     /// Named, shared dimensions, without old observation counts.
     pub fn shape(&self) -> &[String] {
         &self.shape
+    }
+
+    pub(crate) fn content_role(
+        item: &Item,
+        role: String,
+        value_type: BindingValueType,
+        fallback: Option<&str>,
+    ) -> Result<Self> {
+        let reference =
+            DataReference::read(item, fallback).map_err(|error| error.with_prefix(&role))?;
+        if reference.scope.is_some() || reference.verbatim_label || reference.value_name.is_some() {
+            return Err(invalid(
+                "content bindings do not have vector names or scopes",
+            ));
+        }
+        if !matches!(
+            reference.selector,
+            BindingSelector::Whole | BindingSelector::Key(_) | BindingSelector::Index(_)
+        ) {
+            return Err(invalid(
+                "content bindings must select one complete content object",
+            ));
+        }
+        Ok(Self {
+            role,
+            reference,
+            value_type,
+            shape: Vec::new(),
+            upstream: Vec::new(),
+        })
+    }
+
+    pub(crate) fn content(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<crate::composition::CompositionSource> {
+        resolver
+            .content(&self.reference, self.value_type)
+            .map_err(|error| self.context(error))
     }
 
     pub(crate) fn numeric(&self, resolver: &mut Resolver<'_>) -> Result<crate::NumericValues> {

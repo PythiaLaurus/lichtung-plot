@@ -63,6 +63,18 @@ impl Recipe {
             resolver.reserve_tokens(&requirements)?;
             return blueprint.build(&mut resolver);
         }
+        if let Some(canvas) = self.document.get("canvas") {
+            let mut requirements = Vec::new();
+            let blueprint = crate::canvas::recipe::Blueprint::read(
+                canvas,
+                "canvas",
+                registry.default.as_deref(),
+                &mut requirements,
+            )?;
+            let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+            resolver.reserve_tokens(&requirements)?;
+            return blueprint.build(&mut resolver).map(RecipeFigure::Canvas);
+        }
         self.theme().map(Box::new).map(RecipeFigure::Theme)
     }
 
@@ -218,13 +230,13 @@ impl Recipe {
 
     pub(super) fn document_for_path(&self, path: &Path) -> Result<DocumentMut> {
         let mut document = self.document.clone();
-        if let Some(bindings) = document.get("bindings") {
-            let mut registry = Registry::read(Some(bindings))?;
-            let destination = std::path::absolute(path)?;
-            let new_base = destination
-                .parent()
-                .ok_or_else(|| invalid("recipe path has no directory"))?;
-            if new_base != self.base {
+        let destination = std::path::absolute(path)?;
+        let new_base = destination
+            .parent()
+            .ok_or_else(|| invalid("recipe path has no directory"))?;
+        if new_base != self.base {
+            if let Some(bindings) = document.get("bindings") {
+                let mut registry = Registry::read(Some(bindings))?;
                 for (_, source) in &mut registry.entries {
                     if let Some(source) = source {
                         source.rebase(&self.base);
@@ -232,6 +244,9 @@ impl Recipe {
                 }
                 document = self.explicit_document()?;
                 document["bindings"] = Item::Table(registry.encode());
+            }
+            if let Some(canvas) = document.get_mut("canvas") {
+                rebase_canvas_assets(canvas, &self.base)?;
             }
         }
         Ok(document)
@@ -249,7 +264,10 @@ impl Recipe {
         document: &DocumentMut,
     ) -> Result<(Vec<BindingInfo>, Vec<RecipeWarning>)> {
         let root = document.as_item();
-        let fields = table(root, &["recipe_version", "theme", "plot", "bindings"])?;
+        let fields = table(
+            root,
+            &["recipe_version", "theme", "plot", "canvas", "bindings"],
+        )?;
         let version = fields
             .get("recipe_version")
             .and_then(Item::as_str)
@@ -262,6 +280,11 @@ impl Recipe {
         if let Some(theme) = fields.get("theme") {
             Theme::decode(theme, None).map_err(|error| error.with_prefix("theme"))?;
         }
+        if fields.contains_key("plot") && fields.contains_key("canvas") {
+            return Err(invalid(
+                "recipe cannot contain both a Plot and a Canvas root",
+            ));
+        }
         let registry = Registry::read(fields.get("bindings"))?;
         let mut requirements = Vec::new();
         if let Some(plot) = fields.get("plot") {
@@ -271,9 +294,16 @@ impl Recipe {
                 registry.default.as_deref(),
                 &mut requirements,
             )?;
+        } else if let Some(canvas) = fields.get("canvas") {
+            crate::canvas::recipe::Blueprint::read(
+                canvas,
+                "canvas",
+                registry.default.as_deref(),
+                &mut requirements,
+            )?;
         } else if !fields.contains_key("theme") {
             return Err(invalid(
-                "recipe requires a native plot or independent theme",
+                "recipe requires a native Plot, Canvas or independent theme",
             ));
         }
         let mut bindings: Vec<_> = registry
@@ -334,13 +364,47 @@ impl Recipe {
     pub(crate) fn from_plot(description: &crate::builder::PlotDescription) -> Result<Self> {
         let mut context = Capture::new();
         let plot = description.capture_recipe(&mut context, "plot")?;
-        let Value::InlineTable(plot) = plot else {
-            unreachable!("native plot declaration")
+        Self::from_capture("plot", plot, context)
+    }
+
+    pub(crate) fn from_capture(root: &str, value: Value, mut context: Capture) -> Result<Self> {
+        let Value::InlineTable(value) = value else {
+            unreachable!("native root declaration")
         };
         let mut document = DocumentMut::new();
         document["recipe_version"] = toml_edit::value(RECIPE_VERSION);
         document["bindings"] = Item::Table(context.bindings());
-        document["plot"] = Item::Table(section(plot));
+        document[root] = Item::Table(section(value));
+        let (bindings, _) = Self::inventory(&document)?;
+        let names = context.final_names();
+        if names.iter().any(|(old, new)| old != new) {
+            let lookup: std::collections::HashMap<_, _> = names
+                .iter()
+                .map(|(old, new)| (old.as_str(), new.as_str()))
+                .collect();
+            for binding in &bindings {
+                let name = lookup[binding.name()];
+                for requirement in binding
+                    .requirements
+                    .iter()
+                    .filter(|requirement| requirement.is_direct())
+                {
+                    if name != binding.name() {
+                        let mut reference = requirement.reference.clone();
+                        name.clone_into(&mut reference.binding);
+                        set_reference(&mut document, &requirement.role, reference.encode())?;
+                    }
+                }
+            }
+            let mut fields = toml_edit::Table::new();
+            for (_, name) in &names {
+                fields.insert(name, Item::Table(toml_edit::Table::new()));
+            }
+            document["bindings"] = Item::Table(fields);
+            for warning in &mut context.warnings {
+                warning.binding = lookup[warning.binding.as_str()].to_owned();
+            }
+        }
         let (bindings, _) = Self::inventory(&document)?;
         Ok(Self {
             document,
@@ -349,6 +413,42 @@ impl Recipe {
             warnings: context.warnings,
         })
     }
+}
+
+fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
+    if let Some(panels) = item
+        .as_table_like_mut()
+        .and_then(|fields| fields.get_mut("panels"))
+    {
+        let count = panels
+            .as_array()
+            .map(toml_edit::Array::len)
+            .or_else(|| {
+                panels
+                    .as_array_of_tables()
+                    .map(toml_edit::ArrayOfTables::len)
+            })
+            .ok_or_else(|| invalid("expected an ordered panel list"))?;
+        for index in 0..count {
+            let panel = panels
+                .get_mut(index)
+                .and_then(Item::as_table_like_mut)
+                .ok_or_else(|| invalid("invalid panel declaration"))?;
+            if let Some(asset) = panel.get_mut("asset") {
+                if let Some(path) = asset.as_str() {
+                    let path = super::source::rebase(Path::new(path), base);
+                    *asset = toml_edit::value(
+                        path.to_str()
+                            .ok_or_else(|| invalid("asset path requires Unicode"))?,
+                    );
+                }
+            }
+            if let Some(canvas) = panel.get_mut("canvas") {
+                rebase_canvas_assets(canvas, base)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn add_indirect_requirements(bindings: &mut [BindingInfo]) -> Result<()> {

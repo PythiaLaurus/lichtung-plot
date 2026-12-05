@@ -44,6 +44,7 @@ mod dependencies;
 mod placement;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
+pub(crate) mod recipe;
 mod report;
 mod sizing;
 pub(crate) use sizing::HeightMeasurements;
@@ -622,10 +623,13 @@ impl Canvas {
         let mut bands = Vec::new();
         let mut row = 0;
         while row < self.rows {
+            let mut complete = true;
             let first = self
                 .placements
                 .anchor(row, 0)
-                .filter(|&index| self.placements.plot(index).is_some())
+                .filter(|&index| {
+                    self.placements.plot(index).is_some() || self.placements.vacant(index)
+                })
                 .ok_or_else(|| {
                     Error::Data("shared category band requires a first-column Plot owner".into())
                 })?;
@@ -641,7 +645,9 @@ impl Canvas {
                 let index = self
                     .placements
                     .anchor(row, column)
-                    .filter(|&index| self.placements.plot(index).is_some())
+                    .filter(|&index| {
+                        self.placements.plot(index).is_some() || self.placements.vacant(index)
+                    })
                     .ok_or_else(|| {
                         Error::Data(
                             "shared category band requires Plot peers across every column".into(),
@@ -655,10 +661,13 @@ impl Canvas {
                 }
                 crate::data::source::reserve_source(&mut members, 1)?;
                 members.push(index);
+                complete &= !self.placements.vacant(index);
                 column += footprint.column_span;
             }
-            crate::data::source::reserve_source(&mut bands, 1)?;
-            bands.push(members);
+            if complete {
+                crate::data::source::reserve_source(&mut bands, 1)?;
+                bands.push(members);
+            }
             row += band.row_span;
         }
         Ok(bands)
@@ -1192,6 +1201,9 @@ impl Canvas {
             for &index in group {
                 self.placements
                     .anchor_index(index / self.columns, index % self.columns)?;
+                if self.placements.vacant(index) {
+                    continue;
+                }
                 let plot = self.placements.plot(index).ok_or_else(|| {
                     Error::Data(
                         format!("canvas x-range group references unconfigured panel {index}")
@@ -1226,6 +1238,11 @@ impl Canvas {
                 }
             }
         }
+        self.validate_row_titles()?;
+        Ok(bands)
+    }
+
+    fn validate_row_titles(&self) -> Result<(), Error> {
         for title in &self.row_titles {
             for index in 0..self.placements.len() {
                 let Some(footprint) = self.placements.footprint(index) else {
@@ -1252,7 +1269,7 @@ impl Canvas {
                 }
             }
         }
-        Ok(bands)
+        Ok(())
     }
 
     fn prepare_continuous_shared_guide(
@@ -1662,15 +1679,21 @@ impl Canvas {
                 .filter(|(_, anchor)| anchor.is_some())
                 .map(|(index, _)| Ok(GridSlot(index))),
         )?;
-        let range_groups =
+        let mut range_groups =
             crate::data::source::collect_source(self.x_range_groups.iter().map(|group| {
-                crate::data::source::collect_source(group.iter().map(|&index| {
-                    let Some(CanvasAnchor::Plot(id)) = &slots[index] else {
-                        unreachable!("validated Canvas range group")
-                    };
-                    Ok(id.clone())
-                }))
+                crate::data::source::collect_source(
+                    group
+                        .iter()
+                        .filter(|&&index| !self.placements.vacant(index))
+                        .map(|&index| {
+                            let Some(CanvasAnchor::Plot(id)) = &slots[index] else {
+                                unreachable!("validated Canvas range group")
+                            };
+                            Ok(id.clone())
+                        }),
+                )
             }))?;
+        range_groups.retain(|group: &Vec<_>| !group.is_empty());
         let composition = PreparedComposition::Canvas(PreparedCanvasTopology {
             slots,
             producers,
@@ -1778,6 +1801,65 @@ impl Canvas {
         self.root_size = request;
     }
 
+    fn prepare_registrations<'src>(
+        &'src self,
+        stage: &mut crate::layout::kernel::PreparedStage<'_>,
+        appearances: Vec<Option<ResolvedTheme>>,
+    ) -> Result<
+        (
+            crate::orchestrator::registration::PlotRegistryBuilder<'src>,
+            PreparedCanvasTopology,
+            Option<Arc<PreparedGuide>>,
+        ),
+        Error,
+    > {
+        let (mut registry, topology) = self.prepare_interiors(stage, appearances)?;
+        let slots = &topology.slots;
+        self.prepare_color_domains(&mut registry, slots)?;
+        let operation = stage.operation();
+        let continuous = self.prepare_continuous_shared_guide(&registry, slots, &operation)?;
+        if let Some(descriptor) = &continuous {
+            self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
+        }
+        let shared_guide = self.prepare_discrete_guides(&mut registry, slots, &operation)?;
+        Ok((registry, topology, shared_guide))
+    }
+
+    pub(crate) fn check_recipe_science(&self) -> crate::Result<()> {
+        self.root_size.validate()?;
+        let (_, appearances) = resolve_appearances(
+            self.get_theme().or(self.get_default_theme()),
+            &self.placements,
+            &self.guide_text_layouts,
+        )?;
+        if self.placements.slots().next().is_some() {
+            self.validate_structure()?;
+            crate::layout::kernel::prepare_only(|stage| {
+                self.prepare_registrations(stage, appearances)?.0.finish()?;
+                Ok(())
+            })?;
+        }
+        let fallback = Theme::publication();
+        let parent = self
+            .get_theme()
+            .or(self.get_default_theme())
+            .unwrap_or(&fallback);
+        for placement in self.slot_placements.iter() {
+            let (row, column) = placement.slot_borrow()?;
+            if self
+                .placements
+                .reservation(row * self.columns + column)
+                .is_none()
+            {
+                return Err(Error::Data(
+                    "floating placement requires an actual reservation".into(),
+                ));
+            }
+            placement.check_recipe_science(Some(parent))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_root<'src>(
         &'src self,
         stage: &mut crate::layout::kernel::PreparedStage<'_>,
@@ -1790,15 +1872,10 @@ impl Canvas {
         let text = crate::text::TextService::default();
         let request = crate::text::TextRequestContext::new(&root_appearance, &text);
         let bands = self.validate_structure()?;
-        let (mut registry, mut topology) = self.prepare_interiors(stage, appearances)?;
+        let (registry, mut topology, shared_guide) =
+            self.prepare_registrations(stage, appearances)?;
         let slots = &topology.slots;
-        self.prepare_color_domains(&mut registry, slots)?;
         let operation = stage.operation();
-        let continuous = self.prepare_continuous_shared_guide(&registry, slots, &operation)?;
-        if let Some(descriptor) = &continuous {
-            self.install_shared_continuous_domain(&mut registry, slots, descriptor)?;
-        }
-        let shared_guide = self.prepare_discrete_guides(&mut registry, slots, &operation)?;
         let plots = registry.finish()?;
         let scientific_results =
             crate::orchestrator::science::collect(RootSource::Canvas(self), &plots, &operation)?;

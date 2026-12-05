@@ -39,6 +39,16 @@ use codec::{invalid, Codec};
 /// do not depend on the package's patch version.
 pub const RECIPE_VERSION: &str = "0.3.0";
 
+/// The authored range of a Canvas recipe.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CanvasRecipeScope {
+    /// Complete editable content and composition.
+    #[default]
+    Full,
+    /// The actual fillable grid and independent reservations.
+    Layout,
+}
+
 /// One independent, validated native declaration document.
 ///
 /// A Recipe retains the authored TOML rather than a rendered image. Reading

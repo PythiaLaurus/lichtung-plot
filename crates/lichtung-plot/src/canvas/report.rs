@@ -39,7 +39,8 @@ impl Canvas {
                 .map(|owner| (owner / self.columns, owner % self.columns));
             let state = match &slot {
                 Some(slot) if slot.is_filled() => GridCellState::Filled,
-                Some(_) => GridCellState::Reserved,
+                Some(slot) if slot.reservation().is_some() => GridCellState::Reserved,
+                Some(_) => GridCellState::Vacant,
                 None if anchor.is_some() => GridCellState::Covered,
                 None => GridCellState::Empty,
             };
@@ -57,10 +58,14 @@ impl Canvas {
             let owner = PanelPath::root().panel(row, column);
             let allocated = Rect::from_panel(allocation, root_height)?;
             let mut node = match state {
-                GridCellState::Reserved => {
+                GridCellState::Reserved | GridCellState::Vacant => {
                     let mut node = LayoutNode::new(
                         owner,
-                        LayoutRole::ReservedSlot,
+                        if state == GridCellState::Reserved {
+                            LayoutRole::ReservedSlot
+                        } else {
+                            LayoutRole::VacantSlot
+                        },
                         allocated,
                         Some(RectRef::slot(row, column)),
                     );

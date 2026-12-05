@@ -93,8 +93,8 @@ impl PyBindingRequirement {
     #[getter]
     fn value_type(&self) -> &'static str {
         use lichtung_plot::recipe::BindingValueType::{
-            Boolean, Category, EstimateStatus, FacetCells, Key, Numeric, NumericVariables,
-            RecordId, SignificanceMarks, SignificanceTargets,
+            Asset, Boolean, Category, EstimateStatus, FacetCells, Frozen, Key, Native, Numeric,
+            NumericVariables, RecordId, SignificanceMarks, SignificanceTargets,
         };
         match self.native.value_type() {
             Numeric => "numeric",
@@ -107,6 +107,9 @@ impl PyBindingRequirement {
             RecordId => "record_id",
             EstimateStatus => "estimate_status",
             NumericVariables => "numeric_variables",
+            Asset => "asset",
+            Frozen => "frozen",
+            Native => "native",
             _ => unreachable!("current native value requirements"),
         }
     }
@@ -204,6 +207,17 @@ impl PyRecipe {
     }
 }
 
+pub(crate) fn canvas_scope(scope: &str) -> PyResult<lichtung_plot::recipe::CanvasRecipeScope> {
+    use lichtung_plot::recipe::CanvasRecipeScope;
+    match scope {
+        "full" => Ok(CanvasRecipeScope::Full),
+        "layout" => Ok(CanvasRecipeScope::Layout),
+        _ => Err(crate::data_error(format!(
+            "unknown Canvas recipe scope {scope:?}"
+        ))),
+    }
+}
+
 #[pymethods]
 impl PyRecipe {
     /// Read a real local TOML declaration file.
@@ -243,6 +257,9 @@ impl PyRecipe {
         match figure {
             RecipeFigure::Theme(theme) => {
                 Ok(Py::new(slf.py(), PyTheme { native: *theme })?.into_any())
+            }
+            RecipeFigure::Canvas(canvas) => {
+                crate::owner::PyCanvasOwner::from_recipe(slf.py(), canvas)
             }
             figure => crate::owner::PyPlotOwner::from_recipe(slf.py(), figure),
         }

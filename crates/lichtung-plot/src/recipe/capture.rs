@@ -17,6 +17,7 @@ use super::{
 pub(crate) struct Capture {
     groups: Vec<Group>,
     names: Vec<String>,
+    explicit_names: Vec<(String, String)>,
     prefix: String,
     table_base: Option<String>,
     collection: Option<DataSourceInfo>,
@@ -25,6 +26,7 @@ pub(crate) struct Capture {
 
 struct Group {
     name: String,
+    owner: String,
     sources: Vec<Captured>,
 }
 
@@ -170,11 +172,24 @@ impl Capture {
         Self {
             groups: Vec::new(),
             names: Vec::new(),
+            explicit_names: Vec::new(),
             prefix: String::new(),
             table_base: None,
             collection: None,
             warnings: Vec::new(),
         }
+    }
+
+    pub(crate) fn owner<T>(
+        &mut self,
+        owner: &str,
+        call: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let prefix = format!("{}{owner}_", self.prefix);
+        let previous = std::mem::replace(&mut self.prefix, prefix);
+        let result = call(self);
+        self.prefix = previous;
+        result
     }
 
     pub(crate) fn table_group<T>(
@@ -207,6 +222,16 @@ impl Capture {
             // compatible fields there, before considering older snapshots.
             for same_batch in [true, false] {
                 'groups: for group in self.groups.iter_mut().rev() {
+                    if group.owner != self.prefix
+                        && !source.binding_name().is_some_and(|name| {
+                            group.sources.iter().any(|previous| {
+                                previous.source.binding_name() == Some(name)
+                                    && source.reference().same_source(previous.source.reference())
+                            })
+                        })
+                    {
+                        continue;
+                    }
                     if group
                         .sources
                         .iter()
@@ -231,13 +256,49 @@ impl Capture {
                 .unwrap_or("data")
                 .to_owned();
             let name = self.name(&base);
+            if let Some(explicit) = source.binding_name() {
+                self.explicit_names
+                    .push((name.clone(), explicit.to_owned()));
+            }
             self.groups.push(Group {
                 name: name.clone(),
+                owner: self.prefix.clone(),
                 sources: vec![capture],
             });
             return Ok(name);
         }
         Ok(self.name(role))
+    }
+
+    pub(crate) fn content_reference(
+        &mut self,
+        source: &DataSourceInfo,
+        role: &str,
+        path: &str,
+    ) -> Result<Value> {
+        let binding = self.group(
+            Captured {
+                source: source.clone(),
+                columns: Vec::new(),
+            },
+            role,
+        )?;
+        let selector = source.selector().cloned().unwrap_or(BindingSelector::Whole);
+        if selector_pending(&selector) {
+            self.warnings.push(RecipeWarning::new(
+                path,
+                &binding,
+                "original key cannot be serialized",
+            ));
+        }
+        Ok(DataReference {
+            binding,
+            selector,
+            value_name: None,
+            verbatim_label: false,
+            scope: None,
+        }
+        .encode())
     }
 
     fn reference(
@@ -626,6 +687,38 @@ impl Capture {
         )
     }
 
+    pub(crate) fn final_names(&self) -> Vec<(String, String)> {
+        use std::collections::{HashMap, HashSet};
+        let mut counts = HashMap::new();
+        for (_, name) in &self.explicit_names {
+            *counts.entry(name.as_str()).or_insert(0_usize) += 1;
+        }
+        let preferred: HashMap<_, _> = self
+            .explicit_names
+            .iter()
+            .filter(|(_, name)| counts[name.as_str()] == 1)
+            .map(|(provisional, name)| (provisional.as_str(), name.as_str()))
+            .collect();
+        let mut used: HashSet<String> = preferred.values().map(|name| (*name).to_owned()).collect();
+        self.names
+            .iter()
+            .map(|current| {
+                let assigned = if let Some(name) = preferred.get(current.as_str()) {
+                    (*name).to_owned()
+                } else {
+                    let mut candidate = current.clone();
+                    let mut ordinal = 2;
+                    while !used.insert(candidate.clone()) {
+                        candidate = format!("{current}_{ordinal}");
+                        ordinal += 1;
+                    }
+                    candidate
+                };
+                (current.clone(), assigned)
+            })
+            .collect()
+    }
+
     pub(crate) fn bindings(&self) -> toml_edit::Table {
         let mut table = toml_edit::Table::new();
         for name in &self.names {
@@ -672,6 +765,11 @@ fn compatible(left: &Captured, right: &Captured) -> Result<bool> {
         return Ok(false);
     }
     let same_capture = a.reference() == b.reference();
+    if left.columns.is_empty() || right.columns.is_empty() {
+        return Ok(same_capture
+            && (a.selector() != b.selector()
+                || (left.columns.is_empty() && right.columns.is_empty())));
+    }
     let (Some(a_indices), Some(b_indices)) = (a.selected_indices(), b.selected_indices()) else {
         if !same_capture {
             return Ok(false);

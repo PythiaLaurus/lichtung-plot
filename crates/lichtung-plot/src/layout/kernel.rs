@@ -657,7 +657,7 @@ impl RootRequest {
         self.assigned_size()?.dimensions()
     }
 
-    fn validate(self) -> Result<(), Error> {
+    pub(crate) fn validate(self) -> Result<(), Error> {
         if let Some(size) = self.exact_size() {
             size.dimensions()?;
         } else {
@@ -766,6 +766,18 @@ pub(crate) fn root_dimension(value: f64) -> Result<u32, Error> {
                 "natural root dimension is not representable as positive CSS pixels".into(),
             )
         })
+}
+
+pub(crate) fn prepare_only<T>(
+    prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<T, Error>,
+) -> Result<T, Error> {
+    crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
+    let mut resources = crate::font::canonical::OperationContext::new();
+    let mut reservations = ReservationDriver::new();
+    prepare(&mut PreparedStage {
+        resources: &mut resources,
+        reservations: &mut reservations,
+    })
 }
 
 /// Prepare once, coordinate at most eight complete rounds, then freeze once.

@@ -555,6 +555,11 @@ impl Blueprint {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<RecipeFigure> {
+        self.build_description(resolver)
+            .map(RecipeFigure::from_description)
+    }
+
+    pub(crate) fn build_description(self, resolver: &mut Resolver<'_>) -> Result<PlotDescription> {
         resolver.begin_plot();
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
         (self.configure)(&mut description, resolver)?;
@@ -562,11 +567,11 @@ impl Blueprint {
         payload.labels = std::mem::take(&mut payload.labels)
             .with_captured_aliases_from(&resolver.take_captured_labels());
         description.validate_configuration(self.kind)?;
-        Ok(RecipeFigure::from_description(description))
+        Ok(description)
     }
 }
 
-fn read_labels(
+pub(crate) fn read_labels(
     item: &Item,
     path: &str,
     fallback: Option<&str>,
@@ -656,7 +661,7 @@ fn read_labels(
     Ok((labels, rows))
 }
 
-fn encode_labels(
+pub(crate) fn encode_labels(
     labels: &crate::formatting::Labels,
     context: &mut Capture,
     path: &str,

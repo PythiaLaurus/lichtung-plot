@@ -166,6 +166,7 @@ fn layout_role(py: Python<'_>, role: LayoutRole) -> PyResult<Py<PyAny>> {
         LayoutRole::FrozenPanel => "frozen_panel",
         LayoutRole::ObjectFrame => "object_frame",
         LayoutRole::ReservedSlot => "reserved_slot",
+        LayoutRole::VacantSlot => "vacant_slot",
         LayoutRole::Title => "title",
         LayoutRole::Subtitle => "subtitle",
         LayoutRole::Caption => "caption",
@@ -299,6 +300,7 @@ impl PyGridCellReport {
             GridCellState::Empty => "empty",
             GridCellState::Filled => "filled",
             GridCellState::Reserved => "reserved",
+            GridCellState::Vacant => "vacant",
             GridCellState::Covered => "covered",
             _ => return Err(PyTypeError::new_err("unsupported native grid cell state")),
         };
