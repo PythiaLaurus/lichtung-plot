@@ -24,7 +24,7 @@ use crate::font::canonical::{FrozenFontRegistry, ShapingDirection};
 #[cfg(test)]
 use crate::font::canonical::{PreparedFontEnvironment, SealedTextVerifier};
 use crate::layout::{PixelRect, ResolvedTextPlan};
-use crate::spec::{PngCompression, PngOptions, PngSizing};
+use crate::spec::{PngCompression, PngSizing};
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -495,8 +495,6 @@ impl FinalizedSvgOutput {
 pub(crate) enum SvgOutlinePlan {
     Ready(SvgOutlineSource),
     Composed(crate::composition::FrozenComposition),
-    #[cfg(test)]
-    Failed(String),
 }
 
 impl SvgOutlinePlan {
@@ -504,8 +502,6 @@ impl SvgOutlinePlan {
         let source = match self {
             Self::Ready(source) => source,
             Self::Composed(plan) => return plan.validate_preserve_text(),
-            #[cfg(test)]
-            Self::Failed(_) => return Ok(()),
         };
         for replacement in &source.replacements {
             if let ReplacementKind::Fixed { content, .. } = &replacement.kind {
@@ -522,8 +518,6 @@ impl SvgOutlinePlan {
         let source = match self {
             Self::Ready(source) => source,
             Self::Composed(plan) => return plan.font_substitutions(output),
-            #[cfg(test)]
-            Self::Failed(_) => return,
         };
         for replacement in &source.replacements {
             if let ReplacementKind::Fixed { content, .. } = &replacement.kind {
@@ -580,8 +574,6 @@ impl SvgOutlinePlan {
         let source = match self {
             Self::Ready(source) => source,
             Self::Composed(plan) => return composition::emit_composition(output, size, plan, true),
-            #[cfg(test)]
-            Self::Failed(error) => return Err(Error::Render(error.clone().into())),
         };
         emit_svg_header(output, size)
             .map_err(|_| Error::Render("outlined SVG header emission failed".into()))?;
@@ -618,8 +610,6 @@ impl SvgOutlinePlan {
         match self {
             Self::Ready(source) => source.replacements.len(),
             Self::Composed(plan) => plan.placements.len(),
-            #[cfg(test)]
-            Self::Failed(_) => 0,
         }
     }
 }
@@ -1130,12 +1120,12 @@ impl fmt::Display for SvgPaint {
     }
 }
 
-/// Rasterize one finalized path-only SVG scene with explicit export options.
-pub(crate) fn rasterize_svg_bytes_to_png(
+/// Sample one finalized path-only scene, without an intermediate PNG.
+pub(crate) fn rasterize_svg_bytes(
     svg_data: &[u8],
     plan: PngTargetPlan,
-    png_options: &PngOptions,
-) -> Result<Vec<u8>, Error> {
+    options: &crate::output::PixelOptions,
+) -> Result<crate::output::PixelBuffer, Error> {
     crate::scene::validate_png_parser_bytes(svg_data.len())?;
     if contains_svg_text(svg_data) {
         return Err(Error::Render(
@@ -1161,13 +1151,18 @@ pub(crate) fn rasterize_svg_bytes_to_png(
     }
     let transform = png_transform(source_size, plan.target_size);
 
-    let samples = super::raster::render(&scene, transform, plan.target_size)?;
-    encode_png(
-        &samples,
-        plan.target_size,
-        png_options.compression,
-        plan.dpi,
-    )
+    let samples = super::raster::render(&scene, transform, plan.target_size, options)?;
+    Ok(crate::output::PixelBuffer::new(
+        samples,
+        plan.target_size.width(),
+        plan.target_size.height(),
+        options.format.unwrap_or_default(),
+        options.row_order.unwrap_or_default(),
+        match options.sizing {
+            Some(PngSizing::Dpi(dpi)) => Some(dpi),
+            _ => None,
+        },
+    ))
 }
 
 fn contains_svg_text(svg_data: &[u8]) -> bool {
@@ -1180,34 +1175,51 @@ fn contains_svg_text(svg_data: &[u8]) -> bool {
 pub(crate) struct PngTargetPlan {
     source: crate::layout::RootSize,
     target_size: resvg::tiny_skia::IntSize,
-    dpi: Option<u32>,
 }
 
 impl PngTargetPlan {
-    pub(crate) fn new(
+    pub(crate) fn new(source: crate::layout::RootSize, sizing: PngSizing) -> Result<Self, Error> {
+        #[cfg(test)]
+        PNG_TARGET_PLAN_CALLS.with(|calls| calls.set(calls.get() + 1));
+        validate_png_sizing(sizing)?;
+        let (width, height) = source.raster_dimensions(sizing)?;
+        Self::with_dimensions(source, width, height)
+    }
+
+    pub(crate) fn for_target(
         source: crate::layout::RootSize,
-        options: &PngOptions,
+        dimensions: (u32, u32),
     ) -> Result<Self, Error> {
         #[cfg(test)]
         PNG_TARGET_PLAN_CALLS.with(|calls| calls.set(calls.get() + 1));
-        let (width, height) = source.raster_dimensions(options.sizing)?;
+        let plan = Self::with_dimensions(source, dimensions.0, dimensions.1)?;
+        if !source.supports_raster_dimensions(dimensions.0, dimensions.1)? {
+            return Err(Error::Data("pixel target dimensions cannot be obtained by proportional sampling of this viewport".into()));
+        }
+        Ok(plan)
+    }
+
+    fn with_dimensions(
+        source: crate::layout::RootSize,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, Error> {
         crate::scene::validate_png_target_dimensions(width, height)?;
         let target_size = resvg::tiny_skia::IntSize::from_wh(width, height)
             .ok_or_else(|| Error::Render("computed zero-sized png output".into()))?;
-        let dpi = match options.sizing {
-            PngSizing::Dpi(dpi) => Some(crate::layout::dpi_to_pixels_per_meter(dpi)?),
-            _ => None,
-        };
         Ok(Self {
             source,
             target_size,
-            dpi,
         })
+    }
+
+    pub(crate) fn dimensions(self) -> (u32, u32) {
+        (self.target_size.width(), self.target_size.height())
     }
 }
 
-pub(crate) fn validate_png_options(options: &PngOptions) -> Result<(), Error> {
-    match options.sizing {
+pub(crate) fn validate_png_sizing(sizing: PngSizing) -> Result<(), Error> {
+    match sizing {
         PngSizing::Source => Ok(()),
         PngSizing::Dpi(dpi) => ensure_positive_finite(dpi, "png dpi"),
         PngSizing::Scale(scale) => ensure_positive_finite(scale, "png scale"),
@@ -1292,7 +1304,7 @@ fn png_error(error: png::EncodingError) -> Error {
     }
 }
 
-fn encode_png(
+pub(crate) fn encode_png(
     samples: &[u8],
     size: resvg::tiny_skia::IntSize,
     compression: PngCompression,

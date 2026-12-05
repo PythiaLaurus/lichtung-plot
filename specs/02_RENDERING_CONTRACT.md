@@ -505,6 +505,29 @@ leaves the original Output usable. No SVG text mode or PNG option is stored.
 Chained calls are independent same-scene publications, not one multi-file
 transaction. A failed later publication leaves earlier successes.
 
+`save_with`, `encode` and `write_to` select the same actual device and options
+as the named SVG/PNG terminals. A direct Plot or Canvas call freezes once
+within the publication operation. Output and Composite calls reuse their
+complete frozen scenes. File and stream success return the full Output;
+encoding returns immutable owned bytes. Native SVG bytes and the successful
+outline cache share their allocations across repeated encoded reads.
+
+The omitted PNG sizing state belongs to Format until the receiver resolves
+it. A flat-base Composite defaults to source sampling; a native-base
+Composite, Plot, Canvas and ordinary Output default to 300 DPI. An explicit
+PngOptions value, including its default constructor, retains its explicit
+sizing and compression. Incompatible device options fail before publication.
+
+Stream writes begin only after the complete artifact is derived. Short writes
+advance by the actual accepted count. Interrupted Rust writes are retried;
+a nonempty zero write or a nonblocking None result fails. The renderer does
+not close, seek, truncate or flush an application-owned stream. Failures
+before any transfer preserve the original cause. After a possible transfer,
+OperationFailure records the confirmed byte prefix and whether the failed
+host call may have written more. Original host exceptions remain the cause.
+Retrying a frozen Output uses the same scene with a new or safely reset
+destination.
+
 ## Fonts And Determinism
 
 Native plot text uses only installed system fonts, through typed role stacks.
@@ -561,6 +584,31 @@ Fixed local assets can contribute raster image elements to canonical SVG.
 They use sealed source resources and the fixed sizing rules in the layout contract.
 PDF conversion belongs outside the current SVG/PNG output contract.
 
+### Owned pixel samples and borrowed targets
+
+`pixels()` reads source-sized, top-down, interleaved straight RGBA8 sRGB
+samples directly from the same binary64 compositing pass as PNG. The
+immutable PixelBuffer carries dimensions, stride, color representation,
+row order, and an explicit requested DPI when present. Other supported
+representations are RGB8, premultiplied RGBA8 and premultiplied BGRA8, with
+optional bottom-up rows. RGB8 requires an opaque result or an explicit
+opaque matte. Matte is composed before final byte rounding; alpha is linear.
+The pixels can become an ImageAsset without scientific interpretation.
+In Python an immutable bytes owner supports a shaped read-only memoryview,
+independent of the originating figure and pixel wrapper.
+
+`pixels_into` validates the actual target's dimensions, sample representation,
+nonoverlapping rows, signed byte stride and storage extent before writing.
+If only the target pair is given, it must be attainable by proportional
+sampling with the existing pixel rounding rules. An explicit sizing request
+must yield that exact pair. Supported shaped Python buffers supply their
+actual row strides and channel layout. The active row bytes alone are written.
+Sampling and validation failures leave the target untouched. After writes
+begin, an interrupt or host failure reports PixelTargetIndeterminate;
+all active pixels may require replacement. Row padding and storage beyond
+the logical target are never used for working space. The caller excludes
+concurrent mutation or reallocation of the borrowed storage.
+
 ### Fixed sources and device-local conversion
 
 Import from a file resolves its local SVG drawing resources at the referring
@@ -596,18 +644,21 @@ share the retained foreign-text outlines. Native frozen panels inline their
 actual text or glyph geometry with independent resource identities and source
 viewports. Neither device publication re-prepares the native scientific scene.
 
-### PNG-Local Limits And Ordering
+### Raster-Local Limits And Ordering
 
-Source and target axes are at most 32,768, source and target area at most
-100,000,000 pixels, actual outlined parser input at most 67,108,864 bytes, all inclusive.
-Validate positive finite DPI/scale or positive requested dimensions before
-expensive conversion; then source geometry, rounded-positive target, target
-axes/area and DPI metadata, actual outlined payload bytes, parser/dimension
-agreement, pixmap allocation, rendering and encoding. Check known limits before
-their corresponding allocations/work. Canonical text-byte count is not the
-expanded outlined parser count; check the actual payload before parsing too.
+Actual raster target axes are at most 32,768 and target area at most
+100,000,000 pixels; the outlined parser input is at most 67,108,864 bytes,
+all inclusive. Decoded raster source resources separately obey the limits
+of their real sample storage. A vector viewport is not a source-sized
+raster allocation: a 12000×9000 SVG scene may be sampled at 800×600.
+Validate positive finite sizing and rounded target dimensions, PNG density
+metadata if requested, actual outlined payload bytes, parser/dimension
+agreement, sample allocation, rendering and encoding. Check known limits
+before their corresponding allocations/work. Canonical text-byte count is
+not the expanded outlined parser count; check the actual payload before
+parsing too.
 
-These are PNG-only limits in every root sizing mode. SVG has no hypothetical
+These are local raster limits in every root sizing mode. SVG has no hypothetical
 default-PNG viability test, automatic-only 64 MiB gate or replacement scene-byte
 quota. Checked representation/lengths and fallible first-party buffers still
 apply. Valid SVG can fail a later PNG conversion without invalidating SVG or

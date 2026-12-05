@@ -466,7 +466,20 @@ pub(crate) fn into_python_error(error: Error) -> PyErr {
 
 fn error_object(py: Python<'_>, error: Error) -> PyResult<PyErr> {
     match error {
-        Error::Io(error) => Ok(error.into()),
+        Error::Io(error) => {
+            if error
+                .get_ref()
+                .is_some_and(<dyn std::error::Error + Send + Sync>::is::<PyErr>)
+            {
+                Ok(*error
+                    .into_inner()
+                    .expect("checked Python I/O cause")
+                    .downcast::<PyErr>()
+                    .expect("checked Python error"))
+            } else {
+                Ok(error.into())
+            }
+        }
         Error::Data(diagnostic) => diagnostic_error(py, diagnostic, true),
         Error::Render(diagnostic) => diagnostic_error(py, diagnostic, false),
         Error::Cancelled => Ok(PyErr::from_value(

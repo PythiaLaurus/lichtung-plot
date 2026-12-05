@@ -5,11 +5,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::errors::OperationPhase;
-use crate::operation::{self, OperationOptions};
+use crate::operation::OperationOptions;
 use crate::scene::RenderedScene;
 use crate::{
-    output::{PngCompression, PngOptions, PngSizing},
+    output::{Format, PngCompression, PngOptions, PngSizing},
     Error,
 };
 
@@ -106,7 +105,7 @@ impl Output {
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Self, Error> {
-        operation::run(options, || self.publish_svg(path, false))
+        self.save_with_operation(path, Format::svg(), options)
     }
 
     /// Publish SVG with selectable and searchable text atomically.
@@ -123,25 +122,7 @@ impl Output {
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Self, Error> {
-        operation::run(options, || self.publish_svg(path, true))
-    }
-
-    pub(crate) fn publish_svg(
-        &self,
-        path: impl AsRef<Path>,
-        preserve_text: bool,
-    ) -> Result<Self, Error> {
-        operation::phase(OperationPhase::Write)?;
-        let bytes = if preserve_text {
-            self.scene.validate_preserve_text()?;
-            self.scene.svg_bytes()
-        } else {
-            self.scene.outlined_svg_bytes()?
-        };
-        operation::checkpoint()?;
-        let path = operation::external(|| complete_suffix(path.as_ref(), ".svg"))?;
-        crate::orchestrator::write_atomic(&path, bytes)?;
-        Ok(self.clone())
+        self.save_with_operation(path, Format::svg().preserve_text(true), options)
     }
 
     /// Publish a 300-DPI balanced-compression PNG atomically.
@@ -206,24 +187,11 @@ impl Output {
         options: PngOptions,
         operation: &OperationOptions,
     ) -> Result<Self, Error> {
-        operation::run(operation, || self.publish_png(path, &options))
-    }
-
-    pub(crate) fn publish_png(
-        &self,
-        path: impl AsRef<Path>,
-        options: &PngOptions,
-    ) -> Result<Self, Error> {
-        operation::phase(OperationPhase::Write)?;
-        let bytes = self.scene.png_bytes(options)?;
-        operation::checkpoint()?;
-        let path = operation::external(|| complete_suffix(path.as_ref(), ".png"))?;
-        crate::orchestrator::write_atomic(&path, &bytes)?;
-        Ok(self.clone())
+        self.save_with_operation(path, options, operation)
     }
 }
 
-fn complete_suffix(path: &Path, expected: &str) -> Result<PathBuf, Error> {
+pub(super) fn complete_suffix(path: &Path, expected: &str) -> Result<PathBuf, Error> {
     if path.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

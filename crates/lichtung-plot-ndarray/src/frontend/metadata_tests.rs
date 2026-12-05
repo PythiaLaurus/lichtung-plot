@@ -333,3 +333,27 @@ fn adapter_composition_accepts_the_native_source_directly() {
     assert_eq!((nested.width(), nested.height()), (20., 10.));
     assert!(plot.get_theme().is_none());
 }
+
+#[test]
+fn adapter_publication_retains_source_and_uses_the_native_stream_and_pixels() {
+    use crate::output::{Format, PixelOptions, PixelTarget, PngSizing};
+    let data = array![["A"], ["B"], ["A"]];
+    let x = array![0., 1., 2.];
+    let y = array![2., 3., 1.];
+    let plot = Scatter::from_data(data.view(), x.view(), y.view())
+        .unwrap()
+        .size(600, 420);
+    let svg = plot.encode(Format::svg()).unwrap();
+    let mut stream = Vec::new();
+    plot.write_to(&mut stream, Format::svg()).unwrap();
+    assert_eq!(svg.as_ref(), &stream);
+    let pixels = plot
+        .pixels_with_options(PixelOptions::default().sizing(PngSizing::Width(60)))
+        .unwrap();
+    assert_eq!((pixels.width(), pixels.height()), (60, 42));
+    let mut storage = vec![0; pixels.as_bytes().len()];
+    plot.pixels_into(PixelTarget::rgba8(&mut storage, 60, 42, 240).unwrap())
+        .unwrap();
+    assert_eq!(storage, pixels.as_bytes());
+    plot.hue(0usize).unwrap().preflight().unwrap();
+}

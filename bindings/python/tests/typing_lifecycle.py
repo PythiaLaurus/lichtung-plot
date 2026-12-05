@@ -1,9 +1,11 @@
 """Static contracts for the installed lifecycle package; these functions do not run."""
 
 from typing_extensions import assert_type
+from io import BytesIO
 
 from lichtung_plot import Canvas, Output, Theme, compose, scatter
 from lichtung_plot.composition import Composite, ImageAsset, Placement
+from lichtung_plot.output import PixelBuffer
 from lichtung_plot.plots import Scatter
 from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
 
@@ -58,6 +60,15 @@ def owner_contract(destination: str) -> None:
     assert_type(canvas.panel(0, 1, composite), Canvas)
     assert_type(output.compose([Placement(asset, at=point)]), Composite)
     assert_type(plot.compose(asset, at=(0., 0.)), Composite)
+    assert_type(plot.encode("svg", preserve_text=True), bytes)
+    assert_type(output.save_with(destination, "png", width=480), Output)
+    assert_type(composite.write_to(BytesIO(), "svg"), Output)
+    assert_type(canvas.pixels(), PixelBuffer)
+    pixels = composite.pixels(pixel_format="premultiplied_rgba8")
+    assert_type(pixels.view, memoryview)
+    assert_type(pixels.stride, int)
+    assert_type(output.pixels_into(bytearray(400),width=10,height=10), None)
+    assert_type(ImageAsset.from_pixels(pixels), ImageAsset)
 
     # Scatter must not inherit setters for another scientific capability.
     plot.line_alpha(None)  # type: ignore[attr-defined]

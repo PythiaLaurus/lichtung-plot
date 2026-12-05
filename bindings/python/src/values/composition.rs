@@ -54,6 +54,22 @@ impl PyImageFontSubstitution {
 
 #[pymethods]
 impl PyImageAsset {
+    #[staticmethod]
+    #[pyo3(signature=(pixels,*,cancel=None))]
+    fn from_pixels(
+        pixels: &Bound<'_, crate::output::pixels::PyPixelBuffer>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<Self> {
+        let native = pixels.get().native.clone();
+        crate::callbacks::with_operation(
+            pixels.py(),
+            Vec::new(),
+            None,
+            operation::options(cancel),
+            move |operation| ImageAsset::from_pixels_with_operation(&native, operation),
+        )
+        .map(|native| Self { native })
+    }
     #[pyo3(signature=(asset, **kwargs))]
     fn compose(
         slf: &Bound<'_, Self>,

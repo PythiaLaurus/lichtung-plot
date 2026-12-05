@@ -45,6 +45,7 @@ mod canvas;
 pub(crate) mod composition;
 mod plot;
 mod policy;
+pub(crate) mod publication;
 
 pub(crate) use plot::PyPlotOwner;
 
@@ -126,5 +127,6 @@ fn native_snapshot<T>(native: Option<&Arc<T>>) -> PyResult<Arc<T>> {
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<plot::PyPlotOwner>()?;
     module.add_class::<canvas::PyCanvasOwner>()?;
-    composition::register(module)
+    composition::register(module)?;
+    publication::register(module)
 }

@@ -1,6 +1,5 @@
 //! Canvas captures native configurations, never external Python Plot objects.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::operation::{self, PyCancelToken};
@@ -17,7 +16,7 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use super::{cleared_owner, native_snapshot, policy, NativePlot, PyPlotOwner};
 use crate::callbacks::{self, clone_roots, CallbackRoots};
-use crate::output::{PyOutput, Terminal};
+use crate::output::PyOutput;
 use crate::values::{self, PyLabels, PyTextLayout, PyTheme, TextIntent};
 
 struct PanelRoots {
@@ -210,7 +209,7 @@ impl PyCanvasOwner {
         })
     }
 
-    fn with_snapshot<T: Send>(
+    pub(super) fn with_snapshot<T: Send>(
         slf: &Bound<'_, Self>,
         options: OperationOptions,
         operation: impl FnOnce(&Canvas, &OperationOptions) -> lichtung_plot::Result<T> + Send,
@@ -248,19 +247,6 @@ impl PyCanvasOwner {
                 .map(|root| root.clone_ref(py)),
         );
         Ok((native, pins))
-    }
-
-    fn publish(
-        slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        terminal: Terminal,
-        options: OperationOptions,
-    ) -> PyResult<PyOutput> {
-        let path = path.extract::<PathBuf>()?;
-        Self::with_snapshot(slf, options, move |native, options| {
-            terminal.canvas(native, &path, options)
-        })
-        .map(PyOutput::new)
     }
 }
 
@@ -781,10 +767,10 @@ impl PyCanvasOwner {
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::publish(
-            slf,
+        super::publication::save_format(
+            slf.as_any(),
             path,
-            Terminal::Svg { preserve_text },
+            lichtung_plot::output::Format::svg().preserve_text(preserve_text),
             operation::options(cancel),
         )
     }
@@ -804,10 +790,10 @@ impl PyCanvasOwner {
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::publish(
-            slf,
+        super::publication::save_format(
+            slf.as_any(),
             path,
-            Terminal::png(dpi, width, height, scale, compression)?,
+            crate::output::png_format(dpi, width, height, scale, compression)?,
             operation::options(cancel),
         )
     }
@@ -818,7 +804,12 @@ impl PyCanvasOwner {
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::preview(), operation::options(cancel))
+        super::publication::save_format(
+            slf.as_any(),
+            path,
+            lichtung_plot::output::Format::png().sizing(lichtung_plot::output::PngSizing::Source),
+            operation::options(cancel),
+        )
     }
 
     #[expect(

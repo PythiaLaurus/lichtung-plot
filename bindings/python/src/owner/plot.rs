@@ -1,6 +1,5 @@
 //! Mutable Python Plot handles over one exact-family native configuration.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::operation::{self, PyCancelToken};
@@ -18,7 +17,7 @@ use crate::input::{
     AttachedArgs, BarPointLayerArgs, LinePointLayerArgs, PairwiseArgs, ResultMarksArgs,
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
-use crate::output::{PyOutput, Terminal};
+use crate::output::PyOutput;
 use crate::values::numeric::{PyNumericFormat, PyTickGeneration};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
@@ -330,7 +329,7 @@ impl PyPlotOwner {
         result
     }
 
-    fn with_snapshot<T: Send>(
+    pub(super) fn with_snapshot<T: Send>(
         slf: &Bound<'_, Self>,
         options: OperationOptions,
         operation: impl FnOnce(&NativePlot, &OperationOptions) -> core::Result<T> + Send,
@@ -347,19 +346,6 @@ impl PyPlotOwner {
             options,
             move |options| operation(native.as_ref(), options),
         )
-    }
-
-    fn publish(
-        slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        terminal: Terminal,
-        options: OperationOptions,
-    ) -> PyResult<PyOutput> {
-        let path = path.extract::<PathBuf>()?;
-        Self::with_snapshot(slf, options, move |native, options| {
-            all_families!(call_configs, native, config => terminal.plot(&config.native, &path, options))
-        })
-        .map(PyOutput::new)
     }
 }
 
@@ -2090,7 +2076,7 @@ owner_api! {
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Svg { preserve_text }, operation::options(cancel))
+        super::publication::save_format(slf.as_any(), path, lichtung_plot::output::Format::svg().preserve_text(preserve_text), operation::options(cancel))
     }
 
     #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None))]
@@ -2105,7 +2091,7 @@ owner_api! {
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::png(dpi, width, height, scale, compression)?, operation::options(cancel))
+        super::publication::save_format(slf.as_any(), path, crate::output::png_format(dpi, width, height, scale, compression)?, operation::options(cancel))
     }
 
     #[pyo3(signature = (path, *, cancel = None))]
@@ -2114,7 +2100,7 @@ owner_api! {
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::preview(), operation::options(cancel))
+        super::publication::save_format(slf.as_any(), path, lichtung_plot::output::Format::png().sizing(lichtung_plot::output::PngSizing::Source), operation::options(cancel))
     }
 
     #[expect(

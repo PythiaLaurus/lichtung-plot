@@ -68,6 +68,39 @@ impl Intrinsics {
 }
 
 impl ImageAsset {
+    /// Capture an already colored, immutable sRGB pixel buffer as an image.
+    pub fn from_pixels(
+        pixels: impl std::borrow::Borrow<crate::output::PixelBuffer>,
+    ) -> Result<Self> {
+        Self::from_pixels_with_operation(
+            pixels.borrow(),
+            &crate::operation::OperationOptions::default(),
+        )
+    }
+
+    /// Capture existing pixel samples under this call's operation options.
+    pub fn from_pixels_with_operation(
+        pixels: &crate::output::PixelBuffer,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<Self> {
+        crate::operation::run(options, || {
+            let size = resvg::tiny_skia::IntSize::from_wh(pixels.width(), pixels.height())
+                .expect("admitted raster size");
+            let density = pixels
+                .dpi()
+                .map(crate::layout::dpi_to_pixels_per_meter)
+                .transpose()?;
+            let straight = pixels.straight_rgba()?;
+            let bytes = crate::render::svg_backend::encode_png(
+                &straight,
+                size,
+                crate::output::PngCompression::Balanced,
+                density,
+            )?;
+            Self::read_png(&bytes)
+        })
+    }
+
     /// Read a local PNG or SVG file and seal its actual drawing dependencies.
     pub fn from_path(path: impl AsRef<Path>) -> Result<Self> {
         Self::from_path_with_operation(path, &crate::operation::OperationOptions::default())

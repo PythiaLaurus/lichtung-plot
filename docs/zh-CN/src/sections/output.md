@@ -27,6 +27,35 @@ Python 使用 `svg(path, preserve_text=True)` 保留可选择文字，并通过
 `png(path, scale=1)` 选择互斥的栅格尺寸策略；可选 `compression` 指定压缩预设。
 缺省仍为 300 DPI。
 
+同一个冻结 Output 可独立选择格式和目的地：
+
+```python
+import io
+attachment = out.encode("png", width=960)
+stream = io.BytesIO()
+out.write_to(stream, "png", width=960)
+out.save_with("plot", "png", width=960)
+assert attachment == stream.getvalue()
+
+px = out.pixels()                   # 源尺寸、直通 RGBA8
+view = px.view                      # 只读 memoryview，形状 (h,w,4)
+dst = bytearray(view.nbytes)
+out.pixels_into(dst, width=px.width, height=px.height)
+```
+
+Rust 使用 `output::Format::png().sizing(PngSizing::Width(960))`，
+交给 `encode`、`write_to(&mut writer, format)` 或
+`save_with(path, format)`。明确的 `PngOptions` 转为同一个 Format，
+保留其全部选项。扁平底图 Composite 的 PNG 省略尺寸时为 1×；
+取得其 Output 后恢复普通300 DPI 缺省。各接收者的像素读取默认均为1×。
+
+PixelBuffer 保留实际行跨度、行向、像素格式及可选请求密度，视图可独立于原图存在。
+可选择预乘通道或不透明 RGB8；RGB8 有残余透明时须给不透明 matte。
+Rust 用 `PixelTarget::rgba8(&mut dst, width, height, stride)?`
+填写已有行跨度的缓冲；Python 接可写、有形状的字节缓冲，或给一维缓冲的宽高及
+可选有符号 stride。只修改活动像素字节。流失败可能留下已确认的前缀，
+像素写入开始后的失败可能使活动区域结果未定。保留 Output，即可换目标重试同次画面。
+
 ### 尺寸与目的地
 
 Plot／Canvas 默认按内容推导尺寸。`width(600)` 指定完整外部 CSS 宽度并推导高度；

@@ -1,11 +1,14 @@
 //! Immutable canonical SVG scenes and optional format conversion.
 
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use crate::layout::RootSize;
 use crate::render::svg_backend::{FinalizedSvgOutput, SvgOutlinePlan};
-use crate::{output::PngOptions, Error};
+use crate::{
+    output::{PixelBuffer, PixelOptions, PngOptions, PngSizing},
+    Error,
+};
 
 const MAX_EXPORT_DIMENSION: u32 = 32_768;
 const MAX_EXPORT_PIXELS: u32 = 100_000_000;
@@ -20,9 +23,9 @@ thread_local! {
 /// One internal fully rendered SVG scene shared by terminal outputs.
 pub(crate) struct RenderedScene {
     size: RootSize,
-    svg: Vec<u8>,
+    svg: Arc<[u8]>,
     outline_plan: SvgOutlinePlan,
-    outlined_svg: OnceLock<Vec<u8>>,
+    outlined_svg: OnceLock<Arc<[u8]>>,
     layout_report: Option<crate::layout::LayoutReport>,
 }
 
@@ -58,7 +61,7 @@ impl RenderedScene {
         }
         Ok(Self {
             size,
-            svg,
+            svg: svg.into(),
             outline_plan,
             outlined_svg: OnceLock::new(),
             layout_report: None,
@@ -80,8 +83,6 @@ impl RenderedScene {
         match &self.outline_plan {
             SvgOutlinePlan::Composed(plan) => Some(plan),
             SvgOutlinePlan::Ready(_) => None,
-            #[cfg(test)]
-            SvgOutlinePlan::Failed(_) => None,
         }
     }
 
@@ -93,8 +94,6 @@ impl RenderedScene {
             SvgOutlinePlan::Composed(_) => Err(Error::Render(
                 "native closed paint source is unavailable".into(),
             )),
-            #[cfg(test)]
-            SvgOutlinePlan::Failed(error) => Err(Error::Render(error.clone().into())),
         }
     }
 
@@ -135,6 +134,18 @@ impl RenderedScene {
         &self.svg
     }
 
+    pub(crate) fn svg_owned(&self, preserve_text: bool) -> Result<Arc<[u8]>, Error> {
+        if preserve_text {
+            self.validate_preserve_text()?;
+            Ok(Arc::clone(&self.svg))
+        } else {
+            self.outlined_svg_bytes()?;
+            Ok(Arc::clone(
+                self.outlined_svg.get().expect("successful outline"),
+            ))
+        }
+    }
+
     pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
         self.outline_plan.validate_preserve_text()
     }
@@ -173,17 +184,45 @@ impl RenderedScene {
     /// Returns an error for invalid or excessive sizing, planned-glyph failures,
     /// SVG parsing failures, allocation failure, or PNG encoding failure.
     pub(crate) fn png_bytes(&self, options: &PngOptions) -> Result<Vec<u8>, Error> {
-        self.png_bytes_with_parser_limit(options, MAX_CONVERSION_SCENE_BYTES)
+        let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options.sizing)?;
+        let dpi = match options.sizing {
+            PngSizing::Dpi(dpi) => Some(crate::layout::dpi_to_pixels_per_meter(dpi)?),
+            _ => None,
+        };
+        let pixels = self.sample_pixels(target, &PixelOptions::default().sizing(options.sizing))?;
+        let size = resvg::tiny_skia::IntSize::from_wh(pixels.width(), pixels.height())
+            .expect("admitted raster size");
+        crate::render::svg_backend::encode_png(pixels.as_bytes(), size, options.compression, dpi)
     }
 
-    fn png_bytes_with_parser_limit(
+    pub(crate) fn pixels(
         &self,
-        options: &PngOptions,
-        parser_limit: usize,
-    ) -> Result<Vec<u8>, Error> {
-        crate::render::svg_backend::validate_png_options(options)?;
-        self.validate_png_source_limits()?;
-        let target = crate::render::svg_backend::PngTargetPlan::new(self.size, options)?;
+        options: &PixelOptions,
+        expected: Option<(u32, u32)>,
+    ) -> Result<PixelBuffer, Error> {
+        use crate::render::svg_backend::PngTargetPlan;
+        let target = match (options.sizing, expected) {
+            (None, Some(dimensions)) => PngTargetPlan::for_target(self.size, dimensions)?,
+            (sizing, _) => PngTargetPlan::new(self.size, sizing.unwrap_or(PngSizing::Source))?,
+        };
+        if expected.is_some_and(|size| size != target.dimensions()) {
+            return Err(Error::Data(
+                "pixel target dimensions do not match the requested aspect ratio or sizing".into(),
+            ));
+        }
+        self.sample_pixels(target, options)
+    }
+
+    fn sample_pixels(
+        &self,
+        target: crate::render::svg_backend::PngTargetPlan,
+        options: &PixelOptions,
+    ) -> Result<PixelBuffer, Error> {
+        let outlined = self.outlined_for_raster(MAX_CONVERSION_SCENE_BYTES)?;
+        crate::render::svg_backend::rasterize_svg_bytes(outlined, target, options)
+    }
+
+    fn outlined_for_raster(&self, parser_limit: usize) -> Result<&[u8], Error> {
         let outlined = if let Some(bytes) = self.outlined_svg.get() {
             validate_parser_bytes(bytes.len(), parser_limit)?;
             bytes
@@ -194,12 +233,7 @@ impl RenderedScene {
             validate_parser_bytes(count, parser_limit)?;
             self.retain_outline(count)?
         };
-        crate::render::svg_backend::rasterize_svg_bytes_to_png(outlined, target, options)
-    }
-
-    fn validate_png_source_limits(&self) -> Result<(), Error> {
-        self.size
-            .validate_raster_source(MAX_EXPORT_DIMENSION, MAX_EXPORT_PIXELS)
+        Ok(outlined)
     }
 
     pub(crate) fn outlined_svg_bytes(&self) -> Result<&[u8], Error> {
@@ -207,10 +241,10 @@ impl RenderedScene {
             return Ok(bytes);
         }
         let count = self.outline_plan.count_bytes(self.size)?;
-        self.retain_outline(count).map(Vec::as_slice)
+        self.retain_outline(count).map(AsRef::as_ref)
     }
 
-    fn retain_outline(&self, count: usize) -> Result<&Vec<u8>, Error> {
+    fn retain_outline(&self, count: usize) -> Result<&Arc<[u8]>, Error> {
         // No initializer locks around outlining or interruptible callbacks.
         // Racing publications may derive privately, but keep only one successful
         // immutable outline. A refused operation can never cache its failure.
@@ -219,7 +253,7 @@ impl RenderedScene {
         }
         let bytes = self.outline_plan.derive_counted(self.size, count)?;
         crate::operation::checkpoint()?;
-        let _ = self.outlined_svg.set(bytes);
+        let _ = self.outlined_svg.set(bytes.into());
         Ok(self
             .outlined_svg
             .get()
@@ -294,48 +328,24 @@ pub(crate) fn validate_png_target_dimensions(width: u32, height: u32) -> Result<
 mod tests {
     use super::*;
 
-    fn direct_scene(width: u32, height: u32, byte_count: usize) -> RenderedScene {
-        RenderedScene {
-            size: RootSize::new(width, height),
-            svg: vec![0; byte_count],
-            outline_plan: SvgOutlinePlan::Failed("not used by source-limit tests".into()),
-            outlined_svg: OnceLock::new(),
-            layout_report: None,
-        }
-    }
-
     #[test]
-    fn png_source_limits_keep_exact_axis_work_and_byte_boundaries() {
+    fn raster_limits_apply_to_actual_target_and_parser_inputs() {
+        use crate::render::svg_backend::PngTargetPlan;
+        let large = RootSize::new(12000, 9000);
+        let target = PngTargetPlan::new(large, PngSizing::Width(800)).unwrap();
+        assert_eq!(target.dimensions(), (800, 600));
+        assert!(PngTargetPlan::new(large, PngSizing::Source).is_err());
         assert!(
-            direct_scene(MAX_EXPORT_DIMENSION, 1, MAX_CONVERSION_SCENE_BYTES)
-                .validate_png_source_limits()
-                .is_ok()
+            PngTargetPlan::new(RootSize::new(MAX_EXPORT_DIMENSION, 1), PngSizing::Source).is_ok()
         );
-        assert!(direct_scene(MAX_EXPORT_DIMENSION + 1, 1, 1)
-            .validate_png_source_limits()
-            .unwrap_err()
-            .to_string()
-            .contains("scene dimensions"));
-        let invalid = PngOptions {
-            sizing: crate::output::PngSizing::Scale(0.0),
-            ..PngOptions::default()
-        };
-        assert!(direct_scene(MAX_EXPORT_DIMENSION + 1, 1, 1)
-            .png_bytes(&invalid)
-            .unwrap_err()
-            .to_string()
-            .contains("png scale must be positive"));
-        assert!(direct_scene(10_000, 10_000, 1)
-            .validate_png_source_limits()
-            .is_ok());
-        assert!(direct_scene(10_000, 10_001, 1)
-            .validate_png_source_limits()
-            .unwrap_err()
-            .to_string()
-            .contains("scene work"));
-        assert!(direct_scene(1, 1, MAX_CONVERSION_SCENE_BYTES + 1)
-            .validate_png_source_limits()
-            .is_ok());
+        assert!(PngTargetPlan::new(
+            RootSize::new(MAX_EXPORT_DIMENSION + 1, 1),
+            PngSizing::Source
+        )
+        .is_err());
+        assert!(PngTargetPlan::new(RootSize::new(10_000, 10_000), PngSizing::Source).is_ok());
+        assert!(PngTargetPlan::new(RootSize::new(10_000, 10_001), PngSizing::Source).is_err());
+        assert!(PngTargetPlan::new(large, PngSizing::Scale(0.)).is_err());
         assert!(validate_png_parser_bytes(MAX_CONVERSION_SCENE_BYTES).is_ok());
         assert!(validate_png_parser_bytes(MAX_CONVERSION_SCENE_BYTES + 1).is_err());
     }

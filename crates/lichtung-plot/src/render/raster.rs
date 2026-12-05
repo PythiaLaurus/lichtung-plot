@@ -5,6 +5,7 @@
 
 use resvg::{tiny_skia as skia, usvg};
 
+use crate::output::{PixelFormat, PixelOptions, RowOrder};
 use crate::{Error, Result};
 
 const TILE: u32 = 256;
@@ -721,36 +722,59 @@ fn children(
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    reason = "final straight samples are clamped and rounded to the complete byte range"
+    reason = "final samples are clamped and rounded to the complete byte range"
 )]
-fn rgba8(pixel: Pixel) -> [u8; 4] {
-    let sample = |value: f64| {
-        let value = value.clamp(0.0, 1.0);
-        let scaled = value * 255.0;
-        let mut rounded = scaled.round_ties_even();
-        if scaled.fract().to_bits() == 0.5_f64.to_bits() {
-            // A rounded multiply can create a false tie. The fused residual
-            // recovers which side of the half-byte the represented value lies.
-            let residual = value.mul_add(255.0, -scaled);
-            if residual < 0.0 {
-                rounded = scaled.floor();
-            } else if residual > 0.0 {
-                rounded = scaled.ceil();
-            }
+fn sample_byte(value: f64) -> u8 {
+    let value = value.clamp(0.0, 1.0);
+    let scaled = value * 255.0;
+    let mut rounded = scaled.round_ties_even();
+    if scaled.fract().to_bits() == 0.5_f64.to_bits() {
+        // A rounded multiply can create a false tie. The fused residual
+        // recovers which side of the half-byte the represented value lies.
+        let residual = value.mul_add(255.0, -scaled);
+        if residual < 0.0 {
+            rounded = scaled.floor();
+        } else if residual > 0.0 {
+            rounded = scaled.ceil();
         }
-        rounded as u8
-    };
-    let alpha = sample(pixel[3]);
+    }
+    rounded as u8
+}
+
+fn rgba8(pixel: Pixel) -> [u8; 4] {
+    let alpha = sample_byte(pixel[3]);
     if alpha == 0 {
         [0; 4]
     } else {
         [
-            sample(pixel[0] / pixel[3]),
-            sample(pixel[1] / pixel[3]),
-            sample(pixel[2] / pixel[3]),
+            sample_byte(pixel[0] / pixel[3]),
+            sample_byte(pixel[1] / pixel[3]),
+            sample_byte(pixel[2] / pixel[3]),
             alpha,
         ]
     }
+}
+
+fn write_pixel(destination: &mut [u8], pixel: Pixel, format: PixelFormat) -> Result<()> {
+    match format {
+        PixelFormat::Rgba8 => destination.copy_from_slice(&rgba8(pixel)),
+        PixelFormat::Rgb8 => {
+            if pixel[3] < 1.0 {
+                return Err(Error::Render(
+                    "RGB8 cannot represent residual transparency; supply an opaque matte".into(),
+                ));
+            }
+            destination.copy_from_slice(&rgba8(pixel)[..3]);
+        }
+        PixelFormat::PremultipliedRgba8 | PixelFormat::PremultipliedBgra8 => {
+            let mut samples = pixel.map(sample_byte);
+            if format == PixelFormat::PremultipliedBgra8 {
+                samples.swap(0, 2);
+            }
+            destination.copy_from_slice(&samples);
+        }
+    }
+    Ok(())
 }
 
 /// Tile-local premultiplied binary64 compositing bounds working storage by
@@ -759,11 +783,24 @@ pub(super) fn render(
     scene: &RasterScene,
     transform: skia::Transform,
     size: skia::IntSize,
+    options: &PixelOptions,
 ) -> Result<Vec<u8>> {
     let width = size.width() as usize;
+    let height = size.height() as usize;
+    let format = options.format.unwrap_or_default();
+    let channels = format.channels();
+    let order = options.row_order.unwrap_or_default();
+    let paper = options.matte.map_or([0.; 4], |matte| {
+        [
+            f64::from(matte.red()) / 255.,
+            f64::from(matte.green()) / 255.,
+            f64::from(matte.blue()) / 255.,
+            1.,
+        ]
+    });
     let count = width
-        .checked_mul(size.height() as usize)
-        .and_then(|count| count.checked_mul(4))
+        .checked_mul(height)
+        .and_then(|count| count.checked_mul(channels))
         .ok_or_else(|| Error::Render("raster sample count overflow".into()))?;
     crate::operation::check()?;
     let mut result = storage(count, 0_u8)?;
@@ -780,16 +817,24 @@ pub(super) fn render(
             )
             .expect("nonempty raster tile");
             let mut tile = Tile::new(region, viewport)?;
+            if options.matte.is_some() {
+                tile.pixels.fill(paper);
+            }
             children(scene, scene.tree.root(), transform, &mut tile)?;
             let span = region.width() as usize;
             crate::operation::check()?;
             for (row, pixels) in tile.pixels.chunks_exact(span).enumerate() {
-                let start = ((y as usize + row) * width + x as usize) * 4;
-                for (destination, pixel) in result[start..start + span * 4]
-                    .chunks_exact_mut(4)
+                let row = y as usize + row;
+                let stored_row = match order {
+                    RowOrder::TopDown => row,
+                    RowOrder::BottomUp => height - 1 - row,
+                };
+                let start = (stored_row * width + x as usize) * channels;
+                for (destination, pixel) in result[start..start + span * channels]
+                    .chunks_exact_mut(channels)
                     .zip(pixels)
                 {
-                    destination.copy_from_slice(&rgba8(*pixel));
+                    write_pixel(destination, *pixel, format)?;
                 }
             }
         }
@@ -826,6 +871,7 @@ mod tests {
             &scene,
             skia::Transform::identity(),
             skia::IntSize::from_wh(520, 20).unwrap(),
+            &PixelOptions::default(),
         )
         .unwrap();
         let at = |x: usize| &pixels[(10 * 520 + x) * 4..(10 * 520 + x + 1) * 4];

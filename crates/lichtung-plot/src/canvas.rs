@@ -1047,7 +1047,7 @@ impl Canvas {
         })
     }
 
-    fn freeze(&self) -> Result<Output, Error> {
+    pub(crate) fn freeze(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));
         Ok(Output::new(crate::orchestrator::render_scene(
@@ -1068,7 +1068,7 @@ impl Canvas {
         path: impl AsRef<Path>,
         options: &crate::operation::OperationOptions,
     ) -> Result<Output, Error> {
-        crate::operation::run(options, || self.freeze()?.publish_svg(path, false))
+        self.save_with_operation(path, crate::output::Format::svg(), options)
     }
 
     /// Render once, publish SVG with selectable text, and return a reusable output.
@@ -1083,7 +1083,11 @@ impl Canvas {
         path: impl AsRef<Path>,
         options: &crate::operation::OperationOptions,
     ) -> Result<Output, Error> {
-        crate::operation::run(options, || self.freeze()?.publish_svg(path, true))
+        self.save_with_operation(
+            path,
+            crate::output::Format::svg().preserve_text(true),
+            options,
+        )
     }
 
     /// Render once, publish a balanced 300-DPI PNG, and return a reusable output.
@@ -1144,7 +1148,7 @@ impl Canvas {
         options: crate::output::PngOptions,
         operation: &crate::operation::OperationOptions,
     ) -> Result<Output, Error> {
-        crate::operation::run(operation, || self.freeze()?.publish_png(path, &options))
+        self.save_with_operation(path, options, operation)
     }
 
     fn validate_structure(&self) -> Result<Vec<Vec<usize>>, Error> {

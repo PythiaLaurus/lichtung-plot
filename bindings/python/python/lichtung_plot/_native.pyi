@@ -11,6 +11,7 @@ from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatu
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
 from .layout import GridCellState, LayoutRole, MarginalRegion, PaintRole
 from .composition import ObjectFit, ImageRendering, PositionInput
+from .output import BinaryWriter, FormatName, PixelFormat, PngCompression, RowOrder
 from .elements import LayerSlot, SignificanceMark
 from .text import FontDiscovery, FontStyle, FontSupport
 from .plots import PlotKind
@@ -51,6 +52,7 @@ __all__: list[str] = [
     "RectAxisPosition",
     "Placement",
     "Composite",
+    "PixelBuffer",
     "ImageAsset",
     "ImageFontSubstitution",
     "ObjectPosition",
@@ -4555,8 +4557,66 @@ class Placement:
     ) -> Placement: ...
 
 @final
+class PixelBuffer:
+    def __new__(cls, _unavailable: NoReturn, /) -> PixelBuffer: ...
+    @property
+    def width(self) -> int: ...
+    @property
+    def height(self) -> int: ...
+    @property
+    def stride(self) -> int: ...
+    @property
+    def pixel_format(self) -> PixelFormat: ...
+    @property
+    def row_order(self) -> RowOrder: ...
+    @property
+    def color_space(self) -> Literal["srgb"]: ...
+    @property
+    def dpi(self) -> float | None: ...
+    @property
+    def view(self) -> memoryview: ...
+
+@final
 class Composite:
     def __new__(cls, _unavailable: NoReturn, /) -> Composite: ...
+    def save_with(
+        self, path: _Path, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+
+    def encode(
+        self, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+
+    def write_to(
+        self, writer: BinaryWriter, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+
+    def pixels(
+        self, *, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> PixelBuffer: ...
+
+    def pixels_into(
+        self, dst: object, *, width: int | None = None, height: int | None = None,
+        stride: int | None = None, dpi: float | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+
     @property
     def width(self) -> float: ...
     @property
@@ -4604,6 +4664,8 @@ class ImageAsset:
     @staticmethod
     def from_png_bytes(bytes: bytes, *, cancel: CancelToken | None = None) -> ImageAsset: ...
     @staticmethod
+    def from_pixels(pixels: PixelBuffer, *, cancel: CancelToken | None = None) -> ImageAsset: ...
+    @staticmethod
     def from_svg_bytes(bytes: bytes, *, cancel: CancelToken | None = None) -> ImageAsset: ...
     @property
     def width(self) -> float | None: ...
@@ -4641,6 +4703,44 @@ class ObjectPosition:
 @final
 class Output:
     def __new__(cls, _unavailable: NoReturn, /) -> Output: ...
+    def save_with(
+        self, path: _Path, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+
+    def encode(
+        self, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        cancel: CancelToken | None = None,
+    ) -> bytes: ...
+
+    def write_to(
+        self, writer: BinaryWriter, format: FormatName, *,
+        preserve_text: bool | None = None, dpi: float | None = None,
+        width: int | None = None, height: int | None = None,
+        scale: float | None = None, compression: PngCompression | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+
+    def pixels(
+        self, *, dpi: float | None = None, width: int | None = None,
+        height: int | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> PixelBuffer: ...
+
+    def pixels_into(
+        self, dst: object, *, width: int | None = None, height: int | None = None,
+        stride: int | None = None, dpi: float | None = None, scale: float | None = None,
+        pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+        matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+    ) -> None: ...
+
     def compose(
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
@@ -5320,3 +5420,41 @@ class _CanvasOwner:
         cancel: CancelToken | None = None,
     ) -> Output: ...
     def png_preview(self, path: _Path, *, cancel: CancelToken | None = None) -> Output: ...
+
+def _save_with(
+    receiver: _PlotOwner | _CanvasOwner, path: _Path, format: FormatName, *,
+    preserve_text: bool | None = None, dpi: float | None = None,
+    width: int | None = None, height: int | None = None,
+    scale: float | None = None, compression: PngCompression | None = None,
+    cancel: CancelToken | None = None,
+) -> Output: ...
+
+def _encode(
+    receiver: _PlotOwner | _CanvasOwner, format: FormatName, *,
+    preserve_text: bool | None = None, dpi: float | None = None,
+    width: int | None = None, height: int | None = None,
+    scale: float | None = None, compression: PngCompression | None = None,
+    cancel: CancelToken | None = None,
+) -> bytes: ...
+
+def _write_to(
+    receiver: _PlotOwner | _CanvasOwner, writer: BinaryWriter, format: FormatName, *,
+    preserve_text: bool | None = None, dpi: float | None = None,
+    width: int | None = None, height: int | None = None,
+    scale: float | None = None, compression: PngCompression | None = None,
+    cancel: CancelToken | None = None,
+) -> Output: ...
+
+def _pixels(
+    receiver: _PlotOwner | _CanvasOwner, *, dpi: float | None = None, width: int | None = None,
+    height: int | None = None, scale: float | None = None,
+    pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+) -> PixelBuffer: ...
+
+def _pixels_into(
+    receiver: _PlotOwner | _CanvasOwner, dst: object, *, width: int | None = None, height: int | None = None,
+    stride: int | None = None, dpi: float | None = None, scale: float | None = None,
+    pixel_format: PixelFormat = "rgba8", row_order: RowOrder = "top_down",
+    matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
+) -> None: ...

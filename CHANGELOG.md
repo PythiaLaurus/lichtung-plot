@@ -24,6 +24,9 @@
   actual layout rectangles, reserved slots or closed native paint boundaries.
   Composite chains retain their first coordinate origin and prior clipping;
   Canvas can borrow a spanning reservation without filling the grid slot.
+- Publish SVG and PNG through `save_with`, immutable encoded bytes, or
+  caller-owned binary streams. Read immutable sRGB pixel buffers and fill
+  checked caller-owned pixel storage, including row padding and signed stride.
 
 ### Removed
 
@@ -33,6 +36,9 @@
   and scientific limits, and the same atomic publication lifecycle.
 
 ### Fixed
+
+- Raster capacity limits apply to actual target samples and decoded raster
+  resources, rather than rejecting large vector roots before downsampling.
 
 - Default unanchored automatic numeric ticks use the actual frame and tick
   geometry to avoid the visible corners without changing the display domain.

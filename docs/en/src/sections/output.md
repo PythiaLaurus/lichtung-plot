@@ -33,6 +33,40 @@ Python uses `svg(path, preserve_text=True)` for selectable text and
 `png(path, scale=1)` for mutually exclusive raster sizing; the optional
 `compression` keyword selects the encoding preset. The default remains 300 DPI.
 
+For the same frozen Output, choose a destination independently of the format:
+
+```python
+import io
+attachment = out.encode("png", width=960)
+stream = io.BytesIO()
+out.write_to(stream, "png", width=960)
+out.save_with("plot", "png", width=960)
+assert attachment == stream.getvalue()
+
+px = out.pixels()                   # source-sized, straight RGBA8
+view = px.view                      # read-only memoryview, shape (h,w,4)
+dst = bytearray(view.nbytes)
+out.pixels_into(dst, width=px.width, height=px.height)
+```
+
+Rust uses `output::Format::png().sizing(PngSizing::Width(960))`
+with `encode`, `write_to(&mut writer, format)`, or
+`save_with(path, format)`. An explicit `PngOptions` converts into the
+same Format, retaining all its options. For a flat-base Composite,
+omitting PNG size selects 1×; taking its Output restores the ordinary
+300-DPI default. Pixel reads default to 1× on every receiver.
+
+PixelBuffer retains actual stride, row order, pixel format and optional
+requested density. Its view can outlive the figure. Select premultiplied
+channels or opaque RGB8 when needed; residual transparency in RGB8
+requires an opaque matte. For an existing buffer with a row stride,
+Rust uses `PixelTarget::rgba8(&mut dst, width, height, stride)?`;
+Python accepts a writable shaped byte buffer or a flat buffer with
+width, height and optional signed stride. Only active pixel bytes change.
+A failed binary stream may contain a confirmed prefix, and a failed
+pixel write after it starts may leave its active pixels indeterminate.
+Keep the Output to retry the same frozen picture with another target.
+
 ### Dimensions and destinations
 
 Plot/Canvas derive size from content by default. `width(600)` sets exact outer CSS

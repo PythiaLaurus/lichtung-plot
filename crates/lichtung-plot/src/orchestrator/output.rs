@@ -57,7 +57,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         })
     }
 
-    fn freeze(&self) -> Result<Output, Error> {
+    pub(crate) fn freeze(&self) -> Result<Output, Error> {
         Ok(Output::new(super::render_scene(
             super::root::RootSource::Plot(self.description()),
         )?))
@@ -76,7 +76,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Output, Error> {
-        operation::run(options, || self.freeze()?.publish_svg(path, false))
+        self.save_with_operation(path, crate::output::Format::svg(), options)
     }
 
     /// Render once, publish SVG with selectable text, and return a reusable output.
@@ -91,7 +91,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Output, Error> {
-        operation::run(options, || self.freeze()?.publish_svg(path, true))
+        self.save_with_operation(
+            path,
+            crate::output::Format::svg().preserve_text(true),
+            options,
+        )
     }
 
     /// Render once, publish a balanced 300-DPI PNG, and return a reusable output.
@@ -148,6 +152,6 @@ impl<K: crate::kind::Marker> Plot<K> {
         options: crate::output::PngOptions,
         operation: &OperationOptions,
     ) -> Result<Output, Error> {
-        operation::run(operation, || self.freeze()?.publish_png(path, &options))
+        self.save_with_operation(path, options, operation)
     }
 }

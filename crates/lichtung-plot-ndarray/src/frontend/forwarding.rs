@@ -216,6 +216,108 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.layout_report_with_operation(options)
     }
 
+    /// Publish with the selected native device.
+    pub fn save_with(
+        &self,
+        path: impl AsRef<Path>,
+        format: impl Into<crate::output::Format>,
+    ) -> crate::Result<Output> {
+        self.plot.save_with(path, format)
+    }
+
+    /// Publish using this call's cancellation and interrupt options.
+    pub fn save_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        format: impl Into<crate::output::Format>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.save_with_operation(path, format, options)
+    }
+
+    /// Encode the complete native artifact in owned memory.
+    pub fn encode(
+        &self,
+        format: impl Into<crate::output::Format>,
+    ) -> crate::Result<std::sync::Arc<[u8]>> {
+        self.plot.encode(format)
+    }
+
+    /// Encode under this call's operation options.
+    pub fn encode_with_operation(
+        &self,
+        format: impl Into<crate::output::Format>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<std::sync::Arc<[u8]>> {
+        self.plot.encode_with_operation(format, options)
+    }
+
+    /// Write one complete artifact to the caller's stream.
+    pub fn write_to(
+        &self,
+        writer: &mut dyn std::io::Write,
+        format: impl Into<crate::output::Format>,
+    ) -> crate::Result<Output> {
+        self.plot.write_to(writer, format)
+    }
+
+    /// Write a stream under this call's operation options.
+    pub fn write_to_with_operation(
+        &self,
+        writer: &mut dyn std::io::Write,
+        format: impl Into<crate::output::Format>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Output> {
+        self.plot.write_to_with_operation(writer, format, options)
+    }
+
+    /// Read source-sized straight RGBA8 samples.
+    pub fn pixels(&self) -> crate::Result<crate::output::PixelBuffer> {
+        self.plot.pixels()
+    }
+
+    /// Read immutable samples with explicit options.
+    pub fn pixels_with_options(
+        &self,
+        options: crate::output::PixelOptions,
+    ) -> crate::Result<crate::output::PixelBuffer> {
+        self.plot.pixels_with_options(options)
+    }
+
+    /// Read immutable samples under this call's operation options.
+    pub fn pixels_with_options_with_operation(
+        &self,
+        options: crate::output::PixelOptions,
+        operation: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::output::PixelBuffer> {
+        self.plot
+            .pixels_with_options_with_operation(options, operation)
+    }
+
+    /// Fill a caller-owned pixel target without releasing source lookup.
+    pub fn pixels_into(&self, target: crate::output::PixelTarget<'_>) -> crate::Result<()> {
+        self.plot.pixels_into(target)
+    }
+
+    /// Fill a pixel target using explicit native sampling and representation.
+    pub fn pixels_into_with_options(
+        &self,
+        target: crate::output::PixelTarget<'_>,
+        options: crate::output::PixelOptions,
+    ) -> crate::Result<()> {
+        self.plot.pixels_into_with_options(target, options)
+    }
+
+    /// Fill a pixel target under this call's operation options.
+    pub fn pixels_into_with_options_with_operation(
+        &self,
+        target: crate::output::PixelTarget<'_>,
+        options: crate::output::PixelOptions,
+        operation: &crate::operation::OperationOptions,
+    ) -> crate::Result<()> {
+        self.plot
+            .pixels_into_with_options_with_operation(target, options, operation)
+    }
     /// Compose independently prepared items on this native adapter snapshot.
     pub fn compose(
         &self,

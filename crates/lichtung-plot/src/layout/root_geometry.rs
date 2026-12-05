@@ -269,49 +269,6 @@ impl RootSize {
         }
     }
 
-    pub(crate) fn validate_raster_source(self, max_axis: u32, max_pixels: u32) -> Result<()> {
-        use crate::errors::{
-            BudgetResource, Diagnostic, DiagnosticKind, ErrorContext, OperationPhase,
-        };
-        let [x, y] = self.exact_lengths()?;
-        let ceiling = |numerator: &BigUint, denominator: &BigUint| -> Result<u128> {
-            u128::try_from((numerator + denominator - 1_u32) / denominator).map_err(|_| {
-                Error::Render("PNG source extent exceeds integer resource accounting".into())
-            })
-        };
-        let refused = |resource, required, limit, message| {
-            Error::Render(
-                Diagnostic::new(
-                    DiagnosticKind::BudgetExceeded {
-                        resource,
-                        required,
-                        limit,
-                    },
-                    message,
-                )
-                .with_context(ErrorContext::new().with_operation(OperationPhase::Write)),
-            )
-        };
-        if x.numerator > &x.denominator * max_axis || y.numerator > &y.denominator * max_axis {
-            let (width, height) = self.dimensions()?;
-            let required =
-                ceiling(&x.numerator, &x.denominator)?.max(ceiling(&y.numerator, &y.denominator)?);
-            return Err(refused(BudgetResource::RasterDimension, required, u128::from(max_axis),
-                format!("PNG scene dimensions {width}x{height} exceed the {max_axis}-pixel conversion limit")));
-        }
-        let numerator = &x.numerator * &y.numerator;
-        let denominator = &x.denominator * &y.denominator;
-        if numerator > &denominator * max_pixels {
-            return Err(refused(
-                BudgetResource::Pixels,
-                ceiling(&numerator, &denominator)?,
-                u128::from(max_pixels),
-                format!("PNG scene work exceeds the {max_pixels}-pixel conversion limit"),
-            ));
-        }
-        Ok(())
-    }
-
     pub(crate) fn raster_dimensions(self, sizing: PngSizing) -> Result<(u32, u32)> {
         let [x, y] = self.exact_lengths()?;
         match sizing {
@@ -331,6 +288,24 @@ impl RootSize {
                 ))
             }
         }
+    }
+
+    // The target supplies both rounded dimensions. Admit a pair if a
+    // uniform sampling scale can give it, or if it is the exact pair from
+    // one dimension plus the existing outward companion rounding.
+    pub(crate) fn supports_raster_dimensions(self, width: u32, height: u32) -> Result<bool> {
+        let [x_length, y_length] = self.exact_lengths()?;
+        let x = &x_length.numerator * &y_length.denominator;
+        let y = &y_length.numerator * &x_length.denominator;
+        let w = u64::from(width);
+        let h = u64::from(height);
+        if w == 0 || h == 0 {
+            return Ok(false);
+        }
+        let nearest = &y * (2 * w - 1) < &x * (2 * h + 1) && &x * (2 * h - 1) < &y * (2 * w + 1);
+        let by_width = &x * (h - 1) < &y * w && &y * w <= &x * h;
+        let by_height = &y * (w - 1) < &x * h && &x * h <= &y * w;
+        Ok(nearest || by_width || by_height)
     }
 }
 
@@ -364,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_pixel_ties_and_source_boundaries_do_not_use_epsilon() {
+    fn exact_pixel_and_density_ties_do_not_use_epsilon() {
         for (width, expected) in [
             (f64::from_bits(769.0_f64.to_bits() - 1), 1922),
             (769.0, 1923),
@@ -376,15 +351,6 @@ mod tests {
                 (expected, 720)
             );
         }
-        let limit = RootSize::with_unit(24_576.0, 72.0, SizeUnit::Point).unwrap();
-        limit.validate_raster_source(32_768, 100_000_000).unwrap();
-        let beyond = RootSize::with_unit(
-            f64::from_bits(24_576.0_f64.to_bits() + 1),
-            72.0,
-            SizeUnit::Point,
-        )
-        .unwrap();
-        assert!(beyond.validate_raster_source(32_768, 100_000_000).is_err());
         let density_tie = 7.9375_f64;
         assert_eq!(
             dpi_to_pixels_per_meter(f64::from_bits(density_tie.to_bits() - 1)).unwrap(),

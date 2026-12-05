@@ -1,136 +1,62 @@
 //! Frozen outputs publish through the renderer without retaining Python owners.
 
-use std::path::{Path, PathBuf};
+pub(crate) mod pixels;
 
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::{
-    operation::OperationOptions,
-    output::{PngCompression, PngOptions, PngSizing},
+    output::{Format, PngCompression, PngSizing},
     Output,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
-#[derive(Clone, Copy)]
-pub(crate) enum Terminal {
-    Svg { preserve_text: bool },
-    Png(PngOptions),
+pub(crate) fn png_sizing(
+    dpi: Option<f64>,
+    width: Option<u32>,
+    height: Option<u32>,
+    scale: Option<f64>,
+) -> PyResult<Option<PngSizing>> {
+    Ok(match (dpi, width, height, scale) {
+        (None, None, None, None) => None,
+        (Some(dpi), None, None, None) => Some(PngSizing::Dpi(dpi)),
+        (None, Some(width), None, None) => Some(PngSizing::Width(width)),
+        (None, None, Some(height), None) => Some(PngSizing::Height(height)),
+        (None, None, None, Some(scale)) => Some(PngSizing::Scale(scale)),
+        _ => {
+            return Err(PyValueError::new_err(
+                "PNG dpi, width, height and scale are mutually exclusive",
+            ))
+        }
+    })
 }
 
-impl Terminal {
-    pub(crate) fn png(
-        dpi: Option<f64>,
-        width: Option<u32>,
-        height: Option<u32>,
-        scale: Option<f64>,
-        compression: &str,
-    ) -> PyResult<Self> {
-        Self::png_with_default(
-            dpi,
-            width,
-            height,
-            scale,
-            compression,
-            PngOptions::default().sizing,
-        )
-    }
-
-    pub(crate) fn png_with_default(
-        dpi: Option<f64>,
-        width: Option<u32>,
-        height: Option<u32>,
-        scale: Option<f64>,
-        compression: &str,
-        default: PngSizing,
-    ) -> PyResult<Self> {
-        let sizing = match (dpi, width, height, scale) {
-            (None, None, None, None) => default,
-            (Some(dpi), None, None, None) => PngSizing::Dpi(dpi),
-            (None, Some(width), None, None) => PngSizing::Width(width),
-            (None, None, Some(height), None) => PngSizing::Height(height),
-            (None, None, None, Some(scale)) => PngSizing::Scale(scale),
-            _ => {
-                return Err(PyValueError::new_err(
-                    "PNG dpi, width, height and scale are mutually exclusive",
-                ))
-            }
-        };
-        let compression = match compression {
-            "none" => PngCompression::None,
-            "fast" => PngCompression::Fast,
-            "balanced" => PngCompression::Balanced,
-            "high" => PngCompression::High,
-            _ => {
-                return Err(PyValueError::new_err(
-                    "compression must be 'none', 'fast', 'balanced', or 'high'",
-                ))
-            }
-        };
-        Ok(Self::Png(PngOptions {
-            sizing,
-            compression,
-        }))
-    }
-
-    pub(crate) fn preview() -> Self {
-        Self::Png(PngOptions {
-            sizing: PngSizing::Source,
-            compression: PngCompression::Balanced,
-        })
-    }
-
-    pub(crate) fn output(
-        self,
-        target: &Output,
-        path: &Path,
-        operation: &OperationOptions,
-    ) -> lichtung_plot::Result<Output> {
-        match self {
-            Self::Svg {
-                preserve_text: false,
-            } => target.svg_with_operation(path, operation),
-            Self::Svg {
-                preserve_text: true,
-            } => target.svg_preserve_text_with_operation(path, operation),
-            Self::Png(options) => target.png_with_options_with_operation(path, options, operation),
+pub(crate) fn parse_compression(compression: &str) -> PyResult<PngCompression> {
+    Ok(match compression {
+        "none" => PngCompression::None,
+        "fast" => PngCompression::Fast,
+        "balanced" => PngCompression::Balanced,
+        "high" => PngCompression::High,
+        _ => {
+            return Err(PyValueError::new_err(
+                "compression must be 'none', 'fast', 'balanced', or 'high'",
+            ))
         }
-    }
-
-    pub(crate) fn plot<K: lichtung_plot::kind::Marker>(
-        self,
-        target: &lichtung_plot::Plot<K>,
-        path: &Path,
-        operation: &OperationOptions,
-    ) -> lichtung_plot::Result<Output> {
-        match self {
-            Self::Svg {
-                preserve_text: false,
-            } => target.svg_with_operation(path, operation),
-            Self::Svg {
-                preserve_text: true,
-            } => target.svg_preserve_text_with_operation(path, operation),
-            Self::Png(options) => target.png_with_options_with_operation(path, options, operation),
-        }
-    }
-
-    pub(crate) fn canvas(
-        self,
-        target: &lichtung_plot::Canvas,
-        path: &Path,
-        operation: &OperationOptions,
-    ) -> lichtung_plot::Result<Output> {
-        match self {
-            Self::Svg {
-                preserve_text: false,
-            } => target.svg_with_operation(path, operation),
-            Self::Svg {
-                preserve_text: true,
-            } => target.svg_preserve_text_with_operation(path, operation),
-            Self::Png(options) => target.png_with_options_with_operation(path, options, operation),
-        }
-    }
+    })
 }
 
+pub(crate) fn png_format(
+    dpi: Option<f64>,
+    width: Option<u32>,
+    height: Option<u32>,
+    scale: Option<f64>,
+    compression: &str,
+) -> PyResult<Format> {
+    let mut format = Format::png().compression(parse_compression(compression)?);
+    if let Some(sizing) = png_sizing(dpi, width, height, scale)? {
+        format = format.sizing(sizing);
+    }
+    Ok(format)
+}
 #[pyclass(
     frozen,
     eq,
@@ -176,35 +102,55 @@ impl PyOutput {
     pub(crate) fn new(native: Output) -> Self {
         Self { native }
     }
-
-    fn publish(
-        slf: &Bound<'_, Self>,
-        path: &Bound<'_, PyAny>,
-        terminal: Terminal,
-        options: OperationOptions,
-    ) -> PyResult<Self> {
-        publish_frozen(slf.py(), path, &slf.get().native, terminal, options)
-    }
-}
-
-pub(crate) fn publish_frozen(
-    py: Python<'_>,
-    path: &Bound<'_, PyAny>,
-    native: &Output,
-    terminal: Terminal,
-    options: OperationOptions,
-) -> PyResult<PyOutput> {
-    // fspath and all other Python conversion precede the native snapshot.
-    let path = path.extract::<PathBuf>()?;
-    let native = native.clone();
-    crate::callbacks::with_operation(py, Vec::new(), None, options, move |operation| {
-        terminal.output(&native, &path, operation)
-    })
-    .map(PyOutput::new)
 }
 
 #[pymethods]
 impl PyOutput {
+    #[pyo3(signature=(path, format, **kwargs))]
+    fn save_with(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        format: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        crate::owner::publication::save_with(slf.as_any(), path, format, kwargs)
+    }
+
+    #[pyo3(signature=(format, **kwargs))]
+    fn encode<'py>(
+        slf: &Bound<'py, Self>,
+        format: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::owner::publication::encode(slf.as_any(), format, kwargs)
+    }
+
+    #[pyo3(signature=(writer, format, **kwargs))]
+    fn write_to(
+        slf: &Bound<'_, Self>,
+        writer: &Bound<'_, PyAny>,
+        format: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        crate::owner::publication::write_to(slf.as_any(), writer, format, kwargs)
+    }
+
+    #[pyo3(signature=(**kwargs))]
+    fn pixels(
+        slf: &Bound<'_, Self>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<crate::output::pixels::PyPixelBuffer> {
+        crate::owner::publication::pixels(slf.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(dst, **kwargs))]
+    fn pixels_into(
+        slf: &Bound<'_, Self>,
+        dst: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<()> {
+        crate::owner::publication::pixels_into(slf.as_any(), dst, kwargs)
+    }
     #[pyo3(signature=(asset, **kwargs))]
     fn compose(
         slf: &Bound<'_, Self>,
@@ -259,10 +205,10 @@ impl PyOutput {
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
-        Self::publish(
-            slf,
+        crate::owner::publication::save_format(
+            slf.as_any(),
             path,
-            Terminal::Svg { preserve_text },
+            Format::svg().preserve_text(preserve_text),
             operation::options(cancel),
         )
     }
@@ -282,10 +228,10 @@ impl PyOutput {
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
-        Self::publish(
-            slf,
+        crate::owner::publication::save_format(
+            slf.as_any(),
             path,
-            Terminal::png(dpi, width, height, scale, compression)?,
+            png_format(dpi, width, height, scale, compression)?,
             operation::options(cancel),
         )
     }
@@ -296,11 +242,17 @@ impl PyOutput {
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
-        Self::publish(slf, path, Terminal::preview(), operation::options(cancel))
+        crate::owner::publication::save_format(
+            slf.as_any(),
+            path,
+            Format::png().sizing(PngSizing::Source),
+            operation::options(cancel),
+        )
     }
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPhysicalSize>()?;
-    module.add_class::<PyOutput>()
+    module.add_class::<PyOutput>()?;
+    pixels::register(module)
 }

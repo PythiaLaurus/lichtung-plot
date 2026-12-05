@@ -7,6 +7,7 @@ use lichtung_plot::{
     composition::{ComposeOptions, Composite, CompositionSource, ImageAsset, Placement},
     errors::ErrorContext,
     layout::{PanelPath, RectRef},
+    output::{Format, PngSizing},
 };
 use pyo3::{
     exceptions::{PyMemoryError, PyTypeError},
@@ -19,7 +20,7 @@ use super::{canvas::PyCanvasOwner, cleared_owner, NativePlot, PyPlotOwner};
 use crate::{
     callbacks::{self, clone_roots, CallbackRoots},
     operation::{self, PyCancelToken},
-    output::{publish_frozen, PyOutput, Terminal},
+    output::{png_format, PyOutput},
     values::{
         composition::{position as parse_position, PyImageAsset},
         layout_report::{PyBoundaryRef, PyLayoutReport, PyRectRef},
@@ -301,6 +302,51 @@ pub(crate) struct PyComposite {
 
 #[pymethods]
 impl PyComposite {
+    #[pyo3(signature=(path, format, **kwargs))]
+    fn save_with(
+        slf: &Bound<'_, Self>,
+        path: &Bound<'_, PyAny>,
+        format: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        crate::owner::publication::save_with(slf.as_any(), path, format, kwargs)
+    }
+
+    #[pyo3(signature=(format, **kwargs))]
+    fn encode<'py>(
+        slf: &Bound<'py, Self>,
+        format: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyBytes>> {
+        crate::owner::publication::encode(slf.as_any(), format, kwargs)
+    }
+
+    #[pyo3(signature=(writer, format, **kwargs))]
+    fn write_to(
+        slf: &Bound<'_, Self>,
+        writer: &Bound<'_, PyAny>,
+        format: &str,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<PyOutput> {
+        crate::owner::publication::write_to(slf.as_any(), writer, format, kwargs)
+    }
+
+    #[pyo3(signature=(**kwargs))]
+    fn pixels(
+        slf: &Bound<'_, Self>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<crate::output::pixels::PyPixelBuffer> {
+        crate::owner::publication::pixels(slf.as_any(), kwargs)
+    }
+
+    #[pyo3(signature=(dst, **kwargs))]
+    fn pixels_into(
+        slf: &Bound<'_, Self>,
+        dst: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<()> {
+        crate::owner::publication::pixels_into(slf.as_any(), dst, kwargs)
+    }
     #[getter]
     fn width(&self) -> f64 {
         self.native.width()
@@ -337,65 +383,54 @@ impl PyComposite {
         compose_receiver(slf.as_any(), asset, kwargs)
     }
 
-    #[pyo3(signature=(path,*,preserve_text=false,cancel=None))]
+    #[pyo3(signature = (path, *, preserve_text = false, cancel = None))]
     fn svg(
-        &self,
+        slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        publish_frozen(
-            path.py(),
+        crate::owner::publication::save_format(
+            slf.as_any(),
             path,
-            self.native.output(),
-            Terminal::Svg { preserve_text },
+            Format::svg().preserve_text(preserve_text),
             operation::options(cancel),
         )
     }
 
-    #[pyo3(signature=(path,*,dpi=None,width=None,height=None,scale=None,compression="balanced",cancel=None))]
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None))]
     #[expect(
         clippy::too_many_arguments,
-        reason = "independent output options are public"
+        reason = "explicit device and operation keywords are public"
     )]
     fn png(
-        &self,
+        slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] dpi: Option<f64>,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<u32>,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<u32>,
-        #[pyo3(from_py_with=crate::input::numeric_argument)] scale: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] dpi: Option<f64>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] height: Option<u32>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        let terminal = Terminal::png_with_default(
-            dpi,
-            width,
-            height,
-            scale,
-            compression,
-            self.native.default_png_sizing(),
-        )?;
-        publish_frozen(
-            path.py(),
+        crate::owner::publication::save_format(
+            slf.as_any(),
             path,
-            self.native.output(),
-            terminal,
+            png_format(dpi, width, height, scale, compression)?,
             operation::options(cancel),
         )
     }
 
-    #[pyo3(signature=(path,*,cancel=None))]
+    #[pyo3(signature = (path, *, cancel = None))]
     fn png_preview(
-        &self,
+        slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<PyOutput> {
-        publish_frozen(
-            path.py(),
+        crate::owner::publication::save_format(
+            slf.as_any(),
             path,
-            self.native.output(),
-            Terminal::preview(),
+            Format::png().sizing(PngSizing::Source),
             operation::options(cancel),
         )
     }

@@ -283,8 +283,22 @@ pub(crate) fn with_operation<T: Send>(
     // DECREF may execute Python. The original interpreter is attached and there
     // are no TLS/mutex/PyO3 borrows; the old operation has already been removed.
     drop(pins);
-    match failure {
-        Some(failure) => Err(failure.into_error()),
-        None => result.map_err(crate::native_error),
+    match (failure, result) {
+        (Some(failure), Err(core::Error::Operation(effect))) => {
+            // A Python interrupt after a confirmed external write still has
+            // its actual prefix/pixel effect. Retain the original exception
+            // as the cause, rather than discarding that effect.
+            let cause = core::Error::Io(std::io::Error::other(failure.into_error()));
+            Err(crate::native_error(core::Error::Operation(Box::new(
+                core::errors::OperationFailure::new(
+                    effect.phase(),
+                    effect.context().clone(),
+                    effect.effect().clone(),
+                    cause,
+                ),
+            ))))
+        }
+        (Some(failure), _) => Err(failure.into_error()),
+        (None, result) => result.map_err(crate::native_error),
     }
 }

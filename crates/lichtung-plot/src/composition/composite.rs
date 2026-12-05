@@ -422,12 +422,7 @@ impl Composite {
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Output> {
-        let png = PngOptions {
-            sizing: self.default_png_sizing(),
-            ..PngOptions::default()
-        };
-        self.output
-            .png_with_options_with_operation(path, png, options)
+        self.save_with_operation(path, crate::output::Format::png(), options)
     }
     /// Publish an explicit PNG sampling/encoding request.
     pub fn png_with_options(&self, path: impl AsRef<Path>, options: PngOptions) -> Result<Output> {

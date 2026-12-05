@@ -8,6 +8,7 @@ mod support;
 
 use support::{fixture_values, png_dimensions, png_phys, tempdir, unique_dir};
 
+mod destinations;
 mod multiformat;
 mod operation;
 mod paths;

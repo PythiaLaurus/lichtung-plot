@@ -1,0 +1,413 @@
+//! Dispatch every public publication destination through the same native
+//! receiver snapshot and operation, with host effects accounted for by core.
+
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use lichtung_plot::{
+    operation::OperationOptions,
+    output::{Format, PixelBuffer, PixelFormat, PixelOptions, RowOrder},
+    Output,
+};
+use pyo3::{
+    conversion::FromPyObjectOwned,
+    exceptions::{PyBlockingIOError, PyTypeError},
+    prelude::*,
+    types::{PyBytes, PyDict},
+};
+
+use super::{canvas::PyCanvasOwner, composition::PyComposite, NativePlot, PyPlotOwner};
+use crate::{
+    callbacks,
+    operation::{self, PyCancelToken},
+    output::{
+        parse_compression,
+        pixels::{owned_bytes, HostTarget, PyPixelBuffer},
+        png_sizing, PyOutput,
+    },
+    values::{PyColor, PyOpaqueColor},
+};
+
+struct Kwargs<'a, 'py>(Option<&'a Bound<'py, PyDict>>);
+
+impl<'py> Kwargs<'_, 'py> {
+    fn validate(&self, names: &[&str]) -> PyResult<()> {
+        if let Some(kwargs) = self.0 {
+            for (key, _) in kwargs.iter() {
+                let key = key.extract::<String>()?;
+                if !names.contains(&key.as_str()) && key != "cancel" {
+                    return Err(PyTypeError::new_err(format!(
+                        "unexpected publication option {key:?}"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn get(&self, name: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+        Ok(self
+            .0
+            .map(|kwargs| kwargs.get_item(name))
+            .transpose()?
+            .flatten()
+            .filter(|value| !value.is_none()))
+    }
+
+    fn value<T: FromPyObjectOwned<'py>>(&self, name: &str) -> PyResult<Option<T>> {
+        self.get(name)?
+            .map(|value| value.extract().map_err(Into::into))
+            .transpose()
+    }
+
+    fn number<T: FromPyObjectOwned<'py>>(&self, name: &str) -> PyResult<Option<T>> {
+        self.get(name)?
+            .map(|value| crate::input::numeric_argument(&value))
+            .transpose()
+    }
+
+    fn operation(&self) -> PyResult<OperationOptions> {
+        let value = self.get("cancel")?;
+        Ok(operation::options(
+            value
+                .as_ref()
+                .map(pyo3::types::PyAnyMethods::extract::<PyRef<'_, PyCancelToken>>)
+                .transpose()?,
+        ))
+    }
+
+    fn format(&self, name: &str) -> PyResult<Format> {
+        self.validate(&[
+            "preserve_text",
+            "dpi",
+            "width",
+            "height",
+            "scale",
+            "compression",
+        ])?;
+        let mut format = match name {
+            "svg" => Format::svg(),
+            "png" => Format::png(),
+            _ => {
+                return Err(crate::data_error(format!(
+                    "unsupported publication format {name:?}"
+                )))
+            }
+        };
+        if let Some(value) = self.value::<bool>("preserve_text")? {
+            format = format.preserve_text(value);
+        }
+        if let Some(sizing) = png_sizing(
+            self.number("dpi")?,
+            self.number("width")?,
+            self.number("height")?,
+            self.number("scale")?,
+        )? {
+            format = format.sizing(sizing);
+        }
+        if let Some(compression) = self.value::<String>("compression")? {
+            format = format.compression(parse_compression(&compression)?);
+        }
+        Ok(format)
+    }
+
+    fn pixels(&self, into_target: bool) -> PyResult<PixelOptions> {
+        self.validate(&[
+            "dpi",
+            "width",
+            "height",
+            "scale",
+            "stride",
+            "pixel_format",
+            "row_order",
+            "matte",
+        ])?;
+        if !into_target && self.get("stride")?.is_some() {
+            return Err(PyTypeError::new_err(
+                "stride requires a writable pixel target",
+            ));
+        }
+        let mut options = PixelOptions::default();
+        let width = if into_target {
+            None
+        } else {
+            self.number("width")?
+        };
+        let height = if into_target {
+            None
+        } else {
+            self.number("height")?
+        };
+        if let Some(sizing) = png_sizing(self.number("dpi")?, width, height, self.number("scale")?)?
+        {
+            options = options.sizing(sizing);
+        }
+        if let Some(format) = self.value::<String>("pixel_format")? {
+            options = options.pixel_format(format.parse().map_err(crate::native_error)?);
+        }
+        if let Some(order) = self.value::<String>("row_order")? {
+            options = options.row_order(order.parse().map_err(crate::native_error)?);
+        }
+        if let Some(color) = self.get("matte")? {
+            let color = if let Ok(color) = color.extract::<PyRef<'_, PyOpaqueColor>>() {
+                color.native
+            } else {
+                let color = color.extract::<PyRef<'_, PyColor>>()?.native;
+                if color.get_alpha() < 1. {
+                    return Err(crate::data_error("matte requires an opaque color"));
+                }
+                lichtung_plot::style::OpaqueColor::rgb(color.red(), color.green(), color.blue())
+            };
+            options = options.matte(color);
+        }
+        Ok(options)
+    }
+
+    fn target(&self, destination: &Bound<'_, PyAny>) -> PyResult<HostTarget> {
+        let format = self
+            .value::<String>("pixel_format")?
+            .map(|value| value.parse::<PixelFormat>().map_err(crate::native_error))
+            .transpose()?
+            .unwrap_or_default();
+        let order = self
+            .value::<String>("row_order")?
+            .map(|value| value.parse::<RowOrder>().map_err(crate::native_error))
+            .transpose()?
+            .unwrap_or_default();
+        HostTarget::new(
+            destination,
+            self.number("width")?,
+            self.number("height")?,
+            self.number("stride")?,
+            format,
+            order,
+        )
+    }
+}
+
+struct PyWriter(Py<PyAny>);
+
+impl PyWriter {
+    fn new(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let method = value.getattr("write")?;
+        if !method.is_callable() {
+            return Err(PyTypeError::new_err(
+                "binary writer must provide a callable write method",
+            ));
+        }
+        Ok(Self(method.unbind()))
+    }
+}
+
+impl Write for PyWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Python::attach(|py| {
+            let offered = owned_bytes(py, bytes).map_err(io::Error::other)?;
+            let uncertain = |error: PyErr| {
+                lichtung_plot::output::unconfirmed_stream_write(io::Error::other(error))
+            };
+            let result = self.0.bind(py).call1((offered,)).map_err(uncertain)?;
+            if result.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    PyBlockingIOError::new_err("binary writer returned None"),
+                ));
+            }
+            crate::input::numeric_argument(&result).map_err(uncertain)
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+enum Request {
+    Save(PathBuf, Format),
+    Encode(Format),
+    Stream(PyWriter, Format),
+    Pixels(PixelOptions),
+    Into(HostTarget, PixelOptions),
+}
+
+enum Response {
+    Output(Output),
+    Bytes(Arc<[u8]>),
+    Pixels(PixelBuffer),
+    Written,
+}
+
+macro_rules! apply_request {
+    ($target:expr,$request:expr,$operation:expr) => {{
+        match $request {
+            Request::Save(path, format) => $target
+                .save_with_operation(path, format, $operation)
+                .map(Response::Output),
+            Request::Encode(format) => $target
+                .encode_with_operation(format, $operation)
+                .map(Response::Bytes),
+            Request::Stream(mut writer, format) => $target
+                .write_to_with_operation(&mut writer, format, $operation)
+                .map(Response::Output),
+            Request::Pixels(options) => $target
+                .pixels_with_options_with_operation(options, $operation)
+                .map(Response::Pixels),
+            Request::Into(target, options) => target
+                .with_target(|target| {
+                    $target.pixels_into_with_options_with_operation(target, options, $operation)
+                })
+                .map(|()| Response::Written),
+        }
+    }};
+}
+
+fn dispatch(
+    receiver: &Bound<'_, PyAny>,
+    request: Request,
+    options: OperationOptions,
+) -> PyResult<Response> {
+    if let Ok(owner) = receiver.cast::<PyPlotOwner>() {
+        return PyPlotOwner::with_snapshot(
+            owner,
+            options,
+            move |native, operation| all_families!(call_configs,native,config=>apply_request!(config.native,request,operation)),
+        );
+    }
+    if let Ok(owner) = receiver.cast::<PyCanvasOwner>() {
+        return PyCanvasOwner::with_snapshot(owner, options, move |native, operation| {
+            apply_request!(native, request, operation)
+        });
+    }
+    if let Ok(output) = receiver.cast::<PyOutput>() {
+        let output = output.get().native.clone();
+        return callbacks::with_operation(
+            receiver.py(),
+            Vec::new(),
+            None,
+            options,
+            move |operation| apply_request!(output, request, operation),
+        );
+    }
+    if let Ok(composite) = receiver.cast::<PyComposite>() {
+        let composite = composite.get().native.clone();
+        return callbacks::with_operation(
+            receiver.py(),
+            Vec::new(),
+            None,
+            options,
+            move |operation| apply_request!(composite, request, operation),
+        );
+    }
+    Err(PyTypeError::new_err(
+        "publication requires a native figure or frozen output",
+    ))
+}
+
+fn output(response: Response) -> PyOutput {
+    let Response::Output(output) = response else {
+        unreachable!("publication output")
+    };
+    PyOutput::new(output)
+}
+
+pub(crate) fn save_format(
+    receiver: &Bound<'_, PyAny>,
+    path: &Bound<'_, PyAny>,
+    format: Format,
+    options: OperationOptions,
+) -> PyResult<PyOutput> {
+    let path = path.extract::<PathBuf>()?;
+    dispatch(receiver, Request::Save(path, format), options).map(output)
+}
+
+#[pyfunction(name="_save_with",signature=(receiver,path,format,**kwargs))]
+pub(crate) fn save_with(
+    receiver: &Bound<'_, PyAny>,
+    path: &Bound<'_, PyAny>,
+    format: &str,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<PyOutput> {
+    let kwargs = Kwargs(kwargs);
+    save_format(receiver, path, kwargs.format(format)?, kwargs.operation()?)
+}
+
+#[pyfunction(name="_encode",signature=(receiver,format,**kwargs))]
+pub(crate) fn encode<'py>(
+    receiver: &Bound<'py, PyAny>,
+    format: &str,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Bound<'py, PyBytes>> {
+    let kwargs = Kwargs(kwargs);
+    let Response::Bytes(bytes) = dispatch(
+        receiver,
+        Request::Encode(kwargs.format(format)?),
+        kwargs.operation()?,
+    )?
+    else {
+        unreachable!("encoded bytes")
+    };
+    owned_bytes(receiver.py(), &bytes)
+}
+
+#[pyfunction(name="_write_to",signature=(receiver,writer,format,**kwargs))]
+pub(crate) fn write_to(
+    receiver: &Bound<'_, PyAny>,
+    writer: &Bound<'_, PyAny>,
+    format: &str,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<PyOutput> {
+    let kwargs = Kwargs(kwargs);
+    let format = kwargs.format(format)?;
+    let writer = PyWriter::new(writer)?;
+    dispatch(
+        receiver,
+        Request::Stream(writer, format),
+        kwargs.operation()?,
+    )
+    .map(output)
+}
+
+#[pyfunction(name="_pixels",signature=(receiver,**kwargs))]
+pub(crate) fn pixels(
+    receiver: &Bound<'_, PyAny>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<PyPixelBuffer> {
+    let kwargs = Kwargs(kwargs);
+    let Response::Pixels(pixels) = dispatch(
+        receiver,
+        Request::Pixels(kwargs.pixels(false)?),
+        kwargs.operation()?,
+    )?
+    else {
+        unreachable!("owned pixels")
+    };
+    Ok(PyPixelBuffer::new(pixels))
+}
+
+#[pyfunction(name="_pixels_into",signature=(receiver,dst,**kwargs))]
+pub(crate) fn pixels_into(
+    receiver: &Bound<'_, PyAny>,
+    dst: &Bound<'_, PyAny>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    let kwargs = Kwargs(kwargs);
+    let options = kwargs.pixels(true)?;
+    let target = kwargs.target(dst)?;
+    dispatch(
+        receiver,
+        Request::Into(target, options),
+        kwargs.operation()?,
+    )?;
+    Ok(())
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(save_with, module)?)?;
+    module.add_function(wrap_pyfunction!(encode, module)?)?;
+    module.add_function(wrap_pyfunction!(write_to, module)?)?;
+    module.add_function(wrap_pyfunction!(pixels, module)?)?;
+    module.add_function(wrap_pyfunction!(pixels_into, module)?)
+}
