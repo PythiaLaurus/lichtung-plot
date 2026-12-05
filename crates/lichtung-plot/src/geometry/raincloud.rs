@@ -239,7 +239,7 @@ impl RaincloudGeometry {
                 if row.is_multiple_of(1024) {
                     crate::operation::checkpoint()?;
                 }
-                crate::operation::work(1)?;
+                crate::operation::check()?;
                 let key = group_key(category, hue, row)?;
                 let group = index.get(&key).ok_or_else(|| {
                     let domain = if is_density { "density" } else { "point" };

@@ -32,15 +32,8 @@ impl PyCancelToken {
     }
 }
 
-pub(crate) fn options(
-    cancel: Option<PyRef<'_, PyCancelToken>>,
-    memory_limit_bytes: Option<u64>,
-    work_limit: Option<u64>,
-) -> OperationOptions {
-    OperationOptions::default()
-        .cancellation(cancel.map(|token| token.native.clone()))
-        .memory_limit_bytes(memory_limit_bytes)
-        .work_limit(work_limit)
+pub(crate) fn options(cancel: Option<PyRef<'_, PyCancelToken>>) -> OperationOptions {
+    OperationOptions::default().cancellation(cancel.map(|token| token.native.clone()))
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {

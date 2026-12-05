@@ -278,7 +278,6 @@ impl PreparedDensity {
         collectives: Option<&[crate::data::CollectivePair]>,
         group: Option<&crate::data::GroupKey>,
     ) -> Result<Self, Error> {
-        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let column = chart
             .x_col()
@@ -605,7 +604,7 @@ fn prepare_density_ordered(
 
         let mut slots = data.source_resources().captures_results().then(Vec::new);
         for (row, (observed, &value)) in channels.rows.iter().zip(&values).enumerate() {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             if observed != identity {
                 continue;
             }

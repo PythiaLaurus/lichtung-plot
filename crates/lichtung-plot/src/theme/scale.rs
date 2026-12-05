@@ -418,7 +418,7 @@ impl ContinuousColors {
 }
 
 fn reserve<T>(values: &mut Vec<T>, count: usize) -> Result<(), Error> {
-    crate::operation::vector(values, count)?;
+    crate::operation::check()?;
     values
         .try_reserve_exact(count)
         .map_err(|_| Error::Render("cannot reserve resolved color map".into()))

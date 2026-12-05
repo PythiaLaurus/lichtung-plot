@@ -75,7 +75,6 @@ impl Opacity {
 pub(super) struct RasterScene {
     tree: usvg::Tree,
     opacities: Vec<Opacity>,
-    _opacity_storage: crate::operation::Scratch,
 }
 
 impl RasterScene {
@@ -91,7 +90,6 @@ impl RasterScene {
             return Ok(Self {
                 tree: parse(svg)?,
                 opacities: Vec::new(),
-                _opacity_storage: crate::operation::scratch(0)?,
             });
         }
         let document = roxmltree::Document::parse(svg).map_err(|error| {
@@ -102,7 +100,7 @@ impl RasterScene {
             if index % 64 == 0 {
                 crate::operation::checkpoint()?;
             }
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             if node
                 .attribute("id")
                 .is_some_and(|id| id.starts_with(OPACITY_ID))
@@ -117,11 +115,9 @@ impl RasterScene {
             return Ok(Self {
                 tree: parse(svg)?,
                 opacities: Vec::new(),
-                _opacity_storage: crate::operation::scratch(0)?,
             });
         }
-        let opacity_storage =
-            crate::operation::scratch(count as u128 * std::mem::size_of::<Opacity>() as u128)?;
+        crate::operation::check()?;
         let mut opacities = Vec::new();
         opacities.try_reserve_exact(count).map_err(|error| {
             Error::Render(format!("raster opacity reservation: {error}").into())
@@ -134,7 +130,7 @@ impl RasterScene {
             .checked_mul(id_bytes)
             .and_then(|extra| svg.len().checked_add(extra))
             .ok_or_else(|| Error::Render("raster SVG identity storage overflow".into()))?;
-        let _normalized_storage = crate::operation::scratch(capacity as u128)?;
+        crate::operation::check()?;
         let mut normalized = String::new();
         normalized.try_reserve_exact(capacity).map_err(|error| {
             Error::Render(format!("raster SVG identity reservation: {error}").into())
@@ -144,7 +140,7 @@ impl RasterScene {
             if index % 64 == 0 {
                 crate::operation::checkpoint()?;
             }
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             if !Opacity::present(node) {
                 continue;
             }
@@ -166,11 +162,7 @@ impl RasterScene {
         normalized.push_str(&svg[cursor..]);
         drop(document);
         let tree = parse(&normalized)?;
-        Ok(Self {
-            tree,
-            opacities,
-            _opacity_storage: opacity_storage,
-        })
+        Ok(Self { tree, opacities })
     }
 
     pub(super) fn size(&self) -> skia::Size {
@@ -201,18 +193,15 @@ fn storage<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
 struct Tile {
     region: skia::IntRect,
     pixels: Vec<Pixel>,
-    _storage: crate::operation::Scratch,
 }
 
 impl Tile {
     fn new(region: skia::IntRect) -> Result<Self> {
         let count = region.width() as usize * region.height() as usize;
-        let storage_budget =
-            crate::operation::scratch(count as u128 * std::mem::size_of::<Pixel>() as u128)?;
+        crate::operation::check()?;
         Ok(Self {
             region,
             pixels: storage(count, [0.0; 4])?,
-            _storage: storage_budget,
         })
     }
 
@@ -368,8 +357,7 @@ fn path(
     }
     let transform = local_transform(region, transform).pre_concat(path.abs_transform());
     let antialias = path.rendering_mode().use_shape_antialiasing();
-    let area = region.width() as usize * region.height() as usize;
-    let _coverage = crate::operation::scratch(area as u128 * 4)?;
+    crate::operation::check()?;
     let mut samples = skia::Pixmap::new(region.width(), region.height())
         .ok_or_else(|| Error::Render("allocate raster coverage samples".into()))?;
     for stroke in match path.paint_order() {
@@ -385,7 +373,7 @@ fn path(
                 return Err(Error::Render("untracked native stroke opacity".into()));
             }
             let (paint, color) = coverage_paint(stroke.paint(), antialias)?;
-            crate::operation::work(area)?;
+            crate::operation::check()?;
             samples.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
             (color, opacity.stroke)
         } else {
@@ -394,7 +382,7 @@ fn path(
                 return Err(Error::Render("untracked native fill opacity".into()));
             }
             let (paint, color) = coverage_paint(fill.paint(), antialias)?;
-            crate::operation::work(area)?;
+            crate::operation::check()?;
             samples.fill_path(path.data(), &paint, fill_rule(fill.rule()), transform, None);
             (color, opacity.fill)
         };
@@ -410,7 +398,6 @@ fn clip_children(
 ) -> Result<()> {
     for node in group.children() {
         crate::operation::checkpoint()?;
-        crate::operation::work(1)?;
         match node {
             usvg::Node::Path(path) if path.is_visible() => {
                 if let Some(fill) = path.fill() {
@@ -480,12 +467,7 @@ fn group(
     }
     let mut layer = Tile::new(tile.region)?;
     children(scene, source, transform, &mut layer)?;
-    let area = tile.region.width() as usize * tile.region.height() as usize;
-    let _mask_storage = crate::operation::scratch(if source.clip_path().is_some() {
-        area as u128
-    } else {
-        0
-    })?;
+    crate::operation::check()?;
     let mask = source
         .clip_path()
         .map(|clip| {
@@ -496,7 +478,7 @@ fn group(
             )
         })
         .transpose()?;
-    crate::operation::work(area)?;
+    crate::operation::check()?;
     tile.composite(&layer, mask.as_ref(), opacity);
     Ok(())
 }
@@ -511,7 +493,7 @@ fn children(
         if index % 64 == 0 {
             crate::operation::checkpoint()?;
         }
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         let Some(region) = crop(node.abs_stroke_bounding_box(), transform, tile.region) else {
             continue;
         };
@@ -577,7 +559,7 @@ pub(super) fn render(
         .checked_mul(size.height() as usize)
         .and_then(|count| count.checked_mul(4))
         .ok_or_else(|| Error::Render("raster sample count overflow".into()))?;
-    crate::operation::memory(count as u128)?;
+    crate::operation::check()?;
     let mut result = storage(count, 0_u8)?;
     for y in (0..size.height()).step_by(TILE as usize) {
         for x in (0..size.width()).step_by(TILE as usize) {
@@ -592,7 +574,7 @@ pub(super) fn render(
             let mut tile = Tile::new(region)?;
             children(scene, scene.tree.root(), transform, &mut tile)?;
             let span = region.width() as usize;
-            crate::operation::work(tile.pixels.len())?;
+            crate::operation::check()?;
             for (row, pixels) in tile.pixels.chunks_exact(span).enumerate() {
                 let start = ((y as usize + row) * width + x as usize) * 4;
                 for (destination, pixel) in result[start..start + span * 4]

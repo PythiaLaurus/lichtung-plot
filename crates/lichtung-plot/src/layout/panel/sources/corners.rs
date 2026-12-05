@@ -84,7 +84,7 @@ impl CornerSpan {
     /// Keep the complete eligible portion of an automatic source, before
     /// producing numeric operands, labels, and their measured layout.
     pub(super) fn select(self, mut positions: Vec<f64>) -> Result<Option<Vec<f64>>> {
-        crate::operation::work(positions.len())?;
+        crate::operation::check()?;
         let mut retained = 0;
         for index in 0..positions.len() {
             let position = positions[index];

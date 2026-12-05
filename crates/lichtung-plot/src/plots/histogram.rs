@@ -172,7 +172,6 @@ impl HistogramSemantics {
         data: PlotData<'_, '_>,
         owner: &crate::theme::Theme,
     ) -> Result<(Self, [(f64, f64); 2]), Error> {
-        let _scientific = crate::operation::scientific_preparation();
         data.validate_row_source()?;
         let curve_alpha = source
             .prepare_alpha(AlphaTarget::Line, AlphaUnitKind::Single, &[])?
@@ -854,7 +853,7 @@ fn finish_histogram(
         if index.is_multiple_of(1024) {
             crate::operation::checkpoint()?;
         }
-        crate::operation::scientific_work(1)?;
+        crate::operation::check()?;
         if *value < lower || *value > upper {
             return Err(Error::Data(
                 format!("histogram: value {value} falls outside computed edges {lower}..{upper}")

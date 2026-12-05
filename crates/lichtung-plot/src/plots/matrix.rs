@@ -462,7 +462,6 @@ pub(crate) fn prepare_axes(
     plot_id: &PlotOccurrenceId,
     collectives: Option<&[crate::data::CollectivePair]>,
 ) -> Result<(PreparedMatrixAxes, PreparedAxesOwner, Vec<String>), Error> {
-    let _scientific = crate::operation::scientific_preparation();
     #[cfg(test)]
     crate::plots::shared_x::AXIS_PREPARATIONS.with(|count| count.set(count.get() + 1));
     let mut cols = Vec::new();
@@ -700,11 +699,11 @@ pub(crate) fn measure(
 
     let mut x_ticks = Vec::new();
     let mut y_ticks = Vec::new();
-    crate::operation::vector(&x_ticks, cache_count)?;
+    crate::operation::check()?;
     x_ticks
         .try_reserve_exact(cache_count)
         .map_err(|_| Error::Render("cannot reserve matrix X tick cache".into()))?;
-    crate::operation::vector(&y_ticks, cache_count)?;
+    crate::operation::check()?;
     y_ticks
         .try_reserve_exact(cache_count)
         .map_err(|_| Error::Render("cannot reserve matrix Y tick cache".into()))?;

@@ -413,7 +413,6 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     stage_and_publish(path, |staged| {
         for chunk in bytes.chunks(64 * 1024) {
             crate::operation::checkpoint()?;
-            crate::operation::work(1)?;
             staged.write_all(chunk)?;
         }
         Ok(())

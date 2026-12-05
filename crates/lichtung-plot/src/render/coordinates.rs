@@ -354,7 +354,7 @@ pub(crate) fn canonical_points(
     context: &str,
 ) -> Result<Vec<CanonicalPoint>, Error> {
     let mut converted = Vec::new();
-    crate::operation::vector(&converted, points.len())?;
+    crate::operation::check()?;
     converted
         .try_reserve_exact(points.len())
         .map_err(|error| Error::Render(format!("{context} point reservation: {error}").into()))?;
@@ -373,7 +373,7 @@ pub(crate) fn canonical_points_iter<'a>(
         .copied()
         .enumerate()
         .map(move |(index, point)| {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             if !point.x.is_finite() || !point.y.is_finite() {
                 return Err(Error::Render(
                     format!(
@@ -394,7 +394,7 @@ pub(crate) fn canonical_points_iter<'a>(
 pub(crate) fn canonical_line_points(points: &[Point2D]) -> Result<Vec<CanonicalPoint>, Error> {
     let converted = canonical_points(points, "line")?;
     let mut indices = Vec::new();
-    crate::operation::vector(&indices, points.len())?;
+    crate::operation::check()?;
     indices
         .try_reserve_exact(points.len())
         .map_err(|error| Error::Render(format!("line validation reservation: {error}").into()))?;
@@ -496,7 +496,7 @@ pub(crate) fn canonical_triangles(
     radius: u32,
 ) -> Result<Vec<[CanonicalPoint; 3]>, Error> {
     let mut converted = Vec::new();
-    crate::operation::vector(&converted, points.len())?;
+    crate::operation::check()?;
     converted
         .try_reserve_exact(points.len())
         .map_err(|error| Error::Render(format!("triangle reservation: {error}").into()))?;
@@ -711,7 +711,7 @@ pub(crate) fn canonical_gradient(
     stops: &[GradientStop],
 ) -> Result<CanonicalGradient, Error> {
     let mut converted_stops = Vec::new();
-    crate::operation::vector(&converted_stops, stops.len())?;
+    crate::operation::check()?;
     converted_stops
         .try_reserve_exact(stops.len())
         .map_err(|error| Error::Render(format!("gradient stop reservation: {error}").into()))?;

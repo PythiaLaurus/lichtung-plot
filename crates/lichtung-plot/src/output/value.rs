@@ -181,7 +181,7 @@ impl Output {
         self.png_with_options_with_operation(path, options, &OperationOptions::default())
     }
 
-    /// Publish PNG under both device options and per-call resource limits.
+    /// Publish PNG using the device and cancellation options.
     pub fn png_with_options_with_operation(
         &self,
         path: impl AsRef<Path>,

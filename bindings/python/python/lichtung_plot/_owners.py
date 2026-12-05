@@ -434,20 +434,20 @@ class Plot(_Handle):
         self._owner.legend_composition(composition)
         return self
 
-    def preflight(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> None:
+    def preflight(self, *, cancel: CancelToken | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
-        self._owner.preflight(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        self._owner.preflight(cancel=cancel)
 
-    def render(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
+    def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
-        return self._owner.render(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        return self._owner.render(cancel=cancel)
 
-    def render_with_results(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> RenderWithResults:
+    def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults:
         """Freeze the figure and retain its scientific values from the same preparation."""
-        return self._owner.render_with_results(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        return self._owner.render_with_results(cancel=cancel)
 
-    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
-        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output:
+        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel)
 
     def png(
         self,
@@ -459,16 +459,14 @@ class Plot(_Handle):
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
         cancel: CancelToken | None = None,
-        memory_limit_bytes: int | None = None,
-        work_limit: int | None = None,
     ) -> Output:
         return self._owner.png(
             path, dpi=dpi, width=width, height=height, scale=scale,
-            compression=compression, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit,
+            compression=compression, cancel=cancel,
         )
 
-    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
-        return self._owner.png_preview(path, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None) -> Output:
+        return self._owner.png_preview(path, cancel=cancel)
 
 
 class _NumericX(_Handle):
@@ -531,9 +529,9 @@ def _apply_wide(
 class _StatResult(_Handle):
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> StatResult:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> StatResult:
         """Prepare the actual statistical fields without rendering."""
-        return cast(StatResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(StatResult, self._owner.stat_result(panel=panel, cancel=cancel))
 
 
 class _Hue(_Handle):
@@ -1293,9 +1291,9 @@ class Histogram(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> HistogramResult:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> HistogramResult:
         """Prepare histogram science without fonts, layout, or rendering."""
-        return cast(HistogramResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(HistogramResult, self._owner.stat_result(panel=panel, cancel=cancel))
 
     def get_geometry(self) -> HistogramGeometry | None:
         """Return owned supplied components, if this histogram uses supplied bins."""
@@ -1348,10 +1346,10 @@ class Density(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> DensityResult:
+    def stat_result(self, *, panel: PanelPath | None = None, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> DensityResult:
         """Prepare the actual scientific result without rendering."""
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
-        return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
 
 class Qq(
@@ -1361,9 +1359,9 @@ class Qq(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> ProbabilityPlotResult:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> ProbabilityPlotResult:
         """Prepare the actual scientific result without rendering."""
-        return cast(ProbabilityPlotResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(ProbabilityPlotResult, self._owner.stat_result(panel=panel, cancel=cancel))
 
     def reference_line(self, line: Literal["quartiles", "identity", "hidden"]) -> Qq:
         self._owner.qq_reference_line(line)
@@ -1625,9 +1623,9 @@ class Boxplot(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> BoxSummary:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> BoxSummary:
         """Prepare the actual scientific result without rendering."""
-        return cast(BoxSummary, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(BoxSummary, self._owner.stat_result(panel=panel, cancel=cancel))
 
 
 class Violin(
@@ -1638,9 +1636,9 @@ class Violin(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> DensityProfiles:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> DensityProfiles:
         """Prepare the actual scientific result without rendering."""
-        return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(DensityProfiles, self._owner.stat_result(panel=panel, cancel=cancel))
 
 
 class Raincloud(
@@ -1651,9 +1649,9 @@ class Raincloud(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> RaincloudGeometry:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> RaincloudGeometry:
         """Prepare the actual raincloud geometry without rendering."""
-        return cast(RaincloudGeometry, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(RaincloudGeometry, self._owner.stat_result(panel=panel, cancel=cancel))
 
     def get_geometry(self) -> RaincloudGeometry | None:
         """Return the owned supplied geometry, if present."""
@@ -1684,9 +1682,9 @@ class Regression(
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> FitResult:
+    def stat_result(self, *, panel: PanelPath | None = None, cancel: CancelToken | None = None) -> FitResult:
         """Prepare the actual scientific result without rendering."""
-        return cast(FitResult, self._owner.stat_result(panel=panel, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(FitResult, self._owner.stat_result(panel=panel, cancel=cancel))
 
     def band(self, band: Literal["pointwise_mean_95", "hidden"]) -> Regression:
         self._owner.regression_band(band)
@@ -1696,10 +1694,10 @@ class Regression(
 class _RegionalDensity(_Handle):
     __slots__ = ()
 
-    def stat_result(self, *, panel: PanelPath, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> DensityResult:
+    def stat_result(self, *, panel: PanelPath, group: RawKey | GroupKey | None = None, cancel: CancelToken | None = None) -> DensityResult:
         """Prepare density in the selected actual scientific region."""
         key = group if group is None or isinstance(group, GroupKey) else GroupKey.single(group)
-        return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit))
+        return cast(DensityResult, self._owner.stat_result(panel=panel, group=key, cancel=cancel))
 
 
 class Marginal(
@@ -2587,20 +2585,20 @@ class Canvas:
         self._owner.clear_caption_layout()
         return self
 
-    def preflight(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> None:
+    def preflight(self, *, cancel: CancelToken | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
-        self._owner.preflight(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        self._owner.preflight(cancel=cancel)
 
-    def render(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
+    def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
-        return self._owner.render(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        return self._owner.render(cancel=cancel)
 
-    def render_with_results(self, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> RenderWithResults:
+    def render_with_results(self, *, cancel: CancelToken | None = None) -> RenderWithResults:
         """Freeze the figure and retain its scientific values from the same preparation."""
-        return self._owner.render_with_results(cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+        return self._owner.render_with_results(cancel=cancel)
 
-    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
-        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+    def svg(self, path: PathInput, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output:
+        return self._owner.svg(path, preserve_text=preserve_text, cancel=cancel)
 
     def png(
         self,
@@ -2612,13 +2610,11 @@ class Canvas:
         scale: float | None = None,
         compression: Literal["none", "fast", "balanced", "high"] = "balanced",
         cancel: CancelToken | None = None,
-        memory_limit_bytes: int | None = None,
-        work_limit: int | None = None,
     ) -> Output:
         return self._owner.png(
             path, dpi=dpi, width=width, height=height, scale=scale,
-            compression=compression, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit,
+            compression=compression, cancel=cancel,
         )
 
-    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None, memory_limit_bytes: int | None = None, work_limit: int | None = None) -> Output:
-        return self._owner.png_preview(path, cancel=cancel, memory_limit_bytes=memory_limit_bytes, work_limit=work_limit)
+    def png_preview(self, path: PathInput, *, cancel: CancelToken | None = None) -> Output:
+        return self._owner.png_preview(path, cancel=cancel)

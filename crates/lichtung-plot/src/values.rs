@@ -19,18 +19,18 @@ impl SourceRows {
     pub fn new(rows: impl IntoIterator<Item = usize>) -> Result<Self, Error> {
         let rows = collect_source(rows.into_iter().map(Ok))?;
         let mut seen = HashSet::new();
-        crate::operation::capacity::<usize>(seen.capacity(), seen.len(), rows.len())?;
+        crate::operation::check()?;
         seen.try_reserve(rows.len())
             .map_err(|error| Error::Data(format!("source-row identity storage: {error}").into()))?;
         for &row in &rows {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             if !seen.insert(row) {
                 return Err(Error::Data(
                     format!("source-row identities must be unique; found duplicate {row}").into(),
                 ));
             }
         }
-        crate::operation::memory(rows.len() as u128 * std::mem::size_of::<usize>() as u128)?;
+        crate::operation::check()?;
         Ok(Self {
             source: VectorSource::direct(rows.len()),
             rows: rows.into(),
@@ -103,7 +103,7 @@ impl Validity {
     }
 
     fn try_from_flags(flags: &[bool]) -> crate::Result<Self> {
-        crate::operation::work(flags.len())?;
+        crate::operation::check()?;
         if flags.iter().filter(|&&valid| valid).count() == flags.len() {
             return Ok(Self::All);
         }
@@ -111,8 +111,7 @@ impl Validity {
         let mut words = Vec::new();
         reserve_source(&mut words, count)?;
         words.resize(count, 0);
-        crate::operation::work(flags.len())?;
-        crate::operation::memory(count as u128 * std::mem::size_of::<u64>() as u128)?;
+        crate::operation::check()?;
         Ok(Self::bitmap(flags, words))
     }
 
@@ -292,7 +291,7 @@ impl NumericValues {
             )?;
             Validity::try_from_flags(&flags)?
         };
-        crate::operation::memory(values.len() as u128 * std::mem::size_of::<f64>() as u128)?;
+        crate::operation::check()?;
         Ok(Self {
             name: self.name.clone(),
             values: values.into(),
@@ -402,7 +401,7 @@ impl CategoryValues {
         reserve_source(&mut codes, values.len())?;
         reserve_source(&mut valid, values.len())?;
         for value in values {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             let Some(value) = value else {
                 valid.push(false);
                 codes.push(0);
@@ -421,7 +420,7 @@ impl CategoryValues {
                     )
                 })?;
                 reserve_source(&mut levels, 1)?;
-                crate::operation::capacity::<(String, u32)>(indices.capacity(), indices.len(), 1)?;
+                crate::operation::check()?;
                 indices.try_reserve(1).map_err(|error| {
                     Error::Data(format!("category dictionary storage: {error}").into())
                 })?;
@@ -432,11 +431,7 @@ impl CategoryValues {
             codes.push(code);
         }
         let validity = Validity::try_from_flags(&valid)?;
-        crate::operation::memory(
-            codes.len() as u128 * std::mem::size_of::<u32>() as u128
-                + levels.len() as u128 * std::mem::size_of::<String>() as u128
-                + name.len() as u128,
-        )?;
+        crate::operation::check()?;
         Ok(Self {
             name: Arc::from(name),
             levels: levels.into(),

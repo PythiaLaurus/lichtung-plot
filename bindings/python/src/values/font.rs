@@ -148,31 +148,27 @@ impl PyFontSourceIssue {
 }
 
 #[pyfunction]
-#[pyo3(signature=(*,cancel=None,memory_limit_bytes=None,work_limit=None))]
+#[pyo3(signature=(*,cancel=None))]
 fn font_families(
     py: Python<'_>,
     cancel: Option<PyRef<'_, PyCancelToken>>,
-    #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-    #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
 ) -> PyResult<Vec<String>> {
     crate::callbacks::with_operation(
         py,
         Vec::new(),
         None,
-        operation::options(cancel, memory_limit_bytes, work_limit),
+        operation::options(cancel),
         core::font_families_with_operation,
     )
 }
 
 #[pyfunction]
-#[pyo3(signature=(families=None,*,all=false,cancel=None,memory_limit_bytes=None,work_limit=None))]
+#[pyo3(signature=(families=None,*,all=false,cancel=None))]
 fn check_fonts(
     py: Python<'_>,
     families: Option<&Bound<'_, PyAny>>,
     all: bool,
     cancel: Option<PyRef<'_, PyCancelToken>>,
-    #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-    #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
 ) -> PyResult<Vec<PyFontFamilyReport>> {
     let scope = match (families, all) {
         (None, true) => FontScope::All,
@@ -187,7 +183,7 @@ fn check_fonts(
         py,
         Vec::new(),
         None,
-        operation::options(cancel, memory_limit_bytes, work_limit),
+        operation::options(cancel),
         move |options| core::check_fonts_with_operation(scope, options),
     )?;
     Ok(reports

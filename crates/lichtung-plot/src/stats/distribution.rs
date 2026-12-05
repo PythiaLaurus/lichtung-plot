@@ -39,13 +39,13 @@ pub fn kde(samples: &[f64], grid_points: &[f64]) -> Result<Vec<f64>, crate::Erro
     )
 }
 
-/// Evaluate the same KDE with a per-call cancellation and resource budget.
+/// Evaluate the same KDE with per-call cancellation.
 pub fn kde_with_operation(
     samples: &[f64],
     grid_points: &[f64],
     options: &crate::operation::OperationOptions,
 ) -> Result<Vec<f64>, crate::Error> {
-    crate::operation::run_scientific(options, || {
+    crate::operation::run(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let densities = kde_in_operation(samples, grid_points)?;
         crate::operation::checkpoint()?;
@@ -91,7 +91,6 @@ pub(crate) fn gaussian_kde(
 
     for chunk in samples.chunks(1024).chain(grid_points.chunks(1024)) {
         crate::operation::checkpoint()?;
-        crate::operation::scientific_work(chunk.len())?;
         if chunk.iter().any(|value| !value.is_finite()) {
             return Err(Error::Data(
                 "kde: samples and grid points must be finite".into(),
@@ -107,7 +106,6 @@ pub(crate) fn gaussian_kde(
         let mut sum = 0.0;
         for chunk in samples.chunks(1024) {
             crate::operation::checkpoint()?;
-            crate::operation::scientific_work(chunk.len())?;
             for &s in chunk {
                 let difference = x - s;
                 let z = if difference.is_finite() {
@@ -167,7 +165,6 @@ fn scott_bandwidth(samples: &[f64], strict: bool) -> Result<f64, crate::Error> {
     let mut maximum = f64::NEG_INFINITY;
     for chunk in samples.chunks(1024) {
         crate::operation::checkpoint()?;
-        crate::operation::scientific_work(chunk.len())?;
         for &value in chunk {
             if !value.is_finite() {
                 return Err(Error::Data("kde: samples must be finite".into()));
@@ -195,7 +192,7 @@ fn scott_bandwidth(samples: &[f64], strict: bool) -> Result<f64, crate::Error> {
         if index.is_multiple_of(1024) {
             crate::operation::checkpoint()?;
         }
-        crate::operation::scientific_work(1)?;
+        crate::operation::check()?;
         let normalized = (value - center) / scale;
         let count = (index + 1) as f64;
         let delta = normalized - mean;
@@ -232,7 +229,6 @@ pub(crate) fn kde_support_range<'a>(
         let mut group_hi = f64::NEG_INFINITY;
         for chunk in samples.chunks(1024) {
             crate::operation::checkpoint()?;
-            crate::operation::scientific_work(chunk.len())?;
             for &value in chunk {
                 group_lo = group_lo.min(value);
                 group_hi = group_hi.max(value);
@@ -269,13 +265,13 @@ pub(crate) fn representable_grid(
         if index.is_multiple_of(64) {
             crate::operation::checkpoint()?;
         }
-        crate::operation::scientific_work(1)?;
+        crate::operation::check()?;
         let point = crate::numeric::binary::affine(range.0, range.1, index, count - 1)?;
         if point < range.1 && grid.last().is_none_or(|previous| *previous < point) {
             grid.push(point);
         }
     }
-    crate::operation::scientific_work(1)?;
+    crate::operation::check()?;
     grid.push(range.1);
     Ok(grid)
 }
@@ -328,7 +324,7 @@ pub fn quantile_with_operation(
     q: f64,
     options: &crate::operation::OperationOptions,
 ) -> Result<f64, crate::Error> {
-    crate::operation::run_scientific(options, || {
+    crate::operation::run(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let result = quantile_in_operation(samples, q)?;
         crate::operation::checkpoint()?;
@@ -348,7 +344,6 @@ fn quantile_in_operation(samples: &[f64], q: f64) -> Result<f64, crate::Error> {
     }
     for (chunk_index, chunk) in samples.chunks(1024).enumerate() {
         crate::operation::checkpoint()?;
-        crate::operation::scientific_work(chunk.len())?;
         if let Some((index, value)) = chunk
             .iter()
             .copied()

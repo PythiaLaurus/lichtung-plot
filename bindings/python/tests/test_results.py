@@ -483,7 +483,7 @@ def test_histogram_same_preparation_results_and_supply(tmp_path):
     assert all(m.row_id is None for e in replay.bins.members(BinField.DENSITY)[0].entries for m in e.members)
 
 
-def test_histogram_native_science_per_call_budget_and_panel_identity():
+def test_histogram_native_science_cancellation_and_panel_identity():
     import pandas as pd
     from lichtung_plot.stats import BinField
 
@@ -511,11 +511,6 @@ def test_histogram_native_science_per_call_budget_and_panel_identity():
     token.cancel()
     with pytest.raises(lp.errors.CancelledError):
         plot.stat_result(panel=panel, cancel=token)
-    for limit in ({"work_limit": 0}, {"memory_limit_bytes": 0}):
-        with pytest.raises(lp.DataError) as budget:
-            plot.stat_result(panel=panel, **limit)
-        assert budget.value.diagnostic.kind == lp.errors.DiagnosticKind.BUDGET_EXCEEDED
-        assert budget.value.diagnostic.context.operation is lp.errors.OperationPhase.PREPARE
     assert list(plot.stat_result(panel=panel).bins.values(BinField.COUNT)) == [2]
 
 

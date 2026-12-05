@@ -1,10 +1,11 @@
-"""Cancellation and resource limits at the actual native operation boundaries."""
+"""Cancellation and concrete device limits at native operation boundaries."""
 
 import _thread
 import os
 import signal
 import sys
 import threading
+from functools import partial
 
 import pytest
 
@@ -30,45 +31,40 @@ def test_current_operation_options_and_frozen_retry(tmp_path):
             owner.preflight(cancel=token)
         with pytest.raises(CancelledError):
             owner.render(cancel=token)
-        with pytest.raises(lp.RenderError) as error:
-            owner.render(memory_limit_bytes=1)
-        assert error.value.diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
-        assert error.value.diagnostic.details.resource is BudgetResource.MEMORY_BYTES
-        assert error.value.diagnostic.details.required > 1
-        with pytest.raises(lp.RenderError) as error:
-            owner.svg(tmp_path / "too-little", work_limit=0)
-        assert error.value.diagnostic.details.resource is BudgetResource.WORK
-        assert not (tmp_path / "too-little.svg").exists()
+        with pytest.raises(CancelledError):
+            owner.render_with_results(cancel=token)
+        with pytest.raises(CancelledError):
+            owner.svg(tmp_path / "cancelled", cancel=token)
+        assert not (tmp_path / "cancelled.svg").exists()
 
-    # An opaque frozen scene needs no separate precision paint operands;
-    # its first native sample allocation is exactly the complete RGBA buffer.
     output = plot.copy().point_alpha(fixed=1.).render()
     destination = tmp_path / "out.svg"
     destination.write_bytes(b"previous")
     with pytest.raises(CancelledError):
         output.svg(destination, cancel=token)
-    with pytest.raises(lp.RenderError) as error:
-        output.svg(destination, memory_limit_bytes=1)
-    assert error.value.diagnostic.details.resource is BudgetResource.MEMORY_BYTES
     assert destination.read_bytes() == b"previous"
     output.svg(destination)
     outlined = destination.read_bytes()
-    output.svg(destination, memory_limit_bytes=0, work_limit=100)
+    output.svg(destination, cancel=CancelToken())
     assert destination.read_bytes() == outlined
 
-    raw_bytes = 800 * 600 * 4
     png = tmp_path / "out.png"
     png.write_bytes(b"previous")
+    with pytest.raises(CancelledError):
+        output.png_preview(png, cancel=token)
     with pytest.raises(lp.RenderError) as error:
-        output.png_preview(png, memory_limit_bytes=raw_bytes - 1)
-    details = error.value.diagnostic.details
-    assert details.resource is BudgetResource.MEMORY_BYTES
-    assert (details.required, details.limit) == (raw_bytes, raw_bytes - 1)
+        output.png(png, width=32_769)
+    diagnostic = error.value.diagnostic
+    assert diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
+    assert diagnostic.context.operation is OperationPhase.WRITE
+    details = diagnostic.details
+    assert details.resource is BudgetResource.RASTER_DIMENSION
+    assert (details.required, details.limit) == (32_769, 32_768)
     assert png.read_bytes() == b"previous"
 
     output.png_preview(png)
     baseline = png.read_bytes()
-    output.png_preview(png, memory_limit_bytes=128 * 1024 * 1024, work_limit=10_000_000)
+    output.png_preview(png, cancel=CancelToken())
     assert png.read_bytes() == baseline
     assert not list(tmp_path.glob(".lichtung-tmp-*"))
 
@@ -77,18 +73,27 @@ def test_current_operation_options_and_frozen_retry(tmp_path):
             query(cancel=token)
 
 
-def test_scientific_memory_admission_within_drawing():
-    # The small input is admitted, but the actual bin storage requires
-    # more than 64 KiB even before font preparation.
-    histogram = lp.histogram(samples=[0., 1.]).bins(count=10_000)
-    for owner in (histogram, lp.Canvas.grid(1, 1).panel(0, 0, histogram)):
-        with pytest.raises(lp.DataError) as error:
-            owner.render(memory_limit_bytes=65_536)
-        diagnostic = error.value.diagnostic
-        assert diagnostic.kind is DiagnosticKind.BUDGET_EXCEEDED
-        assert diagnostic.context.operation is OperationPhase.PREPARE
-        assert diagnostic.details.resource is BudgetResource.MEMORY_BYTES
-        assert diagnostic.details.required > diagnostic.details.limit == 65_536
+@pytest.mark.parametrize("keyword", ["memory_limit_bytes", "work_limit"])
+def test_retired_operation_keywords_are_rejected(tmp_path, keyword):
+    plot = figure()
+    canvas = lp.Canvas.grid(1, 1).panel(0, 0, plot)
+    output = plot.render()
+    path = tmp_path / "removed"
+    operations = [
+        lp.histogram(samples=[0., 1.]).stat_result,
+        lp.text.font_families,
+        partial(lp.text.check_fonts, all=True),
+    ]
+    for owner in (plot, canvas):
+        operations.extend((owner.preflight, owner.render, owner.render_with_results))
+    for owner in (plot, canvas, output):
+        operations.extend(
+            (partial(owner.svg, path), partial(owner.png, path), partial(owner.png_preview, path))
+        )
+    for operation in operations:
+        with pytest.raises(TypeError, match=keyword):
+            operation(**{keyword: 0})
+    assert not list(tmp_path.iterdir())
 
 
 def test_cancel_running_callback_and_restore_original_application_error(tmp_path):
@@ -160,8 +165,11 @@ def test_same_owner_recursive_render_fails_but_independent_nested_calls_work():
             assert diagnostic.details.attempted is OperationPhase.PREPARE
             checked.append(True)
             nested.render()
-            with pytest.raises(lp.RenderError):
-                nested.render(memory_limit_bytes=1)
+            cancelled = CancelToken()
+            cancelled.cancel()
+            with pytest.raises(CancelledError):
+                nested.render(cancel=cancelled)
+            nested.render()
             # An immutable snapshot may remain active while the author edits
             # the handle for a subsequent independent operation.
             plot.title("Later")

@@ -317,11 +317,7 @@ pub(crate) fn reserve_text_records<T>(
             .map(|(required, doubled)| required.max(doubled).max(4))
             .ok_or_else(|| Error::Render("producer text capacity overflow".into()))?;
 
-        crate::operation::capacity::<T>(
-            records.capacity(),
-            records.len(),
-            capacity - records.len(),
-        )?;
+        crate::operation::check()?;
         records
             .try_reserve_exact(capacity - records.len())
             .map_err(|_| Error::Render("producer text allocation failed".into()))?;

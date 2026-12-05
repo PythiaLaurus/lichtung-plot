@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Removed
+
+- Remove the operation-wide `work_limit` and `memory_limit_bytes` parameters in
+  Rust and Python, along with their cumulative accounting and diagnostic resource
+  variants. Operations retain cancellation, fallible storage, concrete device
+  and scientific limits, and the same atomic publication lifecycle.
+
 ### Fixed
 
 - Default unanchored automatic numeric ticks use the actual frame and tick

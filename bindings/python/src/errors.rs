@@ -645,8 +645,6 @@ fn phase_object(py: Python<'_>, value: OperationPhase) -> PyResult<Py<PyAny>> {
 
 fn budget_object(py: Python<'_>, value: BudgetResource) -> PyResult<Py<PyAny>> {
     let name = match value {
-        BudgetResource::MemoryBytes => "memory_bytes",
-        BudgetResource::Work => "work",
         BudgetResource::LayoutRounds => "layout_rounds",
         BudgetResource::Bytes => "bytes",
         BudgetResource::Pixels => "pixels",

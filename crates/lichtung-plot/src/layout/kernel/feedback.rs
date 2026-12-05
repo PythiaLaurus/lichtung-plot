@@ -156,7 +156,7 @@ fn reserve<T>(values: &mut Vec<T>, count: usize) -> Result<(), Error> {
     // Unknown feedback streams grow geometrically instead of reallocating each prefix.
     let capacity = needed.max(values.capacity().saturating_mul(2));
 
-    crate::operation::capacity::<T>(values.capacity(), values.len(), capacity - values.len())?;
+    crate::operation::check()?;
     values
         .try_reserve_exact(capacity - values.len())
         .map_err(|error| {
@@ -624,7 +624,7 @@ impl FeedbackRound {
     pub(crate) fn observe_string(&mut self, value: &str) -> Result<(), Error> {
         self.reserve_observation()?;
         let mut text = String::new();
-        crate::operation::capacity::<u8>(0, 0, value.len())?;
+        crate::operation::check()?;
         text.try_reserve_exact(value.len()).map_err(|error| {
             Error::Render(format!("feedback string allocation: {error}").into())
         })?;

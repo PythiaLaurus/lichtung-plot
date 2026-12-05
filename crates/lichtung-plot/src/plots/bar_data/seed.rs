@@ -4,7 +4,7 @@ use crate::data::{key_bytes, RawKey};
 use crate::Result;
 
 pub(super) fn hash_bytes(hash: &mut u64, bytes: &[u8]) -> Result<()> {
-    crate::operation::work(bytes.len())?;
+    crate::operation::check()?;
     for byte in bytes {
         *hash ^= u64::from(*byte);
         *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);

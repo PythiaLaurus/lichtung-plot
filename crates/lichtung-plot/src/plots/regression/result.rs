@@ -313,7 +313,7 @@ impl super::PreparedRegression {
         }
         crate::data::source::reserve_source(&mut used_values, original_slots.len())?;
         for &slot in &original_slots {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             let index = self
                 .alphas
                 .binary_search_by_key(&slot, |alpha| alpha.slot)
@@ -325,17 +325,12 @@ impl super::PreparedRegression {
             residual_values.push(observation.and_then(|value| finite(value.residual)));
             leverage_values.push(observation.and_then(|value| finite(value.leverage)));
         }
-        crate::operation::memory(used_values.len() as u128 * std::mem::size_of::<bool>() as u128)?;
+        crate::operation::check()?;
         let used = BooleanValues::new("used", used_values);
         let fitted = nullable_column("fitted", fitted_values.into_iter())?;
         let residual = nullable_column("residual", residual_values.into_iter())?;
         let leverage = nullable_column("leverage", leverage_values.into_iter())?;
         // Own the same original values, including present NaN and null.
-        crate::operation::memory(
-            original_slots.len() as u128
-                * 2
-                * (std::mem::size_of::<f64>() + std::mem::size_of::<Option<f64>>()) as u128,
-        )?;
         let original_x = raw_x.select(&original_slots)?;
         let original_y = raw_y.select(&original_slots)?;
         let mut domains = ResultDomains::default();

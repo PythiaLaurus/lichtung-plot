@@ -45,7 +45,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.preflight_with_operation(&crate::operation::OperationOptions::default())
     }
 
-    /// Preflight using the cancellation and resource limits of this call.
+    /// Preflight using the cancellation options of this call.
     pub fn preflight_with_operation(
         &self,
         options: &crate::operation::OperationOptions,

@@ -63,7 +63,6 @@ impl Function {
     }
     fn call(&self, context: &TickContext<'_>) -> Result<TickPositions> {
         crate::operation::checkpoint()?;
-        crate::operation::work(1)?;
         let result = crate::operation::external(|| self.0(context))?;
         crate::operation::checkpoint()?;
         Ok(result)

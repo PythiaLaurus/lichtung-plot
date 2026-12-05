@@ -316,7 +316,7 @@ pub(super) fn extract_facet_rows(
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
-            crate::operation::scientific_work(1)?;
+            crate::operation::check()?;
             let mut matches = true;
             for (selector_index, (_, _, level)) in fields.iter().enumerate() {
                 if columns_data[selector_index][index] != *level {

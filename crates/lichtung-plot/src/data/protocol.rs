@@ -425,7 +425,7 @@ impl DataComponentInfo {
         {
             let mut supplied = false;
             for entries in members.iter().flatten() {
-                crate::operation::work(entries.entries().len())?;
+                crate::operation::check()?;
                 if entries
                     .entries()
                     .iter()
@@ -1076,7 +1076,7 @@ impl MemberAccumulator {
     ) -> Result<()> {
         domain.resolve(&MemberAddress::Slot(slot))?;
         for component in components {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             let Some(entry) = component.origin(domain, slot) else {
                 continue;
             };

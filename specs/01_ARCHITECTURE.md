@@ -176,7 +176,7 @@ policy permits scientific data-window clipping or a specific label transformatio
 
 Arithmetic, real allocation, I/O, font and lifecycle errors propagate. They must
 not trigger another renderer, reduced content, substituted typography or a
-previous-best scene. Explicit per-operation budgets admit actual native work
-and storage under the rendering contract. Real representability, fallible
-first-party storage, algorithmic termination and format-local limits remain
-mandatory.
+previous-best scene. Operation scopes carry cancellation and lifecycle checks.
+Resource admission uses the actual producer and device requirements: real
+representability, fallible first-party storage, algorithmic termination and
+format-local limits.

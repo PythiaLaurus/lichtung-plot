@@ -585,7 +585,7 @@ impl VectorSource {
                 let mut fields = Vec::new();
                 super::source::reserve_source(&mut fields, *width)?;
                 fields.resize(*width, false);
-                crate::operation::work(length)?;
+                crate::operation::check()?;
                 for slot in 0..length {
                     if !is_valid(slot) {
                         fields[self.slot(slot) % width] = true;
@@ -668,7 +668,7 @@ fn complete_field_axis(info: &DataSourceInfo) -> Result<Option<Arc<super::RawKey
 }
 
 fn distinct_slots(slots: &[usize]) -> Result<bool> {
-    crate::operation::work(slots.len())?;
+    crate::operation::check()?;
     if slots.windows(2).all(|pair| pair[0] < pair[1]) {
         return Ok(true);
     }

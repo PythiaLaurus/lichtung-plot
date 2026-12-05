@@ -411,8 +411,6 @@ def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tm
             owner.size(True, 600)
         with pytest.raises(TypeError, match="[Bb]oolean"):
             owner.size(True, 100., unit="mm")
-        with pytest.raises(TypeError, match="[Bb]oolean"):
-            owner.render(work_limit=True)
     for owner in (plot, canvas, output):
         with pytest.raises(TypeError, match="[Bb]oolean"):
             owner.png(tmp_path / "boolean", dpi=True)
@@ -430,8 +428,6 @@ def test_boolean_arguments_are_not_numeric_sizes_budgets_or_guide_coordinates(tm
         RelativeSpacing(True)
     with pytest.raises(TypeError, match="[Bb]oolean"):
         Length.px(True)
-    with pytest.raises(TypeError, match="[Bb]oolean"):
-        lp.text.font_families(memory_limit_bytes=True)
     assert not (tmp_path / "boolean.png").exists()
 
 

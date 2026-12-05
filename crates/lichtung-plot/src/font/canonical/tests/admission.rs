@@ -220,7 +220,7 @@ fn collection_sibling_failure_preserves_original_index_and_truncated_count_is_bo
 }
 
 #[test]
-fn admission_does_not_absorb_work_resource_or_internal_failures() {
+fn admission_does_not_absorb_allocation_or_internal_failures() {
     let mut storage = Vec::<FontScanIssue>::new();
     assert!(matches!(
         reserve_prepared_or_local(&mut storage, usize::MAX, "font scan diagnostics", None),

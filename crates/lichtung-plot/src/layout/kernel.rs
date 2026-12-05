@@ -363,7 +363,7 @@ impl ComponentAddress {
         // scope, failure, or feedback clone only shares that admitted payload.
 
         let mut descendants = Vec::new();
-        crate::operation::capacity::<AddressSegment>(0, 0, count)?;
+        crate::operation::check()?;
         descendants.try_reserve_exact(count).map_err(|error| {
             Error::Render(
                 format!("layout could not reserve canonical component address: {error}").into(),
@@ -451,7 +451,7 @@ impl PreparedStage<'_> {
     ) -> Result<(), Error> {
         self.reservations
             .enter(ReservationStage::Prepared, payload)?;
-        crate::operation::capacity::<u8>(value.capacity(), value.len(), additional)?;
+        crate::operation::check()?;
         value
             .try_reserve_exact(additional)
             .map_err(|error| reservation_error(ReservationStage::Prepared, payload, error))
@@ -532,7 +532,7 @@ impl ReservationDriver {
         payload: &str,
     ) -> Result<(), Error> {
         self.enter(stage, payload)?;
-        crate::operation::capacity::<T>(values.capacity(), values.len(), additional)?;
+        crate::operation::check()?;
         values
             .try_reserve_exact(additional)
             .map_err(|error| reservation_error(stage, payload, error))
@@ -798,7 +798,6 @@ pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
     )?;
     let measured = loop {
         operation::checkpoint()?;
-        operation::work(1)?;
         let mut round = FeedbackRound::new(history.last(), history.len())?;
         round.observe_root_request(request)?;
         if let Some(size) = assigned.exact_size() {

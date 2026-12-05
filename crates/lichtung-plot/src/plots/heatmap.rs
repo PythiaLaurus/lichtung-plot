@@ -2358,12 +2358,12 @@ fn measure_annotations(
         values: Vec::new(),
         rows: Vec::new(),
     };
-    crate::operation::vector(&plans.values, prepared.cells.len())?;
+    crate::operation::check()?;
     plans
         .values
         .try_reserve_exact(prepared.cells.len())
         .map_err(|_| Error::Render("heatmap value plans allocation failed".into()))?;
-    crate::operation::vector(&plans.rows, prepared.null_row_annotations.len())?;
+    crate::operation::check()?;
     plans
         .rows
         .try_reserve_exact(prepared.null_row_annotations.len())

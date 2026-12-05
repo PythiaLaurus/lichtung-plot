@@ -90,7 +90,7 @@ pub(super) fn pack(
 
         candidates.push((0_i64, source_row));
         for point in previous {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             let sum = radius
                 .checked_add(point.radius)
                 .ok_or_else(|| Error::Render("Beeswarm radius sum overflow".into()))?;
@@ -133,7 +133,7 @@ pub(super) fn pack(
                 if index.is_multiple_of(1024) {
                     crate::operation::checkpoint()?;
                 }
-                crate::operation::work(1)?;
+                crate::operation::check()?;
                 let sum = radius
                     .checked_add(point.radius)
                     .ok_or_else(|| Error::Render("Beeswarm collision radius overflow".into()))?;

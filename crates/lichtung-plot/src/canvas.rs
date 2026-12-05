@@ -1001,7 +1001,7 @@ impl Canvas {
         )
     }
 
-    /// Render and publish PNG with device options and a single operation budget.
+    /// Render and publish PNG with device options in one cancellable operation.
     pub fn png_with_options_with_operation(
         &self,
         path: impl AsRef<Path>,

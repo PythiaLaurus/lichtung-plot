@@ -125,14 +125,10 @@ pub enum DiagnosticReference {
     },
 }
 
-/// A measured or admitted resource whose budget was exceeded.
+/// A concrete resource whose local limit was exceeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BudgetResource {
-    /// Operation-owned memory in bytes.
-    MemoryBytes,
-    /// Explicit producer work units.
-    Work,
     /// Root layout feedback rounds.
     LayoutRounds,
     /// Encoded or parser-input bytes.
@@ -245,7 +241,7 @@ pub enum DiagnosticKind {
         /// Observed termination reason.
         reason: NonConvergenceReason,
     },
-    /// A concrete resource or work budget was insufficient.
+    /// A concrete resource or iteration limit was exceeded.
     BudgetExceeded {
         /// The affected resource.
         resource: BudgetResource,

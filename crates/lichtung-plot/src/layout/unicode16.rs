@@ -179,8 +179,7 @@ pub(super) fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), T
         target
             .checked_mul(std::mem::size_of::<T>())
             .ok_or(TextPlanError::Arithmetic("Unicode vector bytes"))?;
-        crate::operation::capacity::<T>(values.capacity(), values.len(), target - values.len())
-            .map_err(TextPlanError::Spacing)?;
+        crate::operation::check().map_err(TextPlanError::Spacing)?;
         values
             .try_reserve_exact(target - values.len())
             .map_err(|_| TextPlanError::Allocation("Unicode vector"))?;

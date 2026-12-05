@@ -201,7 +201,7 @@ pub(crate) fn single_text<'a>(
 }
 
 pub(crate) fn reserve<T>(values: &mut Vec<T>, count: usize, owner: &str) -> Result<(), Error> {
-    crate::operation::capacity::<T>(values.capacity(), values.len(), count)?;
+    crate::operation::check()?;
     values
         .try_reserve_exact(count)
         .map_err(|error| Error::Render(format!("{owner} allocation: {error}").into()))

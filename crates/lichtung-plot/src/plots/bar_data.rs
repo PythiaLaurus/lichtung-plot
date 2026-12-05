@@ -1012,7 +1012,6 @@ fn prepare_core(
     mode: BarMode,
     facet: Option<crate::data::FacetAxisSources<'_>>,
 ) -> Result<(PreparedBars, Vec<String>, Vec<String>, Vec<String>), Error> {
-    let _scientific = crate::operation::scientific_preparation();
     data.validate_row_source()?;
     let x_col = chart
         .x_col()
@@ -2443,7 +2442,7 @@ impl SplitMix64 {
         let upper = u64::try_from(upper).unwrap_or(u64::MAX);
         let limit = u64::MAX - u64::MAX % upper;
         loop {
-            crate::operation::scientific_work(1)?;
+            crate::operation::check()?;
             let value = self.next();
             if value < limit {
                 return Ok(usize::try_from(value % upper).unwrap_or(0));

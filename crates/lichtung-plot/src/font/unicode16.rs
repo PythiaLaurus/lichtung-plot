@@ -63,8 +63,7 @@ fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), FontError> {
         target
             .checked_mul(std::mem::size_of::<T>())
             .ok_or(FontError::Arithmetic("Unicode vector bytes"))?;
-        crate::operation::capacity::<T>(values.capacity(), values.len(), target - values.len())
-            .map_err(FontError::Reservation)?;
+        crate::operation::check().map_err(FontError::Reservation)?;
         values
             .try_reserve_exact(target - values.len())
             .map_err(|_| FontError::Allocation("Unicode vector"))?;
@@ -85,8 +84,7 @@ fn append(output: &mut String, value: &str) -> Result<(), FontError> {
                 .checked_mul(2)
                 .ok_or(FontError::Arithmetic("Unicode string capacity"))?,
         );
-        crate::operation::capacity::<u8>(output.capacity(), output.len(), target - output.len())
-            .map_err(FontError::Reservation)?;
+        crate::operation::check().map_err(FontError::Reservation)?;
         output
             .try_reserve_exact(target - output.len())
             .map_err(|_| FontError::Allocation("Unicode string"))?;

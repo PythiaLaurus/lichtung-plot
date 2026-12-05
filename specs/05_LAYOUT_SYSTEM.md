@@ -989,11 +989,11 @@ or Undeclared. Detailed guide masks/dependencies belong to the guide specificati
 
 ## Storage, Freeze And Publication
 
-The independent per-operation resource admission contract in
-[Rendering Contract](02_RENDERING_CONTRACT.md#per-operation-cancellation-and-resource-limits)
-applies to actual storage growth and counted work. It neither replaces layout
-constraints nor changes a scientific or visual candidate to fit the request.
-Retain independent operation/source identity, cache synchronization, full
+The cancellation and local resource boundaries in
+[Rendering Contract](02_RENDERING_CONTRACT.md#per-operation-cancellation-and-resource-boundaries)
+apply throughout layout. Storage uses the actual requirements of the selected
+candidate; failures do not substitute a different scientific or visual
+algorithm. Retain independent operation/source identity, cache synchronization, full
 equality, accepted-root font sealing, real length/capacity checks and fallible
 first-party allocation. External allocator OOM is not promised recoverable.
 

@@ -32,7 +32,7 @@ pub(crate) struct GridRequirement<'a> {
 
 fn admitted<T>(count: usize) -> Result<Vec<T>, Error> {
     let mut values = Vec::new();
-    crate::operation::capacity::<T>(0, 0, count)?;
+    crate::operation::check()?;
     values
         .try_reserve_exact(count)
         .map_err(|_| Error::Render("track allocation failed".into()))?;

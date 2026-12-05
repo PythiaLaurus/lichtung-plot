@@ -48,7 +48,6 @@ impl Emitter {
             None => context.format_builtin(),
             Some(Function::Set(function)) => {
                 crate::operation::checkpoint()?;
-                crate::operation::work(1)?;
                 let result = crate::operation::external(|| function(context))?;
                 crate::operation::checkpoint()?;
                 Ok(result)
@@ -57,7 +56,6 @@ impl Emitter {
                 let labels = crate::data::source::collect_source((0..context.values().len()).map(
                     |index| {
                         crate::operation::checkpoint()?;
-                        crate::operation::work(1)?;
                         let label = crate::operation::external(|| {
                             function(&NumericValueContext {
                                 set: context,

@@ -688,19 +688,19 @@ IDs. Display transforms such as Forest's log10 projection do not replace the
 original estimate or interval values. Supplied estimates have no inferred
 sample count or undeclared interval.
 
-### Per-operation cancellation and resource limits
+### Per-operation cancellation and resource boundaries
 
 `operation::CancelToken` is a shared, permanently settable cancellation flag.
-`OperationOptions` belongs to one native request: optional cancellation,
-`memory_limit_bytes`, and `work_limit`. Default entry points delegate to the
-same implementation using default options. Rust calls such as
+`OperationOptions` belongs to one native request and carries its optional
+cancellation token and host interrupt integration. Default entry points
+delegate to the same implementation using default options. Rust calls such as
 `render_with_operation(&options)`, `preflight_with_operation(&options)`, and
 `png_with_options_with_operation(path, png_options, &options)` preserve the
 normal scientific and device contracts. Python Plot, Canvas and Output long
-operations accept `cancel=None, memory_limit_bytes=None, work_limit=None` as
-keyword arguments, as do the font discovery and checking operations. Standalone
-native KDE, quantile and OLS operations consume the same options. These settings
-do not become part of the authored configuration or frozen scene.
+operations accept the keyword `cancel=None`, as do font discovery, checking and
+scientific result operations. Standalone native KDE, quantile and OLS operations
+consume the same options. These settings do not become part of the authored
+configuration or frozen scene.
 
 - Cancellation is checked before preparation, during native scientific
   passes, source selection, font reading and shaping, layout rounds, canonical
@@ -709,40 +709,27 @@ do not become part of the authored configuration or frozen scene.
   newly frozen result or installing a complete file. Cancellation returns
   `Error::Cancelled` or Python `errors.CancelledError`. An already installed
   artifact remains successful. Failed operations leave prior outputs usable.
-- Each call has its own counters. Direct figure publication shares the
-  same counters across render and conversion. Independently invoked operations
-  start new counters, including nested operations from an authored callback.
+- Each call has its own cancellation and operation phase scope. Direct figure
+  publication carries the same scope through preparation, freezing, conversion
+  and installation. Independently invoked operations start independent scopes,
+  including nested operations from an authored callback.
   A recursive render/preflight of the same mutable Python owner on its
   operation thread is a structured ReentrantOperation. Querying or editing
   an independently captured configuration for a later render remains valid.
-- Memory limits admit requested logical capacity growth in native fallible
-  storage reservations, including source arrays, font bytes, measured text,
-  captured commands, exact SVG buffers, and encoded bytes. These charges
-  accumulate conservatively over the operation; raster tile/group/coverage
-  storage and the known PNG scanline/chunk buffers use live scoped charges.
-  The raster RGBA buffer consumes exactly four bytes per target pixel.
-  Pre-existing immutable inputs and cached outlines are borrowed. This model
-  does not measure process RSS or promise a complete allocator-level peak:
-  allocator overhead, native records outside the tracked reservations,
-  third-party internal working storage, and application callback allocations
-  are outside the byte ledger. Existing device and source safety limits
-  apply independently.
-- Work limits count defined native work, not time or estimated CPU cycles.
-  Counted units include source items visited by the source collector or
-  alignment passes, each heap-sort root/extraction and sift step, actual
-  bandwidth/OLS/quantile preparation passes, Gaussian kernel evaluations,
-  bootstrap random draws, packing comparisons, callback invocations, font
-  discovery entries and 16-KiB read blocks, glyph probes/shaped and outlined
-  glyphs, layout rounds, captured and replayed commands and marker items,
-  raster node visits and admitted coverage/compositing/output samples,
-  PNG scanlines, and 64-KiB artifact write blocks. Counts are for the actual
-  path taken; they are not a common wall-time unit across algorithms.
-  Refused work or capacity produces BudgetExceeded with required usage,
-  limit, resource and phase. Scientific preparation, both independent and
-  within a drawing, reports its refusals as data errors, including its
-  source and result storage;
-  layout and device admission use rendering errors. The scientific algorithm, precision and content
-  do not change to fit a budget.
+- Resource and algorithm limits belong to their actual producer or device.
+  Data shapes, arithmetic, represented lengths and byte counts are checked
+  before their corresponding storage reservations. Native fallible allocations
+  preserve their allocation failures. Raster RGBA storage needs exactly four
+  bytes per target pixel; coverage/compositing storage follows its actual tile
+  and group lifetimes. Pre-existing immutable inputs and cached outlines are
+  borrowed. There is no operation-wide cumulative capacity or work ledger.
+- Concrete input, format and implementation capacity limits apply to their
+  corresponding quantities. Bounded scientific and layout algorithms keep
+  their own stopping rules. `BudgetExceeded` describes a reached concrete
+  resource or iteration limit with its correct required value, limit, units and
+  phase. Scientific input and applicability failures are data errors; layout
+  and device refusals are rendering errors. A resource failure does not alter
+  the requested scientific algorithm, precision or content.
 - Python pins the actual input snapshot before detaching for native work.
   Signals are checked by briefly attaching on the initiating thread at
   application-safe checkpoints. Python exceptions, including KeyboardInterrupt,

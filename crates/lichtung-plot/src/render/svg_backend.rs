@@ -258,7 +258,7 @@ impl SvgBackend {
                 if index % 64 == 0 {
                     crate::operation::checkpoint()?;
                 }
-                crate::operation::work(1)?;
+                crate::operation::check()?;
                 if glyph.face != run.face {
                     return Err(Error::Render(
                         "planned glyph face does not match its immutable shaped run".into(),
@@ -515,7 +515,7 @@ impl SvgOutlinePlan {
         count: usize,
     ) -> Result<Vec<u8>, Error> {
         let mut output = WriteBuffer::default();
-        crate::operation::capacity::<u8>(0, 0, count)?;
+        crate::operation::check()?;
         output
             .text
             .try_reserve_exact(count)
@@ -800,7 +800,6 @@ pub struct WriteBuffer {
     text: String,
     fixed: bool,
     failed: bool,
-    admission_failure: Option<crate::errors::Diagnostic>,
     cancelled: bool,
 }
 
@@ -824,7 +823,6 @@ impl WriteBuffer {
     fn clear(&mut self) {
         self.text.clear();
         self.failed = false;
-        self.admission_failure = None;
         self.cancelled = false;
     }
 }
@@ -854,16 +852,8 @@ impl fmt::Write for WriteBuffer {
             }
             let target = end.max(self.text.capacity().saturating_mul(2));
             let additional = target - self.text.len();
-            if let Err(error) =
-                crate::operation::capacity::<u8>(self.text.capacity(), self.text.len(), additional)
-            {
-                match error {
-                    Error::Cancelled => self.cancelled = true,
-                    Error::Render(diagnostic) | Error::Data(diagnostic) => {
-                        self.admission_failure = Some(diagnostic);
-                    }
-                    _ => {}
-                }
+            if crate::operation::check().is_err() {
+                self.cancelled = true;
                 self.failed = true;
                 return Err(fmt::Error);
             }
@@ -885,9 +875,6 @@ impl SvgSink for WriteBuffer {
     fn check(&self) -> Result<(), Error> {
         if self.cancelled {
             return Err(Error::Cancelled);
-        }
-        if let Some(diagnostic) = &self.admission_failure {
-            return Err(Error::Render(diagnostic.clone()));
         }
         if self.failed {
             Err(Error::Render(
@@ -1216,8 +1203,7 @@ impl std::io::Write for PngBuffer {
         if end > self.0.capacity() {
             let capacity = end.max(self.0.capacity().saturating_mul(2));
             let additional = capacity - self.0.len();
-            crate::operation::capacity::<u8>(self.0.capacity(), self.0.len(), additional)
-                .map_err(std::io::Error::other)?;
+            crate::operation::check().map_err(std::io::Error::other)?;
             self.0
                 .try_reserve_exact(additional)
                 .map_err(std::io::Error::other)?;
@@ -1276,13 +1262,12 @@ fn encode_png(
         let row_bytes = size.width() as usize * 4;
         {
             const CHUNK_BYTES: usize = 64 * 1024;
-            let _rows = crate::operation::scratch(row_bytes as u128 * 3 + CHUNK_BYTES as u128)?;
+            crate::operation::check()?;
             let mut stream = writer
                 .stream_writer_with_size(CHUNK_BYTES)
                 .map_err(png_error)?;
             for row in samples.chunks_exact(row_bytes) {
                 crate::operation::checkpoint()?;
-                crate::operation::work(1)?;
                 stream.write_all(row).map_err(png_io_error)?;
             }
             stream.finish().map_err(png_error)?;
@@ -1681,11 +1666,8 @@ impl<S: SvgSink> SvgSerializer<S> {
         match &scatter.markers {
             CanonicalMarkers::Circles { points, radius } => {
                 let buf = self.buf();
-                for (index, p) in points.iter().enumerate() {
-                    if index.is_multiple_of(1024) {
-                        crate::operation::check()?;
-                    }
-                    crate::operation::work(1)?;
+                for p in points {
+                    crate::operation::check()?;
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(
                             buf,
@@ -1702,11 +1684,8 @@ impl<S: SvgSink> SvgSerializer<S> {
                 }
             }
             CanonicalMarkers::Triangles(triangles) => {
-                for (index, triangle) in triangles.iter().enumerate() {
-                    if index.is_multiple_of(1024) {
-                        crate::operation::check()?;
-                    }
-                    crate::operation::work(1)?;
+                for triangle in triangles {
+                    crate::operation::check()?;
                     let vertices = PointTokens(triangle);
                     if let Some((outline_color, outline_width)) = &outline {
                         let _ = writeln!(

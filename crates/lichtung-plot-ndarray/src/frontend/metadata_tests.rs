@@ -107,7 +107,8 @@ fn native_queries_preserve_source_lookup() {
     adapted.preflight().unwrap();
     let output: crate::Output = adapted
         .render_with_operation(
-            &crate::operation::OperationOptions::default().memory_limit_bytes(128 * 1024 * 1024),
+            &crate::operation::OperationOptions::default()
+                .cancellation(crate::operation::CancelToken::new()),
         )
         .unwrap();
     assert_eq!((output.width(), output.height()), (768.0, 576.0));

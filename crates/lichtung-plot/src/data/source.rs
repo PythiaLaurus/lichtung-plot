@@ -55,11 +55,11 @@ pub(crate) fn sort_source_by<T>(
     compare: impl Fn(&T, &T) -> std::cmp::Ordering,
 ) -> Result<(), Error> {
     for root in (0..values.len() / 2).rev() {
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         sift(values, root, &compare)?;
     }
     for end in (1..values.len()).rev() {
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         values.swap(0, end);
         sift(&mut values[..end], 0, &compare)?;
     }
@@ -72,7 +72,7 @@ fn sift<T>(
     compare: &impl Fn(&T, &T) -> std::cmp::Ordering,
 ) -> Result<(), Error> {
     while root < values.len() / 2 {
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         let mut child = 2 * root + 1;
         if child + 1 < values.len() && compare(&values[child], &values[child + 1]).is_lt() {
             child += 1;
@@ -122,7 +122,7 @@ pub(crate) fn source_position<T>(values: &[T], matches: impl Fn(&T) -> bool) -> 
 }
 
 pub(crate) fn reserve_source_string(value: &mut String, additional: usize) -> Result<(), Error> {
-    crate::operation::capacity::<u8>(value.capacity(), value.len(), additional)?;
+    crate::operation::check()?;
     value
         .len()
         .checked_add(additional)
@@ -134,10 +134,10 @@ pub(crate) fn reserve_source_string(value: &mut String, additional: usize) -> Re
 
 pub(crate) fn source_arc<T>(value: T) -> Result<std::sync::Arc<T>, Error> {
     // Stable Arc construction is infallible, but its represented layout is checked.
-    let (layout, _) = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
+    std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>()
         .extend(std::alloc::Layout::new::<T>())
         .map_err(|_| Error::Render("source Arc layout overflow".into()))?;
-    crate::operation::memory(layout.pad_to_align().size() as u128)?;
+    crate::operation::check()?;
     Ok(std::sync::Arc::new(value))
 }
 
@@ -159,7 +159,7 @@ pub(crate) fn copy_font_stack(
 pub(crate) fn source_levels(values: &[String]) -> Result<Vec<String>, Error> {
     let mut levels = Vec::new();
     for value in values {
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         if !levels.contains(value) {
             reserve_source(&mut levels, 1)?;
             levels.push(copy_source_string(value)?);
@@ -183,7 +183,7 @@ pub(crate) fn reserve_source<T>(values: &mut Vec<T>, additional: usize) -> Resul
         .checked_add(additional)
         .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
         .ok_or_else(|| Error::Render("source storage length overflow".into()))?;
-    crate::operation::capacity::<T>(values.capacity(), values.len(), additional)?;
+    crate::operation::check()?;
     values
         .try_reserve_exact(additional)
         .map_err(|error| Error::Render(format!("source reservation: {error}").into()))
@@ -197,7 +197,7 @@ pub(crate) fn collect_source<T>(
     reserve_source(&mut retained, maximum.unwrap_or(minimum))?;
     for value in values {
         let value = value?;
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         if retained.len() == retained.capacity() {
             let additional = retained.len().max(1);
             reserve_source(&mut retained, additional)?;

@@ -46,8 +46,6 @@ class OperationPhase(_Enum):
 
 
 class BudgetResource(_Enum):
-    MEMORY_BYTES = "memory_bytes"
-    WORK = "work"
     LAYOUT_ROUNDS = "layout_rounds"
     BYTES = "bytes"
     PIXELS = "pixels"

@@ -113,7 +113,7 @@ impl Default for Presentation {
 }
 
 pub(super) fn append(out: &mut String, text: &str) -> Result<()> {
-    crate::operation::string(out, text.len())?;
+    crate::operation::check()?;
     out.try_reserve_exact(text.len())
         .map_err(|e| Error::Render(format!("numeric text allocation: {e}").into()))?;
     out.push_str(text);
@@ -124,7 +124,7 @@ fn fill(out: &mut String, scalar: char, count: usize) -> Result<()> {
     let bytes = count
         .checked_mul(scalar.len_utf8())
         .ok_or_else(length_error)?;
-    crate::operation::string(out, bytes)?;
+    crate::operation::check()?;
     out.try_reserve_exact(bytes)
         .map_err(|e| Error::Render(format!("numeric field allocation: {e}").into()))?;
     out.extend(std::iter::repeat_n(scalar, count));
@@ -247,7 +247,7 @@ fn integer_text(
             n.checked_add(count.checked_mul(grouping.map_or(0, |g| g.separator().len()))?)
         })
         .ok_or_else(length_error)?;
-    crate::operation::string(&output, bytes)?;
+    crate::operation::check()?;
     output
         .try_reserve_exact(bytes)
         .map_err(|e| Error::Render(format!("numeric integer tokens: {e}").into()))?;

@@ -93,7 +93,7 @@ impl TextReplayPlan {
                 if index % 128 == 0 {
                     crate::operation::checkpoint()?;
                 }
-                crate::operation::work(1)?;
+                crate::operation::check()?;
                 Self::replay_call(call, backend)
             })();
             if let Err(error) = result {
@@ -336,7 +336,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
         if self.calls.len().is_multiple_of(128) {
             crate::operation::checkpoint()?;
         }
-        crate::operation::work(1)?;
+        crate::operation::check()?;
         self.final_stage
             .reserve_capture(&mut self.calls, 1, "prepared scene calls")
     }

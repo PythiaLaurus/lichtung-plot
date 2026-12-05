@@ -53,7 +53,6 @@ pub(crate) fn collect(
     if !operation.captures_results() {
         return Ok(Arc::from([]));
     }
-    let _scientific = crate::operation::scientific_preparation();
     let mut results = Vec::new();
     for registered in plots {
         crate::operation::checkpoint()?;
@@ -264,7 +263,7 @@ pub(crate) fn with_scope<T>(
     options: &OperationOptions,
     compute: impl FnOnce(PlotData<'_, '_>, &ElementRef) -> Result<T>,
 ) -> Result<T> {
-    crate::operation::run_scientific(options, || {
+    crate::operation::run(options, || {
         crate::operation::phase(OperationPhase::Prepare)?;
         source.validate_value_alignment()?;
         source.validate_channel_configuration(source.kind())?;

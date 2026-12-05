@@ -2006,48 +2006,40 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (*, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[pyo3(signature = (*, cancel = None))]
     fn preflight(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<()> {
-        Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.preflight_with_operation(options)))
+        Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.preflight_with_operation(options)))
     }
 
-    #[pyo3(signature = (*, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[pyo3(signature = (*, cancel = None))]
     fn render(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
-        Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(PyOutput::new)
+        Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_operation(options))).map(PyOutput::new)
     }
 
-    #[pyo3(signature = (*, cancel=None, memory_limit_bytes=None, work_limit=None))]
+    #[pyo3(signature = (*, cancel=None))]
     fn render_with_results(
         slf: &Bound<'_, Self>, cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<values::results::PyRenderWithResults> {
-        let native = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
+        let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.render_with_results_with_operation(options)))?;
         Ok(values::results::PyRenderWithResults { native })
     }
 
-    #[pyo3(signature = (*, panel=None, group=None, cancel=None, memory_limit_bytes=None, work_limit=None))]
+    #[pyo3(signature = (*, panel=None, group=None, cancel=None))]
     fn stat_result(
         slf: &Bound<'_, Self>, panel: Option<&values::data::access::PyPanelPath>,
         group: Option<&values::data::access::PyGroupKey>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<Py<PyAny>> {
         use core::stats::ScientificResult;
         let panel = panel.map_or_else(core::layout::PanelPath::root, |panel| panel.native.clone());
         let group = group.map(|group| group.native.clone());
-        let result = Self::with_snapshot(slf, operation::options(cancel, memory_limit_bytes, work_limit), move |native, options| {
+        let result = Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
             match native {
                 NativePlot::Density(config) => match group {
                     Some(group) => config.native.stat_result_group_with_operation(&panel, &group, options),
@@ -2082,19 +2074,17 @@ owner_api! {
         values::results::result_object(slf.py(), &result)
     }
 
-    #[pyo3(signature = (path, *, preserve_text = false, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[pyo3(signature = (path, *, preserve_text = false, cancel = None))]
     fn svg(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         preserve_text: bool,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::Svg { preserve_text }, operation::options(cancel, memory_limit_bytes, work_limit))
+        Self::publish(slf, path, Terminal::Svg { preserve_text }, operation::options(cancel))
     }
 
-    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[pyo3(signature = (path, *, dpi = None, width = None, height = None, scale = None, compression = "balanced", cancel = None))]
     #[expect(clippy::too_many_arguments, reason = "explicit device and operation keywords are public")]
     fn png(
         slf: &Bound<'_, Self>,
@@ -2105,21 +2095,17 @@ owner_api! {
         #[pyo3(from_py_with = crate::input::numeric_argument)] scale: Option<f64>,
         compression: &str,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::png(dpi, width, height, scale, compression)?, operation::options(cancel, memory_limit_bytes, work_limit))
+        Self::publish(slf, path, Terminal::png(dpi, width, height, scale, compression)?, operation::options(cancel))
     }
 
-    #[pyo3(signature = (path, *, cancel = None, memory_limit_bytes = None, work_limit = None))]
+    #[pyo3(signature = (path, *, cancel = None))]
     fn png_preview(
         slf: &Bound<'_, Self>,
         path: &Bound<'_, PyAny>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] memory_limit_bytes: Option<u64>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] work_limit: Option<u64>,
     ) -> PyResult<PyOutput> {
-        Self::publish(slf, path, Terminal::preview(), operation::options(cancel, memory_limit_bytes, work_limit))
+        Self::publish(slf, path, Terminal::preview(), operation::options(cancel))
     }
 
     #[expect(

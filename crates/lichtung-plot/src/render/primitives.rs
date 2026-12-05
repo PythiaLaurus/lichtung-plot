@@ -269,7 +269,7 @@ fn storage<T>(
     if let Some(stage) = stage {
         stage.reserve_capture(&mut values, count, payload)?;
     } else {
-        crate::operation::vector(&values, count)?;
+        crate::operation::check()?;
         values
             .try_reserve_exact(count)
             .map_err(|error| Error::Render(format!("{payload} reservation: {error}").into()))?;

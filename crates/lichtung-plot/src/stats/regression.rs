@@ -78,7 +78,7 @@ impl OlsFit {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
-            crate::operation::scientific_work(1)?;
+            crate::operation::check()?;
             let dx = x_value / x_scale - x_mean_scaled;
             let dy = y_value / y_scale - y_mean_scaled;
             predictor_variation.add(dx * dx)?;
@@ -118,7 +118,7 @@ impl OlsFit {
             if index.is_multiple_of(1024) {
                 crate::operation::checkpoint()?;
             }
-            crate::operation::scientific_work(1)?;
+            crate::operation::check()?;
             let estimate_scaled =
                 y_mean_scaled + slope_scaled * (x_value / x_scale - x_mean_scaled);
             let residual_scaled = y_value / y_scale - estimate_scaled;
@@ -236,13 +236,13 @@ pub fn ols(x: &[f64], y: &[f64]) -> Result<(f64, f64, f64), Error> {
     ols_with_operation(x, y, &crate::operation::OperationOptions::default())
 }
 
-/// Fit simple OLS with cancellation and per-call resource admission.
+/// Fit simple OLS with per-call cancellation.
 pub fn ols_with_operation(
     x: &[f64],
     y: &[f64],
     options: &crate::operation::OperationOptions,
 ) -> Result<(f64, f64, f64), Error> {
-    crate::operation::run_scientific(options, || {
+    crate::operation::run(options, || {
         crate::operation::phase(crate::errors::OperationPhase::Prepare)?;
         let coefficients = OlsFit::new(x, y)?.coefficients();
         crate::operation::checkpoint()?;
@@ -265,7 +265,7 @@ fn compensated_sum(values: impl IntoIterator<Item = f64>) -> Result<f64, Error> 
         if index.is_multiple_of(1024) {
             crate::operation::checkpoint()?;
         }
-        crate::operation::scientific_work(1)?;
+        crate::operation::check()?;
         sum.add(value)?;
     }
     sum.finish()

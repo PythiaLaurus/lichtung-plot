@@ -11,6 +11,7 @@ use lichtung_plot::{
     coordinates::{TickGeneration, TickPositions},
     errors::{BudgetResource, DiagnosticKind, OperationPhase},
     operation::{CancelToken, OperationOptions},
+    output::{PngOptions, PngSizing},
     stats::distribution::{kde, kde_with_operation},
     Canvas, Error, NumericValues, Output, Plot,
 };
@@ -24,7 +25,7 @@ fn plot() -> Plot<lichtung_plot::kind::Scatter> {
 }
 
 #[test]
-fn budget_and_cancellation_are_owned_by_the_current_call() {
+fn cancellation_is_owned_by_the_current_call() {
     fn shared<T: Send + Sync>() {}
     shared::<CancelToken>();
     shared::<OperationOptions>();
@@ -44,54 +45,72 @@ fn budget_and_cancellation_are_owned_by_the_current_call() {
     let samples = [0., 1., 2., 3., 4.];
     let grid = [0., 2., 4.];
     let reference = kde(&samples, &grid).unwrap();
-    // Two bandwidth passes, one finite-value validation pass and three
-    // evaluations of the five-point Gaussian kernel.
-    let needed = 5 + 5 + 8 + 15;
-    let insufficient = OperationOptions::default().work_limit(needed - 1);
-    let Err(Error::Data(diagnostic)) = kde_with_operation(&samples, &grid, &insufficient) else {
-        panic!("expected a scientific work-budget refusal");
-    };
-    assert!(matches!(diagnostic.kind(), DiagnosticKind::BudgetExceeded {
-        resource: BudgetResource::Work, required, limit,
-    } if *required == u128::from(needed) && *limit == u128::from(needed - 1)));
-    let exact = insufficient.work_limit(needed).memory_limit_bytes(24);
+    assert!(matches!(
+        kde_with_operation(&samples, &grid, &cancelled),
+        Err(Error::Cancelled)
+    ));
+    let token = CancelToken::new();
+    let checks = Arc::new(AtomicUsize::new(0));
+    let during_science = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check({
+            let checks = Arc::clone(&checks);
+            move |phase| {
+                if phase == OperationPhase::Prepare && checks.fetch_add(1, Ordering::SeqCst) == 2 {
+                    token.cancel();
+                }
+                Ok(())
+            }
+        });
+    assert!(matches!(
+        kde_with_operation(&samples, &grid, &during_science),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(checks.load(Ordering::SeqCst), 3);
+    let options = OperationOptions::default().cancellation(CancelToken::new());
     assert_eq!(
-        kde_with_operation(&samples, &grid, &exact).unwrap(),
+        kde_with_operation(&samples, &grid, &options).unwrap(),
         reference
     );
-    let Err(Error::Data(diagnostic)) =
-        kde_with_operation(&samples, &grid, &exact.memory_limit_bytes(23))
-    else {
-        panic!("expected scientific storage admission refusal");
-    };
-    assert!(matches!(
-        diagnostic.kind(),
-        DiagnosticKind::BudgetExceeded {
-            resource: BudgetResource::MemoryBytes,
-            required: 24,
-            limit: 23,
-        }
-    ));
 
     let figure = plot();
-    let refused = figure.render_with_operation(&OperationOptions::default().memory_limit_bytes(1));
-    let Err(Error::Render(diagnostic)) = refused else {
-        panic!("expected native preparation storage admission");
-    };
-    assert!(matches!(diagnostic.kind(), DiagnosticKind::BudgetExceeded {
-        resource: BudgetResource::MemoryBytes, required, limit: 1,
-    } if *required > 1));
     let directory = tempfile::tempdir().unwrap();
     let baseline = directory.path().join("baseline.svg");
     figure.svg_preserve_text(&baseline).unwrap();
-    let sufficient = OperationOptions::default()
-        .memory_limit_bytes(128 * 1024 * 1024)
-        .work_limit(10_000_000);
-    let bounded = directory.path().join("bounded.svg");
+    let explicit = directory.path().join("explicit.svg");
     figure
-        .svg_preserve_text_with_operation(&bounded, &sufficient)
+        .svg_preserve_text_with_operation(&explicit, &options)
         .unwrap();
-    assert_eq!(fs::read(baseline).unwrap(), fs::read(bounded).unwrap());
+    assert_eq!(fs::read(baseline).unwrap(), fs::read(explicit).unwrap());
+}
+
+#[test]
+fn direct_terminal_preserves_one_operation_across_render_and_write() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("existing.svg");
+    fs::write(&path, b"previous").unwrap();
+    let token = CancelToken::new();
+    let frozen = AtomicBool::new(false);
+    let options = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check(move |phase| {
+            if phase == OperationPhase::Freeze {
+                frozen.store(true, Ordering::SeqCst);
+            }
+            if phase == OperationPhase::Write {
+                assert!(frozen.load(Ordering::SeqCst));
+                token.cancel();
+            }
+            Ok(())
+        });
+    let figure = plot();
+    assert!(matches!(
+        figure.svg_preserve_text_with_operation(&path, &options),
+        Err(Error::Cancelled)
+    ));
+    assert_eq!(fs::read(&path).unwrap(), b"previous");
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    figure.svg_preserve_text(&path).unwrap();
 }
 
 #[test]
@@ -183,32 +202,53 @@ fn frozen_publication_checks_cancellation_at_install_and_retries() {
     assert_eq!(fs::read(&path).unwrap(), b"previous");
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
 
-    // A budget refusal on first outline derivation must not be cached on the
-    // frozen output. Re-use a fresh scene to exercise that path.
+    // Cancellation during the first outline derivation must not be cached on
+    // the frozen output. Re-use a fresh scene to exercise that path.
     let fresh = figure.render().unwrap();
-    let refused =
-        fresh.svg_with_operation(&path, &OperationOptions::default().memory_limit_bytes(1));
-    assert!(matches!(refused, Err(Error::Render(_))));
+    let token = CancelToken::new();
+    let writing = AtomicBool::new(false);
+    let options = OperationOptions::default()
+        .cancellation(token.clone())
+        .with_interrupt_check(move |phase| {
+            if phase == OperationPhase::Write && writing.swap(true, Ordering::SeqCst) {
+                token.cancel();
+            }
+            Ok(())
+        });
+    assert!(matches!(
+        fresh.svg_with_operation(&path, &options),
+        Err(Error::Cancelled)
+    ));
     assert_eq!(fs::read(&path).unwrap(), b"previous");
     fresh.svg(&path).unwrap();
     let first = fs::read(&path).unwrap();
     output.svg(&path).unwrap();
     assert_eq!(fs::read(&path).unwrap(), first);
 
-    // With the outline already retained and opaque paints, the target RGBA
-    // buffer is the first charged PNG allocation. Refusal precedes staging.
+    // The actual PNG device limit still applies before staging.
     let png = directory.path().join("result.png");
-    let raw = 800 * 600 * 4;
-    let refused = fresh.png_preview_with_operation(
+    let refused = fresh.png_with_options(
         &png,
-        &OperationOptions::default().memory_limit_bytes(raw - 1),
+        PngOptions {
+            sizing: PngSizing::Width(32_769),
+            ..PngOptions::default()
+        },
     );
     let Err(Error::Render(diagnostic)) = refused else {
-        panic!("expected a PNG storage admission failure");
+        panic!("expected a PNG dimension failure");
     };
-    assert!(matches!(diagnostic.kind(), DiagnosticKind::BudgetExceeded {
-        resource: BudgetResource::MemoryBytes, required, limit,
-    } if *required == u128::from(raw) && *limit == u128::from(raw - 1)));
+    assert!(matches!(
+        diagnostic.kind(),
+        DiagnosticKind::BudgetExceeded {
+            resource: BudgetResource::RasterDimension,
+            required: 32_769,
+            limit: 32_768,
+        }
+    ));
+    assert_eq!(
+        diagnostic.context().operation(),
+        Some(OperationPhase::Write)
+    );
     assert!(!png.exists());
     fresh.png_preview(&png).unwrap();
     assert!(fs::read(&png).unwrap().starts_with(b"\x89PNG\r\n\x1a\n"));

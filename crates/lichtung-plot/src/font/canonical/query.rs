@@ -215,7 +215,7 @@ pub(super) fn families(core: &CanonicalFontCore) -> crate::Result<BTreeMap<Strin
     for file in &core.index {
         crate::operation::checkpoint()?;
         for name in file.faces.iter().flat_map(|face| &face.names) {
-            crate::operation::work(1)?;
+            crate::operation::check()?;
             if let Ok(family) = FontFamily::named(&name.value) {
                 names.entry(name.folded.clone()).or_insert(family);
             }
@@ -323,7 +323,6 @@ pub(super) fn check_catalog(
     let mut resolved = Vec::new();
     for family in &selected {
         crate::operation::checkpoint()?;
-        crate::operation::work(1)?;
         let stack = FontStack::new([family.clone()])?;
         let mut name = Vec::new();
         resolve_stack_names_into(
