@@ -160,20 +160,24 @@ fn main() -> Result<()> {
     if !["check", "gallery", "build"].contains(&action.as_str()) {
         return Err(fail(format!("unknown book command: {action}")));
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()?;
-    let cases = content::check(&root)?;
+    // A cached executable can have been compiled in a different checkout.
+    // Build the guide for the workspace from which it is being invoked.
+    let cwd = std::env::current_dir()?.canonicalize()?;
+    let root = cwd
+        .ancestors()
+        .find(|path| path.join("docs/book-helper/Cargo.toml").is_file())
+        .ok_or_else(|| fail("run the Book helper within the lichtung-plot workspace"))?;
+    let cases = content::check(root)?;
     if action == "check" {
         return Ok(());
     }
     if action == "build" {
         require_mdbook()?;
     }
-    let stage = stage(&root)?;
-    gallery::assemble(&root, &stage, &cases)?;
+    let stage = stage(root)?;
+    gallery::assemble(root, &stage, &cases)?;
     if action == "build" {
-        build(&root, &stage, &cases)?;
+        build(root, &stage, &cases)?;
     } else {
         println!("Fresh gallery sources and outputs: {}", stage.display());
     }
