@@ -47,7 +47,6 @@ pub struct BindingMetadata<K: kind::Marker> {
     source_ref: Option<crate::data::DataSourceRef>,
     geometry_points: Option<usize>,
     labels: Labels,
-    facet: Option<FacetSpec>,
     grid: Option<grid::Grid>,
     expansion: Option<wide::Expansion>,
     matrix_keys: Option<Vec<String>>,
@@ -85,6 +84,7 @@ impl<K: kind::Marker> BindingMetadata<K> {
             values,
             self.geometry_points.or(self.len),
             if rows { self.row_copies() } else { 1 },
+            rows && self.cell_shape().is_some(),
         )
     }
 
@@ -183,7 +183,6 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
                 source_ref,
                 geometry_points: None,
                 labels: Labels::default(),
-                facet: None,
                 grid: None,
                 expansion: None,
                 matrix_keys: None,
@@ -212,7 +211,7 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         role: &'static str,
     ) -> BindingResult<crate::CategoryValues> {
         let capture = self.capture();
-        self.captured_category(&capture, values, role, self.row_copies())
+        self.captured_category(&capture, values, role, self.row_copies(), true)
     }
 
     pub(crate) fn capture(&self) -> Capture<'_> {
@@ -225,10 +224,14 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         values: impl CategoryInput,
         role: &'static str,
         copies: usize,
+        rows: bool,
     ) -> BindingResult<crate::CategoryValues> {
-        let values = capture.bind(values, copies, |input, source| {
-            input.bind_category_repeated(source, role, copies)
-        })?;
+        let values = capture.bind_scoped(
+            values,
+            copies,
+            rows && self.bindings.cell_shape().is_some(),
+            |input, source| input.bind_category_repeated(source, role, copies),
+        )?;
         self.aligned(role, values.name(), values.len())?;
         Ok(values)
     }
@@ -279,7 +282,6 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     where
         K: kind::Facet,
     {
-        self.bindings.facet = Some(facet.clone());
         self.plot = self.plot.facet(facet);
         self
     }
@@ -313,8 +315,8 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
     {
         let capture = self.capture();
         let copies = self.row_copies();
-        let row = self.captured_category(&capture, row, "facet row", copies)?;
-        let column = self.captured_category(&capture, column, "facet column", copies)?;
+        let row = self.captured_category(&capture, row, "facet row", copies, true)?;
+        let column = self.captured_category(&capture, column, "facet column", copies, true)?;
         length("facet grid", column.name(), row.len(), column.len())?;
         Ok(self.facet(FacetSpec::grid(row, column)?))
     }
@@ -338,9 +340,9 @@ impl<'source, K: kind::Marker> PlotAdapter<'source, K> {
         K: kind::Facet,
     {
         let facet = self
-            .bindings
-            .facet
-            .clone()
+            .plot
+            .get_facet()
+            .cloned()
             .ok_or_else(|| binding("facet scales", "select a facet first"))?;
         Ok(self.facet(facet.scales(scales)))
     }

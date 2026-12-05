@@ -149,43 +149,60 @@ impl Codec for AlphaMapping {
     }
 }
 
-fn read_values(group: &mut Group<'_, '_>) -> Result<Supply<AlphaValues>> {
+fn read_values(
+    group: &mut Group<'_, '_>,
+    mode: Option<crate::recipe::plot_input::CollectionMode>,
+) -> Result<Supply<AlphaValues>> {
     let mapping = field(group.fields, "mapping", Some(AlphaMapping::Undeclared))?;
     mapping.validate_declaration()?;
-    let categorical = matches!(mapping, AlphaMapping::Categorical(_));
-    let values = group.required(
-        "values",
-        if categorical {
-            BindingValueType::Category
-        } else {
-            BindingValueType::Numeric
-        },
-    )?;
-    Ok(Box::new(move |resolver| match mapping {
-        AlphaMapping::Categorical(entries) => {
+    if let AlphaMapping::Categorical(entries) = mapping {
+        let values = crate::recipe::collection::CategoryRequest::optional(group, "values")?
+            .ok_or_else(|| invalid("alpha requires categorical values"))?;
+        return Ok(Box::new(move |resolver| {
             AlphaValues::from_declared_categories(&values.category(resolver)?, entries)
+        }));
+    }
+    let values = if let Some(item) = group
+        .fields
+        .get("values")
+        .filter(|item| item.get("generated").is_some())
+    {
+        let fields = table(item, &["generated"])?;
+        if mode != Some(crate::recipe::plot_input::CollectionMode::Indexed)
+            || field::<String>(fields, "generated", None)? != "rows"
+        {
+            return Err(invalid(
+                "generated row opacity requires an indexed collection",
+            ));
         }
-        mapping => {
-            let source = values.numeric(resolver)?;
-            match mapping {
-                AlphaMapping::Undeclared => AlphaValues::try_from(source),
-                AlphaMapping::Linear {
-                    domain: [a, b],
-                    range: [c, d],
-                } => AlphaValues::linear(source, (a, b), (c, d)),
-                AlphaMapping::Log10 {
-                    domain: [a, b],
-                    range: [c, d],
-                } => AlphaValues::log10(source, (a, b), (c, d)),
-                AlphaMapping::Threshold { boundaries, alphas } => {
-                    AlphaValues::threshold(source, boundaries, alphas)
-                }
-                AlphaMapping::Continuous {
-                    domain: [a, b],
-                    evaluated,
-                } => AlphaValues::from_declared_continuous(&source, (a, b), &evaluated),
-                AlphaMapping::Categorical(_) => unreachable!("categorical mapping handled above"),
+        None
+    } else {
+        Some(group.required("values", BindingValueType::Numeric)?)
+    };
+    Ok(Box::new(move |resolver| {
+        let source = if let Some(values) = values {
+            values.numeric(resolver)?
+        } else {
+            resolver.row_positions()?
+        };
+        match mapping {
+            AlphaMapping::Undeclared => AlphaValues::try_from(source),
+            AlphaMapping::Linear {
+                domain: [a, b],
+                range: [c, d],
+            } => AlphaValues::linear(source, (a, b), (c, d)),
+            AlphaMapping::Log10 {
+                domain: [a, b],
+                range: [c, d],
+            } => AlphaValues::log10(source, (a, b), (c, d)),
+            AlphaMapping::Threshold { boundaries, alphas } => {
+                AlphaValues::threshold(source, boundaries, alphas)
             }
+            AlphaMapping::Continuous {
+                domain: [a, b],
+                evaluated,
+            } => AlphaValues::from_declared_continuous(&source, (a, b), &evaluated),
+            AlphaMapping::Categorical(_) => unreachable!("categorical mapping handled above"),
         }
     }))
 }
@@ -236,6 +253,7 @@ pub(super) fn read(
     item: &Item,
     path: &str,
     observation_domain: &str,
+    rectangle: Option<(&str, crate::recipe::plot_input::CollectionMode)>,
     main_binding: Option<&str>,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
@@ -277,8 +295,15 @@ pub(super) fn read(
         _ => return Err(invalid("unknown opacity-unit relationship")),
     };
     table(item, allowed)?;
-    let mut group = Group::new(item, allowed, path, domain, default, requirements)?;
-    let values = read_values(&mut group)?;
+    let group = Group::new(item, allowed, path, domain, default, requirements)?;
+    let rectangle = rectangle.filter(|_| kind == "observations");
+    let mut group = match rectangle {
+        Some((owner, mode)) => group
+            .rectangular(owner)
+            .with_generated_columns(mode != crate::recipe::plot_input::CollectionMode::Grid),
+        None => group,
+    };
+    let values = read_values(&mut group, rectangle.map(|(_, mode)| mode))?;
     match kind.as_str() {
         "observations" => Ok(Box::new(move |r| {
             Ok(AlphaEncoding::observations(values(r)?))
@@ -325,7 +350,7 @@ fn capture_values(
     path: &str,
 ) -> Result<Value> {
     if let Some(source) = values.get_numeric_source() {
-        capture.numeric(source, name, &format!("{path}.values"))
+        capture.alpha_numeric(source, name, &format!("{path}.values"))
     } else {
         capture.keys(
             values

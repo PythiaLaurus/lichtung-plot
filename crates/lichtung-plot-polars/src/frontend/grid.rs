@@ -149,8 +149,11 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         let ylabels = (0..rows).map(|index| format!("Row {}", index + 1));
         let grid = adapter.bindings.grid.as_ref().expect("actual grid");
         let mut labels = adapter.bindings.labels.clone();
-        for (raw, display) in grid.x.iter().zip(xlabels).chain(grid.y.iter().zip(ylabels)) {
-            labels = labels.capture_alias(raw, None, display);
+        for (index, (raw, display)) in grid.x.iter().zip(xlabels).enumerate() {
+            labels = labels.capture_grid_label(raw, 1, index, display);
+        }
+        for (index, (raw, display)) in grid.y.iter().zip(ylabels).enumerate() {
+            labels = labels.capture_grid_label(raw, 0, index, display);
         }
         adapter = adapter.labels(labels);
         Ok(adapter)
@@ -178,7 +181,7 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
         self.bindings.labels = self
             .bindings
             .labels
-            .aliases(keys.iter().cloned().zip(aliases));
+            .grid_axis_labels(usize::from(axis == "x labels"), aliases);
         self.plot = self.plot.labels(self.bindings.labels.clone());
         Ok(self)
     }
@@ -203,17 +206,38 @@ impl<'source> PlotAdapter<'source, kind::Heatmap> {
 
     /// Bind grid-row display labels without changing positional row identity.
     pub fn row_labels(self, values: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
-        let values = values.bind_category(self.source, "row labels")?;
-        let values = values
+        let capture = self.capture();
+        let values = capture.bind(values, 1, |input, source| {
+            input.bind_category(source, "row labels")
+        })?;
+        let displays = values
             .iter()
             .enumerate()
             .map(|(slot, value)| {
-                value.ok_or_else(|| binding("row labels", format!("missing label at slot {slot}")))
+                value
+                    .map(str::to_owned)
+                    .ok_or_else(|| binding("row labels", format!("missing label at slot {slot}")))
             })
             .collect::<BindingResult<Vec<_>>>()?;
-        self.y_labels(values)
+        self.bound_row_labels(values, displays)
     }
 
+    /// Retain the captured row-label source and its exact host display projection.
+    #[doc(hidden)]
+    pub fn bound_row_labels(
+        mut self,
+        values: CategoryValues,
+        displays: Vec<String>,
+    ) -> BindingResult<Self> {
+        let grid =
+            self.bindings.grid.as_ref().ok_or_else(|| {
+                binding("row labels", "axis metadata requires a rectangular heatmap")
+            })?;
+        length("row labels", "grid rows", grid.rows(), values.len())?;
+        self.bindings.labels = self.bindings.labels.bind_grid_rows(values, displays)?;
+        self.plot = self.plot.labels(self.bindings.labels.clone());
+        Ok(self)
+    }
     /// Bind Boolean record highlights; true adds a border, not a validity mask.
     pub fn highlight_cells(
         mut self,

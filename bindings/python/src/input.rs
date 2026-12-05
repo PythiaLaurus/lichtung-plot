@@ -81,6 +81,13 @@ pub(crate) enum Origin<K: kind::Marker> {
 }
 
 impl<K: kind::Marker> Config<K> {
+    pub(crate) fn restored(native: Plot<K>) -> PyResult<Self> {
+        let origin = nd::binding::BindingMetadata::restore_collection(&native)
+            .map_err(nd_error)?
+            .map_or(Origin::Core, Origin::Nd);
+        Ok(Self { native, origin })
+    }
+
     pub(crate) fn map_native(self, edit: impl FnOnce(Plot<K>) -> Plot<K>) -> Self {
         Self {
             native: edit(self.native),
@@ -118,6 +125,14 @@ impl<K: kind::Marker> Config<K> {
             Origin::Core => 1,
             Origin::Nd(metadata) => metadata.row_copies(),
             Origin::Polars(metadata) => metadata.row_copies(),
+        }
+    }
+
+    pub(crate) fn has_cell_domain(&self) -> bool {
+        match &self.origin {
+            Origin::Core => false,
+            Origin::Nd(metadata) => metadata.cell_shape().is_some(),
+            Origin::Polars(metadata) => metadata.cell_shape().is_some(),
         }
     }
 

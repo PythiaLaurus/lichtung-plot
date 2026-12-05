@@ -70,14 +70,17 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
     if let Ok(value) = value.extract::<PyRef<'_, PyNumericValues>>() {
         return Ok(BindingObject::numeric(value.native.clone()));
     }
-    if let Ok(value) = value.extract::<PyRef<'_, PyCategoryValues>>() {
-        return Ok(BindingObject::category(value.native.clone()));
+    if let Ok(captured) = value.extract::<PyRef<'_, PyCategoryValues>>() {
+        if let lichtung_plot::data::KeyValues::Raw(keys) = captured.native.key_values() {
+            return host_keys(value.py(), keys, BindingColumnType::Keys);
+        }
+        return Ok(BindingObject::category(captured.native.clone()));
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyBooleanValues>>() {
         return Ok(BindingObject::boolean(value.native.clone()));
     }
-    if let Ok(value) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
-        return Ok(BindingObject::keys(value.native.clone(), false));
+    if let Ok(captured) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
+        return host_keys(value.py(), captured.native.clone(), BindingColumnType::Keys);
     }
     if let Ok(value) = value.extract::<PyRef<'_, PyEstimateStatusBinding>>() {
         let values = lichtung_plot::CategoryValues::new(
@@ -136,7 +139,7 @@ fn object<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<Binding
         return lichtung_plot_polars::recipe_column(&column).map_err(crate::native_error);
     }
     if super::native_sequence(value) {
-        return sequence(value);
+        return sequence(value, failures);
     }
     Err(PyTypeError::new_err(
         "recipe binding requires a native vector, rectangle, eager table or named object",
@@ -155,7 +158,28 @@ fn scalar(value: &Bound<'_, PyAny>) -> PyResult<Option<RawKey>> {
     capture_key(value).map(Some)
 }
 
+fn host_keys<'a>(
+    py: Python<'_>,
+    values: RawKeyValues,
+    dtype: BindingColumnType,
+) -> PyResult<BindingObject<'a>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut labels = Vec::new();
+    for (slot, key) in values.iter().enumerate() {
+        if let Some(key) = key {
+            if seen.insert(key) {
+                labels.push((
+                    key.clone(),
+                    crate::values::data::key_display(py, &values, slot, key)?,
+                ));
+            }
+        }
+    }
+    Ok(BindingObject::display_keys(values, dtype, labels))
+}
+
 fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
+    let py = values.first().map(Bound::py);
     let values = values
         .into_iter()
         .map(|value| scalar(&value))
@@ -176,10 +200,13 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
         BindingColumnType::Keys
     };
     let values = RawKeyValues::nullable(name, values).map_err(crate::native_error)?;
+    if dtype == BindingColumnType::Keys {
+        return host_keys(py.expect("nonempty raw key input"), values, dtype);
+    }
     Ok(BindingObject::typed_keys(values, dtype))
 }
 
-fn sequence<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+fn sequence<'a>(value: &Bound<'_, PyAny>, failures: &Failures) -> PyResult<BindingObject<'a>> {
     use crate::values::{data::access::PyFacetCell, significance::PySignificanceTarget};
     let values = super::entries(value, "recipe input")?;
     if values
@@ -209,13 +236,39 @@ fn sequence<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
             .collect::<PyResult<Vec<_>>>()?;
         return Ok(BindingObject::facet_cells(facets));
     }
-    if !values.first().is_some_and(super::native_sequence) {
+    if !values.iter().any(super::native_sequence) {
         return raw_vector("value", values);
     }
     let rows = values.len();
+    let values = Arc::new(values.into_iter().map(Bound::unbind).collect::<Vec<_>>());
+    let vector = BindingObject::deferred({
+        let values = values.clone();
+        let failures = failures.clone();
+        move || {
+            host(&failures, |py| {
+                raw_vector(
+                    "value",
+                    values.iter().map(|value| value.bind(py).clone()).collect(),
+                )
+            })
+        }
+    });
+    let rectangle = BindingObject::deferred({
+        let failures = failures.clone();
+        move || {
+            host(&failures, |py| {
+                sequence_rectangle(values.iter().map(|value| value.bind(py).clone()).collect())
+            })
+        }
+    });
+    Ok(BindingObject::sequence(rows, vector, rectangle))
+}
+
+fn sequence_rectangle<'a>(values: Vec<Bound<'_, PyAny>>) -> PyResult<BindingObject<'a>> {
+    let rows = values.len();
     let values = values
-        .iter()
-        .map(|row| super::entries(row, "recipe matrix row"))
+        .into_iter()
+        .map(|row| super::entries(&row, "recipe matrix row"))
         .collect::<PyResult<Vec<_>>>()?;
     let columns = values.first().map_or(0, Vec::len);
     if values.iter().any(|row| row.len() != columns) {

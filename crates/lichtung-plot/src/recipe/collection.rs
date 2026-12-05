@@ -1,0 +1,371 @@
+//! Actual selected rectangles and their generated scientific dimensions.
+
+use toml_edit::{InlineTable, Item, Value};
+
+use crate::{
+    data::{
+        BindingGeneration, BindingSelector, CapturedValue, DataSourceInfo, GeneratedColumns,
+        KeyValues, RawKey, SourceRows,
+    },
+    BooleanValues, CategoryValues, NumericValues, Result,
+};
+
+use super::{
+    bindings::{BindingObject, KeyProjection, Selection},
+    codec::{field, invalid, table, Codec},
+    declaration::{BindingRequirement, BindingValueType, Group},
+    resolve::Resolver,
+};
+
+#[derive(Clone)]
+pub(super) struct Rectangle {
+    origin: DataSourceInfo,
+    rows: usize,
+    keys: Vec<RawKey>,
+    names: Vec<String>,
+}
+
+impl Rectangle {
+    pub(super) fn new(selection: &Selection<'_>, mut origin: DataSourceInfo) -> Result<Self> {
+        let (rows, fields) = selection.value.table_fields()?;
+        if fields.is_empty() {
+            return Err(invalid("a rectangular input requires at least one column"));
+        }
+        rows.checked_mul(fields.len())
+            .ok_or_else(|| invalid("rectangular cell count exceeds usize"))?;
+        if origin.selector() == Some(&BindingSelector::Whole) {
+            origin = DataSourceInfo::selected(
+                origin.reference().clone(),
+                BindingSelector::Whole,
+                fields
+                    .iter()
+                    .map(|field| field.logical_key().cloned())
+                    .collect(),
+                (0..fields.len()).collect(),
+                vec![rows, fields.len()],
+                vec![rows, fields.len()],
+            )
+            .named(
+                origin
+                    .binding_name()
+                    .expect("actual recipe binding name")
+                    .to_owned(),
+            );
+        }
+        let keys = fields
+            .iter()
+            .enumerate()
+            .map(|(index, field)| {
+                field.logical_key().cloned().unwrap_or_else(|| {
+                    RawKey::from(
+                        origin
+                            .selected_indices()
+                            .map_or(index, |indices| indices[index]),
+                    )
+                })
+            })
+            .collect();
+        let names = fields
+            .iter()
+            .map(|field| field.name().to_owned())
+            .collect::<Vec<_>>();
+        if origin.selected_keys().is_some() {
+            origin = origin.with_selected_names(names.clone())?;
+        }
+        Ok(Self {
+            origin,
+            rows,
+            keys,
+            names,
+        })
+    }
+
+    pub(super) fn with_generated_columns(
+        mut self,
+        mut policy: GeneratedColumns,
+        projection: &mut KeyProjection,
+    ) -> Result<Self> {
+        policy.keys = if policy.local_positions {
+            (0..self.keys.len()).map(RawKey::from).collect()
+        } else {
+            self.keys.clone()
+        };
+        for (key, name) in policy.keys.iter().zip(&self.names) {
+            crate::operation::check()?;
+            let token =
+                if !policy.verbatim_labels && matches!(key,RawKey::String(value) if value==name) {
+                    name.clone()
+                } else {
+                    projection.token(key, name)?
+                };
+            policy.tokens.push(token);
+        }
+        self.origin = self.origin.with_column_generation(policy);
+        Ok(self)
+    }
+
+    pub(super) fn shape(&self) -> (usize, usize) {
+        (self.rows, self.keys.len())
+    }
+
+    pub(super) fn ensure_shape(&self, other: &Self) -> Result<()> {
+        if self.shape() != other.shape() {
+            return Err(invalid(format!(
+                "expected cell shape {:?}, got {:?}",
+                self.shape(),
+                other.shape()
+            )));
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_rows(&self, len: usize) -> Result<usize> {
+        if len != self.rows {
+            return Err(invalid(format!(
+                "expected {} source rows, got {len}",
+                self.rows
+            )));
+        }
+        Ok(self.keys.len())
+    }
+
+    fn columns<T: CapturedValue>(
+        &self,
+        object: &BindingObject<'_>,
+        convert: impl Fn(&super::bindings::Column, &str) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let (_, fields) = object.table_fields()?;
+        crate::data::source::collect_source(fields.iter().map(|field| {
+            let values = convert(field.object().column()?, field.name())?;
+            self.check_rows(values.len())?;
+            Ok(values)
+        }))
+    }
+
+    fn flatten<T, U>(&self, columns: &[T], get: impl Fn(&T, usize) -> U) -> Result<Vec<U>> {
+        let mut cells = Vec::new();
+        crate::data::source::reserve_source(&mut cells, self.rows * self.keys.len())?;
+        for row in 0..self.rows {
+            crate::operation::check()?;
+            for column in columns {
+                cells.push(get(column, row));
+            }
+        }
+        Ok(cells)
+    }
+
+    pub(super) fn numeric(
+        &self,
+        object: &BindingObject<'_>,
+        name: &str,
+        wide: bool,
+    ) -> Result<NumericValues> {
+        let columns = self.columns(object, super::bindings::Column::numeric_values)?;
+        let values = self.flatten(&columns, |column, row| {
+            column.get(row).expect("validated rectangular row")
+        })?;
+        let origin = if wide {
+            self.origin.clone().generated(
+                BindingGeneration::WideExpansion,
+                vec![self.rows, self.keys.len()],
+            )
+        } else {
+            self.origin.clone()
+        };
+        NumericValues::nullable(name, values).with_source(origin)
+    }
+
+    pub(super) fn boolean(&self, object: &BindingObject<'_>, name: &str) -> Result<BooleanValues> {
+        let columns = self.columns(object, super::bindings::Column::boolean_values)?;
+        let values = self.flatten(&columns, |column, row| {
+            column.get(row).expect("validated rectangular row")
+        })?;
+        BooleanValues::nullable(name, values).with_source(self.origin.clone())
+    }
+
+    pub(super) fn records(&self, object: &BindingObject<'_>) -> Result<SourceRows> {
+        let columns = self.columns(object, |column, _| column.source_rows())?;
+        let values = self.flatten(&columns, |column, row| {
+            column.get(row).expect("validated rectangular row")
+        })?;
+        SourceRows::new(values)?.with_source(self.origin.clone())
+    }
+
+    pub(super) fn category(
+        &self,
+        object: &BindingObject<'_>,
+        name: &str,
+        projection: &mut KeyProjection,
+    ) -> Result<CategoryValues> {
+        let (_, fields) = object.table_fields()?;
+        let columns = crate::data::source::collect_source(fields.iter().map(|field| {
+            let values = field
+                .object()
+                .column()?
+                .category_values(field.name(), projection)?;
+            self.check_rows(values.len())?;
+            Ok(values)
+        }))?;
+        let keys = self.flatten(&columns, CategoryValues::key_at)?;
+        let tokens = self.flatten(&columns, |column, row| {
+            column.get(row).flatten().map(str::to_owned)
+        })?;
+        let plain = keys
+            .iter()
+            .zip(&tokens)
+            .all(|(key, token)| match (key, token) {
+                (None, None) => true,
+                (Some(RawKey::String(key)), Some(token)) => key == token,
+                _ => false,
+            });
+        let values = CategoryValues::nullable(name, tokens)?;
+        let values = if plain {
+            values
+        } else {
+            values.with_key_values(KeyValues::Raw(crate::data::RawKeyValues::nullable(
+                name, keys,
+            )?))?
+        };
+        values.with_source(self.origin.clone())
+    }
+
+    pub(super) fn grid_axes(
+        &self,
+        projection: &mut KeyProjection,
+    ) -> Result<(CategoryValues, CategoryValues)> {
+        let width = self.keys.len();
+        let mut x = Vec::new();
+        crate::data::source::reserve_source(&mut x, width)?;
+        for (index, display) in self.names.iter().enumerate() {
+            x.push(projection.position_token(1, index, display)?);
+        }
+        let mut y = Vec::new();
+        crate::data::source::reserve_source(&mut y, self.rows)?;
+        for index in 0..self.rows {
+            y.push(projection.position_token(0, index, &format!("Row {}", index + 1))?);
+        }
+        let xs = CategoryValues::new("Column", (0..self.rows).flat_map(|_| x.iter().cloned()))?
+            .with_key_values(KeyValues::repeated_keys(
+                "Column",
+                &(0..width).map(RawKey::from).collect::<Vec<_>>(),
+                self.rows,
+            )?)?
+            .with_cycled_source(self.origin.clone().generated_grid_axis(1, width))?;
+        let ys = CategoryValues::new(
+            "Row",
+            y.into_iter()
+                .flat_map(|token| std::iter::repeat_n(token, width)),
+        )?
+        .with_key_values(KeyValues::Raw(crate::data::RawKeyValues::new(
+            "Row",
+            (0..self.rows).flat_map(|row| std::iter::repeat_n(RawKey::from(row), width)),
+        )?))?
+        .with_repeated_source(self.origin.clone().generated_grid_axis(0, self.rows), width)?;
+        Ok((xs, ys))
+    }
+
+    pub(super) fn row_positions(&self) -> Result<NumericValues> {
+        let width = self.keys.len();
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "row coordinates use native binary64 positions"
+        )]
+        let values = (0..self.rows).flat_map(|row| std::iter::repeat_n(Some(row as f64), width));
+        NumericValues::nullable("Row", values).with_repeated_source(
+            self.origin
+                .clone()
+                .generated(BindingGeneration::RowPosition, vec![self.rows]),
+            width,
+        )
+    }
+
+    pub(super) fn generated_categories(&self) -> Result<CategoryValues> {
+        self.origin.generated_column_values()
+    }
+}
+
+impl GeneratedColumns {
+    pub(crate) fn default_columns() -> Self {
+        Self {
+            field: "Variable".to_owned(),
+            local_positions: false,
+            verbatim_labels: false,
+            tokens: Vec::new(),
+            keys: Vec::new(),
+        }
+    }
+}
+
+impl Codec for GeneratedColumns {
+    fn encode(&self) -> Value {
+        let mut fields = InlineTable::new();
+        fields.insert("value_name", self.field.encode());
+        if self.local_positions {
+            fields.insert("identity", "position".into());
+        }
+        if self.verbatim_labels {
+            fields.insert("verbatim_label", true.into());
+        }
+        fields.into()
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(item, &["value_name", "identity", "verbatim_label"])?;
+        let name = field(fields, "value_name", Some("Variable".to_owned()))?;
+        let local_positions =
+            match field::<String>(fields, "identity", Some("field".to_owned()))?.as_str() {
+                "field" => false,
+                "position" => true,
+                _ => return Err(invalid("generated identity must be field or position")),
+            };
+        Ok(Self {
+            field: name,
+            local_positions,
+            verbatim_labels: field(fields, "verbatim_label", Some(false))?,
+            tokens: Vec::new(),
+            keys: Vec::new(),
+        })
+    }
+}
+
+pub(crate) enum CategoryRequest {
+    Bound(Box<BindingRequirement>),
+    Generated,
+}
+
+impl CategoryRequest {
+    pub(crate) fn optional(group: &mut Group<'_, '_>, key: &str) -> Result<Option<Self>> {
+        let Some(item) = group.fields.get(key) else {
+            return Ok(None);
+        };
+        if item.get("generated").is_some() {
+            if !group.has_generated_columns() {
+                return Err(invalid(
+                    "generated column identity requires a collection input",
+                ));
+            }
+            let fields = table(item, &["generated"])?;
+            if field::<String>(fields, "generated", None)? != "columns" {
+                return Err(invalid("unknown generated category request"));
+            }
+            return Ok(Some(Self::Generated));
+        }
+        group
+            .optional(key, BindingValueType::Category)
+            .map(|value| value.map(Box::new).map(Self::Bound))
+    }
+
+    pub(crate) fn category(&self, resolver: &mut Resolver<'_>) -> Result<CategoryValues> {
+        match self {
+            Self::Bound(binding) => binding.category(resolver),
+            Self::Generated => resolver.generated_categories(),
+        }
+    }
+}
+
+pub(super) fn repeat_indices(len: usize, copies: usize) -> Result<Vec<usize>> {
+    crate::data::source::collect_source(
+        (0..len)
+            .flat_map(|row| std::iter::repeat_n(row, copies))
+            .map(Ok),
+    )
+}

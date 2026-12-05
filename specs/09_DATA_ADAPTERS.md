@@ -718,6 +718,26 @@ cannot silently become another field. Portable keys preserve exact integer
 and temporal values and finite binary64 keys. A missing portable key is an
 explicit unresolved declaration rather than a guessed column.
 
+Wide and indexed Line/Scatter inputs, wide and column-category distribution
+inputs, rectangular Heatmap grids and ordered Matrix variables retain their
+actual collection modes. A primary rectangle declares related row and column
+dimensions, independently of its current size. A row-scoped channel adopts
+one value per original row and repeats it across the new selected columns;
+this rule also survives a currently single-column collection. Cell-scoped
+rectangles match both dimensions, while explicit record-scoped inputs adopt
+already expanded slots. Generated row positions and column identities are
+recreated from their actual original generation rules and require no supplied
+observation vector. They retain original keys independently of renderer
+identities and field labels. A selected collection, a single field and a
+logical sequence of complete tuple keys remain distinct.
+
+Grid display labels preserve their actual axis and position. Literal labels
+retain their requested text and axis length; bound row labels instead retain
+the original vector requirement. Cell highlights, exact record IDs and
+opacity retain their separate supply domains. Rebuilt collections support
+the same row, cell and generated-column edits using their retained native
+collection state, without retaining the original foreign lookup context.
+
 The six local readers are ordinary internal core dependencies. CSV and TSV
 retain original text tokens, with the declared delimiter, encoding, header,
 schema and missing-token policy. Each actual consuming role interprets the

@@ -383,3 +383,205 @@ value="value"
     assert [a.at_target().get_category() for a in annotations] == ["A", "B"]
     assert [a.facet_cell.get_single() for a in annotations] == ["north", "south"]
     assert plot.get_recipe().build(inputs).render().encode("svg") == plot.render().encode("svg")
+
+def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp_path):
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole, Wide
+
+    a, b = 2**80 + 1, ("region", "B")
+    original = pd.DataFrame({"time": [0., 5., 20.], a: [2., 3., 4.],
+                             b: [3., 4., 5.], "quality": [.25, .5, .75]})
+    plot = (lp.line(original, x="time", y=lp.cols[b, a])
+            .column_labels(["Site B", "Site A"])
+            .facet_column(Wide.columns())
+            .point_alpha("quality", linear=((0., 1.), (.2, .8)))
+            .size(1100, 700))
+    path = tmp_path / "wide.toml"
+    recipe = plot.recipe(path)
+    assert [binding.name for binding in recipe.bindings()] == ["data"]
+    selected = next(role for role in recipe.bindings()[0].requirements
+                    if role.role == "plot.input.wide.y")
+    assert selected.selector.keys == (b, a)
+    assert selected.shape == ["plot.rows", "plot.columns"]
+    built = Recipe.read(path).build({"data": original[["quality", a, "time", b]]})
+    assert list(built.data(DataRole.HUE).value) == [b, a] * 3
+    assert list(built.data(DataRole.X).numeric()) == [0., 0., 5., 5., 20., 20.]
+    assert built.get_point_alpha().values.values == plot.get_point_alpha().values.values
+    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    assert "__lichtung_python_key_" not in path.read_text()
+
+
+def test_dynamic_wide_recipe_repeats_row_scope_even_from_single_column():
+    import polars as pl
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole, Wide
+
+    original = pl.DataFrame({"A": [1., 2.], "unused": ["x", "y"]})
+    plot = (lp.scatter(original, by_row_position=True, numeric_only=True)
+            .hue(["north", "south"]).point_alpha([.25, .75]))
+    recipe = plot.get_recipe()
+    replacement = pl.DataFrame({"B": [3., 4., 5.], "A": [1., 2., 3.],
+                                "unused": ["x", "y", "x"]})
+    built = recipe.build({"data": replacement, "hue": ["a", "b", "a"],
+                          "point_alpha": [.2, .5, .8]})
+    assert list(built.data(DataRole.X).numeric()) == [0., 0., 1., 1., 2., 2.]
+    assert list(built.data(DataRole.Y).numeric()) == [3., 1., 4., 2., 5., 3.]
+    assert list(built.data(DataRole.HUE).category()) == ["a", "a", "b", "b", "a", "a"]
+    assert built.get_point_alpha().values.values == (.2, .2, .5, .5, .8, .8)
+    explicit = plot.copy().hue(Wide.cells(["north", "south"])).get_recipe()
+    with pytest.raises(DataError):
+        explicit.build({"data": replacement, "hue": ["a", "b", "a"],
+                        "point_alpha": [.2, .5, .8]})
+
+def test_recipe_tuple_key_vectors_do_not_become_rectangles():
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.scales import Alpha
+
+    a, b = ("site", "A"), ("site", "B")
+    original = pd.DataFrame({"time": [0., 2., 4.],
+                             a: [1., 2., 3.], b: [3., 4., 5.]})
+    plot = lp.line(original, x="time", y=lp.cols[b, a]).line_alpha(
+        Alpha.columns([.25, .75], column_key=[b, a]))
+    recipe = plot.get_recipe()
+    built = recipe.build({"data": original,
+                          "line_alpha_key": [b, a],
+                          "line_alpha": [.25, .75]})
+    keys, values = built.get_line_alpha().get_keyed()
+    assert list(keys.columns[0].values) == [b, a]
+    assert values.values == (.25, .75)
+    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+
+    # The same host list syntax is rectangular in a numeric collection role.
+    plot = lp.line(x=[0., 1.], y=[[1., 3.], [2., 4.]])
+    rebuilt = plot.get_recipe().build({"x": [0., 1.], "y": [[1., 3.], [2., 4.]]})
+    assert rebuilt.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+
+def test_rectangular_heatmap_recipe_preserves_grid_axes_and_cell_domains(tmp_path):
+    import numpy as np
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole, Wide
+
+    data = np.array([[-0., 2., 5.], [3., 4., 6.]])
+    highlights = np.array([[False, True, False], [True, False, True]])
+    ids = np.array([[11, 12, 13], [21, 22, 23]], dtype=np.uint64)
+    plot = (lp.heatmap(grid=data)
+            .x_labels(["First", "Second", "Third"])
+            .y_labels(["Top", "Bottom"])
+            .highlight_cells(highlights)
+            .source_rows(Wide.cells(ids))
+            .fill_alpha(Wide.cells([.1, .2, .3, .4, .5, .6]))
+            .size(900, 650))
+    path = tmp_path / "grid.toml"
+    recipe = plot.recipe(path)
+    supplied = {"fill": data, "highlight_cells": highlights,
+                "source_rows": ids, "fill_alpha": [.1, .2, .3, .4, .5, .6]}
+    assert set(supplied) == {binding.name for binding in recipe.bindings()}
+    assert "plot.input.grid" in ".".join(
+        role.role for binding in recipe.bindings() for role in binding.requirements
+    )
+    built = Recipe.read(path).build(supplied)
+    assert list(built.data(DataRole.X)) == [0, 1, 2, 0, 1, 2]
+    assert list(built.data(DataRole.Y)) == [0, 0, 0, 1, 1, 1]
+    assert list(built.data(DataRole.FILL)) == list(data.ravel())
+    assert built.data(DataRole.FILL).members(5).entries[0].members[0].address.value == (1, 2)
+    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    assert "__lichtung_grid_" not in path.read_text()
+    assert any(
+        role.shape == ["plot.rows", "plot.columns"]
+        for binding in recipe.bindings() for role in binding.requirements
+    )
+    for name in ("highlight_cells", "source_rows"):
+        with pytest.raises(DataError):
+            recipe.build({**supplied, name: supplied[name].T})
+    built.x_labels(["One", "Two", "Three"])
+    built.y_labels(["A", "B"])
+    built.highlight_cells(~highlights)
+    edited = built.get_recipe().build({**supplied, "highlight_cells": ~highlights})
+    assert edited.render().encode("png", scale=1) == built.render().encode("png", scale=1)
+
+
+def test_grid_row_labels_remain_bound_and_literal_labels_replace_them(tmp_path):
+    import polars as pl
+    import lichtung_plot as lp
+
+    source = pl.DataFrame({"A": [1., 2., 3.], "B": [2., 3., 4.],
+                           "label": ["Alpha", "Beta", "Gamma"]})
+    plot = lp.heatmap(source, grid=lp.cols["B", "A"]).y_labels("label")
+    path = tmp_path / "bound-grid.toml"
+    recipe = plot.recipe(path)
+    assert {binding.name for binding in recipe.bindings()} == {"data"}
+    text = path.read_text()
+    assert "row_labels" in text
+    assert "Alpha" not in text and "Beta" not in text and "Gamma" not in text
+    new = pl.DataFrame({"label": ["North", "South"], "A": [2., 3.], "B": [4., 7.]})
+    built = recipe.build({"data": new})
+    expected = lp.heatmap(new, grid=lp.cols["B", "A"]).y_labels("label")
+    assert built.render().encode("png", scale=1) == expected.render().encode("png", scale=1)
+    built.y_labels(["Literal 1", "Literal 2"])
+    built.recipe(path)
+    assert "row_labels" not in path.read_text()
+    assert "Literal 1" in path.read_text()
+
+
+def test_rebuilt_collection_supports_generated_and_row_scoped_edits():
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole, Wide
+    from lichtung_plot.scales import Alpha
+
+    a, b = 2**80 + 1, ("site", "B")
+    source = pd.DataFrame({"t": [0., 1., 2.], a: [1., 3., 2.], b: [2., 4., 3.]})
+    plot = lp.line(source, x="t", y=lp.cols[b, a]).hue(["A", "B", "C"]).group(["A", "B", "C"])
+    recipe = plot.get_recipe()
+    built = recipe.build({"data": source, "hue": ["A", "B", "C"], "group": ["A", "B", "C"]})
+    built.hue(Wide.columns()).group(Wide.columns()).column_labels(["Site B", "Site A"])
+    built.line_alpha(Alpha.columns([.25, .75], column_key=[b, a]))
+    built.point_alpha([.1, .4, .7]).facet_column(Wide.columns())
+    assert list(built.data(DataRole.HUE)) == [b, a] * 3
+    assert built.get_point_alpha().values.values == (.1, .1, .4, .4, .7, .7)
+    expected = (lp.line(source, x="t", y=lp.cols[b, a]).column_labels(["Site B", "Site A"])
+                .line_alpha(Alpha.columns([.25, .75], column_key=[b, a]))
+                .point_alpha([.1, .4, .7]).facet_column(Wide.columns()))
+    assert built.render().encode("png", scale=1) == expected.render().encode("png", scale=1)
+
+
+def test_matrix_collection_recipe_retains_origin_and_dynamic_selection(tmp_path):
+    import numpy as np
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+
+    data = np.array([[1., 2., 3.], [3., 4., 2.], [2., 1., 4.], [5., 4., 6.]])
+    plot = lp.matrix(data, variables=lp.cols[2, 0]).column_labels(["First", "Second"])
+    path = tmp_path / "matrix.toml"
+    built = plot.recipe(path).build({"data": data})
+    assert [value.key for value in built.data(DataRole.VARIABLES).value.variables] == [2, 0]
+    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    built.column_labels(["Other 1", "Other 2"])
+    assert built.get_recipe().build({"data": data}).render().encode("png", scale=1) == built.render().encode("png", scale=1)
+    original = pd.DataFrame({"a": [1., 2., 3.], "b": [3., 2., 4.], "unused": ["a", "b", "c"]})
+    dynamic = lp.matrix(original, numeric_only=True).get_recipe()
+    replacement = original.assign(c=[2., 4., 1.])[["c", "unused", "b", "a"]]
+    rebuilt = dynamic.build({"data": replacement})
+    assert [value.key for value in rebuilt.data(DataRole.VARIABLES).value.variables] == ["c", "b", "a"]
+
+def test_generated_alpha_observation_roles_do_not_require_supplied_data():
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+
+    source = pd.DataFrame({"A": [2., 3., 4.], "B": [4., 5., 7.]})
+    plot = lp.scatter(source, by_row_position=True, y=lp.cols[:])
+    plot.point_alpha(plot.data(DataRole.X).numeric(), linear=((0., 3.), (.2, .8)))
+    recipe = plot.get_recipe()
+    assert [binding.name for binding in recipe.bindings()] == ["data"]
+    built = recipe.build({"data": source})
+    assert built.get_point_alpha().values.values == plot.get_point_alpha().values.values
+    plot.point_alpha(plot.data(DataRole.HUE).category(), categories=lambda key: .2 if key == "A" else .8)
+    recipe = plot.get_recipe()
+    assert [binding.name for binding in recipe.bindings()] == ["data"]
+    built = recipe.build({"data": source})
+    assert built.get_point_alpha().values.values == (.2, .8, .2, .8, .2, .8)
+    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)

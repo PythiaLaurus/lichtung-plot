@@ -15,16 +15,18 @@ fn mapped_numeric(
     input: impl NumericInput,
     mapper: impl FnOnce(NumericValues) -> crate::Result<AlphaValues>,
     copies: usize,
+    rows: bool,
     expected: Option<usize>,
 ) -> BindingResult<AlphaValues> {
-    let copies = if input.native_slots() { 1 } else { copies };
+    let native = input.native_slots();
+    let copies = if native { 1 } else { copies };
     let raw = capture.bind(input, 1, |input, source| {
         input.bind_numeric(source, "alpha map")
     })?;
     let len = raw.len();
     let values = mapper(raw)?;
     length("alpha mapper output", values.name(), len, values.len())?;
-    crate::alpha::expand(values, expected, copies)
+    crate::alpha::expand(values, expected, copies, rows && !native)
 }
 
 fn mapped_categories(
@@ -32,16 +34,18 @@ fn mapped_categories(
     input: impl CategoryInput,
     mapper: impl FnOnce(CategoryValues) -> crate::Result<AlphaValues>,
     copies: usize,
+    rows: bool,
     expected: Option<usize>,
 ) -> BindingResult<AlphaValues> {
-    let copies = if input.native_slots() { 1 } else { copies };
+    let native = input.native_slots();
+    let copies = if native { 1 } else { copies };
     let raw = capture.bind(input, 1, |input, source| {
         input.bind_category(source, "alpha map")
     })?;
     let len = raw.len();
     let values = mapper(raw)?;
     length("alpha mapper output", values.name(), len, values.len())?;
-    crate::alpha::expand(values, expected, copies)
+    crate::alpha::expand(values, expected, copies, rows && !native)
 }
 
 impl<K: kind::Marker> PlotAdapter<'_, K> {
@@ -105,9 +109,12 @@ macro_rules! alpha_target {
                 mut self,
                 input: impl AlphaInput,
             ) -> std::result::Result<Self, AdapterError> {
-                let encoding = self
-                    .capture()
-                    .alpha(input, self.alpha_len(), self.row_copies())?;
+                let encoding = self.capture().alpha(
+                    input,
+                    self.alpha_len(),
+                    self.row_copies(),
+                    self.bindings.cell_shape().is_some(),
+                )?;
                 self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
@@ -116,7 +123,7 @@ macro_rules! alpha_target {
                 mut self,
                 input: impl AlphaInput,
             ) -> std::result::Result<Self, AdapterError> {
-                let encoding = self.capture().alpha(input, self.alpha_len(), 1)?;
+                let encoding = self.capture().alpha(input, self.alpha_len(), 1, false)?;
                 self.plot = self.plot.$base(encoding)?;
                 Ok(self)
             }
@@ -140,6 +147,7 @@ macro_rules! alpha_target {
                     input,
                     mapper,
                     self.row_copies(),
+                    self.bindings.cell_shape().is_some(),
                     self.alpha_len(),
                 )?;
                 self.$base(AlphaEncoding::observations(values))
@@ -155,6 +163,7 @@ macro_rules! alpha_target {
                     input,
                     mapper,
                     self.row_copies(),
+                    self.bindings.cell_shape().is_some(),
                     self.alpha_len(),
                 )?;
                 self.$base(AlphaEncoding::observations(values))
@@ -165,7 +174,8 @@ macro_rules! alpha_target {
                 input: impl NumericInput,
                 mapper: impl FnOnce(NumericValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
-                let values = mapped_numeric(&self.capture(), input, mapper, 1, self.alpha_len())?;
+                let values =
+                    mapped_numeric(&self.capture(), input, mapper, 1, false, self.alpha_len())?;
                 self.$base(AlphaEncoding::observations(values))
             }
             /// Map explicitly expanded categorical slots with the native factory.
@@ -175,7 +185,7 @@ macro_rules! alpha_target {
                 mapper: impl FnOnce(CategoryValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
                 let values =
-                    mapped_categories(&self.capture(), input, mapper, 1, self.alpha_len())?;
+                    mapped_categories(&self.capture(), input, mapper, 1, false, self.alpha_len())?;
                 self.$base(AlphaEncoding::observations(values))
             }
             /// Explicitly broadcast one bound native alpha value.
@@ -192,7 +202,7 @@ macro_rules! alpha_target {
                 input: impl NumericInput,
                 mapper: impl FnOnce(NumericValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
-                let values = mapped_numeric(&self.capture(), input, mapper, 1, Some(1))?;
+                let values = mapped_numeric(&self.capture(), input, mapper, 1, false, Some(1))?;
                 self.$base(AlphaEncoding::single(values)?)
             }
             /// Map exactly one categorical source member and broadcast its declaration.
@@ -201,7 +211,7 @@ macro_rules! alpha_target {
                 input: impl CategoryInput,
                 mapper: impl FnOnce(CategoryValues) -> crate::Result<AlphaValues>,
             ) -> std::result::Result<Self, AdapterError> {
-                let values = mapped_categories(&self.capture(), input, mapper, 1, Some(1))?;
+                let values = mapped_categories(&self.capture(), input, mapper, 1, false, Some(1))?;
                 self.$base(AlphaEncoding::single(values)?)
             }
             /// Bind exact series/aggregate selectors in the plot's source; never reduce observations.
@@ -250,7 +260,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = self.capture();
-                let values = mapped_numeric(&capture, input, mapper, 1, None)?;
+                let values = mapped_numeric(&capture, input, mapper, 1, false, None)?;
                 let keys = crate::alpha::keys(&capture, keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -268,7 +278,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = Capture::new(Some(source));
-                let values = mapped_numeric(&capture, input, mapper, 1, None)?;
+                let values = mapped_numeric(&capture, input, mapper, 1, false, None)?;
                 let keys = crate::alpha::keys(&capture, keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -285,7 +295,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = self.capture();
-                let values = mapped_categories(&capture, input, mapper, 1, None)?;
+                let values = mapped_categories(&capture, input, mapper, 1, false, None)?;
                 let keys = crate::alpha::keys(&capture, keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -303,7 +313,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = Capture::new(Some(source));
-                let values = mapped_categories(&capture, input, mapper, 1, None)?;
+                let values = mapped_categories(&capture, input, mapper, 1, false, None)?;
                 let keys = crate::alpha::keys(&capture, keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -356,7 +366,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = self.capture();
-                let values = mapped_numeric(&capture, input, mapper, 1, None)?;
+                let values = mapped_numeric(&capture, input, mapper, 1, false, None)?;
                 let keys = self.column_alpha_keys(&capture, column_key, other_keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -375,7 +385,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = Capture::new(Some(source));
-                let values = mapped_numeric(&capture, input, mapper, 1, None)?;
+                let values = mapped_numeric(&capture, input, mapper, 1, false, None)?;
                 let keys = self.column_alpha_keys(&capture, column_key, other_keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -393,7 +403,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = self.capture();
-                let values = mapped_categories(&capture, input, mapper, 1, None)?;
+                let values = mapped_categories(&capture, input, mapper, 1, false, None)?;
                 let keys = self.column_alpha_keys(&capture, column_key, other_keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -412,7 +422,7 @@ macro_rules! alpha_target {
                 B: ColumnInput,
             {
                 let capture = Capture::new(Some(source));
-                let values = mapped_categories(&capture, input, mapper, 1, None)?;
+                let values = mapped_categories(&capture, input, mapper, 1, false, None)?;
                 let keys = self.column_alpha_keys(&capture, column_key, other_keys)?;
                 self.$base(AlphaEncoding::keyed(keys, values)?)
             }
@@ -550,7 +560,7 @@ macro_rules! bin_mapping {
                 B: ColumnInput,
             {
                 let capture = self.capture();
-                let values = $map(&capture, input, mapper, 1, None)?;
+                let values = $map(&capture, input, mapper, 1, false, None)?;
                 let encoding = bin_alpha(&capture, lower, upper, facets, values)?;
                 self.fill_alpha(encoding)
             }
@@ -570,7 +580,7 @@ macro_rules! bin_mapping {
                 B: ColumnInput,
             {
                 let capture = Capture::new(Some(source));
-                let values = $map(&capture, input, mapper, 1, None)?;
+                let values = $map(&capture, input, mapper, 1, false, None)?;
                 let encoding = bin_alpha(&capture, lower, upper, facets, values)?;
                 self.fill_alpha(encoding)
             }

@@ -1279,11 +1279,13 @@ fn prepare_x(
     value: &Bound<'_, PyAny>,
     polars: bool,
     copies: usize,
+    expanded: bool,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<NumericValues> {
-    super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?
-        .numeric_on_route("x", copies, polars)
+    let scalar =
+        super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?;
+    Ok(scalar.adopt_rows(scalar.numeric_on_route("x", copies, polars)?, expanded))
 }
 
 pub(super) fn defaults<K: kind::Marker>(
@@ -1420,6 +1422,7 @@ pub(crate) fn scatter(
             x,
             polars,
             copies,
+            y.collection(),
             &mut roots,
             &mut aliases,
         )?)

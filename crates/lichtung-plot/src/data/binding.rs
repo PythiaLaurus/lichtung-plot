@@ -254,12 +254,29 @@ struct SourceInfo {
     generation: Option<BindingGeneration>,
     relation_shape: Option<Vec<usize>>,
     grid_axis: Option<usize>,
+    generated_columns: Option<GeneratedColumns>,
     selector: Option<BindingSelector>,
     selected_keys: Option<Vec<RawKey>>,
     selected_names: Option<Vec<String>>,
     selected_indices: Option<Vec<usize>>,
     source_shape: Vec<usize>,
     selected_shape: Vec<usize>,
+}
+
+/// Actual generated-column field and its native projection, for the adapter bridges.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedColumns {
+    /// The actual generated field identity.
+    pub field: String,
+    /// Whether source identities are local column positions.
+    pub local_positions: bool,
+    /// Whether source display text is verbatim.
+    pub verbatim_labels: bool,
+    /// Current renderer identities in selected-column order.
+    pub tokens: Vec<String>,
+    /// Actual complete original identities in selected-column order.
+    pub keys: Vec<RawKey>,
 }
 
 impl DataSourceInfo {
@@ -272,6 +289,7 @@ impl DataSourceInfo {
             generation: None,
             relation_shape: None,
             grid_axis: None,
+            generated_columns: None,
             selector: None,
             selected_keys: None,
             selected_names: None,
@@ -315,6 +333,7 @@ impl DataSourceInfo {
             generation: None,
             relation_shape: None,
             grid_axis: None,
+            generated_columns: None,
             selector: Some(selector),
             selected_keys: keys,
             selected_names: None,
@@ -344,6 +363,89 @@ impl DataSourceInfo {
         let info = Arc::make_mut(&mut self.0);
         info.generation = Some(generation);
         info.relation_shape = Some(shape);
+        self
+    }
+
+    /// Retain the actual selected-column identity and label policy of an expansion.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn generated_columns(
+        mut self,
+        field: &str,
+        local_positions: bool,
+        verbatim_labels: bool,
+        tokens: Vec<String>,
+        keys: Vec<RawKey>,
+    ) -> Self {
+        self = self.generated(BindingGeneration::ColumnNames, vec![tokens.len()]);
+        Arc::make_mut(&mut self.0).generated_columns = Some(GeneratedColumns {
+            field: field.to_owned(),
+            local_positions,
+            verbatim_labels,
+            tokens,
+            keys,
+        });
+        self
+    }
+
+    /// Inspect the actual generated-column declaration.
+    #[doc(hidden)]
+    pub fn column_generation(&self) -> Option<&GeneratedColumns> {
+        self.0.generated_columns.as_ref()
+    }
+
+    /// Restore the same actual column projection from the primary rectangular capture.
+    #[doc(hidden)]
+    pub fn generated_column_values(&self) -> Result<crate::CategoryValues> {
+        let policy = self
+            .column_generation()
+            .ok_or_else(|| Error::Data("no generated column dimension".into()))?;
+        let [rows, width] = self.selected_shape() else {
+            return Err(Error::Data(
+                "generated columns require an actual rectangle".into(),
+            ));
+        };
+        if policy.tokens.len() != *width || policy.keys.len() != *width {
+            return Err(Error::Data(
+                "generated identities must align on the column axis".into(),
+            ));
+        }
+        let values = crate::CategoryValues::new(
+            &policy.field,
+            (0..*rows).flat_map(|_| policy.tokens.iter().cloned()),
+        )?;
+        let values = if policy
+            .keys
+            .iter()
+            .zip(&policy.tokens)
+            .all(|(raw, token)| matches!(raw,RawKey::String(value) if value==token))
+        {
+            values
+        } else {
+            values.with_key_values(super::KeyValues::repeated_keys(
+                &policy.field,
+                &policy.keys,
+                *rows,
+            )?)?
+        };
+        values.with_cycled_source(
+            self.clone()
+                .generated(BindingGeneration::ColumnNames, vec![*width]),
+        )
+    }
+
+    /// Retain the generated-column policy alongside the actual primary collection.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_column_generation_from(mut self, source: &Self) -> Self {
+        Arc::make_mut(&mut self.0)
+            .generated_columns
+            .clone_from(&source.0.generated_columns);
+        self
+    }
+
+    pub(crate) fn with_column_generation(mut self, policy: GeneratedColumns) -> Self {
+        Arc::make_mut(&mut self.0).generated_columns = Some(policy);
         self
     }
 
@@ -590,6 +692,26 @@ impl VectorSource {
         }
     }
 
+    pub(crate) fn column_cycle(&self) -> Option<usize> {
+        match &self.projection.as_deref()?.slots {
+            SlotProjection::Cycled(columns) => Some(*columns),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn row_repetition(&self) -> Option<usize> {
+        match &self.projection.as_deref()?.slots {
+            SlotProjection::Repeated(copies) => Some(*copies),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn mark_rows(&mut self) {
+        if self.is_identity() {
+            self.projection_mut().slots = SlotProjection::Repeated(1);
+        }
+    }
+
     pub(crate) fn is_identity(&self) -> bool {
         self.projection
             .as_deref()
@@ -726,6 +848,9 @@ pub trait CapturedValue: Sized {
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
+    /// Retain an explicit row-scoped adoption, even when it currently has one column.
+    #[must_use]
+    fn row_scoped(self) -> Self;
     /// Attach the verified source selection and row relation.
     fn retain(
         self,
@@ -739,6 +864,10 @@ macro_rules! captured_values {
     ($($ty:ident),+) => {$(
         impl CapturedValue for $ty {
             fn len(&self) -> usize { self.len() }
+
+            fn row_scoped(self) -> Self {
+                self.with_row_scope()
+            }
 
             fn retain(
                 self, source: DataSourceInfo, copies: usize, field: Option<(RawKey, String)>,
@@ -760,6 +889,10 @@ impl CapturedValue for super::SourceRows {
         self.len()
     }
 
+    fn row_scoped(self) -> Self {
+        self
+    }
+
     fn retain(
         self,
         source: DataSourceInfo,
@@ -775,9 +908,44 @@ impl CapturedValue for super::SourceRows {
     }
 }
 
+impl CapturedValue for super::RawKeyValues {
+    fn len(&self) -> usize {
+        self.len()
+    }
+
+    fn row_scoped(self) -> Self {
+        let mut source = self.vector_source().clone();
+        source.mark_rows();
+        self.with_vector_source(source)
+    }
+
+    fn retain(
+        self,
+        source: DataSourceInfo,
+        copies: usize,
+        _: Option<(RawKey, String)>,
+    ) -> Result<Self> {
+        let len = self.len();
+        let source = VectorSource::repeated(source, copies, len)?.with_original_validity(
+            len,
+            self.has_nulls(),
+            |slot| self.is_valid(slot) == Some(true),
+        )?;
+        Ok(self.with_vector_source(source))
+    }
+}
+
 impl CapturedValue for AxisValues {
     fn len(&self) -> usize {
         self.len()
+    }
+
+    fn row_scoped(self) -> Self {
+        match self {
+            Self::Numeric(values) => Self::Numeric(values.row_scoped()),
+            Self::Category(values) => Self::Category(values.row_scoped()),
+            Self::Keys(values) => Self::Keys(values.row_scoped()),
+        }
     }
 
     fn retain(
@@ -789,15 +957,7 @@ impl CapturedValue for AxisValues {
         Ok(match self {
             Self::Numeric(values) => Self::Numeric(values.retain(source, copies, field)?),
             Self::Category(values) => Self::Category(values.retain(source, copies, field)?),
-            Self::Keys(values) => {
-                let len = values.len();
-                let source = VectorSource::repeated(source, copies, len)?.with_original_validity(
-                    len,
-                    values.has_nulls(),
-                    |slot| values.is_valid(slot) == Some(true),
-                )?;
-                Self::Keys(values.with_vector_source(source))
-            }
+            Self::Keys(values) => Self::Keys(values.retain(source, copies, field)?),
         })
     }
 }

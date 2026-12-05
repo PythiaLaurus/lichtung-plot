@@ -4,6 +4,7 @@
 mod bindings;
 pub(crate) mod capture;
 pub(crate) mod codec;
+pub(crate) mod collection;
 pub(crate) mod declaration;
 mod document;
 pub(crate) mod figure;

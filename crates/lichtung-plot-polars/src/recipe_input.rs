@@ -112,6 +112,55 @@ impl BindingInput<PolarsBinding> for &Series {
     }
 }
 
+macro_rules! ordered_columns {
+    ($type:ty,$function:ident,$convert:expr) => {
+        fn $function<'a>(columns: &[&'a $type]) -> Result<BindingObject<'a>> {
+            let rows = columns
+                .first()
+                .ok_or_else(|| Error::Data("at least one variable is required".into()))?
+                .len();
+            let fields = columns
+                .iter()
+                .copied()
+                .map(|column| {
+                    if column.len() != rows {
+                        return Err(Error::Data(
+                            "ordered recipe variables must align on their actual row axis".into(),
+                        ));
+                    }
+                    Ok(BindingField::new(
+                        Some(RawKey::from(column.name().as_str())),
+                        column.name().as_str(),
+                        column.dtype().is_primitive_numeric(),
+                        BindingObject::deferred(move || $convert(column)),
+                    ))
+                })
+                .collect::<Result<_>>()?;
+            Ok(BindingObject::table(rows, fields))
+        }
+
+        impl BindingInput<PolarsBinding> for &[&$type] {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                $function(self)
+            }
+        }
+        impl<const N: usize> BindingInput<PolarsBinding> for [&$type; N] {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                $function(self.as_slice())
+            }
+        }
+        impl<const N: usize> BindingInput<PolarsBinding> for &[&$type; N] {
+            fn binding_object(&self) -> Result<BindingObject<'_>> {
+                $function(self.as_slice())
+            }
+        }
+    };
+}
+ordered_columns!(Column, ordered_native_columns, recipe_column);
+ordered_columns!(Series, ordered_native_series, |series: &Series| {
+    recipe_column(&Column::from(series.clone()))
+});
+
 #[cfg(test)]
 mod tests {
     use crate::{
@@ -155,5 +204,145 @@ mod tests {
             .bind("y", updated.column("mean").unwrap())
             .unwrap();
         assert!(direct.build_with(&registry).is_ok());
+    }
+    #[test]
+    fn dynamic_indexed_recipe_keeps_single_column_row_scope_when_width_changes() {
+        use crate::data::{BindingGeneration, BindingSelector};
+        let original = df!("A"=>[1.,2.,3.],"site"=>["north","south","north"]).unwrap();
+        let plot = Line::indexed_numeric_from_data(&original)
+            .unwrap()
+            .hue("site")
+            .unwrap();
+        let recipe = plot.get_recipe().unwrap();
+        assert_eq!(recipe.bindings().len(), 1);
+        assert!(recipe.bindings()[0]
+            .requirements()
+            .iter()
+            .any(|r| r.role() == "plot.input.indexed.y"
+                && r.selector() == &BindingSelector::NumericOnly));
+        let replacement =
+            df!("B"=>[7.,8.,9.,10.],"site"=>["north","south","north","south"],"A"=>[2.,3.,4.,5.])
+                .unwrap();
+        let RecipeFigure::Line(built) = recipe.build_with([("data", &replacement)]).unwrap() else {
+            panic!("Line")
+        };
+        let x = built.data(DataRole::X).unwrap().numeric().unwrap();
+        assert_eq!(
+            x.get_source().generation(),
+            Some(BindingGeneration::RowPosition)
+        );
+        assert_eq!(
+            x.iter().collect::<Vec<_>>(),
+            [
+                Some(0.),
+                Some(0.),
+                Some(1.),
+                Some(1.),
+                Some(2.),
+                Some(2.),
+                Some(3.),
+                Some(3.)
+            ]
+        );
+        let y = built.data(DataRole::Y).unwrap().numeric().unwrap();
+        assert_eq!(
+            y.iter().collect::<Vec<_>>(),
+            [
+                Some(7.),
+                Some(2.),
+                Some(8.),
+                Some(3.),
+                Some(9.),
+                Some(4.),
+                Some(10.),
+                Some(5.)
+            ]
+        );
+        let group = built.data(DataRole::Group).unwrap().category().unwrap();
+        assert_eq!(
+            group.iter().collect::<Vec<_>>(),
+            [
+                Some("B"),
+                Some("A"),
+                Some("B"),
+                Some("A"),
+                Some("B"),
+                Some("A"),
+                Some("B"),
+                Some("A")
+            ]
+        );
+        let hue = built.data(DataRole::Hue).unwrap().category().unwrap();
+        assert_eq!(
+            hue.iter().collect::<Vec<_>>(),
+            [
+                Some("north"),
+                Some("north"),
+                Some("south"),
+                Some("south"),
+                Some("north"),
+                Some("north"),
+                Some("south"),
+                Some("south")
+            ]
+        );
+        assert_eq!(built.get_recipe().unwrap().bindings().len(), 1);
+    }
+    #[test]
+    fn heatmap_bound_row_labels_and_direct_ordered_matrix_columns_rebuild() {
+        use crate::{Heatmap, Matrix};
+        let table = df!("a"=>[1.,2.,3.],"b"=>[3.,4.,6.],"label"=>["Alpha","Beta","Gamma"]).unwrap();
+        let plot = Heatmap::from_data(&table, ["b", "a"])
+            .unwrap()
+            .row_labels("label")
+            .unwrap()
+            .size(900, 650);
+        let recipe = plot.get_recipe().unwrap();
+        assert_eq!(recipe.bindings().len(), 1);
+        assert_eq!(
+            recipe.bindings()[0]
+                .requirements()
+                .iter()
+                .find(|r| r.role() == "plot.labels.row_labels")
+                .unwrap()
+                .shape(),
+            ["plot.rows"]
+        );
+        let RecipeFigure::Heatmap(built) = recipe.build_with([("data", &table)]).unwrap() else {
+            panic!("heatmap")
+        };
+        assert_eq!(
+            built
+                .render()
+                .unwrap()
+                .encode(lichtung_plot::output::Format::png())
+                .unwrap(),
+            plot.render()
+                .unwrap()
+                .encode(lichtung_plot::output::Format::png())
+                .unwrap()
+        );
+        let columns = [table.column("b").unwrap(), table.column("a").unwrap()];
+        let plot = Matrix::new(columns.as_slice())
+            .unwrap()
+            .column_labels(["First", "Second"])
+            .unwrap()
+            .size(900, 650);
+        let recipe = plot.get_recipe().unwrap();
+        let RecipeFigure::Matrix(built) = recipe.build_with([("variables", columns)]).unwrap()
+        else {
+            panic!("matrix")
+        };
+        assert_eq!(
+            built
+                .render()
+                .unwrap()
+                .encode(lichtung_plot::output::Format::png())
+                .unwrap(),
+            plot.render()
+                .unwrap()
+                .encode(lichtung_plot::output::Format::png())
+                .unwrap()
+        );
     }
 }

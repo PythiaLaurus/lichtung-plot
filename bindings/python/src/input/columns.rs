@@ -316,6 +316,18 @@ impl Scalar {
         }
     }
 
+    pub(super) fn adopt_rows<V: lichtung_plot::data::CapturedValue>(
+        &self,
+        values: V,
+        rows: bool,
+    ) -> V {
+        if rows && matches!(self.values, ScalarValues::Imported(_)) {
+            values.row_scoped()
+        } else {
+            values
+        }
+    }
+
     pub(super) fn retain_numeric(
         &self,
         values: NumericValues,

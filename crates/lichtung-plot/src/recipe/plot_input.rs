@@ -22,6 +22,9 @@ use super::{
     resolve::Resolver,
 };
 
+mod collection;
+pub(crate) use collection::{mode as collection_mode, CollectionMode};
+
 pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInput>>;
 
 use BindingValueType::{Category, Numeric, NumericVariables};
@@ -90,6 +93,17 @@ pub(crate) fn read(
                 Ok(Box::new(move |resolver|Ok(PlotInput::$variant {$($name:$name.$read(resolver)?,)+})))
             }
         };
+    }
+    if matches!(
+        (kind, mode),
+        (PlotKind::Heatmap, "grid")
+            | (PlotKind::Line | PlotKind::Scatter, "wide" | "indexed")
+            | (
+                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud,
+                "wide" | "columns"
+            )
+    ) {
+        return collection::read(item, kind, mode, path, fallback, requirements);
     }
     match (kind, mode) {
         (PlotKind::Scatter, "xy") => simple!(Scatter,x:Numeric=>numeric,y:Numeric=>numeric),
@@ -692,6 +706,9 @@ fn read_raincloud_geometry(
     reason = "exhaustively extract the native input variants without a second input model"
 )]
 pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> Result<Value> {
+    if let Some(value) = collection::capture(input, context, path)? {
+        return Ok(value);
+    }
     macro_rules! group {
         ($mode:literal,$($name:ident : $value:expr => $method:ident),+ $(,)?)=>{
             {

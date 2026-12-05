@@ -55,6 +55,7 @@ pub trait AlphaInput: sealed::Sealed {
         source: Option<&dyn ArraySource>,
         expected: Option<usize>,
         copies: usize,
+        rows: bool,
         reference: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding>;
 }
@@ -64,6 +65,7 @@ impl AlphaInput for AlphaEncoding {
         _: Option<&dyn ArraySource>,
         _: Option<usize>,
         _: usize,
+        _: bool,
         _: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         Ok(self)
@@ -75,6 +77,7 @@ impl AlphaInput for f64 {
         _: Option<&dyn ArraySource>,
         _: Option<usize>,
         _: usize,
+        _: bool,
         _: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
         Ok(AlphaEncoding::fixed(self)?)
@@ -86,10 +89,17 @@ impl<T: AlphaValuesInput> AlphaInput for T {
         source: Option<&dyn ArraySource>,
         expected: Option<usize>,
         copies: usize,
+        rows: bool,
         reference: Option<&DataSourceRef>,
     ) -> BindingResult<AlphaEncoding> {
-        let copies = if self.native_slots() { 1 } else { copies };
-        let values = expand(self.bind_alpha_values(source, reference)?, expected, copies)?;
+        let native = self.native_slots();
+        let copies = if native { 1 } else { copies };
+        let values = expand(
+            self.bind_alpha_values(source, reference)?,
+            expected,
+            copies,
+            rows && !native,
+        )?;
         Ok(AlphaEncoding::observations(values))
     }
 }
@@ -98,6 +108,7 @@ pub(crate) fn expand(
     values: AlphaValues,
     expected: Option<usize>,
     copies: usize,
+    rows: bool,
 ) -> BindingResult<AlphaValues> {
     if copies == 0 {
         return Err(binding("alpha", "no generated columns"));
@@ -105,10 +116,10 @@ pub(crate) fn expand(
     if let Some(expected) = expected {
         crate::error::length("alpha", values.name(), expected / copies, values.len())?;
     }
-    if copies == 1 {
-        Ok(values)
+    if rows || copies != 1 {
+        Ok(values.repeat_rows(copies)?)
     } else {
-        Ok(values.select((0..values.len()).flat_map(|row| std::iter::repeat_n(row, copies)))?)
+        Ok(values)
     }
 }
 pub(crate) fn keys<I, S, B>(

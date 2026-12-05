@@ -120,8 +120,14 @@ fn grid<K: kind::Facet>(
     } else {
         1
     };
-    let row = row.category_on_route("facet row", row_copies, polars)?;
-    let column = column.category_on_route("facet column", column_copies, polars)?;
+    let row = row.adopt_rows(
+        row.category_on_route("facet row", row_copies, polars)?,
+        config.has_cell_domain() && matches!(scope, GridScope::Rows | GridScope::ColumnCells),
+    );
+    let column = column.adopt_rows(
+        column.category_on_route("facet column", column_copies, polars)?,
+        config.has_cell_domain() && matches!(scope, GridScope::Rows | GridScope::RowCells),
+    );
     let config = match &config.origin {
         Origin::Core => {
             let facet = FacetSpec::grid(row, column).map_err(crate::native_error)?;

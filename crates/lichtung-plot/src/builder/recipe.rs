@@ -7,6 +7,7 @@ use crate::{
     recipe::{
         capture::Capture,
         codec::{choice, field, invalid, table, Codec},
+        collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group},
         figure::plot_kind,
         plot_input::{self, BuildInput},
@@ -307,20 +308,42 @@ impl Blueprint {
         let root = fields
             .get("input")
             .ok_or_else(|| invalid("plot.input is required"))?;
+        let mode = plot_input::collection_mode(root, kind);
+        let rectangular = mode.is_some();
+        let domain = format!("{path}.{}", if rectangular { "cells" } else { "rows" });
         let input = plot_input::read(root, kind, path, binding.as_deref(), requirements)?;
-        let mut group = Group::new(
-            item,
-            CONFIG_FIELDS,
-            path,
-            format!("{path}.rows"),
-            fallback,
-            requirements,
-        )?;
+        let group = Group::new(item, CONFIG_FIELDS, path, &domain, fallback, requirements)?;
+        let mut group = if rectangular {
+            group
+                .rectangular(path)
+                .with_generated_columns(mode != Some(plot_input::CollectionMode::Grid))
+        } else {
+            group
+        };
         let rows = group.optional("source_rows", BindingValueType::RecordId)?;
-        let hue = group.optional("hue", BindingValueType::Category)?;
-        let series = group.optional("series", BindingValueType::Category)?;
-        let groups = group.optional("group", BindingValueType::Category)?;
+        let mut hue = CategoryRequest::optional(&mut group, "hue")?;
+        let mut series = CategoryRequest::optional(&mut group, "series")?;
+        let mut groups = CategoryRequest::optional(&mut group, "group")?;
         let highlight = group.optional("highlight_cells", BindingValueType::Boolean)?;
+        if matches!(
+            mode,
+            Some(plot_input::CollectionMode::Wide | plot_input::CollectionMode::Indexed)
+        ) {
+            let generated = || CategoryRequest::Generated;
+            match kind {
+                PlotKind::Scatter => {
+                    hue.get_or_insert_with(generated);
+                }
+                PlotKind::Line => {
+                    hue.get_or_insert_with(generated);
+                    groups.get_or_insert_with(generated);
+                }
+                PlotKind::Boxplot | PlotKind::Violin | PlotKind::Raincloud => {
+                    series.get_or_insert_with(generated);
+                }
+                _ => {}
+            }
+        }
         let mut prose = Vec::new();
         for name in [
             "title",
@@ -379,25 +402,36 @@ impl Blueprint {
         let markers_visible = field(fields, "markers_visible", Some(true))?;
         let coefficient_reference_line = field(fields, "coefficient_reference_line", Some(None))?;
         let axis_scale = field(fields, "axis_scale", Some(AxisScale::Linear))?;
-        let labels = fields
-            .get("labels")
-            .map(read_labels)
-            .transpose()?
-            .unwrap_or_default();
+        let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
+            read_labels(
+                item,
+                path,
+                binding.as_deref().or(fallback),
+                mode == Some(plot_input::CollectionMode::Grid),
+                requirements,
+            )?
+        } else {
+            Default::default()
+        };
         let axes = fields
             .get("axes")
             .map(read_axes)
             .transpose()?
             .unwrap_or_default();
         let band = if let Some(band) = fields.get("band") {
-            let mut group = Group::new(
+            let group = Group::new(
                 band,
                 &["lower", "upper"],
                 format!("{path}.band"),
-                format!("{path}.rows"),
+                &domain,
                 fallback,
                 requirements,
             )?;
+            let mut group = if rectangular {
+                group.rectangular(path)
+            } else {
+                group
+            };
             Some((
                 group.required("lower", BindingValueType::Numeric)?,
                 group.required("upper", BindingValueType::Numeric)?,
@@ -428,6 +462,7 @@ impl Blueprint {
         };
         let additional = extras::read(
             kind,
+            mode,
             fields,
             path,
             binding.as_deref().or(fallback),
@@ -476,6 +511,22 @@ impl Blueprint {
                 payload.coefficient_reference_line = coefficient_reference_line;
                 payload.axis_scale = axis_scale;
                 payload.labels = labels;
+                if let Some(rows) = grid_rows {
+                    let (values, displays) = resolver
+                        .grid_row_labels(&rows.reference)
+                        .map_err(|err| rows.context(err))?;
+                    payload.labels =
+                        std::mem::take(&mut payload.labels).restore_grid_rows(values, displays)?;
+                }
+                if mode == Some(plot_input::CollectionMode::Grid) {
+                    let crate::input::PlotInput::Heatmap { fill, .. } = payload.input.as_ref()
+                    else {
+                        unreachable!("validated grid mode")
+                    };
+                    payload
+                        .labels
+                        .validate_grid_labels(fill.get_source().selected_shape())?;
+                }
                 payload.text_layouts = text_layouts;
                 payload.panel_text_annotations = panel_text_annotations;
                 payload.heatmap_null_row_annotations = heatmap_null_row_annotations;
@@ -504,6 +555,7 @@ impl Blueprint {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<RecipeFigure> {
+        resolver.begin_plot();
         let mut description = PlotDescription::new((self.input)(resolver)?, self.kind);
         (self.configure)(&mut description, resolver)?;
         let payload = description.payload_mut();
@@ -514,8 +566,37 @@ impl Blueprint {
     }
 }
 
-fn read_labels(item: &Item) -> Result<crate::formatting::Labels> {
-    let fields = table(item, &["mode", "aliases"])?;
+fn read_labels(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    grid: bool,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<(crate::formatting::Labels, Option<BindingRequirement>)> {
+    let group = Group::new(
+        item,
+        &[
+            "mode",
+            "aliases",
+            "key_aliases",
+            "positions",
+            "row_labels",
+            "x_labels",
+            "y_labels",
+        ],
+        format!("{path}.labels"),
+        format!("{path}.rows"),
+        fallback,
+        requirements,
+    )?;
+    let fields = group.fields;
+    if !grid
+        && ["positions", "row_labels", "x_labels", "y_labels"]
+            .iter()
+            .any(|key| fields.contains_key(key))
+    {
+        return Err(invalid("grid labels require a rectangular Heatmap input"));
+    }
     let mode: String = field(fields, "mode", Some("humanized".to_owned()))?;
     let mut labels = match mode.as_str() {
         "raw" => crate::formatting::Labels::raw(),
@@ -530,10 +611,56 @@ fn read_labels(item: &Item) -> Result<crate::formatting::Labels> {
             labels = labels.alias(key, String::decode(value, None)?);
         }
     }
-    Ok(labels)
+    if let Some(values) = fields.get("key_aliases") {
+        let mut seen = std::collections::HashSet::new();
+        for item in crate::recipe::codec::array_items(values)? {
+            let fields = table(item, &["key", "source_label", "label"])?;
+            let key: crate::data::RawKey = field(fields, "key", None)?;
+            crate::recipe::capture::portable_key(&key)?;
+            let name: String = field(fields, "source_label", None)?;
+            let label = field(fields, "label", None)?;
+            if !seen.insert((key.clone(), name.clone())) {
+                return Err(invalid("duplicate original key label alias"));
+            }
+            labels = labels.key_alias(key, name, label);
+        }
+    }
+    if fields.contains_key("y_labels") && fields.contains_key("row_labels") {
+        return Err(invalid(
+            "literal and bound grid row labels are mutually exclusive",
+        ));
+    }
+    for (axis, key) in [(1, "x_labels"), (0, "y_labels")] {
+        if let Some(values) = fields.get(key) {
+            labels = labels.grid_axis_labels(axis, Vec::<String>::decode(values, None)?);
+        }
+    }
+    if let Some(values) = fields.get("positions") {
+        let mut seen = std::collections::HashSet::new();
+        for item in crate::recipe::codec::array_items(values)? {
+            let fields = table(item, &["axis", "position", "label"])?;
+            let axis = match field::<String>(fields, "axis", None)?.as_str() {
+                "x" => 1,
+                "y" => 0,
+                _ => return Err(invalid("grid label axis must be x or y")),
+            };
+            let index = field(fields, "position", None)?;
+            if !seen.insert((axis, index)) {
+                return Err(invalid("duplicate grid label position"));
+            }
+            labels = labels.position_alias(axis, index, field(fields, "label", None)?);
+        }
+    }
+    let mut group = group;
+    let rows = group.optional("row_labels", BindingValueType::Category)?;
+    Ok((labels, rows))
 }
 
-fn encode_labels(labels: &crate::formatting::Labels) -> Value {
+fn encode_labels(
+    labels: &crate::formatting::Labels,
+    context: &mut Capture,
+    path: &str,
+) -> Result<Value> {
     let mut fields = InlineTable::new();
     fields.insert(
         "mode",
@@ -543,14 +670,67 @@ fn encode_labels(labels: &crate::formatting::Labels) -> Value {
             "raw"
         }),
     );
-    if let Some(values) = labels.authored_aliases() {
-        let mut aliases = InlineTable::new();
-        for (key, value) in values {
-            aliases.insert(key, Value::from(value));
+    let mut aliases = InlineTable::new();
+    let mut keys: std::collections::HashMap<(crate::data::RawKey, String), String> = labels
+        .authored_key_aliases()
+        .map(|(key, name, label)| ((key.clone(), name.to_owned()), label.to_owned()))
+        .collect();
+    let mut positions = labels
+        .authored_positions()
+        .map(|(key, label)| (key, label.to_owned()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    for (token, label) in labels.authored_aliases().into_iter().flatten() {
+        if let Some(position) = labels.captured_position(token) {
+            positions.insert(position, label.to_owned());
+        } else if let Some((key, name)) = labels.captured_identity(token) {
+            keys.insert((key.clone(), name.to_owned()), label.to_owned());
+        } else {
+            aliases.insert(token, label.into());
         }
+    }
+    if !aliases.is_empty() {
         fields.insert("aliases", aliases.into());
     }
-    fields.into()
+    if !keys.is_empty() {
+        let mut ordered = keys
+            .into_iter()
+            .map(|((key, name), label)| {
+                let mut fields = InlineTable::new();
+                fields.insert("key", crate::recipe::capture::portable_key(&key)?);
+                fields.insert("source_label", name.encode());
+                fields.insert("label", label.encode());
+                Ok((crate::data::key_bytes(&key)?, name, Value::from(fields)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        ordered.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        let items: toml_edit::Array = ordered.into_iter().map(|(_, _, value)| value).collect();
+        fields.insert("key_aliases", items.into());
+    }
+    for (axis, key) in [(1, "x_labels"), (0, "y_labels")] {
+        if let Some(values) = labels.grid_axis_values(axis) {
+            fields.insert(key, values.to_vec().encode());
+        }
+    }
+    if !positions.is_empty() {
+        let items: toml_edit::Array = positions
+            .into_iter()
+            .map(|((axis, index), label)| {
+                let mut entry = InlineTable::new();
+                entry.insert("axis", Value::from(if axis == 1 { "x" } else { "y" }));
+                entry.insert("position", index.encode());
+                entry.insert("label", label.encode());
+                Value::from(entry)
+            })
+            .collect();
+        fields.insert("positions", items.into());
+    }
+    if let Some(values) = labels.grid_row_values() {
+        fields.insert(
+            "row_labels",
+            context.category(values, "row_labels", &format!("{path}.labels.row_labels"))?,
+        );
+    }
+    Ok(fields.into())
 }
 
 fn read_format(fields: &dyn toml_edit::TableLike, name: &str) -> Result<Option<NumericFormat>> {
@@ -660,6 +840,7 @@ impl PlotDescription {
         reason = "explicit portable fields of one native plot owner"
     )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
+        context.begin_plot();
         let payload = &self.payload;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
@@ -817,7 +998,7 @@ impl PlotDescription {
             &AxisScale::Linear,
         );
         if payload.labels != crate::formatting::Labels::default() {
-            fields.insert("labels", encode_labels(&payload.labels));
+            fields.insert("labels", encode_labels(&payload.labels, context, path)?);
         }
         authored(
             &mut fields,

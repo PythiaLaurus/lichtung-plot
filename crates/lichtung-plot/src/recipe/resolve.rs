@@ -15,10 +15,21 @@ use crate::{
 use super::{
     bindings::{BindingObject, Bindings, Selection},
     codec::{field, invalid, table, Codec},
+    collection::{repeat_indices, Rectangle},
     keys::{selector_pending, selector_record, SELECTOR_FIELDS},
     readers,
     source::{item_value, BindingSource, Source},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValueScope {
+    Records,
+    Rows,
+    Cells,
+    Wide,
+}
+
+super::codec::choice!(ValueScope {Records=>"records",Rows=>"rows",Cells=>"cells",Wide=>"wide"});
 
 #[derive(Debug, Clone)]
 pub(crate) struct DataReference {
@@ -26,6 +37,7 @@ pub(crate) struct DataReference {
     pub(crate) selector: BindingSelector,
     pub(crate) value_name: Option<String>,
     pub(crate) verbatim_label: bool,
+    pub(crate) scope: Option<ValueScope>,
 }
 
 impl DataReference {
@@ -38,10 +50,11 @@ impl DataReference {
                 selector: BindingSelector::Key(key.into()),
                 value_name: None,
                 verbatim_label: false,
+                scope: None,
             });
         }
         let mut allowed = SELECTOR_FIELDS.to_vec();
-        allowed.extend(["binding", "value_name", "verbatim_label"]);
+        allowed.extend(["binding", "value_name", "verbatim_label", "scope"]);
         let fields = table(item, &allowed)?;
         let binding = field(fields, "binding", fallback.map(str::to_owned))?;
         let value_name = field(fields, "value_name", Some(None))?;
@@ -56,6 +69,7 @@ impl DataReference {
             selector: BindingSelector::decode(&Item::Value(selector.into()), None)?,
             value_name,
             verbatim_label: field(fields, "verbatim_label", Some(false))?,
+            scope: field(fields, "scope", Some(None))?,
         })
     }
 
@@ -67,6 +81,9 @@ impl DataReference {
         }
         if self.verbatim_label {
             fields.insert("verbatim_label", Value::from(true));
+        }
+        if let Some(scope) = self.scope {
+            fields.insert("scope", scope.encode());
         }
         fields.into()
     }
@@ -194,6 +211,7 @@ pub(crate) struct Resolver<'a> {
     base: &'a Path,
     cache: HashMap<String, (BindingObject<'a>, DataSourceRef)>,
     projection: super::bindings::KeyProjection,
+    rectangle: Option<Rectangle>,
 }
 
 impl<'a> Resolver<'a> {
@@ -209,11 +227,12 @@ impl<'a> Resolver<'a> {
             base,
             cache: HashMap::new(),
             projection: super::bindings::KeyProjection::default(),
+            rectangle: None,
         })
     }
 
     pub(crate) fn take_captured_labels(&mut self) -> crate::formatting::Labels {
-        std::mem::take(&mut self.projection).labels
+        self.projection.take_labels()
     }
 
     fn fetch(&mut self, name: &str) -> Result<(BindingObject<'a>, DataSourceRef)> {
@@ -253,28 +272,214 @@ impl<'a> Resolver<'a> {
         Ok(resolved)
     }
 
-    fn selected(&mut self, reference: &DataReference) -> Result<(Selection<'a>, DataSourceInfo)> {
+    fn selected(
+        &mut self,
+        reference: &DataReference,
+        rectangle: bool,
+    ) -> Result<(Selection<'a>, DataSourceInfo)> {
         if selector_pending(&reference.selector) {
             return Err(invalid("original key is still required"));
         }
         let (data, source) = self.fetch(&reference.binding)?;
-        let selection = data.select(&reference.selector)?;
+        let mut selection = data.select(&reference.selector)?;
+        selection.adopt(rectangle)?;
         let info = selection.info(&source, &reference.binding, &reference.selector)?;
         Ok((selection, info))
     }
 
+    pub(crate) fn reserve_tokens(
+        &mut self,
+        requirements: &[super::declaration::BindingRequirement],
+    ) -> Result<()> {
+        use super::declaration::BindingValueType;
+        for requirement in requirements {
+            crate::operation::check()?;
+            let reference = &requirement.reference;
+            if let Some(name) = &reference.value_name {
+                self.projection.reserve(name);
+            }
+            if !matches!(
+                requirement.value_type,
+                BindingValueType::Numeric
+                    | BindingValueType::Category
+                    | BindingValueType::Boolean
+                    | BindingValueType::NumericVariables
+            ) {
+                continue;
+            }
+            let rectangle = requirement.value_type == BindingValueType::NumericVariables
+                || matches!(reference.scope, Some(ValueScope::Cells | ValueScope::Wide));
+            let (selection, _) = self
+                .selected(reference, rectangle)
+                .map_err(|error| requirement.context(error))?;
+            if let Some(name) = selection.name() {
+                self.projection.reserve(name);
+            }
+            if rectangle {
+                let (_, fields) = selection
+                    .value
+                    .table_fields()
+                    .map_err(|error| requirement.context(error))?;
+                for field in fields {
+                    self.projection.reserve(field.name());
+                    if requirement.value_type == BindingValueType::Category {
+                        self.projection.reserve_column(
+                            field
+                                .object()
+                                .column()
+                                .map_err(|error| requirement.context(error))?,
+                        );
+                    }
+                }
+            } else {
+                self.projection.reserve_column(
+                    selection
+                        .value
+                        .column()
+                        .map_err(|error| requirement.context(error))?,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn begin_plot(&mut self) {
+        self.rectangle = None;
+    }
+
+    fn selected_rectangle(
+        &mut self,
+        reference: &DataReference,
+        primary: bool,
+    ) -> Result<(Rectangle, BindingObject<'a>)> {
+        let (selection, info) = self.selected(reference, true)?;
+        let rectangle = Rectangle::new(&selection, info)?;
+        if !primary {
+            self.rectangle
+                .as_ref()
+                .ok_or_else(|| invalid("cell scope requires the actual primary collection"))?
+                .ensure_shape(&rectangle)?;
+        }
+        Ok((rectangle, selection.value))
+    }
+
+    pub(crate) fn primary_rectangle(
+        &mut self,
+        reference: &DataReference,
+        default_name: &str,
+        generated: Option<crate::data::GeneratedColumns>,
+    ) -> Result<NumericValues> {
+        let (mut rectangle, object) = self.selected_rectangle(reference, true)?;
+        let wide = generated.is_some();
+        if let Some(policy) = generated {
+            rectangle = rectangle.with_generated_columns(policy, &mut self.projection)?;
+        }
+        let values = rectangle.numeric(
+            &object,
+            reference.value_name.as_deref().unwrap_or(default_name),
+            wide,
+        )?;
+        self.rectangle = Some(rectangle);
+        Ok(values)
+    }
+
+    pub(crate) fn grid_axes(&mut self) -> Result<(CategoryValues, CategoryValues)> {
+        self.rectangle
+            .as_ref()
+            .ok_or_else(|| invalid("grid positions require a primary rectangle"))?
+            .grid_axes(&mut self.projection)
+    }
+
+    pub(crate) fn grid_row_labels(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(CategoryValues, Vec<String>)> {
+        let (selection, info) = self.selected(reference, false)?;
+        let mut projection = super::bindings::KeyProjection::default();
+        let values = Self::convert_vector(
+            reference,
+            &selection,
+            info,
+            &mut projection,
+            super::bindings::Column::category_values,
+        )?;
+        self.copies(values.len())?;
+        let displays = values
+            .iter()
+            .map(|value| {
+                value
+                    .map(|token| projection.display(token))
+                    .ok_or_else(|| invalid("grid row labels must be present"))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok((values, displays))
+    }
+
+    pub(crate) fn row_positions(&self) -> Result<NumericValues> {
+        self.rectangle
+            .as_ref()
+            .ok_or_else(|| invalid("row positions require a primary collection"))?
+            .row_positions()
+    }
+
+    pub(crate) fn generated_categories(&mut self) -> Result<CategoryValues> {
+        self.rectangle
+            .as_ref()
+            .ok_or_else(|| invalid("generated column identity requires a primary collection"))?
+            .generated_categories()
+    }
+
+    fn copies(&self, len: usize) -> Result<usize> {
+        self.rectangle
+            .as_ref()
+            .ok_or_else(|| invalid("row scope requires a primary collection"))?
+            .check_rows(len)
+    }
+
     pub(crate) fn numeric(&mut self, reference: &DataReference) -> Result<NumericValues> {
-        self.vector(reference, |column, name, _| column.numeric_values(name))
+        if matches!(reference.scope, Some(ValueScope::Cells | ValueScope::Wide)) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.numeric(
+                &object,
+                reference.value_name.as_deref().unwrap_or("Value"),
+                reference.scope == Some(ValueScope::Wide),
+            );
+        }
+        let values = self.vector(reference, |column, name, _| column.numeric_values(name))?;
+        if reference.scope == Some(ValueScope::Rows) {
+            let copies = self.copies(values.len())?;
+            let expanded = values
+                .select(&repeat_indices(values.len(), copies)?)?
+                .with_repeated_source(values.get_source().clone(), copies)?;
+            return Ok(expanded.row_scoped());
+        }
+        Ok(values)
     }
 
     pub(crate) fn category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
-        self.vector(reference, super::bindings::Column::category_values)
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.category(
+                &object,
+                reference.value_name.as_deref().unwrap_or("Category"),
+                &mut self.projection,
+            );
+        }
+        let values = self.vector(reference, super::bindings::Column::category_values)?;
+        if reference.scope == Some(ValueScope::Rows) {
+            let copies = self.copies(values.len())?;
+            let expanded = values
+                .select(&repeat_indices(values.len(), copies)?)?
+                .with_repeated_source(values.get_source().clone(), copies)?;
+            return Ok(expanded.row_scoped());
+        }
+        Ok(values)
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
         // Result-address and opacity-selector keys never own display labels
         // in the plot. Their internal category projection is call-local.
-        let (selection, info) = self.selected(reference)?;
+        let (selection, info) = self.selected(reference, false)?;
         Self::convert_vector(
             reference,
             &selection,
@@ -291,7 +496,7 @@ impl<'a> Resolver<'a> {
         std::sync::Arc<[crate::elements::SignificanceTarget]>,
         DataSourceInfo,
     )> {
-        let (selection, info) = self.selected(reference)?;
+        let (selection, info) = self.selected(reference, false)?;
         Ok((
             selection
                 .value
@@ -308,7 +513,7 @@ impl<'a> Resolver<'a> {
         std::sync::Arc<[crate::elements::SignificanceMark]>,
         DataSourceInfo,
     )> {
-        let (selection, info) = self.selected(reference)?;
+        let (selection, info) = self.selected(reference, false)?;
         Ok((selection.value.column()?.significance_marks()?, info))
     }
 
@@ -316,7 +521,7 @@ impl<'a> Resolver<'a> {
         &mut self,
         reference: &DataReference,
     ) -> Result<(std::sync::Arc<[crate::layout::FacetCell]>, DataSourceInfo)> {
-        let (selection, info) = self.selected(reference)?;
+        let (selection, info) = self.selected(reference, false)?;
         Ok((
             selection
                 .value
@@ -327,10 +532,21 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn boolean(&mut self, reference: &DataReference) -> Result<BooleanValues> {
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.boolean(
+                &object,
+                reference.value_name.as_deref().unwrap_or("Boolean"),
+            );
+        }
         self.vector(reference, |column, name, _| column.boolean_values(name))
     }
 
     pub(crate) fn source_rows(&mut self, reference: &DataReference) -> Result<SourceRows> {
+        if reference.scope == Some(ValueScope::Cells) {
+            let (rectangle, object) = self.selected_rectangle(reference, false)?;
+            return rectangle.records(&object);
+        }
         self.vector(reference, |column, _, _| column.source_rows())
     }
 
@@ -343,7 +559,7 @@ impl<'a> Resolver<'a> {
             &mut super::bindings::KeyProjection,
         ) -> Result<T>,
     ) -> Result<T> {
-        let (selection, info) = self.selected(reference)?;
+        let (selection, info) = self.selected(reference, false)?;
         Self::convert_vector(reference, &selection, info, &mut self.projection, convert)
     }
 
@@ -385,7 +601,7 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn variables(&mut self, reference: &DataReference) -> Result<Vec<NumericValues>> {
-        let (selection, mut info) = self.selected(reference)?;
+        let (selection, mut info) = self.selected(reference, true)?;
         let (rows, fields) = selection.value.table_fields()?;
         // A whole, explicitly supplied rectangle has a genuine column axis
         // too. Record its original field identities, including unnamed ones.

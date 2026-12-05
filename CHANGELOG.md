@@ -32,6 +32,10 @@
   and pixels share the framing and structural-paper/matte policies.
 - Capture and restore complete independent Theme declarations through native
   TOML Recipe objects, retaining exact spacing, opacity and font selections.
+- Capture editable plot recipes with original input modes, named local or
+  in-memory bindings, dynamic column selections, and actual row/cell and
+  generated-dimension relationships. Recipes retain native scientific,
+  formatting, annotation and visual declarations.
 
 ### Removed
 

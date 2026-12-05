@@ -219,17 +219,15 @@ pub(crate) fn line(
     let x = if args.by_row_position {
         None
     } else {
-        Some(
-            Scalar::prepare(
-                source.as_ref(),
-                args.x,
-                Role::Numeric,
-                "x",
-                &mut roots,
-                &mut aliases,
-            )?
-            .numeric_repeated("x", copies)?,
-        )
+        let scalar = Scalar::prepare(
+            source.as_ref(),
+            args.x,
+            Role::Numeric,
+            "x",
+            &mut roots,
+            &mut aliases,
+        )?;
+        Some(scalar.adopt_rows(scalar.numeric_repeated("x", copies)?, y.collection()))
     };
     let config = line_config(&y, x)?;
     let config =
@@ -315,17 +313,18 @@ fn distribution_samples<K: kind::Series>(
     let category = if by_column_name {
         None
     } else {
-        Some(
-            Scalar::prepare(
-                source.as_ref(),
-                category,
-                Role::Category,
-                "category",
-                &mut roots,
-                &mut aliases,
-            )?
-            .category_repeated("category", copies)?,
-        )
+        let scalar = Scalar::prepare(
+            source.as_ref(),
+            category,
+            Role::Category,
+            "category",
+            &mut roots,
+            &mut aliases,
+        )?;
+        Some(scalar.adopt_rows(
+            scalar.category_repeated("category", copies)?,
+            values.collection(),
+        ))
     };
     let config = if core {
         Config {

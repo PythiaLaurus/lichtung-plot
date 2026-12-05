@@ -3,14 +3,14 @@
 use toml_edit::{InlineTable, Value};
 
 use crate::{
-    data::{BindingSelector, DataSourceInfo, SourceRows},
+    data::{BindingGeneration, BindingSelector, DataSourceInfo, SourceRows, VectorSource},
     BooleanValues, CategoryValues, NumericValues, Result,
 };
 
 use super::{
     codec::{invalid, Codec},
     keys::selector_pending,
-    resolve::DataReference,
+    resolve::{DataReference, ValueScope},
     RecipeWarning,
 };
 
@@ -19,6 +19,7 @@ pub(crate) struct Capture {
     names: Vec<String>,
     prefix: String,
     table_base: Option<String>,
+    collection: Option<DataSourceInfo>,
     pub(crate) warnings: Vec<RecipeWarning>,
 }
 
@@ -35,7 +36,7 @@ struct Captured {
 }
 
 #[derive(Clone)]
-enum Snapshot {
+enum SnapshotValues {
     Numeric(NumericValues),
     Category(CategoryValues),
     Raw(crate::data::RawKeyValues),
@@ -47,54 +48,94 @@ enum Snapshot {
     Facets(std::sync::Arc<[crate::layout::FacetCell]>),
 }
 
+#[derive(Clone)]
+struct Snapshot {
+    values: SnapshotValues,
+    start: usize,
+    stride: usize,
+    len: usize,
+}
+
 impl Snapshot {
+    fn whole(values: SnapshotValues) -> Self {
+        let len = match &values {
+            SnapshotValues::Numeric(values) => values.len(),
+            SnapshotValues::Category(values) => values.len(),
+            SnapshotValues::Raw(values) => values.len(),
+            SnapshotValues::Boolean(values) => values.len(),
+            SnapshotValues::Rows(values) => values.len(),
+            SnapshotValues::Status(values) => values.statuses().len(),
+            SnapshotValues::Targets(values) => values.len(),
+            SnapshotValues::Marks(values) => values.len(),
+            SnapshotValues::Facets(values) => values.len(),
+        };
+        Self {
+            values,
+            start: 0,
+            stride: 1,
+            len,
+        }
+    }
+
+    fn strided(&self, start: usize, stride: usize, len: usize) -> Self {
+        Self {
+            values: self.values.clone(),
+            start,
+            stride,
+            len,
+        }
+    }
+
     fn agrees(&self, other: &Self) -> Result<Option<bool>> {
+        if self.len != other.len {
+            return Ok(Some(false));
+        }
         macro_rules! compare {
-            ($left:ident, $right:ident, $a:expr, $b:expr) => {{
-                if $left.len() != $right.len() {
-                    return Ok(Some(false));
-                }
-                for row in 0..$left.len() {
+            ($a:expr, $b:expr) => {{
+                for row in 0..self.len {
                     crate::operation::check()?;
-                    if $a(row) != $b(row) {
+                    if $a(self.start + row * self.stride) != $b(other.start + row * other.stride) {
                         return Ok(Some(false));
                     }
                 }
                 Ok(Some(true))
             }};
         }
-        match (self, other) {
-            (Self::Numeric(a), Self::Numeric(b)) => {
-                compare!(a, b, |row| a.get(row).flatten().map(f64::to_bits), |row| b
+        match (&self.values, &other.values) {
+            (SnapshotValues::Numeric(a), SnapshotValues::Numeric(b)) => {
+                compare!(|row| a.get(row).flatten().map(f64::to_bits), |row| b
                     .get(row)
                     .flatten()
                     .map(f64::to_bits))
             }
-            (Self::Category(a), Self::Category(b)) => {
-                compare!(a, b, |row| a.key_at(row), |row| b.key_at(row))
+            (SnapshotValues::Category(a), SnapshotValues::Category(b)) => {
+                compare!(|row| a.key_at(row), |row| b.key_at(row))
             }
-            (Self::Raw(a), Self::Raw(b)) => compare!(a, b, |row| a.get(row), |row| b.get(row)),
-            (Self::Boolean(a), Self::Boolean(b)) => {
-                compare!(a, b, |row| a.get(row), |row| b.get(row))
+            (SnapshotValues::Raw(a), SnapshotValues::Raw(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
             }
-            (Self::Rows(a), Self::Rows(b)) => compare!(a, b, |row| a.get(row), |row| b.get(row)),
-            (Self::Status(a), Self::Status(b)) => {
+            (SnapshotValues::Boolean(a), SnapshotValues::Boolean(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
+            }
+            (SnapshotValues::Rows(a), SnapshotValues::Rows(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
+            }
+            (SnapshotValues::Status(a), SnapshotValues::Status(b)) => {
                 let (a, b) = (a.statuses(), b.statuses());
-                compare!(a, b, |row| a.get(row), |row| b.get(row))
+                compare!(|row| a.get(row), |row| b.get(row))
             }
-            (Self::Targets(a), Self::Targets(b)) => {
-                compare!(a, b, |row| a.get(row), |row| b.get(row))
+            (SnapshotValues::Targets(a), SnapshotValues::Targets(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
             }
-            (Self::Facets(a), Self::Facets(b)) => {
-                compare!(a, b, |row| a.get(row), |row| b.get(row))
+            (SnapshotValues::Facets(a), SnapshotValues::Facets(b)) => {
+                compare!(|row| a.get(row), |row| b.get(row))
             }
-            (Self::Marks(a), Self::Marks(b)) => {
+            (SnapshotValues::Marks(a), SnapshotValues::Marks(b)) => {
                 use crate::elements::SignificanceMark;
-                if a.len() != b.len() {
-                    return Ok(Some(false));
-                }
-                for (a, b) in a.iter().zip(b.iter()) {
+                for row in 0..self.len {
                     crate::operation::check()?;
+                    let a = &a[self.start + row * self.stride];
+                    let b = &b[other.start + row * other.stride];
                     let same = match (a, b) {
                         (SignificanceMark::PValue(a), SignificanceMark::PValue(b)) => {
                             a.to_bits() == b.to_bits()
@@ -107,6 +148,7 @@ impl Snapshot {
                 }
                 Ok(Some(true))
             }
+
             _ => Ok(None),
         }
     }
@@ -119,6 +161,7 @@ impl Capture {
             selector: BindingSelector::Whole,
             value_name: None,
             verbatim_label: false,
+            scope: None,
         }
         .encode()
     }
@@ -129,6 +172,7 @@ impl Capture {
             names: Vec::new(),
             prefix: String::new(),
             table_base: None,
+            collection: None,
             warnings: Vec::new(),
         }
     }
@@ -225,6 +269,7 @@ impl Capture {
             value_name: (selector == BindingSelector::Whole).then(|| name.to_owned()),
             selector,
             verbatim_label,
+            scope: None,
         }
         .encode())
     }
@@ -239,7 +284,7 @@ impl Capture {
             source,
             values
                 .iter()
-                .map(|value| Snapshot::Numeric(value.values.clone()))
+                .map(|value| Snapshot::whole(SnapshotValues::Numeric(value.values.clone())))
                 .collect(),
             "variables",
             "variables",
@@ -250,25 +295,197 @@ impl Capture {
         )
     }
 
+    pub(crate) fn begin_plot(&mut self) {
+        self.collection = None;
+    }
+
+    pub(crate) fn primary_rectangle(
+        &mut self,
+        values: &NumericValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let source = values.get_source();
+        let columns = rectangle_snapshots(
+            source,
+            &Snapshot::whole(SnapshotValues::Numeric(values.clone())),
+        )?;
+        if !values.vector_source().is_identity() {
+            return Err(invalid(format!(
+                "{field}: primary rectangle is not a complete row-major capture"
+            )));
+        }
+        self.collection = Some(source.clone());
+        // The actual flattened semantic value name is independent of its field keys.
+        let value = self.reference(source, columns, values.name(), role, field, false)?;
+        Ok(with_value_name(value, values.name()))
+    }
+
+    fn projected(
+        &mut self,
+        projection: &VectorSource,
+        snapshot: Snapshot,
+        name: &str,
+        role: &str,
+        field: &str,
+        verbatim_label: bool,
+    ) -> Result<Value> {
+        let source = projection.info();
+        let (columns, scope) = if let Some(copies) = projection.row_repetition() {
+            let [rows] = source.member_shape() else {
+                return Err(invalid(format!(
+                    "{field}: repeated rows require a one-dimensional original source"
+                )));
+            };
+            let Some(rectangle) = &self.collection else {
+                return Err(invalid(format!(
+                    "{field}: row scope requires the actual collection"
+                )));
+            };
+            if rectangle.selected_shape() != [*rows, copies] {
+                return Err(invalid(format!(
+                    "{field}: row projection does not match the collection"
+                )));
+            }
+            (
+                vec![snapshot.strided(0, copies, *rows)],
+                Some(ValueScope::Rows),
+            )
+        } else if projection.is_identity() && source.selected_shape().len() == 2 {
+            let Some(rectangle) = &self.collection else {
+                return Err(invalid(format!(
+                    "{field}: cell rectangle requires the actual collection"
+                )));
+            };
+            if source.selected_shape() != rectangle.selected_shape() {
+                return Err(invalid(format!(
+                    "{field}: cell rectangle does not match the primary input"
+                )));
+            }
+            (
+                rectangle_snapshots(source, &snapshot)?,
+                Some(
+                    if source.generation() == Some(BindingGeneration::WideExpansion) {
+                        ValueScope::Wide
+                    } else {
+                        ValueScope::Cells
+                    },
+                ),
+            )
+        } else if projection.is_identity() && source.generation().is_none() {
+            (vec![snapshot], None)
+        } else {
+            return Err(invalid(format!(
+                "{field}: source projection requires its actual collection declaration"
+            )));
+        };
+        let value = self.reference(source, columns, name, role, field, verbatim_label)?;
+        let value = if matches!(scope, Some(ValueScope::Cells | ValueScope::Wide)) {
+            with_value_name(value, name)
+        } else {
+            value
+        };
+        Ok(with_scope(value, scope))
+    }
+
     pub(crate) fn numeric(
         &mut self,
         values: &NumericValues,
         role: &str,
         field: &str,
     ) -> Result<Value> {
-        if values.get_source().generation().is_some() || !values.vector_source().is_identity() {
-            return Err(invalid(format!(
-                "{field}: projected source requires its actual collection input declaration"
-            )));
-        }
-        self.reference(
-            values.get_source(),
-            vec![Snapshot::Numeric(values.clone())],
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Numeric(values.clone())),
             values.name(),
             role,
             field,
             values.raw_name() != values.name(),
         )
+    }
+
+    fn generated_category(
+        &self,
+        projection: &VectorSource,
+        len: usize,
+        field: &str,
+    ) -> Result<Option<Value>> {
+        let source = projection.info();
+        if source.generation() == Some(BindingGeneration::ColumnNames) {
+            let collection = self.collection.as_ref().ok_or_else(|| {
+                invalid(format!(
+                    "{field}: generated column identity requires its actual primary collection"
+                ))
+            })?;
+            if source.reference() != collection.reference()
+                || source.selector() != collection.selector()
+                || source.selected_shape() != collection.selected_shape()
+            {
+                return Err(invalid(format!(
+                    "{field}: generated column identity belongs to another collection"
+                )));
+            }
+            let [rows, columns] = collection.selected_shape() else {
+                return Err(invalid(
+                    "generated column identity requires an actual rectangle",
+                ));
+            };
+            if projection.column_cycle() != Some(*columns)
+                || rows.checked_mul(*columns) != Some(len)
+            {
+                return Err(invalid(format!(
+                    "{field}: selected column identities are not a complete generated projection"
+                )));
+            }
+            let policy = source
+                .column_generation()
+                .ok_or_else(|| invalid("missing original generated-column identity policy"))?;
+            if collection.column_generation() != Some(policy) {
+                return Err(invalid(
+                    "generated column identity differs from its actual collection policy",
+                ));
+            }
+            let mut fields = InlineTable::new();
+            fields.insert("generated", "columns".into());
+            return Ok(Some(fields.into()));
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn alpha_numeric(
+        &mut self,
+        values: &NumericValues,
+        name: &str,
+        path: &str,
+    ) -> Result<Value> {
+        if values.get_source().generation() == Some(BindingGeneration::RowPosition) {
+            let source = values.get_source();
+            let collection = self.collection.as_ref().ok_or_else(|| {
+                invalid("generated row positions require the actual primary collection")
+            })?;
+            if source.reference() != collection.reference()
+                || source.selector() != collection.selector()
+                || source.selected_shape() != collection.selected_shape()
+            {
+                return Err(invalid("row positions belong to another collection"));
+            }
+            let [rows, columns] = collection.selected_shape() else {
+                return Err(invalid("row positions require an actual rectangle"));
+            };
+            let projection = values.vector_source();
+            if rows.checked_mul(*columns) != Some(values.len())
+                || !(projection.row_repetition() == Some(*columns)
+                    || (*columns == 1 && projection.is_identity()))
+            {
+                return Err(invalid(
+                    "row positions are not a complete generated projection",
+                ));
+            }
+            let mut fields = InlineTable::new();
+            fields.insert("generated", "rows".into());
+            return Ok(fields.into());
+        }
+        self.numeric(values, name, path)
     }
 
     pub(crate) fn category(
@@ -277,14 +494,14 @@ impl Capture {
         role: &str,
         field: &str,
     ) -> Result<Value> {
-        if values.get_source().generation().is_some() || !values.vector_source().is_identity() {
-            return Err(invalid(format!(
-                "{field}: projected source requires its actual collection input declaration"
-            )));
+        if let Some(generated) =
+            self.generated_category(values.vector_source(), values.len(), field)?
+        {
+            return Ok(generated);
         }
-        self.reference(
-            values.get_source(),
-            vec![Snapshot::Category(values.clone())],
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Category(values.clone())),
             values.original_name(),
             role,
             field,
@@ -301,16 +518,14 @@ impl Capture {
         match values {
             crate::data::KeyValues::Strings(values) => self.category(values, role, field),
             crate::data::KeyValues::Raw(values) => {
-                if values.get_source().generation().is_some()
-                    || !values.vector_source().is_identity()
+                if let Some(generated) =
+                    self.generated_category(values.vector_source(), values.len(), field)?
                 {
-                    return Err(invalid(format!(
-                        "{field}: projected key source needs its collection declaration"
-                    )));
+                    return Ok(generated);
                 }
-                self.reference(
-                    values.get_source(),
-                    vec![Snapshot::Raw(values.clone())],
+                self.projected(
+                    values.vector_source(),
+                    Snapshot::whole(SnapshotValues::Raw(values.clone())),
                     values.name(),
                     role,
                     field,
@@ -326,14 +541,9 @@ impl Capture {
         role: &str,
         field: &str,
     ) -> Result<Value> {
-        if values.get_source().generation().is_some() || !values.vector_source().is_identity() {
-            return Err(invalid(format!(
-                "{field}: projected source requires its actual collection input declaration"
-            )));
-        }
-        self.reference(
-            values.get_source(),
-            vec![Snapshot::Boolean(values.clone())],
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Boolean(values.clone())),
             values.name(),
             role,
             field,
@@ -342,9 +552,9 @@ impl Capture {
     }
 
     pub(crate) fn rows(&mut self, values: &SourceRows, role: &str, field: &str) -> Result<Value> {
-        self.reference(
-            values.get_source(),
-            vec![Snapshot::Rows(values.clone())],
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Rows(values.clone())),
             "row_id",
             role,
             field,
@@ -361,7 +571,7 @@ impl Capture {
     ) -> Result<Value> {
         self.reference(
             source,
-            vec![Snapshot::Targets(values.clone())],
+            vec![Snapshot::whole(SnapshotValues::Targets(values.clone()))],
             role,
             role,
             field,
@@ -377,7 +587,7 @@ impl Capture {
     ) -> Result<Value> {
         self.reference(
             source,
-            vec![Snapshot::Marks(values.clone())],
+            vec![Snapshot::whole(SnapshotValues::Marks(values.clone()))],
             "marks",
             "marks",
             field,
@@ -393,7 +603,7 @@ impl Capture {
     ) -> Result<Value> {
         self.reference(
             source,
-            vec![Snapshot::Facets(values.clone())],
+            vec![Snapshot::whole(SnapshotValues::Facets(values.clone()))],
             "result_facets",
             "result_facets",
             field,
@@ -408,7 +618,7 @@ impl Capture {
     ) -> Result<Value> {
         self.reference(
             values.get_source(),
-            vec![Snapshot::Status(values.clone())],
+            vec![Snapshot::whole(SnapshotValues::Status(values.clone()))],
             "estimate_status",
             "estimate_status",
             field,
@@ -423,6 +633,36 @@ impl Capture {
         }
         table
     }
+}
+
+fn rectangle_snapshots(source: &DataSourceInfo, snapshot: &Snapshot) -> Result<Vec<Snapshot>> {
+    let [rows, columns] = source.selected_shape() else {
+        return Err(invalid("expected actual rectangular source"));
+    };
+    if rows.checked_mul(*columns) != Some(snapshot.len) || *columns == 0 {
+        return Err(invalid("rectangle shape does not match captured members"));
+    }
+    crate::data::source::collect_source(
+        (0..*columns).map(|column| Ok(snapshot.strided(column, *columns, *rows))),
+    )
+}
+
+fn with_value_name(mut value: Value, name: &str) -> Value {
+    value
+        .as_inline_table_mut()
+        .expect("data reference")
+        .insert("value_name", name.into());
+    value
+}
+
+pub(crate) fn with_scope(mut value: Value, scope: Option<ValueScope>) -> Value {
+    if let Some(scope) = scope {
+        value
+            .as_inline_table_mut()
+            .expect("data reference")
+            .insert("scope", scope.encode());
+    }
+    value
 }
 
 fn compatible(left: &Captured, right: &Captured) -> Result<bool> {

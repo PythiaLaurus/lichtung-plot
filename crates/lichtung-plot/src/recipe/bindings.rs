@@ -172,6 +172,11 @@ enum Object<'a> {
         fields: Vec<BindingField<'a>>,
     },
     Members(Vec<(RawKey, BindingObject<'a>)>),
+    Sequence {
+        rows: usize,
+        vector: BindingObject<'a>,
+        rectangle: BindingObject<'a>,
+    },
     Deferred {
         load: Box<dyn Fn() -> Result<BindingObject<'a>> + 'a>,
         ready: OnceCell<BindingObject<'a>>,
@@ -287,6 +292,7 @@ pub(super) enum Column {
         values: RawKeyValues,
         dtype: BindingColumnType,
         integer_negative_zero: std::sync::Arc<[usize]>,
+        display_labels: Option<std::sync::Arc<std::collections::HashMap<RawKey, String>>>,
     },
     Text {
         values: CategoryValues,
@@ -385,6 +391,21 @@ impl BindingObject<'_> {
             values,
             dtype,
             integer_negative_zero: negative_zero.into(),
+            display_labels: None,
+        })))
+    }
+
+    /// Retain actual host display projections independently of original key identity.
+    pub fn display_keys(
+        values: RawKeyValues,
+        dtype: BindingColumnType,
+        labels: Vec<(RawKey, String)>,
+    ) -> Self {
+        Self(Rc::new(Object::Column(Column::Keys {
+            values,
+            dtype,
+            integer_negative_zero: Vec::new().into(),
+            display_labels: Some(std::sync::Arc::new(labels.into_iter().collect())),
         })))
     }
 
@@ -471,7 +492,7 @@ fn native_variables<'a>(values: &[NumericValues]) -> Result<BindingObject<'a>> {
             .unwrap_or_else(|| RawKey::from(value.name()));
         fields.push(BindingField::new(
             Some(key),
-            value.name(),
+            value.raw_name(),
             true,
             BindingObject::numeric(value.clone()),
         ));
@@ -513,6 +534,31 @@ impl<'a> BindingObject<'a> {
         Self(Rc::new(Object::Members(fields)))
     }
 
+    /// An untyped host sequence can denote a vector of complete keys or a
+    /// rectangle. Only the actually declared role adopts either interpretation.
+    pub fn sequence(rows: usize, vector: Self, rectangle: Self) -> Self {
+        Self(Rc::new(Object::Sequence {
+            rows,
+            vector,
+            rectangle,
+        }))
+    }
+
+    pub(super) fn adopt(&self, rectangle: bool) -> Result<Self> {
+        match self.object()? {
+            Object::Sequence {
+                vector,
+                rectangle: table,
+                ..
+            } => Ok(if rectangle {
+                table.clone()
+            } else {
+                vector.clone()
+            }),
+            _ => Ok(self.clone()),
+        }
+    }
+
     fn object(&self) -> Result<&Object<'a>> {
         if let Object::Deferred { load, ready } = self.0.as_ref() {
             if ready.get().is_none() {
@@ -535,6 +581,7 @@ impl<'a> BindingObject<'a> {
             Object::Column(column) => Ok(vec![column.len()]),
             Object::Table { rows, fields } => Ok(vec![*rows, fields.len()]),
             Object::Members(_) => Ok(Vec::new()),
+            Object::Sequence { rows, .. } => Ok(vec![*rows]),
             Object::Deferred { .. } => unreachable!("resolved input"),
         }
     }
@@ -542,6 +589,7 @@ impl<'a> BindingObject<'a> {
     pub(super) fn column(&self) -> Result<&Column> {
         match self.object()? {
             Object::Column(column) => Ok(column),
+            Object::Sequence { vector, .. } => vector.column(),
             _ => Err(invalid(
                 "expected a rank-one value, not a table or named object",
             )),
@@ -551,6 +599,7 @@ impl<'a> BindingObject<'a> {
     pub(super) fn table_fields(&self) -> Result<(usize, &[BindingField<'a>])> {
         match self.object()? {
             Object::Table { rows, fields } => Ok((*rows, fields)),
+            Object::Sequence { rectangle, .. } => rectangle.table_fields(),
             _ => Err(invalid("expected an object with a logical column axis")),
         }
     }
@@ -571,6 +620,7 @@ impl<'a> BindingObject<'a> {
         match self.object()? {
             Object::Table { rows, fields } => select_table(*rows, fields, selector),
             Object::Members(members) => select_members(members, selector),
+            Object::Sequence { rectangle, .. } => rectangle.select(selector),
             _ => Err(invalid(
                 "selection requires a logical column axis or named members",
             )),
@@ -633,6 +683,14 @@ pub(super) struct Selection<'a> {
 }
 
 impl Selection<'_> {
+    pub(super) fn adopt(&mut self, rectangle: bool) -> Result<()> {
+        self.value = self.value.adopt(rectangle)?;
+        if self.positions.is_none() {
+            self.source_shape = self.value.shape()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn info(
         &self,
         source: &DataSourceRef,
@@ -941,23 +999,84 @@ pub(super) fn key_name(key: &RawKey) -> String {
 #[derive(Default)]
 pub(super) struct KeyProjection {
     tokens: std::collections::HashMap<(RawKey, String), String>,
+    reserved: HashSet<String>,
     pub(super) labels: crate::formatting::Labels,
 }
 
 impl KeyProjection {
-    pub(super) fn token(&mut self, key: &RawKey, display: &str) -> Result<String> {
+    const PREFIX: &'static str = "__lichtung_recipe_key_";
+
+    pub(super) fn take_labels(&mut self) -> crate::formatting::Labels {
+        self.tokens.clear();
+        std::mem::take(&mut self.labels)
+    }
+
+    pub(super) fn reserve(&mut self, value: &str) {
+        if value.starts_with(Self::PREFIX) {
+            self.reserved.insert(value.to_owned());
+        }
+    }
+
+    pub(super) fn reserve_column(&mut self, column: &Column) {
+        self.reserve(column.name());
+        match column {
+            Column::Category(values) | Column::Text { values, .. } => {
+                for level in values.levels() {
+                    self.reserve(level);
+                }
+            }
+            Column::Keys { values, .. } => {
+                for key in values.levels() {
+                    if let RawKey::String(value) = key {
+                        self.reserve(value);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn fresh_token(&self) -> Result<String> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
+        loop {
+            let index = NEXT_TOKEN
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                    value.checked_add(1)
+                })
+                .map_err(|_| invalid("renderer key identity space exhausted"))?;
+            let token = format!("{}{index}", Self::PREFIX);
+            if !self.reserved.contains(&token) {
+                return Ok(token);
+            }
+        }
+    }
+
+    pub(super) fn position_token(
+        &mut self,
+        axis: usize,
+        index: usize,
+        display: &str,
+    ) -> Result<String> {
+        let token = self.fresh_token()?;
+        self.labels =
+            std::mem::take(&mut self.labels).capture_grid_label(&token, axis, index, display);
+        Ok(token)
+    }
+
+    pub(super) fn display(&self, token: &str) -> String {
+        self.labels
+            .captured_display(token)
+            .unwrap_or(token)
+            .to_owned()
+    }
+
+    pub(super) fn token(&mut self, key: &RawKey, display: &str) -> Result<String> {
         let identity = (key.clone(), display.to_owned());
         if let Some(token) = self.tokens.get(&identity) {
             return Ok(token.clone());
         }
-        let index = NEXT_TOKEN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
-                value.checked_add(1)
-            })
-            .map_err(|_| invalid("renderer key identity space exhausted"))?;
-        let token = format!("__lichtung_recipe_key_{index}");
+        let token = self.fresh_token()?;
         self.tokens.insert(identity, token.clone());
         self.labels = std::mem::take(&mut self.labels).capture_alias(
             token.clone(),
@@ -968,10 +1087,28 @@ impl KeyProjection {
     }
 
     fn categories(&mut self, values: &RawKeyValues, name: &str) -> Result<CategoryValues> {
+        self.categories_with_labels(values, name, None)
+    }
+
+    fn categories_with_labels(
+        &mut self,
+        values: &RawKeyValues,
+        name: &str,
+        labels: Option<&std::collections::HashMap<RawKey, String>>,
+    ) -> Result<CategoryValues> {
         let mut levels = std::collections::HashMap::new();
         for key in values.levels() {
             crate::operation::check()?;
-            levels.insert(key, self.token(key, &key_name(key))?);
+            let display = labels
+                .and_then(|labels| labels.get(key))
+                .cloned()
+                .unwrap_or_else(|| key_name(key));
+            let token = if matches!(key,RawKey::String(raw) if raw==&display) {
+                display
+            } else {
+                self.token(key, &display)?
+            };
+            levels.insert(key, token);
         }
         let projected = crate::data::source::collect_source(
             values
@@ -1031,6 +1168,7 @@ impl Column {
                 dtype:
                     BindingColumnType::Numeric | BindingColumnType::Keys | BindingColumnType::Null,
                 integer_negative_zero,
+                ..
             } => collect_source(values.iter().enumerate().map(|(row, key)| {
                 if integer_negative_zero.binary_search(&row).is_ok() {
                     return Ok(Some(-0.0));
@@ -1071,6 +1209,7 @@ impl Column {
                 values,
                 dtype:
                     BindingColumnType::Category | BindingColumnType::Keys | BindingColumnType::Null,
+                display_labels,
                 ..
             } => {
                 if values
@@ -1088,7 +1227,7 @@ impl Column {
                         }),
                     );
                 }
-                projection.categories(values, name)
+                projection.categories_with_labels(values, name, display_labels.as_deref())
             }
             _ => Err(invalid("categorical role requires actual category keys")),
         }

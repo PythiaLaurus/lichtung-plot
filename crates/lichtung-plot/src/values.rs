@@ -50,6 +50,10 @@ impl SourceRows {
         self.source.info()
     }
 
+    pub(crate) fn vector_source(&self) -> &VectorSource {
+        &self.source
+    }
+
     /// Number of represented rows.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -264,6 +268,11 @@ impl NumericValues {
     #[doc(hidden)]
     pub fn get_source(&self) -> &DataSourceInfo {
         self.source.info()
+    }
+
+    pub(crate) fn with_row_scope(mut self) -> Self {
+        self.source.mark_rows();
+        self
     }
 
     pub(crate) fn vector_source(&self) -> &VectorSource {
@@ -622,6 +631,11 @@ impl CategoryValues {
         self.source.info()
     }
 
+    pub(crate) fn with_row_scope(mut self) -> Self {
+        self.source.mark_rows();
+        self
+    }
+
     pub(crate) fn vector_source(&self) -> &VectorSource {
         &self.source
     }
@@ -878,6 +892,11 @@ impl BooleanValues {
     #[doc(hidden)]
     pub fn get_source(&self) -> &DataSourceInfo {
         self.source.info()
+    }
+
+    pub(crate) fn with_row_scope(mut self) -> Self {
+        self.source.mark_rows();
+        self
     }
 
     pub(crate) fn vector_source(&self) -> &VectorSource {

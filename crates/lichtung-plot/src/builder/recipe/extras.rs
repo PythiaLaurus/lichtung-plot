@@ -14,7 +14,9 @@ use crate::{
             array_items, choice, default_field, encode_field, field, invalid, record, retained,
             table, Codec,
         },
+        collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group},
+        plot_input::CollectionMode,
         resolve::Resolver,
     },
     scales::{
@@ -244,20 +246,28 @@ pub(super) type Supply<T> = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<T>>;
 fn read_facet(
     item: &Item,
     path: &str,
+    mode: Option<CollectionMode>,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<Supply<FacetSpec>> {
-    let mut group = Group::new(
+    let group = Group::new(
         item,
         &["row", "column", "wrap", "columns", "scales"],
         format!("{path}.facet"),
-        format!("{path}.rows"),
+        format!("{path}.{}", if mode.is_some() { "cells" } else { "rows" }),
         fallback,
         requirements,
     )?;
-    let row = group.optional("row", Category)?;
-    let column = group.optional("column", Category)?;
-    let wrap = group.optional("wrap", Category)?;
+    let mut group = if mode.is_some() {
+        group
+            .rectangular(path)
+            .with_generated_columns(mode != Some(CollectionMode::Grid))
+    } else {
+        group
+    };
+    let row = CategoryRequest::optional(&mut group, "row")?;
+    let column = CategoryRequest::optional(&mut group, "column")?;
+    let wrap = CategoryRequest::optional(&mut group, "wrap")?;
     let scales = field(group.fields, "scales", Some(FacetScales::Fixed))?;
     let columns: Option<usize> = field(group.fields, "columns", Some(None))?;
     match (row, column, wrap, columns) {
@@ -608,6 +618,7 @@ fn capture_status(
 fn read_alpha(
     fields: &dyn TableLike,
     path: &str,
+    mode: Option<CollectionMode>,
     main_binding: Option<&str>,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
@@ -625,7 +636,7 @@ fn read_alpha(
     {
         format!("{path}.input.geometry.points.rows")
     } else {
-        format!("{path}.rows")
+        format!("{path}.{}", if mode.is_some() { "cells" } else { "rows" })
     };
     let mut alpha = Vec::new();
     for (name, target) in super::opacity::TARGETS {
@@ -636,6 +647,7 @@ fn read_alpha(
                     item,
                     &format!("{path}.{name}"),
                     &observation_domain,
+                    mode.map(|mode| (path, mode)),
                     main_binding,
                     fallback,
                     requirements,
@@ -648,13 +660,14 @@ fn read_alpha(
 
 pub(super) fn read(
     kind: crate::spec::PlotKind,
+    mode: Option<CollectionMode>,
     fields: &dyn TableLike,
     path: &str,
     main_binding: Option<&str>,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<ConfigurePlot> {
-    let alpha = read_alpha(fields, path, main_binding, fallback, requirements)?;
+    let alpha = read_alpha(fields, path, mode, main_binding, fallback, requirements)?;
     let significance = fields
         .get("significance")
         .map(|item| {
@@ -674,7 +687,7 @@ pub(super) fn read(
     let guides = field(fields, "guides", Some(Vec::new()))?;
     let facet = fields
         .get("facet")
-        .map(|item| read_facet(item, path, main_binding, requirements))
+        .map(|item| read_facet(item, path, mode, main_binding, requirements))
         .transpose()?;
     let histogram = fields
         .get("histogram_composite")

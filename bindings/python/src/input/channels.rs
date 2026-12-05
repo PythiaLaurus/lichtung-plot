@@ -48,8 +48,11 @@ pub(super) fn one_category<K: kind::Marker>(
         config.row_copies()
     };
     let mut aliases = Vec::new();
-    let values = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?
-        .category_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?;
+    let scalar = Scalar::fresh(&mut roots, value, Role::Category, role, &mut aliases)?;
+    let values = scalar.adopt_rows(
+        scalar.category_on_route(role, copies, matches!(&config.origin, Origin::Polars(_)))?,
+        matches!(scope, CategoryScope::Rows) && config.has_cell_domain(),
+    );
     let config = apply_category(config.clone(), values, native, ndarray, polars)?;
     Ok(families::finish(config, roots, aliases))
 }
@@ -125,12 +128,15 @@ macro_rules! initial_category {
                 return Ok(config);
             };
             let role = stringify!($method);
-            let values = Scalar::prepare(source, value, Role::Category, role, roots, aliases)?
-                .category_on_route(
+            let scalar = Scalar::prepare(source, value, Role::Category, role, roots, aliases)?;
+            let values = scalar.adopt_rows(
+                scalar.category_on_route(
                     role,
                     config.row_copies(),
                     matches!(&config.origin, Origin::Polars(_)),
-                )?;
+                )?,
+                config.has_cell_domain(),
+            );
             apply_category(
                 config,
                 values,
@@ -281,14 +287,36 @@ pub(crate) fn y_labels(
             }
         })
         .collect::<PyResult<Vec<_>>>()?;
-    no_input(
-        config,
-        roots,
-        value.py(),
-        |adapter| adapter.y_labels(labels.clone()),
-        |adapter| adapter.y_labels(labels.clone()),
-        "axis metadata requires a rectangular heatmap",
-    )
+    if super::native_sequence(value) {
+        no_input(
+            config,
+            roots,
+            value.py(),
+            |adapter| adapter.y_labels(labels.clone()),
+            |adapter| adapter.y_labels(labels.clone()),
+            "axis metadata requires a rectangular heatmap",
+        )
+    } else {
+        let roots = staged;
+        let config = match &config.origin {
+            Origin::Core => {
+                return Err(crate::data_error(
+                    "axis metadata requires a rectangular heatmap".to_owned(),
+                ))
+            }
+            Origin::Nd(metadata) => from_nd(
+                nd::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                    .bound_row_labels(values, labels)
+                    .map_err(super::nd_error)?,
+            ),
+            Origin::Polars(metadata) => from_pl(
+                pl::PlotAdapter::from_parts(config.native.clone(), metadata.clone())
+                    .bound_row_labels(values, labels)
+                    .map_err(super::pl_error)?,
+            ),
+        };
+        Ok(Prepared { config, roots })
+    }
 }
 
 /// Strict Boolean preparation without extending the frozen importer's Role enum.

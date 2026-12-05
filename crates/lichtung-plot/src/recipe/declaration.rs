@@ -6,7 +6,7 @@ use crate::{data::BindingSelector, Result};
 
 use super::{
     codec::{invalid, table},
-    resolve::{DataReference, Resolver},
+    resolve::{DataReference, Resolver, ValueScope},
 };
 
 /// The logical value type required by an authored role.
@@ -150,6 +150,17 @@ impl BindingRequirement {
             .source_rows(&self.reference)
             .map_err(|error| self.context(error))
     }
+    pub(crate) fn primary_rectangle(
+        &self,
+        resolver: &mut Resolver<'_>,
+        name: &str,
+        generated: Option<crate::data::GeneratedColumns>,
+    ) -> Result<crate::NumericValues> {
+        resolver
+            .primary_rectangle(&self.reference, name, generated)
+            .map_err(|error| self.context(error))
+    }
+
     pub(crate) fn variables(
         &self,
         resolver: &mut Resolver<'_>,
@@ -159,7 +170,7 @@ impl BindingRequirement {
             .map_err(|error| self.context(error))
     }
 
-    fn context(&self, error: crate::Error) -> crate::Error {
+    pub(crate) fn context(&self, error: crate::Error) -> crate::Error {
         error.with_prefix(&format!(
             "{} (binding {:?})",
             self.role, self.reference.binding
@@ -173,6 +184,8 @@ pub(crate) struct Group<'a, 'r> {
     path: String,
     domain: String,
     requirements: &'r mut Vec<BindingRequirement>,
+    rectangle: Option<String>,
+    generated_columns: bool,
 }
 
 impl<'a, 'r> Group<'a, 'r> {
@@ -203,7 +216,31 @@ impl<'a, 'r> Group<'a, 'r> {
             path: path.into(),
             domain: domain.into(),
             requirements,
+            rectangle: None,
+            generated_columns: false,
         })
+    }
+
+    pub(crate) fn rectangular(mut self, owner: &str) -> Self {
+        self.rectangle = Some(owner.to_owned());
+        self
+    }
+
+    pub(crate) fn with_generated_columns(mut self, enabled: bool) -> Self {
+        self.generated_columns = enabled;
+        self
+    }
+    pub(crate) fn has_generated_columns(&self) -> bool {
+        self.generated_columns
+    }
+
+    pub(crate) fn required_rows(
+        &mut self,
+        key: &str,
+        value_type: BindingValueType,
+    ) -> Result<BindingRequirement> {
+        self.optional_scoped(key, value_type, Some(ValueScope::Rows))?
+            .ok_or_else(|| invalid(format!("{}.{} is required", self.path, key)))
     }
 
     pub(crate) fn binding(&self) -> Option<&str> {
@@ -224,12 +261,47 @@ impl<'a, 'r> Group<'a, 'r> {
         key: &str,
         value_type: BindingValueType,
     ) -> Result<Option<BindingRequirement>> {
+        self.optional_scoped(key, value_type, None)
+    }
+
+    fn optional_scoped(
+        &mut self,
+        key: &str,
+        value_type: BindingValueType,
+        default: Option<ValueScope>,
+    ) -> Result<Option<BindingRequirement>> {
         let Some(item) = self.fields.get(key) else {
             return Ok(None);
         };
         let role = format!("{}.{}", self.path, key);
-        let reference = DataReference::read(item, self.binding.as_deref())
+        let mut reference = DataReference::read(item, self.binding.as_deref())
             .map_err(|error| error.with_prefix(&role))?;
+        reference.scope = reference.scope.or(default);
+        if reference.scope.is_some() && self.rectangle.is_none() {
+            return Err(invalid(format!(
+                "{role}: row/cell scope requires an actual rectangular input"
+            )));
+        }
+        if matches!(reference.scope, Some(ValueScope::Rows))
+            && !matches!(
+                value_type,
+                BindingValueType::Numeric | BindingValueType::Category
+            )
+        {
+            return Err(invalid(format!(
+                "{role}: this value role does not broadcast source rows"
+            )));
+        }
+        if reference.scope == Some(ValueScope::Wide) && value_type != BindingValueType::Numeric {
+            return Err(invalid(format!(
+                "{role}: wide expansion requires numeric variables"
+            )));
+        }
+        if value_type == BindingValueType::NumericVariables && reference.scope.is_some() {
+            return Err(invalid(format!(
+                "{role}: a primary collection does not have an additional projection scope"
+            )));
+        }
         let collection = matches!(
             reference.selector,
             BindingSelector::Keys(_)
@@ -238,12 +310,26 @@ impl<'a, 'r> Group<'a, 'r> {
                 | BindingSelector::All
                 | BindingSelector::NumericOnly
         );
-        if collection && value_type != BindingValueType::NumericVariables {
+        if collection
+            && value_type != BindingValueType::NumericVariables
+            && !matches!(reference.scope, Some(ValueScope::Cells | ValueScope::Wide))
+        {
             return Err(invalid(format!(
                 "{role}: a vector cannot use a column collection selector"
             )));
         }
-        let shape = if value_type == BindingValueType::NumericVariables {
+        let shape = if let Some(owner) = &self.rectangle {
+            match reference.scope {
+                Some(ValueScope::Rows) => vec![format!("{owner}.rows")],
+                Some(ValueScope::Cells | ValueScope::Wide) => {
+                    vec![format!("{owner}.rows"), format!("{owner}.columns")]
+                }
+                _ if value_type == BindingValueType::NumericVariables => {
+                    vec![format!("{owner}.rows"), format!("{owner}.columns")]
+                }
+                _ => vec![self.domain.clone()],
+            }
+        } else if value_type == BindingValueType::NumericVariables {
             vec![self.domain.clone(), format!("{}.variables", self.domain)]
         } else {
             vec![self.domain.clone()]

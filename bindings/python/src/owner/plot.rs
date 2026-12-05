@@ -214,7 +214,7 @@ impl PyPlotOwner {
         macro_rules! restored {
             ([$($kind:ident),+])=>{
                 match figure {
-                    $(RecipeFigure::$kind(native)=>(stringify!($kind),NativePlot::$kind(input::Config{native,origin:input::Origin::Core})),)+
+                    $(RecipeFigure::$kind(native)=>(stringify!($kind),NativePlot::$kind(input::Config::restored(native)?)),)+
                     _=>return Err(PyTypeError::new_err("recipe does not describe a plot")),
                 }
             };

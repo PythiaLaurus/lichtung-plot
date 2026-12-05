@@ -139,4 +139,128 @@ mod tests {
             .unwrap();
         assert!(direct.build_with(&registry).is_ok());
     }
+    #[test]
+    fn wide_recipe_preserves_ordered_rectangles_and_actual_row_coordinates() {
+        use crate::data::{BindingGeneration, BindingSelector, RawKey};
+        use lichtung_plot::output::{PngOptions, PngSizing};
+        let original = array![
+            [0., 2., 4., 1., 3., 3., 5.],
+            [5., 3., 5., 2., 4., 4., 6.],
+            [20., 4., 6., 3., 5., 5., 7.]
+        ];
+        let plot = Line::from_data(original.view(), 0, [2, 1])
+            .unwrap()
+            .band([4, 3], [6, 5])
+            .unwrap();
+        let recipe = plot.get_recipe().unwrap();
+        assert_eq!(recipe.bindings().len(), 1);
+        let binding = &recipe.bindings()[0];
+        let y = binding
+            .requirements()
+            .iter()
+            .find(|r| r.role() == "plot.input.wide.y")
+            .unwrap();
+        assert_eq!(y.selector(), &BindingSelector::Indices(vec![2, 1]));
+        assert_eq!(y.shape(), ["plot.rows", "plot.columns"]);
+        let x = binding
+            .requirements()
+            .iter()
+            .find(|r| r.role() == "plot.input.wide.x")
+            .unwrap();
+        assert_eq!(x.shape(), ["plot.rows"]);
+        let RecipeFigure::Line(built) = recipe.build_with([("data", original.view())]).unwrap()
+        else {
+            panic!("Line")
+        };
+        assert_eq!(
+            built
+                .data(DataRole::X)
+                .unwrap()
+                .numeric()
+                .unwrap()
+                .iter()
+                .collect::<Vec<_>>(),
+            [Some(0.), Some(0.), Some(5.), Some(5.), Some(20.), Some(20.)]
+        );
+        let values = built.data(DataRole::Y).unwrap().numeric().unwrap();
+        assert_eq!(
+            values.iter().collect::<Vec<_>>(),
+            [Some(4.), Some(2.), Some(5.), Some(3.), Some(6.), Some(4.)]
+        );
+        assert_eq!(
+            values.get_source().generation(),
+            Some(BindingGeneration::WideExpansion)
+        );
+        let hue = built.data(DataRole::Hue).unwrap();
+        let crate::data::DataPayload::RawKeys(identities) = hue.value() else {
+            panic!("raw generated keys")
+        };
+        assert_eq!(identities.levels(), [RawKey::from(2), RawKey::from(1)]);
+        let options = PngOptions {
+            sizing: PngSizing::Source,
+            ..PngOptions::default()
+        };
+        assert_eq!(
+            built.encode(options).unwrap(),
+            plot.encode(options).unwrap()
+        );
+        assert_eq!(built.get_recipe().unwrap().bindings().len(), 1);
+    }
+    #[test]
+    fn heatmap_recipe_keeps_shape_and_original_positional_keys() {
+        use crate::{data::RawKey, Heatmap};
+        let data = array![[1., 3., 5.], [2., 4., 6.]];
+        let cells = data.slice(s![.., ..;-1]);
+        let highlights = array![[false, true, false], [true, false, true]];
+        let ids = array![[11_u64, 12, 13], [21, 22, 23]];
+        let plot = Heatmap::new(cells)
+            .unwrap()
+            .x_labels(["C", "B", "A"])
+            .unwrap()
+            .y_labels(["Top", "Bottom"])
+            .unwrap()
+            .highlight_cells(highlights.view())
+            .unwrap()
+            .source_rows_cells(ids.view())
+            .unwrap()
+            .size(900, 650);
+        let recipe = plot.get_recipe().unwrap();
+        let registry = Bindings::new()
+            .bind("fill", cells)
+            .unwrap()
+            .bind("highlight_cells", highlights.view())
+            .unwrap()
+            .bind("source_rows", ids.view())
+            .unwrap();
+        let RecipeFigure::Heatmap(built) = recipe.build_with(&registry).unwrap() else {
+            panic!("heatmap")
+        };
+        let values = built.data(DataRole::X).unwrap();
+        let crate::data::DataPayload::RawKeys(values) = values.value() else {
+            panic!("grid keys")
+        };
+        assert_eq!(
+            values.iter().flatten().cloned().collect::<Vec<_>>(),
+            [0_usize, 1, 2, 0, 1, 2].map(RawKey::from)
+        );
+        assert_eq!(
+            built
+                .render()
+                .unwrap()
+                .encode(lichtung_plot::output::Format::png())
+                .unwrap(),
+            plot.render()
+                .unwrap()
+                .encode(lichtung_plot::output::Format::png())
+                .unwrap()
+        );
+        let wrong = Bindings::new()
+            .bind("fill", cells)
+            .unwrap()
+            .bind("highlight_cells", highlights.t())
+            .unwrap()
+            .bind("source_rows", ids.view())
+            .unwrap();
+        assert!(recipe.build_with(&wrong).is_err());
+    }
 }

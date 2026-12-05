@@ -1454,7 +1454,33 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.payload.default_theme.as_deref()
     }
 
-    /// Current authored label policy, without resolving or validating labels.
+    /// Inspect the actual authored collection mode for an adapter bridge.
+    #[doc(hidden)]
+    pub fn captured_collection(&self) -> Option<crate::data::CapturedCollection<'_>> {
+        use crate::data::{BindingGeneration, CapturedCollection};
+        let input = self.description.payload.input.as_ref();
+        let values = match input {
+            PlotInput::Scatter { y, .. } | PlotInput::Line { y, .. } => y,
+            PlotInput::Boxplot { value, .. } | PlotInput::Violin { value, .. } => value,
+            PlotInput::Raincloud { input } => input.samples_input()?.1,
+            PlotInput::Heatmap { x, y, fill }
+                if x.get_source().generation() == Some(BindingGeneration::GridPosition)
+                    && y.get_source().generation() == Some(BindingGeneration::GridPosition) =>
+            {
+                return Some(CapturedCollection::Grid {
+                    source: fill.get_source(),
+                    x,
+                    y,
+                })
+            }
+            PlotInput::Matrix { variables } => return Some(CapturedCollection::Matrix(variables)),
+            _ => return None,
+        };
+        (values.get_source().generation() == Some(BindingGeneration::WideExpansion))
+            .then_some(CapturedCollection::Wide(values.get_source()))
+    }
+
+    /// Current authored label policy.
     #[must_use]
     pub fn get_labels(&self) -> &crate::formatting::Labels {
         self.description.get_labels()

@@ -64,7 +64,6 @@ impl Expansion {
         } else {
             Vec::new()
         };
-        let categories = CategoryValues::new(&field, (0..rows).flat_map(|_| keys.iter().cloned()))?;
         let original = origin.selected_keys().map_or_else(
             || {
                 indices
@@ -74,20 +73,16 @@ impl Expansion {
             },
             <[RawKey]>::to_vec,
         );
-        let categories = if original
-            .iter()
-            .zip(&keys)
-            .all(|(raw, key)| matches!(raw, RawKey::String(value) if value == key))
-        {
-            categories
-        } else {
-            categories.with_key_values(KeyValues::repeated_keys(&field, &original, rows)?)?
-        };
-        let categories = categories.with_cycled_source(
-            origin
-                .clone()
-                .generated(BindingGeneration::ColumnNames, vec![keys.len()]),
-        )?;
+        let categories = origin
+            .clone()
+            .generated_columns(
+                &field,
+                local && origin.selected_keys().is_none(),
+                local || origin.selected_names().is_some(),
+                keys.clone(),
+                original.clone(),
+            )
+            .generated_column_values()?;
         Ok(Self {
             rows,
             keys,
@@ -97,6 +92,31 @@ impl Expansion {
             original,
             local,
             aliases,
+        })
+    }
+    pub(super) fn restore(origin: &DataSourceInfo) -> BindingResult<Self> {
+        let policy = origin
+            .column_generation()
+            .ok_or_else(|| binding("column identity", "missing generated-column declaration"))?;
+        let [rows, width] = origin.selected_shape() else {
+            return Err(binding("column identity", "expected a rectangular capture"));
+        };
+        let indices = if policy.local_positions {
+            (0..*width).collect()
+        } else {
+            origin
+                .selected_indices()
+                .map_or_else(|| (0..*width).collect(), <[usize]>::to_vec)
+        };
+        Ok(Self {
+            rows: *rows,
+            keys: policy.tokens.clone(),
+            field: policy.field.clone(),
+            categories: origin.generated_column_values()?,
+            indices,
+            original: policy.keys.clone(),
+            local: policy.local_positions,
+            aliases: Vec::new(),
         })
     }
     pub(super) fn column_key(
@@ -125,6 +145,14 @@ impl Expansion {
     }
 
     pub(super) fn named_columns(&self) -> Option<(&str, &[String], &[RawKey])> {
+        if self
+            .categories
+            .get_source()
+            .column_generation()?
+            .local_positions
+        {
+            return None;
+        }
         self.categories.get_source().selected_keys()?;
         Some((&self.field, &self.keys, &self.original))
     }
@@ -190,7 +218,7 @@ macro_rules! numeric_family {
                 let capture = Capture::new(source.as_deref());
                 let (y, shape) = capture.series(y, "y")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
-                let x = capture.bind(x, copies, |input, source| {
+                let x = capture.bind_scoped(x, copies, shape.is_some(), |input, source| {
                     input.bind_numeric_repeated(source, "x", copies)
                 })?;
                 length("y", y.name(), x.len(), y.len())?;
@@ -206,6 +234,15 @@ macro_rules! numeric_family {
                         )
                     })
                     .transpose()?;
+                let y = if let Some(expansion) = &expansion {
+                    let origin = y
+                        .get_source()
+                        .clone()
+                        .with_column_generation_from(expansion.categories.get_source());
+                    y.with_source(origin)?
+                } else {
+                    y
+                };
                 let len = y.len();
                 let mut plot = Plot::$native(x, y);
                 if let Some(expansion) = &expansion {
@@ -267,6 +304,11 @@ macro_rules! numeric_family {
                 )?;
                 let expansion =
                     Expansion::new(rows, indices, local, source.as_deref(), "Row", &origin)?;
+                let origin = values
+                    .get_source()
+                    .clone()
+                    .with_column_generation_from(expansion.categories.get_source());
+                let values = values.with_source(origin)?;
                 let len = values.len();
                 let plot = Plot::$native(x, values).hue(expansion.categories.clone());
                 let plot = ($group)(plot, expansion.categories.clone());
@@ -311,9 +353,10 @@ macro_rules! distribution_family {
                 let capture = Capture::new(source.as_deref());
                 let (values, shape) = capture.series(values, "value")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
-                let category = capture.bind(category, copies, |input, source| {
-                    input.bind_category_repeated(source, "category", copies)
-                })?;
+                let category =
+                    capture.bind_scoped(category, copies, shape.is_some(), |input, source| {
+                        input.bind_category_repeated(source, "category", copies)
+                    })?;
                 length("samples", values.name(), category.len(), values.len())?;
                 let expansion = shape
                     .map(|(rows, indices, local)| {
@@ -327,6 +370,15 @@ macro_rules! distribution_family {
                         )
                     })
                     .transpose()?;
+                let values = if let Some(expansion) = &expansion {
+                    let origin = values
+                        .get_source()
+                        .clone()
+                        .with_column_generation_from(expansion.categories.get_source());
+                    values.with_source(origin)?
+                } else {
+                    values
+                };
                 let len = values.len();
                 let mut plot = ($native)(category, values);
                 if let Some(expansion) = &expansion {
@@ -379,6 +431,11 @@ macro_rules! distribution_family {
                     values.name(),
                     &origin,
                 )?;
+                let origin = values
+                    .get_source()
+                    .clone()
+                    .with_column_generation_from(expansion.categories.get_source());
+                let values = values.with_source(origin)?;
                 let len = values.len();
                 let plot = ($native)(expansion.categories.clone(), values);
                 let reference = capture.reference();
@@ -485,7 +542,8 @@ macro_rules! column_role {
                 values: impl CategoryInput,
             ) -> std::result::Result<Self, AdapterError> {
                 let capture = self.capture();
-                let values = self.captured_category(&capture, values, stringify!($native), 1)?;
+                let values =
+                    self.captured_category(&capture, values, stringify!($native), 1, false)?;
                 self.plot = self.plot.$native(values);
                 Ok(self)
             }
@@ -517,7 +575,7 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
         values: impl CategoryInput,
     ) -> std::result::Result<Self, AdapterError> {
         let capture = self.capture();
-        let values = self.captured_category(&capture, values, "facet row", 1)?;
+        let values = self.captured_category(&capture, values, "facet row", 1, false)?;
         Ok(self.facet(FacetSpec::row(values)))
     }
     /// Facet columns by explicitly expanded categorical slots.
@@ -526,7 +584,7 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
         values: impl CategoryInput,
     ) -> std::result::Result<Self, AdapterError> {
         let capture = self.capture();
-        let values = self.captured_category(&capture, values, "facet column", 1)?;
+        let values = self.captured_category(&capture, values, "facet column", 1, false)?;
         Ok(self.facet(FacetSpec::column(values)))
     }
     /// Wrap explicitly expanded categorical slots.
@@ -536,7 +594,7 @@ impl<K: kind::Facet> PlotAdapter<'_, K> {
         columns: usize,
     ) -> std::result::Result<Self, AdapterError> {
         let capture = self.capture();
-        let values = self.captured_category(&capture, values, "facet wrap", 1)?;
+        let values = self.captured_category(&capture, values, "facet wrap", 1, false)?;
         Ok(self.facet(FacetSpec::wrap(values, columns)?))
     }
 }
@@ -555,12 +613,14 @@ macro_rules! grid_facet {
                     row,
                     "facet row",
                     if $row { self.row_copies() } else { 1 },
+                    $row,
                 )?;
                 let column = self.captured_category(
                     &capture,
                     column,
                     "facet column",
                     if $column { self.row_copies() } else { 1 },
+                    $column,
                 )?;
                 Ok(self.facet(FacetSpec::grid(row, column)?))
             }
@@ -585,6 +645,7 @@ macro_rules! generated_grid {
                     other,
                     "facet",
                     if $cells { 1 } else { self.row_copies() },
+                    !$cells,
                 )?;
                 let facet = if $generated_row {
                     FacetSpec::grid(generated, other)?

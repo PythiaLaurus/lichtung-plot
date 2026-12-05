@@ -72,8 +72,9 @@ impl<'source> Capture<'source> {
         input: impl crate::binding::AlphaInput,
         expected: Option<usize>,
         copies: usize,
+        rows: bool,
     ) -> BindingResult<crate::scales::AlphaEncoding> {
-        input.bind_alpha(self.source, expected, copies, self.reference.as_ref())
+        input.bind_alpha(self.source, expected, copies, rows, self.reference.as_ref())
     }
 
     pub(crate) fn reference(&self) -> Option<DataSourceRef> {
@@ -170,6 +171,18 @@ impl<'source> Capture<'source> {
         )?;
         let field = Self::field(&info);
         Ok(value.retain(info, copies, field)?)
+    }
+
+    pub(crate) fn bind_scoped<I: sealed::Sealed, V: CapturedValue>(
+        &self,
+        input: I,
+        copies: usize,
+        rows: bool,
+        bind: impl FnOnce(I, Option<&DataFrame>) -> BindingResult<V>,
+    ) -> BindingResult<V> {
+        let rows = rows && !input.native_slots();
+        let value = self.bind(input, copies, bind)?;
+        Ok(if rows { value.row_scoped() } else { value })
     }
 
     pub(super) fn series(

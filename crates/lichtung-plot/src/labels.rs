@@ -1,6 +1,6 @@
 //! Presentation policy for automatically sourced plot labels.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::Error;
@@ -20,13 +20,24 @@ enum LabelMode {
 pub struct Labels {
     mode: LabelMode,
     aliases: Option<Arc<BTreeMap<String, String>>>,
+    key_aliases: Option<Arc<HashMap<crate::data::RawKey, BTreeMap<String, String>>>>,
     captured: Option<Arc<BTreeMap<String, CapturedLabel>>>,
+    positions: Option<Arc<BTreeMap<(usize, usize), String>>>,
+    grid_axes: [Option<Arc<[String]>>; 2],
+    grid_rows: Option<Arc<GridRowLabels>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CapturedLabel {
     key: Option<crate::data::RawKey>,
     display: String,
+    position: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GridRowLabels {
+    values: crate::CategoryValues,
+    displays: Vec<String>,
 }
 
 impl Default for Labels {
@@ -42,7 +53,11 @@ impl Labels {
         Self {
             mode: LabelMode::Humanized,
             aliases: None,
+            key_aliases: None,
             captured: None,
+            positions: None,
+            grid_axes: [None, None],
+            grid_rows: None,
         }
     }
 
@@ -52,7 +67,11 @@ impl Labels {
         Self {
             mode: LabelMode::Raw,
             aliases: None,
+            key_aliases: None,
             captured: None,
+            positions: None,
+            grid_axes: [None, None],
+            grid_rows: None,
         }
     }
 
@@ -88,6 +107,39 @@ impl Labels {
                 .iter()
                 .map(|(raw, display)| (raw.as_str(), display.as_str()))
         })
+    }
+
+    pub(crate) fn captured_identity(&self, token: &str) -> Option<(&crate::data::RawKey, &str)> {
+        let entry = self.captured.as_ref()?.get(token)?;
+        Some((entry.key.as_ref()?, entry.display.as_str()))
+    }
+
+    pub(crate) fn authored_key_aliases(
+        &self,
+    ) -> impl Iterator<Item = (&crate::data::RawKey, &str, &str)> {
+        self.key_aliases.iter().flat_map(|aliases| {
+            aliases.iter().flat_map(|(key, values)| {
+                values
+                    .iter()
+                    .map(move |(name, label)| (key, name.as_str(), label.as_str()))
+            })
+        })
+    }
+
+    pub(crate) fn key_alias(
+        mut self,
+        key: crate::data::RawKey,
+        name: String,
+        label: String,
+    ) -> Self {
+        Arc::make_mut(
+            self.key_aliases
+                .get_or_insert_with(|| Arc::new(HashMap::new())),
+        )
+        .entry(key)
+        .or_default()
+        .insert(name, label);
+        self
     }
 
     /// Add one exact raw-identity to display-label mapping.
@@ -133,9 +185,145 @@ impl Labels {
             CapturedLabel {
                 key,
                 display: display.into(),
+                position: None,
             },
         );
         self
+    }
+
+    /// Capture the default display of a genuine grid position.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn capture_grid_label(
+        mut self,
+        raw: impl Into<String>,
+        axis: usize,
+        index: usize,
+        display: impl Into<String>,
+    ) -> Self {
+        Arc::make_mut(
+            self.captured
+                .get_or_insert_with(|| Arc::new(BTreeMap::new())),
+        )
+        .insert(
+            raw.into(),
+            CapturedLabel {
+                key: None,
+                display: display.into(),
+                position: Some((axis, index)),
+            },
+        );
+        self
+    }
+
+    pub(crate) fn captured_position(&self, token: &str) -> Option<(usize, usize)> {
+        self.captured.as_ref()?.get(token)?.position
+    }
+
+    pub(crate) fn authored_positions(&self) -> impl Iterator<Item = ((usize, usize), &str)> {
+        self.positions.iter().flat_map(|values| {
+            values
+                .iter()
+                .map(|(position, label)| (*position, label.as_str()))
+        })
+    }
+
+    pub(crate) fn position_alias(mut self, axis: usize, index: usize, label: String) -> Self {
+        Arc::make_mut(
+            self.positions
+                .get_or_insert_with(|| Arc::new(BTreeMap::new())),
+        )
+        .insert((axis, index), label);
+        self
+    }
+
+    fn clear_grid_axis(&mut self, axis: usize) {
+        self.grid_axes[axis] = None;
+        if let Some(aliases) = &mut self.positions {
+            Arc::make_mut(aliases).retain(|(owner, _), _| *owner != axis);
+        }
+        if let (Some(aliases), Some(captured)) = (&mut self.aliases, &self.captured) {
+            Arc::make_mut(aliases).retain(|token, _| {
+                captured
+                    .get(token)
+                    .and_then(|entry| entry.position)
+                    .is_none_or(|(owner, _)| owner != axis)
+            });
+        }
+        if axis == 0 {
+            self.grid_rows = None;
+        }
+    }
+
+    /// Assign literal display labels to the actual grid axis positions.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn grid_axis_labels(mut self, axis: usize, labels: Vec<String>) -> Self {
+        self.clear_grid_axis(axis);
+        self.grid_axes[axis] = Some(labels.into());
+        self
+    }
+
+    /// Keep the original row-label binding independently of the resolved text.
+    #[doc(hidden)]
+    pub fn bind_grid_rows(
+        mut self,
+        values: crate::CategoryValues,
+        displays: Vec<String>,
+    ) -> crate::Result<Self> {
+        self.clear_grid_axis(0);
+        self.restore_grid_rows(values, displays)
+    }
+
+    pub(crate) fn restore_grid_rows(
+        mut self,
+        values: crate::CategoryValues,
+        displays: Vec<String>,
+    ) -> crate::Result<Self> {
+        if values.len() != displays.len()
+            || (0..values.len()).any(|slot| values.is_valid(slot) != Some(true))
+        {
+            return Err(Error::Data(
+                "grid row label values must align and be present".into(),
+            ));
+        }
+        self.grid_rows = Some(Arc::new(GridRowLabels { values, displays }));
+        Ok(self)
+    }
+
+    pub(crate) fn grid_axis_values(&self, axis: usize) -> Option<&[String]> {
+        self.grid_axes[axis].as_deref()
+    }
+
+    pub(crate) fn validate_grid_labels(&self, shape: &[usize]) -> crate::Result<()> {
+        for (axis, labels) in self.grid_axes.iter().enumerate() {
+            if let Some(labels) = labels {
+                if shape.get(axis) != Some(&labels.len()) {
+                    return Err(Error::Data(
+                        "literal grid labels must match the actual axis length".into(),
+                    ));
+                }
+            }
+        }
+        for ((axis, index), _) in self.authored_positions() {
+            if shape.get(axis).is_none_or(|extent| index >= *extent) {
+                return Err(Error::Data(
+                    "grid display position is outside its actual axis".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn grid_row_values(&self) -> Option<&crate::CategoryValues> {
+        self.grid_rows.as_ref().map(|rows| &rows.values)
+    }
+
+    pub(crate) fn captured_display(&self, raw: &str) -> Option<&str> {
+        self.captured
+            .as_ref()?
+            .get(raw)
+            .map(|entry| entry.display.as_str())
     }
 
     /// Retain captured identities when replacing an authored label policy.
@@ -160,7 +348,11 @@ impl Labels {
         Self {
             mode: self.mode,
             aliases: self.aliases.clone(),
+            key_aliases: self.key_aliases.clone(),
             captured: source.captured.clone(),
+            positions: self.positions.clone(),
+            grid_axes: self.grid_axes.clone(),
+            grid_rows: None,
         }
     }
 
@@ -169,6 +361,41 @@ impl Labels {
             return Some(display);
         }
         let capture = self.captured.as_ref()?.get(raw)?;
+        if let Some((axis, index)) = capture.position {
+            if let Some(label) = self
+                .positions
+                .as_ref()
+                .and_then(|values| values.get(&(axis, index)))
+            {
+                return Some(label);
+            }
+            if let Some(label) = self.grid_axes[axis]
+                .as_ref()
+                .and_then(|labels| labels.get(index))
+            {
+                return Some(label);
+            }
+            if axis == 0 {
+                if let Some(label) = self
+                    .grid_rows
+                    .as_ref()
+                    .and_then(|rows| rows.displays.get(index))
+                {
+                    return Some(label);
+                }
+            }
+        }
+        if let Some(aliases) = capture
+            .key
+            .as_ref()
+            .and_then(|key| self.key_aliases.as_ref()?.get(key))
+        {
+            if let Some(label) = aliases.get(&capture.display).or_else(|| {
+                (aliases.len() == 1).then(|| aliases.first_key_value().expect("one label").1)
+            }) {
+                return Some(label);
+            }
+        }
         if let Some(crate::data::RawKey::String(original)) = &capture.key {
             if let Some(alias) = self
                 .aliases

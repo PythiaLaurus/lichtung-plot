@@ -296,15 +296,27 @@ impl<'source> PlotAdapter<'source, kind::Matrix> {
                 <[String]>::to_vec,
             );
             let mut policy = adapter.bindings.labels.clone();
-            for (raw, display) in adapter
+            for (index, (raw, display)) in adapter
                 .bindings
                 .matrix_keys
                 .as_ref()
                 .expect("actual Matrix keys")
                 .iter()
                 .zip(labels)
+                .enumerate()
             {
-                policy = policy.capture_alias(raw, None, display);
+                let key = origin
+                    .selected_keys()
+                    .and_then(|keys| keys.get(index))
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        crate::data::RawKey::from(
+                            origin
+                                .selected_indices()
+                                .map_or(index, |indices| indices[index]),
+                        )
+                    });
+                policy = policy.capture_alias(raw, Some(key), display);
             }
             adapter = adapter.labels(policy);
         }

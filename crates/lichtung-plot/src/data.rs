@@ -5,7 +5,28 @@ pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};
 #[doc(hidden)]
+/// The actual native collection capture, for source-free adapter restoration.
+#[doc(hidden)]
+pub enum CapturedCollection<'a> {
+    /// A wide expansion whose original column projection is retained.
+    Wide(&'a DataSourceInfo),
+    /// A rectangular heatmap's actual positional coordinates.
+    Grid {
+        /// Original selected cell rectangle.
+        source: &'a DataSourceInfo,
+        /// Actual column coordinates.
+        x: &'a crate::CategoryValues,
+        /// Actual row coordinates.
+        y: &'a crate::CategoryValues,
+    },
+    /// Ordered native Matrix variables.
+    Matrix(&'a VariableValues),
+}
+
 pub use binding::CapturedValue;
+#[doc(hidden)]
+pub use binding::GeneratedColumns;
+pub(crate) use binding::VectorSource;
 pub use binding::{
     BindingGeneration, BindingSelector, BindingSelectorKind, BindingSlice, DataSourceInfo,
     DataSourceRef,

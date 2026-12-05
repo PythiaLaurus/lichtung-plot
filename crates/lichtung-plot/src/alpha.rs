@@ -108,13 +108,13 @@ pub struct AlphaValues {
     declaration: Arc<AlphaDeclaration>,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct AlphaData {
     values: Vec<f64>,
     members: AlphaMembers,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum AlphaMembers {
     Undeclared(NumericValues),
     Numeric(NumericValues),
@@ -333,6 +333,48 @@ impl AlphaValues {
         })
     }
 
+    /// Repeat explicitly row-scoped opacity without replacing its mapping or
+    /// the original source relation. Used by the rectangular input bridges.
+    #[doc(hidden)]
+    pub fn repeat_rows(&self, copies: usize) -> Result<Self> {
+        if copies == 0 {
+            return Err(Error::Data(
+                "row expansion requires at least one column".into(),
+            ));
+        }
+        self.len()
+            .checked_mul(copies)
+            .ok_or_else(|| Error::Data("expanded alpha count exceeds usize".into()))?;
+        let mut expanded = if copies == 1 {
+            self.clone()
+        } else {
+            self.select((0..self.len()).flat_map(|row| std::iter::repeat_n(row, copies)))?
+        };
+        // Preserve the exact projection when a native map already refers to
+        // an independently selected subset. Identity sources have the
+        // stronger row-major repeat rule, including a current width of one.
+        match (
+            &mut Arc::make_mut(&mut expanded.data).members,
+            &self.data.members,
+        ) {
+            (AlphaMembers::Undeclared(values), AlphaMembers::Undeclared(source))
+            | (AlphaMembers::Numeric(values), AlphaMembers::Numeric(source))
+            | (AlphaMembers::Threshold(values, _), AlphaMembers::Threshold(source, _)) => {
+                retain_repeated(values, source.vector_source(), copies)?;
+            }
+            (
+                AlphaMembers::Categorical(KeyValues::Strings(values), _),
+                AlphaMembers::Categorical(KeyValues::Strings(source), _),
+            ) => retain_repeated(values, source.vector_source(), copies)?,
+            (
+                AlphaMembers::Categorical(KeyValues::Raw(values), _),
+                AlphaMembers::Categorical(KeyValues::Raw(source), _),
+            ) => retain_repeated(values, source.vector_source(), copies)?,
+            _ => unreachable!("alpha selection retains its original native source kind"),
+        }
+        Ok(expanded)
+    }
+
     /// Raw source identity used for automatic titles and diagnostics.
     #[must_use]
     pub fn name(&self) -> &str {
@@ -470,6 +512,20 @@ impl TryFrom<NumericValues> for AlphaValues {
             AlphaDeclaration::default(),
         )
     }
+}
+
+fn retain_repeated<T: crate::data::CapturedValue + Clone>(
+    values: &mut T,
+    source: &crate::data::VectorSource,
+    copies: usize,
+) -> Result<()> {
+    if source.is_identity() {
+        *values = values
+            .clone()
+            .retain(source.info().clone(), copies, None)?
+            .row_scoped();
+    }
+    Ok(())
 }
 
 fn select_categories(source: &KeyValues, indices: &[usize]) -> Result<KeyValues> {

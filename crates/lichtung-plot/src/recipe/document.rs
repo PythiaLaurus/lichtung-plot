@@ -52,13 +52,15 @@ impl Recipe {
         let registry = Registry::read(self.document.get("bindings"))?;
         registry.validate_in_memory(bindings)?;
         if let Some(plot) = self.document.get("plot") {
+            let mut requirements = Vec::new();
             let blueprint = crate::builder::recipe::Blueprint::read(
                 plot,
                 "plot",
                 registry.default.as_deref(),
-                &mut Vec::new(),
+                &mut requirements,
             )?;
             let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+            resolver.reserve_tokens(&requirements)?;
             return blueprint.build(&mut resolver);
         }
         self.theme().map(Box::new).map(RecipeFigure::Theme)
