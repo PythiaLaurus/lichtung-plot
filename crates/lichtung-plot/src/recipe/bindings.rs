@@ -194,12 +194,95 @@ pub enum BindingColumnType {
     Keys,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum TextType {
+    String,
+    Boolean,
+    F32,
+    F64,
+    Signed(u32),
+    Unsigned(u32),
+}
+impl TextType {
+    pub(super) fn parse(value: &str) -> Result<Self> {
+        Ok(match value {
+            "string" => Self::String,
+            "bool" => Self::Boolean,
+            "f32" => Self::F32,
+            "f64" => Self::F64,
+            "i8" => Self::Signed(8),
+            "i16" => Self::Signed(16),
+            "i32" => Self::Signed(32),
+            "i64" => Self::Signed(64),
+            "i128" => Self::Signed(128),
+            "u8" => Self::Unsigned(8),
+            "u16" => Self::Unsigned(16),
+            "u32" => Self::Unsigned(32),
+            "u64" => Self::Unsigned(64),
+            "u128" => Self::Unsigned(128),
+            _ => return Err(invalid(format!("unsupported text dtype {value:?}"))),
+        })
+    }
+
+    pub(super) fn numeric(self) -> bool {
+        !matches!(self, Self::String | Self::Boolean)
+    }
+
+    pub(super) fn valid(self, token: &str) -> bool {
+        let token = token.trim();
+        if token.is_empty() || matches!(self, Self::String) {
+            return true;
+        }
+        match self {
+            Self::String => true,
+            Self::Boolean => {
+                token.eq_ignore_ascii_case("true") || token.eq_ignore_ascii_case("false")
+            }
+            Self::F32 => token.parse::<f32>().is_ok(),
+            Self::F64 => token.parse::<f64>().is_ok(),
+            Self::Signed(bits) => token.parse::<i128>().is_ok_and(|value| {
+                bits == 128 || (-1_i128 << (bits - 1)..1_i128 << (bits - 1)).contains(&value)
+            }),
+            Self::Unsigned(bits) => token
+                .parse::<u128>()
+                .is_ok_and(|value| bits == 128 || value < 1_u128 << bits),
+        }
+    }
+
+    fn key(self, token: &str) -> Result<Option<RawKey>> {
+        let raw = token;
+        let token = token.trim();
+        if matches!(self, Self::String) {
+            return Ok(Some(RawKey::from(raw)));
+        }
+        if token.is_empty() {
+            return Ok(None);
+        }
+        if !self.valid(token) {
+            return Err(invalid(format!("invalid typed key token {raw:?}")));
+        }
+        let key = match self {
+            Self::String => unreachable!("handled string tokens"),
+            Self::Boolean => RawKey::Boolean(token.eq_ignore_ascii_case("true")),
+            Self::F32 => RawKey::Float(f64::from(token.parse::<f32>().expect("validated f32"))),
+            Self::F64 => RawKey::Float(token.parse::<f64>().expect("validated f64")),
+            Self::Signed(_) | Self::Unsigned(_) => {
+                RawKey::Integer(super::keys::decode_integer(token)?)
+            }
+        };
+        Ok(Some(key))
+    }
+}
+
 #[derive(Clone)]
 pub(super) enum Column {
     Numeric(NumericValues),
     Category(CategoryValues),
     Boolean(BooleanValues),
     Rows(SourceRows),
+    SignificanceTargets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
+    SignificanceMarks(std::sync::Arc<[crate::elements::SignificanceMark]>),
+    FacetCells(std::sync::Arc<[crate::layout::FacetCell]>),
     Keys {
         values: RawKeyValues,
         dtype: BindingColumnType,
@@ -208,7 +291,7 @@ pub(super) enum Column {
     Text {
         values: CategoryValues,
         numeric: bool,
-        round_to_f32: bool,
+        dtype: Option<TextType>,
     },
 }
 
@@ -243,6 +326,37 @@ direct_inputs!(
     SourceRows => rows, Rows,
 );
 
+macro_rules! typed_columns {
+    ($($type:ty=>$method:ident,$variant:ident),+ $(,)?)=>{$(
+        impl BindingObject<'_>{
+            /// Retain an actual native typed declaration sequence.
+            pub fn $method(values:impl Into<std::sync::Arc<[$type]>>)->Self{
+                Self(Rc::new(Object::Column(Column::$variant(values.into()))))
+            }
+        }
+        impl BindingInput for &[$type]{
+            fn binding_object(&self)->Result<BindingObject<'_>>{Ok(BindingObject::$method(*self))}
+        }
+        impl BindingInput for &Vec<$type>{
+            fn binding_object(&self)->Result<BindingObject<'_>>{Ok(BindingObject::$method(self.as_slice()))}
+        }
+        impl BindingInput for Vec<$type>{
+            fn binding_object(&self)->Result<BindingObject<'_>>{Ok(BindingObject::$method(self.as_slice()))}
+        }
+        impl BindingInput for &std::sync::Arc<[$type]>{
+            fn binding_object(&self)->Result<BindingObject<'_>>{Ok(BindingObject::$method((*self).clone()))}
+        }
+        impl<const N:usize> BindingInput for &[$type;N]{
+            fn binding_object(&self)->Result<BindingObject<'_>>{Ok(BindingObject::$method(self.as_slice()))}
+        }
+    )+};
+}
+typed_columns!(
+    crate::elements::SignificanceTarget=>significance_targets,SignificanceTargets,
+    crate::elements::SignificanceMark=>significance_marks,SignificanceMarks,
+    crate::layout::FacetCell=>facet_cells,FacetCells,
+);
+
 impl BindingObject<'_> {
     /// Capture exact scalar keys, including the logical numeric dtype flag
     /// for a column that may have no present values.
@@ -274,11 +388,11 @@ impl BindingObject<'_> {
         })))
     }
 
-    pub(super) fn text(values: CategoryValues, numeric: bool, round_to_f32: bool) -> Self {
+    pub(super) fn text(values: CategoryValues, numeric: bool, dtype: Option<TextType>) -> Self {
         Self(Rc::new(Object::Column(Column::Text {
             values,
             numeric,
-            round_to_f32,
+            dtype,
         })))
     }
 }
@@ -876,6 +990,9 @@ impl Column {
             Self::Category(values) | Self::Text { values, .. } => values.len(),
             Self::Boolean(values) => values.len(),
             Self::Rows(values) => values.len(),
+            Self::SignificanceTargets(values) => values.len(),
+            Self::SignificanceMarks(values) => values.len(),
+            Self::FacetCells(values) => values.len(),
             Self::Keys { values, .. } => values.len(),
         }
     }
@@ -886,6 +1003,9 @@ impl Column {
             Self::Category(values) | Self::Text { values, .. } => values.original_name(),
             Self::Boolean(values) => values.name(),
             Self::Rows(_) => "row_id",
+            Self::SignificanceTargets(_) => "targets",
+            Self::SignificanceMarks(_) => "marks",
+            Self::FacetCells(_) => "facets",
             Self::Keys { values, .. } => values.name(),
         }
     }
@@ -917,16 +1037,12 @@ impl Column {
                 }
                 key.map(number).transpose()
             }))?,
-            Self::Text {
-                values,
-                round_to_f32,
-                ..
-            } => collect_source(values.iter().map(|value| {
+            Self::Text { values, dtype, .. } => collect_source(values.iter().map(|value| {
                 value
                     .filter(|text| !text.trim().is_empty())
                     .map(|text| {
                         let token = text.trim();
-                        let parsed = if *round_to_f32 {
+                        let parsed = if matches!(dtype, Some(TextType::F32)) {
                             token.parse::<f32>().map(f64::from)
                         } else {
                             token.parse::<f64>()
@@ -985,6 +1101,21 @@ impl Column {
     ) -> Result<CategoryValues> {
         use crate::data::source::collect_source;
         let keys = match self {
+            Self::Text {
+                values,
+                dtype: Some(dtype),
+                ..
+            } if !matches!(dtype, TextType::String) => {
+                let keys = crate::data::source::collect_source(values.iter().map(|value| {
+                    value
+                        .map(|value| dtype.key(value))
+                        .transpose()
+                        .map(Option::flatten)
+                }))?;
+                // Retain exact logical keys; numeric scientific roles still use the
+                // original text token independently.
+                RawKeyValues::nullable(name, keys)?
+            }
             Self::Category(_) | Self::Text { .. } => return self.category_values(name, projection),
             Self::Keys { values, .. } => values.clone(),
             Self::Numeric(values) => {
@@ -997,6 +1128,11 @@ impl Column {
                 name,
                 values.iter().map(|value| RawKey::Integer(value.into())),
             )?,
+            _ => {
+                return Err(invalid(
+                    "explicit typed result members require their own role",
+                ))
+            }
         };
         if keys
             .levels()
@@ -1013,6 +1149,104 @@ impl Column {
         } else {
             projection.categories(&keys, name)
         }
+    }
+
+    pub(super) fn significance_targets(
+        &self,
+        projection: &mut KeyProjection,
+    ) -> Result<std::sync::Arc<[crate::elements::SignificanceTarget]>> {
+        if let Self::SignificanceTargets(values) = self {
+            return Ok(values.clone());
+        }
+        let keys = self.key_category("targets", projection)?.key_values();
+        Ok(
+            crate::data::source::collect_source((0..keys.len()).map(|slot| {
+                keys.key_at(slot)
+                    .map(crate::elements::SignificanceTarget::category)
+                    .ok_or_else(|| invalid("missing significance target"))
+            }))?
+            .into(),
+        )
+    }
+
+    pub(super) fn facet_cells(
+        &self,
+        projection: &mut KeyProjection,
+    ) -> Result<std::sync::Arc<[crate::layout::FacetCell]>> {
+        if let Self::FacetCells(values) = self {
+            return Ok(values.clone());
+        }
+        let keys = self.key_category("facets", projection)?.key_values();
+        Ok(
+            crate::data::source::collect_source((0..keys.len()).map(|slot| {
+                keys.key_at(slot)
+                    .map(crate::layout::FacetCell::single)
+                    .ok_or_else(|| invalid("missing result facet"))
+            }))?
+            .into(),
+        )
+    }
+
+    pub(super) fn significance_marks(
+        &self,
+    ) -> Result<std::sync::Arc<[crate::elements::SignificanceMark]>> {
+        use crate::elements::SignificanceMark;
+        if let Self::SignificanceMarks(values) = self {
+            return Ok(values.clone());
+        }
+        let text_mark = |value: &str| match value {
+            "ns" => Ok(SignificanceMark::NotSignificant),
+            "*" => Ok(SignificanceMark::OneStar),
+            "**" => Ok(SignificanceMark::TwoStars),
+            "***" => Ok(SignificanceMark::ThreeStars),
+            "****" => Ok(SignificanceMark::FourStars),
+            _ => Err(invalid(format!("unknown significance mark {value:?}"))),
+        };
+        let marks = match self {
+            Self::Category(values) => {
+                crate::data::source::collect_source(values.iter().map(|value| {
+                    value
+                        .ok_or_else(|| invalid("missing significance mark"))
+                        .and_then(text_mark)
+                }))?
+            }
+            Self::Text { values, dtype, .. } => {
+                crate::data::source::collect_source(values.iter().map(|value| {
+                    let value = value.ok_or_else(|| invalid("missing significance mark"))?;
+                    let parsed = match dtype {
+                        Some(TextType::String | TextType::Boolean) => return text_mark(value),
+                        Some(TextType::F32) => value.trim().parse::<f32>().map(f64::from),
+                        _ => value.trim().parse::<f64>(),
+                    };
+                    parsed
+                        .map(SignificanceMark::PValue)
+                        .or_else(|_| text_mark(value))
+                }))?
+            }
+            Self::Keys {
+                values,
+                integer_negative_zero,
+                ..
+            } => crate::data::source::collect_source(values.iter().enumerate().map(
+                |(index, value)| match value {
+                    Some(_) if integer_negative_zero.binary_search(&index).is_ok() => {
+                        Ok(SignificanceMark::PValue(-0.0))
+                    }
+                    Some(RawKey::String(value)) => text_mark(value),
+                    Some(key) => number(key).map(SignificanceMark::PValue),
+                    None => Err(invalid("missing significance mark")),
+                },
+            ))?,
+            Self::Numeric(values) => {
+                crate::data::source::collect_source(values.iter().map(|value| {
+                    value
+                        .map(SignificanceMark::PValue)
+                        .ok_or_else(|| invalid("missing significance mark"))
+                }))?
+            }
+            _ => return Err(invalid("expected explicit significance marks")),
+        };
+        Ok(marks.into())
     }
 
     pub(super) fn boolean_values(&self, name: &str) -> Result<BooleanValues> {

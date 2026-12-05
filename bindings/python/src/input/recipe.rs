@@ -180,7 +180,35 @@ fn raw_vector<'a>(name: &str, values: Vec<Bound<'_, PyAny>>) -> PyResult<Binding
 }
 
 fn sequence<'a>(value: &Bound<'_, PyAny>) -> PyResult<BindingObject<'a>> {
+    use crate::values::{data::access::PyFacetCell, significance::PySignificanceTarget};
     let values = super::entries(value, "recipe input")?;
+    if values
+        .first()
+        .is_some_and(PyAnyMethods::is_instance_of::<PySignificanceTarget>)
+    {
+        let targets = values
+            .iter()
+            .map(|value| -> PyResult<_> {
+                Ok(value
+                    .extract::<PyRef<'_, PySignificanceTarget>>()?
+                    .native
+                    .clone())
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        return Ok(BindingObject::significance_targets(targets));
+    }
+    if values
+        .first()
+        .is_some_and(PyAnyMethods::is_instance_of::<PyFacetCell>)
+    {
+        let facets = values
+            .iter()
+            .map(|value| -> PyResult<_> {
+                Ok(value.extract::<PyRef<'_, PyFacetCell>>()?.native.clone())
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        return Ok(BindingObject::facet_cells(facets));
+    }
     if !values.first().is_some_and(super::native_sequence) {
         return raw_vector("value", values);
     }

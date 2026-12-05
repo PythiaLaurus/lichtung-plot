@@ -113,16 +113,8 @@ fn interpolate(fraction: f64, range: (f64, f64)) -> Result<f64> {
     validated_alpha(value)
 }
 
-pub(super) fn builtin(
-    source: &NumericValues,
-    raw_domain: (f64, f64),
-    range: (f64, f64),
-    logarithmic: bool,
-) -> Result<AlphaValues> {
-    let domain = domain(raw_domain)?;
-    let range = (validated_alpha(range.0)?, validated_alpha(range.1)?);
-    let name = copy_source_string(source.raw_name())?;
-    let coordinates = if logarithmic {
+fn continuous_coordinates(domain: (f64, f64), logarithmic: bool) -> Result<(f64, f64)> {
+    Ok(if logarithmic {
         if domain.0 <= 0.0 {
             return Err(Error::Data(
                 "log10 alpha domain must be strictly positive".into(),
@@ -143,7 +135,19 @@ pub(super) fn builtin(
         coordinates
     } else {
         domain
-    };
+    })
+}
+
+pub(super) fn builtin(
+    source: &NumericValues,
+    raw_domain: (f64, f64),
+    range: (f64, f64),
+    logarithmic: bool,
+) -> Result<AlphaValues> {
+    let domain = domain(raw_domain)?;
+    let range = (validated_alpha(range.0)?, validated_alpha(range.1)?);
+    let name = copy_source_string(source.raw_name())?;
+    let coordinates = continuous_coordinates(domain, logarithmic)?;
     let members = numeric_members(source, logarithmic)?;
     let examples = guide_presentation(&representatives(domain)?, None)?;
     let example_values = collect_source(
@@ -282,6 +286,56 @@ pub(super) fn categorical(
     AlphaValues::from_declared_categories(source, entries)
 }
 
+fn validate_continuous_entries(domain: (f64, f64), entries: &[(f64, f64)]) -> Result<()> {
+    for &(coordinate, alpha) in entries {
+        crate::operation::check()?;
+        if !coordinate.is_finite() || coordinate < domain.0 || coordinate > domain.1 {
+            return Err(Error::Data(
+                "alpha evaluated coordinate lies outside its domain".into(),
+            ));
+        }
+        validated_alpha(alpha)?;
+    }
+    if entries.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+        return Err(Error::Data(
+            "alpha evaluated coordinates must be unique and ascending".into(),
+        ));
+    }
+    for coordinate in representatives(domain)? {
+        if entries
+            .binary_search_by(|(value, _)| {
+                f64::from_bits(numeric_key(*value)).total_cmp(&coordinate)
+            })
+            .is_err()
+        {
+            return Err(Error::Data(
+                format!("alpha mapping has no declared value for {coordinate}").into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn category_indices(entries: &[(RawKey, f64)]) -> Result<std::collections::HashMap<&str, usize>> {
+    let mut indices = std::collections::HashMap::new();
+    indices.try_reserve(entries.len()).map_err(|error| {
+        Error::Render(format!("alpha category index reservation: {error}").into())
+    })?;
+    for (index, (key, alpha)) in entries.iter().enumerate() {
+        let RawKey::String(key) = key else {
+            return Err(Error::Data(
+                "categorical alpha mapping requires string keys".into(),
+            ));
+        };
+        validated_alpha(*alpha)?;
+        if indices.insert(key.as_str(), index).is_some() {
+            return Err(Error::Data("duplicate categorical alpha key".into()));
+        }
+    }
+
+    Ok(indices)
+}
+
 impl AlphaValues {
     // An evaluated table is an actual finite mapping, never an interpolation
     // rule or a serialized application function. New coordinates must belong
@@ -294,29 +348,15 @@ impl AlphaValues {
         let domain = domain(raw_domain)?;
         let members = numeric_members(source, false)?;
         let name = copy_source_string(source.raw_name())?;
-        let table = collect_source(entries.iter().map(|&(coordinate, alpha)| {
-            if !coordinate.is_finite() || coordinate < domain.0 || coordinate > domain.1 {
-                return Err(Error::Data(
-                    "alpha evaluated coordinate lies outside its domain".into(),
-                ));
-            }
-            Ok((numeric_key(coordinate), validated_alpha(alpha)?))
-        }))?;
-        if table
-            .windows(2)
-            .any(|pair| f64::from_bits(pair[0].0) >= f64::from_bits(pair[1].0))
-        {
-            return Err(Error::Data(
-                "alpha evaluated coordinates must be unique and ascending".into(),
-            ));
-        }
+        validate_continuous_entries(domain, entries)?;
+        let table =
+            collect_source(entries.iter().map(|&(coordinate, alpha)| {
+                Ok((numeric_key(coordinate), validated_alpha(alpha)?))
+            }))?;
         let representatives = representatives(domain)?;
-        for key in members
-            .iter()
-            .map(|&key| clamped_key(key, domain))
-            .chain(representatives.iter().map(|&value| numeric_key(value)))
-        {
+        for &member in &members {
             crate::operation::check()?;
+            let key = clamped_key(member, domain);
             if table
                 .binary_search_by(|(value, _)| {
                     f64::from_bits(*value).total_cmp(&f64::from_bits(key))
@@ -361,21 +401,7 @@ impl AlphaValues {
         let values = original.get_strings().ok_or_else(|| {
             Error::Data("categorical alpha requires actual string categories".into())
         })?;
-        let mut indices = std::collections::HashMap::new();
-        indices.try_reserve(entries.len()).map_err(|error| {
-            Error::Render(format!("alpha category index reservation: {error}").into())
-        })?;
-        for (index, (key, alpha)) in entries.iter_mut().enumerate() {
-            let RawKey::String(key) = key else {
-                return Err(Error::Data(
-                    "categorical alpha mapping requires string keys".into(),
-                ));
-            };
-            *alpha = validated_alpha(*alpha)?;
-            if indices.insert(key.as_str(), index).is_some() {
-                return Err(Error::Data("duplicate categorical alpha key".into()));
-            }
-        }
+        let indices = category_indices(&entries)?;
         let members = collect_source(values.iter().enumerate().map(|(index, key)| {
             let key = key.ok_or_else(|| {
                 Error::Data(format!("alpha source {name:?} is missing at index {index}").into())
@@ -384,6 +410,10 @@ impl AlphaValues {
                 Error::Data(format!("alpha mapping has no declared value for {key:?}").into())
             })
         }))?;
+        drop(indices);
+        for (_, alpha) in &mut entries {
+            *alpha = validated_alpha(*alpha)?;
+        }
         let values = collect_source(members.iter().map(|&index| Ok(entries[index].1)))?;
         Self::from_parts(
             name,
@@ -398,13 +428,7 @@ impl AlphaValues {
     }
 }
 
-pub(super) fn threshold(
-    source: &NumericValues,
-    boundaries: impl IntoIterator<Item = f64>,
-    alphas: impl IntoIterator<Item = f64>,
-) -> Result<AlphaValues> {
-    let name = copy_source_string(source.raw_name())?;
-    let boundaries = collect_input(boundaries)?;
+fn validate_thresholds(boundaries: &[f64], alphas: &[f64]) -> Result<()> {
     if boundaries.iter().any(|value| !value.is_finite())
         || boundaries.windows(2).any(|pair| pair[0] >= pair[1])
     {
@@ -412,12 +436,27 @@ pub(super) fn threshold(
             "alpha thresholds must be finite and strictly ascending".into(),
         ));
     }
-    let alphas = collect_source(alphas.into_iter().map(validated_alpha))?;
     if boundaries.len().checked_add(1) != Some(alphas.len()) {
         return Err(Error::Data(
             "alpha thresholds require one more coefficient than boundaries".into(),
         ));
     }
+    for &alpha in alphas {
+        crate::operation::check()?;
+        validated_alpha(alpha)?;
+    }
+    Ok(())
+}
+
+pub(super) fn threshold(
+    source: &NumericValues,
+    boundaries: impl IntoIterator<Item = f64>,
+    alphas: impl IntoIterator<Item = f64>,
+) -> Result<AlphaValues> {
+    let name = copy_source_string(source.raw_name())?;
+    let boundaries = collect_input(boundaries)?;
+    let alphas = collect_source(alphas.into_iter().map(validated_alpha))?;
+    validate_thresholds(&boundaries, &alphas)?;
     let source_members = numeric_members(source, false)?;
     let members = collect_source(
         source_members
@@ -455,4 +494,31 @@ pub(super) fn threshold(
             labels,
         },
     )
+}
+impl AlphaMapping {
+    pub(crate) fn validate_declaration(&self) -> Result<()> {
+        match self {
+            Self::Undeclared => Ok(()),
+            Self::Linear {
+                domain: [a, b],
+                range,
+            }
+            | Self::Log10 {
+                domain: [a, b],
+                range,
+            } => {
+                let domain = domain((*a, *b))?;
+                continuous_coordinates(domain, matches!(self, Self::Log10 { .. }))?;
+                validated_alpha(range[0])?;
+                validated_alpha(range[1])?;
+                Ok(())
+            }
+            Self::Continuous {
+                domain: [a, b],
+                evaluated,
+            } => validate_continuous_entries(domain((*a, *b))?, evaluated),
+            Self::Categorical(entries) => category_indices(entries).map(|_| ()),
+            Self::Threshold { boundaries, alphas } => validate_thresholds(boundaries, alphas),
+        }
+    }
 }

@@ -151,6 +151,7 @@ impl Codec for AlphaMapping {
 
 fn read_values(group: &mut Group<'_, '_>) -> Result<Supply<AlphaValues>> {
     let mapping = field(group.fields, "mapping", Some(AlphaMapping::Undeclared))?;
+    mapping.validate_declaration()?;
     let categorical = matches!(mapping, AlphaMapping::Categorical(_));
     let values = group.required(
         "values",

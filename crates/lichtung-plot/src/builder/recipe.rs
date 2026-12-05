@@ -23,8 +23,10 @@ use crate::{
 
 use super::{Plot, PlotDescription};
 
+mod admission;
 mod extras;
 mod opacity;
+mod significance;
 
 choice!(AxisScale {Linear=>"linear",Log10=>"log10"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
@@ -268,6 +270,7 @@ const CONFIG_FIELDS: &[&str] = &[
     "point_alpha",
     "line_alpha",
     "fill_alpha",
+    "significance",
 ];
 
 type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
@@ -300,6 +303,7 @@ impl Blueprint {
         let fields = group.fields;
         let binding = group.binding().map(str::to_owned);
         let kind = plot_kind(&field::<String>(fields, "kind", None)?)?;
+        admission::validate_family(fields, kind, path)?;
         let root = fields
             .get("input")
             .ok_or_else(|| invalid("plot.input is required"))?;
@@ -423,6 +427,7 @@ impl Blueprint {
             ),
         };
         let additional = extras::read(
+            kind,
             fields,
             path,
             binding.as_deref().or(fallback),
@@ -655,7 +660,6 @@ impl PlotDescription {
         reason = "explicit portable fields of one native plot owner"
     )]
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {
-        self.check_recipe_configuration()?;
         let payload = &self.payload;
         let mut fields = InlineTable::new();
         fields.insert("kind", Value::from(self.kind.name()));
@@ -867,18 +871,6 @@ impl PlotDescription {
             fields.insert("axes", axes);
         }
         Ok(fields.into())
-    }
-
-    fn check_recipe_configuration(&self) -> Result<()> {
-        let payload = &self.payload;
-        for (name, present) in [("significance", !payload.significance.is_empty())] {
-            if present {
-                return Err(invalid(format!(
-                    "plot.{name}: authored declaration requires its configuration codec"
-                )));
-            }
-        }
-        Ok(())
     }
 }
 

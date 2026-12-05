@@ -42,6 +42,9 @@ enum Snapshot {
     Boolean(BooleanValues),
     Rows(SourceRows),
     Status(crate::data::EstimateStatusBinding),
+    Targets(std::sync::Arc<[crate::elements::SignificanceTarget]>),
+    Marks(std::sync::Arc<[crate::elements::SignificanceMark]>),
+    Facets(std::sync::Arc<[crate::layout::FacetCell]>),
 }
 
 impl Snapshot {
@@ -78,6 +81,31 @@ impl Snapshot {
             (Self::Status(a), Self::Status(b)) => {
                 let (a, b) = (a.statuses(), b.statuses());
                 compare!(a, b, |row| a.get(row), |row| b.get(row))
+            }
+            (Self::Targets(a), Self::Targets(b)) => {
+                compare!(a, b, |row| a.get(row), |row| b.get(row))
+            }
+            (Self::Facets(a), Self::Facets(b)) => {
+                compare!(a, b, |row| a.get(row), |row| b.get(row))
+            }
+            (Self::Marks(a), Self::Marks(b)) => {
+                use crate::elements::SignificanceMark;
+                if a.len() != b.len() {
+                    return Ok(Some(false));
+                }
+                for (a, b) in a.iter().zip(b.iter()) {
+                    crate::operation::check()?;
+                    let same = match (a, b) {
+                        (SignificanceMark::PValue(a), SignificanceMark::PValue(b)) => {
+                            a.to_bits() == b.to_bits()
+                        }
+                        _ => a == b,
+                    };
+                    if !same {
+                        return Ok(Some(false));
+                    }
+                }
+                Ok(Some(true))
             }
             _ => Ok(None),
         }
@@ -319,6 +347,55 @@ impl Capture {
             vec![Snapshot::Rows(values.clone())],
             "row_id",
             role,
+            field,
+            false,
+        )
+    }
+
+    pub(crate) fn significance_targets(
+        &mut self,
+        source: &DataSourceInfo,
+        values: &std::sync::Arc<[crate::elements::SignificanceTarget]>,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        self.reference(
+            source,
+            vec![Snapshot::Targets(values.clone())],
+            role,
+            role,
+            field,
+            false,
+        )
+    }
+
+    pub(crate) fn significance_marks(
+        &mut self,
+        source: &DataSourceInfo,
+        values: &std::sync::Arc<[crate::elements::SignificanceMark]>,
+        field: &str,
+    ) -> Result<Value> {
+        self.reference(
+            source,
+            vec![Snapshot::Marks(values.clone())],
+            "marks",
+            "marks",
+            field,
+            false,
+        )
+    }
+
+    pub(crate) fn facet_cells(
+        &mut self,
+        source: &DataSourceInfo,
+        values: &std::sync::Arc<[crate::layout::FacetCell]>,
+        field: &str,
+    ) -> Result<Value> {
+        self.reference(
+            source,
+            vec![Snapshot::Facets(values.clone())],
+            "result_facets",
+            "result_facets",
             field,
             false,
         )

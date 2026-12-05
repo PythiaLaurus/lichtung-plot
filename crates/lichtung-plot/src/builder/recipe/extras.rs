@@ -605,13 +605,18 @@ fn capture_status(
     Ok(fields.into())
 }
 
-pub(super) fn read(
+fn read_alpha(
     fields: &dyn TableLike,
     path: &str,
     main_binding: Option<&str>,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-) -> Result<ConfigurePlot> {
+) -> Result<
+    Vec<(
+        crate::alpha::AlphaTarget,
+        Supply<crate::scales::AlphaEncoding>,
+    )>,
+> {
     let observation_domain = if fields.get("kind").and_then(Item::as_str) == Some("raincloud")
         && fields
             .get("input")
@@ -638,6 +643,30 @@ pub(super) fn read(
             ));
         }
     }
+    Ok(alpha)
+}
+
+pub(super) fn read(
+    kind: crate::spec::PlotKind,
+    fields: &dyn TableLike,
+    path: &str,
+    main_binding: Option<&str>,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<ConfigurePlot> {
+    let alpha = read_alpha(fields, path, main_binding, fallback, requirements)?;
+    let significance = fields
+        .get("significance")
+        .map(|item| {
+            super::significance::read(
+                kind,
+                item,
+                &format!("{path}.significance"),
+                fallback,
+                requirements,
+            )
+        })
+        .transpose()?;
     let categorical = field(fields, "categorical_color_scale", Some(None))?;
     let continuous = field(fields, "continuous_color_scale", Some(None))?;
     let significance_style = field(fields, "significance_mark_style", Some(None))?;
@@ -691,6 +720,9 @@ pub(super) fn read(
         payload.continuous_color_scale = continuous;
         payload.interaction_styles = interaction;
         payload.guides = guides;
+        if let Some(significance) = significance {
+            payload.significance = significance(resolver)?;
+        }
         for (target, build) in alpha {
             payload.alpha.set(target, build(resolver)?);
         }
@@ -718,6 +750,16 @@ pub(super) fn capture(
     fields: &mut InlineTable,
 ) -> Result<()> {
     let payload = &description.payload;
+    if !payload.significance.is_empty() {
+        fields.insert(
+            "significance",
+            super::significance::capture(
+                &payload.significance,
+                capture,
+                &format!("{path}.significance"),
+            )?,
+        );
+    }
     for (name, target) in super::opacity::TARGETS {
         let encoding = payload.alpha.get(target);
         if !encoding.is_theme() {

@@ -12,7 +12,7 @@ use crate::{
 };
 
 use super::super::{
-    bindings::{BindingColumnType, BindingField, BindingObject},
+    bindings::{BindingColumnType, BindingField, BindingObject, TextType},
     codec::invalid,
     keys::decode_integer,
     source::{FileSource, NullValues},
@@ -136,11 +136,7 @@ pub(super) fn csv<'a>(path: &Path, options: &FileSource, tsv: bool) -> Result<Bi
                     }
                 }
                 let values = CategoryValues::nullable(&name, tokens.iter().cloned())?;
-                Ok(BindingObject::text(
-                    values,
-                    numeric,
-                    matches!(dtype, Some(TextType::F32)),
-                ))
+                Ok(BindingObject::text(values, numeric, dtype))
             }
         });
         fields.push(BindingField::new(
@@ -151,62 +147,6 @@ pub(super) fn csv<'a>(path: &Path, options: &FileSource, tsv: bool) -> Result<Bi
         ));
     }
     Ok(BindingObject::table(rows, fields))
-}
-
-#[derive(Clone, Copy)]
-enum TextType {
-    String,
-    Boolean,
-    F32,
-    F64,
-    Signed(u32),
-    Unsigned(u32),
-}
-impl TextType {
-    fn parse(value: &str) -> Result<Self> {
-        Ok(match value {
-            "string" => Self::String,
-            "bool" => Self::Boolean,
-            "f32" => Self::F32,
-            "f64" => Self::F64,
-            "i8" => Self::Signed(8),
-            "i16" => Self::Signed(16),
-            "i32" => Self::Signed(32),
-            "i64" => Self::Signed(64),
-            "i128" => Self::Signed(128),
-            "u8" => Self::Unsigned(8),
-            "u16" => Self::Unsigned(16),
-            "u32" => Self::Unsigned(32),
-            "u64" => Self::Unsigned(64),
-            "u128" => Self::Unsigned(128),
-            _ => return Err(invalid(format!("unsupported text dtype {value:?}"))),
-        })
-    }
-
-    fn numeric(self) -> bool {
-        !matches!(self, Self::String | Self::Boolean)
-    }
-
-    fn valid(self, token: &str) -> bool {
-        let token = token.trim();
-        if token.is_empty() || matches!(self, Self::String) {
-            return true;
-        }
-        match self {
-            Self::String => true,
-            Self::Boolean => {
-                token.eq_ignore_ascii_case("true") || token.eq_ignore_ascii_case("false")
-            }
-            Self::F32 => token.parse::<f32>().is_ok(),
-            Self::F64 => token.parse::<f64>().is_ok(),
-            Self::Signed(bits) => token.parse::<i128>().is_ok_and(|value| {
-                bits == 128 || (-1_i128 << (bits - 1)..1_i128 << (bits - 1)).contains(&value)
-            }),
-            Self::Unsigned(bits) => token
-                .parse::<u128>()
-                .is_ok_and(|value| bits == 128 || value < 1_u128 << bits),
-        }
-    }
 }
 
 fn infer_numeric(tokens: &[Option<String>]) -> bool {

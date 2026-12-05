@@ -639,17 +639,7 @@ impl PlotKind {
     }
 
     pub(crate) const fn supports_significance_annotations(self) -> bool {
-        matches!(
-            self,
-            Self::Bar
-                | Self::HorizontalBar
-                | Self::StackedBar
-                | Self::StackedHorizontalBar
-                | Self::Boxplot
-                | Self::Violin
-                | Self::Raincloud
-                | Self::Coefficient
-        )
+        self.admits_attached_significance() || self.admits_pairwise_significance()
     }
 
     pub(crate) const fn legend_default(self, explicit_y_limits: bool) -> LegendDefault {

@@ -79,85 +79,128 @@ markers! {
     Waterfall => "Waterfall-plot family marker.",
 }
 
-macro_rules! capability {
-    ($name:ident, $documentation:literal => [$($marker:ty),* $(,)?]) => {
-        #[doc = $documentation]
-        pub trait $name: Marker {}
+macro_rules! capabilities {
+    ($($name:ident, $documentation:literal => [$($marker:ident),* $(,)?]);+ $(;)?) => {
+        $(
+            #[doc = $documentation]
+            pub trait $name: Marker {}
+            $(impl $name for $marker {})*
+        )+
 
-        $(impl $name for $marker {})*
+        #[derive(Clone, Copy)]
+        pub(crate) enum Capability {
+            $($name),+
+        }
+
+        impl Capability {
+            pub(crate) const fn admits(self, kind: crate::spec::PlotKind) -> bool {
+                match self {
+                    $(Self::$name => matches!(kind, $(crate::spec::PlotKind::$marker)|*)),+
+                }
+            }
+        }
     };
 }
 
-capability!(SourceRows, "Plots that accept aligned source-row identities." => [
-    Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
-    Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-    Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall,
-]);
-capability!(Hue, "Plots that accept categorical color identity." => [
-    Scatter, Density, Line, Trajectory, LinePath, Interaction, Marginal, Matrix,
-]);
-capability!(Group, "Plots that accept graphical grouping identity." => [
-    Density, Line, Marginal, Matrix, Dumbbell,
-]);
-capability!(Series, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry rejects it during preflight." => [
-    Bar, HorizontalBar, Boxplot, Violin, Raincloud,
-]);
-capability!(ContinuousColor, "Plots that configure a constructor-owned continuous color channel." => [
-    Heatmap, Beeswarm,
-]);
-capability!(NumericX, "Plots that can expose a numeric horizontal axis." => [
-    Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Coefficient, Forest, Dumbbell,
-    HorizontalBar, StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall,
-]);
-capability!(NumericY, "Plots that can expose a numeric vertical axis." => [
-    Scatter, Histogram, Density, Qq, Line, Trajectory, LinePath, Interaction, Bar, StackedBar,
-    Boxplot, Violin, Raincloud, Regression, Marginal,
-]);
-capability!(CategoricalX, "Plots that can select horizontal categorical labels; Trajectory checks its actual axis." => [
-    Trajectory, Interaction, Heatmap, Bar, StackedBar, Boxplot, Violin, Raincloud,
-]);
-capability!(XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter,Histogram,Density,Qq,PointInterval,Line,Trajectory,LinePath,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall]);
-capability!(YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter,Histogram,Density,Qq,PointInterval,Line,Trajectory,LinePath,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall]);
-capability!(EstimateDetailText,"Estimate families with unavailable-row or adjacent-detail text." => [PointInterval,Coefficient,Forest]);
-capability!(CategoricalY, "Plots that can select vertical categorical labels." => [
-    PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall,
-]);
-capability!(Guides, "Plots with at least one numeric axis that accept explicit guides." => [
-    Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
-    Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Regression,
-    Raincloud, Marginal, Beeswarm, Waterfall,
-]);
-capability!(HeatmapOptions, "Heatmap-specific configuration." => [Heatmap]);
-capability!(CategoryOrder, "Plots that consume one primary categorical order." => [
-    PointInterval, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
-]);
-capability!(SignedBars, "Bar plots that consume sign-based coloring." => [HorizontalBar]);
-capability!(ZeroLine, "Plots that consume an explicit zero reference line." => [
-    PointInterval, HorizontalBar, StackedHorizontalBar, Beeswarm,
-]);
-capability!(EstimateStatus, "Estimate displays that accept availability status." => [
-    PointInterval, Coefficient, Forest,
-]);
-capability!(Markers, "Line-like plots with configurable estimate markers." => [Line, LinePath, Interaction]);
-capability!(CoefficientOptions, "Coefficient-specific estimate-label configuration." => [
-    Coefficient,
-]);
-capability!(CategoricalScale, "Plots that consume a complete caller-owned categorical scale." => [
-    Scatter, Line, Trajectory, LinePath, Density, Bar, HorizontalBar, StackedBar,
-    StackedHorizontalBar, Boxplot, Interaction, Violin, Raincloud, Marginal, Matrix,
-]);
-capability!(TextAnnotation, "Plots with one standard panel that accept corner text." => [
-    Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
-    Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-    Raincloud, Regression, Marginal, Beeswarm, Waterfall,
-]);
-capability!(PointOutline, "Point-rendering families with a configurable outline." => [
-    Scatter, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
-    Dumbbell, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Beeswarm,
-]);
-capability!(SignificanceStyle, "Plots with configurable significance-mark typography." => [
-    Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Coefficient,
-]);
+capabilities! {
+    SourceRows, "Plots that accept aligned source-row identities." => [
+        Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
+        Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall,
+    ];
+    Hue, "Plots that accept categorical color identity." => [
+        Scatter, Density, Line, Trajectory, LinePath, Interaction, Marginal, Matrix,
+    ];
+    Group, "Plots that accept graphical grouping identity." => [
+        Density, Line, Marginal, Matrix, Dumbbell,
+    ];
+    Series, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry rejects it during preflight." => [
+        Bar, HorizontalBar, Boxplot, Violin, Raincloud,
+    ];
+    ContinuousColor, "Plots that configure a constructor-owned continuous color channel." => [
+        Heatmap, Beeswarm,
+    ];
+    NumericX, "Plots that can expose a numeric horizontal axis." => [
+        Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Coefficient, Forest, Dumbbell,
+        HorizontalBar, StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall,
+    ];
+    NumericY, "Plots that can expose a numeric vertical axis." => [
+        Scatter, Histogram, Density, Qq, Line, Trajectory, LinePath, Interaction, Bar, StackedBar,
+        Boxplot, Violin, Raincloud, Regression, Marginal,
+    ];
+    CategoricalX, "Plots that can select horizontal categorical labels; Trajectory checks its actual axis." => [
+        Trajectory, Interaction, Heatmap, Bar, StackedBar, Boxplot, Violin, Raincloud,
+    ];
+    XAxisText,"Exact families with actual horizontal coordinate-axis text." => [Scatter,Histogram,Density,Qq,PointInterval,Line,Trajectory,LinePath,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall];
+    YAxisText,"Exact families with actual vertical coordinate-axis text." => [Scatter,Histogram,Density,Qq,PointInterval,Line,Trajectory,LinePath,Interaction,Coefficient,Forest,Dumbbell,Heatmap,Bar,HorizontalBar,StackedBar,StackedHorizontalBar,Boxplot,Violin,Raincloud,Regression,Marginal,Matrix,Beeswarm,Waterfall];
+    EstimateDetailText,"Estimate families with unavailable-row or adjacent-detail text." => [PointInterval,Coefficient,Forest];
+    CategoricalY, "Plots that can select vertical categorical labels." => [
+        PointInterval, Coefficient, Forest, Dumbbell, Heatmap, HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall,
+    ];
+    Guides, "Plots with at least one numeric axis that accept explicit guides." => [
+        Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Regression,
+        Raincloud, Marginal, Beeswarm, Waterfall,
+    ];
+    HeatmapOptions, "Heatmap-specific configuration." => [Heatmap];
+    CategoryOrder, "Plots that consume one primary categorical order." => [
+        PointInterval, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
+    ];
+    SignedBars, "Bar plots that consume sign-based coloring." => [HorizontalBar];
+    ZeroLine, "Plots that consume an explicit zero reference line." => [
+        PointInterval, HorizontalBar, StackedHorizontalBar, Beeswarm,
+    ];
+    EstimateStatus, "Estimate displays that accept availability status." => [
+        PointInterval, Coefficient, Forest,
+    ];
+    Markers, "Line-like plots with configurable estimate markers." => [Line, LinePath, Interaction];
+    CoefficientOptions, "Coefficient-specific estimate-label configuration." => [
+        Coefficient,
+    ];
+    CategoricalScale, "Plots that consume a complete caller-owned categorical scale." => [
+        Scatter, Line, Trajectory, LinePath, Density, Bar, HorizontalBar, StackedBar,
+        StackedHorizontalBar, Boxplot, Interaction, Violin, Raincloud, Marginal, Matrix,
+    ];
+    TextAnnotation, "Plots with one standard panel that accept corner text." => [
+        Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
+        Raincloud, Regression, Marginal, Beeswarm, Waterfall,
+    ];
+    PointOutline, "Point-rendering families with a configurable outline." => [
+        Scatter, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Dumbbell, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Beeswarm,
+    ];
+    SignificanceStyle, "Plots with configurable significance-mark typography." => [
+        Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Coefficient,
+    ];
+
+    Legend, "Plot families that can produce a configurable legend." => [
+        Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction,
+        Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
+        StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix,
+        Beeswarm, Waterfall,
+    ];
+    PointAlpha, "Plots that accept explicit observation alpha for actual point fills, independently of outlines and supplemental layers." => [
+        Scatter, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Dumbbell, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Beeswarm,
+    ];
+    LineAlpha, "Plots that accept explicit alpha for their admitted scientific strokes, using actual record, Single, series or aggregate units." => [
+        Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction,
+        Coefficient, Forest, Dumbbell, Bar, HorizontalBar, Boxplot, Violin, Raincloud, Regression,
+    ];
+    FillAlpha, "Plots that accept explicit alpha for admitted area/body/cell fills, independently of outlines and supplemental layers." => [
+        Histogram, Density, Line, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
+        Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Waterfall,
+    ];
+    RawOverlay, "Distribution plots that accept raw-observation overlays." => [
+        Boxplot, Violin,
+    ];
+    Facet, "Plot families supported by generic faceting." => [
+        Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
+        Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
+        Raincloud, Regression, Beeswarm, Waterfall,
+    ];
+}
 
 /// Plot families that accept significance annotations with placement `P`.
 ///
@@ -165,40 +208,17 @@ capability!(SignificanceStyle, "Plots with configurable significance-mark typogr
 /// plot-family and placement combinations.
 pub trait Significance<P>: Marker {}
 
-impl Significance<crate::elements::Attached> for Bar {}
-impl Significance<crate::elements::Attached> for HorizontalBar {}
-impl Significance<crate::elements::Attached> for Coefficient {}
-
-impl Significance<crate::elements::Pairwise> for Bar {}
-impl Significance<crate::elements::Pairwise> for HorizontalBar {}
-impl Significance<crate::elements::Pairwise> for StackedBar {}
-impl Significance<crate::elements::Pairwise> for StackedHorizontalBar {}
-impl Significance<crate::elements::Pairwise> for Boxplot {}
-impl Significance<crate::elements::Pairwise> for Violin {}
-impl Significance<crate::elements::Pairwise> for Raincloud {}
-capability!(Legend, "Plot families that can produce a configurable legend." => [
-    Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction,
-    Coefficient, Forest, Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar,
-    StackedHorizontalBar, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix,
-    Beeswarm, Waterfall,
-]);
-capability!(PointAlpha, "Plots that accept explicit observation alpha for actual point fills, independently of outlines and supplemental layers." => [
-    Scatter, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
-    Dumbbell, Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Beeswarm,
-]);
-capability!(LineAlpha, "Plots that accept explicit alpha for their admitted scientific strokes, using actual record, Single, series or aggregate units." => [
-    Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction,
-    Coefficient, Forest, Dumbbell, Bar, HorizontalBar, Boxplot, Violin, Raincloud, Regression,
-]);
-capability!(FillAlpha, "Plots that accept explicit alpha for admitted area/body/cell fills, independently of outlines and supplemental layers." => [
-    Histogram, Density, Line, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar,
-    Boxplot, Violin, Raincloud, Regression, Marginal, Matrix, Waterfall,
-]);
-capability!(RawOverlay, "Distribution plots that accept raw-observation overlays." => [
-    Boxplot, Violin,
-]);
-capability!(Facet, "Plot families supported by generic faceting." => [
-    Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Interaction, Coefficient, Forest,
-    Dumbbell, Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-    Raincloud, Regression, Beeswarm, Waterfall,
+macro_rules! significance_capability {
+    ($placement:ident, $method:ident => [$($marker:ident),+]) => {
+        $(impl Significance<crate::elements::$placement> for $marker {})+
+        impl crate::spec::PlotKind {
+            pub(crate) const fn $method(self) -> bool {
+                matches!(self, $(Self::$marker)|+)
+            }
+        }
+    };
+}
+significance_capability!(Attached, admits_attached_significance => [Bar, HorizontalBar, Coefficient]);
+significance_capability!(Pairwise, admits_pairwise_significance => [
+    Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud
 ]);

@@ -687,7 +687,10 @@ impl CategoryValues {
                     crate::data::KeyValues::Strings(values)
                 }
                 crate::data::KeyValues::Raw(values) => crate::data::KeyValues::Raw(
-                    values.clone().with_vector_source(self.source.clone()),
+                    values
+                        .clone()
+                        .with_name(self.original_name())
+                        .with_vector_source(self.source.clone()),
                 ),
             };
         }

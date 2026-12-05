@@ -272,7 +272,58 @@ impl<'a> Resolver<'a> {
     }
 
     pub(crate) fn key_category(&mut self, reference: &DataReference) -> Result<CategoryValues> {
-        self.vector(reference, super::bindings::Column::key_category)
+        // Result-address and opacity-selector keys never own display labels
+        // in the plot. Their internal category projection is call-local.
+        let (selection, info) = self.selected(reference)?;
+        Self::convert_vector(
+            reference,
+            &selection,
+            info,
+            &mut super::bindings::KeyProjection::default(),
+            super::bindings::Column::key_category,
+        )
+    }
+
+    pub(crate) fn significance_targets(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(
+        std::sync::Arc<[crate::elements::SignificanceTarget]>,
+        DataSourceInfo,
+    )> {
+        let (selection, info) = self.selected(reference)?;
+        Ok((
+            selection
+                .value
+                .column()?
+                .significance_targets(&mut super::bindings::KeyProjection::default())?,
+            info,
+        ))
+    }
+
+    pub(crate) fn significance_marks(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(
+        std::sync::Arc<[crate::elements::SignificanceMark]>,
+        DataSourceInfo,
+    )> {
+        let (selection, info) = self.selected(reference)?;
+        Ok((selection.value.column()?.significance_marks()?, info))
+    }
+
+    pub(crate) fn facet_cells(
+        &mut self,
+        reference: &DataReference,
+    ) -> Result<(std::sync::Arc<[crate::layout::FacetCell]>, DataSourceInfo)> {
+        let (selection, info) = self.selected(reference)?;
+        Ok((
+            selection
+                .value
+                .column()?
+                .facet_cells(&mut super::bindings::KeyProjection::default())?,
+            info,
+        ))
     }
 
     pub(crate) fn boolean(&mut self, reference: &DataReference) -> Result<BooleanValues> {
@@ -293,6 +344,20 @@ impl<'a> Resolver<'a> {
         ) -> Result<T>,
     ) -> Result<T> {
         let (selection, info) = self.selected(reference)?;
+        Self::convert_vector(reference, &selection, info, &mut self.projection, convert)
+    }
+
+    fn convert_vector<T: CapturedValue>(
+        reference: &DataReference,
+        selection: &Selection<'a>,
+        info: DataSourceInfo,
+        projection: &mut super::bindings::KeyProjection,
+        convert: impl FnOnce(
+            &super::bindings::Column,
+            &str,
+            &mut super::bindings::KeyProjection,
+        ) -> Result<T>,
+    ) -> Result<T> {
         let column = selection.value.column()?;
         let name = reference
             .value_name
@@ -312,11 +377,11 @@ impl<'a> Resolver<'a> {
                 if reference.verbatim_label
                     || !matches!(key,RawKey::String(raw) if raw==display) =>
             {
-                self.projection.token(key, display)?
+                projection.token(key, display)?
             }
             _ => name.to_owned(),
         };
-        convert(column, &token, &mut self.projection)?.retain(info, 1, field)
+        convert(column, &token, projection)?.retain(info, 1, field)
     }
 
     pub(crate) fn variables(&mut self, reference: &DataReference) -> Result<Vec<NumericValues>> {

@@ -782,3 +782,22 @@ categorical or an already-materialized finite continuous table. Restoring
 a materialized table uses exact declared coordinates after clamping and
 rejects unknown coordinates. It never interpolates a new mapping, invokes
 the old application function or derives its inputs from rendered opacity.
+
+Significance declarations preserve the actual ordered attached/pairwise
+annotations and their owning batches. A batch retains independently supplied
+targets, marks and facet dimensions, distinguishing fixed broadcast, aligned
+key columns, mapped categories, numeric p-values and typed native sequences.
+Explicitly selected result rows and per-occurrence facet overrides retain their
+original batch relationship. A later `batch_ref` reuses the earlier batch's
+declaration, including after intervening manual annotations. All of these result
+inputs are independent of the main observation domain. Only adopted marks
+undergo the ordinary native p-value/placement validation; unused map entries
+are retained. Key-role text reading honors explicit Boolean, integer and
+floating-point schema while a categorical role can still read the same
+original string token.
+
+Hand-authored recipes admit configuration through the same exact-family
+capability inventory as native typed setters. Inapplicable family, axis,
+text-owner and significance-placement declarations are rejected before data
+resolution. Static alpha mapping declarations likewise validate their domains,
+coefficients and complete tables before reading bound observation values.

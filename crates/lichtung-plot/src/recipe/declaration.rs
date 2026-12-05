@@ -25,6 +25,12 @@ pub enum BindingValueType {
     RecordId,
     /// Explicit estimate availability values.
     EstimateStatus,
+    /// Actual explicitly supplied significance targets.
+    SignificanceTargets,
+    /// Actual explicitly supplied significance marks.
+    SignificanceMarks,
+    /// Actual explicitly supplied facet addresses.
+    FacetCells,
     /// An ordered collection of numeric variables.
     NumericVariables,
 }
@@ -92,6 +98,42 @@ impl BindingRequirement {
     ) -> Result<crate::CategoryValues> {
         resolver
             .key_category(&self.reference)
+            .map_err(|error| self.context(error))
+    }
+
+    pub(crate) fn significance_targets(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<(
+        std::sync::Arc<[crate::elements::SignificanceTarget]>,
+        crate::data::DataSourceInfo,
+    )> {
+        resolver
+            .significance_targets(&self.reference)
+            .map_err(|error| self.context(error))
+    }
+
+    pub(crate) fn significance_marks(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<(
+        std::sync::Arc<[crate::elements::SignificanceMark]>,
+        crate::data::DataSourceInfo,
+    )> {
+        resolver
+            .significance_marks(&self.reference)
+            .map_err(|error| self.context(error))
+    }
+
+    pub(crate) fn facet_cells(
+        &self,
+        resolver: &mut Resolver<'_>,
+    ) -> Result<(
+        std::sync::Arc<[crate::layout::FacetCell]>,
+        crate::data::DataSourceInfo,
+    )> {
+        resolver
+            .facet_cells(&self.reference)
             .map_err(|error| self.context(error))
     }
 

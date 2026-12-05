@@ -93,12 +93,16 @@ impl PyBindingRequirement {
     #[getter]
     fn value_type(&self) -> &'static str {
         use lichtung_plot::recipe::BindingValueType::{
-            Boolean, Category, EstimateStatus, Key, Numeric, NumericVariables, RecordId,
+            Boolean, Category, EstimateStatus, FacetCells, Key, Numeric, NumericVariables,
+            RecordId, SignificanceMarks, SignificanceTargets,
         };
         match self.native.value_type() {
             Numeric => "numeric",
             Category => "category",
             Key => "key",
+            SignificanceTargets => "significance_targets",
+            SignificanceMarks => "significance_marks",
+            FacetCells => "facet_cells",
             Boolean => "boolean",
             RecordId => "record_id",
             EstimateStatus => "estimate_status",

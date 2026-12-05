@@ -1,4 +1,4 @@
-"""Complete Theme declarations use the core's versioned TOML codec."""
+"""Native declarations use the core's versioned TOML codec."""
 
 import pytest
 
@@ -305,3 +305,81 @@ def test_recipe_color_domains_and_supplied_histogram_overlay_preserve_geometry()
     plot = lp.histogram(samples=samples).stat("density").bins(count=5).composite_precomputed_kde(x=kx, y=ky)
     r = plot.get_recipe()
     assert r.build({"values": samples, "kde_x": kx, "kde_y": ky}).render().encode("svg") == plot.render().encode("svg")
+
+@pytest.mark.parametrize("backend", ["pandas", "polars"])
+def test_recipe_preserves_supplied_significance_and_independent_result_domains(tmp_path, backend):
+    import importlib
+    import lichtung_plot as lp
+
+    table = importlib.import_module(backend).DataFrame
+    main = table({"category": ["A", "B", "A", "B"],
+                  "value": [2., 3., 2.5, 3.5],
+                  "site": ["north", "north", "south", "south"]})
+    marks = table({"target": ["A", "B"], "grade": ["hit", "miss"],
+                   "where": ["north", "south"]})
+    pairs = table({"end": ["B"], "p": [0.004], "where": ["north"]})
+    mapping = [("unused", 1.2), ("hit", "*"), ("miss", 0.15)]
+    plot = (lp.bar(main, category="category", estimate="value")
+            .facet_column("site").size(1200, 850)
+            .significance_attached(marks, target="target", marks="grade",
+                                   mapping=mapping, split="where")
+            .significance_pairwise(pairs, left_value="A", right="end",
+                                   marks="p", split="where")
+            .significance_attached(target_value="A", mark="**", facet="south"))
+    path = tmp_path / "results.toml"
+    recipe = plot.recipe(path)
+    assert {binding.name for binding in recipe.bindings()} == {"data", "results", "results_2"}
+    inputs = {"data": main, "results": marks, "results_2": pairs}
+    loaded = Recipe.read(path)
+    loaded.check(inputs)
+    built = loaded.build(inputs)
+    assert built.render().encode("png", scale=1) == plot.render().encode("png", scale=1)
+    annotations = built.get_significance()
+    assert [a.mark for a in annotations] == ["*", 0.15, 0.004, "**"]
+    assert [a.binding_row for a in annotations] == [0, 1, 0, 0]
+    first, supplied = annotations[0].binding.marks.get_categories()
+    assert list(first) == ["hit", "miss"]
+    assert supplied == tuple(mapping)
+    assert list(annotations[0].get_significance_split().get_wrap()) == ["north", "south"]
+    assert annotations[2].binding.get_pairwise()[0].get_fixed().get_category() == "A"
+    assert list(annotations[2].binding.marks.get_p_values()) == [0.004]
+    assert annotations[3].binding.facets.get_fixed().get_single() == "south"
+    replacement = table({"target": ["B"], "grade": ["hit"], "where": ["south"]})
+    changed = loaded.build({**inputs, "results": replacement})
+    assert [a.mark for a in changed.get_significance()] == ["*", 0.004, "**"]
+
+
+def test_recipe_adopts_typed_target_and_facet_sequences(tmp_path):
+    from lichtung_plot.elements import SignificanceTarget
+    from lichtung_plot.layout import FacetCell
+
+    path = tmp_path / "typed.toml"
+    path.write_text("""
+recipe_version="0.3.0"
+[bindings.data]
+[bindings.targets]
+[bindings.marks]
+[bindings.cells]
+[plot]
+kind="bar"
+binding="data"
+facet={column="site",scales="free_x"}
+significance=[{kind="attached_batch", target={values={binding="targets"}}, marks={values={binding="marks"}}, facets={values={binding="cells"}}}]
+[plot.input.estimates]
+category="category"
+value="value"
+""")
+    inputs = {
+        "data": {"category": ["A", "B"], "value": [2., 3.], "site": ["north", "south"]},
+        "targets": [SignificanceTarget.category("A"), SignificanceTarget.category("B")],
+        "marks": ["**", 0.04],
+        "cells": [FacetCell.single("north"), FacetCell.single("south")],
+    }
+    recipe = Recipe.read(path)
+    recipe.check(inputs)
+    plot = recipe.build(inputs)
+    annotations = plot.get_significance()
+    assert list(annotations[0].binding.marks.get_values()) == ["**", 0.04]
+    assert [a.at_target().get_category() for a in annotations] == ["A", "B"]
+    assert [a.facet_cell.get_single() for a in annotations] == ["north", "south"]
+    assert plot.get_recipe().build(inputs).render().encode("svg") == plot.render().encode("svg")

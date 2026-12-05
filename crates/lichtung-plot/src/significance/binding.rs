@@ -57,11 +57,19 @@ pub enum SignificanceFacetInput {
 }
 
 /// An owning batch declaration, shared by its actual generated annotations.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct SignificanceBinding {
     targets: Targets,
     marks: SignificanceMarkInput,
     facets: SignificanceFacetInput,
+    count: usize,
+    pub(crate) direct_sources: [Option<crate::data::DataSourceInfo>; 4],
+}
+
+impl PartialEq for SignificanceBinding {
+    fn eq(&self, other: &Self) -> bool {
+        self.targets == other.targets && self.marks == other.marks && self.facets == other.facets
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +83,45 @@ enum Targets {
 }
 
 impl SignificanceBinding {
+    fn new(
+        targets: Targets,
+        marks: SignificanceMarkInput,
+        facets: SignificanceFacetInput,
+        count: usize,
+    ) -> Self {
+        let direct_target = |target: &SignificanceTargetInput| match target {
+            SignificanceTargetInput::Values(values) => {
+                Some(crate::data::DataSourceInfo::direct(vec![values.len()]))
+            }
+            _ => None,
+        };
+        let (left, right) = match &targets {
+            Targets::Attached(target) => (direct_target(target), None),
+            Targets::Pairwise(left, right) => (direct_target(left), direct_target(right)),
+        };
+        let marks_source = if let SignificanceMarkInput::Values(values) = &marks {
+            Some(crate::data::DataSourceInfo::direct(vec![values.len()]))
+        } else {
+            None
+        };
+        let facet_source = if let SignificanceFacetInput::Values(values) = &facets {
+            Some(crate::data::DataSourceInfo::direct(vec![values.len()]))
+        } else {
+            None
+        };
+        Self {
+            targets,
+            marks,
+            facets,
+            count,
+            direct_sources: [left, right, marks_source, facet_source],
+        }
+    }
+
+    pub(crate) fn row_count(&self) -> usize {
+        self.count
+    }
+
     /// Original target input of an attached result batch.
     pub fn get_attached(&self) -> Option<&SignificanceTargetInput> {
         match &self.targets {
@@ -306,11 +353,12 @@ pub fn significance_attached(
         &[decoded_target.shape(), decoded_marks.shape()],
         decoded_facets.as_ref(),
     )?;
-    let binding = Arc::new(SignificanceBinding {
-        targets: Targets::Attached(target),
+    let binding = Arc::new(SignificanceBinding::new(
+        Targets::Attached(target),
         marks,
         facets,
-    });
+        count,
+    ));
     crate::data::source::collect_source((0..count).map(|row| {
         let mut value = Significance::at(decoded_target.at(row), decoded_marks.at(row));
         if let Some(facets) = &decoded_facets {
@@ -340,11 +388,12 @@ pub fn significance_pairwise(
         ],
         decoded_facets.as_ref(),
     )?;
-    let binding = Arc::new(SignificanceBinding {
-        targets: Targets::Pairwise(left, right),
+    let binding = Arc::new(SignificanceBinding::new(
+        Targets::Pairwise(left, right),
         marks,
         facets,
-    });
+        count,
+    ));
     crate::data::source::collect_source((0..count).map(|row| {
         let mut value = Significance::between(
             decoded_left.at(row),
