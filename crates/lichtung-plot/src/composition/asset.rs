@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::{Error, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 pub(crate) use png::{png_samples, PngSamples};
+pub(super) use resources::parse as parse_svg;
 pub(crate) use svg::raster_svg;
 use svg::SvgAsset;
 
@@ -165,6 +166,34 @@ impl ImageAsset {
 
     pub(super) fn known_empty(&self) -> bool {
         matches!(&*self.0, Asset::Png { metadata, .. } if metadata.coverage == png::Coverage::Empty)
+    }
+
+    pub(super) fn exact_ink(
+        &self,
+        viewport: (f64, f64),
+        object: crate::layout::Rect,
+        clip: crate::layout::Rect,
+        rendering: super::ImageRendering,
+    ) -> Result<crate::layout::InkExtent> {
+        use crate::layout::{InkExtent, Rect};
+        let Some(clip) = object.intersection(clip) else {
+            return Ok(InkExtent::Empty);
+        };
+        match &*self.0 {
+            Asset::Png { bytes, metadata } => match metadata.coverage {
+                png::Coverage::Empty => Ok(InkExtent::Empty),
+                png::Coverage::Full => Ok(InkExtent::Bounds(clip)),
+                png::Coverage::Partial => {
+                    super::ink::png_ink(&png::decode(bytes, false)?, object, clip, rendering)
+                }
+            },
+            Asset::Svg(asset) => {
+                let source = Rect::new(0., 0., viewport.0, viewport.1)?;
+                let local_clip = super::ink::map_rect(clip, object, source)?;
+                let ink = asset.exact_ink(source, local_clip)?;
+                super::ink::map_ink(ink, source, object)
+            }
+        }
     }
 }
 

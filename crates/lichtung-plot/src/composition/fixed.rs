@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use super::asset::{AssetView, Intrinsics};
 use super::ImageAsset;
-use crate::layout::{InkExtent, PositionComponent, Rect};
+use crate::layout::{Anchor, InkExtent, PositionComponent, Rect};
 use crate::{Error, Output, Result};
 
 /// CSS object-fit sizing for a fixed source viewport.
@@ -118,7 +118,7 @@ pub(crate) enum FixedSource {
 }
 
 impl FixedSource {
-    fn intrinsics(&self) -> Intrinsics {
+    pub(super) fn intrinsics(&self) -> Intrinsics {
         match self {
             Self::Image(asset) => asset.intrinsics(),
             Self::Frozen(output) => Intrinsics::sized(output.width(), output.height()),
@@ -246,6 +246,17 @@ impl From<Output> for PanelImage {
 impl From<&Output> for PanelImage {
     fn from(output: &Output) -> Self {
         Self::from(output.clone())
+    }
+}
+
+impl From<super::Composite> for PanelImage {
+    fn from(value: super::Composite) -> Self {
+        Self::from(value.output())
+    }
+}
+impl From<&super::Composite> for PanelImage {
+    fn from(value: &super::Composite) -> Self {
+        Self::from(value.output())
     }
 }
 
@@ -513,6 +524,72 @@ pub(crate) struct PlacedContent {
 }
 
 impl PlacedContent {
+    pub(crate) fn at(
+        source: FixedSource,
+        point: (f64, f64),
+        requested: [Option<f64>; 2],
+        anchor: Anchor,
+        rendering: ImageRendering,
+    ) -> Result<Self> {
+        let intrinsic = source.intrinsics();
+        let missing = || {
+            Error::Data("fixed content needs enough dimensions to determine its source viewport; specify a size or use a box".into())
+        };
+        let size = match requested {
+            [Some(w), Some(h)] => (w, h),
+            [Some(w), None] => (
+                w,
+                intrinsic
+                    .ratio
+                    .map(|ratio| w / ratio)
+                    .or(intrinsic.size[1])
+                    .ok_or_else(missing)?,
+            ),
+            [None, Some(h)] => (
+                intrinsic
+                    .ratio
+                    .map(|ratio| h * ratio)
+                    .or(intrinsic.size[0])
+                    .ok_or_else(missing)?,
+                h,
+            ),
+            [None, None] => intrinsic.complete().ok_or_else(missing)?,
+        };
+        positive_size(size)?;
+        let (viewport, _) = object_sizes(intrinsic, size, ObjectFit::Fill)?;
+        let (x, y) = if let Anchor::Local(x, y) = anchor {
+            (x * size.0 / viewport.0, y * size.1 / viewport.1)
+        } else {
+            anchor.point(Rect::new(0., 0., size.0, size.1)?)?
+        };
+        Self::boxed(
+            source,
+            Rect::new(point.0 - x, point.1 - y, size.0, size.1)?,
+            ObjectFit::Fill,
+            ObjectPosition::top_left(),
+            rendering,
+        )
+    }
+
+    pub(crate) fn exact_ink(&self, clip: Rect) -> Result<InkExtent> {
+        let Some(clip) = self
+            .frame
+            .intersection(clip)
+            .and_then(|clip| self.object.intersection(clip))
+        else {
+            return Ok(InkExtent::Empty);
+        };
+        match &self.source {
+            FixedSource::Image(asset) => {
+                asset.exact_ink(self.viewport, self.object, clip, self.rendering)
+            }
+            FixedSource::Frozen(output) => {
+                let source = Rect::new(0., 0., output.width(), output.height())?;
+                let local_clip = super::ink::map_rect(clip, self.object, source)?;
+                super::ink::map_ink(output.scene().exact_ink(local_clip)?, source, self.object)
+            }
+        }
+    }
     pub(crate) fn boxed(
         source: FixedSource,
         frame: Rect,
@@ -596,9 +673,11 @@ impl PlacedContent {
             }
         }
         if let FixedSource::Frozen(output) = &self.source {
-            if let Ok(report) = output.layout_report() {
-                if report.nodes()[0].ink() == InkExtent::Empty {
-                    return InkExtent::Empty;
+            if output.scene().composition().is_none() {
+                if let Ok(report) = output.layout_report() {
+                    if report.nodes()[0].ink() == InkExtent::Empty {
+                        return InkExtent::Empty;
+                    }
                 }
             }
         }

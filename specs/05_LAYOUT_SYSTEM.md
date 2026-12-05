@@ -919,7 +919,7 @@ sections are stable descendants of their original guide slot.
 ### Fixed grid content
 
 `ImageAsset` owns one local PNG or SVG and its sealed drawing resources.
-Rust accepts a local path, ImageAsset or Output directly, with `PanelImage`
+Rust accepts a local path, ImageAsset, Output or Composite directly, with `PanelImage`
 for placement-specific options. Python passes the same sources to `panel`
 and supplies the optional fixed-image keywords there. Strings and PathLike
 values are paths; encoded memory inputs use the explicit PNG/SVG byte factories.
@@ -986,6 +986,51 @@ rectangle may include space without ink; a conservative bound intersecting a cli
 does not establish a nonempty painted intersection. An empty
 reservation has known empty ink and no paint batch or clip. Unknown painted
 extent is represented separately from known empty.
+
+### Placement and final composition
+
+`Placement` accepts a native Plot (including the two adapter captures), a
+Canvas, native text-panel content, a sealed image, or an existing frozen
+output. Choose one target: a CSS point (`at`), a box, or the complete
+allocation of a reserved slot. `PlacePoint` can use a rectangle anchor,
+offsets, or independent fractional x and y references. `BoxTarget` can
+resolve two corners and absolute CSS-pixel insets.
+
+At-placement dimensions constrain newly prepared native content; fixed
+content uses its intrinsic ratio to infer an omitted dimension. The anchor
+refers to the item's viewport. Box placement gives newly prepared native
+content the actual assigned width and height unless the author explicitly
+selects fixed-source fitting. Existing frozen outputs and images use
+object-fit and object-position. Exact fractional assignments retain their
+CSS dimensions while inward layout allowances use the ordinary quantum.
+
+`compose(base, items)` and the receiver's `compose(items)` use the same
+operation. They freeze any editable base once, resolve targets against its
+actual report, and prepare only new independent items. A closed native
+boundary selects a real adjacent pair in the original emission program.
+Placements at the same boundary retain declaration order. Each item has its
+own viewport and clip; it does not inherit the scientific clip of a nearby
+batch. A flat PNG or SVG base has only its viewport and top-level stacking.
+
+Every chain retains the first base's top-left CSS origin. Expanding a
+viewport translates it in the result, and `base_origin_in_output` records
+that translation. Subsequent placements still use the first origin. Each
+addition retains the outer viewport accepted when it was composed, so
+later expansion cannot uncover previously clipped material. Expansion
+uses proven visible support of the added items after their own clipping.
+Unknown support requires a proof only if it could change the resulting
+extent. The original native layout report remains in its original
+coordinate frame. A Composite used as content elsewhere has its complete
+final viewport.
+
+An editable Canvas may borrow an actual reserved anchor using
+`panel_placement` (Python `panel(Placement(..., slot=...))`). This
+keeps the reservation, grid occupancy and scientific identities unchanged.
+The item is independently prepared at that allocation in the same render,
+under the actual parent's effective theme unless it has an explicit theme.
+Filling or removing the reservation requires the author to resolve the
+remaining placement's target at the next preflight. A final composition
+never supplies the base's theme as an independent item's parent.
 
 ### Root Coordination
 

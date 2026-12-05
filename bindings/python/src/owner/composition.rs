@@ -1,0 +1,408 @@
+//! Composition captures the same native owner snapshots and callback roots as
+//! ordinary Canvas panels. Frozen composites retain no Python callback roots.
+
+use std::path::PathBuf;
+
+use lichtung_plot::{
+    composition::{ComposeOptions, Composite, CompositionSource, ImageAsset, Placement},
+    errors::ErrorContext,
+    layout::{PanelPath, RectRef},
+};
+use pyo3::{
+    exceptions::{PyMemoryError, PyTypeError},
+    prelude::*,
+    types::{PyDict, PyTuple},
+    PyTraverseError, PyVisit,
+};
+
+use super::{canvas::PyCanvasOwner, cleared_owner, NativePlot, PyPlotOwner};
+use crate::{
+    callbacks::{self, clone_roots, CallbackRoots},
+    operation::{self, PyCancelToken},
+    output::{publish_frozen, PyOutput, Terminal},
+    values::{
+        composition::{position as parse_position, PyImageAsset},
+        layout_report::{PyBoundaryRef, PyLayoutReport, PyRectRef},
+        placement::{box_target, parse_anchor, point},
+    },
+};
+
+enum Input {
+    Native(CompositionSource),
+    Path(PathBuf),
+}
+
+struct Captured {
+    input: Input,
+    roots: CallbackRoots,
+    owner: Option<(usize, ErrorContext)>,
+}
+
+impl Captured {
+    fn native(source: impl Into<CompositionSource>) -> Self {
+        Self {
+            input: Input::Native(source.into()),
+            roots: Vec::new(),
+            owner: None,
+        }
+    }
+}
+
+fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
+    if let Ok(asset) = value.extract::<PyRef<'_, PyImageAsset>>() {
+        return Ok(Captured::native(&asset.native));
+    }
+    if let Ok(output) = value.extract::<PyRef<'_, PyOutput>>() {
+        return Ok(Captured::native(&output.native));
+    }
+    if let Ok(composite) = value.extract::<PyRef<'_, PyComposite>>() {
+        return Ok(Captured::native(&composite.native));
+    }
+    let py = value.py();
+    let owners = py.import("lichtung_plot._owners")?;
+    if value.is_instance(&owners.getattr("Plot")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
+        let (native, roots) = owner.try_borrow()?.snapshot(py)?;
+        let context=ErrorContext::new().with_panel(PanelPath::root()).with_element(
+            all_families!(call_configs,native.as_ref(),config => config.native.element_ref(lichtung_plot::elements::LayerSlot::Primary))
+                .map_err(crate::native_error)?
+        );
+        let source = all_families!(call_configs,native.as_ref(),config => CompositionSource::from(&config.native));
+        return Ok(Captured {
+            input: Input::Native(source),
+            roots,
+            owner: Some((owner.as_ptr() as usize, context)),
+        });
+    }
+    if value.is_instance(&owners.getattr("Canvas")?)? {
+        let owner = value.getattr("_owner")?.cast_into::<PyCanvasOwner>()?;
+        let (native, roots) = owner.try_borrow()?.snapshot(py)?;
+        return Ok(Captured {
+            input: Input::Native(native.as_ref().into()),
+            roots,
+            owner: Some((
+                owner.as_ptr() as usize,
+                ErrorContext::new().with_panel(PanelPath::root()),
+            )),
+        });
+    }
+    if value.is_instance_of::<pyo3::types::PyBytes>() {
+        return Err(PyTypeError::new_err(
+            "encoded image bytes require ImageAsset.from_svg_bytes or from_png_bytes",
+        ));
+    }
+    Ok(Captured {
+        input: Input::Path(value.extract::<PathBuf>()?),
+        roots: Vec::new(),
+        owner: None,
+    })
+}
+
+#[pyclass(
+    name = "Placement",
+    module = "lichtung_plot.composition",
+    skip_from_py_object
+)]
+pub(crate) struct PyPlacement {
+    native: Option<Placement>,
+    roots: CallbackRoots,
+}
+
+impl PyPlacement {
+    pub(super) fn snapshot(&self, py: Python<'_>) -> PyResult<(Placement, CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(cleared_owner)?.clone();
+        Ok((native, clone_roots(py, &self.roots)?))
+    }
+}
+
+fn reserved_reference(value: &Bound<'_, PyAny>) -> PyResult<RectRef> {
+    if let Ok(reference) = value.extract::<PyRef<'_, PyRectRef>>() {
+        if reference.native.reservation_anchor().is_none() {
+            return Err(crate::data_error("slot requires a reserved-grid RectRef"));
+        }
+        return Ok(reference.native.clone());
+    }
+    let pair = value.cast::<PyTuple>()?;
+    if pair.len() != 2 {
+        return Err(PyTypeError::new_err("slot requires row and column"));
+    }
+    Ok(RectRef::slot(
+        crate::input::numeric_argument(&pair.get_item(0)?)?,
+        crate::input::numeric_argument(&pair.get_item(1)?)?,
+    ))
+}
+
+#[pymethods]
+impl PyPlacement {
+    #[new]
+    #[pyo3(signature=(asset, *, slot=None, r#box=None, at=None, fit=None, position=None, anchor=None, width=None, height=None, boundary=None, image_rendering=None, cancel=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "independent placement options are public"
+    )]
+    fn new(
+        asset: &Bound<'_, PyAny>,
+        slot: Option<&Bound<'_, PyAny>>,
+        r#box: Option<&Bound<'_, PyAny>>,
+        at: Option<&Bound<'_, PyAny>>,
+        fit: Option<&str>,
+        position: Option<&Bound<'_, PyAny>>,
+        anchor: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<f64>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<f64>,
+        boundary: Option<PyRef<'_, PyBoundaryRef>>,
+        image_rendering: Option<&str>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<Self> {
+        if [slot.is_some(), r#box.is_some(), at.is_some()]
+            .into_iter()
+            .filter(|value| *value)
+            .count()
+            != 1
+        {
+            return Err(PyTypeError::new_err(
+                "placement requires exactly one of slot, box or at",
+            ));
+        }
+        let captured = capture(asset)?;
+        let source = match captured.input {
+            Input::Native(source) => source,
+            Input::Path(path) => callbacks::with_operation(
+                asset.py(),
+                Vec::new(),
+                None,
+                operation::options(cancel),
+                move |options| ImageAsset::from_path_with_operation(path, options),
+            )?
+            .into(),
+        };
+        let mut native = if let Some(slot) = slot {
+            Placement::boxed(source, reserved_reference(slot)?)
+        } else if let Some(frame) = r#box {
+            Placement::boxed(source, box_target(frame)?)
+        } else {
+            Placement::at(source, point(at.expect("one target"))?)
+        }
+        .map_err(crate::native_error)?;
+        if let Some(fit) = fit {
+            native = native.fit(fit.parse().map_err(crate::native_error)?);
+        }
+        if let Some(value) = position {
+            native = native.position(parse_position(value)?);
+        }
+        if let Some(value) = anchor {
+            native = native.anchor(parse_anchor(value)?);
+        }
+        if let Some(width) = width {
+            native = native.width(width);
+        }
+        if let Some(height) = height {
+            native = native.height(height);
+        }
+        if let Some(boundary) = boundary {
+            native = native.at_boundary(boundary.native.clone());
+        }
+        if let Some(rendering) = image_rendering {
+            native = native.image_rendering(rendering.parse().map_err(crate::native_error)?);
+        }
+        native.validate().map_err(crate::native_error)?;
+        Ok(Self {
+            native: Some(native),
+            roots: captured.roots,
+        })
+    }
+
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal needs its owned visit"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(slf: &Bound<'_, Self>) -> PyResult<()> {
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            (owner.native.take(), std::mem::take(&mut owner.roots))
+        };
+        drop(retired);
+        Ok(())
+    }
+}
+
+#[pyfunction(name="_compose", signature=(base,items,*,expand_canvas=false,cancel=None))]
+fn compose_native(
+    base: &Bound<'_, PyAny>,
+    items: &Bound<'_, PyAny>,
+    expand_canvas: bool,
+    cancel: Option<PyRef<'_, PyCancelToken>>,
+) -> PyResult<PyComposite> {
+    let objects: Vec<Py<PyPlacement>> = callbacks::sequence_with_messages(
+        items,
+        "composition items require Placement values",
+        "composition items require an ordered sequence of Placement values",
+    )?;
+    let captured = capture(base)?;
+    let mut pins = captured.roots;
+    let mut placements = Vec::new();
+    placements
+        .try_reserve(objects.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    for object in objects {
+        let (native, mut roots) = object.try_borrow(base.py())?.snapshot(base.py())?;
+        pins.try_reserve(roots.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        pins.append(&mut roots);
+        placements.push(native);
+    }
+    let options = ComposeOptions { expand_canvas };
+    callbacks::with_operation(
+        base.py(),
+        pins,
+        captured.owner,
+        operation::options(cancel),
+        move |operation| match captured.input {
+            Input::Native(source) => {
+                Composite::with_operation(source, placements, options, operation)
+            }
+            Input::Path(path) => Composite::with_operation(path, placements, options, operation),
+        },
+    )
+    .map(|native| PyComposite { native })
+}
+
+// All receiver forms use the same public argument normalization as compose().
+pub(crate) fn compose_receiver(
+    base: &Bound<'_, PyAny>,
+    asset: &Bound<'_, PyAny>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyComposite>> {
+    Ok(base
+        .py()
+        .import("lichtung_plot.composition")?
+        .getattr("compose")?
+        .call((base, asset), kwargs)?
+        .cast_into::<PyComposite>()?
+        .unbind())
+}
+
+#[pyclass(
+    frozen,
+    name = "Composite",
+    module = "lichtung_plot.composition",
+    skip_from_py_object
+)]
+pub(crate) struct PyComposite {
+    pub(crate) native: Composite,
+}
+
+#[pymethods]
+impl PyComposite {
+    #[getter]
+    fn width(&self) -> f64 {
+        self.native.width()
+    }
+    #[getter]
+    fn height(&self) -> f64 {
+        self.native.height()
+    }
+    #[getter]
+    fn base_origin_in_output(&self) -> (f64, f64) {
+        self.native.base_origin_in_output()
+    }
+    #[getter]
+    fn output(&self) -> PyOutput {
+        PyOutput::new(self.native.output().clone())
+    }
+
+    fn layout_report(&self) -> PyResult<PyLayoutReport> {
+        Ok(PyLayoutReport {
+            native: self
+                .native
+                .layout_report()
+                .map_err(crate::native_error)?
+                .clone(),
+        })
+    }
+
+    #[pyo3(signature=(asset, **kwargs))]
+    fn compose(
+        slf: &Bound<'_, Self>,
+        asset: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Py<Self>> {
+        compose_receiver(slf.as_any(), asset, kwargs)
+    }
+
+    #[pyo3(signature=(path,*,preserve_text=false,cancel=None))]
+    fn svg(
+        &self,
+        path: &Bound<'_, PyAny>,
+        preserve_text: bool,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        publish_frozen(
+            path.py(),
+            path,
+            self.native.output(),
+            Terminal::Svg { preserve_text },
+            operation::options(cancel),
+        )
+    }
+
+    #[pyo3(signature=(path,*,dpi=None,width=None,height=None,scale=None,compression="balanced",cancel=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "independent output options are public"
+    )]
+    fn png(
+        &self,
+        path: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] dpi: Option<f64>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<u32>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<u32>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] scale: Option<f64>,
+        compression: &str,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        let terminal = Terminal::png_with_default(
+            dpi,
+            width,
+            height,
+            scale,
+            compression,
+            self.native.default_png_sizing(),
+        )?;
+        publish_frozen(
+            path.py(),
+            path,
+            self.native.output(),
+            terminal,
+            operation::options(cancel),
+        )
+    }
+
+    #[pyo3(signature=(path,*,cancel=None))]
+    fn png_preview(
+        &self,
+        path: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<PyOutput> {
+        publish_frozen(
+            path.py(),
+            path,
+            self.native.output(),
+            Terminal::preview(),
+            operation::options(cancel),
+        )
+    }
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyPlacement>()?;
+    module.add_class::<PyComposite>()?;
+    module.add_function(wrap_pyfunction!(compose_native, module)?)
+}

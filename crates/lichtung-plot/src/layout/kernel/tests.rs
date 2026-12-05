@@ -39,10 +39,7 @@ fn exact_root_prepares_measures_and_finalizes_once_with_assigned_dimensions() {
     let payload = Box::new(17_u8);
     let measured_address = Cell::new(std::ptr::null::<u8>());
     let root = plan_root(
-        RootRequest::ExactSize {
-            width: 317,
-            height: 211,
-        },
+        RootRequest::size(317., 211.),
         |_| {
             prepares.set(prepares.get() + 1);
             Ok(23)
@@ -82,10 +79,7 @@ fn feedback_cycles_exhaustion_and_unchanged_misses_never_finalize() {
         let address = ComponentAddress::root();
         let mut calls = 0;
         let result = plan_root(
-            RootRequest::ExactSize {
-                width: 100,
-                height: 100,
-            },
+            RootRequest::size(100., 100.),
             |_| Ok(()),
             |(), assigned, round| {
                 calls += 1;
@@ -173,7 +167,7 @@ fn automatic_axis_allocation_retains_only_the_measured_horizontal_band() {
 fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
     for request in [
         RootRequest::Natural,
-        RootRequest::ExactWidth(300),
+        RootRequest::width(300.),
         RootRequest::MaxWidth(301),
     ] {
         let width = request.exact_width();
@@ -203,16 +197,13 @@ fn content_roots_choose_width_once_and_freeze_eighth_round_content_height() {
                 Ok(MeasuredLayout::new(size, calls))
             },
             |(), assigned, plan, _| {
-                assert_eq!(assigned.dimensions()?, (f64::from(selected), 107.0));
+                assert_eq!(assigned.dimensions()?, (selected, 107.0));
                 Ok(plan)
             },
         )
         .unwrap();
         assert_eq!(calls, 8);
         assert_eq!(*root.plan(), 8);
-        assert_eq!(
-            root.size().dimensions().unwrap(),
-            (f64::from(selected), 107.0)
-        );
+        assert_eq!(root.size().dimensions().unwrap(), (selected, 107.0));
     }
 }

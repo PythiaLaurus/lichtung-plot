@@ -582,14 +582,26 @@ fn reservation_error(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RootRequest {
     Natural,
-    ExactWidth(u32),
+    ExactWidth(u64),
     MaxWidth(u32),
-    ExactSize { width: u32, height: u32 },
-    Physical(RootSize),
+    ExactHeight(u64),
+    ExactSize(RootSize),
 }
 
 impl RootRequest {
-    pub(crate) fn select_width(self, preference: f64) -> Result<u32, Error> {
+    pub(crate) const fn width(width: f64) -> Self {
+        Self::ExactWidth(width.to_bits())
+    }
+
+    pub(crate) fn height(height: f64) -> Self {
+        Self::ExactHeight(height.to_bits())
+    }
+
+    pub(crate) const fn size(width: f64, height: f64) -> Self {
+        Self::ExactSize(RootSize::css(width, height))
+    }
+
+    pub(crate) fn select_width(self, preference: f64) -> Result<f64, Error> {
         self.validate()?;
         if let Some(width) = self.exact_width() {
             return Ok(width);
@@ -599,27 +611,36 @@ impl RootRequest {
                 "natural root width preference must be finite and positive".into(),
             ));
         }
-        root_dimension(match self {
+        Ok(f64::from(root_dimension(match self {
             Self::MaxWidth(maximum) => preference.min(f64::from(maximum)),
             _ => preference,
-        })
+        })?))
     }
-    pub(crate) const fn exact_width(self) -> Option<u32> {
+
+    pub(crate) fn exact_width(self) -> Option<f64> {
         match self {
-            Self::Natural | Self::MaxWidth(_) | Self::Physical(_) => None,
-            Self::ExactWidth(width) | Self::ExactSize { width, .. } => Some(width),
+            Self::ExactWidth(width) => Some(f64::from_bits(width)),
+            Self::ExactSize(size) => size.dimensions().ok().map(|size| size.0),
+            _ => None,
         }
     }
-    pub(crate) fn exact_size(self) -> Option<RootSize> {
+
+    pub(crate) const fn exact_height(self) -> Option<f64> {
         match self {
-            Self::ExactSize { width, height } => Some(RootSize::new(width, height)),
-            Self::Physical(size) => Some(size),
+            Self::ExactHeight(height) => Some(f64::from_bits(height)),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn exact_size(self) -> Option<RootSize> {
+        match self {
+            Self::ExactSize(size) => Some(size),
             _ => None,
         }
     }
 
     pub(crate) const fn automatic_height(self) -> bool {
-        !matches!(self, Self::ExactSize { .. } | Self::Physical(_))
+        !matches!(self, Self::ExactSize(_) | Self::ExactHeight(_))
     }
 
     #[cfg(test)]
@@ -639,10 +660,15 @@ impl RootRequest {
     fn validate(self) -> Result<(), Error> {
         if let Some(size) = self.exact_size() {
             size.dimensions()?;
-        } else if self.exact_width() == Some(0) || matches!(self, Self::MaxWidth(0)) {
-            return Err(Error::Render(
-                "layout root dimensions must be finite and positive".into(),
-            ));
+        } else {
+            let width = self.exact_width().unwrap_or(1.);
+            let height = self.exact_height().unwrap_or(1.);
+            RootSize::new(width, height).dimensions()?;
+            if matches!(self, Self::MaxWidth(0)) {
+                return Err(Error::Render(
+                    "layout maximum width must be positive".into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -660,12 +686,11 @@ impl RootRequest {
                     "measured root dimensions do not match the exact assignment".into(),
                 ));
             }
-        } else if width.fract() != 0.0
-            || height.fract() != 0.0
-            || self
-                .exact_width()
-                .is_some_and(|exact| width.to_bits() != f64::from(exact).to_bits())
-        {
+        } else if self.exact_width().map_or(width.fract() != 0., |exact| {
+            width.to_bits() != exact.to_bits()
+        }) || self.exact_height().map_or(height.fract() != 0., |exact| {
+            height.to_bits() != exact.to_bits()
+        }) {
             return Err(Error::Render(
                 "measured root dimensions do not match the sizing request".into(),
             ));
@@ -673,7 +698,6 @@ impl RootRequest {
         Ok(())
     }
 }
-
 pub(crate) struct MeasuredLayout<Plan> {
     size: RootSize,
     plan: Plan,
@@ -805,14 +829,16 @@ pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
             round.observe_number(width)?;
             round.observe_number(height)?;
         } else if let Some(width) = assigned.exact_width() {
-            round.observe_number(f64::from(width))?;
+            round.observe_number(width)?;
         }
         let result = measure(&prepared, assigned, &mut round)?;
         assigned.validate_size(result.size)?;
         request.validate_size(result.size)?;
         // Automatic width is chosen by initial bottom-up composition exactly once.
         if assigned.automatic_height() {
-            assigned = RootRequest::ExactWidth(root_dimension(result.size.dimensions()?.0)?);
+            assigned = RootRequest::width(result.size.dimensions()?.0);
+        } else if assigned.exact_height().is_some() {
+            assigned = RootRequest::ExactSize(result.size);
         }
         let state = round.finish();
         if let Some(error) = state.terminal_error() {

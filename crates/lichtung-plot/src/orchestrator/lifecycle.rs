@@ -106,7 +106,7 @@ fn render_scene_captured(
             RootSource::Canvas(_) => "prepared canvas scene replay",
         },
     )?;
-    let scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?
+    let mut scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?
         .with_layout_report(
             frozen
                 .plan()
@@ -114,6 +114,23 @@ fn render_scene_captured(
                 .clone()
                 .expect("native accepted layout"),
         );
+    if let RootSource::Canvas(canvas) = source {
+        if !canvas.slot_placements().is_empty() {
+            let theme = canvas.get_theme().or(canvas.get_default_theme());
+            let publication;
+            let theme = if let Some(theme) = theme {
+                theme
+            } else {
+                publication = crate::Theme::publication();
+                &publication
+            };
+            scene = crate::composition::append_slot_placements(
+                crate::Output::new(scene),
+                canvas.slot_placements(),
+                theme,
+            )?;
+        }
+    }
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok((scene, results))
 }
@@ -421,12 +438,8 @@ pub(crate) fn with_prepared_plot_for_test<T>(
     let mut visit = Some(visit);
     let mut result = None;
     let sizing = match source.description().sizing_request() {
-        exact @ (crate::layout::RootRequest::ExactSize { .. }
-        | crate::layout::RootRequest::Physical(_)) => exact,
-        _ => crate::layout::RootRequest::ExactSize {
-            width: 1,
-            height: 1,
-        },
+        exact @ crate::layout::RootRequest::ExactSize(_) => exact,
+        _ => crate::layout::RootRequest::size(1., 1.),
     };
     crate::layout::plan_root(
         sizing,

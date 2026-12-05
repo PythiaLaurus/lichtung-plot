@@ -704,7 +704,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// ```
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
-        self.description.root_size = crate::layout::RootRequest::ExactWidth(width);
+        self.description.root_size = crate::layout::RootRequest::width(width as f64);
         self
     }
 
@@ -733,7 +733,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Final canonical dimensions are available on [`crate::Output`].
     #[must_use]
     pub const fn size(mut self, width: u32, height: u32) -> Self {
-        self.description.root_size = crate::layout::RootRequest::ExactSize { width, height };
+        self.description.root_size = crate::layout::RootRequest::size(width as f64, height as f64);
         self
     }
 
@@ -747,7 +747,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         height: f64,
         unit: crate::layout::SizeUnit,
     ) -> crate::Result<Self> {
-        self.description.root_size = crate::layout::RootRequest::Physical(
+        self.description.root_size = crate::layout::RootRequest::ExactSize(
             crate::layout::RootSize::with_unit(width, height, unit)?,
         );
         Ok(self)

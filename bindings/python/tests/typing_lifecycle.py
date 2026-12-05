@@ -2,9 +2,10 @@
 
 from typing_extensions import assert_type
 
-from lichtung_plot import Canvas, Output, Theme, scatter
+from lichtung_plot import Canvas, Output, Theme, compose, scatter
+from lichtung_plot.composition import Composite, ImageAsset, Placement
 from lichtung_plot.plots import Scatter
-from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, Rect, RectRef
+from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, PlacePoint, Rect, RectRef
 
 
 def owner_contract(destination: str) -> None:
@@ -45,6 +46,18 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.size(8, 6, unit="in"), Scatter)
     assert_type(output.svg(destination, preserve_text=True), Output)
     assert_type(output.png(destination, dpi=192, compression="high"), Output)
+    asset = ImageAsset.from_path("logo.svg")
+    placement = Placement(asset, slot=(0, 1))
+    assert_type(canvas.panel(placement), Canvas)
+    assert_type(canvas.compose(placement), Composite)
+    point = PlacePoint.on(RectRef.viewport(), "top_left")
+    composite = compose(output, asset=plot, at=point)
+    assert_type(composite, Composite)
+    assert_type(composite.output, Output)
+    assert_type(composite.base_origin_in_output, tuple[float, float])
+    assert_type(canvas.panel(0, 1, composite), Canvas)
+    assert_type(output.compose([Placement(asset, at=point)]), Composite)
+    assert_type(plot.compose(asset, at=(0., 0.)), Composite)
 
     # Scatter must not inherit setters for another scientific capability.
     plot.line_alpha(None)  # type: ignore[attr-defined]

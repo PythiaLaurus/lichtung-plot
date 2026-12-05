@@ -23,6 +23,10 @@ from ._native import (
     Insets,
     GridGap,
     PositionComponent,
+    Anchor,
+    BoxTarget,
+    PlacePoint,
+    RectAxisPosition,
 )
 
 class MarginalRegion(_Enum):
@@ -84,6 +88,10 @@ __all__ = [
     "PanelSlot",
     "Rect",
     "RectRef",
+    "Anchor",
+    "BoxTarget",
+    "PlacePoint",
+    "RectAxisPosition",
     "InkExtent",
     "LayoutNode",
     "GridCellReport",

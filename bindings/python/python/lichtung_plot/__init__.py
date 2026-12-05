@@ -2,6 +2,7 @@
 
 from . import coordinates as coordinates
 from . import composition as composition
+from .composition import compose
 from . import data as data
 from . import elements as elements
 from . import errors as errors
@@ -75,6 +76,7 @@ __all__ = [
     "cols",
     "coordinates",
     "composition",
+    "compose",
     "data",
     "density",
     "dumbbell",

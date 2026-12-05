@@ -6,7 +6,7 @@ use lichtung_plot::{
 };
 use std::io::Cursor;
 
-fn rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+pub(super) fn rgba_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, width, height);
     encoder.set_color(png::ColorType::Rgba);
@@ -32,7 +32,7 @@ fn frame(output: &Output) -> Rect {
     frame.allocated()
 }
 
-fn rgba_preview(output: &Output, directory: &std::path::Path) -> (u32, Vec<u8>) {
+pub(super) fn rgba_preview(output: &Output, directory: &std::path::Path) -> (u32, Vec<u8>) {
     let path = directory.join("preview.png");
     output.png_preview(&path).unwrap();
     let bytes = std::fs::read(path).unwrap();
@@ -47,7 +47,7 @@ fn rgba_preview(output: &Output, directory: &std::path::Path) -> (u32, Vec<u8>) 
     clippy::cast_sign_loss,
     reason = "test samples lie inside the small assigned frame"
 )]
-fn sample((width, pixels): &(u32, Vec<u8>), x: f64, y: f64) -> [u8; 4] {
+pub(super) fn sample((width, pixels): &(u32, Vec<u8>), x: f64, y: f64) -> [u8; 4] {
     let offset = ((y as usize) * *width as usize + x as usize) * 4;
     pixels[offset..offset + 4].try_into().unwrap()
 }

@@ -1,13 +1,76 @@
-"""Local image resources and fixed-source placement values."""
+"""Local resources, fixed placement and immutable final composition."""
 
-from typing import Literal as _Literal, TypeAlias as _TypeAlias
+from __future__ import annotations as _annotations
 
-from ._native import ImageAsset, ImageFontSubstitution, ObjectPosition
-from .layout import PositionComponent as _PositionComponent
+from collections.abc import Sequence as _Sequence
+from os import PathLike as _PathLike
+from typing import Literal as _Literal, TypeAlias as _TypeAlias, TYPE_CHECKING as _TYPE_CHECKING
+
+from ._native import (
+    Composite, ImageAsset, ImageFontSubstitution, ObjectPosition, Placement,
+    Output as _Output, _compose as _compose_native,
+)
+from .layout import (
+    Anchor as _Anchor, BoxTarget as _BoxTarget, BoundaryRef as _BoundaryRef,
+    PlacePoint as _PlacePoint, PositionComponent as _PositionComponent,
+    Rect as _Rect, RectRef as _RectRef,
+)
+from .operation import CancelToken as _CancelToken
 
 ObjectFit: _TypeAlias = _Literal["contain", "cover", "fill", "none", "scale-down"]
 ImageRendering: _TypeAlias = _Literal["auto", "crisp-edges"]
 PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | float, _PositionComponent | float]
+
+if _TYPE_CHECKING:
+    from ._owners import Canvas as _Canvas, Plot as _Plot
+    _Source: _TypeAlias = _Canvas | _Plot | _Output | Composite | ImageAsset | str | _PathLike[str] | _PathLike[bytes]
+    _CompositionInput: _TypeAlias = _Source | Placement | _Sequence[Placement]
+
+_Slot: _TypeAlias = tuple[int, int] | _RectRef
+_Box: _TypeAlias = _Rect | _RectRef | _BoxTarget | tuple[float, float, float, float]
+_Point: _TypeAlias = _PlacePoint | tuple[float, float]
+_AnchorInput: _TypeAlias = _Anchor | str
+
+
+def compose(
+    base: _Source,
+    asset: _CompositionInput,
+    *,
+    slot: _Slot | None = None,
+    box: _Box | None = None,
+    at: _Point | None = None,
+    fit: ObjectFit | None = None,
+    position: PositionInput | None = None,
+    anchor: _AnchorInput | None = None,
+    width: float | None = None,
+    height: float | None = None,
+    boundary: _BoundaryRef | None = None,
+    image_rendering: ImageRendering | None = None,
+    expand_canvas: bool = False,
+    cancel: _CancelToken | None = None,
+) -> Composite:
+    """Freeze ordered placements in the first base's CSS-pixel coordinate frame."""
+    single_options = (slot, box, at, fit, position, anchor, width, height,
+                      boundary, image_rendering)
+    items: _Sequence[Placement]
+    if isinstance(asset, Placement):
+        items = (asset,)
+    elif isinstance(asset, _Sequence) and not isinstance(asset, (str, bytes)):
+        if not all(isinstance(item, Placement) for item in asset):
+            raise TypeError("composition items must be Placement values")
+        items = asset
+    else:
+        return _compose_native(
+            base, [Placement(asset, slot=slot, box=box, at=at, fit=fit,
+                             position=position, anchor=anchor, width=width,
+                             height=height, boundary=boundary,
+                             image_rendering=image_rendering, cancel=cancel)],
+            expand_canvas=expand_canvas, cancel=cancel,
+        )
+    if any(option is not None for option in single_options):
+        raise TypeError("a Placement or sequence already specifies its placement options")
+    return _compose_native(base, items, expand_canvas=expand_canvas, cancel=cancel)
+
 
 __all__ = [
     "ImageAsset",
@@ -16,4 +79,7 @@ __all__ = [
     "ObjectFit",
     "ImageRendering",
     "PositionInput",
+    "Placement",
+    "Composite",
+    "compose",
 ]

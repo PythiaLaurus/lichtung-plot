@@ -182,10 +182,16 @@ pub(crate) struct RootSize {
 
 impl RootSize {
     pub(crate) fn new(width: impl Into<f64>, height: impl Into<f64>) -> Self {
-        let viewport = [width.into(), height.into()];
+        Self::css(width.into(), height.into())
+    }
+
+    pub(crate) const fn css(width: f64, height: f64) -> Self {
         Self {
-            viewport: viewport.map(f64::to_bits),
-            budget: viewport.map(|value| ((value * 1024.0).floor() / 1024.0).to_bits()),
+            viewport: [width.to_bits(), height.to_bits()],
+            budget: [
+                ((width * 1024.0).floor() / 1024.0).to_bits(),
+                ((height * 1024.0).floor() / 1024.0).to_bits(),
+            ],
             physical: None,
         }
     }

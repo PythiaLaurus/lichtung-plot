@@ -112,3 +112,39 @@ cover 配合 bottom 保持 320×240，只裁去顶部 60 像素。
 外来 SVG 文字实际选用的替代字体可通过
 `out.image_font_substitutions()` 读回。某一设备确实不能忠实转换的色彩或效果，
 在请求该输出时报告。
+
+### 定稿合成
+
+基图只需定稿一次；将独立准备的内容放入预留框，或在真实闭合绘制间隙中插入。
+
+```python
+from lichtung_plot import compose
+from lichtung_plot.composition import Placement
+from lichtung_plot.layout import PlacePoint, RectRef
+
+page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "overview")
+page.reserve(0, 1, min_width=320, min_height=240)
+out = page.render()
+comp = compose(out, [
+    Placement(photo, slot=(0, 1)),
+    Placement("logo.png", at=PlacePoint.on(
+        RectRef.plot_area("overview"), "top_right"
+    ), anchor="top_right", width=64),
+])
+comp.svg("plate")
+```
+
+Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
+`composition::compose(&out, items)?`。Python 单项也可写
+`out.compose(photo, slot=(0,1))`。默认保留原始完整画幅；
+`expand_canvas=True` 按新增可见墨迹扩边。例如在 (-20,-10) 放置不透明
+20×10 图片，原图左上变为新输出中的 (20,10)。后续每次放置仍以链首原图为原点，
+用 `base_origin_in_output` 读取两坐标框之间的平移；原布局报告保持不变。
+
+已有 Composite 可直接作为 Canvas 固定内容。若要在可编辑版面借预留框浮放，
+用 `page.panel(Placement(photo, slot=(0,1)))`（Rust `panel_placement`），
+它不会填入该槽。定稿合成中新加入的独立 Plot 不继承定稿基图主题，编辑期借框
+则遵守正常 Canvas 主题继承。
+
+Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1×，原生基图为
+300 DPI。`comp.output` 直接取完整定稿 Output，其自身 PNG 默认值为 300 DPI。

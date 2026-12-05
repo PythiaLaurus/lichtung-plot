@@ -2,6 +2,7 @@
 
 use std::fmt::{self, Write as _};
 use std::ops::Range;
+mod composition;
 
 use crate::theme::{color_from_rgb, Color};
 use crate::Error;
@@ -493,6 +494,7 @@ impl FinalizedSvgOutput {
 
 pub(crate) enum SvgOutlinePlan {
     Ready(SvgOutlineSource),
+    Composed(crate::composition::FrozenComposition),
     #[cfg(test)]
     Failed(String),
 }
@@ -501,6 +503,7 @@ impl SvgOutlinePlan {
     pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
         let source = match self {
             Self::Ready(source) => source,
+            Self::Composed(plan) => return plan.validate_preserve_text(),
             #[cfg(test)]
             Self::Failed(_) => return Ok(()),
         };
@@ -518,6 +521,7 @@ impl SvgOutlinePlan {
     ) {
         let source = match self {
             Self::Ready(source) => source,
+            Self::Composed(plan) => return plan.font_substitutions(output),
             #[cfg(test)]
             Self::Failed(_) => return,
         };
@@ -575,6 +579,7 @@ impl SvgOutlinePlan {
     fn emit<S: SvgSink>(&self, output: &mut S, size: crate::layout::RootSize) -> Result<(), Error> {
         let source = match self {
             Self::Ready(source) => source,
+            Self::Composed(plan) => return composition::emit_composition(output, size, plan, true),
             #[cfg(test)]
             Self::Failed(error) => return Err(Error::Render(error.clone().into())),
         };
@@ -594,6 +599,7 @@ impl SvgOutlinePlan {
             ReplacementBuffer::Grid,
             &source.replacements,
             source.fonts.as_deref(),
+            0..source.grid.len(),
             output,
         )?;
         apply_replacements(
@@ -601,6 +607,7 @@ impl SvgOutlinePlan {
             ReplacementBuffer::Body,
             &source.replacements,
             source.fonts.as_deref(),
+            0..source.body.len(),
             output,
         )?;
         let _ = output.write_str("</svg>\n");
@@ -610,6 +617,7 @@ impl SvgOutlinePlan {
     pub(crate) fn replacement_count(&self) -> usize {
         match self {
             Self::Ready(source) => source.replacements.len(),
+            Self::Composed(plan) => plan.placements.len(),
             #[cfg(test)]
             Self::Failed(_) => 0,
         }
@@ -2156,16 +2164,20 @@ fn apply_replacements<S: SvgSink>(
     buffer: ReplacementBuffer,
     replacements: &[SvgReplacement],
     fonts: Option<&FrozenFontRegistry>,
+    range: Range<usize>,
     outlined: &mut S,
 ) -> Result<(), Error> {
-    let mut cursor = 0_usize;
+    let mut cursor = range.start;
     for replacement in replacements
         .iter()
         .filter(|replacement| replacement.buffer == buffer)
+        .filter(|replacement| {
+            replacement.range.start < range.end && replacement.range.end > range.start
+        })
     {
         if replacement.range.start < cursor
             || replacement.range.end < replacement.range.start
-            || replacement.range.end > source.len()
+            || replacement.range.end > range.end
         {
             return Err(Error::Render(
                 "planned SVG text replacement ranges are invalid".into(),
@@ -2190,7 +2202,7 @@ fn apply_replacements<S: SvgSink>(
         }
         cursor = replacement.range.end;
     }
-    let _ = outlined.write_str(&source[cursor..]);
+    let _ = outlined.write_str(&source[cursor..range.end]);
     outlined.check()
 }
 
@@ -2200,22 +2212,32 @@ pub(crate) fn emit_fixed_content<S: SvgSink>(
     index: usize,
     outline: bool,
 ) -> Result<(), Error> {
+    emit_fixed_scoped(
+        output,
+        content,
+        &format!("__lichtung_fixed_{index}"),
+        &format!("__lichtung_panel_{index}_"),
+        outline,
+    )
+}
+
+fn emit_fixed_scoped<S: SvgSink>(
+    output: &mut S,
+    content: &crate::composition::PlacedContent,
+    image_id: &str,
+    namespace: &str,
+    outline: bool,
+) -> Result<(), Error> {
     let frame = content.frame;
     let object = content.object;
     let (left, top, width, height) = (frame.left(), frame.top(), frame.width(), frame.height());
     let _ = writeln!(output, "<svg x=\"{left}\" y=\"{top}\" width=\"{width}\" height=\"{height}\" viewBox=\"{left} {top} {width} {height}\" overflow=\"hidden\">");
     if let Some(native) = content.native_output() {
-        emit_native_fragment(
-            output,
-            native,
-            object,
-            &format!("__lichtung_panel_{index}_"),
-            outline,
-        )?;
+        emit_native_fragment(output, native, object, namespace, outline)?;
     } else {
         let href = content.href(outline)?;
         let _ = writeln!(output,
-            "<image id=\"__lichtung_fixed_{index}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{}\" href=\"{href}\"/>",
+            "<image id=\"{image_id}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{}\" href=\"{href}\"/>",
             object.left(), object.top(), object.width(), object.height(), content.rendering.svg());
     }
     let _ = writeln!(output, "</svg>");
@@ -2352,10 +2374,7 @@ mod tests {
         SVG_END_CALLS.with(|calls| calls.set(0));
         crate::orchestrator::measurements::start();
         let result = crate::layout::plan_root(
-            crate::layout::RootRequest::ExactSize {
-                width: 100,
-                height: 100,
-            },
+            crate::layout::RootRequest::size(100., 100.),
             |stage| {
                 let text = crate::text::TextService::default();
                 let mut presence = stage.reserve_scalar_presence_map()?;

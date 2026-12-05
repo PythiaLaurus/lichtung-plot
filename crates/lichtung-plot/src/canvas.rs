@@ -280,6 +280,7 @@ pub struct Canvas {
     rows: usize,
     columns: usize,
     placements: Arc<placement::Placements>,
+    slot_placements: Arc<Vec<crate::composition::Placement>>,
     theme: Option<Arc<Theme>>,
     default_theme: Option<Arc<Theme>>,
     legend_policy: CanvasLegendPolicy,
@@ -345,6 +346,7 @@ impl Canvas {
             guide_text_layouts: [None, None, None],
             columns,
             placements: Arc::new(placement::Placements::new(rows, columns)?),
+            slot_placements: Arc::new(Vec::new()),
             theme: None,
             default_theme: Theme::captured_default(),
             legend_policy: CanvasLegendPolicy::PerPlot,
@@ -513,6 +515,43 @@ impl Canvas {
         let slot = slot.try_into().map_err(Into::into)?;
         Arc::make_mut(&mut self.placements).reserve(row, column, slot)?;
         Ok(self)
+    }
+
+    /// Add a floating placement borrowing an actual reserved slot. It retains
+    /// the reservation's full footprint and leaves grid occupancy unchanged.
+    pub fn panel_placement(
+        mut self,
+        placement: crate::composition::Placement,
+    ) -> Result<Self, Error> {
+        self.place_panel_placement(placement)?;
+        Ok(self)
+    }
+
+    /// Borrowed, failure-safe registration of a floating reserved-slot item.
+    pub fn place_panel_placement(
+        &mut self,
+        placement: crate::composition::Placement,
+    ) -> Result<(), Error> {
+        let (row, column) = placement.slot_borrow()?;
+        if row >= self.rows
+            || column >= self.columns
+            || self
+                .placements
+                .reservation(row * self.columns + column)
+                .is_none()
+        {
+            return Err(Error::Data(
+                format!("Canvas cell ({row}, {column}) is not an actual reserved anchor").into(),
+            ));
+        }
+        let items = Arc::make_mut(&mut self.slot_placements);
+        crate::data::source::reserve_source(items, 1)?;
+        items.push(placement);
+        Ok(())
+    }
+
+    pub(crate) fn slot_placements(&self) -> &[crate::composition::Placement] {
+        &self.slot_placements
     }
 
     /// Fill the entire footprint of a named empty slot.
@@ -798,7 +837,7 @@ impl Canvas {
     /// Zero is rejected during preflight, without a setter panic.
     #[must_use]
     pub const fn width(mut self, width: u32) -> Self {
-        self.root_size = crate::layout::RootRequest::ExactWidth(width);
+        self.root_size = crate::layout::RootRequest::width(width as f64);
         self
     }
 
@@ -820,7 +859,7 @@ impl Canvas {
     /// Embedded Plots do not contribute standalone sizing requests.
     #[must_use]
     pub const fn size(mut self, width: u32, height: u32) -> Self {
-        self.root_size = crate::layout::RootRequest::ExactSize { width, height };
+        self.root_size = crate::layout::RootRequest::size(width as f64, height as f64);
         self
     }
 
@@ -834,7 +873,7 @@ impl Canvas {
         height: f64,
         unit: crate::layout::SizeUnit,
     ) -> crate::Result<Self> {
-        self.root_size = crate::layout::RootRequest::Physical(crate::layout::RootSize::with_unit(
+        self.root_size = crate::layout::RootRequest::ExactSize(crate::layout::RootSize::with_unit(
             width, height, unit,
         )?);
         Ok(self)
@@ -946,7 +985,13 @@ impl Canvas {
         &self,
         options: &crate::operation::OperationOptions,
     ) -> Result<(), Error> {
-        crate::operation::run(options, || self.preflight_plan().map(drop))
+        crate::operation::run(options, || {
+            if self.slot_placements.is_empty() {
+                self.preflight_plan().map(drop)
+            } else {
+                self.freeze().map(drop)
+            }
+        })
     }
 
     /// Prepare this configuration and read its accepted native layout.
@@ -960,6 +1005,9 @@ impl Canvas {
         options: &crate::operation::OperationOptions,
     ) -> Result<crate::layout::LayoutReport, Error> {
         crate::operation::run(options, || {
+            if !self.slot_placements.is_empty() {
+                return Ok(self.freeze()?.layout_report()?.clone());
+            }
             Ok(self
                 .preflight_plan()?
                 .plan()
@@ -1720,6 +1768,10 @@ impl Canvas {
 
     pub(crate) const fn sizing_request(&self) -> crate::layout::RootRequest {
         self.root_size
+    }
+
+    pub(crate) fn set_sizing_request(&mut self, request: crate::layout::RootRequest) {
+        self.root_size = request;
     }
 
     pub(crate) fn prepare_root<'src>(

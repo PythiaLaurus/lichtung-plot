@@ -313,3 +313,23 @@ fn native_density_probability_and_fit_results_forward_exact_types() {
     assert_eq!(qq.observed().len(), 3);
     assert_eq!(fit.groups()[0].observations().original_slots(), &[0, 1, 2]);
 }
+
+#[test]
+fn adapter_composition_accepts_the_native_source_directly() {
+    use crate::composition::{compose, ImageAsset, Placement};
+    let data = array![[0., 2.], [1., 3.], [2., 1.]];
+    let plot = Scatter::from_data(data.view(), 0usize, 1usize)
+        .unwrap()
+        .size(600, 420);
+    let badge = ImageAsset::from_svg_bytes(br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="green"/></svg>"#).unwrap();
+    let composite = plot
+        .compose([Placement::at(&badge, (0., 0.)).unwrap()])
+        .unwrap();
+    assert_eq!((composite.width(), composite.height()), (600., 420.));
+    let nested = compose(&badge, [Placement::at(&plot, (0., 0.)).unwrap()]).unwrap();
+    assert!(nested.output().layout_report().is_err());
+    let viewport = composite.layout_report().unwrap().viewport();
+    assert_eq!((viewport.width(), viewport.height()), (600., 420.));
+    assert_eq!((nested.width(), nested.height()), (20., 10.));
+    assert!(plot.get_theme().is_none());
+}

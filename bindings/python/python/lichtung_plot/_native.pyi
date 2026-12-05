@@ -5,7 +5,7 @@ from os import PathLike
 from pathlib import Path
 from typing import ContextManager, Generic, Literal, NoReturn, TypeAlias, TypeVar, final, overload
 
-from ._owners import _CategoryInput, _DataSource
+from ._owners import _CategoryInput, _DataSource, Canvas as _Canvas, Plot as _Plot
 from .errors import DiagnosticKind, DiagnosticDetails, DiagnosticReference, OperationPhase, BudgetResource, NonConvergenceReason, AddressRole, FitKind, GlyphPaint, ResourceKind
 from .data import (GroupDimension, ArrayElementType, DurationUnit, EstimateStatus, BindingSelectorKind, BindingGeneration, RawKey,
     DataRole, DataSelector, DataValueType, AxisValueType, DataScalar, NativeDataValue, MemberAddressKind, ComponentPathKind)
@@ -45,6 +45,12 @@ __all__: list[str] = [
     "PanelSlot",
     "Rect",
     "RectRef",
+    "Anchor",
+    "BoxTarget",
+    "PlacePoint",
+    "RectAxisPosition",
+    "Placement",
+    "Composite",
     "ImageAsset",
     "ImageFontSubstitution",
     "ObjectPosition",
@@ -924,7 +930,36 @@ class RectRef:
     def panel(path: PanelPath | tuple[int, int] | str) -> RectRef: ...
     @staticmethod
     def plot_area(path: PanelPath | tuple[int, int] | str) -> RectRef: ...
+    def x(self, fraction: float) -> RectAxisPosition: ...
+    def y(self, fraction: float) -> RectAxisPosition: ...
 
+@final
+class Anchor:
+    def __new__(cls, _unavailable: NoReturn, /) -> Anchor: ...
+    @staticmethod
+    def local(x: float, y: float) -> Anchor: ...
+
+@final
+class RectAxisPosition:
+    def __new__(cls, _unavailable: NoReturn, /) -> RectAxisPosition: ...
+
+@final
+class PlacePoint:
+    def __new__(cls, _unavailable: NoReturn, /) -> PlacePoint: ...
+    @staticmethod
+    def xy(x: float, y: float) -> PlacePoint: ...
+    @staticmethod
+    def on(reference: RectRef, anchor: Anchor | str, dx: float = 0., dy: float = 0.) -> PlacePoint: ...
+    @staticmethod
+    def axes(x: RectAxisPosition, y: RectAxisPosition) -> PlacePoint: ...
+    def offset(self, dx: float, dy: float) -> PlacePoint: ...
+
+@final
+class BoxTarget:
+    def __new__(cls, target: Rect | RectRef | BoxTarget | tuple[float, float, float, float]) -> BoxTarget: ...
+    @staticmethod
+    def corners(first: PlacePoint | tuple[float, float], second: PlacePoint | tuple[float, float]) -> BoxTarget: ...
+    def inset(self, insets: Insets) -> BoxTarget: ...
 @final
 class InkExtent:
     def __new__(cls, _unavailable: NoReturn, /) -> InkExtent: ...
@@ -4501,9 +4536,69 @@ class CancelToken:
     @property
     def is_cancelled(self) -> bool: ...
 
+_ComposeSource: TypeAlias = _Canvas | _Plot | ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
+_ComposeItems: TypeAlias = _ComposeSource | Placement | Sequence[Placement]
+_ComposeSlot: TypeAlias = tuple[int, int] | RectRef
+_ComposeBox: TypeAlias = Rect | RectRef | BoxTarget | tuple[float, float, float, float]
+_ComposePoint: TypeAlias = PlacePoint | tuple[float, float]
+
+@final
+class Placement:
+    def __new__(
+        cls, asset: _ComposeSource, *,
+        slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
+        at: _ComposePoint | None = None, fit: ObjectFit | None = None,
+        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        width: float | None = None, height: float | None = None,
+        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Placement: ...
+
+@final
+class Composite:
+    def __new__(cls, _unavailable: NoReturn, /) -> Composite: ...
+    @property
+    def width(self) -> float: ...
+    @property
+    def height(self) -> float: ...
+    @property
+    def base_origin_in_output(self) -> tuple[float, float]: ...
+    @property
+    def output(self) -> Output: ...
+    def layout_report(self) -> LayoutReport: ...
+    def svg(self, path: _Path, *, preserve_text: bool = False, cancel: CancelToken | None = None) -> Output: ...
+    def png(
+        self, path: _Path, *,
+        dpi: float | None = None, width: int | None = None, height: int | None = None,
+        scale: float | None = None,
+        compression: Literal["none", "fast", "balanced", "high"] = "balanced",
+        cancel: CancelToken | None = None,
+    ) -> Output: ...
+    def png_preview(self, path: _Path, *, cancel: CancelToken | None = None) -> Output: ...
+    def compose(
+        self, asset: _ComposeItems, *,
+        slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
+        at: _ComposePoint | None = None, fit: ObjectFit | None = None,
+        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        width: float | None = None, height: float | None = None,
+        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        expand_canvas: bool = False, cancel: CancelToken | None = None,
+    ) -> Composite: ...
+
+def _compose(base: _ComposeSource, items: Sequence[Placement], *, expand_canvas: bool = False, cancel: CancelToken | None = None) -> Composite: ...
+
 @final
 class ImageAsset:
     def __new__(cls, _unavailable: NoReturn, /) -> ImageAsset: ...
+    def compose(
+        self, asset: _ComposeItems, *,
+        slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
+        at: _ComposePoint | None = None, fit: ObjectFit | None = None,
+        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        width: float | None = None, height: float | None = None,
+        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        expand_canvas: bool = False, cancel: CancelToken | None = None,
+    ) -> Composite: ...
     @staticmethod
     def from_path(path: _Path, *, cancel: CancelToken | None = None) -> ImageAsset: ...
     @staticmethod
@@ -4546,6 +4641,15 @@ class ObjectPosition:
 @final
 class Output:
     def __new__(cls, _unavailable: NoReturn, /) -> Output: ...
+    def compose(
+        self, asset: _ComposeItems, *,
+        slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
+        at: _ComposePoint | None = None, fit: ObjectFit | None = None,
+        position: PositionInput | None = None, anchor: Anchor | str | None = None,
+        width: float | None = None, height: float | None = None,
+        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        expand_canvas: bool = False, cancel: CancelToken | None = None,
+    ) -> Composite: ...
     @property
     def width(self) -> float: ...
     @property
@@ -5153,11 +5257,12 @@ class _CanvasOwner:
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> None: ...
     def panel_fixed(
-        self, target: tuple[int, int] | str, source: ImageAsset | Output | _Path, *,
+        self, target: tuple[int, int] | str, source: ImageAsset | Output | Composite | _Path, *,
         width: float | None = None, height: float | None = None,
         fit: ObjectFit, position: PositionInput, image_rendering: ImageRendering,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> None: ...
+    def panel_placement(self, placement: Placement) -> None: ...
     def name_panel(self, row: int, column: int, name: str) -> None: ...
     def slots(self) -> list[PanelSlot]: ...
     def reserve(self, row: int, column: int, *, min_width: float, min_height: float,

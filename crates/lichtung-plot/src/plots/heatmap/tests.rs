@@ -308,10 +308,7 @@ fn cell_alpha_retains_original_members_through_normalized_order_and_missing_grid
     let text = crate::text::TextService::default();
     let theme = crate::text::TextRequestContext::new(&theme, &text);
     let frozen = crate::layout::plan_root(
-        crate::layout::RootRequest::ExactSize {
-            width: 1200,
-            height: 900,
-        },
+        crate::layout::RootRequest::size(1200., 900.),
         |stage| {
             crate::orchestrator::root::Root::prepare(
                 crate::orchestrator::root::RootSource::Plot(source.description()),

@@ -39,7 +39,7 @@ macro_rules! reference {
 )]
 #[derive(Clone, PartialEq)]
 pub(crate) struct PyRect {
-    native: Rect,
+    pub(crate) native: Rect,
 }
 
 reference!(PyRectRef, "RectRef", RectRef);
@@ -85,6 +85,23 @@ impl PyRect {
 
 #[pymethods]
 impl PyRectRef {
+    fn x(
+        &self,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] fraction: f64,
+    ) -> PyResult<super::placement::PyRectAxisPosition> {
+        Ok(super::placement::PyRectAxisPosition {
+            native: self.native.x(fraction).map_err(crate::native_error)?,
+        })
+    }
+
+    fn y(
+        &self,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] fraction: f64,
+    ) -> PyResult<super::placement::PyRectAxisPosition> {
+        Ok(super::placement::PyRectAxisPosition {
+            native: self.native.y(fraction).map_err(crate::native_error)?,
+        })
+    }
     #[staticmethod]
     fn viewport() -> Self {
         Self {

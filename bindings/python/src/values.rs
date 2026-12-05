@@ -8,6 +8,7 @@ mod histogram;
 mod labels;
 pub(crate) mod layout_report;
 pub(crate) mod numeric;
+pub(crate) mod placement;
 pub(crate) mod policy;
 mod position;
 pub(crate) mod results;
@@ -73,6 +74,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     data::register(m)?;
     layout_report::register(m)?;
     composition::register(m)?;
+    placement::register(m)?;
     significance::register(m)?;
     histogram::register(m)?;
     results::register(m)?;

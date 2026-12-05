@@ -17,10 +17,12 @@ from typing import (
 )
 
 from . import _native
-from .composition import ImageAsset, ImageRendering, ObjectFit, PositionInput
+from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
+                          Composite, Placement, compose as _compose,
+                          _Slot, _Box, _Point, _AnchorInput)
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
-from .layout import FacetCell, LayoutReport, PanelPath, PanelSlot
+from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
 from .scales import Alpha, AlphaValues
 from ._native import (
@@ -56,9 +58,10 @@ from ._native import (
     TickGeneration,
 )
 
-_ImageInput: TypeAlias = ImageAsset | Output | str | PathLike[str] | PathLike[bytes]
+_ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 
 if TYPE_CHECKING:
+    from .composition import _CompositionInput
     from typing import Any
 
     import numpy as _np
@@ -445,6 +448,22 @@ class Plot(_Handle):
         """Prepare the actual native layout and read its assigned geometry."""
         return self._owner.layout_report(cancel=cancel)
 
+    def compose(
+        self, asset: _CompositionInput, *,
+        slot: _Slot | None = None, box: _Box | None = None, at: _Point | None = None,
+        fit: ObjectFit | None = None, position: PositionInput | None = None,
+        anchor: _AnchorInput | None = None, width: float | None = None,
+        height: float | None = None, boundary: BoundaryRef | None = None,
+        image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> Composite:
+        """Freeze this base once and compose independently prepared items."""
+        return _compose(
+            self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
+            anchor=anchor, width=width, height=height, boundary=boundary,
+            image_rendering=image_rendering, expand_canvas=expand_canvas,
+            cancel=cancel,
+        )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
         return self._owner.render(cancel=cancel)
@@ -2403,6 +2422,9 @@ class Canvas:
         return self
 
     @overload
+    def panel(self, row: Placement, /) -> Canvas: ...
+
+    @overload
     def panel(
         self, row: int, column: int, plot: Plot, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
@@ -2433,6 +2455,14 @@ class Canvas:
 
     @overload
     def panel(
+        self, row: str, *, plot: _ImageInput,
+        width: float | None = None, height: float | None = None,
+        fit: ObjectFit = "contain", position: PositionInput = "center",
+        image_rendering: ImageRendering = "auto", overwrite: bool = False,
+    ) -> Canvas: ...
+
+    @overload
+    def panel(
         self, row: int, column: int, *, title: TextInput, body: TextInput,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
@@ -2442,7 +2472,7 @@ class Canvas:
 
     def panel(
         self,
-        row: int | str,
+        row: int | str | Placement,
         column: int | Plot | _ImageInput | None = None,
         plot: Plot | _ImageInput | None = None,
         *,
@@ -2458,6 +2488,15 @@ class Canvas:
         overwrite: bool = False,
     ) -> Canvas:
         """Place native content, a local image or a frozen output at an anchor."""
+        if isinstance(row, Placement):
+            if (column is not None or plot is not None or title is not _UNSET
+                    or body is not _UNSET or width is not None or height is not None
+                    or fit != "contain" or position != "center"
+                    or image_rendering != "auto" or row_span != 1 or column_span != 1
+                    or overwrite):
+                raise TypeError("a Placement already specifies its reserved-slot placement")
+            self._owner.panel_placement(row)
+            return self
         target: tuple[int, int] | str
         if isinstance(row, str):
             target = row
@@ -2694,6 +2733,22 @@ class Canvas:
         """Prepare the actual native layout and read its assigned geometry."""
         return self._owner.layout_report(cancel=cancel)
 
+    def compose(
+        self, asset: _CompositionInput, *,
+        slot: _Slot | None = None, box: _Box | None = None, at: _Point | None = None,
+        fit: ObjectFit | None = None, position: PositionInput | None = None,
+        anchor: _AnchorInput | None = None, width: float | None = None,
+        height: float | None = None, boundary: BoundaryRef | None = None,
+        image_rendering: ImageRendering | None = None, expand_canvas: bool = False,
+        cancel: CancelToken | None = None,
+    ) -> Composite:
+        """Freeze this base once and compose independently prepared items."""
+        return _compose(
+            self, asset, slot=slot, box=box, at=at, fit=fit, position=position,
+            anchor=anchor, width=width, height=height, boundary=boundary,
+            image_rendering=image_rendering, expand_canvas=expand_canvas,
+            cancel=cancel,
+        )
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
         return self._owner.render(cancel=cancel)

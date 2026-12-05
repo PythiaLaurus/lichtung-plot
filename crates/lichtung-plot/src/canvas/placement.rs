@@ -81,6 +81,8 @@ fixed_content!(
     &crate::composition::ImageAsset,
     crate::Output,
     &crate::Output,
+    crate::composition::Composite,
+    &crate::composition::Composite,
 );
 
 /// A deliberate empty slot with a minimum allocated size in CSS pixels.

@@ -227,6 +227,30 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.layout_report_with_operation(options)
     }
 
+    /// Compose independently prepared items on this native adapter snapshot.
+    pub fn compose(
+        &self,
+        items: impl IntoIterator<Item = crate::composition::Placement>,
+    ) -> crate::Result<crate::composition::Composite> {
+        self.plot.compose(items)
+    }
+    /// Compose with an explicit viewport expansion policy.
+    pub fn compose_with_options(
+        &self,
+        items: impl IntoIterator<Item = crate::composition::Placement>,
+        options: crate::composition::ComposeOptions,
+    ) -> crate::Result<crate::composition::Composite> {
+        self.plot.compose_with_options(items, options)
+    }
+    /// Compose with this call's operation and viewport options.
+    pub fn compose_with_operation(
+        &self,
+        items: impl IntoIterator<Item = crate::composition::Placement>,
+        options: crate::composition::ComposeOptions,
+        operation: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::composition::Composite> {
+        self.plot.compose_with_operation(items, options, operation)
+    }
     /// Freeze one reusable output without publishing or releasing source lookup.
     pub fn render(&self) -> crate::Result<Output> {
         self.plot.render()

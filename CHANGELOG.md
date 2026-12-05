@@ -20,6 +20,10 @@
   allocation. SVG drawing dependencies are sealed locally; embedded PNG
   samples retain their source color declarations and alpha. Frozen native
   content keeps its original glyphs, clipping and selectable text.
+- Compose sealed images, native figures and frozen outputs by CSS points,
+  actual layout rectangles, reserved slots or closed native paint boundaries.
+  Composite chains retain their first coordinate origin and prior clipping;
+  Canvas can borrow a spanning reservation without filling the grid slot.
 
 ### Removed
 

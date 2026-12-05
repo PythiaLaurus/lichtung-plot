@@ -420,3 +420,14 @@ impl<K: kind::ExactFamily> From<&PlotAdapter<'_, K>> for crate::layout::PanelCon
         (&adapter.plot).into()
     }
 }
+
+impl<K: kind::Marker> From<PlotAdapter<'_, K>> for crate::composition::CompositionSource {
+    fn from(adapter: PlotAdapter<'_, K>) -> Self {
+        adapter.plot.into()
+    }
+}
+impl<K: kind::Marker> From<&PlotAdapter<'_, K>> for crate::composition::CompositionSource {
+    fn from(adapter: &PlotAdapter<'_, K>) -> Self {
+        (&adapter.plot).into()
+    }
+}

@@ -132,3 +132,45 @@ SVG can preserve its text; PNG and outlined SVG use the same frozen glyphs.
 For external SVG text, read actual host substitutions from
 `out.image_font_substitutions()`. Unsupported device-specific color or effect
 conversion is reported when that output is requested.
+
+### Final composition
+
+Freeze the base once and put independently prepared content into a reserved
+frame or onto a closed drawing boundary.
+
+```python
+from lichtung_plot import compose
+from lichtung_plot.composition import Placement
+from lichtung_plot.layout import PlacePoint, RectRef
+
+page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "overview")
+page.reserve(0, 1, min_width=320, min_height=240)
+out = page.render()
+comp = compose(out, [
+    Placement(photo, slot=(0, 1)),
+    Placement("logo.png", at=PlacePoint.on(
+        RectRef.plot_area("overview"), "top_right"
+    ), anchor="top_right", width=64),
+])
+comp.svg("plate")
+```
+
+Rust uses `out.compose([Placement::in_slot(&photo,0,1)?])?` or
+`composition::compose(&out, items)?`. A single Python placement may also
+be written `out.compose(photo, slot=(0,1))`. By default the output retains
+its complete original frame. With `expand_canvas=True`, new visible ink
+can enlarge it. For example, placing an opaque 20×10 image at (-20,-10)
+expands the base's top-left to (20,10) in the new output. Every subsequent
+placement still uses the first base's origin; read `base_origin_in_output`
+to translate between the frames. The original layout report stays fixed.
+
+Existing Composite values are accepted as fixed Canvas panels. To float
+content over a still-editable reservation instead, use
+`page.panel(Placement(photo, slot=(0,1)))` (Rust `panel_placement`).
+It does not fill the reserved slot. Composing a new independent native
+Plot does not inherit the frozen base's theme; borrowing an editable slot
+follows normal Canvas theme inheritance.
+
+Composite PNG publication defaults to 1× for a flat image base and 300 DPI
+for a native base. `comp.output` exposes the complete frozen Output,
+whose own PNG default is 300 DPI.

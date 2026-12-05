@@ -46,10 +46,7 @@ fn central_axes_keep_actual_occurrence_context_and_later_fatal_over_an_earlier_f
     .erase();
     let mut witnessed = false;
     crate::layout::plan_root(
-        crate::layout::RootRequest::ExactSize {
-            width: 1000,
-            height: 800,
-        },
+        crate::layout::RootRequest::size(1000., 800.),
         |stage| {
             crate::orchestrator::root::Root::prepare(
                 crate::orchestrator::root::RootSource::Plot(source.description()),

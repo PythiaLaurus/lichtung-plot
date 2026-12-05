@@ -235,13 +235,16 @@ pub(in crate::orchestrator) fn natural_size(
         }
     }
     let width = request.select_width(preferred)?;
+    if let Some(height) = request.exact_height() {
+        return Ok(RootSize::new(width, height));
+    }
     let root_gutters = round.insets(
         &ComponentAddress::root().child(AddressRole::RootBody, 0)?,
         FeedbackKind::AxisGutter,
     );
     let grid_gutters = round.insets(&grid_owner, FeedbackKind::AxisGutter);
     let grid = allocate(
-        Some(theme.root_inner_width(f64::from(width))? - root_gutters[0] - grid_gutters[0]),
+        Some(theme.root_inner_width(width)? - root_gutters[0] - grid_gutters[0]),
         &gutters,
     )?;
     let axes = super::planning::shared_axis_requirements(
@@ -254,7 +257,7 @@ pub(in crate::orchestrator) fn natural_size(
     let prose = RootTitleBlockPlan::content_reserves(
         theme,
         sources,
-        theme.root_inner_width(f64::from(width))?,
+        theme.root_inner_width(width)?,
         RootAlignments::resolve(theme, source.prose_alignments(), [None; 2]),
         &FitScope::root(),
     )

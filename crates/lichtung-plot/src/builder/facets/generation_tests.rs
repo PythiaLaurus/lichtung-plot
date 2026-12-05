@@ -18,10 +18,7 @@ fn with_composed<T>(
     let mut result = None;
     let mut inspect = Some(inspect);
     crate::layout::plan_root(
-        crate::layout::RootRequest::ExactSize {
-            width: 800,
-            height: 600,
-        },
+        crate::layout::RootRequest::size(800., 600.),
         |stage| {
             let mut root = Root::prepare(RootSource::Plot(source.description()), stage)?;
             edit(&mut root);

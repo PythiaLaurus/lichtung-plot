@@ -1,7 +1,15 @@
 //! Immutable fixed-source content and its physical placement.
 
 mod asset;
+mod composite;
 mod fixed;
+mod ink;
+mod placement;
+pub(crate) use composite::{
+    append_slot_placements, FrozenBase, FrozenComposition, FrozenPlacement,
+};
+pub use composite::{compose, ComposeOptions, Composite};
+pub use placement::{CompositionSource, Placement};
 
 pub(crate) use asset::{png_samples, raster_svg, read_data_uri, PngSamples};
 pub use asset::{ImageAsset, ImageFontSubstitution};

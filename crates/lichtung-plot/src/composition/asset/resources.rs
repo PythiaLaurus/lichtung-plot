@@ -19,7 +19,7 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::Data(message.into().into())
 }
 
-pub(super) fn parse(source: &str) -> Result<Document<'_>> {
+pub(crate) fn parse(source: &str) -> Result<Document<'_>> {
     let doc = Document::parse(source)
         .map_err(|error| invalid(format!("invalid static SVG XML: {error}")))?;
     if !doc.root_element().has_tag_name((SVG_NS, "svg")) {

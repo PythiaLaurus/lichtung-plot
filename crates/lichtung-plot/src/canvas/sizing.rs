@@ -729,11 +729,14 @@ pub(super) fn measure(
         }
     }
     let width = requested.select_width(preferred_width)?;
-    let grid = allocate(Some(theme.root_inner_width(f64::from(width))?), &gutters)?;
+    if let Some(height) = requested.exact_height() {
+        return Ok(RootSize::new(width, height));
+    }
+    let grid = allocate(Some(theme.root_inner_width(width)?), &gutters)?;
     let prose = RootTitleBlockPlan::content_reserves(
         theme,
         sources,
-        theme.root_inner_width(f64::from(width))?,
+        theme.root_inner_width(width)?,
         RootAlignments::resolve(theme, source.prose_alignments(), [None; 2]),
         &FitScope::root(),
     )

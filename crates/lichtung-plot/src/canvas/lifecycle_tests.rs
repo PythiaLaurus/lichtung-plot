@@ -53,10 +53,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
     let authored = canvas.placements.plot(5).unwrap().theme_spec().unwrap();
     let stages = crate::plots::scatter::STAGES.with(std::cell::Cell::get);
     crate::layout::plan_root(
-        crate::layout::RootRequest::ExactSize {
-            width: 1,
-            height: 1,
-        },
+        crate::layout::RootRequest::size(1., 1.),
         |stage| {
             let operation = stage.operation();
             let (_, appearances) = resolve_appearances(
@@ -152,10 +149,7 @@ fn canvas_registry_keeps_dense_occurrences_and_distinct_appearances_through_guid
                 );
             }
             crate::layout::plan_root(
-                crate::layout::RootRequest::ExactSize {
-                    width: 1,
-                    height: 1,
-                },
+                crate::layout::RootRequest::size(1., 1.),
                 |foreign_stage| {
                     let foreign = foreign_stage.operation();
                     assert!(!foreign.same_operation(&operation));

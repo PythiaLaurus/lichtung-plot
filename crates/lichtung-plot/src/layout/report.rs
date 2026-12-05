@@ -99,6 +99,13 @@ impl Rect {
             height: bottom - top,
         })
     }
+
+    pub(crate) fn contains(self, other: Self) -> bool {
+        self.left() <= other.left()
+            && self.top() <= other.top()
+            && self.left() + self.width() >= other.left() + other.width()
+            && self.top() + self.height() >= other.top() + other.height()
+    }
 }
 
 /// A semantic selector for an actual allocated rectangle in a frozen root.
@@ -115,6 +122,23 @@ enum RefKind {
 }
 
 impl RectRef {
+    /// Horizontal coordinate at a finite fraction of the actual rectangle.
+    pub fn x(&self, fraction: f64) -> Result<super::RectAxisPosition> {
+        super::RectAxisPosition::new(self.clone(), crate::coordinates::AxisRef::X, fraction)
+    }
+
+    /// Vertical coordinate at a finite top-down fraction of the actual rectangle.
+    pub fn y(&self, fraction: f64) -> Result<super::RectAxisPosition> {
+        super::RectAxisPosition::new(self.clone(), crate::coordinates::AxisRef::Y, fraction)
+    }
+
+    /// The reserved root-grid anchor selected by this reference, if any.
+    pub fn reservation_anchor(&self) -> Option<(usize, usize)> {
+        match self.0 {
+            RefKind::Slot(row, column) => Some((row, column)),
+            _ => None,
+        }
+    }
     /// The complete output viewport.
     pub const fn viewport() -> Self {
         Self(RefKind::Viewport)

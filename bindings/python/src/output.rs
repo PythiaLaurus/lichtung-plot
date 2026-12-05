@@ -25,8 +25,26 @@ impl Terminal {
         scale: Option<f64>,
         compression: &str,
     ) -> PyResult<Self> {
+        Self::png_with_default(
+            dpi,
+            width,
+            height,
+            scale,
+            compression,
+            PngOptions::default().sizing,
+        )
+    }
+
+    pub(crate) fn png_with_default(
+        dpi: Option<f64>,
+        width: Option<u32>,
+        height: Option<u32>,
+        scale: Option<f64>,
+        compression: &str,
+        default: PngSizing,
+    ) -> PyResult<Self> {
         let sizing = match (dpi, width, height, scale) {
-            (None, None, None, None) => PngOptions::default().sizing,
+            (None, None, None, None) => default,
             (Some(dpi), None, None, None) => PngSizing::Dpi(dpi),
             (None, Some(width), None, None) => PngSizing::Width(width),
             (None, None, Some(height), None) => PngSizing::Height(height),
@@ -165,18 +183,36 @@ impl PyOutput {
         terminal: Terminal,
         options: OperationOptions,
     ) -> PyResult<Self> {
-        // fspath and all other Python conversion precede the native snapshot.
-        let path = path.extract::<PathBuf>()?;
-        let native = slf.get().native.clone();
-        crate::callbacks::with_operation(slf.py(), Vec::new(), None, options, move |operation| {
-            terminal.output(&native, &path, operation)
-        })
-        .map(Self::new)
+        publish_frozen(slf.py(), path, &slf.get().native, terminal, options)
     }
+}
+
+pub(crate) fn publish_frozen(
+    py: Python<'_>,
+    path: &Bound<'_, PyAny>,
+    native: &Output,
+    terminal: Terminal,
+    options: OperationOptions,
+) -> PyResult<PyOutput> {
+    // fspath and all other Python conversion precede the native snapshot.
+    let path = path.extract::<PathBuf>()?;
+    let native = native.clone();
+    crate::callbacks::with_operation(py, Vec::new(), None, options, move |operation| {
+        terminal.output(&native, &path, operation)
+    })
+    .map(PyOutput::new)
 }
 
 #[pymethods]
 impl PyOutput {
+    #[pyo3(signature=(asset, **kwargs))]
+    fn compose(
+        slf: &Bound<'_, Self>,
+        asset: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<Py<crate::owner::composition::PyComposite>> {
+        crate::owner::composition::compose_receiver(slf.as_any(), asset, kwargs)
+    }
     #[getter]
     fn width(&self) -> f64 {
         self.native.width()

@@ -64,6 +64,14 @@ impl SvgAsset {
         self.intrinsic
     }
 
+    pub(super) fn exact_ink(
+        &self,
+        viewport: crate::layout::Rect,
+        clip: crate::layout::Rect,
+    ) -> Result<crate::layout::InkExtent> {
+        crate::composition::ink::simple_svg_ink(&self.source, viewport, clip)
+    }
+
     pub(super) fn prepare(&self, viewport: (f64, f64)) -> Result<AssetView> {
         let source = viewport_xml(&self.source, self.intrinsic.complete().unwrap_or(viewport))?;
         let mut substitutions = Vec::new();

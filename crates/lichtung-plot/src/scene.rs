@@ -76,6 +76,55 @@ impl RenderedScene {
             .ok_or_else(|| Error::Data("output has no native layout report".into()))
     }
 
+    pub(crate) fn composition(&self) -> Option<&crate::composition::FrozenComposition> {
+        match &self.outline_plan {
+            SvgOutlinePlan::Composed(plan) => Some(plan),
+            SvgOutlinePlan::Ready(_) => None,
+            #[cfg(test)]
+            SvgOutlinePlan::Failed(_) => None,
+        }
+    }
+
+    pub(crate) fn native_outline_source(
+        &self,
+    ) -> Result<&crate::render::svg_backend::SvgOutlineSource, Error> {
+        match &self.outline_plan {
+            SvgOutlinePlan::Ready(source) => Ok(source),
+            SvgOutlinePlan::Composed(_) => Err(Error::Render(
+                "native closed paint source is unavailable".into(),
+            )),
+            #[cfg(test)]
+            SvgOutlinePlan::Failed(error) => Err(Error::Render(error.clone().into())),
+        }
+    }
+
+    pub(crate) fn exact_ink(
+        &self,
+        clip: crate::layout::Rect,
+    ) -> Result<crate::layout::InkExtent, Error> {
+        use crate::layout::{InkExtent, PaintRole, Rect};
+        let (w, h) = self.size.dimensions()?;
+        let Some(clip) = clip.intersection(Rect::new(0., 0., w, h)?) else {
+            return Ok(InkExtent::Empty);
+        };
+        if let Some(plan) = self.composition() {
+            return plan.exact_ink(clip);
+        }
+        let Some(report) = &self.layout_report else {
+            return Ok(InkExtent::Unknown);
+        };
+        if report.paint_order().iter().any(|batch| {
+            batch.role() == PaintRole::RootSurface
+                && batch.ink() == InkExtent::Bounds(report.viewport())
+        }) {
+            return Ok(InkExtent::Bounds(clip));
+        }
+        if report.nodes()[0].ink().clipped(clip) == InkExtent::Empty {
+            return Ok(InkExtent::Empty);
+        }
+        Ok(InkExtent::Unknown)
+    }
+
     pub(crate) const fn size(&self) -> RootSize {
         self.size
     }

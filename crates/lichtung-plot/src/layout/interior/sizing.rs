@@ -482,6 +482,9 @@ pub(crate) fn plot_size(
     } else {
         0.0
     })?;
+    if let Some(height) = requested.exact_height() {
+        return Ok(RootSize::new(width, height));
+    }
     let owner = ComponentAddress::root().child(crate::layout::AddressRole::PlotBody, 0)?;
     let gutters = round.assigned_axis_gutters(&owner);
     let ink = round.insets(&owner, FeedbackKind::OwnedInk);
@@ -497,8 +500,7 @@ pub(crate) fn plot_size(
     };
     // This initial content proposal is not a guide placement. The owning panel
     // trial derives its height from the selected guide edge at this fixed width.
-    let body_width =
-        (theme.root_inner_width(f64::from(width))? - left - right - ink[0] - ink[1]).max(hard.0);
+    let body_width = (theme.root_inner_width(width)? - left - right - ink[0] - ink[1]).max(hard.0);
     let body_height = plot.natural_body_height(
         registered,
         intrinsic,
@@ -512,7 +514,7 @@ pub(crate) fn plot_size(
     let prose = crate::decorations::title_block::plan::RootTitleBlockPlan::content_reserves(
         theme,
         sources,
-        theme.root_inner_width(f64::from(width))?,
+        theme.root_inner_width(width)?,
         crate::decorations::title_block::plan::RootAlignments::resolve(
             theme,
             plot.prose_alignments(),

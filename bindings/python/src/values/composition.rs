@@ -21,7 +21,7 @@ use std::path::PathBuf;
 )]
 #[derive(Clone)]
 pub(crate) struct PyImageAsset {
-    native: ImageAsset,
+    pub(crate) native: ImageAsset,
 }
 
 #[pyclass(
@@ -54,6 +54,14 @@ impl PyImageFontSubstitution {
 
 #[pymethods]
 impl PyImageAsset {
+    #[pyo3(signature=(asset, **kwargs))]
+    fn compose(
+        slf: &Bound<'_, Self>,
+        asset: &Bound<'_, PyAny>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<Py<crate::owner::composition::PyComposite>> {
+        crate::owner::composition::compose_receiver(slf.as_any(), asset, kwargs)
+    }
     #[staticmethod]
     #[pyo3(signature = (path, *, cancel=None))]
     fn from_path(
@@ -231,6 +239,10 @@ pub(crate) fn panel_image(
         PanelImage::new(&asset.native)
     } else if let Ok(output) = source.extract::<PyRef<'_, crate::output::PyOutput>>() {
         PanelImage::new(&output.native)
+    } else if let Ok(composite) =
+        source.extract::<PyRef<'_, crate::owner::composition::PyComposite>>()
+    {
+        PanelImage::new(&composite.native)
     } else {
         if source.cast::<PyBytes>().is_ok() {
             return Err(PyTypeError::new_err(

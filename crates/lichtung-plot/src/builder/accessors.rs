@@ -1368,6 +1368,16 @@ impl PlotDescription {
         self.root_size
     }
 
+    pub(crate) fn set_sizing_request(&mut self, request: crate::layout::RootRequest) {
+        self.root_size = request;
+    }
+
+    pub(crate) fn inherit_composition_theme(&mut self, parent: &crate::Theme) {
+        if self.payload.theme.is_none() {
+            self.payload_mut().theme = Some(std::sync::Arc::new(parent.clone()));
+        }
+    }
+
     pub(crate) fn matrix_variables(&self) -> Option<&crate::data::VariableValues> {
         match self.payload.input.as_ref() {
             PlotInput::Matrix { variables } => Some(variables),
