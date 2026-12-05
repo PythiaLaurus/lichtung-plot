@@ -14,6 +14,7 @@ mod support;
 
 use support::{assert_unique_svg_ids, attribute, render_canvas, render_svg};
 
+mod assets;
 mod canvases;
 mod facets;
 mod foundations;

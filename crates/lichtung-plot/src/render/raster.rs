@@ -4,7 +4,6 @@
 //! the completed pixel is encoded as straight RGBA8.
 
 use resvg::{tiny_skia as skia, usvg};
-use std::fmt::Write as _;
 
 use crate::{Error, Result};
 
@@ -18,6 +17,53 @@ struct Opacity {
     fill: f64,
     stroke: f64,
     group: f64,
+}
+
+enum ImageSamples {
+    Png(crate::composition::PngSamples),
+    Svg(Box<ForeignSvg>),
+}
+
+struct ForeignSvg {
+    tree: usvg::Tree,
+    raster: std::sync::Mutex<Option<(skia::IntRect, skia::Pixmap)>>,
+}
+
+struct RasterImage {
+    geometry: usvg::Tree,
+    samples: ImageSamples,
+}
+
+impl RasterImage {
+    fn prepare(href: &str) -> Result<Self> {
+        let (mime, bytes) = crate::composition::read_data_uri(href)?;
+        let samples = match mime.as_str() {
+            "image/png" => ImageSamples::Png(crate::composition::png_samples(&bytes)?),
+            "image/svg+xml" => ImageSamples::Svg(Box::new(ForeignSvg {
+                tree: crate::composition::raster_svg(&bytes)?,
+                raster: std::sync::Mutex::new(None),
+            })),
+            _ => {
+                return Err(Error::Render(
+                    format!("unsupported retained image MIME type {mime}").into(),
+                ))
+            }
+        };
+        let (width, height) = match &samples {
+            ImageSamples::Png(png) => (f64::from(png.width), f64::from(png.height)),
+            ImageSamples::Svg(svg) => (
+                f64::from(svg.tree.size().width()),
+                f64::from(svg.tree.size().height()),
+            ),
+        };
+        // The parser resolves placement using the source's actual viewport.
+        // Its image node is a geometry carrier; sampling is performed by the
+        // retained resource below, with its own alpha and color interpretation.
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\"><rect width=\"{width}\" height=\"{height}\"/></svg>");
+        let geometry = usvg::Tree::from_str(&svg, &usvg::Options::default())
+            .map_err(|error| Error::Render(format!("fixed image viewport: {error}").into()))?;
+        Ok(Self { geometry, samples })
+    }
 }
 
 impl Default for Opacity {
@@ -75,32 +121,23 @@ impl Opacity {
 pub(super) struct RasterScene {
     tree: usvg::Tree,
     opacities: Vec<Opacity>,
+    images: std::collections::HashMap<String, RasterImage>,
 }
 
 impl RasterScene {
     pub(super) fn parse(bytes: &[u8]) -> Result<Self> {
         let svg = std::str::from_utf8(bytes)
             .map_err(|error| Error::Render(format!("invalid frozen SVG: {error}").into()))?;
-        let parse = |source: &str| {
-            usvg::Tree::from_str(source, &usvg::Options::default()).map_err(|error| {
-                Error::Render(format!("parse svg for png rasterization: {error}").into())
-            })
-        };
-        if !svg.contains("opacity=") {
-            return Ok(Self {
-                tree: parse(svg)?,
-                opacities: Vec::new(),
-            });
-        }
-        let document = roxmltree::Document::parse(svg).map_err(|error| {
-            Error::Render(format!("parse native opacity operands: {error}").into())
+        let doc = roxmltree::Document::parse(svg).map_err(|error| {
+            Error::Render(format!("parse native paint operands: {error}").into())
         })?;
-        let mut count = 0_usize;
-        for (index, node) in document.descendants().enumerate() {
-            if index % 64 == 0 {
+        let mut opacities = Vec::new();
+        let mut images = std::collections::HashMap::new();
+        let mut edits = Vec::new();
+        for (index, node) in doc.descendants().enumerate() {
+            if index.is_multiple_of(64) {
                 crate::operation::checkpoint()?;
             }
-            crate::operation::check()?;
             if node
                 .attribute("id")
                 .is_some_and(|id| id.starts_with(OPACITY_ID))
@@ -109,62 +146,72 @@ impl RasterScene {
                     "reserved raster paint identity in native SVG".into(),
                 ));
             }
-            count += usize::from(Opacity::present(node));
-        }
-        if count == 0 {
-            return Ok(Self {
-                tree: parse(svg)?,
-                opacities: Vec::new(),
-            });
-        }
-        crate::operation::check()?;
-        let mut opacities = Vec::new();
-        opacities.try_reserve_exact(count).map_err(|error| {
-            Error::Render(format!("raster opacity reservation: {error}").into())
-        })?;
-        // Add stable identifiers only to paint-bearing nodes. This scratch
-        // document has identical geometry and paints to the frozen SVG; the
-        // immutable outlined bytes themselves are never modified.
-        let id_bytes = OPACITY_ID.len() + count.ilog10() as usize + 1 + " id=\"\"".len();
-        let capacity = count
-            .checked_mul(id_bytes)
-            .and_then(|extra| svg.len().checked_add(extra))
-            .ok_or_else(|| Error::Render("raster SVG identity storage overflow".into()))?;
-        crate::operation::check()?;
-        let mut normalized = String::new();
-        normalized.try_reserve_exact(capacity).map_err(|error| {
-            Error::Render(format!("raster SVG identity reservation: {error}").into())
-        })?;
-        let mut cursor = 0;
-        for (index, node) in document.descendants().enumerate() {
-            if index % 64 == 0 {
-                crate::operation::checkpoint()?;
+            if node.has_tag_name("image") {
+                let id = node
+                    .attribute("id")
+                    .ok_or_else(|| Error::Render("native image has no frozen identity".into()))?;
+                let href = node
+                    .attribute_node("href")
+                    .ok_or_else(|| Error::Render("native image has no retained source".into()))?;
+                let image = RasterImage::prepare(href.value())?;
+                if images.insert(id.to_owned(), image).is_some() {
+                    return Err(Error::Render("duplicate native image identity".into()));
+                }
+                edits.push((href.range_value(), id.to_owned()));
             }
-            crate::operation::check()?;
             if !Opacity::present(node) {
                 continue;
             }
             let index = opacities.len();
+            crate::data::source::reserve_source(&mut opacities, 1)?;
             opacities.push(Opacity::read(node)?);
-            if let Some(id) = node.attribute_node("id") {
-                let range = id.range_value();
-                normalized.push_str(&svg[cursor..range.start]);
-                write!(normalized, "{OPACITY_ID}{index}").expect("write to reserved string");
-                cursor = range.end;
+            let id = format!("{OPACITY_ID}{index}");
+            if let Some(attribute) = node.attribute_node("id") {
+                edits.push((attribute.range_value(), id));
             } else {
                 let end = node.range().start + 1 + node.tag_name().name().len();
-                normalized.push_str(&svg[cursor..end]);
-                write!(normalized, " id=\"{OPACITY_ID}{index}\"")
-                    .expect("write to reserved string");
-                cursor = end;
+                edits.push((end..end, format!(" id=\"{id}\"")));
             }
         }
-        normalized.push_str(&svg[cursor..]);
-        drop(document);
-        let tree = parse(&normalized)?;
-        Ok(Self { tree, opacities })
+        let normalized = if edits.is_empty() {
+            std::borrow::Cow::Borrowed(svg)
+        } else {
+            edits.sort_by_key(|(range, _)| (range.start, range.end));
+            let mut normalized = String::new();
+            let mut cursor = 0;
+            for (range, text) in edits {
+                crate::data::source::reserve_source_string(
+                    &mut normalized,
+                    range.start - cursor + text.len(),
+                )?;
+                normalized.push_str(&svg[cursor..range.start]);
+                normalized.push_str(&text);
+                cursor = range.end;
+            }
+            normalized.push_str(&svg[cursor..]);
+            std::borrow::Cow::Owned(normalized)
+        };
+        let options = usvg::Options {
+            image_href_resolver: usvg::ImageHrefResolver {
+                resolve_string: Box::new(|href, _| {
+                    images
+                        .get(href)
+                        .map(|image| usvg::ImageKind::SVG(image.geometry.clone()))
+                }),
+                resolve_data: Box::new(|_, _, _| None),
+            },
+            ..Default::default()
+        };
+        let tree = usvg::Tree::from_str(&normalized, &options).map_err(|error| {
+            Error::Render(format!("parse svg for png rasterization: {error}").into())
+        })?;
+        drop(options);
+        Ok(Self {
+            tree,
+            opacities,
+            images,
+        })
     }
-
     pub(super) fn size(&self) -> skia::Size {
         self.tree.size()
     }
@@ -192,15 +239,17 @@ fn storage<T: Clone>(len: usize, value: T) -> Result<Vec<T>> {
 
 struct Tile {
     region: skia::IntRect,
+    viewport: skia::IntRect,
     pixels: Vec<Pixel>,
 }
 
 impl Tile {
-    fn new(region: skia::IntRect) -> Result<Self> {
+    fn new(region: skia::IntRect, viewport: skia::IntRect) -> Result<Self> {
         let count = region.width() as usize * region.height() as usize;
         crate::operation::check()?;
         Ok(Self {
             region,
+            viewport,
             pixels: storage(count, [0.0; 4])?,
         })
     }
@@ -444,12 +493,169 @@ fn clip_mask(
     Ok(mask)
 }
 
+fn view_mask(
+    placement: &usvg::Image,
+    transform: skia::Transform,
+    region: skia::IntRect,
+) -> Result<skia::Mask> {
+    let mut mask = skia::Mask::new(region.width(), region.height())
+        .ok_or_else(|| Error::Render("allocate image viewport coverage".into()))?;
+    mask.fill_path(
+        &skia::PathBuilder::from_rect(placement.bounding_box()),
+        skia::FillRule::Winding,
+        true,
+        local_transform(region, transform),
+    );
+    Ok(mask)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "source indices are clamped to the validated PNG sample dimensions"
+)]
+fn png_sample(png: &crate::composition::PngSamples, x: f64, y: f64, nearest: bool) -> Pixel {
+    let at = |x: f64, y: f64| {
+        let x = x.clamp(0., f64::from(png.width - 1)) as usize;
+        let y = y.clamp(0., f64::from(png.height - 1)) as usize;
+        let [red, green, blue, alpha] =
+            png.rgba[y * png.width as usize + x].map(|value| f64::from(value) / 65535.);
+        [red * alpha, green * alpha, blue * alpha, alpha]
+    };
+    if nearest {
+        return at(x.floor(), y.floor());
+    }
+    let x = x - 0.5;
+    let y = y - 0.5;
+    let left = x.floor();
+    let top = y.floor();
+    let dx = x - left;
+    let dy = y - top;
+    let mut result = [0.; 4];
+    for (sx, wx) in [(left, 1. - dx), (left + 1., dx)] {
+        for (sy, wy) in [(top, 1. - dy), (top + 1., dy)] {
+            for (destination, sample) in result.iter_mut().zip(at(sx, sy)) {
+                *destination += sample * wx * wy;
+            }
+        }
+    }
+    result
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "actual target pixel coordinates are bounded by the raster device"
+)]
+fn draw_png_image(
+    png: &crate::composition::PngSamples,
+    placement: &usvg::Image,
+    transform: skia::Transform,
+    tile: &mut Tile,
+    mask: &skia::Mask,
+) -> Result<()> {
+    let inverse = transform
+        .invert()
+        .ok_or_else(|| Error::Render("image transform is singular on the raster device".into()))?;
+    let nearest = placement.rendering_mode() == usvg::ImageRendering::CrispEdges;
+    let width = tile.region.width() as usize;
+    for (index, (pixel, coverage)) in tile.pixels.iter_mut().zip(mask.data()).enumerate() {
+        if *coverage == 0 {
+            continue;
+        }
+        let mut point = skia::Point::from_xy(
+            tile.region.x() as f32 + (index % width) as f32 + 0.5,
+            tile.region.y() as f32 + (index / width) as f32 + 0.5,
+        );
+        inverse.map_point(&mut point);
+        let sample = png_sample(png, f64::from(point.x), f64::from(point.y), nearest);
+        let coverage = f64::from(*coverage) / 255.;
+        over(pixel, sample.map(|channel| channel * coverage));
+    }
+    Ok(())
+}
+
+fn draw_image(
+    image: &RasterImage,
+    placement: &usvg::Image,
+    transform: skia::Transform,
+    tile: &mut Tile,
+) -> Result<()> {
+    if !placement.is_visible() {
+        return Ok(());
+    }
+    let transform = transform.pre_concat(placement.abs_transform());
+    let mask = view_mask(placement, transform, tile.region)?;
+    match &image.samples {
+        ImageSamples::Png(png) => draw_png_image(png, placement, transform, tile, &mask),
+        ImageSamples::Svg(svg) => draw_foreign_svg(svg, placement, transform, tile, &mask),
+    }
+}
+
+fn draw_foreign_svg(
+    svg: &ForeignSvg,
+    placement: &usvg::Image,
+    transform: skia::Transform,
+    tile: &mut Tile,
+    mask: &skia::Mask,
+) -> Result<()> {
+    let mut cache = svg
+        .raster
+        .lock()
+        .map_err(|_| Error::Render("embedded SVG raster cache poisoned".into()))?;
+    if cache.is_none() {
+        let Some(region) = crop(placement.bounding_box(), transform, tile.viewport) else {
+            return Ok(());
+        };
+        let mut samples = skia::Pixmap::new(region.width(), region.height())
+            .ok_or_else(|| Error::Render("allocate embedded SVG device region".into()))?;
+        // Filters and masks can depend on adjacent samples. Render the actual
+        // visible device region once, rather than introducing tile edges inside
+        // the foreign document's compositing program.
+        crate::operation::check()?;
+        resvg::render(
+            &svg.tree,
+            local_transform(region, transform),
+            &mut samples.as_mut(),
+        );
+        *cache = Some((region, samples));
+    }
+    let (region, samples) = cache.as_ref().expect("prepared foreign image");
+    let Some(overlap) = tile.region.intersect(region) else {
+        return Ok(());
+    };
+    let tile_width = tile.region.width() as usize;
+    let sample_width = region.width() as usize;
+    for y in overlap.top()..overlap.bottom() {
+        let tile_row = usize::try_from(y - tile.region.top()).expect("tile row") * tile_width;
+        let sample_row = usize::try_from(y - region.top()).expect("image row") * sample_width;
+        for x in overlap.left()..overlap.right() {
+            let index = tile_row + usize::try_from(x - tile.region.left()).expect("tile column");
+            let source = sample_row + usize::try_from(x - region.left()).expect("image column");
+            let sample = samples.pixels()[source];
+            let coverage = f64::from(mask.data()[index]) / 255.;
+            over(
+                &mut tile.pixels[index],
+                [sample.red(), sample.green(), sample.blue(), sample.alpha()]
+                    .map(|channel| f64::from(channel) / 255. * coverage),
+            );
+        }
+    }
+    Ok(())
+}
 fn group(
     scene: &RasterScene,
     source: &usvg::Group,
     transform: skia::Transform,
     tile: &mut Tile,
 ) -> Result<()> {
+    if let Some(image) = scene.images.get(source.id()) {
+        let [usvg::Node::Image(placement)] = source.children() else {
+            return Err(Error::Render(
+                "native image lost its isolated placement".into(),
+            ));
+        };
+        return draw_image(image, placement, transform, tile);
+    }
     if source.mask().is_some()
         || !source.filters().is_empty()
         || source.blend_mode() != usvg::BlendMode::Normal
@@ -465,7 +671,7 @@ fn group(
     if !source.should_isolate() && opacity >= 1.0 {
         return children(scene, source, transform, tile);
     }
-    let mut layer = Tile::new(tile.region)?;
+    let mut layer = Tile::new(tile.region, tile.viewport)?;
     children(scene, source, transform, &mut layer)?;
     crate::operation::check()?;
     let mask = source
@@ -561,6 +767,8 @@ pub(super) fn render(
         .ok_or_else(|| Error::Render("raster sample count overflow".into()))?;
     crate::operation::check()?;
     let mut result = storage(count, 0_u8)?;
+    let viewport = skia::IntRect::from_xywh(0, 0, size.width(), size.height())
+        .expect("admitted raster viewport");
     for y in (0..size.height()).step_by(TILE as usize) {
         for x in (0..size.width()).step_by(TILE as usize) {
             crate::operation::checkpoint()?;
@@ -571,7 +779,7 @@ pub(super) fn render(
                 TILE.min(size.height() - y),
             )
             .expect("nonempty raster tile");
-            let mut tile = Tile::new(region)?;
+            let mut tile = Tile::new(region, viewport)?;
             children(scene, scene.tree.root(), transform, &mut tile)?;
             let span = region.width() as usize;
             crate::operation::check()?;

@@ -108,7 +108,7 @@ impl SvgBackend {
             next_gradient_id: 0,
             state: SvgCanvasState::Fresh,
             fonts: None,
-            text_replacements: Vec::new(),
+            replacements: Vec::new(),
             replacement_count: 0,
             fixed: false,
             document: String::new(),
@@ -165,27 +165,23 @@ impl<S: SvgSink> SvgSerializer<S> {
         }
     }
 
-    fn active_text_buffer(&self) -> TextBuffer {
+    fn active_replacement_buffer(&self) -> ReplacementBuffer {
         if self
             .group_stack
             .iter()
             .any(|state| matches!(state, GroupState::Grid))
         {
-            TextBuffer::Grid
+            ReplacementBuffer::Grid
         } else {
-            TextBuffer::Body
+            ReplacementBuffer::Body
         }
     }
 
-    fn append_text_replacement(
-        &mut self,
-        start: usize,
-        outline: Option<PlannedLineOutline>,
-    ) -> Result<(), Error> {
-        let buffer = self.active_text_buffer();
+    fn append_replacement(&mut self, start: usize, kind: ReplacementKind) -> Result<(), Error> {
+        let buffer = self.active_replacement_buffer();
         let target = match buffer {
-            TextBuffer::Body => &mut self.body,
-            TextBuffer::Grid => &mut self.grid_buf,
+            ReplacementBuffer::Body => &mut self.body,
+            ReplacementBuffer::Grid => &mut self.grid_buf,
         };
         let end = target.len();
         self.replacement_count = self
@@ -195,18 +191,18 @@ impl<S: SvgSink> SvgSerializer<S> {
         if S::COUNTING {
             return Ok(());
         }
-        if self.text_replacements.len() == self.text_replacements.capacity() {
+        if self.replacements.len() == self.replacements.capacity() {
             if self.fixed {
                 return Err(Error::Render("SVG exceeded reserved replacements".into()));
             }
-            self.text_replacements.try_reserve(1).map_err(|error| {
+            self.replacements.try_reserve(1).map_err(|error| {
                 Error::Render(format!("SVG replacement reservation: {error}").into())
             })?;
         }
-        self.text_replacements.push(TextReplacement {
+        self.replacements.push(SvgReplacement {
             buffer,
             range: start..end,
-            outline,
+            kind,
         });
         Ok(())
     }
@@ -370,9 +366,9 @@ impl<S: SvgSink> SvgSerializer<S> {
         let rotation = text.0.rotation;
         let rotated = rotation.is_rotated();
         if plan.original_source.is_some() {
-            let target = match self.active_text_buffer() {
-                TextBuffer::Body => &mut self.body,
-                TextBuffer::Grid => &mut self.grid_buf,
+            let target = match self.active_replacement_buffer() {
+                ReplacementBuffer::Body => &mut self.body,
+                ReplacementBuffer::Grid => &mut self.grid_buf,
             };
             let _ = writeln!(
                 target,
@@ -396,9 +392,9 @@ impl<S: SvgSink> SvgSerializer<S> {
                 ShapingDirection::LeftToRight => ("ltr", "start"),
                 ShapingDirection::RightToLeft => ("rtl", "end"),
             };
-            let preserve = match self.active_text_buffer() {
-                TextBuffer::Body => &mut self.body,
-                TextBuffer::Grid => &mut self.grid_buf,
+            let preserve = match self.active_replacement_buffer() {
+                ReplacementBuffer::Body => &mut self.body,
+                ReplacementBuffer::Grid => &mut self.grid_buf,
             };
             let start = preserve.len();
             if rotated {
@@ -462,18 +458,18 @@ impl<S: SvgSink> SvgSerializer<S> {
             } else {
                 let _ = writeln!(preserve, ">{escaped}</text>");
             }
-            self.append_text_replacement(
+            self.append_replacement(
                 start,
-                (!S::COUNTING).then(|| PlannedLineOutline {
+                ReplacementKind::Text((!S::COUNTING).then(|| PlannedLineOutline {
                     text: text.clone(),
                     line_index,
-                }),
+                })),
             )?;
         }
         if plan.original_source.is_some() {
-            let target = match self.active_text_buffer() {
-                TextBuffer::Body => &mut self.body,
-                TextBuffer::Grid => &mut self.grid_buf,
+            let target = match self.active_replacement_buffer() {
+                ReplacementBuffer::Body => &mut self.body,
+                ReplacementBuffer::Grid => &mut self.grid_buf,
             };
             let _ = writeln!(target, "</g>");
         }
@@ -502,6 +498,35 @@ pub(crate) enum SvgOutlinePlan {
 }
 
 impl SvgOutlinePlan {
+    pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
+        let source = match self {
+            Self::Ready(source) => source,
+            #[cfg(test)]
+            Self::Failed(_) => return Ok(()),
+        };
+        for replacement in &source.replacements {
+            if let ReplacementKind::Fixed { content, .. } = &replacement.kind {
+                content.validate_preserve_text()?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn collect_image_font_substitutions(
+        &self,
+        output: &mut Vec<crate::composition::ImageFontSubstitution>,
+    ) {
+        let source = match self {
+            Self::Ready(source) => source,
+            #[cfg(test)]
+            Self::Failed(_) => return,
+        };
+        for replacement in &source.replacements {
+            if let ReplacementKind::Fixed { content, .. } = &replacement.kind {
+                content.font_substitutions(output);
+            }
+        }
+    }
     pub(crate) fn count_bytes(&self, size: crate::layout::RootSize) -> Result<usize, Error> {
         let mut count = CountBuffer::default();
         self.emit(&mut count, size)?;
@@ -564,16 +589,16 @@ impl SvgOutlinePlan {
         let _ = output.write_str(&source.root_surfaces);
         let _ = output.write_str(&source.panel_surfaces);
         output.check()?;
-        apply_text_replacements(
+        apply_replacements(
             &source.grid,
-            TextBuffer::Grid,
+            ReplacementBuffer::Grid,
             &source.replacements,
             source.fonts.as_deref(),
             output,
         )?;
-        apply_text_replacements(
+        apply_replacements(
             &source.body,
-            TextBuffer::Body,
+            ReplacementBuffer::Body,
             &source.replacements,
             source.fonts.as_deref(),
             output,
@@ -599,19 +624,27 @@ pub(crate) struct SvgOutlineSource {
     body: String,
     gradient_defs: String,
     clip_defs: String,
-    replacements: Vec<TextReplacement>,
+    replacements: Vec<SvgReplacement>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum TextBuffer {
+enum ReplacementBuffer {
     Body,
     Grid,
 }
 
-struct TextReplacement {
-    buffer: TextBuffer,
+struct SvgReplacement {
+    buffer: ReplacementBuffer,
     range: Range<usize>,
-    outline: Option<PlannedLineOutline>,
+    kind: ReplacementKind,
+}
+
+enum ReplacementKind {
+    Text(Option<PlannedLineOutline>),
+    Fixed {
+        content: crate::composition::PlacedContent,
+        index: usize,
+    },
 }
 
 struct PlannedLineOutline {
@@ -1038,6 +1071,7 @@ macro_rules! svg_backend_methods {
 }
 
 svg_backend_methods! {
+    fn draw_fixed_content(content: &crate::composition::PlacedContent);
     fn draw_canonical_text(text: &CanonicalPlannedText);
     fn draw_canonical_bracket(bracket: &CanonicalPlannedBracket);
     fn draw_canonical_scatter(scatter: &CanonicalScatter);
@@ -1331,7 +1365,7 @@ pub struct SvgSerializer<S: SvgSink> {
     next_gradient_id: usize,
     state: SvgCanvasState,
     fonts: Option<Arc<FrozenFontRegistry>>,
-    text_replacements: Vec<TextReplacement>,
+    replacements: Vec<SvgReplacement>,
     replacement_count: usize,
     fixed: bool,
     document: String,
@@ -1382,7 +1416,7 @@ impl SvgStorage {
             next_gradient_id: 0,
             state: SvgCanvasState::Open,
             fonts: None,
-            text_replacements: Vec::new(),
+            replacements: Vec::new(),
             replacement_count: 0,
             fixed: true,
             document: String::new(),
@@ -1450,7 +1484,7 @@ impl SvgStorage {
                 next_gradient_id: 0,
                 state: SvgCanvasState::Fresh,
                 fonts: Some(fonts),
-                text_replacements: replacements,
+                replacements,
                 replacement_count: 0,
                 fixed: true,
                 document: document_storage.text,
@@ -1503,7 +1537,7 @@ impl SvgBackend {
         self.group_stack.clear();
         self.next_clip_id = 0;
         self.next_gradient_id = 0;
-        self.text_replacements.clear();
+        self.replacements.clear();
         self.replacement_count = 0;
         self.state = SvgCanvasState::Open;
         Ok(())
@@ -1511,6 +1545,24 @@ impl SvgBackend {
 }
 
 impl<S: SvgSink> SvgSerializer<S> {
+    pub(crate) fn draw_fixed_content(
+        &mut self,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_fixed_content")?;
+        let index = self.replacement_count;
+        let output = self.buf();
+        let start = output.len();
+        emit_fixed_content(output, content, index, false)?;
+        self.append_replacement(
+            start,
+            ReplacementKind::Fixed {
+                content: content.clone(),
+                index,
+            },
+        )
+    }
+
     pub(crate) fn begin_layer(&mut self, name: &str) -> Result<(), Error> {
         self.begin_layer_with_role(name, LayerRole::Generic)
     }
@@ -2087,7 +2139,7 @@ impl SvgBackend {
             body: std::mem::take(&mut self.body).text,
             gradient_defs: std::mem::take(&mut self.gradient_defs).text,
             clip_defs: std::mem::take(&mut self.clip_defs).text,
-            replacements: std::mem::take(&mut self.text_replacements),
+            replacements: std::mem::take(&mut self.replacements),
         });
         self.output = Some(FinalizedSvgOutput {
             size: self.size,
@@ -2099,10 +2151,10 @@ impl SvgBackend {
     }
 }
 
-fn apply_text_replacements<S: SvgSink>(
+fn apply_replacements<S: SvgSink>(
     source: &str,
-    buffer: TextBuffer,
-    replacements: &[TextReplacement],
+    buffer: ReplacementBuffer,
+    replacements: &[SvgReplacement],
     fonts: Option<&FrozenFontRegistry>,
     outlined: &mut S,
 ) -> Result<(), Error> {
@@ -2121,13 +2173,20 @@ fn apply_text_replacements<S: SvgSink>(
         }
         let _ = outlined.write_str(&source[cursor..replacement.range.start]);
         outlined.check()?;
-        if let Some(outline) = &replacement.outline {
-            let environment = fonts.ok_or_else(|| {
-                Error::Render(
-                    "planned SVG text was serialized without its retained font environment".into(),
-                )
-            })?;
-            SvgBackend::outline_planned_line(environment, outline, outlined)?;
+        match &replacement.kind {
+            ReplacementKind::Text(Some(outline)) => {
+                let environment = fonts.ok_or_else(|| {
+                    Error::Render(
+                        "planned SVG text was serialized without its retained font environment"
+                            .into(),
+                    )
+                })?;
+                SvgBackend::outline_planned_line(environment, outline, outlined)?;
+            }
+            ReplacementKind::Text(None) => {}
+            ReplacementKind::Fixed { content, index } => {
+                emit_fixed_content(outlined, content, *index, true)?;
+            }
         }
         cursor = replacement.range.end;
     }
@@ -2135,6 +2194,129 @@ fn apply_text_replacements<S: SvgSink>(
     outlined.check()
 }
 
+pub(crate) fn emit_fixed_content<S: SvgSink>(
+    output: &mut S,
+    content: &crate::composition::PlacedContent,
+    index: usize,
+    outline: bool,
+) -> Result<(), Error> {
+    let frame = content.frame;
+    let object = content.object;
+    let (left, top, width, height) = (frame.left(), frame.top(), frame.width(), frame.height());
+    let _ = writeln!(output, "<svg x=\"{left}\" y=\"{top}\" width=\"{width}\" height=\"{height}\" viewBox=\"{left} {top} {width} {height}\" overflow=\"hidden\">");
+    if let Some(native) = content.native_output() {
+        emit_native_fragment(
+            output,
+            native,
+            object,
+            &format!("__lichtung_panel_{index}_"),
+            outline,
+        )?;
+    } else {
+        let href = content.href(outline)?;
+        let _ = writeln!(output,
+            "<image id=\"__lichtung_fixed_{index}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{}\" href=\"{href}\"/>",
+            object.left(), object.top(), object.width(), object.height(), content.rendering.svg());
+    }
+    let _ = writeln!(output, "</svg>");
+    output.check()
+}
+
+// Fixed native content retains its actual text nodes and resource scopes.
+// Only serializer-owned XML identifiers and references are namespaced here;
+// scientific ownership and layout never come from inspecting SVG.
+fn emit_native_fragment<S: SvgSink>(
+    output: &mut S,
+    native: &crate::Output,
+    object: crate::layout::Rect,
+    namespace: &str,
+    outline: bool,
+) -> Result<(), Error> {
+    let bytes = if outline {
+        native.scene().outlined_svg_bytes()?
+    } else {
+        native.scene().svg_bytes()
+    };
+    let source = std::str::from_utf8(bytes)
+        .map_err(|error| Error::Render(format!("native fragment UTF-8: {error}").into()))?;
+    let document = roxmltree::Document::parse(source)
+        .map_err(|error| Error::Render(format!("native fragment XML: {error}").into()))?;
+    let root = document.root_element();
+    let _ = writeln!(output,
+        "<svg x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" preserveAspectRatio=\"none\" overflow=\"hidden\">",
+        object.left(), object.top(), object.width(), object.height(), native.width(), native.height());
+    let Some(first) = root.first_child() else {
+        let _ = output.write_str("</svg>\n");
+        return output.check();
+    };
+    let end = root.last_child().expect("nonempty fragment").range().end;
+    let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    for (index, node) in root.descendants().skip(1).enumerate() {
+        if index.is_multiple_of(64) {
+            crate::operation::checkpoint()?;
+        }
+        if !node.is_element() {
+            continue;
+        }
+        if node.has_tag_name("style") && node.text() == Some(NATIVE_STROKE_STYLE) {
+            edits.push((node.range(), String::new()));
+            continue;
+        }
+        for attr in node.attributes() {
+            let value = attr.value();
+            let replacement = if attr.name() == "id" {
+                Some(format!("{namespace}{value}"))
+            } else if let Some(id) = value
+                .strip_prefix("url(#")
+                .and_then(|value| value.strip_suffix(')'))
+            {
+                Some(format!("url(#{namespace}{id})"))
+            } else if attr.name() == "href" {
+                value
+                    .strip_prefix('#')
+                    .map(|id| format!("#{namespace}{id}"))
+            } else {
+                None
+            };
+            if let Some(value) = replacement {
+                edits.push((attr.range_value(), EscapedAttribute(&value).to_string()));
+            }
+        }
+        if matches!(
+            node.tag_name().name(),
+            "line" | "path" | "polyline" | "polygon" | "circle"
+        ) {
+            // A fixed viewport scales its pens with the source. Override the
+            // native root's display-only non-scaling stroke rule locally.
+            if let Some(attr) = node.attribute_node("style") {
+                let style = format!("{};vector-effect:none", attr.value());
+                edits.push((attr.range_value(), EscapedAttribute(&style).to_string()));
+            } else {
+                let offset = node.range().start + 1 + node.tag_name().name().len();
+                edits.push((offset..offset, " style=\"vector-effect:none\"".to_owned()));
+            }
+        }
+    }
+    edits.sort_by_key(|(range, _)| (range.start, range.end));
+    let mut cursor = first.range().start;
+    for (range, content) in edits {
+        if range.start < cursor || range.end > end {
+            return Err(Error::Render(
+                "overlapping native fragment resource ranges".into(),
+            ));
+        }
+        let _ = output.write_str(&source[cursor..range.start]);
+        let _ = output.write_str(&content);
+        output.check()?;
+        cursor = range.end;
+    }
+    let _ = output.write_str(&source[cursor..end]);
+    let _ = output.write_str("</svg>\n");
+    output.check()
+}
+
+const NATIVE_STROKE_STYLE: &str =
+    "line,path,polyline,polygon,circle{vector-effect:non-scaling-stroke}";
 fn emit_svg_header(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> fmt::Result {
     let (width, height) = size.dimensions().map_err(|_| fmt::Error)?;
     if let Some(physical) = size.physical_size() {
@@ -2151,10 +2333,7 @@ fn emit_svg_header(svg: &mut impl fmt::Write, size: crate::layout::RootSize) -> 
             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\" role=\"img\">"
         )?;
     }
-    writeln!(
-        svg,
-        "<style>line,path,polyline,polygon,circle{{vector-effect:non-scaling-stroke}}</style>"
-    )
+    writeln!(svg, "<style>{NATIVE_STROKE_STYLE}</style>")
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ from ._native import (
     Length,
     Insets,
     GridGap,
+    PositionComponent,
 )
 
 class MarginalRegion(_Enum):
@@ -36,6 +37,9 @@ class LayoutRole(_Enum):
     PANEL = "panel"
     PLOT_AREA = "plot_area"
     TEXT_PANEL = "text_panel"
+    IMAGE_PANEL = "image_panel"
+    FROZEN_PANEL = "frozen_panel"
+    OBJECT_FRAME = "object_frame"
     RESERVED_SLOT = "reserved_slot"
     TITLE = "title"
     SUBTITLE = "subtitle"
@@ -66,6 +70,8 @@ class PaintRole(_Enum):
     LEGEND = "legend"
     PROSE = "prose"
     TEXT_PANEL = "text_panel"
+    IMAGE_PANEL = "image_panel"
+    FROZEN_PANEL = "frozen_panel"
     HEADERS = "headers"
     ROW_TITLES = "row_titles"
     FACET_STRIP = "facet_strip"
@@ -97,4 +103,5 @@ __all__ = [
     "Length",
     "Insets",
     "GridGap",
+    "PositionComponent",
 ]

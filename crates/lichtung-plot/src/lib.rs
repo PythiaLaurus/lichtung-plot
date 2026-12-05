@@ -80,6 +80,8 @@
 mod alpha;
 mod builder;
 mod canvas;
+/// Fixed local image resources and native composition.
+pub mod composition;
 /// Scientific input values and raw source identities.
 pub mod data;
 mod decorations;

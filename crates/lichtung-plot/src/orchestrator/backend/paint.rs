@@ -213,6 +213,7 @@ fn extent(call: &PlannedCall, viewport: Rect, clip: Rect) -> Result<InkExtent> {
             };
             path.union(text_extent(&canonical.text, clip)?)
         }
+        PlannedCall::Fixed(content) => content.ink(),
         _ => InkExtent::Empty,
     })
 }
@@ -242,6 +243,10 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                 stack.pop();
             }
             _ => {
+                if let PlannedCall::Fixed(content) = call {
+                    crate::data::source::reserve_source(&mut clips, 1)?;
+                    clips.push(content.frame);
+                }
                 let text_clip = match call {
                     PlannedCall::PlannedText(text) => text.canonical.0.clip,
                     PlannedCall::PlannedBracket(bracket) => bracket.canonical.text.0.clip,

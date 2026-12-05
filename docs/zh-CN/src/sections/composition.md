@@ -80,3 +80,35 @@ notes_box = report.rect(RectRef.panel("notes"))
 `boundaries` 保留真实的闭合绘制批次及可稳定复用的相邻间隙。Rust 用
 `out.layout_report()?.rect(&RectRef::plot_area("overview"))?` 读同一几何。
 读取已有定稿报告不再进行科学准备或布局。
+
+### 图片与已有定稿
+
+可以直接把固定图像与科学图排在同一 Canvas。放置本地素材时固定其资源，
+包括 SVG 文件实际引用的本地绘制资源。
+
+```python
+from lichtung_plot.composition import ImageAsset
+
+photo = ImageAsset.from_path("sample.png")
+figure = Canvas.grid(1, 2).panel(0, 0, trend)
+figure.panel(0, 1, photo, width=320, height=180,
+             fit="cover", position="bottom")
+# 已有 Output 也可以直接传给 panel。
+```
+
+Rust 的 `panel` 直接收相同素材；从 `composition` 模块使用
+`PanelImage::new("sample.png").size(320., 180.)
+.fit(ObjectFit::Cover).position(ObjectPosition::bottom())` 描述这次装框。
+
+指定两边即为固定装框需求；只指定一边则按固有比例补齐另一边，两边均省略时
+使用实际分配框。PNG 的固有尺寸是像素尺寸，SVG viewBox 只给比例。
+320×240 图片装入 320×180 框时，contain 将完整图片缩为 240×180 并居中；
+cover 配合 bottom 保持 320×240，只裁去顶部 60 像素。
+其余装框方式是 fill、none、scale-down。
+`image_rendering="crisp-edges"` 使直接 PNG 采样使用最近邻。
+
+已有定稿 Output 保留其真实视口及文字几何；作为内容放置时不把原图内部轴
+变成新 Canvas 的科学层。SVG 可以保留文字，轮廓 SVG 和 PNG 共用冻结字形。
+外来 SVG 文字实际选用的替代字体可通过
+`out.image_font_substitutions()` 读回。某一设备确实不能忠实转换的色彩或效果，
+在请求该输出时报告。

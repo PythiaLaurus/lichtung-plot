@@ -154,6 +154,12 @@ pub enum LayoutRole {
     PlotArea,
     /// Allocated title/body text panel.
     TextPanel,
+    /// A placed local image asset.
+    ImagePanel,
+    /// An already finalized native output used as fixed content.
+    FrozenPanel,
+    /// The actual fixed-source frame inside its allocated panel.
+    ObjectFrame,
     /// Deliberate empty reservation.
     ReservedSlot,
     /// Measured plot or root title.
@@ -347,6 +353,16 @@ impl LayoutNode {
             }
             LayoutRole::TextPanel => {
                 batch.owner() == &self.owner && batch.role() == PaintRole::TextPanel
+            }
+            LayoutRole::ImagePanel => {
+                batch.owner() == &self.owner && batch.role() == PaintRole::ImagePanel
+            }
+            LayoutRole::FrozenPanel => {
+                batch.owner() == &self.owner && batch.role() == PaintRole::FrozenPanel
+            }
+            LayoutRole::ObjectFrame => {
+                batch.owner() == &self.owner
+                    && matches!(batch.role(), PaintRole::ImagePanel | PaintRole::FrozenPanel)
             }
             LayoutRole::Legend => batch.owner() == &self.owner && batch.role() == PaintRole::Legend,
             LayoutRole::SharedLegend => {

@@ -31,6 +31,10 @@ pub enum PaintRole {
     Prose,
     /// Independent text panel.
     TextPanel,
+    /// One fixed local image and its independent clipping scope.
+    ImagePanel,
+    /// One fixed native output and its independent clipping scope.
+    FrozenPanel,
     /// Canvas column and row headers.
     Headers,
     /// Canvas row titles.

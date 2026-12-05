@@ -151,7 +151,7 @@ impl PyPhysicalSize {
 
 #[pyclass(frozen, name = "Output", module = "lichtung_plot")]
 pub(crate) struct PyOutput {
-    native: Output,
+    pub(crate) native: Output,
 }
 
 impl PyOutput {
@@ -180,6 +180,14 @@ impl PyOutput {
     #[getter]
     fn width(&self) -> f64 {
         self.native.width()
+    }
+
+    fn image_font_substitutions(&self) -> Vec<crate::values::composition::PyImageFontSubstitution> {
+        self.native
+            .image_font_substitutions()
+            .into_iter()
+            .map(|native| crate::values::composition::PyImageFontSubstitution { native })
+            .collect()
     }
 
     #[getter]

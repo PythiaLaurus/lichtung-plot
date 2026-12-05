@@ -237,6 +237,7 @@ pub(crate) struct GridSlot(pub(crate) usize);
 pub(crate) enum CanvasAnchor {
     Plot(crate::orchestrator::registration::PlotOccurrenceId),
     Text,
+    Fixed,
 }
 
 /// One occurrence's post-font analysis. Native readers retain their original

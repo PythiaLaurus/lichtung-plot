@@ -29,12 +29,15 @@ use crate::{
 /// Suffix completion happens only after format conversion succeeds. The caller
 /// path must have a filename and must not currently identify a directory. Its
 /// parent must already exist.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Output {
     scene: Arc<RenderedScene>,
 }
 
 impl Output {
+    pub(crate) fn scene(&self) -> &RenderedScene {
+        &self.scene
+    }
     pub(crate) fn new(scene: RenderedScene) -> Self {
         Self {
             scene: Arc::new(scene),
@@ -76,6 +79,15 @@ impl Output {
     /// Read the same accepted layout retained by this frozen output.
     pub fn layout_report(&self) -> Result<&crate::layout::LayoutReport, Error> {
         self.scene.layout_report()
+    }
+
+    /// Actual font substitutions made for external SVG image text during
+    /// this scene's preparation. Reading the records never selects fonts.
+    pub fn image_font_substitutions(&self) -> Vec<crate::composition::ImageFontSubstitution> {
+        let mut substitutions = Vec::new();
+        self.scene
+            .collect_image_font_substitutions(&mut substitutions);
+        substitutions
     }
 
     /// Publish a self-contained outlined SVG atomically.
@@ -121,6 +133,7 @@ impl Output {
     ) -> Result<Self, Error> {
         operation::phase(OperationPhase::Write)?;
         let bytes = if preserve_text {
+            self.scene.validate_preserve_text()?;
             self.scene.svg_bytes()
         } else {
             self.scene.outlined_svg_bytes()?

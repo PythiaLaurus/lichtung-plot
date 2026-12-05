@@ -172,6 +172,8 @@ pub(super) fn minimum(
             )?
         } else if let Some(text) = root.canvas_text()[index] {
             text.minimum
+        } else if let Some(image) = placements.fixed(index) {
+            image.minimum()
         } else if let Some(minimum) = placements.reservation(index) {
             minimum
         } else {
@@ -639,6 +641,11 @@ fn measure(
                 title.1
             };
             Some((hard, hard.0.max(preferred)))
+        } else if let Some(image) = placements.fixed(index) {
+            Some((
+                image.minimum(),
+                image.preferred_width(content.is_some_and(|value| value.natural_width))?,
+            ))
         } else {
             root.canvas_text()[index]
                 .map(|text| (text.minimum, text.preferred_width))
@@ -1022,6 +1029,8 @@ fn measure(
                 )?
             } else if let Some(text) = content.source.placements.text(index) {
                 super::text_panel::natural_height(text, width, theme)?
+            } else if let Some(image) = placements.fixed(index) {
+                image.preferred_height(width)?
             } else {
                 0.0
             };

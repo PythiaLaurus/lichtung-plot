@@ -25,6 +25,16 @@ unicode-script.workspace = true
 unicode-segmentation.workspace = true
 png.workspace = true
 resvg.workspace = true
+base64.workspace = true
+data-url.workspace = true
+svgtypes.workspace = true
+simplecss.workspace = true
+url.workspace = true
+percent-encoding.workspace = true
+zune-jpeg.workspace = true
+gif.workspace = true
+image-webp.workspace = true
+moxcms.workspace = true
 roxmltree.workspace = true
 tempfile.workspace = true
 

@@ -134,6 +134,7 @@ impl TextReplayPlan {
             PlannedCall::PlannedBracket(call) => {
                 backend.draw_canonical_bracket(&call.canonical)?;
             }
+            PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
         }
         Ok(())
     }
@@ -197,6 +198,7 @@ enum PlannedCall {
     PlannedText(PlannedTextCall),
     RoundedRect(CanonicalRoundedBox),
     PlannedBracket(PlannedBracketCall),
+    Fixed(crate::composition::PlacedContent),
 }
 
 impl PlannedCall {
@@ -226,6 +228,7 @@ impl PlannedCall {
             }
             Self::RoundedRect(rounded) => serializer.draw_canonical_rounded_rect(*rounded)?,
             Self::PlannedBracket(call) => serializer.draw_canonical_bracket(&call.canonical)?,
+            Self::Fixed(content) => serializer.draw_fixed_content(content)?,
         }
         serializer.check_buffers()
     }
@@ -379,6 +382,15 @@ pub(crate) fn capture_calls(
 }
 
 impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
+    fn draw_fixed_content(
+        &mut self,
+        content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        content.prepare()?;
+        self.calls.push(PlannedCall::Fixed(content.clone()));
+        Ok(())
+    }
     fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<(), Error> {
         if self.active_paint.is_some() {
             return Err(Error::Render("native paint batches cannot overlap".into()));
@@ -668,6 +680,12 @@ pub(crate) fn validate_text_replay_plan(
 }
 
 impl Backend for ValidationRecorder {
+    fn draw_fixed_content(
+        &mut self,
+        _content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        self.ensure_open("draw_fixed_content")
+    }
     fn draw_canonical_text(&mut self, _text: &CanonicalPlannedText) -> Result<(), Error> {
         self.ensure_open("draw_planned_text")
     }
@@ -912,6 +930,7 @@ macro_rules! null_backend_methods {
 }
 
 null_backend_methods! {
+    fn draw_fixed_content(content: &crate::composition::PlacedContent);
     fn draw_canonical_text(text: &CanonicalPlannedText);
     fn draw_canonical_bracket(bracket: &CanonicalPlannedBracket);
     fn draw_canonical_scatter(scatter: &CanonicalScatter);

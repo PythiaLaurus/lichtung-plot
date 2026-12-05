@@ -17,6 +17,7 @@ from typing import (
 )
 
 from . import _native
+from .composition import ImageAsset, ImageRendering, ObjectFit, PositionInput
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
 from .layout import FacetCell, LayoutReport, PanelPath, PanelSlot
@@ -54,6 +55,8 @@ from ._native import (
     Theme,
     TickGeneration,
 )
+
+_ImageInput: TypeAlias = ImageAsset | Output | str | PathLike[str] | PathLike[bytes]
 
 if TYPE_CHECKING:
     from typing import Any
@@ -2413,6 +2416,23 @@ class Canvas:
 
     @overload
     def panel(
+        self, row: int, column: int, plot: _ImageInput, *,
+        width: float | None = None, height: float | None = None,
+        fit: ObjectFit = "contain", position: PositionInput = "center",
+        image_rendering: ImageRendering = "auto",
+        row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+    ) -> Canvas: ...
+
+    @overload
+    def panel(
+        self, row: str, column: _ImageInput, *,
+        width: float | None = None, height: float | None = None,
+        fit: ObjectFit = "contain", position: PositionInput = "center",
+        image_rendering: ImageRendering = "auto", overwrite: bool = False,
+    ) -> Canvas: ...
+
+    @overload
+    def panel(
         self, row: int, column: int, *, title: TextInput, body: TextInput,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
@@ -2423,41 +2443,58 @@ class Canvas:
     def panel(
         self,
         row: int | str,
-        column: int | Plot | None = None,
-        plot: Plot | None = None,
+        column: int | Plot | _ImageInput | None = None,
+        plot: Plot | _ImageInput | None = None,
         *,
         title: TextInput = cast(TextInput, _UNSET),
         body: TextInput = cast(TextInput, _UNSET),
+        width: float | None = None,
+        height: float | None = None,
+        fit: ObjectFit = "contain",
+        position: PositionInput = "center",
+        image_rendering: ImageRendering = "auto",
         row_span: int = 1,
         column_span: int = 1,
         overwrite: bool = False,
     ) -> Canvas:
-        """Place a Plot or a title/body text panel at an anchor or named slot."""
+        """Place native content, a local image or a frozen output at an anchor."""
         target: tuple[int, int] | str
         if isinstance(row, str):
             target = row
             if column is not None:
-                if plot is not None or not isinstance(column, Plot):
+                if plot is not None or isinstance(column, int):
                     raise TypeError("a named panel accepts one content item")
                 plot = column
         else:
             if column is None or isinstance(column, Plot):
                 raise TypeError("a grid panel requires row and column")
-            target = (row, column)
+            target = (row, cast(int, column))
+        image_options = (width is not None or height is not None or fit != "contain"
+                         or position != "center" or image_rendering != "auto")
         if title is not _UNSET or body is not _UNSET:
             if plot is not None or title is _UNSET or body is _UNSET:
-                raise TypeError("panel requires either a Plot or both title and body")
+                raise TypeError("panel requires either content or both title and body")
+            if image_options:
+                raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel_text(
                 target, title, body, _UNSET,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
-        else:
-            if not isinstance(plot, Plot):
-                raise TypeError("panel requires a Plot or title and body")
+        elif isinstance(plot, Plot):
+            if image_options:
+                raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel(
                 target, plot._owner,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
+        elif plot is not None:
+            self._owner.panel_fixed(
+                target, plot, width=width, height=height, fit=fit, position=position,
+                image_rendering=image_rendering, row_span=row_span,
+                column_span=column_span, overwrite=overwrite,
+            )
+        else:
+            raise TypeError("panel requires content or both title and body")
         return self
 
     def name_panel(self, row: int, column: int, name: str) -> Canvas:

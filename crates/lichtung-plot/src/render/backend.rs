@@ -403,6 +403,15 @@ pub(crate) struct PlannedSignificanceCall<'a> {
 /// responsibilities. Canonical methods consume retained top-down operands for
 /// the selected canvas and must not delegate back through raw draw methods.
 pub trait Backend {
+    /// Draw a fixed image or frozen scene in its admitted top-down frame.
+    fn draw_fixed_content(
+        &mut self,
+        _content: &crate::composition::PlacedContent,
+    ) -> Result<(), Error> {
+        Err(Error::Render(
+            "backend does not support fixed image content".into(),
+        ))
+    }
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]
     fn begin_paint_batch(

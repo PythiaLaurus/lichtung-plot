@@ -38,8 +38,9 @@ class Formatter:
         return context.format_builtin()
 
 
+@pytest.mark.parametrize("replacement", ["text", "image"])
 def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
-    tmp_path: Path,
+    tmp_path: Path, replacement: str,
 ) -> None:
     plot = figure()
     callback = Formatter(plot)
@@ -77,7 +78,15 @@ def test_cycle_sharing_copy_capture_and_overwrite_retained_branch(
     frozen = branch.svg(tmp_path / "copy-keeps-callback", preserve_text=True)
     del branch
 
-    canvas.panel("capture", title="Replacement", body="Text", overwrite=True)
+    if replacement == "text":
+        canvas.panel("capture", title="Replacement", body="Text", overwrite=True)
+    else:
+        from lichtung_plot.composition import ImageAsset
+        asset = ImageAsset.from_svg_bytes(
+            b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">'
+            b'<rect width="20" height="20" fill="red"/></svg>'
+        )
+        canvas.panel("capture", asset, overwrite=True)
     gc.collect()
     assert plot_ref() is not None and callback_ref() is not None
     retained_canvas.svg(tmp_path / "retained-capture", preserve_text=True)

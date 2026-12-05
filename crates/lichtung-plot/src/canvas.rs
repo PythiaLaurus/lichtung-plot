@@ -74,6 +74,7 @@ pub(crate) struct OwnedCanvasPlan {
     grid: tracks::CanvasGridAssignment,
     plots: Vec<OwnedCanvasPlot>,
     text_panels: Vec<TextPanelPlan>,
+    fixed_panels: Vec<(usize, crate::composition::PlacedContent)>,
     shared_guide: Option<crate::decorations::legend::LegendDrawPlan>,
 }
 
@@ -125,7 +126,8 @@ fn plot_at<'v, 'src>(
 ) -> Option<&'v crate::orchestrator::registration::PlotRegistration<'src>> {
     match slots[index].as_ref()? {
         crate::orchestrator::root::CanvasAnchor::Plot(id) => Some(&plots[id.slot]),
-        crate::orchestrator::root::CanvasAnchor::Text => None,
+        crate::orchestrator::root::CanvasAnchor::Text
+        | crate::orchestrator::root::CanvasAnchor::Fixed => None,
     }
 }
 
@@ -1478,7 +1480,8 @@ impl Canvas {
                 slots.push(
                     self.placements
                         .text(index)
-                        .map(|_| crate::orchestrator::root::CanvasAnchor::Text),
+                        .map(|_| crate::orchestrator::root::CanvasAnchor::Text)
+                        .or_else(|| self.placements.fixed(index).map(|_| CanvasAnchor::Fixed)),
                 );
                 continue;
             };
@@ -3101,10 +3104,21 @@ impl Canvas {
             canvas_layout.panel_box.y1 + canvas_layout.insets.top,
             content_sizing,
         )?;
+        let height = size.layout_dimensions()?.1;
+        let fixed_panels = crate::data::source::collect_source(
+            (0..self.placements.len())
+                .filter_map(|index| self.placements.fixed(index).map(|panel| (index, panel)))
+                .map(|(index, panel)| {
+                    let cell = cells[index].expect("fixed panel allocation");
+                    let allocation = crate::layout::Rect::from_panel(cell, height)?;
+                    Ok((index, panel.place(allocation)?))
+                }),
+        )?;
         let content = OwnedCanvasPlan {
             grid,
             plots: panels,
             text_panels,
+            fixed_panels,
             shared_guide: shared_legend
                 .as_ref()
                 .map(|legend| legend.legend.select(legend.bounds))
@@ -3213,6 +3227,17 @@ impl Canvas {
                 PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
             with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
                 draw_text_panel(panel, backend)
+            })?;
+        }
+        for (index, panel) in &content.fixed_panels {
+            let owner = PanelPath::root().panel(index / self.columns, index % self.columns);
+            let role = if panel.is_frozen() {
+                PaintRole::FrozenPanel
+            } else {
+                PaintRole::ImagePanel
+            };
+            with_paint(backend, &owner, role, None, |backend| {
+                backend.draw_fixed_content(panel)
             })?;
         }
         if !content.grid.row_titles.is_empty() {

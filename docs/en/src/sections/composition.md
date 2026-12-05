@@ -96,3 +96,39 @@ complete footprint. `paint_order` and `boundaries` describe the real closed
 native drawing batches and their stable adjacent gaps. Rust exposes the same
 values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.
 Reading an existing report requires no new scientific or layout preparation.
+
+### Images and frozen panels
+
+Use fixed image content alongside scientific panels. A local source is captured
+when placed, including an SVG file's local drawing dependencies.
+
+```python
+from lichtung_plot.composition import ImageAsset
+
+photo = ImageAsset.from_path("sample.png")
+figure = Canvas.grid(1, 2).panel(0, 0, trend)
+figure.panel(0, 1, photo, width=320, height=180,
+             fit="cover", position="bottom")
+# Existing Output values can also be passed directly to panel.
+```
+
+Rust takes the same sources through `panel`. Describe a particular image frame
+with `PanelImage::new("sample.png").size(320., 180.)
+.fit(ObjectFit::Cover).position(ObjectPosition::bottom())` from the
+`composition` module.
+
+Specify both dimensions to fix the frame, or one dimension to infer the other
+from the original aspect ratio. Omit both to use the actual allocation.
+A PNG's intrinsic size is its pixel size; an SVG viewBox supplies only a ratio.
+With a 320×240 image and a 320×180 frame, contain shows the complete
+240×180 image centered in the frame. Cover with bottom alignment keeps the
+320×240 object and clips its upper 60 pixels. The remaining fit modes are
+fill, none and scale-down. Set `image_rendering="crisp-edges"` for nearest
+neighbor PNG sampling.
+
+A frozen Output retains its existing viewport and text geometry. Placing it
+does not expose its original internal axes as new Canvas scientific layers.
+SVG can preserve its text; PNG and outlined SVG use the same frozen glyphs.
+For external SVG text, read actual host substitutions from
+`out.image_font_substitutions()`. Unsupported device-specific color or effect
+conversion is reported when that output is requested.

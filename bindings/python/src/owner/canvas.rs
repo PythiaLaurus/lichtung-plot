@@ -336,6 +336,37 @@ impl PyCanvasOwner {
         Self::place_content(slf, target, panel.into(), Vec::new(), overwrite)
     }
 
+    #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span=1, column_span=1, overwrite=false))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "fixed content and its independent sizing and grid placement options"
+    )]
+    fn panel_fixed(
+        slf: &Bound<'_, Self>,
+        target: &Bound<'_, PyAny>,
+        source: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<f64>,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<f64>,
+        fit: &str,
+        position: &Bound<'_, PyAny>,
+        image_rendering: &str,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] row_span: usize,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] column_span: usize,
+        overwrite: bool,
+    ) -> PyResult<()> {
+        let target = PanelTarget::parse(target, row_span, column_span)?;
+        let image = values::composition::panel_image(
+            source,
+            width,
+            height,
+            fit,
+            position,
+            image_rendering,
+        )?;
+        let content = PanelContent::try_from(image).map_err(crate::native_error)?;
+        Self::place_content(slf, target, content, Vec::new(), overwrite)
+    }
+
     fn name_panel(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] row: usize,

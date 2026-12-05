@@ -1,6 +1,7 @@
 """Scientific plotting owners, common values, and native constructors."""
 
 from . import coordinates as coordinates
+from . import composition as composition
 from . import data as data
 from . import elements as elements
 from . import errors as errors
@@ -73,6 +74,7 @@ __all__ = [
     "col",
     "cols",
     "coordinates",
+    "composition",
     "data",
     "density",
     "dumbbell",

@@ -2,7 +2,7 @@
 
 Canvas::panel_span owns one positive checked rectangular footprint with its sole
 anchor at the top-left coordinate. Placement rejects empty/overflowing/out-of-grid
-footprints and, for strict insertion, any Plot/TextPanel overlap in either order.
+footprints and, for strict insertion, any occupied-owner overlap in either order.
 Explicit set_panel/set_panel_span replace whole intersecting owners. Covered slots
 are occupied, not repeated payloads. The parent supplies the entire rectangle,
 including intervening track gaps; standalone child requests do not override it.
@@ -507,8 +507,8 @@ transaction. A failed later publication leaves earlier successes.
 
 ## Fonts And Determinism
 
-Only installed system fonts are used, through typed role stacks. There is no
-download, bundled-font recovery, project asset cache or embedded font data.
+Native plot text uses only installed system fonts, through typed role stacks.
+There is no download, bundled-font recovery or project asset cache.
 Operation-local canonical discovery/matching, same immutable bytes, used-role
 census, Unicode16 text behavior and base-plus-mark fallback are specified by
 layout. Missing visible coverage, invalid selected metrics or selected-face
@@ -557,8 +557,44 @@ Python uses `svg(path, *, preserve_text=False)` and
 on Plot, Canvas and Output. Explicit sizing arguments are mutually exclusive;
 omitting all of them selects 300 DPI, and `scale=1` selects canonical sampling
 without density metadata. `png_preview(path)` remains the source-size shortcut.
-Canonical SVG contains no raster image elements; unrelated JPEG/GIF/WebP decoders
-are not part of the output contract. PDF conversion belongs outside the crate.
+Fixed local assets can contribute raster image elements to canonical SVG.
+They use sealed source resources and the fixed sizing rules in the layout contract.
+PDF conversion belongs outside the current SVG/PNG output contract.
+
+### Fixed sources and device-local conversion
+
+Import from a file resolves its local SVG drawing resources at the referring
+document's actual base, including nested CSS imports and image references.
+An explicit SVG byte source has no filesystem base. Network drawing
+dependencies, scripts and animated SVG elements are refused; ordinary links
+are not loaded. Independent asset documents retain their own CSS and identifiers.
+Supported external local definition references are sealed with namespaced
+identifiers and their static style declarations. Conditional CSS or effects
+which cannot be faithfully isolated or rendered are diagnosed at the relevant
+operation. This is static SVG support, not a browser execution environment.
+
+SVG publication preserves original encoded PNG bytes and their color
+metadata. Direct raster sampling interprets cICP, iCCP, sRGB, then cHRM/gAMA
+in that order, with untagged images treated as sRGB. Preserve alpha independently
+of RGB conversion; unsupported source color models are errors for a device
+that needs decoded colors. Direct crisp-edges PNG sampling is nearest-neighbor;
+auto uses premultiplied interpolation. Static JPEG, GIF and WebP resources
+inside SVG use the embedded-image device path; unsupported animation, color
+models or orientation transformations require a different source or compatible
+terminal. Foreign SVG's internal sampling/effects use resvg, with its image
+region rendered once before native tile compositing.
+
+External SVG text retains its source and styles in preserve-text SVG.
+Provided local font files are sealed with the asset and embedded only when
+their declared permissions allow the requested publication. For outlining,
+ordinary CSS font selection uses the provided face or the canonical host
+discovery and fallback, independently of the native plot's font environment.
+Missing visible glyphs fail the outline terminal; a preserve-text terminal can
+still retain authored family preferences. Output.image_font_substitutions()
+reports actual substitutions selected during preparation. Outlined SVG and PNG
+share the retained foreign-text outlines. Native frozen panels inline their
+actual text or glyph geometry with independent resource identities and source
+viewports. Neither device publication re-prepares the native scientific scene.
 
 ### PNG-Local Limits And Ordering
 

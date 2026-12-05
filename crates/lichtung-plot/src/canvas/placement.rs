@@ -21,11 +21,12 @@ pub(super) struct Footprint {
 pub(super) enum Payload {
     Plot(PlotDescription),
     Text(TextPanel),
+    Fixed(crate::composition::FixedPanel),
     Reserved((f64, f64)),
 }
 
-/// Native content for a Canvas panel. Plots and TextPanels can be passed
-/// directly; adapters convert their captured native declarations.
+/// Content for a Canvas panel. Native Plots, text, fixed local images and
+/// frozen outputs can be passed directly.
 #[derive(Clone)]
 pub struct PanelContent(pub(super) Payload);
 
@@ -52,6 +53,35 @@ impl From<&TextPanel> for PanelContent {
         Self(Payload::Text(text.clone()))
     }
 }
+
+impl TryFrom<crate::composition::PanelImage> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::composition::PanelImage) -> crate::Result<Self> {
+        Ok(Self(Payload::Fixed(value.admit()?)))
+    }
+}
+
+macro_rules! fixed_content {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl TryFrom<$ty> for PanelContent {
+            type Error = Error;
+            fn try_from(value: $ty) -> crate::Result<Self> {
+                crate::composition::PanelImage::from(value).try_into()
+            }
+        }
+    )+};
+}
+fixed_content!(
+    &str,
+    String,
+    &std::path::Path,
+    std::path::PathBuf,
+    &std::path::PathBuf,
+    crate::composition::ImageAsset,
+    &crate::composition::ImageAsset,
+    crate::Output,
+    &crate::Output,
+);
 
 /// A deliberate empty slot with a minimum allocated size in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -192,7 +222,7 @@ impl Placements {
     pub fn plot(&self, index: usize) -> Option<&PlotDescription> {
         match &self.owners.get(index)?.as_ref()?.payload {
             Payload::Plot(plot) => Some(plot),
-            Payload::Text(_) | Payload::Reserved(_) => None,
+            _ => None,
         }
     }
     pub fn plot_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
@@ -202,7 +232,13 @@ impl Placements {
     pub fn text(&self, index: usize) -> Option<&TextPanel> {
         match &self.owners.get(index)?.as_ref()?.payload {
             Payload::Text(text) => Some(text),
-            Payload::Plot(_) | Payload::Reserved(_) => None,
+            _ => None,
+        }
+    }
+    pub fn fixed(&self, index: usize) -> Option<&crate::composition::FixedPanel> {
+        match &self.owners.get(index)?.as_ref()?.payload {
+            Payload::Fixed(image) => Some(image),
+            _ => None,
         }
     }
     pub fn reservation(&self, index: usize) -> Option<(f64, f64)> {

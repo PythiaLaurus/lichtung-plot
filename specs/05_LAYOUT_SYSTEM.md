@@ -825,7 +825,7 @@ axes, free dimensions local axes with empty outer slots.
 
 Canvas placement uses one canonical payload/footprint record per anchor plus a
 derived occupancy lookup. Each declared owner has an optional exact name unique
-within its grid. Plot, TextPanel and deliberate empty reservations share that
+within its grid. Plot, TextPanel, fixed content and deliberate empty reservations share that
 representation. Grid-sized prepared arrays contain values only at anchors,
 preserving source and CanvasCell identity through preparation, guide contribution,
 child measurement and capture.
@@ -834,7 +834,7 @@ rectangles. Headers and row titles consume declared boundaries, never an owner's
 rectangle as a surrogate row edge. Only configured anchors are child destinations.
 
 `panel` and `panel_span` accept native exact-family Plots, including captures
-from the adapters, or a TextPanel. Python selects prose with
+from the adapters, a TextPanel, a local image or a frozen Output. Python selects prose with
 `panel(row, column, title=..., body=...)`. A footprint occupies a validated
 positive rectangle at zero-based row/column coordinates. Checked exclusive ends
 must remain within the declared Grid. Validate the whole footprint before
@@ -902,7 +902,7 @@ visible names cannot replace full raw/order/policy identity. Coordinate range gr
 name anchors only. A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
-Canvas cells are Plot/TextPanel/reserved/empty, row-major with all declared holes/trailing
+Canvas cells are Plot/TextPanel/fixed content/reserved/empty, row-major with all declared holes/trailing
 slots. Spanning records occur once at minimum covered coordinate, ordered header,
 row title, range group,cell, then declaration. Range groups are nonvisual.
 Embedded Plot title/subtitle/caption remain local exactly once; Canvas prose is
@@ -915,6 +915,35 @@ required 66ch zero glyph; replaced unused Theme fonts remain unnecessary.
 Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
+
+### Fixed grid content
+
+`ImageAsset` owns one local PNG or SVG and its sealed drawing resources.
+Rust accepts a local path, ImageAsset or Output directly, with `PanelImage`
+for placement-specific options. Python passes the same sources to `panel`
+and supplies the optional fixed-image keywords there. Strings and PathLike
+values are paths; encoded memory inputs use the explicit PNG/SVG byte factories.
+
+A supplied pair of positive finite CSS-pixel dimensions is a hard frame
+requirement. One supplied dimension uses the intrinsic aspect ratio to
+complete the frame. A definite frame is centered in its assigned allocation
+and does not grow to match another owner's track preferences. With neither
+dimension specified, the actual allocation is the frame. Intrinsic dimensions
+are natural preferences only; a viewBox alone supplies a ratio, not a CSS size.
+If a natural width or content height cannot be determined, supply a real
+dimension constraint. PNG pixels are intrinsic CSS pixels regardless of
+encoded density metadata. The source viewport of a frozen Output is its complete
+exact viewport, including any physical-size residual.
+
+ObjectFit supports contain (default), cover, fill, none and scale-down.
+ObjectPosition independently resolves each axis from the difference between
+frame and drawn object size, plus its CSS-pixel offset. The object is clipped
+at the frame. ImageRendering selects auto or crisp-edges sampling independently
+of the fit, dimensions and output DPI. Fixed content contributes no scientific
+range, legend or layout alias into its original source. The actual image or
+frozen panel and its ObjectFrame have allocated rectangles in the report.
+They own independent closed paint scopes. Image ink bounds are enclosing
+geometry; known transparent PNGs have empty ink but keep their frame needs.
 
 ### Accepted Layout and Paint References
 

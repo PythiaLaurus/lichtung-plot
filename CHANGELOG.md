@@ -15,6 +15,11 @@
 - Frozen `LayoutReport` values expose native allocations, grid occupancy,
   plotting regions, and actual closed paint batches and adjacent references.
   `RectRef` resolves semantic rectangles against the same accepted layout.
+- Canvas panels accept local images, owned `ImageAsset` values and frozen
+  `Output` values. Fixed frames and object-fit/position use the actual grid
+  allocation. SVG drawing dependencies are sealed locally; embedded PNG
+  samples retain their source color declarations and alpha. Frozen native
+  content keeps its original glyphs, clipping and selectable text.
 
 ### Removed
 

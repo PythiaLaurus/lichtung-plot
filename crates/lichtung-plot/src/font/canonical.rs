@@ -25,7 +25,9 @@ pub use query::{
     FontVariantReport,
 };
 mod index;
+mod svg;
 use admission::FontScanIssue;
+pub(crate) use svg::{svg_family_name, SvgFontCatalog};
 
 #[cfg(test)]
 thread_local! {
@@ -4510,6 +4512,7 @@ mod tests {
     mod admission;
     mod loading;
     mod query;
+    mod svg;
 
     struct Outline(usize);
     impl ttf_parser::OutlineBuilder for Outline {

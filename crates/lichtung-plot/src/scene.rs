@@ -86,6 +86,17 @@ impl RenderedScene {
         &self.svg
     }
 
+    pub(crate) fn validate_preserve_text(&self) -> Result<(), Error> {
+        self.outline_plan.validate_preserve_text()
+    }
+
+    pub(crate) fn collect_image_font_substitutions(
+        &self,
+        output: &mut Vec<crate::composition::ImageFontSubstitution>,
+    ) {
+        self.outline_plan.collect_image_font_substitutions(output);
+    }
+
     /// Return SVG bytes with every text element converted to vector paths.
     ///
     /// The returned bytes are derived from immutable planned glyphs and the

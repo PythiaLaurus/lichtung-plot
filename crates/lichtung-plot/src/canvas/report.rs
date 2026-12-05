@@ -7,6 +7,10 @@ use crate::layout::{
 use crate::{Error, Result};
 
 impl Canvas {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one actual grid traversal retains all canonical cell and owner states"
+    )]
     pub(crate) fn report_grid(
         &self,
         plan: &OwnedCanvasPlan,
@@ -24,6 +28,7 @@ impl Canvas {
         crate::data::source::reserve_source(&mut grid.children, self.placements.slots().count())?;
         let mut plots = plan.plots.iter();
         let mut text_panels = plan.text_panels.iter();
+        let mut fixed_panels = plan.fixed_panels.iter();
         for index in 0..count {
             let row = index / self.columns;
             let column = index % self.columns;
@@ -71,6 +76,31 @@ impl Canvas {
                                 Error::Render("accepted Canvas Plot has no report owner".into())
                             })?;
                         report_plot(plot, source, allocated, root_height)?
+                    } else if let Some(fixed) = self.placements.fixed(index) {
+                        let (_, panel) = fixed_panels
+                            .next()
+                            .filter(|(anchor, _)| *anchor == index)
+                            .ok_or_else(|| {
+                                Error::Render("accepted Canvas image has no report owner".into())
+                            })?;
+                        let role = if fixed.is_frozen() {
+                            LayoutRole::FrozenPanel
+                        } else {
+                            LayoutRole::ImagePanel
+                        };
+                        let mut node = LayoutNode::new(
+                            owner.clone(),
+                            role,
+                            allocated,
+                            Some(RectRef::panel(owner.clone())),
+                        );
+                        node.children.push(LayoutNode::new(
+                            owner.clone(),
+                            LayoutRole::ObjectFrame,
+                            panel.frame,
+                            Some(RectRef::decoration(&owner, LayoutRole::ObjectFrame, 0)),
+                        ));
+                        node
                     } else {
                         text_panels
                             .next()
@@ -95,7 +125,7 @@ impl Canvas {
             node.measured = plan.grid.owner_minima[index];
             grid.children.push(node);
         }
-        if plots.next().is_some() || text_panels.next().is_some() {
+        if plots.next().is_some() || text_panels.next().is_some() || fixed_panels.next().is_some() {
             return Err(Error::Render(
                 "accepted Canvas has unmatched report owners".into(),
             ));
