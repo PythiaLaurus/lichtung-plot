@@ -188,6 +188,9 @@ fn local_read_failure_is_one_source_not_a_second_variant() {
     let b = root.path().join("b.ttf");
     fs::write(&a, variant("Duplicate", 400, false)).unwrap();
     fs::write(&b, variant("Duplicate", 400, false)).unwrap();
+    // Discovery reports the canonical source, even when the operating
+    // system's temporary directory itself has an aliased path.
+    let canonical_b = fs::canonicalize(&b).unwrap();
 
     for deny_both in [false, true] {
         fs::set_permissions(&a, fs::Permissions::from_mode(0o600)).unwrap();
@@ -216,10 +219,13 @@ fn local_read_failure_is_one_source_not_a_second_variant() {
             }
         );
         assert_eq!(report.source_issues.len(), if deny_both { 2 } else { 1 });
-        assert!(report
-            .source_issues
-            .iter()
-            .any(|issue| issue.path == b && issue.reason.contains("open font source")));
+        assert!(
+            report.source_issues.iter().any(|issue| {
+                issue.path == canonical_b && issue.reason.contains("open font source")
+            }),
+            "{:?}",
+            report.source_issues
+        );
         let environment = PreparedFontEnvironment::for_core(core).unwrap();
         let result = environment.resolve_pair(
             0,
