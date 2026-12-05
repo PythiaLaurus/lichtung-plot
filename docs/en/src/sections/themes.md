@@ -127,5 +127,35 @@ not scientific scales. Heatmap/Beeswarm and Matrix retain one native guide track
 {{#include ../../../../crates/lichtung-plot/examples/06_legend_sections.rs:example}}
 ```
 
+### Reuse a complete theme
+
+A complete Theme can be shared as a native declaration without resolving fonts
+or rendering a figure:
+
+```python
+from lichtung_plot import Theme
+from lichtung_plot.recipe import Recipe
+
+paper = Theme.nature()
+saved = paper.recipe("paper.toml")
+same = saved.theme()
+another = Recipe.read("paper.toml").theme()
+```
+
+Rust uses `theme.recipe(path)?` and `recipe::Recipe::read(path)?.theme()?`.
+`get_recipe()` captures the same declaration without a file. Built-ins and
+customized components, exact lengths, colors, alpha and ordered font selections
+round-trip independently of the reader's construction context. For example:
+
+```toml
+recipe_version = "0.3.0"
+
+[theme]
+preset = "nature"
+
+[theme.typography.root.title]
+font_size = 18.5
+color = { rgb = "#198264", alpha = 0.5 }
+```
 See [composition](#composition), [text](#text) and the
 [appearance ownership specification](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/04_VISUAL_PROPERTY_OWNERSHIP.md).

@@ -611,6 +611,33 @@ dark. Resolve before font census so only the selected complete role supplies
 metrics. Transparent output cannot guarantee contrast on an unknown viewer
 background.
 
+## Portable Theme declarations
+
+The core `recipe::Recipe` stores versioned TOML declarations independently of
+scientific preparation. `Theme::get_recipe()` captures a complete immutable
+Theme; `Theme::recipe(path)` writes the same declaration atomically and returns
+it. `Recipe::read(path)` accepts a local TOML file and `recipe.theme()` restores
+the independent `[theme]` value. The grammar begins with
+`recipe_version = "0.3.0"`. Reading, extracting and writing a Theme never
+discovers fonts or captures a construction context.
+
+`theme.preset` chooses one complete native built-in (`publication`, `nature`,
+`science`, `chi`; absent means Publication). Named native component fields
+replace that initial value. Each complete validated role group is constructed
+once with all its actual fields, so a coordinated override need not pass an
+intermediate invalid sibling configuration. Unknown fields and incompatible
+values are errors. An explicitly disabled optional component is `false`;
+omission retains the initial component. All complete values round-trip through
+the same native constructors. Opaque colors use `"#RRGGBB"`; nonopaque paint
+uses `{rgb="#RRGGBB", alpha=...}` with the actual binary64 coefficient.
+`"#RRGGBBAA"` input retains AA/255 semantics. Directional lengths carry exactly
+one of `em`, `px`, `short_side`; dimensionless ratios can use an explicit
+`{numerator=..., denominator=...}` to retain exact rational identities.
+Terms beyond TOML's signed integer domain use decimal integer strings.
+Ordered font family selections preserve literal versus generic spelling,
+including quoting and repeated preferences. No visual declaration is inferred
+from a previously published image.
+
 ## Extension Boundary
 
 Theme construction does not admit CSS selectors, raw dash strings, arbitrary

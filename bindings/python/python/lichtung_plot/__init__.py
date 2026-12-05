@@ -11,6 +11,7 @@ from . import layout as layout
 from . import operation as operation
 from . import output as output
 from . import plots as plots
+from . import recipe as recipe
 from . import scales as scales
 from . import stats as stats
 from . import style as style
@@ -97,6 +98,7 @@ __all__ = [
     "operation",
     "output",
     "plots",
+    "recipe",
     "point_interval",
     "qq",
     "raincloud",

@@ -75,7 +75,7 @@ dependency or another rendering implementation.
 Canvas, Theme, Text, Color, NumericFormat, Output, the native numeric/category/
 boolean inputs and Error/Result. Domain-specific values have one canonical
 public path in `plots`, `coordinates`, `data`, `elements`, `formatting`,
-`guides`, `kind`, `layout`, `output`, `scales`, `stats`, `style`,
+`guides`, `kind`, `layout`, `output`, `recipe`, `scales`, `stats`, `style`,
 `text` or `theme`. Python exposes its exact owner classes in `plots`, keeps
 their construction functions at the package root, and publishes the actual
 configuration and callback view types in their corresponding functional modules.

@@ -29,6 +29,7 @@ base64.workspace = true
 data-url.workspace = true
 svgtypes.workspace = true
 kurbo.workspace = true
+toml_edit.workspace = true
 simplecss.workspace = true
 url.workspace = true
 percent-encoding.workspace = true
@@ -89,6 +90,10 @@ path = "tests/output/suite.rs"
 [[test]]
 name = "rendering"
 path = "tests/rendering/suite.rs"
+
+[[test]]
+name = "recipes"
+path = "tests/recipes/suite.rs"
 
 [lints]
 workspace = true

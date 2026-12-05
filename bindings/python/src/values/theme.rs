@@ -788,6 +788,43 @@ impl PyTheme {
 
 #[pymethods]
 impl PyTheme {
+    /// Capture this complete Theme without resolving its fonts or layout.
+    #[pyo3(signature=(*,cancel=None))]
+    fn get_recipe(
+        &self,
+        py: Python<'_>,
+        cancel: Option<PyRef<'_, crate::operation::PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        let native = self.native.clone();
+        crate::callbacks::with_operation(
+            py,
+            Vec::new(),
+            None,
+            crate::operation::options(cancel),
+            move |operation| native.get_recipe_with_operation(operation),
+        )
+        .map(|native| crate::recipe::PyRecipe { native })
+    }
+
+    /// Write a Theme declaration and return that same Recipe.
+    #[pyo3(signature=(path,*,cancel=None))]
+    fn recipe(
+        &self,
+        path: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, crate::operation::PyCancelToken>>,
+    ) -> PyResult<crate::recipe::PyRecipe> {
+        let native = self.native.clone();
+        let native_path = path.extract::<std::path::PathBuf>()?;
+        crate::callbacks::with_operation(
+            path.py(),
+            Vec::new(),
+            None,
+            crate::operation::options(cancel),
+            move |operation| native.recipe_with_operation(native_path, operation),
+        )
+        .map(|native| crate::recipe::PyRecipe { native })
+    }
+
     /// Create a standard Python context manager for construction defaults.
     #[staticmethod]
     fn context(py: Python<'_>, theme: Py<PyTheme>) -> PyResult<Py<PyAny>> {

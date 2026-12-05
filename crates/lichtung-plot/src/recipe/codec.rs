@@ -1,0 +1,236 @@
+//! Versioned declaration values. Each record has explicit TOML fields and
+//! reconstructs one complete validated native value through its constructor.
+
+use toml_edit::{Array, Item, TableLike, Value};
+
+use crate::{Error, Result};
+
+pub(super) trait Codec: Sized {
+    fn encode(&self) -> Value;
+    fn decode(item: &Item, base: Option<Self>) -> Result<Self>;
+}
+
+pub(super) fn invalid(message: impl Into<String>) -> Error {
+    Error::Data(message.into().into())
+}
+
+pub(super) fn table<'a>(item: &'a Item, fields: &[&str]) -> Result<&'a dyn TableLike> {
+    let table = item
+        .as_table_like()
+        .ok_or_else(|| invalid("expected a TOML table"))?;
+    for (name, _) in table.iter() {
+        if !fields.contains(&name) {
+            return Err(invalid(format!("unknown declaration field {name:?}")));
+        }
+    }
+    Ok(table)
+}
+
+pub(super) fn field<T: Codec>(table: &dyn TableLike, name: &str, base: Option<T>) -> Result<T> {
+    if let Some(value) = table.get(name) {
+        T::decode(value, base).map_err(|error| error.with_prefix(name))
+    } else {
+        base.ok_or_else(|| invalid(format!("missing declaration field {name:?}")))
+    }
+}
+
+impl Codec for String {
+    fn encode(&self) -> Value {
+        Value::from(self.clone())
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        item.as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| invalid("expected a string"))
+    }
+}
+
+impl Codec for bool {
+    fn encode(&self) -> Value {
+        Value::from(*self)
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        item.as_bool().ok_or_else(|| invalid("expected a Boolean"))
+    }
+}
+
+impl Codec for u32 {
+    fn encode(&self) -> Value {
+        Value::from(i64::from(*self))
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        item.as_integer()
+            .and_then(|value| u32::try_from(value).ok())
+            .ok_or_else(|| invalid("expected an unsigned 32-bit integer"))
+    }
+}
+
+impl Codec for f64 {
+    fn encode(&self) -> Value {
+        Value::from(*self)
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let value = if let Some(value) = item.as_float() {
+            value
+        } else if let Some(value) = item.as_integer() {
+            if let Ok(value) = i32::try_from(value) {
+                f64::from(value)
+            } else {
+                crate::numeric::binary::signed_ratio(value.into(), 1_u8.into())?
+            }
+        } else {
+            return Err(invalid("expected a number"));
+        };
+        if !value.is_finite() {
+            return Err(invalid("declaration number must be finite"));
+        }
+        Ok(value)
+    }
+}
+
+impl Codec for f32 {
+    fn encode(&self) -> Value {
+        f64::from(*self).encode()
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the native stroke width is binary32"
+        )]
+        let value = f64::decode(item, None)? as f32;
+        if !value.is_finite() {
+            return Err(invalid("number exceeds the native binary32 range"));
+        }
+        Ok(value)
+    }
+}
+
+impl<T: Codec> Codec for Option<T> {
+    fn encode(&self) -> Value {
+        self.as_ref()
+            .map_or_else(|| Value::from(false), Codec::encode)
+    }
+
+    fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        if item.as_bool() == Some(false) {
+            Ok(None)
+        } else {
+            T::decode(item, base.flatten()).map(Some)
+        }
+    }
+}
+
+impl<T: Codec> Codec for Vec<T> {
+    fn encode(&self) -> Value {
+        Value::Array(self.iter().map(Codec::encode).collect())
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let mut values = Vec::new();
+        if let Some(array) = item.as_array() {
+            crate::data::source::reserve_source(&mut values, array.len())?;
+            for (index, value) in array.iter().enumerate() {
+                crate::operation::check()?;
+                values.push(
+                    T::decode(&Item::Value(value.clone()), None)
+                        .map_err(|error| error.with_prefix(&format!("[{index}]")))?,
+                );
+            }
+        } else if let Some(array) = item.as_array_of_tables() {
+            crate::data::source::reserve_source(&mut values, array.len())?;
+            for (index, value) in array.iter().enumerate() {
+                crate::operation::check()?;
+                values.push(
+                    T::decode(&Item::Table(value.clone()), None)
+                        .map_err(|error| error.with_prefix(&format!("[{index}]")))?,
+                );
+            }
+        } else {
+            return Err(invalid("expected an ordered array"));
+        }
+        Ok(values)
+    }
+}
+
+// Getter modes describe ownership of real native values, never serializer
+// internals. Record readers construct the entire sibling group at once.
+macro_rules! retained {
+    ($value:expr, $getter:ident, copy) => {
+        $value.$getter()
+    };
+    ($value:expr, $getter:ident, borrow) => {
+        $value.$getter().clone()
+    };
+    ($value:expr, $getter:ident, optional) => {
+        $value.$getter().cloned()
+    };
+    ($value:expr, $getter:ident, optional_copy) => {
+        $value.$getter()
+    };
+}
+
+macro_rules! default_field {
+    ($base:expr, $getter:ident, optional) => {
+        Some($base.as_ref().and_then(|value| value.$getter().cloned()))
+    };
+    ($base:expr, $getter:ident, optional_copy) => {
+        Some($base.as_ref().and_then(|value| value.$getter()))
+    };
+    ($base:expr, $getter:ident, $mode:ident) => {
+        $base.as_ref().map(|value| retained!(value, $getter, $mode))
+    };
+}
+
+macro_rules! encode_field {
+    ($value:expr, $getter:ident, borrow) => {
+        $value.$getter().encode()
+    };
+    ($value:expr, $getter:ident, $mode:ident) => {
+        retained!($value, $getter, $mode).encode()
+    };
+}
+
+macro_rules! record {
+    ($type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? }) => {
+        impl Codec for $type {
+            fn encode(&self) -> Value {
+                let mut record=InlineTable::new();
+                $(record.insert(stringify!($key), encode_field!(self,$getter,$mode));)+
+                record.into()
+            }
+
+            fn decode(item:&Item,base:Option<Self>)->Result<Self> {
+                let fields=table(item,&[$(stringify!($key)),+])?;
+                Self::new($(field(fields,stringify!($key),default_field!(base,$getter,$mode))?),+)
+            }
+        }
+    };
+}
+
+macro_rules! choice {
+    ($type:ty { $($variant:ident => $name:literal),+ $(,)? }) => {
+        impl Codec for $type {
+            fn encode(&self)->Value {
+                Value::from(match self {$(Self::$variant=>$name,)+})
+            }
+
+            fn decode(item:&Item,_:Option<Self>)->Result<Self> {
+                match item.as_str() {
+                    $(Some($name)=>Ok(Self::$variant),)+
+                    _=>Err(invalid(concat!("expected one of: ",$($name,", "),+))),
+                }
+            }
+        }
+    };
+}
+
+pub(super) use {choice, default_field, encode_field, record, retained};
+
+pub(super) fn array<T: Codec>(values: &[T]) -> Value {
+    Value::Array(values.iter().map(Codec::encode).collect::<Array>())
+}

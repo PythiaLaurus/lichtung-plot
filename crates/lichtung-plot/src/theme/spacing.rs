@@ -142,6 +142,26 @@ impl RelativeSpacing {
         self.0.approximate
     }
 
+    pub(crate) fn exact_parts(&self) -> (&BigUint, &BigUint) {
+        (&self.0.rational.numerator, &self.0.rational.denominator)
+    }
+
+    pub(crate) fn from_exact_parts(numerator: BigUint, denominator: BigUint) -> Result<Self> {
+        if denominator.bits() == 0 {
+            return Err(invalid("ratio denominator must be positive"));
+        }
+        let rational = reduce(numerator, denominator);
+        let approximate = crate::numeric::binary::signed_ratio(
+            num_bigint::BigInt::from(rational.numerator.clone()),
+            rational.denominator.clone(),
+        )?;
+        validate(approximate)?;
+        Ok(Self(Arc::new(SpacingPayload {
+            rational,
+            approximate,
+        })))
+    }
+
     pub(crate) fn is_zero(&self) -> bool {
         self.0.rational.numerator.bits() == 0
     }

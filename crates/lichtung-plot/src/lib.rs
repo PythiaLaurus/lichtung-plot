@@ -105,6 +105,8 @@ mod orchestrator;
 pub mod output;
 /// Plot-family identities, scientific inputs and plot-specific configuration.
 pub mod plots;
+/// Portable native plotting declarations.
+pub mod recipe;
 mod render;
 mod scene;
 mod significance;

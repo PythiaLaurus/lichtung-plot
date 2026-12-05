@@ -30,6 +30,8 @@
 - Select a publication rectangle, a native layout reference or actual tight
   content bounds, with absolute or root-layout padding. SVG, PNG, streams
   and pixels share the framing and structural-paper/matte policies.
+- Capture and restore complete independent Theme declarations through native
+  TOML Recipe objects, retaining exact spacing, opacity and font selections.
 
 ### Removed
 

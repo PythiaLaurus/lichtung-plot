@@ -108,5 +108,33 @@ LegendComposition::Combined 保留完整的实际观察键；Separate 按组样�
 {{#include ../../../../crates/lichtung-plot/examples/06_legend_sections.rs:example}}
 ```
 
+### 复用完整主题
+
+完整 Theme 可作为独立原生声明共享，不需查字体或渲染：
+
+```python
+from lichtung_plot import Theme
+from lichtung_plot.recipe import Recipe
+
+paper = Theme.nature()
+saved = paper.recipe("paper.toml")
+same = saved.theme()
+another = Recipe.read("paper.toml").theme()
+```
+
+Rust 使用 `theme.recipe(path)?` 及 `recipe::Recipe::read(path)?.theme()?`。
+`get_recipe()` 在内存中取得同一声明。内置及自定义组件、精确长度、颜色、alpha
+和有序字体选择可往返，不受读取者当前构造作用域影响。例如：
+
+```toml
+recipe_version = "0.3.0"
+
+[theme]
+preset = "nature"
+
+[theme.typography.root.title]
+font_size = 18.5
+color = { rgb = "#198264", alpha = 0.5 }
+```
 参见[组合](#composition)、[文本](#text)及
 [外观属性归属规范](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/04_VISUAL_PROPERTY_OWNERSHIP.md)。

@@ -1,0 +1,196 @@
+use lichtung_plot::{
+    layout::{Insets, Length, RelativeSpacing},
+    operation::{CancelToken, OperationOptions},
+    recipe::{Recipe, RECIPE_VERSION},
+    text::{FontFamily, FontStack, TextWeight},
+    theme::SurfaceTheme,
+    Color, Theme,
+};
+
+#[test]
+fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
+    let folder = tempfile::tempdir().unwrap();
+    for (name, preset) in [
+        ("publication", Theme::publication()),
+        ("nature", Theme::nature()),
+        ("science", Theme::science()),
+        ("chi", Theme::chi()),
+    ] {
+        let path = folder.path().join(format!("{name}.toml"));
+        let declaration = preset.recipe(&path).unwrap();
+        assert_eq!(declaration.theme().unwrap(), preset);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("recipe_version = \"{RECIPE_VERSION}\"")));
+        assert!(text.contains(&format!("preset = \"{name}\"")));
+        assert_eq!(Recipe::read(&path).unwrap().theme().unwrap(), preset);
+
+        // A complete custom value serializes every actual component,
+        // including unmodified values from this distinct preset.
+        let fonts = FontStack::new([
+            FontFamily::parse_selection("\"sans-serif\"").unwrap(),
+            FontFamily::parse_selection("SANS-SERIF").unwrap(),
+            FontFamily::parse_selection("An absent literal family, intentionally").unwrap(),
+        ])
+        .unwrap();
+        let heading = preset
+            .typography()
+            .get_root()
+            .get_title()
+            .clone()
+            .stack(fonts.clone())
+            .unwrap()
+            .font_size(16.25)
+            .unwrap()
+            .weight(TextWeight::Bold)
+            .unwrap()
+            .color(Color::rgba(25, 130, 100, 0.5).unwrap())
+            .unwrap();
+        let typography = preset
+            .typography()
+            .clone()
+            .root(
+                preset
+                    .typography()
+                    .get_root()
+                    .clone()
+                    .title(heading)
+                    .unwrap(),
+            )
+            .unwrap();
+        let spacing = RelativeSpacing::ratio(1, 3).unwrap();
+        let composition = preset
+            .composition()
+            .clone()
+            .root_padding(Insets::all(Length::Em(spacing.clone())))
+            .unwrap();
+        let surface = SurfaceTheme::new(
+            Color::hex("#19826480").unwrap(),
+            Color::rgba(25, 130, 100, 0.5).unwrap(),
+        )
+        .unwrap();
+        let custom = preset
+            .customize()
+            .typography(typography)
+            .composition(composition)
+            .surfaces(surface)
+            .build()
+            .unwrap();
+        let memory = custom.get_recipe().unwrap();
+        assert_eq!(memory.theme().unwrap(), custom);
+        let custom_path = folder.path().join(format!("{name}-custom.toml"));
+        memory.write(&custom_path).unwrap();
+        let restored = Theme::publication()
+            .with_context(|| Recipe::read(&custom_path).unwrap().theme().unwrap());
+        assert_eq!(restored, custom);
+        let title = restored.typography().get_root().get_title();
+        assert_eq!(
+            title
+                .get_stack()
+                .families()
+                .iter()
+                .map(FontFamily::selection)
+                .collect::<Vec<_>>(),
+            fonts
+                .families()
+                .iter()
+                .map(FontFamily::selection)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            restored.composition().get_root_padding().get_left().value(),
+            &spacing
+        );
+        assert_ne!(
+            restored.surfaces().get_canvas_root().get_alpha().to_bits(),
+            restored.surfaces().get_plot_panel().get_alpha().to_bits()
+        );
+    }
+}
+
+#[test]
+fn hand_authored_theme_overrides_complete_siblings_and_rejects_unknown_fields() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("style.toml");
+    std::fs::write(
+        &path,
+        r##"
+recipe_version = "0.3.0"
+
+[theme]
+preset = "nature"
+
+[theme.legend.gradient_lengths]
+minimum = { numerator = 3, denominator = 2 }
+preferred = { numerator = 5, denominator = 2 }
+
+[theme.typography.root.title]
+family = ["One literal", "serif"]
+color = { rgb = "#198264", alpha = 0.5 }
+font_size = 18.5
+
+[theme.axes]
+grid = false
+
+[theme.composition]
+root_padding = {left = {px = 2}, top = {em = {numerator = 1, denominator = 3}}}
+"##,
+    )
+    .unwrap();
+    let recipe = Recipe::read(&path).unwrap();
+    let theme = recipe.theme().unwrap();
+    assert!(theme.axes().get_grid().is_none());
+    assert_eq!(
+        theme
+            .typography()
+            .get_root()
+            .get_title()
+            .get_font_size()
+            .to_bits(),
+        18.5_f64.to_bits()
+    );
+    assert_eq!(
+        theme.typography().get_root().get_title().get_color(),
+        Color::rgba(25, 130, 100, 0.5).unwrap()
+    );
+    assert_eq!(
+        theme.legend().get_gradient_lengths().get_minimum(),
+        &RelativeSpacing::ratio(3, 2).unwrap()
+    );
+    assert_eq!(theme.surfaces(), Theme::nature().surfaces());
+    let other = folder.path().join("copy.toml");
+    recipe.write(&other).unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        std::fs::read(&other).unwrap()
+    );
+    assert_eq!(Recipe::read(&other).unwrap().theme().unwrap(), theme);
+
+    std::fs::write(
+        &path,
+        "recipe_version = \"0.3.0\"\n[theme.axes]\ngrids = false\n",
+    )
+    .unwrap();
+    let error = Recipe::read(&path).unwrap_err().to_string();
+    assert!(error.contains("theme") && error.contains("axes") && error.contains("grids"));
+    std::fs::write(&path, "recipe_version = \"0.4.0\"\n[theme]\n").unwrap();
+    assert!(Recipe::read(&path)
+        .unwrap_err()
+        .to_string()
+        .contains("recipe_version"));
+}
+
+#[test]
+fn recipe_write_keeps_existing_destination_on_cancellation() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("theme.toml");
+    std::fs::write(&path, b"original").unwrap();
+    let token = CancelToken::new();
+    token.cancel();
+    let options = OperationOptions::default().cancellation(token);
+    assert!(Theme::publication()
+        .recipe_with_operation(&path, &options)
+        .is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    let recipe = Theme::science().recipe(&path).unwrap();
+    assert_eq!(recipe.theme().unwrap(), Theme::science());
+}

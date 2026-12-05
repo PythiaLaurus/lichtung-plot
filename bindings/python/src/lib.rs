@@ -9,6 +9,7 @@ mod input;
 mod operation;
 mod output;
 mod owner;
+mod recipe;
 mod values;
 
 pyo3::create_exception!(lichtung_plot, DataError, PyValueError);
@@ -32,6 +33,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     callbacks::register(module)?;
     owner::register(module)?;
     output::register(module)?;
+    recipe::register(module)?;
     input::register(module)?;
     values::register(module)
 }
