@@ -19,7 +19,7 @@ from typing import (
 from . import _native
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
-from .layout import FacetCell, PanelPath, PanelSlot
+from .layout import FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
 from .scales import Alpha, AlphaValues
 from ._native import (
@@ -437,6 +437,10 @@ class Plot(_Handle):
     def preflight(self, *, cancel: CancelToken | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
         self._owner.preflight(cancel=cancel)
+
+    def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport:
+        """Prepare the actual native layout and read its assigned geometry."""
+        return self._owner.layout_report(cancel=cancel)
 
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""
@@ -2648,6 +2652,10 @@ class Canvas:
     def preflight(self, *, cancel: CancelToken | None = None) -> None:
         """Validate preparation and layout without publishing a file."""
         self._owner.preflight(cancel=cancel)
+
+    def layout_report(self, *, cancel: CancelToken | None = None) -> LayoutReport:
+        """Prepare the actual native layout and read its assigned geometry."""
+        return self._owner.layout_report(cancel=cancel)
 
     def render(self, *, cancel: CancelToken | None = None) -> Output:
         """Freeze one complete scene for repeated publication."""

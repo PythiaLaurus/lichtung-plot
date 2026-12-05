@@ -9,6 +9,26 @@ use crate::{
 };
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Prepare this configuration and read its accepted native layout.
+    pub fn layout_report(&self) -> Result<crate::layout::LayoutReport, Error> {
+        self.layout_report_with_operation(&OperationOptions::default())
+    }
+
+    /// Prepare the layout using this call's operation options.
+    pub fn layout_report_with_operation(
+        &self,
+        options: &OperationOptions,
+    ) -> Result<crate::layout::LayoutReport, Error> {
+        operation::run(options, || {
+            Ok(
+                super::plan_scene(super::root::RootSource::Plot(self.description()))?
+                    .plan()
+                    .layout_report
+                    .clone()
+                    .expect("native accepted layout"),
+            )
+        })
+    }
     /// Prepare and freeze one complete scene without creating an output file.
     ///
     /// Subsequent publication of the returned snapshot never repeats scientific

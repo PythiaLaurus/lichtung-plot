@@ -632,25 +632,55 @@ pub(crate) enum MarkPayload {
 impl SelectedMarkPlan {
     pub(crate) fn draw(
         &self,
+        owner: &crate::layout::PanelPath,
+        source: &PlotDescription,
+        backend: &mut dyn crate::render::backend::Backend,
+    ) -> Result<(), Error> {
+        use crate::{elements::LayerSlot, layout::PaintRole, render::backend::with_paint};
+        match &self.payload {
+            MarkPayload::Line(payload) => return payload.draw(owner, backend),
+            MarkPayload::Matrix(payload) => return payload.draw(owner, source, backend),
+            MarkPayload::Marginal(payload) => return payload.draw(owner, backend),
+            MarkPayload::Beeswarm(payload) => return payload.draw(owner, backend),
+            MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
+            _ => {}
+        }
+        let combined = matches!(self.payload, MarkPayload::Bars(_))
+            && (!source.bar_point_layers().is_empty()
+                || !source.significance_annotations().is_empty());
+        let (role, layer) = if combined {
+            (PaintRole::Body, None)
+        } else {
+            (PaintRole::Primary, Some(LayerSlot::Primary))
+        };
+        with_paint(backend, owner, role, layer, |backend| {
+            self.draw_combined(backend)
+        })
+    }
+
+    fn draw_combined(
+        &self,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Waterfall(payload) => payload.draw(backend),
-            MarkPayload::Beeswarm(payload) => payload.draw(backend),
-            MarkPayload::Matrix(payload) => payload.draw(backend),
-            MarkPayload::Marginal(payload) => payload.draw(backend),
-            MarkPayload::Heatmap(payload) => payload.draw(backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),
             MarkPayload::Bars(payload) => payload.draw(backend),
             MarkPayload::Estimate(payload) => payload.draw(backend),
             MarkPayload::Dumbbell(payload) => payload.draw(backend),
             MarkPayload::Scatter(payload) => payload.draw(backend),
-            MarkPayload::Line(payload) => payload.draw(backend),
             MarkPayload::Histogram(payload) => payload.draw(backend),
             MarkPayload::Density(payload) => payload.draw(backend),
             MarkPayload::Qq(payload) => payload.draw(backend),
             MarkPayload::Regression(payload) => payload.draw(backend),
+            MarkPayload::Line(_)
+            | MarkPayload::Matrix(_)
+            | MarkPayload::Marginal(_)
+            | MarkPayload::Beeswarm(_)
+            | MarkPayload::Heatmap(_) => {
+                unreachable!("individually captured mark batches")
+            }
         }
     }
 }

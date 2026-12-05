@@ -198,6 +198,16 @@ impl PyOutput {
         Self::new(self.native.clone())
     }
 
+    fn layout_report(&self) -> PyResult<crate::values::layout_report::PyLayoutReport> {
+        Ok(crate::values::layout_report::PyLayoutReport {
+            native: self
+                .native
+                .layout_report()
+                .map_err(crate::native_error)?
+                .clone(),
+        })
+    }
+
     #[pyo3(signature = (path, *, preserve_text = false, cancel = None))]
     fn svg(
         slf: &Bound<'_, Self>,

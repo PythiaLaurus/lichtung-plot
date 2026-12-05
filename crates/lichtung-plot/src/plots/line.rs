@@ -56,8 +56,16 @@ struct PointLayer {
 pub(crate) struct LinePayload {
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<LineMark>,
-    layers: Vec<(Vec<Point2D>, PointStyle, Vec<PlacedText>)>,
+    layers: Vec<LineOverlayPayload>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
+}
+
+#[derive(Debug)]
+struct LineOverlayPayload {
+    source_index: usize,
+    points: Vec<Point2D>,
+    style: PointStyle,
+    labels: Vec<PlacedText>,
 }
 
 /// Resolve one prepared path's painted hard span before parent allocation.
@@ -1160,7 +1168,12 @@ fn project(
                 scope,
             )?;
         }
-        payload.layers.push((points, style, text));
+        payload.layers.push(LineOverlayPayload {
+            source_index: index,
+            points,
+            style,
+            labels: text,
+        });
     }
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
@@ -1172,9 +1185,9 @@ fn project(
             LineMark::Points(points, style) => geometry.scatter(points, style, clip)?,
         }
     }
-    for (points, style, labels) in &payload.layers {
-        geometry.scatter(points, style, clip)?;
-        for text in labels {
+    for layer in &payload.layers {
+        geometry.scatter(&layer.points, &layer.style, clip)?;
+        for text in &layer.labels {
             label_ink.text(text.placement, &text.plan, None)?;
             geometry.text(text.placement, &text.plan, Some(clip))?;
         }
@@ -1231,7 +1244,7 @@ fn project(
             LineMark::Points(points, style) => mark_ink.scatter_with_clip(points, style, None)?,
         }
     }
-    for (points, style, _) in &payload.layers {
+    for LineOverlayPayload { points, style, .. } in &payload.layers {
         mark_ink.scatter_with_clip(points, style, None)?;
     }
     if let Some(bounds) = mark_ink
@@ -1264,26 +1277,51 @@ fn project(
 }
 
 impl LinePayload {
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        with_clip(backend, self.clip, |backend| {
-            for mark in &self.marks {
-                match mark {
-                    LineMark::Ribbon(points, style) => backend.draw_polygon(points, style)?,
-                    LineMark::Line(points, style) => backend.draw_line(points, style)?,
-                    LineMark::Points(points, style) => backend.draw_scatter(points, style)?,
-                }
-            }
-            Ok(())
-        })?;
-        if !self.layers.is_empty() {
-            with_clip(backend, self.clip, |backend| {
-                for (points, style, labels) in &self.layers {
-                    backend.draw_scatter(points, style)?;
-                    for text in labels {
-                        text.draw(backend)?;
+    pub(crate) fn draw(
+        &self,
+        owner: &crate::layout::PanelPath,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        use crate::{elements::LayerSlot, layout::PaintRole, render::backend::with_paint};
+        with_paint(
+            backend,
+            owner,
+            PaintRole::Primary,
+            Some(LayerSlot::Primary),
+            |backend| {
+                with_clip(backend, self.clip, |backend| {
+                    for mark in &self.marks {
+                        match mark {
+                            LineMark::Ribbon(points, style) => {
+                                backend.draw_polygon(points, style)?;
+                            }
+                            LineMark::Line(points, style) => backend.draw_line(points, style)?,
+                            LineMark::Points(points, style) => {
+                                backend.draw_scatter(points, style)?;
+                            }
+                        }
                     }
-                }
-                Ok(())
+                    Ok(())
+                })
+            },
+        )?;
+        if !self.layers.is_empty() {
+            // These layers share the actual single closed clip. Its complete
+            // group stays intact, including independently attached labels.
+            let layer = match self.layers.as_slice() {
+                [layer] => Some(LayerSlot::Added(layer.source_index)),
+                _ => None,
+            };
+            with_paint(backend, owner, PaintRole::Overlay, layer, |backend| {
+                with_clip(backend, self.clip, |backend| {
+                    for layer in &self.layers {
+                        backend.draw_scatter(&layer.points, &layer.style)?;
+                        for text in &layer.labels {
+                            text.draw(backend)?;
+                        }
+                    }
+                    Ok(())
+                })
             })?;
         }
         Ok(())

@@ -168,7 +168,9 @@ fn resolved_palette_edits_do_not_change_accents_and_heatmap_reads_its_actual_own
                 theme.text.prepared_font_environment().unwrap(),
             );
             backend.begin(700.0, 500.0).unwrap();
-            payload.draw(&mut backend).unwrap();
+            payload
+                .draw(&crate::layout::PanelPath::root(), &mut backend)
+                .unwrap();
             backend.end().unwrap();
             let svg = String::from_utf8(backend.into_bytes().unwrap()).unwrap();
             assert!(svg.contains("fill=\"#53565A\""));

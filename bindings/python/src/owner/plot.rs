@@ -2015,6 +2015,15 @@ owner_api! {
     }
 
     #[pyo3(signature = (*, cancel = None))]
+    fn layout_report(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<values::layout_report::PyLayoutReport> {
+        let native = Self::with_snapshot(slf, operation::options(cancel), |native, options| all_families!(call_configs, native, config => config.native.layout_report_with_operation(options)))?;
+        Ok(values::layout_report::PyLayoutReport { native })
+    }
+
+    #[pyo3(signature = (*, cancel = None))]
     fn render(
         slf: &Bound<'_, Self>,
         cancel: Option<PyRef<'_, PyCancelToken>>,

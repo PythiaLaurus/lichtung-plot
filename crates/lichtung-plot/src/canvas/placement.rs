@@ -234,6 +234,10 @@ impl Placements {
         self.owners.iter().flatten().map(Owner::slot)
     }
 
+    pub fn slot(&self, index: usize) -> Option<PanelSlot> {
+        self.owners.get(index)?.as_ref().map(Owner::slot)
+    }
+
     fn find_named(&self, name: &str) -> Option<usize> {
         self.owners
             .iter()

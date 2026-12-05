@@ -236,6 +236,7 @@ pub(super) fn minimum(
 
 pub(super) struct CanvasGridAssignment {
     pub owners: Vec<Option<PixelRect>>,
+    pub owner_minima: Vec<Option<(f64, f64)>>,
     pub tracks: DeclaredTracks,
     pub headers: Vec<CanvasHeaderPlan>,
     pub row_titles: Vec<CanvasHeaderPlan>,
@@ -248,6 +249,21 @@ pub(super) struct DeclaredTracks {
     rows: Vec<(f64, f64)>,
 }
 impl DeclaredTracks {
+    pub(super) fn cell(&self, row: usize, column: usize) -> PixelRect {
+        let (left, right) = self.columns[column];
+        let (bottom, top) = self.rows[row];
+        PixelRect::new(left, right, bottom, top)
+    }
+
+    pub(super) fn bounds(&self) -> PixelRect {
+        PixelRect::new(
+            self.columns.first().expect("nonempty columns").0,
+            self.columns.last().expect("nonempty columns").1,
+            self.rows.last().expect("nonempty rows").0,
+            self.rows.first().expect("nonempty rows").1,
+        )
+    }
+
     fn owner(&self, footprint: super::placement::Footprint) -> PixelRect {
         PixelRect::new(
             self.columns[footprint.column].0,
@@ -534,6 +550,9 @@ fn measure(
     }
     let mut widths = Vec::new();
     let mut heights = Vec::new();
+    let mut owner_minima = Vec::new();
+    fit::reserve(&mut owner_minima, count, "Canvas owner minima")?;
+    owner_minima.resize(count, None);
     let width_count = count
         .checked_add(column_headers.len())
         .and_then(|count| count.checked_add(row_titles.len()))
@@ -632,6 +651,7 @@ fn measure(
         let Some((hard, preferred_width)) = minimum else {
             continue;
         };
+        owner_minima[index] = Some((pixels(required(hard.0)?), pixels(required(hard.1)?)));
         let footprint = placements
             .footprint(index)
             .ok_or_else(|| Error::Render("Canvas intrinsic has no canonical owner".into()))?;
@@ -1119,12 +1139,13 @@ fn measure(
             .zip(column_plans)
             .enumerate()
     {
-        let region = padding.inset(PixelRect::new(
+        let bounds = PixelRect::new(
             left,
             right,
             header_outer.y1 - pixels(header_quanta),
             header_outer.y1,
-        ))?;
+        );
+        let region = padding.inset(bounds)?;
         let (x, anchor) = centered_x(region.x0, region.x1, &plan)?;
         let y = centered_y(region, &plan)?;
         let text = match place_header(
@@ -1140,6 +1161,9 @@ fn measure(
         headers.push(CanvasHeaderPlan {
             request: header.text.try_copy()?,
             text,
+            bounds,
+            role: crate::layout::LayoutRole::ColumnHeader,
+            declaration: index,
         });
     }
     for (index, (header, (plan, padding))) in
@@ -1149,12 +1173,13 @@ fn measure(
     {
         let top = tracks.rows[header.start].1;
         let bottom = tracks.rows[header.start + header.span - 1].0;
-        let region = padding.inset(PixelRect::new(
+        let bounds = PixelRect::new(
             header_outer.x0,
             header_outer.x0 + row_header_width,
             bottom,
             top,
-        ))?;
+        );
+        let region = padding.inset(bounds)?;
         let (x, anchor) = centered_x(region.x0, region.x1, &plan)?;
         let y = centered_y(region, &plan)?;
         let text = match place_header(
@@ -1170,6 +1195,9 @@ fn measure(
         headers.push(CanvasHeaderPlan {
             request: header.text.try_copy()?,
             text,
+            bounds,
+            role: crate::layout::LayoutRole::RowHeader,
+            declaration: index,
         });
     }
     let mut measured_row_titles = Vec::new();
@@ -1181,12 +1209,13 @@ fn measure(
     {
         let row = title.start;
         let lower = tracks.rows[row].1 + pixels(axis_row_tops[row]);
-        let region = padding.inset(PixelRect::new(
+        let bounds = PixelRect::new(
             title_left,
             title_right,
             lower,
             lower + pixels(row_title_heights[row]),
-        ))?;
+        );
+        let region = padding.inset(bounds)?;
         let (x, anchor) = centered_x(region.x0, region.x1, &plan)?;
         let y = centered_y(region, &plan)?;
         let text = match place_header(
@@ -1202,11 +1231,15 @@ fn measure(
         measured_row_titles.push(CanvasHeaderPlan {
             request: title.text.try_copy()?,
             text,
+            bounds,
+            role: crate::layout::LayoutRole::RowTitle,
+            declaration: index,
         });
     }
     Ok(FitOutcome::Measured(Measurement::Complete(
         CanvasGridAssignment {
             owners: assigned,
+            owner_minima,
             tracks,
             headers,
             row_titles: measured_row_titles,

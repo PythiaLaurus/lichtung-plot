@@ -199,6 +199,7 @@ impl ResolvedLegend {
 
 pub(crate) struct MeasuredPlotPlan {
     pub(crate) plot_id: crate::orchestrator::registration::PlotOccurrenceId,
+    pub(crate) panel_path: crate::layout::PanelPath,
     pub(crate) selected: crate::orchestrator::assignment::PlotMeasureAssignment,
     pub(crate) preference:
         Option<std::sync::Arc<crate::orchestrator::assignment::PlotFrameHeightPreference>>,
@@ -1647,6 +1648,7 @@ fn plan_plot_attempt(
     Ok(FitOutcome::Measured(crate::data::source::source_arc(
         MeasuredPlotPlan {
             plot_id: selected.plot_id.clone(),
+            panel_path: factory.registered.scope.panel_path(),
             selected,
             preference,
             panel_box,

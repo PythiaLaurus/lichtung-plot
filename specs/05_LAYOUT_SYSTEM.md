@@ -916,6 +916,48 @@ Extra space expands chrome, not text. No topology repacking.
 Specialized records retain semantic category/source/declaration order; guide
 sections are stable descendants of their original guide slot.
 
+### Accepted Layout and Paint References
+
+`Plot`, `Canvas` and their captured adapter configurations expose
+`layout_report()` through the same preparation and accepted-layout lifecycle.
+`Output.layout_report()` reads the retained report of that exact frozen scene;
+it does not execute another formatter, scientific operation or layout round.
+The viewport uses the exact CSS dimensions, including the original physical
+root residual. Allocated content rectangles use the actual inward layout
+coordinates transformed to a top-left origin and downward y.
+
+The layout tree retains actual owner paths, roles, available measured size
+requirements, allocated geometry, painted extents and actual clip scopes.
+Unknown requirements stay absent. `grid_cells` retains every declared Canvas
+track cell, its own rectangle and occupancy (`Empty`, `Filled`, `Reserved`,
+or `Covered` with its actual anchor). A spanning owner has a single complete
+allocation. `RectRef::viewport`, `slot`, `panel` and `plot_area` resolve
+respectively the root viewport, the complete reserved footprint, actual content
+allocation and actual scientific projection. Ordinary holes and covered cells
+are not reservations. Named paths resolve against the retained declarations;
+later edits cannot change an existing report. Facet and Matrix/Marginal region
+references use actual original keys and region roles.
+
+`paint_order` retains the native serializer's physical order of closed
+semantic drawing batches, including separate root/panel paper, grid, body,
+independently closed overlays, axes, annotations, legends and prose that
+actually draw. Their identities are assigned while capturing native producers.
+Clip rectangles describe the real scopes of a batch; equal rectangles do not
+identify equal layers. The four native emission buffers retain their actual
+paper/grid/body order. `boundaries` contains adjacent unique semantic references
+only at closed scopes, including actual root end gaps. Combined drawing groups
+remain closed. Empty batches and repeated ambiguous batch identities do not
+create imaginary stable gaps. No public selector addresses the byte offsets,
+backend commands or SVG identifiers.
+
+Painted bounds are reliable enclosing rectangles derived from the accepted
+primitive and glyph geometry, with the actual rectangular clipping. They are
+distinct from the allocation and from an exact tight export region. An enclosing
+rectangle may include space without ink; a conservative bound intersecting a clip
+does not establish a nonempty painted intersection. An empty
+reservation has known empty ink and no paint batch or clip. Unknown painted
+extent is represented separately from known empty.
+
 ### Root Coordination
 
 One closed RootRequest represents Natural, ExactWidth, MaxWidth and ExactSize. RootSize

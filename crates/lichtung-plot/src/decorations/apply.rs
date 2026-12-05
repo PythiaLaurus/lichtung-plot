@@ -3,7 +3,37 @@
 use crate::Error;
 
 use crate::decorations::plan::MeasuredPlotPlan;
-use crate::render::backend::{with_layer, with_layer_role, Backend, LayerRole};
+use crate::layout::{PaintRole, PanelPath, PixelRect};
+use crate::render::backend::{
+    with_layer, with_layer_role, with_paint, Backend, LayerRole, SurfaceRole,
+};
+
+pub(crate) fn root_surface(
+    backend: &mut dyn Backend,
+    bounds: PixelRect,
+    paint: crate::Color,
+) -> Result<(), Error> {
+    with_paint(
+        backend,
+        &PanelPath::root(),
+        PaintRole::RootSurface,
+        None,
+        |backend| backend.draw_surface(bounds, paint, SurfaceRole::CanvasRoot),
+    )
+}
+
+pub(crate) fn panel_surface(
+    plan: &MeasuredPlotPlan,
+    backend: &mut dyn Backend,
+) -> Result<(), Error> {
+    with_paint(
+        backend,
+        &plan.panel_path,
+        PaintRole::PanelSurface,
+        None,
+        |backend| backend.draw_surface(plan.panel_box, plan.surface, SurfaceRole::PlotPanel),
+    )
+}
 
 /// Draw one panel's grid before its marks.
 pub(crate) fn apply_grid(
@@ -11,13 +41,23 @@ pub(crate) fn apply_grid(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    with_layer_role(backend, layer, LayerRole::Grid, |backend| {
-        plan.result
-            .axes
-            .as_ref()
-            .ok_or_else(|| Error::Render("standard panel plan is missing immutable axes".into()))?
-            .draw_grid(backend)
-    })
+    with_paint(
+        backend,
+        &plan.panel_path,
+        PaintRole::Grid,
+        None,
+        |backend| {
+            with_layer_role(backend, layer, LayerRole::Grid, |backend| {
+                plan.result
+                    .axes
+                    .as_ref()
+                    .ok_or_else(|| {
+                        Error::Render("standard panel plan is missing immutable axes".into())
+                    })?
+                    .draw_grid(backend)
+            })
+        },
+    )
 }
 
 /// Draw one panel's axes after its marks.
@@ -26,11 +66,34 @@ pub(crate) fn apply_axes(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    with_layer(backend, layer, |backend| {
-        let axes =
-            plan.result.axes.as_ref().ok_or_else(|| {
-                Error::Render("standard panel plan is missing immutable axes".into())
-            })?;
-        axes.draw(backend)
-    })
+    with_paint(
+        backend,
+        &plan.panel_path,
+        PaintRole::Axes,
+        None,
+        |backend| {
+            with_layer(backend, layer, |backend| {
+                let axes = plan.result.axes.as_ref().ok_or_else(|| {
+                    Error::Render("standard panel plan is missing immutable axes".into())
+                })?;
+                axes.draw(backend)
+            })
+        },
+    )
+}
+
+pub(crate) fn draw_body(
+    plan: &MeasuredPlotPlan,
+    source: &crate::builder::PlotDescription,
+    backend: &mut dyn Backend,
+) -> Result<crate::spec::DecorationMode, Error> {
+    let mode = plan.result.draw_body(&plan.panel_path, source, backend)?;
+    with_paint(
+        backend,
+        &plan.panel_path,
+        PaintRole::Significance,
+        None,
+        |backend| crate::significance::render_selected(&plan.result, backend),
+    )?;
+    Ok(mode)
 }

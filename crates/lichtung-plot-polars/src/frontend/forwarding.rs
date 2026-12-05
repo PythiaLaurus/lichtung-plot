@@ -214,6 +214,19 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.preflight_with_operation(options)
     }
 
+    /// Prepare the native layout without releasing source lookup.
+    pub fn layout_report(&self) -> crate::Result<crate::layout::LayoutReport> {
+        self.plot.layout_report()
+    }
+
+    /// Prepare the layout using the native per-call operation options.
+    pub fn layout_report_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::layout::LayoutReport> {
+        self.plot.layout_report_with_operation(options)
+    }
+
     /// Freeze one reusable output without publishing or releasing source lookup.
     pub fn render(&self) -> crate::Result<Output> {
         self.plot.render()

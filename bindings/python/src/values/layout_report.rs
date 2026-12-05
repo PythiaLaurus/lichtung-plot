@@ -1,0 +1,442 @@
+//! Read-only native layout reports and semantic rectangle/paint references.
+
+use super::data::{
+    access::{layer_slot_object, panel_selector, PyPanelPath, PyPanelSlot},
+    enum_member,
+};
+use lichtung_plot::layout::{
+    BoundaryRef, GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole,
+    PaintBatch, PaintBatchRef, PaintRole, Rect, RectRef,
+};
+use pyo3::{exceptions::PyTypeError, prelude::*, types::PyTuple};
+
+macro_rules! record {
+    ($class:ident, $name:literal, $native:ty) => {
+        #[pyclass(frozen, name=$name, module="lichtung_plot.layout", skip_from_py_object)]
+        #[derive(Clone)]
+        pub(crate) struct $class {
+            pub(crate) native: $native,
+        }
+    };
+}
+
+macro_rules! reference {
+    ($class:ident, $name:literal, $native:ty) => {
+        #[pyclass(frozen, eq, hash, name=$name, module="lichtung_plot.layout", skip_from_py_object)]
+        #[derive(Clone, PartialEq, Eq, Hash)]
+        pub(crate) struct $class {
+            pub(crate) native: $native,
+        }
+    };
+}
+
+#[pyclass(
+    frozen,
+    eq,
+    name = "Rect",
+    module = "lichtung_plot.layout",
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyRect {
+    native: Rect,
+}
+
+reference!(PyRectRef, "RectRef", RectRef);
+reference!(PyPaintBatchRef, "PaintBatchRef", PaintBatchRef);
+reference!(PyBoundaryRef, "BoundaryRef", BoundaryRef);
+record!(PyInkExtent, "InkExtent", InkExtent);
+record!(PyLayoutNode, "LayoutNode", LayoutNode);
+record!(PyLayoutReport, "LayoutReport", LayoutReport);
+record!(PyGridCellReport, "GridCellReport", GridCellReport);
+record!(PyPaintBatch, "PaintBatch", PaintBatch);
+
+#[pymethods]
+impl PyRect {
+    #[new]
+    fn new(
+        #[pyo3(from_py_with=crate::input::numeric_argument)] left: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] top: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] width: f64,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] height: f64,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: Rect::new(left, top, width, height).map_err(crate::native_error)?,
+        })
+    }
+
+    #[getter]
+    fn left(&self) -> f64 {
+        self.native.left()
+    }
+    #[getter]
+    fn top(&self) -> f64 {
+        self.native.top()
+    }
+    #[getter]
+    fn width(&self) -> f64 {
+        self.native.width()
+    }
+    #[getter]
+    fn height(&self) -> f64 {
+        self.native.height()
+    }
+}
+
+#[pymethods]
+impl PyRectRef {
+    #[staticmethod]
+    fn viewport() -> Self {
+        Self {
+            native: RectRef::viewport(),
+        }
+    }
+
+    #[staticmethod]
+    fn slot(
+        #[pyo3(from_py_with=crate::input::numeric_argument)] row: usize,
+        #[pyo3(from_py_with=crate::input::numeric_argument)] column: usize,
+    ) -> Self {
+        Self {
+            native: RectRef::slot(row, column),
+        }
+    }
+
+    #[staticmethod]
+    fn panel(path: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: RectRef::panel(panel_selector(path)?),
+        })
+    }
+
+    #[staticmethod]
+    fn plot_area(path: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: RectRef::plot_area(panel_selector(path)?),
+        })
+    }
+}
+
+#[pymethods]
+impl PyInkExtent {
+    #[getter]
+    fn kind(&self) -> PyResult<&'static str> {
+        Ok(match self.native {
+            InkExtent::Empty => "empty",
+            InkExtent::Bounds(_) => "bounds",
+            InkExtent::Unknown => "unknown",
+            _ => return Err(PyTypeError::new_err("unsupported painted extent")),
+        })
+    }
+
+    #[getter]
+    fn bounds(&self) -> Option<PyRect> {
+        match self.native {
+            InkExtent::Bounds(native) => Some(PyRect { native }),
+            _ => None,
+        }
+    }
+}
+
+fn layout_role(py: Python<'_>, role: LayoutRole) -> PyResult<Py<PyAny>> {
+    let value = match role {
+        LayoutRole::Viewport => "viewport",
+        LayoutRole::Grid => "grid",
+        LayoutRole::Panel => "panel",
+        LayoutRole::PlotArea => "plot_area",
+        LayoutRole::TextPanel => "text_panel",
+        LayoutRole::ReservedSlot => "reserved_slot",
+        LayoutRole::Title => "title",
+        LayoutRole::Subtitle => "subtitle",
+        LayoutRole::Caption => "caption",
+        LayoutRole::Legend => "legend",
+        LayoutRole::SharedLegend => "shared_legend",
+        LayoutRole::ColumnHeader => "column_header",
+        LayoutRole::RowHeader => "row_header",
+        LayoutRole::RowTitle => "row_title",
+        LayoutRole::FacetStrip => "facet_strip",
+        _ => return Err(PyTypeError::new_err("unsupported native layout role")),
+    };
+    enum_member(py, "lichtung_plot.layout", "LayoutRole", value)
+}
+
+fn paint_role(py: Python<'_>, role: PaintRole) -> PyResult<Py<PyAny>> {
+    let value = match role {
+        PaintRole::RootSurface => "root_surface",
+        PaintRole::PanelSurface => "panel_surface",
+        PaintRole::Grid => "grid",
+        PaintRole::Body => "body",
+        PaintRole::Primary => "primary",
+        PaintRole::Overlay => "overlay",
+        PaintRole::Annotation => "annotation",
+        PaintRole::Significance => "significance",
+        PaintRole::Axes => "axes",
+        PaintRole::Legend => "legend",
+        PaintRole::Prose => "prose",
+        PaintRole::TextPanel => "text_panel",
+        PaintRole::Headers => "headers",
+        PaintRole::RowTitles => "row_titles",
+        PaintRole::FacetStrip => "facet_strip",
+        PaintRole::SharedAxes => "shared_axes",
+        PaintRole::SharedLegend => "shared_legend",
+        PaintRole::RootProse => "root_prose",
+        _ => return Err(PyTypeError::new_err("unsupported native paint role")),
+    };
+    enum_member(py, "lichtung_plot.layout", "PaintRole", value)
+}
+
+#[pymethods]
+impl PyLayoutNode {
+    #[getter]
+    fn owner(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.owner().clone(),
+        }
+    }
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        layout_role(py, self.native.role())
+    }
+    #[getter]
+    fn measured(&self) -> Option<(f64, f64)> {
+        self.native.measured()
+    }
+    #[getter]
+    fn allocated(&self) -> PyRect {
+        PyRect {
+            native: self.native.allocated(),
+        }
+    }
+    #[getter]
+    fn ink(&self) -> PyInkExtent {
+        PyInkExtent {
+            native: self.native.ink(),
+        }
+    }
+    #[getter]
+    fn rect_ref(&self) -> Option<PyRectRef> {
+        self.native
+            .rect_ref()
+            .cloned()
+            .map(|native| PyRectRef { native })
+    }
+    #[getter]
+    fn clips<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .clips()
+                .iter()
+                .copied()
+                .map(|native| PyRect { native }),
+        )
+    }
+    #[getter]
+    fn children<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .children()
+                .iter()
+                .cloned()
+                .map(|native| Self { native }),
+        )
+    }
+}
+
+#[pymethods]
+impl PyGridCellReport {
+    #[getter]
+    fn row(&self) -> usize {
+        self.native.row()
+    }
+    #[getter]
+    fn column(&self) -> usize {
+        self.native.column()
+    }
+    #[getter]
+    fn anchor(&self) -> Option<(usize, usize)> {
+        self.native.anchor()
+    }
+    #[getter]
+    fn allocated(&self) -> PyRect {
+        PyRect {
+            native: self.native.allocated(),
+        }
+    }
+    #[getter]
+    fn slot(&self) -> Option<PyPanelSlot> {
+        self.native
+            .slot()
+            .cloned()
+            .map(|native| PyPanelSlot { native })
+    }
+    #[getter]
+    fn state(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let value = match self.native.state() {
+            GridCellState::Empty => "empty",
+            GridCellState::Filled => "filled",
+            GridCellState::Reserved => "reserved",
+            GridCellState::Covered => "covered",
+            _ => return Err(PyTypeError::new_err("unsupported native grid cell state")),
+        };
+        enum_member(py, "lichtung_plot.layout", "GridCellState", value)
+    }
+}
+
+#[pymethods]
+impl PyPaintBatchRef {
+    #[getter]
+    fn owner(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.owner().clone(),
+        }
+    }
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        paint_role(py, self.native.role())
+    }
+    #[getter]
+    fn layer(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .layer()
+            .map(|slot| layer_slot_object(py, slot))
+            .transpose()
+    }
+}
+
+#[pymethods]
+impl PyPaintBatch {
+    #[getter]
+    fn reference(&self) -> PyPaintBatchRef {
+        PyPaintBatchRef {
+            native: self.native.reference().clone(),
+        }
+    }
+    #[getter]
+    fn owner(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.owner().clone(),
+        }
+    }
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        paint_role(py, self.native.role())
+    }
+    #[getter]
+    fn clips<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .clips()
+                .iter()
+                .copied()
+                .map(|native| PyRect { native }),
+        )
+    }
+    #[getter]
+    fn ink(&self) -> PyInkExtent {
+        PyInkExtent {
+            native: self.native.ink(),
+        }
+    }
+}
+
+#[pymethods]
+impl PyBoundaryRef {
+    #[getter]
+    fn owner(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.owner().clone(),
+        }
+    }
+    #[getter]
+    fn behind(&self) -> Option<PyPaintBatchRef> {
+        self.native
+            .behind()
+            .cloned()
+            .map(|native| PyPaintBatchRef { native })
+    }
+    #[getter]
+    fn ahead(&self) -> Option<PyPaintBatchRef> {
+        self.native
+            .ahead()
+            .cloned()
+            .map(|native| PyPaintBatchRef { native })
+    }
+}
+
+#[pymethods]
+impl PyLayoutReport {
+    #[getter]
+    fn viewport(&self) -> PyRect {
+        PyRect {
+            native: self.native.viewport(),
+        }
+    }
+    #[getter]
+    fn nodes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .nodes()
+                .iter()
+                .cloned()
+                .map(|native| PyLayoutNode { native }),
+        )
+    }
+    #[getter]
+    fn grid_cells<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .grid_cells()
+                .iter()
+                .cloned()
+                .map(|native| PyGridCellReport { native }),
+        )
+    }
+    #[getter]
+    fn paint_order<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .paint_order()
+                .iter()
+                .cloned()
+                .map(|native| PyPaintBatch { native }),
+        )
+    }
+    #[getter]
+    fn boundaries<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(
+            py,
+            self.native
+                .boundaries()
+                .iter()
+                .cloned()
+                .map(|native| PyBoundaryRef { native }),
+        )
+    }
+    fn rect(&self, reference: &PyRectRef) -> PyResult<PyRect> {
+        Ok(PyRect {
+            native: self
+                .native
+                .rect(&reference.native)
+                .map_err(crate::native_error)?,
+        })
+    }
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyRect>()?;
+    module.add_class::<PyRectRef>()?;
+    module.add_class::<PyInkExtent>()?;
+    module.add_class::<PyLayoutNode>()?;
+    module.add_class::<PyLayoutReport>()?;
+    module.add_class::<PyGridCellReport>()?;
+    module.add_class::<PyPaintBatch>()?;
+    module.add_class::<PyPaintBatchRef>()?;
+    module.add_class::<PyBoundaryRef>()?;
+    Ok(())
+}

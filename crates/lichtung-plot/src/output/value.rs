@@ -73,6 +73,11 @@ impl Output {
         self.scene.size().physical_size()
     }
 
+    /// Read the same accepted layout retained by this frozen output.
+    pub fn layout_report(&self) -> Result<&crate::layout::LayoutReport, Error> {
+        self.scene.layout_report()
+    }
+
     /// Publish a self-contained outlined SVG atomically.
     ///
     /// After text outlining succeeds, the final native filename is completed

@@ -12,6 +12,9 @@
 - `range_group` accepts both named and numeric anchors for horizontal domain
   sharing. Rust uses `coordinates::AxisRef::X`; `AxisRef` also replaces
   `CoordinateAxis` in the existing numeric and tick callback APIs.
+- Frozen `LayoutReport` values expose native allocations, grid occupancy,
+  plotting regions, and actual closed paint batches and adjacent references.
+  `RectRef` resolves semantic rectangles against the same accepted layout.
 
 ### Removed
 

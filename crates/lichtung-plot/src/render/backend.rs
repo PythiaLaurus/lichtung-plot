@@ -403,6 +403,20 @@ pub(crate) struct PlannedSignificanceCall<'a> {
 /// responsibilities. Canonical methods consume retained top-down operands for
 /// the selected canvas and must not delegate back through raw draw methods.
 pub trait Backend {
+    /// Begin a semantic batch in the actual native capture.
+    #[doc(hidden)]
+    fn begin_paint_batch(
+        &mut self,
+        _reference: &crate::layout::PaintBatchRef,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Finish the semantic batch after its drawing scopes have closed.
+    #[doc(hidden)]
+    fn end_paint_batch(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
     /// Draw retained line, run and glyph placement without layout or conversion.
     fn draw_canonical_text(&mut self, _text: &CanonicalPlannedText) -> Result<(), Error> {
         Err(Error::Render(
@@ -960,6 +974,21 @@ pub(crate) fn with_clip<T>(
 ) -> Result<T, Error> {
     backend.begin_clip(region)?;
     finish_scope(draw(backend), backend.end_clip(), "clip scope")
+}
+
+pub(crate) fn with_paint<T>(
+    backend: &mut dyn Backend,
+    owner: &crate::layout::PanelPath,
+    role: crate::layout::PaintRole,
+    layer: Option<crate::elements::LayerSlot>,
+    draw: impl FnOnce(&mut dyn Backend) -> Result<T, Error>,
+) -> Result<T, Error> {
+    backend.begin_paint_batch(&crate::layout::PaintBatchRef::new(owner, role, layer))?;
+    finish_scope(
+        draw(backend),
+        backend.end_paint_batch(),
+        "semantic paint batch",
+    )
 }
 
 pub(crate) fn with_layer<T>(

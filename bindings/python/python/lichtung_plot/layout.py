@@ -5,6 +5,15 @@ from enum import Enum as _Enum
 from ._native import (
     PanelPath,
     PanelSlot,
+    Rect,
+    RectRef,
+    InkExtent,
+    LayoutNode,
+    GridCellReport,
+    PaintBatchRef,
+    PaintBatch,
+    BoundaryRef,
+    LayoutReport,
     FacetCell,
     FacetBinding,
     FacetCellView,
@@ -21,9 +30,64 @@ class MarginalRegion(_Enum):
     RIGHT = "right"
 
 
+class LayoutRole(_Enum):
+    VIEWPORT = "viewport"
+    GRID = "grid"
+    PANEL = "panel"
+    PLOT_AREA = "plot_area"
+    TEXT_PANEL = "text_panel"
+    RESERVED_SLOT = "reserved_slot"
+    TITLE = "title"
+    SUBTITLE = "subtitle"
+    CAPTION = "caption"
+    LEGEND = "legend"
+    SHARED_LEGEND = "shared_legend"
+    COLUMN_HEADER = "column_header"
+    ROW_HEADER = "row_header"
+    ROW_TITLE = "row_title"
+    FACET_STRIP = "facet_strip"
+
+class GridCellState(_Enum):
+    EMPTY = "empty"
+    FILLED = "filled"
+    RESERVED = "reserved"
+    COVERED = "covered"
+
+class PaintRole(_Enum):
+    ROOT_SURFACE = "root_surface"
+    PANEL_SURFACE = "panel_surface"
+    GRID = "grid"
+    BODY = "body"
+    PRIMARY = "primary"
+    OVERLAY = "overlay"
+    ANNOTATION = "annotation"
+    SIGNIFICANCE = "significance"
+    AXES = "axes"
+    LEGEND = "legend"
+    PROSE = "prose"
+    TEXT_PANEL = "text_panel"
+    HEADERS = "headers"
+    ROW_TITLES = "row_titles"
+    FACET_STRIP = "facet_strip"
+    SHARED_AXES = "shared_axes"
+    SHARED_LEGEND = "shared_legend"
+    ROOT_PROSE = "root_prose"
+
 __all__ = [
     "PanelPath",
     "PanelSlot",
+    "Rect",
+    "RectRef",
+    "InkExtent",
+    "LayoutNode",
+    "GridCellReport",
+    "PaintBatchRef",
+    "PaintBatch",
+    "BoundaryRef",
+    "LayoutReport",
+    "LayoutRole",
+    "GridCellState",
+    "PaintRole",
     "FacetCell",
     "FacetBinding",
     "MarginalRegion",

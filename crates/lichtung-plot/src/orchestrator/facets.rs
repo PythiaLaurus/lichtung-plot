@@ -264,12 +264,60 @@ pub(crate) struct OwnedFacetPlan {
 pub(super) struct OwnedFacetChild {
     slot: GridSlot,
     plot: std::sync::Arc<crate::decorations::plan::MeasuredPlotPlan>,
-    strips: Vec<crate::render::backend::PlacedText>,
+    strips: Vec<rendering::FacetStripText>,
     strip_layer: String,
     legend: Option<(String, crate::decorations::legend::LegendDrawPlan)>,
 }
 
 impl OwnedFacetPlan {
+    pub(crate) fn report_grid(
+        &self,
+        root: &Root<'_>,
+        height: f64,
+    ) -> Result<crate::layout::LayoutNode, Error> {
+        use crate::layout::{LayoutNode, LayoutRole, PanelPath, Rect, RectRef};
+        let mut grid = LayoutNode::new(
+            PanelPath::root(),
+            LayoutRole::Grid,
+            Rect::from_panel(self.grid, height)?,
+            Some(RectRef::panel(PanelPath::root())),
+        );
+        crate::data::source::reserve_source(&mut grid.children, self.children.len())?;
+        for (index, child) in self.children.iter().enumerate() {
+            let registered = root.plot(&child.plot.plot_id)?;
+            let mut node = LayoutNode::from_plot(
+                &child.plot,
+                registered.source,
+                Rect::from_panel(self.cells[child.slot.0], height)?,
+                height,
+            )?;
+            if index != 0 || self.parent_guide.is_none() {
+                if let Some((_, guide)) = &child.legend {
+                    node.children
+                        .push(guide.report_node(&child.plot.panel_path, height, false)?);
+                }
+            }
+            for (index, strip) in child.strips.iter().enumerate() {
+                node.children
+                    .push(crate::layout::LayoutNode::text_decoration(
+                        &child.plot.panel_path,
+                        LayoutRole::FacetStrip,
+                        index,
+                        strip.bounds,
+                        strip.text.placement,
+                        &strip.text.plan,
+                        height,
+                    )?);
+            }
+            grid.children.push(node);
+        }
+        if let Some((_, guide)) = &self.parent_guide {
+            grid.children
+                .push(guide.report_node(&PanelPath::root(), height, true)?);
+        }
+        Ok(grid)
+    }
+
     #[expect(
         clippy::too_many_lines,
         clippy::too_many_arguments,
@@ -721,7 +769,7 @@ impl OwnedFacetPlan {
                     let mut text = crate::data::source::collect_source(
                         members
                             .iter()
-                            .map(|&(panel, part)| Ok(strip_text[panel][part].clone())),
+                            .map(|&(panel, part)| Ok(strip_text[panel][part].text.clone())),
                     )?;
                     crate::layout::text::font_fit::uniform_placed(
                         theme,
@@ -730,7 +778,7 @@ impl OwnedFacetPlan {
                             .child(crate::layout::AddressRole::FacetHeader, role)?,
                     )?;
                     for (&(panel, part), text) in members.iter().zip(text) {
-                        strip_text[panel][part] = text;
+                        strip_text[panel][part].text = text;
                     }
                 }
                 let mut legends = Vec::new();
@@ -1105,6 +1153,7 @@ mod feedback_tests {
                             assigned,
                             &verifier,
                             stage,
+                            None,
                             |backend| {
                                 content.render(
                                     source.description(),

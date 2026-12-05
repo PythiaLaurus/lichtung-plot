@@ -104,6 +104,11 @@ fn physical_pages_keep_exact_viewport_and_raster_rounding() {
         (output.width(), output.height()),
         (100_800.0 / 127.0, 142_560.0 / 127.0)
     );
+    let viewport = output.layout_report().unwrap().viewport();
+    assert_eq!(
+        (viewport.width(), viewport.height()),
+        (output.width(), output.height())
+    );
     for preserve_text in [false, true] {
         let path = directory.join(if preserve_text {
             "text.svg"

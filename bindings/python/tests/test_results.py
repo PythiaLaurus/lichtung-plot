@@ -412,8 +412,18 @@ def test_scientific_results_and_callbacks_use_original_facet_cells():
         return context.format_builtin()
 
     plot.y_tick_format(lp.NumericFormat.set_function(format_ticks))
-    entries = plot.render_with_results().results
+    run = plot.render_with_results()
+    entries = run.results
     assert [entry.panel for entry in entries] == [PanelPath.root().facet(FacetCell.single(key)) for key in (a, b)]
+    from lichtung_plot.layout import LayoutRole, RectRef
+    report = run.output.layout_report()
+    children = report.nodes[0].children[0].children
+    for entry in entries:
+        panel = next(node for node in children if node.owner == entry.panel)
+        assert report.rect(RectRef.plot_area(entry.panel)).width > 0.
+        strip = next(node for node in panel.children if node.role == LayoutRole.FACET_STRIP)
+        assert strip.rect_ref is not None
+        assert report.rect(strip.rect_ref) == strip.allocated
     assert seen == {a, b}
     for entry, key, expected in zip(entries, (a, b), ([1., 2.], [3., 4.])):
         independent = plot.stat_result(panel=entry.panel)
@@ -955,6 +965,14 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
     top = PanelPath.root().marginal(MarginalRegion.TOP)
     right = PanelPath.root().marginal(MarginalRegion.RIGHT)
     run = marginal.render_with_results()
+    from lichtung_plot.layout import RectRef
+    report = run.output.layout_report()
+    assert report.rect(RectRef.plot_area(top)).top < report.rect(RectRef.plot_area(PanelPath.root().marginal(MarginalRegion.JOINT))).top
+    assert report.rect(RectRef.plot_area(right)).left > report.rect(RectRef.plot_area(PanelPath.root().marginal(MarginalRegion.JOINT))).left
+    from collections import Counter
+    repeated = Counter(batch.reference for batch in report.paint_order)
+    assert all(repeated[boundary.behind] == 1 for boundary in report.boundaries if boundary.behind is not None)
+    assert all(repeated[boundary.ahead] == 1 for boundary in report.boundaries if boundary.ahead is not None)
     assert [entry.panel for entry in run.results] == [top, top, right, right]
     for entry in run.results:
         result = entry.value
@@ -975,6 +993,9 @@ def test_marginal_and_matrix_result_regions_and_original_variable_keys(tmp_path)
 
     matrix = lp.matrix(table, variables=lp.cols[a, b], group="arm").source_rows([10, 20, 30, 40, 50])
     run = matrix.render_with_results()
+    report = run.output.layout_report()
+    assert report.rect(RectRef.plot_area(PanelPath.root().matrix(a, b))).height > 0.
+    assert report.rect(RectRef.plot_area(PanelPath.root().matrix(a, a))) != report.rect(RectRef.plot_area(PanelPath.root().matrix(b, b)))
     expected_panels = [PanelPath.root().matrix(key, key) for key in (a, b)]
     assert [entry.panel for entry in run.results] == [expected_panels[0]] * 2 + [expected_panels[1]] * 2
     for entry in run.results:

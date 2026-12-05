@@ -46,6 +46,16 @@ pub(crate) struct Scope {
 }
 
 impl Scope {
+    pub(crate) fn panel_path(&self) -> crate::layout::PanelPath {
+        let mut panel = crate::layout::PanelPath::root();
+        if let Some((row, column)) = self.numeric_owner.canvas {
+            panel = panel.panel(row, column);
+        }
+        if let Some(facet) = &self.numeric_owner.original_facet {
+            panel = panel.facet(facet.clone());
+        }
+        panel
+    }
     pub(crate) fn set_render_name(&mut self, render_name: String) -> Result<(), Error> {
         self.axis_numeric_owner.scope =
             Some(crate::data::source::copy_source_string(&render_name)?);

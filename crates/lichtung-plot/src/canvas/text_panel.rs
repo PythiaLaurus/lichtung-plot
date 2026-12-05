@@ -446,6 +446,7 @@ impl TextPanelPlan {
         };
 
         Ok(FitOutcome::Measured(Self {
+            anchor: index,
             layer: format!("canvas-text-panel-{index}"),
             cell,
             title_placement,

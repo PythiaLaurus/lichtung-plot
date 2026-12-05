@@ -370,6 +370,7 @@ impl MatrixPrimitive {
 struct MatrixCellPayload {
     address: layout::ComponentAddress,
     clip: PixelRect,
+    plot_area: PixelRect,
     frame: [Option<[Point2D; 2]>; 4],
     marks: Vec<MatrixPrimitive>,
     axes: layout::AxisSystemPlan,
@@ -383,6 +384,21 @@ pub(crate) struct MatrixPayload {
 }
 
 impl MatrixPayload {
+    pub(crate) fn legend_draw(&self) -> Option<&crate::decorations::legend::LegendDrawPlan> {
+        self.legend.as_ref()
+    }
+    pub(crate) fn layout_regions(
+        &self,
+    ) -> impl Iterator<Item = (usize, PixelRect, PixelRect)> + '_ {
+        self.cells.iter().map(|cell| {
+            (
+                cell.address.leaf_slot_index() as usize,
+                cell.clip,
+                cell.plot_area,
+            )
+        })
+    }
+
     pub(crate) fn observe_axes(
         &self,
         round: &mut layout::kernel::FeedbackRound,
@@ -414,23 +430,40 @@ impl MatrixPayload {
         Ok(geometry)
     }
 
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+    pub(crate) fn draw(
+        &self,
+        owner: &layout::PanelPath,
+        source: &crate::builder::PlotDescription,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        use crate::{layout::PaintRole, render::backend::with_paint};
+        let variables = source
+            .matrix_variables()
+            .expect("accepted Matrix variables");
         for cell in &self.cells {
-            if let Some(style) = &self.frame_style {
-                for line in cell.frame.iter().flatten() {
-                    backend.draw_line(line, style)?;
+            let index = usize::try_from(cell.address.leaf_slot_index()).expect("Matrix cell slot");
+            let x = variables.variables()[index % variables.len()].key.clone();
+            let y = variables.variables()[index / variables.len()].key.clone();
+            let panel = owner.clone().matrix(x, y);
+            with_paint(backend, &panel, PaintRole::Body, None, |backend| {
+                if let Some(style) = &self.frame_style {
+                    for line in cell.frame.iter().flatten() {
+                        backend.draw_line(line, style)?;
+                    }
                 }
-            }
-            with_clip(backend, cell.clip, |backend| {
-                for mark in &cell.marks {
-                    mark.draw(backend)?;
-                }
-                Ok(())
+                with_clip(backend, cell.clip, |backend| {
+                    for mark in &cell.marks {
+                        mark.draw(backend)?;
+                    }
+                    Ok(())
+                })?;
+                cell.axes.draw(backend)
             })?;
-            cell.axes.draw(backend)?;
         }
         if let Some(legend) = &self.legend {
-            with_layer(backend, "legend", |backend| legend.draw(backend))?;
+            with_paint(backend, owner, PaintRole::Legend, None, |backend| {
+                with_layer(backend, "legend", |backend| legend.draw(backend))
+            })?;
         }
         Ok(())
     }
@@ -838,6 +871,7 @@ pub(crate) fn measure(
             let mut cell = MatrixCellPayload {
                 address: scope.address,
                 clip: cell_panel,
+                plot_area: mark_panel,
                 frame: {
                     let sides = theme.axes.get_cell_frame().map(|frame| frame.get_sides());
                     [

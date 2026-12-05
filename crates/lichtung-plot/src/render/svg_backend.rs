@@ -140,6 +140,18 @@ impl SvgBackend {
 }
 
 impl<S: SvgSink> SvgSerializer<S> {
+    pub(crate) fn paint_offsets(&self) -> [usize; 4] {
+        [
+            self.root_surfaces.len(),
+            self.panel_surfaces.len(),
+            self.grid_buf.len(),
+            self.body.len(),
+        ]
+    }
+
+    pub(crate) fn paint_scope_depth(&self) -> usize {
+        self.group_stack.len()
+    }
     /// Returns a reference to the active output buffer (grid or main body).
     fn buf(&mut self) -> &mut S {
         if self
@@ -2210,6 +2222,7 @@ mod tests {
                     size,
                     &SealedTextVerifier::new(environment),
                     stage,
+                    None,
                     |backend| {
                         draws += 1;
                         backend.draw_planned_text(

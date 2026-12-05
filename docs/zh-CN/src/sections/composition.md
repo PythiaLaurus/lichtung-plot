@@ -63,3 +63,20 @@ Rust 用 `panel_named(name,item)`、`set_panel_named(name,item)` 和
 `reserve(row,column,(min_width,min_height))`；文字板直接把 `TextPanel`
 传给 `panel`。科学引用可用 Rust `PanelPath::panel_named` 或 Python
 `PanelPath.root().panel(name)` 选择具名锚点。
+
+实际分配框可从定稿直接读回。例如 Python：
+
+```python
+from lichtung_plot.layout import RectRef
+
+out = page.render()
+report = out.layout_report()
+area = report.rect(RectRef.plot_area("overview"))
+notes_box = report.rect(RectRef.panel("notes"))
+```
+
+报告使用输出左上原点的 CSS 像素。`grid_cells` 区分普通空格、预留、内容锚和覆盖格。
+`RectRef.slot(row,column)` 选择实际尚未填入的预留槽完整分配框。`paint_order` 与
+`boundaries` 保留真实的闭合绘制批次及可稳定复用的相邻间隙。Rust 用
+`out.layout_report()?.rect(&RectRef::plot_area("overview"))?` 读同一几何。
+读取已有定稿报告不再进行科学准备或布局。

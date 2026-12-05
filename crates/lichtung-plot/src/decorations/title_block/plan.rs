@@ -190,6 +190,31 @@ impl RootTitleBlockPlan {
         Ok(())
     }
 
+    pub(crate) fn report_nodes(
+        &self,
+        owner: &crate::layout::PanelPath,
+        root_height: f64,
+    ) -> Result<Vec<crate::layout::LayoutNode>, Error> {
+        use crate::layout::{LayoutNode, LayoutRole};
+        crate::data::source::collect_source(
+            self.roles
+                .iter()
+                .zip([LayoutRole::Title, LayoutRole::Subtitle, LayoutRole::Caption])
+                .filter_map(|(text, role)| text.as_ref().map(|text| (text, role)))
+                .map(|(text, role)| {
+                    LayoutNode::text_decoration(
+                        owner,
+                        role,
+                        0,
+                        text.bounds,
+                        text.placement,
+                        &text.text,
+                        root_height,
+                    )
+                }),
+        )
+    }
+
     pub(crate) fn geometry(
         &self,
         geometry: &mut crate::render::geometry::GeometrySnapshot,

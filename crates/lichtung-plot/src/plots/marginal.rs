@@ -371,6 +371,18 @@ pub(crate) struct MarginalPayload {
 }
 
 impl MarginalPayload {
+    pub(crate) fn layout_regions(
+        &self,
+    ) -> impl Iterator<Item = (crate::layout::MarginalRegion, PixelRect)> + '_ {
+        [
+            crate::layout::MarginalRegion::Joint,
+            crate::layout::MarginalRegion::Top,
+            crate::layout::MarginalRegion::Right,
+        ]
+        .into_iter()
+        .zip(self.panels.iter().map(|panel| panel.projection.panel_box()))
+    }
+
     fn clips(&self) -> [PixelRect; 3] {
         self.panels
             .each_ref()
@@ -399,25 +411,67 @@ impl MarginalPayload {
         Ok(())
     }
 
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+    pub(crate) fn draw(
+        &self,
+        owner: &layout::PanelPath,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        use crate::{
+            elements::LayerSlot,
+            layout::{MarginalRegion, PaintRole},
+            render::backend::with_paint,
+        };
         if let Some(style) = &self.tick_style {
-            for tick in &self.ticks {
-                backend.draw_line(tick, style)?;
-            }
-        }
-        for group in &self.groups {
-            with_clip(backend, self.clips()[0], |backend| {
-                for (points, style) in &group.point_batches {
-                    backend.draw_scatter(points, style)?;
+            with_paint(backend, owner, PaintRole::Axes, None, |backend| {
+                for tick in &self.ticks {
+                    backend.draw_line(tick, style)?;
                 }
                 Ok(())
             })?;
-            with_clip(backend, self.clips()[1], |backend| {
-                backend.draw_polygon(&group.top, &group.fill)
-            })?;
-            with_clip(backend, self.clips()[2], |backend| {
-                backend.draw_polygon(&group.right, &group.fill)
-            })?;
+        }
+        let [joint, top, right] = [
+            MarginalRegion::Joint,
+            MarginalRegion::Top,
+            MarginalRegion::Right,
+        ]
+        .map(|region| owner.clone().marginal(region));
+        for group in &self.groups {
+            with_paint(
+                backend,
+                &joint,
+                PaintRole::Primary,
+                Some(LayerSlot::Primary),
+                |backend| {
+                    with_clip(backend, self.clips()[0], |backend| {
+                        for (points, style) in &group.point_batches {
+                            backend.draw_scatter(points, style)?;
+                        }
+                        Ok(())
+                    })
+                },
+            )?;
+            with_paint(
+                backend,
+                &top,
+                PaintRole::Primary,
+                Some(LayerSlot::Primary),
+                |backend| {
+                    with_clip(backend, self.clips()[1], |backend| {
+                        backend.draw_polygon(&group.top, &group.fill)
+                    })
+                },
+            )?;
+            with_paint(
+                backend,
+                &right,
+                PaintRole::Primary,
+                Some(LayerSlot::Primary),
+                |backend| {
+                    with_clip(backend, self.clips()[2], |backend| {
+                        backend.draw_polygon(&group.right, &group.fill)
+                    })
+                },
+            )?;
         }
         Ok(())
     }

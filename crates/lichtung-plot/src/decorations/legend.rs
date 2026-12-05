@@ -87,9 +87,37 @@ impl LegendCall {
 #[derive(Debug)]
 pub(crate) struct LegendDrawPlan {
     pub(crate) calls: Vec<LegendCall>,
+    bounds: LegendBox,
 }
 
 impl LegendDrawPlan {
+    pub(crate) fn report_node(
+        &self,
+        owner: &crate::layout::PanelPath,
+        root_height: f64,
+        shared: bool,
+    ) -> Result<crate::layout::LayoutNode, Error> {
+        use crate::layout::{LayoutNode, LayoutRole, Rect, RectRef};
+        let role = if shared {
+            LayoutRole::SharedLegend
+        } else {
+            LayoutRole::Legend
+        };
+        Ok(LayoutNode::new(
+            owner.clone(),
+            role,
+            Rect::from_panel(
+                PixelRect::new(
+                    self.bounds.left,
+                    self.bounds.right,
+                    self.bounds.bottom,
+                    self.bounds.top,
+                ),
+                root_height,
+            )?,
+            Some(RectRef::decoration(owner, role, 0)),
+        ))
+    }
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         for call in &self.calls {
             call.draw(backend)?;
@@ -893,7 +921,7 @@ impl Legend {
             calls.push(call);
             Ok(())
         })?;
-        Ok(LegendDrawPlan { calls })
+        Ok(LegendDrawPlan { calls, bounds })
     }
 
     fn visit_calls(

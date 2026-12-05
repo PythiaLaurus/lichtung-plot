@@ -14,8 +14,8 @@ use super::{capture_calls, validate_text_replay_plan, TextReplayPlan};
 use crate::builder::Plot;
 use crate::builder::PlotDescription;
 use crate::decorations::plan::MeasuredPlotPlan;
-use crate::layout::PixelRect;
-use crate::render::backend::{Backend, SurfaceRole};
+use crate::layout::{PaintRole, PanelPath, PixelRect};
+use crate::render::backend::{with_paint, Backend};
 #[cfg(test)]
 use crate::spec::PlotRenderResult;
 use crate::spec::{DecorationMode, PlotKind};
@@ -106,7 +106,14 @@ fn render_scene_captured(
             RootSource::Canvas(_) => "prepared canvas scene replay",
         },
     )?;
-    let scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?;
+    let scene = crate::scene::RenderedScene::new(frozen.size(), backend.into_output())?
+        .with_layout_report(
+            frozen
+                .plan()
+                .layout_report
+                .clone()
+                .expect("native accepted layout"),
+        );
     crate::operation::phase(crate::errors::OperationPhase::Publish)?;
     Ok((scene, results))
 }
@@ -121,7 +128,8 @@ pub(crate) fn capture_selected(
     verifier: &crate::font::canonical::SealedTextVerifier<'_>,
     stage: &mut crate::layout::kernel::FinalStage<'_>,
 ) -> Result<TextReplayPlan, Error> {
-    capture_calls(plan.size, verifier, stage, |backend| {
+    let report = crate::layout::LayoutReport::capture(root, &plan)?;
+    capture_calls(plan.size, verifier, stage, Some(report), |backend| {
         let (width, height) = plan.size.layout_dimensions()?;
         match root.source {
             RootSource::Plot(source) => {
@@ -666,10 +674,10 @@ fn render_plot_scene(
     layout: &MeasuredOwnedPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    backend.draw_surface(
+    crate::decorations::apply::root_surface(
+        backend,
         PixelRect::new(0.0, width, 0.0, height),
         layout.root_paint,
-        SurfaceRole::CanvasRoot,
     )?;
     match &layout.content {
         MeasuredRootContent::Single { plot, legend } => {
@@ -867,7 +875,7 @@ fn render_single_plot(
     frame: &crate::layout::RootFramePlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
-    backend.draw_surface(plot.panel_box, plot.surface, SurfaceRole::PlotPanel)?;
+    crate::decorations::apply::panel_surface(plot, backend)?;
     if plot.result.decoration_mode == DecorationMode::Standard {
         crate::decorations::apply::apply_grid(
             &plot.layers.as_ref().expect("standalone plot layers").grid,
@@ -877,9 +885,7 @@ fn render_single_plot(
     }
     source.configured_source_rows()?;
     crate::layout::interior::InteriorRoute::classify(kind).validate(source)?;
-    let rendered = plot.result.draw_body(backend)?;
-
-    crate::significance::render_selected(&plot.result, backend)?;
+    let rendered = crate::decorations::apply::draw_body(plot, source, backend)?;
 
     match plot.result.decoration_mode {
         DecorationMode::Standard => {
@@ -889,12 +895,28 @@ fn render_single_plot(
                 backend,
             )?;
             if let Some((layer, legend)) = legend {
-                crate::render::backend::with_layer(backend, layer, |backend| legend.draw(backend))?;
+                with_paint(
+                    backend,
+                    &plot.panel_path,
+                    PaintRole::Legend,
+                    None,
+                    |backend| {
+                        crate::render::backend::with_layer(backend, layer, |backend| {
+                            legend.draw(backend)
+                        })
+                    },
+                )?;
             }
         }
         DecorationMode::SelfManaged => {}
     }
-    frame.root_text.draw(source.prose(), backend)?;
+    with_paint(
+        backend,
+        &PanelPath::root(),
+        PaintRole::RootProse,
+        None,
+        |backend| frame.root_text.draw(source.prose(), backend),
+    )?;
     debug_assert_eq!(rendered, plot.result.decoration_mode);
     Ok(())
 }

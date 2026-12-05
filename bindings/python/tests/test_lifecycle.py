@@ -193,6 +193,71 @@ def test_range_group_rejects_incompatible_members_at_preflight() -> None:
             "x", [(0, 0), (0, 1)]
         ).preflight()
 
+def test_frozen_layout_report_has_actual_slots_and_closed_batches(tmp_path: Path) -> None:
+    from lichtung_plot import DataError, line
+    from lichtung_plot.elements import LayerSlot
+    from lichtung_plot.layout import GridCellState, LayoutRole, PaintRole, PanelPath, Rect, RectRef
+
+    plot = (line(x=[0., 1., 2.], y=[2., 3., 2.])
+            .point_layer(x=[1.], y=[2.5], legend_label="Observed")
+            .legend("visible", position="outside_right"))
+    canvas = (Canvas.grid(2, 3).size(1200, 800).title("Report title")
+              .column_header(0, 2, "Report header")
+              .panel(0, 0, plot, column_span=2).name_panel(0, 0, "overview")
+              .reserve(0, 2, min_width=180., min_height=300., row_span=2)
+              .name_panel(0, 2, "photo").panel(1, 0, title="Notes", body="Independent prose."))
+    output = canvas.render()
+    report = output.layout_report()
+    assert report.viewport == Rect(0, 0, output.width, output.height)
+    assert report.rect(RectRef.viewport()) == report.viewport
+    assert [cell.state for cell in report.grid_cells] == [
+        GridCellState.FILLED, GridCellState.COVERED, GridCellState.RESERVED,
+        GridCellState.FILLED, GridCellState.EMPTY, GridCellState.COVERED,
+    ]
+    assert report.grid_cells[1].anchor == (0, 0)
+    assert report.grid_cells[5].anchor == (0, 2)
+    allocated = report.rect(RectRef.panel("overview"))
+    assert allocated == report.rect(RectRef.panel((0, 0)))
+    area = report.rect(RectRef.plot_area("overview"))
+    assert area.width < allocated.width
+    grid = report.nodes[0].children[0]
+    legend = next(node for node in grid.children[0].children if node.role == LayoutRole.LEGEND)
+    assert legend.rect_ref is not None
+    assert report.rect(legend.rect_ref) == legend.allocated
+    assert legend.allocated.left > area.left + area.width
+    header = next(node for node in grid.children if node.role == LayoutRole.COLUMN_HEADER)
+    assert header.rect_ref is not None
+    assert report.rect(header.rect_ref) == header.allocated
+    reserved = report.nodes[0].children[0].children[1]
+    assert reserved.role == LayoutRole.RESERVED_SLOT
+    assert reserved.measured == (180., 300.)
+    assert reserved.ink.kind == "empty"
+    assert reserved.ink.bounds is None and not reserved.clips
+    slot = report.rect(RectRef.slot(0, 2))
+    assert slot.width >= 180 and slot.height >= 300
+    for target in (RectRef.slot(1, 1), RectRef.panel("photo"), RectRef.plot_area("photo")):
+        with pytest.raises(DataError):
+            report.rect(target)
+    with pytest.raises(DataError, match=r"anchor \(0, 2\)"):
+        report.rect(RectRef.slot(1, 2))
+    owner = PanelPath.root().panel(0, 0)
+    roles = [(p.owner, p.role) for p in report.paint_order]
+    primary = roles.index((owner, PaintRole.PRIMARY))
+    first, second = report.paint_order[primary:primary + 2]
+    assert first.reference.layer == LayerSlot.PRIMARY
+    assert second.role == PaintRole.OVERLAY and second.reference.layer == 0
+    assert first.clips == second.clips
+    assert first.clips == (area,)
+    assert any(b.behind == first.reference and b.ahead == second.reference for b in report.boundaries)
+    assert all(p.owner != PanelPath.root().panel(0, 2) for p in report.paint_order)
+    output.svg(tmp_path / "before", preserve_text=True)
+    canvas.name_panel(0, 0, "changed")
+    with pytest.raises(KeyError):
+        canvas.layout_report().rect(RectRef.panel("overview"))
+    assert output.layout_report().rect(RectRef.panel("overview")) == allocated
+    output.svg(tmp_path / "after", preserve_text=True)
+    assert (tmp_path / "before.svg").read_bytes() == (tmp_path / "after.svg").read_bytes()
+
 
 def test_canvas_captures_native_configuration_without_python_children(
     tmp_path: Path,

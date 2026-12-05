@@ -4,9 +4,9 @@ use crate::Error;
 
 use crate::builder::PlotDescription;
 use crate::layout::FacetCell;
-use crate::layout::{PhysicalTextAlignment, PixelRect};
+use crate::layout::{PaintRole, PanelPath, PhysicalTextAlignment, PixelRect};
 use crate::orchestrator::root::GridSlot;
-use crate::render::backend::{Backend, PlacedText, Point2D, SurfaceRole, TextAnchor};
+use crate::render::backend::{with_paint, Backend, PlacedText, Point2D, TextAnchor};
 use crate::spec::PlotKind;
 
 pub(super) fn observe_arranged_chrome(
@@ -17,8 +17,8 @@ pub(super) fn observe_arranged_chrome(
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     for child in &plan.children {
         round.observe_box(plan.cells[child.slot.0])?;
-        for text in &child.strips {
-            geometry.text(text.placement, &text.plan, None)?;
+        for strip in &child.strips {
+            geometry.text(strip.text.placement, &strip.text.plan, None)?;
         }
     }
     for text in &plan.shared_titles {
@@ -43,47 +43,28 @@ pub(super) fn render_scene(
     canvas_layout: &crate::layout::RootFramePlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
+    use crate::decorations::apply;
+    let root = PanelPath::root();
     for child in children {
-        let panel_plan = &child.plot;
-        backend.draw_surface(
-            panel_plan.panel_box,
-            panel_plan.surface,
-            SurfaceRole::PlotPanel,
-        )?;
+        apply::panel_surface(&child.plot, backend)?;
     }
     for child in children {
         let panel_plan = &child.plot;
-        crate::render::backend::with_layer_role(
-            backend,
+        apply::apply_grid(
             &panel_plan.layers.as_ref().expect("facet plot layers").grid,
-            crate::render::backend::LayerRole::Grid,
-            |backend| {
-                panel_plan
-                    .result
-                    .axes
-                    .as_ref()
-                    .ok_or_else(|| Error::Render("facet plan is missing immutable axes".into()))?
-                    .draw_grid(backend)
-            },
+            panel_plan,
+            backend,
         )?;
     }
 
     for (index, child) in children.iter().enumerate() {
         let panel_plan = &child.plot;
         crate::layout::interior::InteriorRoute::classify(kind).validate(source)?;
-        panel_plan.result.draw_body(backend)?;
-        crate::significance::render_selected(&panel_plan.result, backend)?;
-        crate::render::backend::with_layer(
-            backend,
+        apply::draw_body(panel_plan, source, backend)?;
+        apply::apply_axes(
             &panel_plan.layers.as_ref().expect("facet plot layers").axes,
-            |backend| {
-                panel_plan
-                    .result
-                    .axes
-                    .as_ref()
-                    .ok_or_else(|| Error::Render("facet plan is missing immutable axes".into()))?
-                    .draw(backend)
-            },
+            panel_plan,
+            backend,
         )?;
         let legend = if index == 0 {
             parent_guide.or(child.legend.as_ref())
@@ -91,12 +72,34 @@ pub(super) fn render_scene(
             child.legend.as_ref()
         };
         if let Some((layer, legend)) = legend {
-            crate::render::backend::with_layer(backend, layer, |backend| legend.draw(backend))?;
+            let (owner, role) = if index == 0 && parent_guide.is_some() {
+                (&root, PaintRole::SharedLegend)
+            } else {
+                (&panel_plan.panel_path, PaintRole::Legend)
+            };
+            with_paint(backend, owner, role, None, |backend| {
+                crate::render::backend::with_layer(backend, layer, |backend| legend.draw(backend))
+            })?;
         }
-        draw_facet_strip(&child.strip_layer, &child.strips, backend)?;
+        with_paint(
+            backend,
+            &panel_plan.panel_path,
+            PaintRole::FacetStrip,
+            None,
+            |backend| draw_facet_strip(&child.strip_layer, &child.strips, backend),
+        )?;
     }
-    draw_shared_facet_axis_labels(shared_axis_text, backend)?;
-    canvas_layout.root_text.draw(source.prose(), backend)
+    with_paint(backend, &root, PaintRole::SharedAxes, None, |backend| {
+        draw_shared_facet_axis_labels(shared_axis_text, backend)
+    })?;
+    with_paint(backend, &root, PaintRole::RootProse, None, |backend| {
+        canvas_layout.root_text.draw(source.prose(), backend)
+    })
+}
+
+pub(super) struct FacetStripText {
+    pub(super) text: PlacedText,
+    pub(super) bounds: PixelRect,
 }
 
 #[expect(
@@ -109,7 +112,7 @@ pub(super) fn plan_facet_strip(
     slot: GridSlot,
     panel: PixelRect,
     theme: &crate::text::TextRequestContext<'_, '_>,
-) -> Result<Vec<PlacedText>, crate::layout::fit::PlanError> {
+) -> Result<Vec<FacetStripText>, crate::layout::fit::PlanError> {
     theme.text.prepared_font_environment()?;
     let spacing = theme.facet_strip_lengths()?;
     let plans = strip_plans(
@@ -162,19 +165,22 @@ pub(super) fn plan_facet_strip(
             region,
             &crate::layout::fit::ROOT_SCOPE,
         )?;
-        placed.push(PlacedText { plan, placement });
+        placed.push(FacetStripText {
+            text: PlacedText { plan, placement },
+            bounds: region,
+        });
     }
     Ok(placed)
 }
 
 fn draw_facet_strip(
     layer: &str,
-    text: &[PlacedText],
+    text: &[FacetStripText],
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
     crate::render::backend::with_layer(backend, layer, |backend| {
-        for text in text {
-            text.draw(backend)?;
+        for strip in text {
+            strip.text.draw(backend)?;
         }
         Ok(())
     })

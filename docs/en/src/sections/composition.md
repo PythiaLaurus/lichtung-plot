@@ -77,3 +77,22 @@ requires explicit `overwrite=True` to replace it. Rust uses
 `reserve(row, column, (min_width, min_height))`; pass a native `TextPanel` to
 `panel` for prose. Scientific references can select a named anchor through
 `PanelPath::panel_named` (Python `PanelPath.root().panel(name)`).
+
+Read the actual accepted allocation from a frozen output. In Python:
+
+```python
+from lichtung_plot.layout import RectRef
+
+out = page.render()
+report = out.layout_report()
+area = report.rect(RectRef.plot_area("overview"))
+notes_box = report.rect(RectRef.panel("notes"))
+```
+
+The report uses CSS pixels from the top-left of the output. `grid_cells`
+distinguishes ordinary empty cells, reservations, content anchors and covered
+cells. `RectRef.slot(row, column)` selects an actual unfilled reservation's
+complete footprint. `paint_order` and `boundaries` describe the real closed
+native drawing batches and their stable adjacent gaps. Rust exposes the same
+values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.
+Reading an existing report requires no new scientific or layout preparation.

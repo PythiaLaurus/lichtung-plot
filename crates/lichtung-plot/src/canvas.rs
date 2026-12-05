@@ -15,7 +15,7 @@ use crate::decorations::plan::children::MeasurementPhase;
 use crate::layout::canvas::EdgeSpaceRequirements;
 use crate::layout::fit::{FitFailure, FitOutcome, FitScope};
 use crate::layout::kernel::{FeedbackKind, FitKind};
-use crate::layout::{PanelPath, PanelStep, PixelRect, RootFramePlan};
+use crate::layout::{PaintRole, PanelPath, PanelStep, PixelRect, RootFramePlan};
 use crate::orchestrator::assignment::{
     GuideTrialAssignment, ParentInsets, PlotAllocationInputs, PlotMeasureAssignmentFactory,
     PlotMeasureDimensions, RootAssignment,
@@ -26,7 +26,7 @@ use crate::orchestrator::root::{
     CanvasAnchor, CanvasHeaderRole, CanvasHeaderSource, CompositionIntrinsics, GridSlot,
     PreparedCanvasTopology, PreparedComposition, Root, RootSource,
 };
-use crate::render::backend::{with_layer, Backend, SurfaceRole};
+use crate::render::backend::{with_layer, with_paint, Backend};
 use crate::spec::AxisDomain;
 use crate::spec::PlotMeasureContext;
 use crate::theme::ResolvedTheme;
@@ -44,6 +44,7 @@ mod dependencies;
 mod placement;
 pub use placement::{PanelContent, PanelSlot, ReservedSlot};
 mod plot_text;
+mod report;
 mod sizing;
 pub(crate) use sizing::HeightMeasurements;
 mod text_clear;
@@ -163,6 +164,9 @@ fn resolve_appearances(
 struct CanvasHeaderPlan {
     request: crate::Text,
     text: crate::render::backend::PlacedText,
+    bounds: PixelRect,
+    role: crate::layout::LayoutRole,
+    declaration: usize,
 }
 
 /// Categorical tick-label policy for composed canvas grids.
@@ -183,6 +187,7 @@ struct CanvasHeader {
 }
 
 struct TextPanelPlan {
+    anchor: usize,
     layer: String,
     cell: PixelRect,
     title: crate::layout::TextBlock,
@@ -940,6 +945,26 @@ impl Canvas {
         options: &crate::operation::OperationOptions,
     ) -> Result<(), Error> {
         crate::operation::run(options, || self.preflight_plan().map(drop))
+    }
+
+    /// Prepare this configuration and read its accepted native layout.
+    pub fn layout_report(&self) -> Result<crate::layout::LayoutReport, Error> {
+        self.layout_report_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Prepare the layout using this call's operation options.
+    pub fn layout_report_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::layout::LayoutReport, Error> {
+        crate::operation::run(options, || {
+            Ok(self
+                .preflight_plan()?
+                .plan()
+                .layout_report
+                .clone()
+                .expect("native accepted layout"))
+        })
     }
 
     /// Prepare and freeze one complete composed scene without creating a file.
@@ -3139,37 +3164,24 @@ impl Canvas {
         height: f64,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        backend.draw_surface(
+        use crate::decorations::apply;
+        let root = PanelPath::root();
+        apply::root_surface(
+            backend,
             PixelRect::new(0.0, width, 0.0, height),
             plan.root_paint,
-            SurfaceRole::CanvasRoot,
         )?;
         let MeasuredRootContent::Canvas(content) = &plan.content else {
             unreachable!("measured Canvas content")
         };
         for panel in &content.plots {
-            backend.draw_surface(
-                panel.plot.panel_box,
-                panel.plot.surface,
-                SurfaceRole::PlotPanel,
-            )?;
+            apply::panel_surface(&panel.plot, backend)?;
         }
         for panel in &content.plots {
-            crate::render::backend::with_layer_role(
-                backend,
+            apply::apply_grid(
                 &panel.plot.layers.as_ref().expect("Canvas plot layers").grid,
-                crate::render::backend::LayerRole::Grid,
-                |backend| {
-                    panel
-                        .plot
-                        .result
-                        .axes
-                        .as_ref()
-                        .ok_or_else(|| {
-                            Error::Render("Canvas plan is missing immutable axes".into())
-                        })?
-                        .draw_grid(backend)
-                },
+                &panel.plot,
+                backend,
             )?;
         }
         for panel in &content.plots {
@@ -3178,45 +3190,51 @@ impl Canvas {
             })?;
             plot.configured_source_rows()?;
             crate::layout::interior::InteriorRoute::classify(plot.kind()).validate(plot)?;
-            panel.plot.result.draw_body(backend)?;
-            crate::significance::render_selected(&panel.plot.result, backend)?;
-            with_layer(
-                backend,
+            apply::draw_body(&panel.plot, plot, backend)?;
+            apply::apply_axes(
                 &panel.plot.layers.as_ref().expect("Canvas plot layers").axes,
-                |backend| {
-                    panel
-                        .plot
-                        .result
-                        .axes
-                        .as_ref()
-                        .ok_or_else(|| {
-                            Error::Render("Canvas plan is missing immutable axes".into())
-                        })?
-                        .draw(backend)
-                },
+                &panel.plot,
+                backend,
             )?;
+            let owner = &panel.plot.panel_path;
             if let Some((layer, legend)) = &panel.legend {
-                with_layer(backend, layer, |backend| legend.draw(backend))?;
+                with_paint(backend, owner, PaintRole::Legend, None, |backend| {
+                    with_layer(backend, layer, |backend| legend.draw(backend))
+                })?;
             }
-            with_layer(backend, &panel.prose_layer, |backend| {
-                panel.prose.draw_retained(backend)
+            with_paint(backend, owner, PaintRole::Prose, None, |backend| {
+                with_layer(backend, &panel.prose_layer, |backend| {
+                    panel.prose.draw_retained(backend)
+                })
             })?;
         }
         for panel in &content.text_panels {
-            draw_text_panel(panel, backend)?;
-        }
-        if !content.grid.row_titles.is_empty() {
-            draw_canvas_row_titles(&content.grid.row_titles, backend)?;
-        }
-        if !content.grid.headers.is_empty() {
-            draw_canvas_headers(&content.grid.headers, backend)?;
-        }
-        if let Some(legend) = &content.shared_guide {
-            with_layer(backend, "canvas-shared-legend", |backend| {
-                legend.draw(backend)
+            let owner =
+                PanelPath::root().panel(panel.anchor / self.columns, panel.anchor % self.columns);
+            with_paint(backend, &owner, PaintRole::TextPanel, None, |backend| {
+                draw_text_panel(panel, backend)
             })?;
         }
-        plan.frame.root_text.draw_retained(backend)
+        if !content.grid.row_titles.is_empty() {
+            with_paint(backend, &root, PaintRole::RowTitles, None, |backend| {
+                draw_canvas_row_titles(&content.grid.row_titles, backend)
+            })?;
+        }
+        if !content.grid.headers.is_empty() {
+            with_paint(backend, &root, PaintRole::Headers, None, |backend| {
+                draw_canvas_headers(&content.grid.headers, backend)
+            })?;
+        }
+        if let Some(legend) = &content.shared_guide {
+            with_paint(backend, &root, PaintRole::SharedLegend, None, |backend| {
+                with_layer(backend, "canvas-shared-legend", |backend| {
+                    legend.draw(backend)
+                })
+            })?;
+        }
+        with_paint(backend, &root, PaintRole::RootProse, None, |backend| {
+            plan.frame.root_text.draw_retained(backend)
+        })
     }
 
     fn preflight_shared_legend(

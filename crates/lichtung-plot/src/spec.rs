@@ -888,16 +888,26 @@ pub(crate) enum DecorationMode {
 impl PlotRenderResult {
     pub(crate) fn draw_body(
         &self,
+        owner: &crate::layout::PanelPath,
+        source: &crate::builder::PlotDescription,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<DecorationMode, Error> {
         self.marks
             .as_ref()
             .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?
-            .draw(backend)?;
-        self.annotations
-            .as_ref()
-            .ok_or_else(|| Error::Render("selected annotation payload is missing".into()))?
-            .draw(backend)?;
+            .draw(owner, source, backend)?;
+        crate::render::backend::with_paint(
+            backend,
+            owner,
+            crate::layout::PaintRole::Annotation,
+            None,
+            |backend| {
+                self.annotations
+                    .as_ref()
+                    .ok_or_else(|| Error::Render("selected annotation payload is missing".into()))?
+                    .draw(backend)
+            },
+        )?;
         Ok(self.decoration_mode)
     }
 

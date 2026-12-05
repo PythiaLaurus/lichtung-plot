@@ -17,6 +17,8 @@ use crate::render::primitives::{
     CanonicalPlannedText, CanonicalScatter, PathKind,
 };
 
+mod paint;
+
 #[cfg(test)]
 thread_local! {
     static NULL_BEGIN_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -25,6 +27,7 @@ thread_local! {
 pub(crate) struct TextReplayPlan {
     calls: Vec<PlannedCall>,
     storage: RefCell<PreparedReplayStorage>,
+    pub(crate) layout_report: Option<crate::layout::LayoutReport>,
 }
 
 impl std::fmt::Debug for TextReplayPlan {
@@ -242,6 +245,8 @@ pub(super) struct TextPlanningBackend<'v, 'env, 'a, 'b> {
     height: f64,
     verifier: &'v SealedTextVerifier<'env>,
     calls: Vec<PlannedCall>,
+    paint_captures: Vec<paint::PaintCapture>,
+    active_paint: Option<paint::PaintCapture>,
     final_stage: &'a mut crate::layout::kernel::FinalStage<'b>,
 }
 
@@ -255,11 +260,20 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             height,
             verifier,
             calls: Vec::new(),
+            paint_captures: Vec::new(),
+            active_paint: None,
             final_stage,
         }
     }
 
-    fn into_plan(self, size: crate::layout::RootSize) -> Result<TextReplayPlan, Error> {
+    fn into_plan(
+        self,
+        size: crate::layout::RootSize,
+        mut report: Option<crate::layout::LayoutReport>,
+    ) -> Result<TextReplayPlan, Error> {
+        if self.active_paint.is_some() {
+            return Err(Error::Render("native paint capture is not closed".into()));
+        }
         let calls = self.calls;
         let mut depth = 0_usize;
         let mut scopes = 0_usize;
@@ -290,10 +304,14 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             crate::render::svg_backend::SvgStorageRequirements { scopes },
             self.final_stage,
             |serializer| {
-                for call in &calls {
-                    call.emit_svg(serializer)?;
-                    #[cfg(test)]
-                    serializer.overflow_count_after_text_for_test();
+                let batches = paint::emit(
+                    &calls,
+                    &self.paint_captures,
+                    serializer,
+                    report.as_ref().map(crate::layout::LayoutReport::viewport),
+                )?;
+                if let Some(report) = &mut report {
+                    report.accept_paint(batches)?;
                 }
                 Ok(())
             },
@@ -314,6 +332,7 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
                 svg: Some(svg),
                 null: Some(null),
             }),
+            layout_report: report,
         })
     }
 
@@ -346,6 +365,7 @@ pub(crate) fn capture_calls(
     size: crate::layout::RootSize,
     verifier: &SealedTextVerifier<'_>,
     final_stage: &mut crate::layout::kernel::FinalStage<'_>,
+    report: Option<crate::layout::LayoutReport>,
     draw: impl FnOnce(&mut dyn Backend) -> Result<(), Error>,
 ) -> Result<TextReplayPlan, Error> {
     #[cfg(test)]
@@ -355,10 +375,33 @@ pub(crate) fn capture_calls(
         .map_err(|_| Error::Render("prepared scene dimensions must be positive".into()))?;
     let mut backend = TextPlanningBackend::new(verifier, final_stage, height);
     draw(&mut backend)?;
-    backend.into_plan(size)
+    backend.into_plan(size, report)
 }
 
 impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
+    fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<(), Error> {
+        if self.active_paint.is_some() {
+            return Err(Error::Render("native paint batches cannot overlap".into()));
+        }
+        self.active_paint = Some(paint::PaintCapture {
+            reference: reference.clone(),
+            start: self.calls.len(),
+            end: self.calls.len(),
+        });
+        Ok(())
+    }
+
+    fn end_paint_batch(&mut self) -> Result<(), Error> {
+        let mut capture = self
+            .active_paint
+            .take()
+            .ok_or_else(|| Error::Render("no active native paint batch".into()))?;
+        capture.end = self.calls.len();
+        self.final_stage
+            .reserve_capture(&mut self.paint_captures, 1, "native paint batches")?;
+        self.paint_captures.push(capture);
+        Ok(())
+    }
     fn begin(&mut self, width: f64, height: f64) -> Result<(), Error> {
         if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
             return Err(Error::Render(

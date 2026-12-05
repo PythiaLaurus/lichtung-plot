@@ -2096,6 +2096,9 @@ impl CellPayload {
 }
 
 impl HeatmapPayload {
+    pub(crate) fn legend_draw(&self) -> Option<&crate::decorations::legend::LegendDrawPlan> {
+        self.colorbar.as_ref()
+    }
     fn validate_annotation_ink(
         &mut self,
         theme: &crate::text::TextRequestContext<'_, '_>,
@@ -2151,15 +2154,30 @@ impl HeatmapPayload {
         Ok(())
     }
 
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        with_clip(backend, self.clip, |backend| {
-            for cell in &self.cells {
-                cell.draw(backend, &self.cross_style)?;
-            }
-            Ok(())
-        })?;
+    pub(crate) fn draw(
+        &self,
+        owner: &crate::layout::PanelPath,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        use crate::{elements::LayerSlot, layout::PaintRole, render::backend::with_paint};
+        with_paint(
+            backend,
+            owner,
+            PaintRole::Primary,
+            Some(LayerSlot::Primary),
+            |backend| {
+                with_clip(backend, self.clip, |backend| {
+                    for cell in &self.cells {
+                        cell.draw(backend, &self.cross_style)?;
+                    }
+                    Ok(())
+                })
+            },
+        )?;
         if let Some(bar) = &self.colorbar {
-            bar.draw(backend)?;
+            with_paint(backend, owner, PaintRole::Legend, None, |backend| {
+                bar.draw(backend)
+            })?;
         }
         Ok(())
     }

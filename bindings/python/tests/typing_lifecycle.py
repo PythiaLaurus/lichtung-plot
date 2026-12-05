@@ -4,7 +4,7 @@ from typing_extensions import assert_type
 
 from lichtung_plot import Canvas, Output, Theme, scatter
 from lichtung_plot.plots import Scatter
-from lichtung_plot.layout import PanelPath, PanelSlot, PhysicalSize
+from lichtung_plot.layout import LayoutReport, PanelPath, PanelSlot, PhysicalSize, Rect, RectRef
 
 
 def owner_contract(destination: str) -> None:
@@ -34,6 +34,9 @@ def owner_contract(destination: str) -> None:
     assert_type(plot.preflight(), None)
     assert_type(canvas.preflight(), None)
     assert_type(canvas.render(), Output)
+    assert_type(canvas.layout_report(), LayoutReport)
+    assert_type(plot.layout_report(), LayoutReport)
+    assert_type(canvas.layout_report().rect(RectRef.panel("overview")), Rect)
     output = plot.render()
     assert_type(output, Output)
     assert_type(output.width, float)

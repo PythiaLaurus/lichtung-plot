@@ -23,6 +23,7 @@ pub(crate) struct RenderedScene {
     svg: Vec<u8>,
     outline_plan: SvgOutlinePlan,
     outlined_svg: OnceLock<Vec<u8>>,
+    layout_report: Option<crate::layout::LayoutReport>,
 }
 
 impl fmt::Debug for RenderedScene {
@@ -36,6 +37,7 @@ impl fmt::Debug for RenderedScene {
                 &self.outline_plan.replacement_count(),
             )
             .field("outlined_svg_cached", &self.outlined_svg.get().is_some())
+            .field("has_layout_report", &self.layout_report.is_some())
             .finish()
     }
 }
@@ -59,7 +61,19 @@ impl RenderedScene {
             svg,
             outline_plan,
             outlined_svg: OnceLock::new(),
+            layout_report: None,
         })
+    }
+
+    pub(crate) fn with_layout_report(mut self, report: crate::layout::LayoutReport) -> Self {
+        self.layout_report = Some(report);
+        self
+    }
+
+    pub(crate) fn layout_report(&self) -> Result<&crate::layout::LayoutReport, Error> {
+        self.layout_report
+            .as_ref()
+            .ok_or_else(|| Error::Data("output has no native layout report".into()))
     }
 
     pub(crate) const fn size(&self) -> RootSize {
@@ -226,6 +240,7 @@ mod tests {
             svg: vec![0; byte_count],
             outline_plan: SvgOutlinePlan::Failed("not used by source-limit tests".into()),
             outlined_svg: OnceLock::new(),
+            layout_report: None,
         }
     }
 

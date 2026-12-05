@@ -6,14 +6,20 @@ pub(crate) mod fit;
 pub(crate) mod interior;
 pub(crate) mod kernel;
 mod length;
+mod paint;
 pub use length::{GridGap, Insets, Length, LengthUnit};
 pub(crate) use length::{GridGapPixels, ResolvedInsets};
+pub use paint::{BoundaryRef, PaintBatch, PaintBatchRef, PaintRole};
 pub(crate) mod panel;
 mod path;
+mod report;
 pub use facet_binding::FacetBinding;
 mod root_geometry;
 pub(crate) use path::PanelStep;
 pub use path::{MarginalRegion, PanelPath};
+pub use report::{
+    GridCellReport, GridCellState, InkExtent, LayoutNode, LayoutReport, LayoutRole, Rect, RectRef,
+};
 pub(crate) mod text;
 mod unicode16;
 

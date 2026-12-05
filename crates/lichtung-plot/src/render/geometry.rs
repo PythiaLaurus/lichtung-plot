@@ -1082,7 +1082,7 @@ fn polygon_ring(points: &[CanonicalPoint]) -> Result<Vec<CanonicalPoint>, Error>
     Ok(ring)
 }
 
-fn polygon_has_positive_area(points: &[CanonicalPoint]) -> Result<bool, Error> {
+pub(crate) fn polygon_has_positive_area(points: &[CanonicalPoint]) -> Result<bool, Error> {
     if points.len() < 3 {
         return Ok(false);
     }

@@ -169,7 +169,7 @@ fn shared_ranges_resolve_names_and_coordinates_to_the_same_actual_panels() {
 
 #[test]
 fn reservations_are_real_spanning_minima_without_painted_content() {
-    use lichtung_plot::layout::ReservedSlot;
+    use lichtung_plot::layout::{InkExtent, ReservedSlot};
     let canvas = Canvas::grid(2, 2)
         .unwrap()
         .reserve(
@@ -190,6 +190,32 @@ fn reservations_are_real_spanning_minima_without_painted_content() {
         .unwrap()
         .is_empty());
     assert!(canvas.clone().size(400, 180).preflight().is_err());
+    let transparent = lichtung_plot::Color::rgba(0, 0, 0, 0.).unwrap();
+    let transparent_theme = Theme::publication()
+        .customize()
+        .surfaces(lichtung_plot::theme::SurfaceTheme::new(transparent, transparent).unwrap())
+        .build()
+        .unwrap();
+    let empty = canvas
+        .clone()
+        .theme(transparent_theme.clone())
+        .layout_report()
+        .unwrap();
+    assert_eq!(empty.nodes()[0].ink(), InkExtent::Empty);
+    assert!(empty.paint_order().is_empty());
+    assert!(empty.boundaries().is_empty());
+    let header = canvas
+        .clone()
+        .theme(transparent_theme)
+        .column_header(0, 2, "Only header")
+        .unwrap()
+        .layout_report()
+        .unwrap();
+    assert!(matches!(
+        header.nodes()[0].children()[0].ink(),
+        InkExtent::Bounds(_)
+    ));
+    assert_eq!(header.paint_order().len(), 1);
     let crossed = canvas
         .row_title(1, "Cannot split reserve")
         .unwrap()
@@ -198,6 +224,159 @@ fn reservations_are_real_spanning_minima_without_painted_content() {
     assert!(crossed
         .to_string()
         .contains("cut through a panel footprint"));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one accepted Canvas witnesses allocation, occupancy, paint adjacency and immutable readback"
+)]
+fn frozen_layout_report_retains_grid_ownership_and_closed_paint_order() {
+    use lichtung_plot::{
+        elements::{LayerSlot, PointLayer},
+        guides::{LegendPolicy, LegendPosition},
+        layout::{
+            GridCellState, InkExtent, LayoutRole, PaintRole, PanelPath, Rect, RectRef,
+            ReservedSlot, TextPanel,
+        },
+    };
+    let plot = Plot::line(
+        NumericValues::new("x", [0., 1., 2.]),
+        NumericValues::new("y", [2., 3., 2.]),
+    )
+    .point_layer(
+        PointLayer::new(
+            NumericValues::new("x", [1.]),
+            NumericValues::new("y", [2.5]),
+        )
+        .legend_label("Observed"),
+    )
+    .legend(LegendPolicy::Visible(LegendPosition::OutsideRight));
+    let canvas = Canvas::grid(2, 3)
+        .unwrap()
+        .size(1200, 800)
+        .title("Report title")
+        .column_header(0, 2, "Report header")
+        .unwrap()
+        .panel_span(0, 0, 1, 2, plot)
+        .unwrap()
+        .name_panel(0, 0, "overview")
+        .unwrap()
+        .reserve(
+            0,
+            2,
+            ReservedSlot::at_least(180., 300.)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .name_panel(0, 2, "photo")
+        .unwrap()
+        .panel(1, 0, TextPanel::new("Notes", "Independent prose.").unwrap())
+        .unwrap();
+    let output = canvas.render().unwrap();
+    let report = output.layout_report().unwrap();
+    assert_eq!(
+        report.viewport(),
+        Rect::new(0., 0., output.width(), output.height()).unwrap()
+    );
+    assert_eq!(
+        report.rect(&RectRef::viewport()).unwrap(),
+        report.viewport()
+    );
+    assert_eq!(
+        report
+            .grid_cells()
+            .iter()
+            .map(lichtung_plot::layout::GridCellReport::state)
+            .collect::<Vec<_>>(),
+        [
+            GridCellState::Filled,
+            GridCellState::Covered,
+            GridCellState::Reserved,
+            GridCellState::Filled,
+            GridCellState::Empty,
+            GridCellState::Covered,
+        ]
+    );
+    let owner = PanelPath::root().panel(0, 0);
+    let allocation = report.rect(&RectRef::panel("overview")).unwrap();
+    assert_eq!(
+        allocation,
+        report.rect(&RectRef::panel(owner.clone())).unwrap()
+    );
+    let area = report.rect(&RectRef::plot_area("overview")).unwrap();
+    assert!(area.width() < allocation.width());
+    let grid = &report.nodes()[0].children()[0];
+    let legend = grid.children()[0]
+        .children()
+        .iter()
+        .find(|node| node.role() == LayoutRole::Legend)
+        .unwrap();
+    assert_eq!(
+        report.rect(legend.rect_ref().unwrap()).unwrap(),
+        legend.allocated()
+    );
+    assert!(legend.allocated().left() > area.left() + area.width());
+    let header = grid
+        .children()
+        .iter()
+        .find(|node| node.role() == LayoutRole::ColumnHeader)
+        .unwrap();
+    assert!(header.allocated().top() < allocation.top());
+    assert_eq!(
+        report.rect(header.rect_ref().unwrap()).unwrap(),
+        header.allocated()
+    );
+    assert!(report.nodes()[0]
+        .children()
+        .iter()
+        .any(|node| node.role() == LayoutRole::Title));
+    let slot = report.rect(&RectRef::slot(0, 2)).unwrap();
+    assert!(slot.width() >= 180. && slot.height() >= 300.);
+    let reserved = &report.nodes()[0].children()[0].children()[1];
+    assert_eq!(reserved.role(), LayoutRole::ReservedSlot);
+    assert_eq!(reserved.measured(), Some((180., 300.)));
+    assert_eq!(reserved.ink(), InkExtent::Empty);
+    assert!(reserved.clips().is_empty());
+    assert!(report
+        .rect(&RectRef::slot(1, 2))
+        .unwrap_err()
+        .to_string()
+        .contains("anchor (0, 2)"));
+    assert!(report.rect(&RectRef::slot(1, 1)).is_err());
+    assert!(report.rect(&RectRef::panel("photo")).is_err());
+    let batches = report.paint_order();
+    assert_eq!(batches[0].role(), PaintRole::RootSurface);
+    let primary = batches
+        .iter()
+        .position(|batch| batch.owner() == &owner && batch.role() == PaintRole::Primary)
+        .unwrap();
+    let overlay = &batches[primary + 1];
+    assert_eq!(overlay.owner(), &owner);
+    assert_eq!(overlay.role(), PaintRole::Overlay);
+    assert_eq!(overlay.reference().layer(), Some(LayerSlot::Added(0)));
+    assert_eq!(batches[primary].clips(), overlay.clips());
+    assert_eq!(batches[primary].clips(), &[area]);
+    assert!(report.boundaries().iter().any(|boundary| {
+        boundary.behind() == Some(batches[primary].reference())
+            && boundary.ahead() == Some(overlay.reference())
+    }));
+    assert!(!batches
+        .iter()
+        .any(|batch| batch.owner() == &PanelPath::root().panel(0, 2)));
+    assert_eq!(canvas.layout_report().unwrap(), *report);
+    let changed = canvas.name_panel(0, 0, "changed").unwrap();
+    assert!(changed
+        .layout_report()
+        .unwrap()
+        .rect(&RectRef::panel("overview"))
+        .is_err());
+    assert_eq!(
+        report.rect(&RectRef::panel("overview")).unwrap(),
+        allocation
+    );
 }
 
 #[test]
