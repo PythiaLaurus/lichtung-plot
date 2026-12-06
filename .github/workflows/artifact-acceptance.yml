@@ -54,11 +54,17 @@ jobs:
               target.write_bytes(archive.extractfile(member).read())
           target.chmod(0o755)
           PY
-      - name: Verify source and all three Rust archives
+      - name: Verify source and all four Rust archives
         run: |
-          just fmt-check lint book-check test-font recipe-schema-check
+          just fmt-check lint book-check test-font test-cli recipe-schema-check
           LICHTUNG_CARGO_ABOUT="$RUNNER_TEMP/tools/cargo-about" just python-notices
           CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-package" just package
+          cargo tree --locked --offline -p lichtung-plot -e normal --prefix none > "$RUNNER_TEMP/core-tree.txt"
+          if grep -E '^lichtung-plot-(cli|ndarray|polars|python) ' "$RUNNER_TEMP/core-tree.txt"; then exit 1; fi
+      - name: Install and exercise the native Cargo command
+        run: |
+          cargo install --path crates/lichtung-plot-cli --locked --offline --root "$RUNNER_TEMP/cli-install"
+          python -I -B crates/lichtung-plot-cli/tests/accept_artifact.py smoke -- "$RUNNER_TEMP/cli-install/bin/lichtung-plot" > "$RUNNER_TEMP/cargo-install.json"
       - name: Produce and inspect the single shared sdist
         env:
           SOURCE: ${{ runner.temp }}/source-artifacts
@@ -73,10 +79,12 @@ jobs:
           root = pathlib.Path(os.environ["SOURCE"])
           assert not json.loads((root / "sdist.json").read_text())["source_dirty"]
           metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"]))
-          for name in ("lichtung-plot", "lichtung-plot-ndarray", "lichtung-plot-polars"):
+          for name in ("lichtung-plot", "lichtung-plot-ndarray", "lichtung-plot-polars", "lichtung-plot-cli"):
               package = next(p for p in metadata["packages"] if p["name"] == name)
               archive = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cargo-package/package" / f"{name}-{package['version']}.crate"
               shutil.copyfile(archive, root / archive.name)
+          for name in ("cargo-install.json", "core-tree.txt"):
+              shutil.copyfile(pathlib.Path(os.environ["RUNNER_TEMP"]) / name, root / name)
           (root / "SHA256SUMS").write_text("".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(root.iterdir()) if path.is_file()))
           PY
           git diff --exit-code
@@ -101,6 +109,7 @@ jobs:
             jobs: 2
             tag: win_amd64
             executable: Scripts/python.exe
+            cli: lichtung-plot.exe
           - runner: macos-15
             target: aarch64-apple-darwin
             architecture: arm64
@@ -109,6 +118,7 @@ jobs:
             jobs: 1
             tag: macosx_15_0_arm64
             executable: bin/python
+            cli: lichtung-plot
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     env:
@@ -150,7 +160,13 @@ jobs:
           sdists=("$SOURCE"/*.tar.gz)
           test "${#sdists[@]}" -eq 1
           just python-artifact "${sdists[0]}"
-          python -c 'import json, os; assert json.load(open(os.path.join(os.environ["SOURCE"], "sdist.json")))["source_commit"] == "${{ github.sha }}"'
+          python - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path(os.environ["SOURCE"])
+          receipt = json.loads((root / "sdist.json").read_text())
+          assert receipt["source_commit"] == "${{ github.sha }}" and not receipt["source_dirty"]
+          assert hashlib.sha256((root / receipt["filename"]).read_bytes()).hexdigest() == receipt["sha256"]
+          PY
           just test-font test-output
       - name: Build only from independently unpacked source
         run: |
@@ -170,6 +186,19 @@ jobs:
           test "${#wheels[@]}" -eq 1
           just python-artifact "${wheels[0]}" "${{ matrix.tag }}" "$OUTPUT/wheel.json"
           python -m twine check --strict "${wheels[0]}"
+      - name: Build and verify the independent native command
+        run: |
+          unpacked=("$RUNNER_TEMP"/unpacked/lichtung_plot-*)
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/cli-target"
+          if [[ "${{ matrix.target }}" == x86_64-pc-windows-msvc ]]; then
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
+          cargo build --manifest-path "${unpacked[0]}/Cargo.toml" --locked --offline --release -p lichtung-plot-cli --bin lichtung-plot --target "${{ matrix.target }}"
+          python -I -B "${unpacked[0]}/crates/lichtung-plot-cli/tests/accept_artifact.py" package --binary "$CARGO_TARGET_DIR/${{ matrix.target }}/release/${{ matrix.cli }}" --target "${{ matrix.target }}" --out-dir "$OUTPUT"
+      - name: Exercise provider-free wheel, uv project and uv tool commands
+        run: |
+          wheels=("$OUTPUT"/*.whl)
+          python -I -B bindings/python/tests/check_cli_installations.py "${wheels[0]}" > "$OUTPUT/cli-installations.json"
       - name: Install the same wheel in fresh minimum and newer CPython environments
         run: |
           wheels=("$OUTPUT"/*.whl)
@@ -283,6 +312,8 @@ jobs:
           subprocess.run([*pip, "uv==0.9.28", "maturin==1.16.0", "tomli==2.5.0"], env=env, check=True)
           env["PATH"] = "/opt/rust/bin:/tmp/build/bin:" + env["PATH"]
           subprocess.run(["uv", "build", "--offline", "--no-cache", "--no-build-isolation", "--wheel", "--no-create-gitignore", "--python", python, "--out-dir", "/work/output", "-C", "build-args=--locked --offline --compatibility manylinux_2_28 --auditwheel check"], cwd=root, env=env, check=True)
+          subprocess.run(["cargo", "build", "--locked", "--offline", "--release", "-p", "lichtung-plot-cli", "--bin", "lichtung-plot"], cwd=root, env=env, check=True)
+          subprocess.run([python, "-I", "-B", str(root / "crates/lichtung-plot-cli/tests/accept_artifact.py"), "package", "--binary", "/work/target/release/lichtung-plot", "--target", "x86_64-unknown-linux-gnu", "--out-dir", "/work/output"], env=env, check=True)
           assert (root / "Cargo.lock").read_bytes() == lock
           wheel, = (work / "output").glob("*.whl")
           audit = subprocess.check_output(["auditwheel", "show", str(wheel)], env=env, text=True)
@@ -308,6 +339,7 @@ jobs:
           test "${#wheels[@]}" -eq 1
           python -I -B bindings/python/check_artifact.py "${wheels[0]}" --platform manylinux_2_28_x86_64 --output "$OUTPUT/wheel.json"
           python -m twine check --strict "${wheels[0]}"
+          python -I -B bindings/python/tests/check_cli_installations.py "${wheels[0]}" > "$OUTPUT/cli-installations.json"
           uv venv --offline --python 3.13.11 "$RUNNER_TEMP/acceptance"
           executable="$RUNNER_TEMP/acceptance/bin/python"
           uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"

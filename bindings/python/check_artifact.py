@@ -153,6 +153,27 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
         for name in ("Cargo.toml", "Cargo.lock", "bindings/python/Cargo.toml",
                      "crates/lichtung-plot-cli/Cargo.toml", "_build_backend.py"):
             require(name in files, f"missing source input: {name}")
+        members = tomllib.loads(files["Cargo.toml"].decode())["workspace"]["members"]
+        require(set(members) == {
+            "crates/lichtung-plot", "crates/lichtung-plot-ndarray",
+            "crates/lichtung-plot-polars", "crates/lichtung-plot-cli", "bindings/python",
+        }, "sdist workspace differs from the distributable member closure")
+        lock = tomllib.loads(files["Cargo.lock"].decode())["package"]
+        local = {p["name"] for p in lock if "source" not in p}
+        require(local == {
+            "lichtung-plot", "lichtung-plot-ndarray", "lichtung-plot-polars",
+            "lichtung-plot-cli", "lichtung-plot-python",
+        },
+                "sdist lock has an unexpected local package closure")
+        cli_prefix = "crates/lichtung-plot-cli/"
+        cli_paths = subprocess.check_output(
+            ["git", "ls-files", "-z", "--", cli_prefix], cwd=workspace, text=True,
+        ).strip("\0").split("\0")
+        require({name for name in files if name.startswith(cli_prefix)} == set(cli_paths),
+                "sdist does not contain the actual CLI source member")
+        for name in cli_paths:
+            require(files[name] == (workspace / name).read_bytes(),
+                    f"CLI source differs: {name}")
     info = BytesParser(policy=default).parsebytes(files[metadata_name])
     for key, expected in (
         ("Name", config["name"]), ("Version", version),
