@@ -258,6 +258,27 @@ impl PyRecipe {
     fn schema() -> String {
         Recipe::schema()
     }
+
+    /// Generate commented TOML for one native task and its actual input mode.
+    #[staticmethod]
+    #[pyo3(signature=(task,*,input_mode=None))]
+    fn template(task: &str, input_mode: Option<&str>) -> PyResult<String> {
+        let result = match input_mode {
+            Some(mode) => Recipe::template_for(task, mode),
+            None => Recipe::template(task),
+        };
+        result.map_err(crate::native_error)
+    }
+
+    #[staticmethod]
+    fn template_tasks() -> Vec<String> {
+        Recipe::template_tasks()
+    }
+
+    #[staticmethod]
+    fn template_modes(task: &str) -> PyResult<Vec<&'static str>> {
+        Recipe::template_modes(task).map_err(crate::native_error)
+    }
     /// Read a real local TOML declaration file.
     #[staticmethod]
     #[pyo3(signature=(path,*,cancel=None))]

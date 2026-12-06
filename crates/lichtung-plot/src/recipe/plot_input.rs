@@ -25,7 +25,7 @@ use super::{
 };
 
 mod collection;
-mod modes;
+pub(super) mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
 pub(crate) use modes::schema;
 
@@ -200,7 +200,7 @@ pub(crate) fn read(
             let category = group.required(label, Category)?;
             let estimate = group.required("estimate", Numeric)?;
             let bounds = optional_bounds(&mut group)?;
-            if kind != PlotKind::Coefficient && bounds.is_none() {
+            if mode == "intervals" && bounds.is_none() {
                 return Err(invalid("interval input requires lower and upper"));
             }
             let reference: f64 = if kind == PlotKind::Forest {

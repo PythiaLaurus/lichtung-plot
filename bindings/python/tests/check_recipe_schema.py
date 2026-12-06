@@ -107,6 +107,30 @@ input.samples={binding="data",category="site",value="rain_mm",error_bar={kind="c
 kind="bar"
 input.samples={binding="data",category="site",value="rain_mm",error_bar={kind="confidence_interval",algorithm="student_t",resamples=10}}
 ''', False, False, False),
+        ("coefficient-estimates", '''
+[bindings.data]
+[plot]
+kind="coefficient"
+input.estimates={binding="data",term="term",estimate="estimate"}
+''', True, True, False),
+        ("coefficient-intervals", '''
+[bindings.data]
+[plot]
+kind="coefficient"
+input.intervals={binding="data",term="term",estimate="estimate",lower="lower",upper="upper"}
+''', True, True, False),
+        ("coefficient-missing-bounds", '''
+[bindings.data]
+[plot]
+kind="coefficient"
+input.intervals={binding="data",term="term",estimate="estimate"}
+''', False, False, False),
+        ("coefficient-estimates-with-bounds", '''
+[bindings.data]
+[plot]
+kind="coefficient"
+input.estimates={binding="data",term="term",estimate="estimate",lower="lower",upper="upper"}
+''', False, False, False),
         ("style", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\naxes.x.format={precision={fractional=3}}\n',
          True, True, True),
         ("style-missing-theme", '[plot]\nscope="style"\nkind="line"\n', False, False, False),
@@ -284,6 +308,18 @@ def verify(schema_path: Path):
             assert succeeds(lambda: Recipe.read(path)) == readable, name
             assert succeeds(lambda: Recipe.read(path).check()) == checkable, name
         print(f"{len(fixtures)} shared native and JSON Schema fixtures passed")
+        templates = 0
+        for task in Recipe.template_tasks():
+            modes = Recipe.template_modes(task)
+            assert succeeds(lambda: Recipe.template(task)) == (len(modes) <= 1), task
+            for mode in modes or [None]:
+                text = Recipe.template(task, input_mode=mode)
+                assert validator.is_valid(tomllib.loads(text)), (task, mode)
+                path = root / "template.toml"
+                path.write_text(text, encoding="utf-8")
+                Recipe.read(path)
+                templates += 1
+        print(f"{templates} templates match the published schema and native reader")
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ use crate::{
     data::GeneratedColumns,
     recipe::{
         codec::invalid,
-        schema::{self as grammar, Field, Schema},
+        schema::{self as grammar, Example, Field, Schema},
     },
     spec::{ErrorBar, HistogramStat, PlotKind},
     Color, Result,
@@ -14,12 +14,22 @@ use crate::{
 
 use grammar::{custom, mandatory, optional, role as scoped_role};
 
-const fn role(name: &'static str, needed: bool) -> Field {
+const fn numeric(name: &'static str, needed: bool) -> Field {
     custom(
         name,
         needed,
         crate::recipe::resolve::DataReference::vector_schema,
     )
+    .example(Example::Column("numeric values"))
+}
+
+const fn category(name: &'static str, needed: bool) -> Field {
+    custom(
+        name,
+        needed,
+        crate::recipe::resolve::DataReference::vector_schema,
+    )
+    .example(Example::Column("categorical values"))
 }
 
 const fn collection(name: &'static str) -> Field {
@@ -28,13 +38,14 @@ const fn collection(name: &'static str) -> Field {
         true,
         crate::recipe::resolve::DataReference::collection_schema,
     )
+    .example(Example::Variables)
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Mode {
-    pub(super) name: &'static str,
-    pub(super) fields: &'static [Field],
-    grouped: bool,
+pub(in crate::recipe) struct Mode {
+    pub(in crate::recipe) name: &'static str,
+    pub(in crate::recipe) fields: &'static [Field],
+    pub(in crate::recipe) grouped: bool,
 }
 
 const fn group(name: &'static str, fields: &'static [Field]) -> Mode {
@@ -53,94 +64,112 @@ const fn geometry(fields: &'static [Field]) -> Mode {
     }
 }
 
-const XY: &[Field] = &[role("x", true), role("y", true)];
-const SAMPLES: &[Field] = &[role("values", true)];
-const DISTRIBUTION: &[Field] = &[role("category", true), role("value", true)];
-const CELLS: &[Field] = &[role("x", true), role("y", true), role("fill", true)];
+const XY: &[Field] = &[numeric("x", true), numeric("y", true)];
+const SAMPLES: &[Field] = &[numeric("values", true)];
+const DISTRIBUTION: &[Field] = &[category("category", true), numeric("value", true)];
+const CELLS: &[Field] = &[
+    category("x", true),
+    category("y", true),
+    numeric("fill", true),
+];
 const STACKED: &[Field] = &[
-    role("category", true),
-    role("value", true),
-    role("series", true),
+    category("category", true),
+    numeric("value", true),
+    category("series", true),
 ];
 const LINE: &[Field] = &[
-    role("x", true),
-    role("y", true),
+    numeric("x", true),
+    numeric("y", true),
     custom("x_type", false, |_| {
         grammar::choices(&["numeric", "category"])
-    }),
+    })
+    .example(Example::Literal(r#""category""#)),
 ];
 const TRAJECTORY: &[Field] = &[
-    role("x", true),
-    role("y", true),
+    numeric("x", true),
+    numeric("y", true),
     custom("x_type", false, |_| {
         grammar::choices(&["numeric", "category"])
-    }),
-    role("group", true),
+    })
+    .example(Example::Literal(r#""category""#)),
+    category("group", true),
 ];
-const LINE_PATH: &[Field] = &[role("x", true), role("y", true), role("group", false)];
+const LINE_PATH: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    category("group", false),
+];
 const POINT_INTERVAL: &[Field] = &[
-    role("category", true),
-    role("estimate", true),
-    role("lower", true),
-    role("upper", true),
+    category("category", true),
+    numeric("estimate", true),
+    numeric("lower", true),
+    numeric("upper", true),
 ];
-const COEFFICIENT: &[Field] = &[
-    role("term", true),
-    role("estimate", true),
-    role("lower", false),
-    role("upper", false),
+const COEFFICIENT_ESTIMATES: &[Field] = &[category("term", true), numeric("estimate", true)];
+const COEFFICIENT_INTERVALS: &[Field] = &[
+    category("term", true),
+    numeric("estimate", true),
+    numeric("lower", true),
+    numeric("upper", true),
 ];
 const FOREST: &[Field] = &[
-    role("term", true),
-    role("estimate", true),
-    role("lower", true),
-    role("upper", true),
-    optional::<f64>("reference"),
+    category("term", true),
+    numeric("estimate", true),
+    numeric("lower", true),
+    numeric("upper", true),
+    optional::<f64>("reference").example(Example::Literal("0.0")),
 ];
 const INTERACTION: &[Field] = &[
-    role("condition", true),
-    role("estimate", true),
-    role("lower", true),
-    role("upper", true),
-    role("group", true),
+    category("condition", true),
+    numeric("estimate", true),
+    numeric("lower", true),
+    numeric("upper", true),
+    category("group", true),
 ];
 const DUMBBELL: &[Field] = &[
-    role("category", true),
-    role("left", true),
-    role("right", true),
-    mandatory::<String>("left_label"),
-    mandatory::<Color>("left_color"),
-    mandatory::<String>("right_label"),
-    mandatory::<Color>("right_color"),
+    category("category", true),
+    numeric("left", true),
+    numeric("right", true),
+    mandatory::<String>("left_label").example(Example::Literal(r#""Before""#)),
+    mandatory::<Color>("left_color").example(Example::Literal(r##""#426B9E""##)),
+    mandatory::<String>("right_label").example(Example::Literal(r#""After""#)),
+    mandatory::<Color>("right_color").example(Example::Literal(r##""#A14D35""##)),
 ];
 const BAR_SAMPLES: &[Field] = &[
-    role("category", true),
-    role("value", true),
-    optional::<ErrorBar>("error_bar"),
-    role("units", false),
+    category("category", true),
+    numeric("value", true),
+    optional::<ErrorBar>("error_bar").example(Example::Literal(
+        r#"{kind="confidence_interval",algorithm="bootstrap",resamples=1000,seed=0}"#,
+    )),
+    category("units", false),
 ];
 const BAR_ESTIMATES: &[Field] = &[
-    role("category", true),
-    role("value", true),
-    role("lower", false),
-    role("upper", false),
+    category("category", true),
+    numeric("value", true),
+    numeric("lower", false),
+    numeric("upper", false),
 ];
-const RAINCLOUD_SAMPLES: &[Field] = &[role("category", true), role("values", true)];
+const RAINCLOUD_SAMPLES: &[Field] = &[category("category", true), numeric("values", true)];
 const MATRIX: &[Field] = &[collection("variables")];
 const BEESWARM: &[Field] = &[
-    role("category", true),
-    role("value", true),
-    role("color", false),
-    optional::<Option<Color>>("fixed_color"),
+    category("category", true),
+    numeric("value", true),
+    numeric("color", false),
+    optional::<Option<Color>>("fixed_color").example(Example::Literal(r##""#426B9E""##)),
 ];
 const WATERFALL: &[Field] = &[
-    role("labels", true),
-    role("deltas", true),
-    optional::<f64>("base"),
+    category("labels", true),
+    numeric("deltas", true),
+    optional::<f64>("base").example(Example::Literal("0.0")),
 ];
-const GRID: &[Field] = &[collection("fill")];
+const GRID: &[Field] = &[custom(
+    "fill",
+    true,
+    crate::recipe::resolve::DataReference::collection_schema,
+)
+.example(Example::Grid)];
 const WIDE_XY: &[Field] = &[
-    scoped_role("x", true),
+    scoped_role("x", true).example(Example::Column("one numeric value per source row")),
     collection("y"),
     optional::<GeneratedColumns>("column_identity"),
 ];
@@ -149,7 +178,7 @@ const INDEXED: &[Field] = &[
     optional::<GeneratedColumns>("column_identity"),
 ];
 const WIDE_DISTRIBUTION: &[Field] = &[
-    scoped_role("category", true),
+    scoped_role("category", true).example(Example::Column("one category per source row")),
     collection("value"),
     optional::<GeneratedColumns>("column_identity"),
 ];
@@ -158,7 +187,7 @@ const COLUMNS: &[Field] = &[
     optional::<GeneratedColumns>("column_identity"),
 ];
 const WIDE_RAINCLOUD: &[Field] = &[
-    scoped_role("category", true),
+    scoped_role("category", true).example(Example::Column("one category per source row")),
     collection("values"),
     optional::<GeneratedColumns>("column_identity"),
 ];
@@ -168,57 +197,65 @@ const RAINCLOUD_COLUMNS: &[Field] = &[
 ];
 
 pub(super) const HISTOGRAM_BINS: &[Field] = &[
-    role("lower", true),
-    role("upper", true),
-    role("height", true),
-    optional::<HistogramStat>("stat"),
+    numeric("lower", true),
+    numeric("upper", true),
+    numeric("height", true),
+    optional::<HistogramStat>("stat").example(Example::Literal(r#""count""#)),
 ];
-pub(super) const HISTOGRAM_KDE: &[Field] = &[role("x", true), role("density", true)];
-pub(super) const HISTOGRAM_RUG: &[Field] =
-    &[role("x", true), role("baseline", true), role("top", true)];
+pub(super) const HISTOGRAM_KDE: &[Field] = &[numeric("x", true), numeric("density", true)];
+pub(super) const HISTOGRAM_RUG: &[Field] = &[
+    numeric("x", true),
+    numeric("baseline", true),
+    numeric("top", true),
+];
 pub(super) const HISTOGRAM_GEOMETRY: &[Field] = &[
-    custom("bins", true, |ctx| grammar::group(ctx, HISTOGRAM_BINS)),
-    custom("kde", false, |ctx| grammar::group(ctx, HISTOGRAM_KDE)),
-    custom("rug", false, |ctx| grammar::group(ctx, HISTOGRAM_RUG)),
-    optional::<Option<String>>("value_dimension"),
-    optional::<Option<String>>("height_dimension"),
+    custom("bins", true, |ctx| grammar::group(ctx, HISTOGRAM_BINS))
+        .example(Example::Group(HISTOGRAM_BINS)),
+    custom("kde", false, |ctx| grammar::group(ctx, HISTOGRAM_KDE))
+        .example(Example::Group(HISTOGRAM_KDE)),
+    custom("rug", false, |ctx| grammar::group(ctx, HISTOGRAM_RUG))
+        .example(Example::Group(HISTOGRAM_RUG)),
+    optional::<Option<String>>("value_dimension").example(Example::Literal(r#""value""#)),
+    optional::<Option<String>>("height_dimension").example(Example::Literal(r#""height""#)),
 ];
 
 pub(super) const RAINCLOUD_SUMMARY: &[Field] = &[
-    role("category", true),
-    role("hue", false),
-    role("q1", true),
-    role("median", true),
-    role("q3", true),
+    category("category", true),
+    category("hue", false),
+    numeric("q1", true),
+    numeric("median", true),
+    numeric("q3", true),
 ];
 pub(super) const RAINCLOUD_DENSITY: &[Field] = &[
-    role("category", true),
-    role("hue", false),
-    role("y", true),
-    role("normalized_width", true),
+    category("category", true),
+    category("hue", false),
+    numeric("y", true),
+    numeric("normalized_width", true),
 ];
 pub(super) const RAINCLOUD_POINTS: &[Field] = &[
-    role("category", true),
-    role("hue", false),
-    role("y", true),
-    role("normalized_strip", true),
+    category("category", true),
+    category("hue", false),
+    numeric("y", true),
+    numeric("normalized_strip", true),
 ];
 pub(super) const RAINCLOUD_GEOMETRY: &[Field] = &[
     custom("summary", true, |ctx| {
         grammar::group(ctx, RAINCLOUD_SUMMARY)
-    }),
+    })
+    .example(Example::Group(RAINCLOUD_SUMMARY)),
     custom("density", true, |ctx| {
         grammar::group(ctx, RAINCLOUD_DENSITY)
-    }),
-    custom("points", true, |ctx| grammar::group(ctx, RAINCLOUD_POINTS)),
-    mandatory::<String>("category_dimension"),
-    mandatory::<String>("value_dimension"),
-    optional::<Option<String>>("hue_dimension"),
+    })
+    .example(Example::Group(RAINCLOUD_DENSITY)),
+    custom("points", true, |ctx| grammar::group(ctx, RAINCLOUD_POINTS))
+        .example(Example::Group(RAINCLOUD_POINTS)),
+    mandatory::<String>("category_dimension").example(Example::Literal(r#""category""#)),
+    mandatory::<String>("value_dimension").example(Example::Literal(r#""value""#)),
+    optional::<Option<String>>("hue_dimension").example(Example::Literal(r#""group""#)),
 ];
 
-pub(super) fn modes(kind: PlotKind) -> Vec<Mode> {
+pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
-    let intervals = |fields| vec![group("intervals", fields), group("estimates", fields)];
     match kind {
         K::Scatter => vec![
             group("xy", XY),
@@ -242,10 +279,13 @@ pub(super) fn modes(kind: PlotKind) -> Vec<Mode> {
         ],
         K::Trajectory => vec![group("xy", TRAJECTORY)],
         K::LinePath => vec![group("xy", LINE_PATH)],
-        K::PointInterval => intervals(POINT_INTERVAL),
-        K::Coefficient => intervals(COEFFICIENT),
-        K::Forest => intervals(FOREST),
-        K::Interaction => intervals(INTERACTION),
+        K::PointInterval => vec![group("intervals", POINT_INTERVAL)],
+        K::Coefficient => vec![
+            group("estimates", COEFFICIENT_ESTIMATES),
+            group("intervals", COEFFICIENT_INTERVALS),
+        ],
+        K::Forest => vec![group("intervals", FOREST)],
+        K::Interaction => vec![group("intervals", INTERACTION)],
         K::Dumbbell => vec![group("endpoints", DUMBBELL)],
         K::Bar | K::HorizontalBar => vec![
             group("samples", BAR_SAMPLES),
@@ -263,7 +303,7 @@ pub(super) fn modes(kind: PlotKind) -> Vec<Mode> {
     }
 }
 
-pub(super) fn select(kind: PlotKind, name: &str) -> Result<Mode> {
+pub(in crate::recipe) fn select(kind: PlotKind, name: &str) -> Result<Mode> {
     modes(kind)
         .into_iter()
         .find(|mode| mode.name == name)

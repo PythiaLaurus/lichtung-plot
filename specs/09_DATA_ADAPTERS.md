@@ -992,3 +992,17 @@ incompatible owners, competing input modes and exclusive publication options
 are distinguished explicitly. Exact TOML numeric/key types, native value
 validation, reference graphs and actual source compatibility are checked by
 `Recipe.read` and `check`. No schema retrieval is needed at runtime.
+
+`Recipe::template(task)` or `Recipe::template_for(task, mode)` returns
+commented TOML using the same native input-mode and role tables. Python
+uses `Recipe.template(task, input_mode=...)`. A mode is required only when
+the task has distinct input constructors: for example a Line has `xy`,
+`wide` and `indexed` modes, while Forest has one interval input. Coefficient
+estimates omit bounds; its intervals mode requires both bounds. The
+template's required scientific selections are marked for completion,
+and independently supplied geometry groups retain separate bindings.
+`template_tasks()` and `template_modes(task)` report the actual available
+tasks and modes, including standalone Theme, Canvas, fillable Canvas
+layout, visual styles, compositions and placements. A template is text;
+reading it still uses a real local file, and checking it requires the
+marked selections and adopted sources to be supplied.

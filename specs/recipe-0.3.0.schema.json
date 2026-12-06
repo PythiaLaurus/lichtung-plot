@@ -9817,54 +9817,6 @@
                         "intervals"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "estimates": {
-                          "additionalProperties": false,
-                          "allOf": [
-                            {
-                              "dependentRequired": {
-                                "lower": [
-                                  "upper"
-                                ],
-                                "upper": [
-                                  "lower"
-                                ]
-                              }
-                            }
-                          ],
-                          "properties": {
-                            "binding": {
-                              "$ref": "#/$defs/String"
-                            },
-                            "category": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "estimate": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "lower": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "upper": {
-                              "$ref": "#/$defs/VectorReference"
-                            }
-                          },
-                          "required": [
-                            "category",
-                            "estimate",
-                            "lower",
-                            "upper"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "estimates"
-                      ],
-                      "type": "object"
                     }
                   ]
                 },
@@ -10816,58 +10768,6 @@
                         "intervals"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "estimates": {
-                          "additionalProperties": false,
-                          "allOf": [
-                            {
-                              "dependentRequired": {
-                                "lower": [
-                                  "upper"
-                                ],
-                                "upper": [
-                                  "lower"
-                                ]
-                              }
-                            }
-                          ],
-                          "properties": {
-                            "binding": {
-                              "$ref": "#/$defs/String"
-                            },
-                            "condition": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "estimate": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "group": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "lower": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "upper": {
-                              "$ref": "#/$defs/VectorReference"
-                            }
-                          },
-                          "required": [
-                            "condition",
-                            "estimate",
-                            "lower",
-                            "upper",
-                            "group"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "estimates"
-                      ],
-                      "type": "object"
                     }
                   ]
                 },
@@ -11034,6 +10934,34 @@
                     {
                       "additionalProperties": false,
                       "properties": {
+                        "estimates": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            },
+                            "estimate": {
+                              "$ref": "#/$defs/VectorReference"
+                            },
+                            "term": {
+                              "$ref": "#/$defs/VectorReference"
+                            }
+                          },
+                          "required": [
+                            "term",
+                            "estimate"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "estimates"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
                         "intervals": {
                           "additionalProperties": false,
                           "allOf": [
@@ -11067,59 +10995,15 @@
                           },
                           "required": [
                             "term",
-                            "estimate"
+                            "estimate",
+                            "lower",
+                            "upper"
                           ],
                           "type": "object"
                         }
                       },
                       "required": [
                         "intervals"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "estimates": {
-                          "additionalProperties": false,
-                          "allOf": [
-                            {
-                              "dependentRequired": {
-                                "lower": [
-                                  "upper"
-                                ],
-                                "upper": [
-                                  "lower"
-                                ]
-                              }
-                            }
-                          ],
-                          "properties": {
-                            "binding": {
-                              "$ref": "#/$defs/String"
-                            },
-                            "estimate": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "lower": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "term": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "upper": {
-                              "$ref": "#/$defs/VectorReference"
-                            }
-                          },
-                          "required": [
-                            "term",
-                            "estimate"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "estimates"
                       ],
                       "type": "object"
                     }
@@ -11329,57 +11213,6 @@
                       },
                       "required": [
                         "intervals"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "estimates": {
-                          "additionalProperties": false,
-                          "allOf": [
-                            {
-                              "dependentRequired": {
-                                "lower": [
-                                  "upper"
-                                ],
-                                "upper": [
-                                  "lower"
-                                ]
-                              }
-                            }
-                          ],
-                          "properties": {
-                            "binding": {
-                              "$ref": "#/$defs/String"
-                            },
-                            "estimate": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "lower": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "reference": {
-                              "$ref": "#/$defs/f64"
-                            },
-                            "term": {
-                              "$ref": "#/$defs/VectorReference"
-                            },
-                            "upper": {
-                              "$ref": "#/$defs/VectorReference"
-                            }
-                          },
-                          "required": [
-                            "term",
-                            "estimate",
-                            "lower",
-                            "upper"
-                          ],
-                          "type": "object"
-                        }
-                      },
-                      "required": [
-                        "estimates"
                       ],
                       "type": "object"
                     }

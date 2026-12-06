@@ -10,6 +10,36 @@ from lichtung_plot.recipe import Recipe
 from lichtung_plot.theme import SurfaceTheme
 
 
+def test_native_template_uses_explicit_modes_and_marks_fillable_roles(tmp_path):
+    from lichtung_plot import Canvas, plots
+
+    with pytest.raises(DataError, match="xy, wide, indexed"):
+        Recipe.template("line")
+    assert Recipe.template_modes("forest") == ["intervals"]
+    assert Recipe.template_modes("coefficient") == ["estimates", "intervals"]
+    path = tmp_path / "trend.toml"
+    path.write_text(Recipe.template("line", input_mode="xy"), encoding="utf-8")
+    recipe = Recipe.read(path)
+    assert {warning.field for warning in recipe.warnings()} == {
+        "plot.input.xy.x", "plot.input.xy.y",
+    }
+    with pytest.raises(DataError, match="required"):
+        recipe.check()
+    recipe.set_selector("plot.input.xy.x", key="day")
+    recipe.set_selector("plot.input.xy.y", key="mean")
+    source = tmp_path / "trend.csv"
+    source.write_text("day,mean\n1,3\n2,5\n", encoding="utf-8")
+    recipe.set_binding_source("data", source)
+    recipe.check()
+    assert isinstance(recipe.build(), plots.Line)
+    assert not recipe.warnings()
+    path.write_text(Recipe.template("canvas_layout"), encoding="utf-8")
+    canvas = Recipe.read(path).build()
+    assert isinstance(canvas, Canvas)
+    assert [slot.name for slot in canvas.slots()] == ["overview", "detail"]
+    assert all(not slot.is_filled for slot in canvas.slots())
+
+
 def test_theme_recipe_owns_complete_native_values_and_ignores_context(tmp_path):
     base = Theme.nature()
     title = base.typography.root.title.copy_with(

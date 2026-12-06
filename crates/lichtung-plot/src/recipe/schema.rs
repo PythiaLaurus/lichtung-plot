@@ -176,8 +176,26 @@ pub(crate) fn exact_values(names: &[&str], selected: &[&str]) -> Value {
 #[derive(Clone, Copy)]
 pub(crate) struct Field {
     pub(crate) name: &'static str,
-    needed: bool,
+    pub(crate) needed: bool,
     shape: fn(&mut Schema) -> Value,
+    pub(crate) example: Option<Example>,
+}
+
+/// Examples attached to the actual input fields, for commented templates.
+#[derive(Clone, Copy)]
+pub(crate) enum Example {
+    Column(&'static str),
+    Variables,
+    Grid,
+    Literal(&'static str),
+    Group(&'static [Field]),
+}
+
+impl Field {
+    pub(crate) const fn example(mut self, example: Example) -> Self {
+        self.example = Some(example);
+        self
+    }
 }
 
 pub(crate) const fn optional<T: Codec>(name: &'static str) -> Field {
@@ -197,6 +215,7 @@ pub(crate) const fn custom(
         name,
         needed,
         shape,
+        example: None,
     }
 }
 
