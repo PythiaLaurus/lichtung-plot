@@ -370,10 +370,22 @@ pub(super) fn measure_marks(
             false,
         )?;
 
+    let box_width_override = crate::elements::primary_emit::resolve_body_width_override(
+        chart,
+        crate::elements::ElementRole::BoxBody,
+    );
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
     for (index, group) in input.groups.iter().enumerate() {
         let color = colors.color(group.hue.as_deref().unwrap_or(&group.category))?;
-        project_cloud_and_summary(layout, group, color, index, theme, &mut payload)?;
+        project_cloud_and_summary(
+            layout,
+            group,
+            color,
+            index,
+            box_width_override,
+            theme,
+            &mut payload,
+        )?;
     }
     for (index, group) in input.groups.iter().enumerate() {
         let color = colors.color(group.hue.as_deref().unwrap_or(&group.category))?;
@@ -395,6 +407,7 @@ fn project_cloud_and_summary(
     prepared: &PreparedRaincloudGroup,
     color: (u8, u8, u8),
     index: usize,
+    box_width_override: Option<f64>,
     theme: &crate::text::TextRequestContext<'_, '_>,
     payload: &mut DistributionPayload,
 ) -> Result<(), Error> {
@@ -454,7 +467,7 @@ fn project_cloud_and_summary(
     )?;
 
     let box_center = center + width * 0.02;
-    let box_half_width = width * 0.08;
+    let box_half_width = box_width_override.map_or(width * 0.08, |w| w * 0.5);
     let (box_left, _) = layout.projection.project(box_center - box_half_width, 0.0);
     let (box_right, _) = layout.projection.project(box_center + box_half_width, 0.0);
     let (_, q1) = layout.projection.project(box_center, group.q1);

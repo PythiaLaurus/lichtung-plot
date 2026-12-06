@@ -571,6 +571,7 @@ fn convert_spread(method: usvg::SpreadMethod) -> skia::SpreadMode {
 fn coverage_paint<'p>(
     scene: &RasterScene,
     source: &usvg::Paint,
+    device_transform: skia::Transform,
     antialias: bool,
     pattern_store: &'p mut Option<skia::Pixmap>,
 ) -> Result<(skia::Paint<'p>, Option<usvg::Color>)> {
@@ -615,24 +616,27 @@ fn coverage_paint<'p>(
         }
         usvg::Paint::Pattern(pattern) => {
             let rect = pattern.rect();
+            let combined = device_transform.pre_concat(pattern.transform());
+            let scale_x = combined.sx.hypot(combined.ky).max(1.0);
+            let scale_y = combined.kx.hypot(combined.sy).max(1.0);
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "bounded pattern cell dimensions"
+                reason = "bounded device-scaled pattern cell dimensions"
             )]
-            let pw = (rect.width().ceil().clamp(1.0, 1024.0)) as u32;
+            let pw = ((rect.width() * scale_x).ceil().clamp(1.0, 2048.0)) as u32;
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
-                reason = "bounded pattern cell dimensions"
+                reason = "bounded device-scaled pattern cell dimensions"
             )]
-            let ph = (rect.height().ceil().clamp(1.0, 1024.0)) as u32;
+            let ph = ((rect.height() * scale_y).ceil().clamp(1.0, 2048.0)) as u32;
             let cell_region = skia::IntRect::from_xywh(0, 0, pw, ph)
                 .ok_or_else(|| Error::Render("invalid pattern tile region".into()))?;
             let mut cell = Tile::new(cell_region, cell_region)?;
-            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 1024")]
+            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 2048")]
             let sx = pw as f32 / rect.width().max(1e-6);
-            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 1024")]
+            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 2048")]
             let sy = ph as f32 / rect.height().max(1e-6);
             let cell_tf = skia::Transform::from_scale(sx, sy).pre_translate(-rect.x(), -rect.y());
             children(scene, pattern.root(), cell_tf, &mut cell)?;
@@ -700,8 +704,13 @@ fn path(
             if opacity.stroke >= 1.0 && stroke.opacity().get() < 1.0 {
                 return Err(Error::Render("untracked native stroke opacity".into()));
             }
-            let (paint, color) =
-                coverage_paint(scene, stroke.paint(), antialias, &mut pattern_store)?;
+            let (paint, color) = coverage_paint(
+                scene,
+                stroke.paint(),
+                transform,
+                antialias,
+                &mut pattern_store,
+            )?;
             crate::operation::check()?;
             samples.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
             (color, opacity.stroke)
@@ -710,8 +719,13 @@ fn path(
             if opacity.fill >= 1.0 && fill.opacity().get() < 1.0 {
                 return Err(Error::Render("untracked native fill opacity".into()));
             }
-            let (paint, color) =
-                coverage_paint(scene, fill.paint(), antialias, &mut pattern_store)?;
+            let (paint, color) = coverage_paint(
+                scene,
+                fill.paint(),
+                transform,
+                antialias,
+                &mut pattern_store,
+            )?;
             crate::operation::check()?;
             samples.fill_path(path.data(), &paint, fill_rule(fill.rule()), transform, None);
             (color, opacity.fill)

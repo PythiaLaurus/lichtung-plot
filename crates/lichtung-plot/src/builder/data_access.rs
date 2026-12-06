@@ -166,11 +166,24 @@ pub(crate) fn authored_layer_data(
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
     roles.explicit_rows.clone_from(&layer.source_rows);
+    roles.authored_revisions = Some(&layer.binding_revisions);
     if let Some(x) = &layer.x {
         roles.axis(Role::X, x);
     }
     if let Some(y) = &layer.y {
         roles.axis(Role::Y, y);
+    }
+    if let Some(x0) = &layer.x0 {
+        roles.axis(Role::X0, x0);
+    }
+    if let Some(y0) = &layer.y0 {
+        roles.axis(Role::Y0, y0);
+    }
+    if let Some(x1) = &layer.x1 {
+        roles.axis(Role::X1, x1);
+    }
+    if let Some(y1) = &layer.y1 {
+        roles.axis(Role::Y1, y1);
     }
     if let Some(h) = &layer.hue {
         roles.category(Role::Hue, h);
@@ -185,13 +198,55 @@ pub(crate) fn authored_layer_data(
         roles.numeric(Role::Upper, u);
     }
     if let Some(t) = &layer.text {
-        roles.category(Role::Labels, t);
+        roles.category(Role::Text, t);
+    }
+    if let Some(r) = &layer.arc_radius {
+        roles.numeric(Role::Radius, r);
+    }
+    if let Some(s) = &layer.arc_start {
+        roles.numeric(Role::Start, s);
+    }
+    if let Some(e) = &layer.arc_end {
+        roles.numeric(
+            if layer.arc_is_sweep {
+                Role::Sweep
+            } else {
+                Role::Stop
+            },
+            e,
+        );
+    }
+    if let Some(sp) = &layer.split {
+        roles.category(Role::Split, sp);
+    }
+    if let Some(spc) = &layer.split_col {
+        roles.category(Role::FacetColumn, spc);
+    }
+    if let Some(pc) = &layer.point_color {
+        match pc {
+            crate::scales::ColorChannel::Numeric { values, .. } => {
+                roles.numeric(Role::PointColor, values);
+            }
+            crate::scales::ColorChannel::Categorical(cats) => {
+                roles.category(Role::PointColor, cats);
+            }
+            crate::scales::ColorChannel::Components { .. }
+            | crate::scales::ColorChannel::Literal(_)
+            | crate::scales::ColorChannel::Fixed(_) => {}
+        }
+    }
+    if let Some((ps, _)) = &layer.point_size {
+        roles.numeric(Role::PointSize, ps);
+    }
+    if let Some((lw, _)) = &layer.line_width {
+        roles.numeric(Role::LineWidth, lw);
     }
     roles.values
 }
 
 struct RoleInventory<'a> {
     description: Option<&'a PlotDescription>,
+    authored_revisions: Option<&'a std::collections::HashMap<DataRole, InstanceId>>,
     owner: &'a ElementRef,
     length: usize,
     explicit_rows: Option<crate::data::SourceRows>,
@@ -202,6 +257,7 @@ impl<'a> RoleInventory<'a> {
     fn new(description: &'a PlotDescription, owner: &'a ElementRef) -> Self {
         Self {
             description: Some(description),
+            authored_revisions: None,
             owner,
             length: description.row_count(),
             explicit_rows: None,
@@ -212,6 +268,7 @@ impl<'a> RoleInventory<'a> {
     fn added(owner: &'a ElementRef, length: usize) -> Self {
         Self {
             description: None,
+            authored_revisions: None,
             owner,
             length,
             explicit_rows: None,
@@ -222,6 +279,11 @@ impl<'a> RoleInventory<'a> {
     fn revision(&self, role: DataRole) -> &InstanceId {
         if let Some(description) = self.description {
             if let Some(revision) = description.payload.binding_revisions.get(&role) {
+                return revision;
+            }
+        }
+        if let Some(revs) = self.authored_revisions {
+            if let Some(revision) = revs.get(&role) {
                 return revision;
             }
         }
@@ -603,6 +665,25 @@ impl<'a> RoleInventory<'a> {
             (Role::FillAlpha, AlphaTarget::Fill),
         ] {
             self.alpha(role, target);
+        }
+        if let Some(pc) = &plot.payload.point_color {
+            match pc {
+                crate::scales::ColorChannel::Numeric { values, .. } => {
+                    self.numeric(Role::PointColor, values);
+                }
+                crate::scales::ColorChannel::Categorical(cats) => {
+                    self.category(Role::PointColor, cats);
+                }
+                crate::scales::ColorChannel::Components { .. }
+                | crate::scales::ColorChannel::Literal(_)
+                | crate::scales::ColorChannel::Fixed(_) => {}
+            }
+        }
+        if let Some((ps, _)) = &plot.payload.point_size {
+            self.numeric(Role::PointSize, ps);
+        }
+        if let Some((lw, _)) = &plot.payload.line_width {
+            self.numeric(Role::LineWidth, lw);
         }
     }
 

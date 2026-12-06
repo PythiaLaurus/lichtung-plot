@@ -1039,18 +1039,24 @@ fn paint_to_canonical(
             }
         }
         Paint::Radial(g) => {
-            let (center, user_space) = match &g.space {
-                crate::style::PaintSpace::ObjectBoundingBox => (g.center, false),
+            let (center, radius, focal, user_space) = match &g.space {
+                crate::style::PaintSpace::ObjectBoundingBox => (g.center, g.radius, g.focal, false),
                 crate::style::PaintSpace::Coordinates(tf) => {
-                    (tf.resolve_css(g.center, &frame).unwrap_or(g.center), true)
+                    let c = tf.resolve_css(g.center, &frame).unwrap_or(g.center);
+                    let edge = tf
+                        .resolve_css((g.center.0 + g.radius, g.center.1), &frame)
+                        .unwrap_or((c.0 + g.radius, c.1));
+                    let r = (edge.0 - c.0).hypot(edge.1 - c.1);
+                    let f = g.focal.map(|fp| tf.resolve_css(fp, &frame).unwrap_or(fp));
+                    (c, r, f, true)
                 }
             };
             CanonicalSvgPaint::Radial {
                 cx: center.0,
                 cy: center.1,
-                r: g.radius,
-                fx: g.focal.map(|f| f.0),
-                fy: g.focal.map(|f| f.1),
+                r: radius,
+                fx: focal.map(|f| f.0),
+                fy: focal.map(|f| f.1),
                 user_space,
                 spread: g.spread,
                 stops: g.stops.clone(),
@@ -1065,13 +1071,25 @@ fn paint_to_canonical(
             background: h.background,
             origin: h.origin,
         },
-        Paint::Tile(t) => CanonicalSvgPaint::Tile {
-            width: t.size.0,
-            height: t.size.1,
-            origin: t.origin,
-            transform: t.transform,
-            image_uri: None,
-            paths: Vec::new(),
+        Paint::Tile(t) => match &t.source {
+            crate::style::TileSource::Image(asset) => CanonicalSvgPaint::Tile {
+                width: t.size.0,
+                height: t.size.1,
+                origin: t.origin,
+                transform: t.transform,
+                image_uri: asset.inline_data_uri(t.size).ok(),
+                paths: Vec::new(),
+            },
+            crate::style::TileSource::Element(tile_el) => CanonicalSvgPaint::Tile {
+                width: t.size.0,
+                height: t.size.1,
+                origin: t.origin,
+                transform: t.transform,
+                image_uri: None,
+                paths: crate::orchestrator::elements_draw::resolve_tile_element_paths(
+                    tile_el, t.size,
+                ),
+            },
         },
     }
 }
@@ -1129,8 +1147,59 @@ fn line_style_to_canonical(style: &LineStyle) -> CanonicalSvgStroke {
 }
 
 fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint {
+    let a = alpha.clamp(0.0, 1.0);
     match paint {
-        CanonicalSvgPaint::Solid(c) => CanonicalSvgPaint::Solid(c.with_alpha(alpha)),
+        CanonicalSvgPaint::Solid(c) => CanonicalSvgPaint::Solid(c.with_alpha(a)),
+        CanonicalSvgPaint::Linear {
+            x1,
+            y1,
+            x2,
+            y2,
+            user_space,
+            spread,
+            mut stops,
+            transform,
+        } => {
+            for s in &mut stops {
+                s.scale_alpha(a);
+            }
+            CanonicalSvgPaint::Linear {
+                x1,
+                y1,
+                x2,
+                y2,
+                user_space,
+                spread,
+                stops,
+                transform,
+            }
+        }
+        CanonicalSvgPaint::Radial {
+            cx,
+            cy,
+            r,
+            fx,
+            fy,
+            user_space,
+            spread,
+            mut stops,
+            transform,
+        } => {
+            for s in &mut stops {
+                s.scale_alpha(a);
+            }
+            CanonicalSvgPaint::Radial {
+                cx,
+                cy,
+                r,
+                fx,
+                fy,
+                user_space,
+                spread,
+                stops,
+                transform,
+            }
+        }
         CanonicalSvgPaint::Hatch {
             angle,
             spacing,
@@ -1142,11 +1211,42 @@ fn apply_paint_alpha(paint: CanonicalSvgPaint, alpha: f64) -> CanonicalSvgPaint 
             angle,
             spacing,
             width,
-            color: color.with_alpha(alpha),
-            background: background.map(|b| b.with_alpha(alpha)),
+            color: color.with_alpha(a),
+            background: background.map(|b| b.with_alpha(a)),
             origin,
         },
-        other => other,
+        CanonicalSvgPaint::Tile {
+            width,
+            height,
+            origin,
+            transform,
+            image_uri,
+            mut paths,
+        } => {
+            for p in &mut paths {
+                if let Some(f) = p.fill.take() {
+                    p.fill = Some(apply_paint_alpha(f, a));
+                }
+                if let Some(ref mut st) = p.stroke {
+                    let prev = std::mem::replace(
+                        &mut st.paint,
+                        CanonicalSvgPaint::Solid(Color::TRANSPARENT),
+                    );
+                    st.paint = apply_paint_alpha(prev, a);
+                    if let Some(gp) = st.gap_paint.take() {
+                        st.gap_paint = Some(apply_paint_alpha(gp, a));
+                    }
+                }
+            }
+            CanonicalSvgPaint::Tile {
+                width,
+                height,
+                origin,
+                transform,
+                image_uri,
+                paths,
+            }
+        }
     }
 }
 
@@ -1890,6 +1990,26 @@ impl Backend for PrimaryOverrideBackend<'_> {
         if self.is_suppressed_by_visibility() {
             return Ok(());
         }
+        if let Some(r) = self.resolve_override() {
+            if r.visible == Some(false) {
+                return Ok(());
+            }
+            let needs_group = r.opacity.is_some()
+                || r.blend.is_some_and(|b| b != BlendMode::Normal)
+                || r.isolation == Some(Isolation::Isolate);
+            if needs_group {
+                self.inner.begin_composite_group(
+                    r.opacity.unwrap_or(1.0),
+                    r.blend.unwrap_or(BlendMode::Normal),
+                    r.isolation.unwrap_or(Isolation::Auto),
+                )?;
+            }
+            let res = self.inner.draw_linear_gradient(bounds, start, end, stops);
+            if needs_group {
+                self.inner.end_composite_group()?;
+            }
+            return res;
+        }
         self.inner.draw_linear_gradient(bounds, start, end, stops)
     }
 
@@ -2069,6 +2189,56 @@ impl Backend for PrimaryOverrideBackend<'_> {
     ) -> Result<()> {
         if self.is_suppressed_by_visibility() {
             return Ok(());
+        }
+        if let Some(rec) = self.resolve_override() {
+            if rec.visible == Some(false) {
+                return Ok(());
+            }
+            let mut modified = style.clone();
+            if let Some(c) = rec.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
+                modified.color = c;
+            }
+            if let Some(a) = rec
+                .fill_alpha
+                .as_ref()
+                .and_then(crate::alpha::AlphaEncoding::get_fixed)
+            {
+                modified.color = modified.color.with_alpha(a.clamp(0.0, 1.0));
+            }
+            if let Some(ec) = rec.edge_color.as_ref().and_then(ColorChannel::fixed_color) {
+                modified.stroke = ec;
+                if modified.stroke_width <= 0.0 {
+                    modified.stroke_width = 1.0;
+                }
+            }
+            if let Some(ew) = rec.edge_width {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "FillStyle stroke_width is f32"
+                )]
+                {
+                    modified.stroke_width = ew as f32;
+                }
+            }
+            if matches!(rec.outline, StyleOverride::Disabled) {
+                modified.stroke = Color::TRANSPARENT;
+                modified.stroke_width = 0.0;
+            }
+            let needs_group = rec.opacity.is_some()
+                || rec.blend.is_some_and(|b| b != BlendMode::Normal)
+                || rec.isolation == Some(Isolation::Isolate);
+            if needs_group {
+                self.inner.begin_composite_group(
+                    rec.opacity.unwrap_or(1.0),
+                    rec.blend.unwrap_or(BlendMode::Normal),
+                    rec.isolation.unwrap_or(Isolation::Auto),
+                )?;
+            }
+            let res = self.inner.draw_rounded_rect(x, y, w, h, r, &modified);
+            if needs_group {
+                self.inner.end_composite_group()?;
+            }
+            return res;
         }
         self.inner.draw_rounded_rect(x, y, w, h, r, style)
     }

@@ -89,6 +89,8 @@ impl AuthoredElementsSnapshot {
         operation: Option<&crate::font::canonical::OperationContext>,
         pick_ref: Option<PickRefContext<'_>>,
         shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+        host_categories: [Option<&crate::coordinates::space::HostCategoryMap>; 2],
+        host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2],
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let added = source.added_layers_spec();
@@ -194,7 +196,8 @@ impl AuthoredElementsSnapshot {
             }
         };
         let frame = FrameContext::from_projection(projection, root_size.0, root_size.1)
-            .with_secondary(&sec_mapper);
+            .with_secondary(&sec_mapper)
+            .with_host_axes(host_categories, host_temporal);
         let panel_clip = projection.panel_box();
         let root_clip = PixelRect::new(0.0, root_size.0, 0.0, root_size.1);
         let draw_order = source.layer_draw_order_spec();
@@ -264,13 +267,76 @@ impl AuthoredElementsSnapshot {
                     isolation,
                 });
             }
-            let layer_scales = AuthoredLayerScaleContext::for_layer(source, entry.slot, layer);
+            let mut layer_frame = frame;
+            let mut layer_viewport_clip = false;
+            let is_axisless_local_drawing = source.kind() == crate::plots::PlotKind::Drawing
+                && source.drawing_axes_spec().is_empty()
+                && layer
+                    .transform
+                    .as_ref()
+                    .is_some_and(|t| !t.uses_data_x() && !t.uses_data_y());
+            let explicit_vp = is_axisless_local_drawing
+                .then(|| {
+                    (layer.elements.len() == 1)
+                        .then(|| layer.elements[0].get_viewport())
+                        .flatten()
+                })
+                .flatten();
+            let owned_vp_layer: AuthoredLayer;
+            let effective_layer: &AuthoredLayer = if let Some(vp) = explicit_vp {
+                if vp.width() > 0.0
+                    && vp.height() > 0.0
+                    && frame.panel_width > 0.0
+                    && frame.panel_height > 0.0
+                {
+                    let sx = frame.panel_width / vp.width();
+                    let sy = frame.panel_height / vp.height();
+                    let scale = sx.min(sy);
+                    let fitted_w = vp.width() * scale;
+                    let fitted_h = vp.height() * scale;
+                    let ox = frame.panel_left + (frame.panel_width - fitted_w) * 0.5;
+                    let oy = frame.panel_top + (frame.panel_height - fitted_h) * 0.5;
+                    layer_frame = frame.with_local_origin((0.0, 0.0));
+                    let fit_affine = Affine2D::matrix(
+                        scale,
+                        0.0,
+                        0.0,
+                        scale,
+                        ox - vp.left() * scale,
+                        oy - vp.top() * scale,
+                    )?;
+                    let mut cloned = layer.clone();
+                    cloned.transform = Some(Transform2D::local().after(fit_affine));
+                    owned_vp_layer = cloned;
+                    let clip_y0 = root_size.1 - (oy + fitted_h);
+                    let clip_y1 = root_size.1 - oy;
+                    target_ops.push(DrawOp::BeginRectClip(PixelRect::new(
+                        ox,
+                        ox + fitted_w,
+                        clip_y0,
+                        clip_y1,
+                    )));
+                    layer_viewport_clip = true;
+                    &owned_vp_layer
+                } else {
+                    layer
+                }
+            } else {
+                layer
+            };
+            let occ_for_members = facet_cell.is_some().then_some(active_panel);
+            let layer_scales = AuthoredLayerScaleContext::for_layer(
+                source,
+                entry.slot,
+                effective_layer,
+                occ_for_members,
+            );
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
                     entry.slot,
-                    layer,
+                    effective_layer,
                     Some(&layer_scales),
-                    &frame,
+                    &layer_frame,
                     panel_clip,
                     root_size.1,
                     theme,
@@ -284,9 +350,9 @@ impl AuthoredElementsSnapshot {
                 )
             } else {
                 emit_authored_layer(
-                    layer,
+                    effective_layer,
                     Some(&layer_scales),
-                    &frame,
+                    &layer_frame,
                     panel_clip,
                     theme,
                     request,
@@ -296,6 +362,9 @@ impl AuthoredElementsSnapshot {
                     target_ops,
                 )
             };
+            if layer_viewport_clip {
+                target_ops.push(DrawOp::EndClip);
+            }
             if layer_group.is_some() {
                 target_ops.push(DrawOp::EndGroup);
             }
@@ -564,7 +633,7 @@ impl AuthoredElementsSnapshot {
     }
 }
 
-fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Result<()> {
+pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Result<()> {
     for op in ops {
         match op {
             DrawOp::BeginRectClip(rect) => backend.begin_clip(*rect)?,
@@ -653,6 +722,39 @@ fn apply_authored_element_override(
         }
         if let Some(pe) = &rec.path_effects {
             el.path_effects.clone_from(pe);
+        }
+        if let Some(rot) = rec.rotation {
+            el.rotation = Some(rot);
+        }
+        if let Some(ps) = &rec.point_shape {
+            el.point_shape = Some(ps.clone());
+        }
+        if let Some(r) = rec.point_size {
+            el.point_radius = Some(r);
+        }
+        if !matches!(rec.point_outline, StyleOverride::Inherited) {
+            el.point_outline = rec.point_outline.clone();
+        }
+        if !matches!(rec.stroke, StyleOverride::Inherited) {
+            el.stroke = rec.stroke.clone();
+        }
+        if let Some(fr) = rec.fill_rule {
+            el.fill_rule = Some(fr);
+        }
+        if let Some(ar) = rec.arrow {
+            el.arrow = Some(ar);
+        }
+        if let Some(tf) = &rec.transform {
+            el.transform = Some(tf.clone());
+        }
+        if let Some(cl) = &rec.clip {
+            el.clip = Some(cl.clone());
+        }
+        if let Some(anc) = rec.placement_anchor {
+            el.anchor = Some(anc);
+        }
+        if let Some(off) = rec.placement_offset {
+            el.offset = Some(off);
         }
         // Apply stroke subfields onto `el.stroke` (defaulting base when editing subfields on Inherited).
         let has_stroke_sub = rec.line_color.is_some()
@@ -792,7 +894,17 @@ fn apply_authored_element_override(
                             *bg = bg.with_alpha(a);
                         }
                     }
-                    _ => {}
+                    Paint::Linear(ref mut lp) => {
+                        for s in &mut lp.stops {
+                            s.scale_alpha(a);
+                        }
+                    }
+                    Paint::Radial(ref mut rp) => {
+                        for s in &mut rp.stops {
+                            s.scale_alpha(a);
+                        }
+                    }
+                    Paint::Tile(_) => {}
                 }
             }
         }
@@ -828,6 +940,9 @@ fn apply_authored_element_override(
                         Some(crate::text::TextOrientation::fixed(tr));
                     text.edit_layout(tl);
                 }
+            }
+            if let Some(ta) = rec.text_anchor {
+                el.anchor = Some(ta);
             }
             if let Some((dx, dy)) = rec.text_offset {
                 if let Ok(off) =
@@ -880,6 +995,18 @@ fn apply_authored_layer_overrides(
     if let Some(v) = lrec.visible {
         out.visible = v;
     }
+    if let Some(cl) = &lrec.clip {
+        out.clip = cl.clone();
+    }
+    if let Some(tf) = &lrec.transform {
+        out.transform = Some(tf.clone());
+    }
+    if let Some((dx, dy)) = lrec.placement_offset {
+        if let Ok(shift) = Affine2D::translate(dx, dy) {
+            let base = out.transform.clone().unwrap_or_else(Transform2D::data);
+            out.transform = Some(base.after(shift));
+        }
+    }
     let grp = (lrec.opacity.is_some()
         || lrec.blend.is_some_and(|b| b != BlendMode::Normal)
         || lrec.isolation == Some(Isolation::Isolate))
@@ -891,11 +1018,25 @@ fn apply_authored_layer_overrides(
         )
     });
     for el in &mut out.elements {
+        if let Some(pe) = &lrec.path_effects {
+            if el.path_effects.is_empty() {
+                el.path_effects.clone_from(pe);
+            }
+        }
+        if let Some(anc) = lrec.placement_anchor {
+            if el.anchor.is_none() {
+                el.anchor = Some(anc);
+            }
+        }
         apply_authored_element_override(el, overrides, occ, theme);
     }
     (out, grp)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles paths, images, anchored/rotated text, and clip stacks for hit testing"
+)]
 fn extract_hit_shapes(
     ops: &[DrawOp],
     inherited_clips: &[crate::elements::picking::PickClip],
@@ -974,9 +1115,26 @@ fn extract_hit_shapes(
                     clips.iter().filter_map(Clone::clone).collect();
                 let w = placed.plan.width().max(4.0);
                 let h = placed.plan.height().max(4.0);
-                let cx = placed.placement.position.x;
-                let cy = root_h - placed.placement.position.y;
-                if let Ok(path) = Path2D::rect(cx - w * 0.5, cy - h * 0.5, w, h) {
+                let ax = placed.placement.position.x;
+                let ay = root_h - placed.placement.position.y;
+                let left = match placed.placement.anchor {
+                    TextAnchor::Start => ax,
+                    TextAnchor::Middle => ax - w * 0.5,
+                    TextAnchor::End => ax - w,
+                };
+                let top = ay - h * 0.5;
+                if let Ok(mut path) = Path2D::rect(left, top, w, h) {
+                    let deg = placed.placement.rotation;
+                    if deg.abs() > 1e-9 {
+                        // Math CCW rotation maps to clockwise negative angle in top-down CSS y.
+                        let rad = (-deg).to_radians();
+                        let (s, c) = rad.sin_cos();
+                        path = path.map_affine(|(x, y)| {
+                            let dx = x - ax;
+                            let dy = y - ay;
+                            (ax + dx * c - dy * s, ay + dx * s + dy * c)
+                        });
+                    }
                     shapes.push(crate::elements::picking::PickHitShape {
                         element_index: 0,
                         pass_order: 0,
@@ -1047,6 +1205,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "records lightweight DrawnEntry fragments (and exact picking shapes when enabled) alongside canonical DrawOp emission"
 )]
 fn emit_authored_layer_captured(
@@ -1120,10 +1279,21 @@ fn emit_authored_layer_captured(
             pick_ref,
             capturing_picks,
             &mut custom_ordinal,
+            false,
             &mut drawn_entries,
             ops,
         )?;
     }
+    emit_default_layer_text(
+        layer,
+        row_mask.as_deref(),
+        &base_tf,
+        frame,
+        theme,
+        request,
+        scope,
+        ops,
+    )?;
     for _ in 0..clipped {
         ops.push(DrawOp::EndClip);
     }
@@ -1185,6 +1355,7 @@ fn emit_element_captured(
     pick_ref: Option<PickRefContext<'_>>,
     capturing_picks: bool,
     custom_ordinal: &mut usize,
+    in_local_symbol: bool,
     drawn_entries: &mut Vec<crate::elements::drawn::DrawnEntry>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
@@ -1206,7 +1377,13 @@ fn emit_element_captured(
                 isolation,
             });
         }
-        let mut eff_tf = el.transform.clone().unwrap_or_else(|| inherited_tf.clone());
+        let mut eff_tf = el.transform.clone().unwrap_or_else(|| {
+            if in_local_symbol {
+                Transform2D::local()
+            } else {
+                inherited_tf.clone()
+            }
+        });
         if let Some((dx, dy)) = el.offset {
             if el.at.is_none() {
                 eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
@@ -1272,6 +1449,7 @@ fn emit_element_captured(
                 if invisible_opacity { None } else { pick_ref },
                 capturing_picks,
                 custom_ordinal,
+                in_local_symbol || el.at.is_some(),
                 &mut child_drawn,
                 ops,
             )?;
@@ -1401,7 +1579,7 @@ fn emit_element_captured(
                 facet_cell,
                 operation,
                 custom_ordinal,
-                false,
+                in_local_symbol,
                 ops,
             )?;
             let decl_ref = crate::elements::ElementRef::child(
@@ -1460,7 +1638,7 @@ fn emit_element_captured(
                         facet_cell,
                         operation,
                         &mut dummy_ord,
-                        false,
+                        in_local_symbol,
                         &mut single_ops,
                     )?;
                     let hit_shapes = extract_hit_shapes(&single_ops, inherited_clips, root_h);
@@ -1535,7 +1713,7 @@ fn emit_element_captured(
         facet_cell,
         operation,
         custom_ordinal,
-        false,
+        in_local_symbol,
         ops,
     )?;
     if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
@@ -1612,6 +1790,11 @@ pub(crate) struct ScatterPointRecord {
     pub(crate) px: f64,
     pub(crate) py: f64,
     pub(crate) radius: f64,
+    pub(crate) area_scaled: bool,
+    pub(crate) rotation: Option<f64>,
+    pub(crate) fill_rule: Option<FillRule>,
+    pub(crate) blend: Option<BlendMode>,
+    pub(crate) isolation: Option<Isolation>,
     pub(crate) color: Color,
     pub(crate) shape: PointShape,
     pub(crate) default_outline: Option<(Color, f64)>,
@@ -1637,7 +1820,7 @@ pub(crate) fn build_scatter_records_and_picks(
     theme: &ResolvedTheme,
     emit_vector: bool,
     pick_target: Option<(&crate::elements::ElementRef, &crate::layout::PanelPath)>,
-) -> Result<(Option<Vec<CanonicalVectorPath>>, Vec<ScatterPickEntry>)> {
+) -> Result<(Option<Vec<DrawOp>>, Vec<ScatterPickEntry>)> {
     let frame = FrameContext::from_projection(projection, root_size.0, root_size.1);
     let tf = Transform2D::figure_px();
     let clip_rect = crate::layout::Rect::new(
@@ -1659,7 +1842,14 @@ pub(crate) fn build_scatter_records_and_picks(
     for rec in records {
         let cx = rec.px;
         let cy = root_size.1 - rec.py;
-        let marker_path = build_marker_path_css(&rec.shape, cx, cy, rec.radius)?;
+        let marker_path = build_marker_path_css(
+            &rec.shape,
+            cx,
+            cy,
+            rec.radius,
+            rec.area_scaled,
+            rec.rotation,
+        )?;
         let closed = marker_path.has_closed_contour();
         let base_fill =
             (closed && rec.color.get_alpha() > 0.0).then_some(CanonicalSvgPaint::Solid(rec.color));
@@ -1674,7 +1864,7 @@ pub(crate) fn build_scatter_records_and_picks(
             &frame,
             theme,
         )?;
-        let fill_rule = marker_path.get_fill_rule();
+        let fill_rule = rec.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
         prepared_all.push(PreparedShape {
             path_css: marker_path,
             base_fill,
@@ -1683,14 +1873,17 @@ pub(crate) fn build_scatter_records_and_picks(
         });
     }
 
-    let vector_paths = if emit_vector {
+    let vector_ops = if emit_vector {
         let mut ops = Vec::new();
-        if all_same_effects {
+        let has_blend_or_iso = records.iter().any(|r| {
+            r.blend.is_some_and(|b| b != BlendMode::Normal)
+                || r.isolation == Some(Isolation::Isolate)
+        });
+        if all_same_effects && !has_blend_or_iso {
             let eff = records.first().map_or(&[][..], |r| r.effects.as_slice());
             emit_shapes_pass_major(&prepared_all, eff, &tf, &frame, theme, &mut ops)?;
         } else {
-            // Pass-major across heterogeneous per-point effect stacks so background passes
-            // (e.g. shadow/halo) stay behind foreground normal passes across overlapping points.
+            // Pass-major across heterogeneous per-point effect stacks / blend groups.
             let max_passes = records
                 .iter()
                 .map(|r| r.effects.len().max(1))
@@ -1698,6 +1891,16 @@ pub(crate) fn build_scatter_records_and_picks(
                 .unwrap_or(0);
             for pass in 0..max_passes {
                 for (rec, shape) in records.iter().zip(&prepared_all) {
+                    let blend = rec.blend.unwrap_or(BlendMode::Normal);
+                    let iso = rec.isolation.unwrap_or(Isolation::Auto);
+                    let wrap = blend != BlendMode::Normal || iso == Isolation::Isolate;
+                    if wrap {
+                        ops.push(DrawOp::BeginGroup {
+                            opacity: 1.0,
+                            blend,
+                            isolation: iso,
+                        });
+                    }
                     if rec.effects.is_empty() {
                         if pass + 1 == max_passes {
                             emit_shapes_pass_major(
@@ -1719,17 +1922,13 @@ pub(crate) fn build_scatter_records_and_picks(
                             &mut ops,
                         )?;
                     }
+                    if wrap {
+                        ops.push(DrawOp::EndGroup);
+                    }
                 }
             }
         }
-        Some(
-            ops.into_iter()
-                .filter_map(|op| match op {
-                    DrawOp::Path(p) => Some(p),
-                    _ => None,
-                })
-                .collect(),
-        )
+        Some(ops)
     } else {
         None
     };
@@ -1783,7 +1982,7 @@ pub(crate) fn build_scatter_records_and_picks(
         }
     }
 
-    Ok((vector_paths, picks))
+    Ok((vector_ops, picks))
 }
 
 fn push_clip(
@@ -1883,6 +2082,16 @@ fn emit_authored_layer(
             ops,
         )?;
     }
+    emit_default_layer_text(
+        layer,
+        row_mask.as_deref(),
+        &base_tf,
+        frame,
+        theme,
+        request,
+        scope,
+        ops,
+    )?;
     for _ in 0..clipped {
         ops.push(DrawOp::EndClip);
     }
@@ -1985,7 +2194,7 @@ fn emit_element(
     let mut shapes: Vec<PreparedShape> = Vec::new();
     match &el.kind {
         ElementKind::Point { x, y } => {
-            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer);
+            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer, frame);
             let default_r = el.point_radius.unwrap_or(3.5);
             let shape = el.point_shape.clone().unwrap_or(PointShape::Circle);
             let size_spec = layer.and_then(|l| l.point_size.as_ref());
@@ -2016,11 +2225,20 @@ fn emit_element(
                 if !row_allowed(idx) {
                     continue;
                 }
+                let member_ov =
+                    layer_scales.and_then(|ctx| ctx.resolve_row_override(&el.id, layer, idx));
+                if member_ov.as_ref().and_then(|m| m.visible) == Some(false) {
+                    continue;
+                }
                 let Some((sx, sy)) = pair else { continue };
-                let Some((cx, cy)) = eff_tf.resolve_css((sx, sy), frame) else {
+                let Some((mut cx, mut cy)) = eff_tf.resolve_css((sx, sy), frame) else {
                     continue;
                 };
-                let r = if let (Some((vals, sc)), Some(dom)) = (size_spec, size_domain) {
+                if let Some((ox, oy)) = member_ov.as_ref().and_then(|m| m.placement_offset) {
+                    cx += ox;
+                    cy += oy;
+                }
+                let mut r = if let (Some((vals, sc)), Some(dom)) = (size_spec, size_domain) {
                     vals.get(idx)
                         .flatten()
                         .filter(|v| v.is_finite())
@@ -2028,27 +2246,113 @@ fn emit_element(
                 } else {
                     default_r
                 };
-                let marker_path = build_marker_path_css(&shape, cx, cy, r)?;
-                let fill_rule = el.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
+                if let Some(r_ov) = member_ov.as_ref().and_then(|m| m.point_size) {
+                    if r_ov <= 0.0 {
+                        continue;
+                    }
+                    r = r_ov;
+                }
+                let area_scaled =
+                    size_spec.is_some_and(|(_, sc)| sc.mode() == crate::scales::SizeMode::Area);
+                let row_shape = member_ov
+                    .as_ref()
+                    .and_then(|m| m.point_shape.as_ref())
+                    .unwrap_or(&shape);
+                let row_rot = member_ov.as_ref().and_then(|m| m.rotation).or(el.rotation);
+                let marker_path =
+                    build_marker_path_css(row_shape, cx, cy, r, area_scaled, row_rot)?;
+                let fill_rule = member_ov
+                    .as_ref()
+                    .and_then(|m| m.fill_rule)
+                    .or(el.fill_rule)
+                    .unwrap_or_else(|| marker_path.get_fill_rule());
                 let row_color = prepared_colors.color_at(idx);
                 let closed = marker_path.has_closed_contour();
-                let base_fill = match &el.fill {
+                let mut base_fill = match &el.fill {
                     StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
                     StyleOverride::Inherited if closed => Some(CanonicalSvgPaint::Solid(
                         row_color.unwrap_or(default_fill_color),
                     )),
                     StyleOverride::Disabled | StyleOverride::Inherited => None,
                 };
+                let mut row_stroke = outline.clone();
+                if let Some(mov) = &member_ov {
+                    if let Some(c) = mov
+                        .point_color
+                        .as_ref()
+                        .or(mov.fill_color.as_ref())
+                        .and_then(ColorChannel::fixed_color)
+                    {
+                        base_fill = Some(CanonicalSvgPaint::Solid(c));
+                    }
+                    if let Some(a) = mov
+                        .point_alpha
+                        .as_ref()
+                        .or(mov.fill_alpha.as_ref())
+                        .and_then(crate::alpha::AlphaEncoding::get_fixed)
+                    {
+                        if let Some(CanonicalSvgPaint::Solid(ref mut c)) = base_fill {
+                            *c = c.with_alpha(a.clamp(0.0, 1.0));
+                        }
+                    }
+                    if !matches!(mov.point_outline, StyleOverride::Inherited) {
+                        row_stroke =
+                            resolve_style_stroke(&mov.point_outline, None, &eff_tf, frame, theme)?;
+                    } else if !matches!(mov.outline, StyleOverride::Inherited) {
+                        row_stroke =
+                            resolve_style_stroke(&mov.outline, None, &eff_tf, frame, theme)?;
+                    }
+                    if let Some(ec) = mov.edge_color.as_ref().and_then(ColorChannel::fixed_color) {
+                        let st = row_stroke.get_or_insert(CanonicalSvgStroke {
+                            paint: CanonicalSvgPaint::Solid(ec),
+                            width: 1.0,
+                            dasharray: None,
+                            dashoffset: 0.0,
+                            gap_paint: None,
+                            cap: LineCap::Butt,
+                            join: LineJoin::Miter,
+                            miter_limit: 4.0,
+                        });
+                        st.paint = CanonicalSvgPaint::Solid(ec);
+                    }
+                    if let Some(ew) = mov.edge_width {
+                        if let Some(ref mut st) = row_stroke {
+                            st.width = ew;
+                        }
+                    }
+                    if let Some(ea) = mov
+                        .edge_alpha
+                        .as_ref()
+                        .and_then(crate::alpha::AlphaEncoding::get_fixed)
+                    {
+                        if let Some(ref mut st) = row_stroke {
+                            if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
+                                *c = c.with_alpha(ea.clamp(0.0, 1.0));
+                            }
+                        }
+                    }
+                    if let Some(op) = mov.opacity {
+                        let f = op.clamp(0.0, 1.0);
+                        if let Some(CanonicalSvgPaint::Solid(ref mut c)) = base_fill {
+                            *c = c.with_alpha((c.get_alpha() * f).clamp(0.0, 1.0));
+                        }
+                        if let Some(ref mut st) = row_stroke {
+                            if let CanonicalSvgPaint::Solid(ref mut c) = st.paint {
+                                *c = c.with_alpha((c.get_alpha() * f).clamp(0.0, 1.0));
+                            }
+                        }
+                    }
+                }
                 shapes.push(PreparedShape {
                     path_css: marker_path,
                     base_fill,
-                    base_stroke: outline.clone(),
+                    base_stroke: row_stroke,
                     fill_rule,
                 });
             }
         }
         ElementKind::Line { x, y } => {
-            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer);
+            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer, frame);
             let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
                 resolve_style_stroke(&el.stroke, Some(&default_stroke), &eff_tf, frame, theme)?;
@@ -2119,6 +2423,7 @@ fn emit_element(
                 x1.as_deref(),
                 y1.as_deref(),
                 layer,
+                frame,
             );
             let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
@@ -2211,6 +2516,7 @@ fn emit_element(
                 *is_sweep,
                 *unit,
                 layer,
+                frame,
             )?;
             let default_st = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
@@ -2233,12 +2539,26 @@ fn emit_element(
                 )?;
                 let mapped = project_path(&raw, &eff_tf, frame);
                 if !mapped.is_empty() {
+                    let end_pts = extract_polyline_endpoints(&mapped);
                     shapes.push(PreparedShape {
                         path_css: mapped,
                         base_fill: base_fill.clone(),
                         base_stroke: base_stroke.clone(),
                         fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
                     });
+                    if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) =
+                        (el.arrow, end_pts)
+                    {
+                        append_arrowheads(
+                            arrow,
+                            p_start,
+                            p_next,
+                            p_prev,
+                            p_end,
+                            base_stroke.as_ref(),
+                            &mut shapes,
+                        )?;
+                    }
                 }
             }
         }
@@ -2255,6 +2575,7 @@ fn emit_element(
                 x1.as_deref(),
                 y1.as_deref(),
                 layer,
+                frame,
             );
             let default_st = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
@@ -2264,7 +2585,7 @@ fn emit_element(
                     continue;
                 }
                 let Some((ax, ay, bx, by)) = q else { continue };
-                let pts_css = match shape.get_space() {
+                let path_opt: Option<Path2D> = match shape.get_space() {
                     crate::layers::LineSpace::Projected => {
                         let Some(p0) = eff_tf.resolve_css((ax, ay), frame) else {
                             continue;
@@ -2276,40 +2597,37 @@ fn emit_element(
                         // to the left (CCW) matching R `grid::curveGrob`, then flip y back to CSS.
                         let m0 = (p0.0, frame.figure_height - p0.1);
                         let m1 = (p1.0, frame.figure_height - p1.1);
-                        let sampled = shape.sample_points(m0, m1)?;
-                        sampled
+                        let sampled = shape
+                            .sample_points(m0, m1)
+                            .map_err(|e| e.with_prefix(&format!("curve row {idx}")))?;
+                        let pts: Vec<(f64, f64)> = sampled
                             .into_iter()
                             .map(|(x, y)| (x, frame.figure_height - y))
-                            .collect::<Vec<_>>()
+                            .collect();
+                        (pts.len() >= 2)
+                            .then(|| Path2D::from_points(pts, false))
+                            .transpose()?
                     }
                     crate::layers::LineSpace::Data => {
-                        let sampled = shape.sample_points((ax, ay), (bx, by))?;
+                        let sampled = shape
+                            .sample_points((ax, ay), (bx, by))
+                            .map_err(|e| e.with_prefix(&format!("curve row {idx}")))?;
                         let raw = Path2D::from_points(sampled, false)?;
                         let mapped = project_path(&raw, &eff_tf, frame);
-                        mapped
-                            .commands()
-                            .iter()
-                            .filter_map(|c| match *c {
-                                crate::elements::PathCommand::MoveTo(x, y)
-                                | crate::elements::PathCommand::LineTo(x, y) => Some((x, y)),
-                                _ => None,
-                            })
-                            .collect()
+                        (!mapped.is_empty()).then_some(mapped)
                     }
                 };
-                if pts_css.len() >= 2 {
-                    let path_css = Path2D::from_points(pts_css.iter().copied(), false)?;
-                    let p_start = pts_css[0];
-                    let p_next = pts_css[1];
-                    let p_prev = pts_css[pts_css.len() - 2];
-                    let p_end = pts_css[pts_css.len() - 1];
+                if let Some(path_css) = path_opt {
+                    let end_pts = extract_polyline_endpoints(&path_css);
                     shapes.push(PreparedShape {
                         path_css,
                         base_fill: None,
                         base_stroke: base_stroke.clone(),
                         fill_rule: FillRule::NonZero,
                     });
-                    if let Some(arrow) = el.arrow {
+                    if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) =
+                        (el.arrow, end_pts)
+                    {
                         append_arrowheads(
                             arrow,
                             p_start,
@@ -2364,8 +2682,13 @@ fn emit_element(
             }
         }
         ElementKind::Ribbon { x, lower, upper } => {
-            let triples =
-                resolve_ribbon_rows(x.as_deref(), lower.as_deref(), upper.as_deref(), layer);
+            let triples = resolve_ribbon_rows(
+                x.as_deref(),
+                lower.as_deref(),
+                upper.as_deref(),
+                layer,
+                frame,
+            );
             let valid: Vec<(f64, f64, f64)> = triples
                 .into_iter()
                 .enumerate()
@@ -2400,72 +2723,131 @@ fn emit_element(
         }
         ElementKind::Text { text } => {
             let content = text.as_str();
-            if !content.is_empty() {
+            let mut style = theme.typography.axes.tick_label.clone();
+            if let Some(explicit) = text.get_style() {
+                style = explicit.clone();
+            }
+            let rotation = text
+                .get_layout()
+                .and_then(|tl| tl.instructions().orientation.as_ref())
+                .and_then(|o| match &o.0 {
+                    crate::text::orientation::Orientation::Fixed(rot) => Some(rot.get_degrees()),
+                    _ => None,
+                })
+                .or(el.rotation)
+                .unwrap_or(0.0);
+            let layout_offset = text.get_layout().and_then(|tl| tl.instructions().offset);
+            let layout_anchor = text.get_layout().and_then(|tl| tl.instructions().anchor);
+            let mut emit_one =
+                |label: &str, mut ax: f64, mut ay: f64, apply_el_off: bool| -> Result<()> {
+                    if label.is_empty() {
+                        return Ok(());
+                    }
+                    if apply_el_off {
+                        if let Some((dx, dy)) = el.offset {
+                            ax += dx;
+                            ay += dy;
+                        }
+                    }
+                    if let Some(toff) = layout_offset {
+                        let (dx, dy) = (toff.get_dx(), toff.get_dy());
+                        match toff.get_frame() {
+                            crate::text::TextOffsetFrame::Screen => {
+                                ax += dx;
+                                ay += dy;
+                            }
+                            crate::text::TextOffsetFrame::TextLocal => {
+                                let rad = (-rotation).to_radians();
+                                let (s, c) = rad.sin_cos();
+                                ax += dx * c - dy * s;
+                                ay += dx * s + dy * c;
+                            }
+                        }
+                    }
+                    let (anchor_mode, text_align) = if layout_anchor.is_some() {
+                        (TextAnchor::Start, crate::text::TextAlignment::Start)
+                    } else {
+                        match el.anchor.unwrap_or(Anchor::Center) {
+                            Anchor::TopLeft
+                            | Anchor::Left
+                            | Anchor::BottomLeft
+                            | Anchor::Local(_, _) => {
+                                (TextAnchor::Start, crate::text::TextAlignment::Start)
+                            }
+                            Anchor::Top | Anchor::Center | Anchor::Bottom => {
+                                (TextAnchor::Middle, crate::text::TextAlignment::Center)
+                            }
+                            Anchor::TopRight | Anchor::Right | Anchor::BottomRight => {
+                                (TextAnchor::End, crate::text::TextAlignment::End)
+                            }
+                        }
+                    };
+                    let plan = fit::measured(fit::text(
+                        request,
+                        label,
+                        &style,
+                        frame.figure_width.max(200.0),
+                        text_align.into(),
+                        "authored element text",
+                        scope,
+                    ))
+                    .map_err(|e| Error::Render(format!("element text layout: {e:?}").into()))?;
+                    let (dx_local, dy_up) = if let Some(ta) = layout_anchor {
+                        let h_frac = ta.get_horizontal();
+                        let v_frac = ta.get_vertical_fraction().unwrap_or(0.5);
+                        let w = plan.width();
+                        let h = plan.height();
+                        (-h_frac * w, (v_frac - 0.5) * h)
+                    } else {
+                        let anchor = el.anchor.unwrap_or(Anchor::Center);
+                        let half_h = 0.5 * plan.height();
+                        let dy = match anchor {
+                            Anchor::TopLeft | Anchor::Top | Anchor::TopRight => -half_h,
+                            Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight => half_h,
+                            Anchor::Left | Anchor::Center | Anchor::Right | Anchor::Local(_, _) => {
+                                0.0
+                            }
+                        };
+                        let (dxl, dyl) = match anchor {
+                            Anchor::Local(lx, ly) => (-lx, ly),
+                            _ => (0.0, 0.0),
+                        };
+                        (dxl, dy + dyl)
+                    };
+                    let pos_up = Point2D::new(ax + dx_local, (frame.figure_height - ay) + dy_up);
+                    ops.push(DrawOp::Text(PlacedText {
+                        plan,
+                        placement: PlannedTextPlacement::middle(pos_up, anchor_mode, rotation),
+                    }));
+                    Ok(())
+                };
+            if content.is_empty() {
+                if let Some(l) = layer {
+                    if let Some(text_col) = &l.text {
+                        let coords = resolve_xy_pairs(None, None, Some(l), frame);
+                        let n = coords.len().min(text_col.len());
+                        for (idx, pair) in coords.into_iter().take(n).enumerate() {
+                            if !row_allowed(idx) {
+                                continue;
+                            }
+                            let Some((sx, sy)) = pair else { continue };
+                            let Some(label) = text_col.get(idx).flatten() else {
+                                continue;
+                            };
+                            if let Some((ax, ay)) = eff_tf.resolve_css((sx, sy), frame) {
+                                emit_one(label, ax, ay, false)?;
+                            }
+                        }
+                    }
+                }
+            } else {
                 let anchor_css = if let Some((pt, at_tf)) = &el.at {
                     at_tf.resolve_css(*pt, frame)
                 } else {
                     eff_tf.resolve_css((0.0, 0.0), frame)
                 };
-                if let Some((mut ax, mut ay)) = anchor_css {
-                    if let Some((dx, dy)) = el.offset {
-                        if el.at.is_some() {
-                            ax += dx;
-                            ay += dy;
-                        }
-                    }
-                    let mut style = theme.typography.axes.tick_label.clone();
-                    if let Some(explicit) = text.get_style() {
-                        style = explicit.clone();
-                    }
-                    let plan = fit::measured(fit::text(
-                        request,
-                        content,
-                        &style,
-                        frame.figure_width.max(200.0),
-                        crate::text::TextAlignment::Start.into(),
-                        "authored element text",
-                        scope,
-                    ))
-                    .map_err(|e| Error::Render(format!("element text layout: {e:?}").into()))?;
-                    let anchor = el.anchor.unwrap_or(Anchor::Center);
-                    let anchor_mode = match anchor {
-                        Anchor::TopLeft
-                        | Anchor::Left
-                        | Anchor::BottomLeft
-                        | Anchor::Local(_, _) => TextAnchor::Start,
-                        Anchor::Top | Anchor::Center | Anchor::Bottom => TextAnchor::Middle,
-                        Anchor::TopRight | Anchor::Right | Anchor::BottomRight => TextAnchor::End,
-                    };
-                    let half_h = 0.5 * plan.height();
-                    let dy_up = match anchor {
-                        Anchor::TopLeft | Anchor::Top | Anchor::TopRight => -half_h,
-                        Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight => half_h,
-                        Anchor::Left | Anchor::Center | Anchor::Right | Anchor::Local(_, _) => 0.0,
-                    };
-                    let dx_local = match anchor {
-                        Anchor::Local(lx, _) => -lx,
-                        _ => 0.0,
-                    };
-                    let dy_local = match anchor {
-                        Anchor::Local(_, ly) => ly,
-                        _ => 0.0,
-                    };
-                    let rotation = text
-                        .get_layout()
-                        .and_then(|tl| tl.instructions().orientation.as_ref())
-                        .and_then(|o| match &o.0 {
-                            crate::text::orientation::Orientation::Fixed(rot) => {
-                                Some(rot.get_degrees())
-                            }
-                            _ => None,
-                        })
-                        .unwrap_or(0.0);
-                    let pos_up =
-                        Point2D::new(ax + dx_local, (frame.figure_height - ay) + dy_up + dy_local);
-                    ops.push(DrawOp::Text(PlacedText {
-                        plan,
-                        placement: PlannedTextPlacement::middle(pos_up, anchor_mode, rotation),
-                    }));
+                if let Some((ax, ay)) = anchor_css {
+                    emit_one(content, ax, ay, el.at.is_some())?;
                 }
             }
         }
@@ -2513,7 +2895,13 @@ fn emit_element(
                 let w = (p1.0 - p0.0).abs();
                 let h = (p1.1 - p0.1).abs();
                 if w > 0.0 && h > 0.0 {
-                    let asset = pixels.encode_png_asset(theme)?;
+                    let flip_x = p1.0 < p0.0;
+                    let flip_y = if eff_tf.y_increases_upward() {
+                        p1.1 > p0.1
+                    } else {
+                        p1.1 < p0.1
+                    };
+                    let asset = pixels.encode_png_asset(theme, flip_x, flip_y, Some((w, h)))?;
                     let uri = asset.inline_data_uri((w, h))?;
                     ops.push(DrawOp::Image(CanonicalInlineImage {
                         data_uri: uri,
@@ -2568,19 +2956,31 @@ fn emit_element(
                 if !row_allowed(i) {
                     continue;
                 }
-                let (Some(xv), Some(yv)) = (axis_coord(x, i), axis_coord(y, i)) else {
+                let (Some(xv), Some(yv)) = (
+                    axis_coord(x, i, frame, true),
+                    axis_coord(y, i, frame, false),
+                ) else {
                     continue;
                 };
                 let Some(origin) = eff_tf.resolve_css((xv, yv), frame) else {
                     continue;
                 };
                 let sym_frame = frame.with_local_origin(origin);
+                let sym_tf = if let Some(deg) = el.rotation {
+                    if deg.abs() > 1e-12 {
+                        Transform2D::local().before(Affine2D::rotate_degrees(deg)?)
+                    } else {
+                        Transform2D::local()
+                    }
+                } else {
+                    Transform2D::local()
+                };
                 emit_element(
                     symbol,
                     None,
                     None,
                     None,
-                    &Transform2D::local(),
+                    &sym_tf,
                     &sym_frame,
                     panel_clip,
                     theme,
@@ -2704,6 +3104,15 @@ fn emit_element(
                             if dx != 0.0 || dy != 0.0 {
                                 if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) {
                                     next.svg_d = p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                                }
+                                if let Some(ref mut f) = next.fill {
+                                    translate_canonical_paint(f, dx, dy);
+                                }
+                                if let Some(ref mut st) = next.stroke {
+                                    translate_canonical_paint(&mut st.paint, dx, dy);
+                                    if let Some(ref mut gp) = st.gap_paint {
+                                        translate_canonical_paint(gp, dx, dy);
+                                    }
                                 }
                             }
                             ops.push(DrawOp::Path(next));
@@ -2869,22 +3278,56 @@ fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Pa
     }
 }
 
-fn build_marker_path_css(shape: &PointShape, cx: f64, cy: f64, r: f64) -> Result<Path2D> {
-    match shape {
-        PointShape::Circle => Path2D::circle(cx, cy, r),
+fn build_marker_path_css(
+    shape: &PointShape,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    area_scaled: bool,
+    rotation_deg: Option<f64>,
+) -> Result<Path2D> {
+    let mut path = match shape {
+        PointShape::Circle => Path2D::circle(cx, cy, r)?,
         PointShape::TriangleUp => {
             let h = r * 1.15;
             Path2D::from_points(
                 [(cx, cy - h), (cx - r, cy + h * 0.7), (cx + r, cy + h * 0.7)],
                 true,
-            )
+            )?
         }
         PointShape::Path(custom) => {
-            let ext = custom.max_axial_extent_from_origin();
-            let scale = if ext > 1e-12 { r / ext } else { 1.0 };
-            Ok(custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale)))
+            let scale = if area_scaled {
+                let ref_area = custom.filled_area();
+                if ref_area <= 1e-12 {
+                    return Err(Error::Data(
+                        "PointShape::Path with zero filled area requires explicit reference_area when scaled by SizeMode::Area"
+                            .into(),
+                    ));
+                }
+                (std::f64::consts::PI * r * r / ref_area).sqrt()
+            } else {
+                let ext = custom.max_axial_extent_from_origin();
+                if ext > 1e-12 {
+                    r / ext
+                } else {
+                    1.0
+                }
+            };
+            custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale))
+        }
+    };
+    if let Some(deg) = rotation_deg {
+        if deg.abs() > 1e-12 {
+            let rad = deg.to_radians();
+            let (s, c) = rad.sin_cos();
+            path = path.map_affine(|(x, y)| {
+                let dx = x - cx;
+                let dy = y - cy;
+                (cx + dx * c - dy * s, cy + dx * s + dy * c)
+            });
         }
     }
+    Ok(path)
 }
 
 fn resolve_style_stroke(
@@ -2982,7 +3425,7 @@ fn resolve_stroke(
 
 fn resolve_paint(
     paint: &Paint,
-    tf: &Transform2D,
+    _tf: &Transform2D,
     frame: &FrameContext<'_>,
     theme: &ResolvedTheme,
 ) -> Result<CanonicalSvgPaint> {
@@ -3052,7 +3495,13 @@ fn resolve_paint(
             TileSource::Element(tile_el) => {
                 let tile_frame = FrameContext::local_only(t.size.0, t.size.1);
                 let mut child_paths = Vec::new();
-                collect_tile_paths(tile_el, &tile_frame, tf, theme, &mut child_paths)?;
+                collect_tile_paths(
+                    tile_el,
+                    &tile_frame,
+                    &Transform2D::local(),
+                    theme,
+                    &mut child_paths,
+                )?;
                 Ok(CanonicalSvgPaint::Tile {
                     width: t.size.0,
                     height: t.size.1,
@@ -3066,30 +3515,100 @@ fn resolve_paint(
     }
 }
 
+/// Resolve vector child paths for a `Paint::Tile(TileSource::Element)` used on primary marks.
+pub(crate) fn resolve_tile_element_paths(
+    tile_el: &Element,
+    size: (f64, f64),
+) -> Vec<CanonicalVectorPath> {
+    let Ok(theme) = crate::Theme::publication().resolve() else {
+        return Vec::new();
+    };
+    let tile_frame = FrameContext::local_only(size.0, size.1);
+    let mut out = Vec::new();
+    let _ = collect_tile_paths(
+        tile_el,
+        &tile_frame,
+        &Transform2D::local(),
+        &theme,
+        &mut out,
+    );
+    out
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles all vector ElementKind variants inside Paint::Tile patterns"
+)]
 fn collect_tile_paths(
     el: &Element,
     tile_frame: &FrameContext<'_>,
-    tf: &Transform2D,
+    inherited_tf: &Transform2D,
     theme: &ResolvedTheme,
     out: &mut Vec<CanonicalVectorPath>,
 ) -> Result<()> {
-    let local = Transform2D::local();
+    if el.visible == Some(false) {
+        return Ok(());
+    }
+    let eff_tf = el.transform.clone().unwrap_or_else(|| inherited_tf.clone());
+    let opacity_mul = el.opacity.unwrap_or(1.0).clamp(0.0, 1.0);
+    if opacity_mul <= 0.0 {
+        return Ok(());
+    }
+    let apply_opacity = |paint: &mut CanonicalSvgPaint| {
+        if opacity_mul < 1.0 {
+            if let CanonicalSvgPaint::Solid(c) = paint {
+                *c = c.with_alpha((c.get_alpha() * opacity_mul).clamp(0.0, 1.0));
+            }
+        }
+    };
+    let push_path = |raw: &Path2D,
+                     default_fill: bool,
+                     default_stroke: bool,
+                     fill_rule: FillRule,
+                     out: &mut Vec<CanonicalVectorPath>|
+     -> Result<()> {
+        let mapped = project_path(raw, &eff_tf, tile_frame);
+        if mapped.is_empty() {
+            return Ok(());
+        }
+        let mut f = match &el.fill {
+            StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, tile_frame, theme)?),
+            StyleOverride::Inherited if default_fill => {
+                Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
+            }
+            _ => None,
+        };
+        if let Some(ref mut fp) = f {
+            apply_opacity(fp);
+        }
+        let def_st = default_stroke
+            .then(|| Stroke::new(Color::rgb(40, 40, 40), 1.0))
+            .transpose()?;
+        let mut st = resolve_style_stroke(&el.stroke, def_st.as_ref(), &eff_tf, tile_frame, theme)?;
+        if let Some(ref mut s) = st {
+            apply_opacity(&mut s.paint);
+            if let Some(ref mut gp) = s.gap_paint {
+                apply_opacity(gp);
+            }
+        }
+        out.push(CanonicalVectorPath {
+            svg_d: mapped.to_svg_d(),
+            fill: f,
+            fill_rule,
+            stroke: st,
+        });
+        Ok(())
+    };
     match &el.kind {
         ElementKind::Path { path } => {
-            let f = match &el.fill {
-                StyleOverride::Set(p) => Some(resolve_paint(p, tf, tile_frame, theme)?),
-                StyleOverride::Inherited if path.has_closed_contour() => {
-                    Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
-                }
-                _ => None,
-            };
-            let st = resolve_style_stroke(&el.stroke, None, &local, tile_frame, theme)?;
-            out.push(CanonicalVectorPath {
-                svg_d: path.to_svg_d(),
-                fill: f,
-                fill_rule: el.fill_rule.unwrap_or_else(|| path.get_fill_rule()),
-                stroke: st,
-            });
+            let closed = path.has_closed_contour();
+            push_path(
+                path,
+                closed,
+                !closed,
+                el.fill_rule.unwrap_or_else(|| path.get_fill_rule()),
+                out,
+            )?;
         }
         ElementKind::Rect {
             x,
@@ -3098,25 +3617,270 @@ fn collect_tile_paths(
             height,
         } => {
             let path = Path2D::rect(*x, *y, *width, *height)?;
-            let f = match &el.fill {
-                StyleOverride::Set(p) => Some(resolve_paint(p, tf, tile_frame, theme)?),
-                StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40))),
-                StyleOverride::Disabled => None,
-            };
-            let st = resolve_style_stroke(&el.stroke, None, &local, tile_frame, theme)?;
-            out.push(CanonicalVectorPath {
-                svg_d: path.to_svg_d(),
-                fill: f,
-                fill_rule: FillRule::NonZero,
-                stroke: st,
-            });
+            push_path(&path, true, false, FillRule::NonZero, out)?;
+        }
+        ElementKind::Polygon { geometry } => {
+            let path = geometry.to_path2d();
+            push_path(
+                &path,
+                true,
+                false,
+                el.fill_rule.unwrap_or_else(|| geometry.fill_rule()),
+                out,
+            )?;
+        }
+        ElementKind::Point {
+            x: Some(xv),
+            y: Some(yv),
+        } => {
+            let shape = el.point_shape.clone().unwrap_or(PointShape::Circle);
+            let r = el.point_radius.unwrap_or(3.0);
+            for (&px, &py) in xv.iter().zip(yv) {
+                if let Some((cx, cy)) = eff_tf.resolve_css((px, py), tile_frame) {
+                    let marker = build_marker_path_css(&shape, cx, cy, r, false, el.rotation)?;
+                    let closed = marker.has_closed_contour();
+                    let mut f = match &el.fill {
+                        StyleOverride::Set(p) => {
+                            Some(resolve_paint(p, &eff_tf, tile_frame, theme)?)
+                        }
+                        StyleOverride::Inherited if closed => {
+                            Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
+                        }
+                        _ => None,
+                    };
+                    if let Some(ref mut fp) = f {
+                        apply_opacity(fp);
+                    }
+                    let mut st =
+                        resolve_style_stroke(&el.stroke, None, &eff_tf, tile_frame, theme)?;
+                    if let Some(ref mut s) = st {
+                        apply_opacity(&mut s.paint);
+                    }
+                    out.push(CanonicalVectorPath {
+                        svg_d: marker.to_svg_d(),
+                        fill: f,
+                        fill_rule: el.fill_rule.unwrap_or_else(|| marker.get_fill_rule()),
+                        stroke: st,
+                    });
+                }
+            }
+        }
+        ElementKind::Line {
+            x: Some(xv),
+            y: Some(yv),
+        } => {
+            let pts: Vec<(f64, f64)> = xv
+                .iter()
+                .zip(yv)
+                .filter_map(|(&x, &y)| (x.is_finite() && y.is_finite()).then_some((x, y)))
+                .collect();
+            if pts.len() >= 2 {
+                let path = Path2D::from_points(pts, false)?;
+                push_path(&path, false, true, FillRule::NonZero, out)?;
+            }
+        }
+        ElementKind::Segment {
+            x0: Some(a),
+            y0: Some(b),
+            x1: Some(c),
+            y1: Some(d),
+        } => {
+            for (((&x0, &y0), &x1), &y1) in a.iter().zip(b).zip(c).zip(d) {
+                let path = Path2D::from_points([(x0, y0), (x1, y1)], false)?;
+                push_path(&path, false, true, FillRule::NonZero, out)?;
+            }
+        }
+        ElementKind::Arc {
+            cx: Some(cx),
+            cy: Some(cy),
+            radius: Some(r),
+            start: Some(st),
+            end: Some(en),
+            is_sweep,
+            unit,
+        } => {
+            for i in 0..cx
+                .len()
+                .min(cy.len())
+                .min(r.len())
+                .min(st.len())
+                .min(en.len())
+            {
+                let ae = if *is_sweep {
+                    ArcEnd::Sweep(en[i])
+                } else {
+                    ArcEnd::Stop(en[i])
+                };
+                let path = Path2D::arc((cx[i], cy[i]), r[i], st[i], ae, *unit)?;
+                push_path(&path, false, true, FillRule::NonZero, out)?;
+            }
+        }
+        ElementKind::Curve {
+            x0: Some(a),
+            y0: Some(b),
+            x1: Some(c),
+            y1: Some(d),
+            shape,
+        } => {
+            for (((&x0, &y0), &x1), &y1) in a.iter().zip(b).zip(c).zip(d) {
+                let pts = shape.sample_points((x0, y0), (x1, y1))?;
+                if pts.len() >= 2 {
+                    let path = Path2D::from_points(pts, false)?;
+                    push_path(&path, false, true, FillRule::NonZero, out)?;
+                }
+            }
+        }
+        ElementKind::Ribbon {
+            x: Some(xv),
+            lower: Some(lv),
+            upper: Some(uv),
+        } => {
+            let valid: Vec<(f64, f64, f64)> = xv
+                .iter()
+                .zip(lv)
+                .zip(uv)
+                .filter_map(|((&x, &l), &u)| {
+                    (x.is_finite() && l.is_finite() && u.is_finite()).then_some((x, l, u))
+                })
+                .collect();
+            if valid.len() >= 2 {
+                let mut ring = Vec::with_capacity(valid.len() * 2);
+                for &(x, _, u) in &valid {
+                    ring.push((x, u));
+                }
+                for &(x, l, _) in valid.iter().rev() {
+                    ring.push((x, l));
+                }
+                let path = Path2D::from_points(ring, true)?;
+                push_path(&path, true, false, FillRule::NonZero, out)?;
+            }
         }
         ElementKind::Group { children } => {
             for c in children {
-                collect_tile_paths(c, tile_frame, tf, theme, out)?;
+                collect_tile_paths(c, tile_frame, &eff_tf, theme, out)?;
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+fn translate_canonical_paint(paint: &mut CanonicalSvgPaint, dx: f64, dy: f64) {
+    match paint {
+        CanonicalSvgPaint::Solid(_) => {}
+        CanonicalSvgPaint::Linear {
+            x1,
+            y1,
+            x2,
+            y2,
+            user_space,
+            transform,
+            ..
+        } => {
+            if *user_space {
+                if let Some(tf) = transform.as_mut() {
+                    let [a, b, c, d, tx, ty] = tf.coeffs();
+                    if let Ok(shifted) = Affine2D::matrix(a, b, c, d, tx + dx, ty + dy) {
+                        *tf = shifted;
+                    }
+                } else {
+                    *x1 += dx;
+                    *y1 += dy;
+                    *x2 += dx;
+                    *y2 += dy;
+                }
+            }
+        }
+        CanonicalSvgPaint::Radial {
+            cx,
+            cy,
+            fx,
+            fy,
+            user_space,
+            transform,
+            ..
+        } => {
+            if *user_space {
+                if let Some(tf) = transform.as_mut() {
+                    let [a, b, c, d, tx, ty] = tf.coeffs();
+                    if let Ok(shifted) = Affine2D::matrix(a, b, c, d, tx + dx, ty + dy) {
+                        *tf = shifted;
+                    }
+                } else {
+                    *cx += dx;
+                    *cy += dy;
+                    if let Some(v) = fx.as_mut() {
+                        *v += dx;
+                    }
+                    if let Some(v) = fy.as_mut() {
+                        *v += dy;
+                    }
+                }
+            }
+        }
+        CanonicalSvgPaint::Hatch { origin, .. } | CanonicalSvgPaint::Tile { origin, .. } => {
+            origin.0 += dx;
+            origin.1 += dy;
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "emits default per-row Layer::text labels when no empty Element::text template or custom callback is present"
+)]
+fn emit_default_layer_text(
+    layer: &AuthoredLayer,
+    row_mask: Option<&[bool]>,
+    base_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    let Some(text_col) = &layer.text else {
+        return Ok(());
+    };
+    let has_text_template_or_custom = layer.elements.iter().any(|e| match &e.kind {
+        ElementKind::Text { text } => text.as_str().is_empty(),
+        ElementKind::Custom { .. } => true,
+        _ => false,
+    });
+    if has_text_template_or_custom {
+        return Ok(());
+    }
+    let coords = resolve_xy_pairs(None, None, Some(layer), frame);
+    let style = &theme.typography.axes.tick_label;
+    let n = coords.len().min(text_col.len());
+    for (idx, pair) in coords.into_iter().take(n).enumerate() {
+        if row_mask.is_some_and(|m| !m.get(idx).copied().unwrap_or(false)) {
+            continue;
+        }
+        let Some((sx, sy)) = pair else { continue };
+        let Some(label) = text_col.get(idx).flatten() else {
+            continue;
+        };
+        if label.is_empty() {
+            continue;
+        }
+        if let Some((ax, ay)) = base_tf.resolve_css((sx, sy), frame) {
+            let plan = fit::measured(fit::text(
+                request,
+                label,
+                style,
+                frame.figure_width.max(200.0),
+                crate::text::TextAlignment::Center.into(),
+                "authored layer text",
+                scope,
+            ))
+            .map_err(|e| Error::Render(format!("layer text layout: {e:?}").into()))?;
+            let pos_up = Point2D::new(ax, (frame.figure_height - ay) + 0.5 * plan.height() + 4.0);
+            ops.push(DrawOp::Text(PlacedText {
+                plan,
+                placement: PlannedTextPlacement::middle(pos_up, TextAnchor::Middle, 0.0),
+            }));
+        }
     }
     Ok(())
 }
@@ -3128,21 +3892,91 @@ fn collect_tile_paths(
 fn extract_polyline_endpoints(
     path: &Path2D,
 ) -> Option<((f64, f64), (f64, f64), (f64, f64), (f64, f64))> {
-    let pts: Vec<(f64, f64)> = path
-        .commands()
-        .iter()
-        .filter_map(|c| match *c {
-            crate::elements::PathCommand::MoveTo(x, y)
-            | crate::elements::PathCommand::LineTo(x, y)
-            | crate::elements::PathCommand::QuadTo(_, _, x, y)
-            | crate::elements::PathCommand::CubicTo(_, _, _, _, x, y) => Some((x, y)),
-            _ => None,
-        })
-        .collect();
-    if pts.len() < 2 {
-        return None;
+    let distinct = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1) > 1e-12;
+    let mut cur: Option<(f64, f64)> = None;
+    let mut first_seg: Option<((f64, f64), (f64, f64))> = None;
+    let mut last_seg: Option<((f64, f64), (f64, f64))> = None;
+    let mut record = |p0: (f64, f64), t_start: (f64, f64), t_end: (f64, f64), p1: (f64, f64)| {
+        if first_seg.is_none() && distinct(p0, t_start) {
+            first_seg = Some((p0, t_start));
+        }
+        if distinct(t_end, p1) {
+            last_seg = Some((t_end, p1));
+        }
+    };
+    for &cmd in path.commands() {
+        match cmd {
+            crate::elements::PathCommand::MoveTo(x, y) => {
+                cur = Some((x, y));
+            }
+            crate::elements::PathCommand::LineTo(x, y) => {
+                let p1 = (x, y);
+                if let Some(p0) = cur {
+                    record(p0, p1, p0, p1);
+                }
+                cur = Some(p1);
+            }
+            crate::elements::PathCommand::QuadTo(cx, cy, x, y) => {
+                let c = (cx, cy);
+                let p1 = (x, y);
+                if let Some(p0) = cur {
+                    let ts = if distinct(p0, c) { c } else { p1 };
+                    let te = if distinct(c, p1) { c } else { p0 };
+                    record(p0, ts, te, p1);
+                }
+                cur = Some(p1);
+            }
+            crate::elements::PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                let c1 = (c1x, c1y);
+                let c2 = (c2x, c2y);
+                let p1 = (x, y);
+                if let Some(p0) = cur {
+                    let ts = if distinct(p0, c1) {
+                        c1
+                    } else if distinct(p0, c2) {
+                        c2
+                    } else {
+                        p1
+                    };
+                    let te = if distinct(c2, p1) {
+                        c2
+                    } else if distinct(c1, p1) {
+                        c1
+                    } else {
+                        p0
+                    };
+                    record(p0, ts, te, p1);
+                }
+                cur = Some(p1);
+            }
+            crate::elements::PathCommand::Arc(seg) => {
+                let cubics = seg.to_cubics();
+                for (p0, c1, c2, p1) in cubics {
+                    let ts = if distinct(p0, c1) {
+                        c1
+                    } else if distinct(p0, c2) {
+                        c2
+                    } else {
+                        p1
+                    };
+                    let te = if distinct(c2, p1) {
+                        c2
+                    } else if distinct(c1, p1) {
+                        c1
+                    } else {
+                        p0
+                    };
+                    record(p0, ts, te, p1);
+                }
+                cur = Some(seg.point_at(1.0));
+            }
+            crate::elements::PathCommand::Close => {
+                cur = None;
+            }
+        }
     }
-    Some((pts[0], pts[1], pts[pts.len() - 2], pts[pts.len() - 1]))
+    let ((p_start, p_next), (p_prev, p_end)) = (first_seg?, last_seg?);
+    Some((p_start, p_next, p_prev, p_end))
 }
 
 fn append_arrowheads(
@@ -3224,40 +4058,115 @@ fn append_arrowheads(
     Ok(())
 }
 
-fn axis_coord(values: &AxisValues, index: usize) -> Option<f64> {
-    if let Some(num) = values.as_numeric() {
-        return num.get(index).flatten().filter(|v| v.is_finite());
-    }
-    if let Some(cat) = values.as_category() {
-        let key = cat.key_values().key_at(index)?;
-        // First-seen categorical track index matching standard categorical axis spacing.
-        let mut seen: Vec<RawKey> = Vec::new();
-        for i in 0..cat.len() {
-            if let Some(k) = cat.key_values().key_at(i) {
-                if let Some(pos) = seen.iter().position(|s| s == &k) {
-                    if i == index {
-                        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                        return Some(pos as f64);
-                    }
-                } else {
-                    let pos = seen.len();
-                    seen.push(k);
-                    if i == index {
-                        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                        return Some(pos as f64);
+fn axis_coord(
+    values: &AxisValues,
+    index: usize,
+    frame: &FrameContext<'_>,
+    is_x: bool,
+) -> Option<f64> {
+    let side = usize::from(!is_x);
+    match values {
+        AxisValues::Numeric(num) => num.get(index).flatten().filter(|v| v.is_finite()),
+        AxisValues::Category(cat) => {
+            let key = cat.key_values().key_at(index)?;
+            if let Some(host_cats) = frame.host_categories[side] {
+                return host_cats
+                    .iter()
+                    .find(|(hk, _)| hk == &key)
+                    .map(|(_, pos)| *pos);
+            }
+            let mut seen: Vec<RawKey> = Vec::new();
+            for i in 0..cat.len() {
+                if let Some(k) = cat.key_values().key_at(i) {
+                    if let Some(pos) = seen.iter().position(|s| s == &k) {
+                        if i == index {
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded category index"
+                            )]
+                            return Some(pos as f64);
+                        }
+                    } else {
+                        let pos = seen.len();
+                        seen.push(k);
+                        if i == index {
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded category index"
+                            )]
+                            return Some(pos as f64);
+                        }
                     }
                 }
             }
+            None
         }
-        let _ = key;
+        AxisValues::Keys(keys) => {
+            let key = keys.get(index).flatten()?;
+            if let Some(host_cats) = frame.host_categories[side] {
+                return host_cats
+                    .iter()
+                    .find(|(hk, _)| hk == key)
+                    .map(|(_, pos)| *pos);
+            }
+            let mut seen: Vec<&RawKey> = Vec::new();
+            for i in 0..keys.len() {
+                if let Some(k) = keys.get(i).flatten() {
+                    if let Some(pos) = seen.iter().position(|&s| s == k) {
+                        if i == index {
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded category index"
+                            )]
+                            return Some(pos as f64);
+                        }
+                    } else {
+                        let pos = seen.len();
+                        seen.push(k);
+                        if i == index {
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded category index"
+                            )]
+                            return Some(pos as f64);
+                        }
+                    }
+                }
+            }
+            None
+        }
+        AxisValues::Date(dv) => {
+            let raw = i128::from(dv.get(index).flatten()?.days_since_epoch());
+            let temp = frame.host_temporal[side]?;
+            if temp.kind != crate::coordinates::time::TemporalKind::Date {
+                return None;
+            }
+            temp.to_display(raw).ok().filter(|v| v.is_finite())
+        }
+        AxisValues::Instant(tv) => {
+            let raw = tv.get(index).flatten()?.unix_ns();
+            let temp = frame.host_temporal[side]?;
+            if temp.kind != crate::coordinates::time::TemporalKind::Instant {
+                return None;
+            }
+            temp.to_display(raw).ok().filter(|v| v.is_finite())
+        }
+        AxisValues::Duration(duv) => {
+            let raw = duv.get(index).flatten()?.nanoseconds();
+            let temp = frame.host_temporal[side]?;
+            if temp.kind != crate::coordinates::time::TemporalKind::Duration {
+                return None;
+            }
+            temp.to_display(raw).ok().filter(|v| v.is_finite())
+        }
     }
-    None
 }
 
 fn resolve_xy_pairs(
     ix: Option<&[f64]>,
     iy: Option<&[f64]>,
     layer: Option<&AuthoredLayer>,
+    frame: &FrameContext<'_>,
 ) -> Vec<Option<(f64, f64)>> {
     if let (Some(xv), Some(yv)) = (ix, iy) {
         return xv
@@ -3274,7 +4183,12 @@ fn resolve_xy_pairs(
     };
     let n = xv.len().min(yv.len());
     (0..n)
-        .map(|i| Some((axis_coord(xv, i)?, axis_coord(yv, i)?)))
+        .map(|i| {
+            Some((
+                axis_coord(xv, i, frame, true)?,
+                axis_coord(yv, i, frame, false)?,
+            ))
+        })
         .collect()
 }
 
@@ -3284,6 +4198,7 @@ fn resolve_endpoint_quads(
     c: Option<&[f64]>,
     d: Option<&[f64]>,
     layer: Option<&AuthoredLayer>,
+    frame: &FrameContext<'_>,
 ) -> Vec<Option<(f64, f64, f64, f64)>> {
     if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (a, b, c, d) {
         return x0
@@ -3309,10 +4224,10 @@ fn resolve_endpoint_quads(
     (0..n)
         .map(|i| {
             Some((
-                axis_coord(x0, i)?,
-                axis_coord(y0, i)?,
-                axis_coord(x1, i)?,
-                axis_coord(y1, i)?,
+                axis_coord(x0, i, frame, true)?,
+                axis_coord(y0, i, frame, false)?,
+                axis_coord(x1, i, frame, true)?,
+                axis_coord(y1, i, frame, false)?,
             ))
         })
         .collect()
@@ -3323,6 +4238,7 @@ fn resolve_ribbon_rows(
     lo: Option<&[f64]>,
     hi: Option<&[f64]>,
     layer: Option<&AuthoredLayer>,
+    frame: &FrameContext<'_>,
 ) -> Vec<Option<(f64, f64, f64)>> {
     if let (Some(xv), Some(lv), Some(uv)) = (x, lo, hi) {
         return xv
@@ -3341,7 +4257,7 @@ fn resolve_ribbon_rows(
     let n = xv.len().min(lv.len()).min(uv.len());
     (0..n)
         .map(|i| {
-            let x = axis_coord(xv, i)?;
+            let x = axis_coord(xv, i, frame, true)?;
             let lo = lv.get(i).flatten().filter(|v| v.is_finite())?;
             let hi = uv.get(i).flatten().filter(|v| v.is_finite())?;
             Some((x, lo, hi))
@@ -3362,6 +4278,7 @@ fn resolve_arc_rows(
     is_sweep: bool,
     unit: AngleUnit,
     layer: Option<&AuthoredLayer>,
+    frame: &FrameContext<'_>,
 ) -> Result<Vec<Option<ArcSegment>>> {
     if let (Some(cx), Some(cy), Some(r), Some(st), Some(en)) = (cx, cy, radius, start, end) {
         let mut out = Vec::with_capacity(cx.len());
@@ -3398,8 +4315,8 @@ fn resolve_arc_rows(
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
         let (Some(x), Some(y), Some(rv), Some(sv), Some(ev)) = (
-            axis_coord(cx, i),
-            axis_coord(cy, i),
+            axis_coord(cx, i, frame, true),
+            axis_coord(cy, i, frame, false),
             r.get(i).flatten(),
             st.get(i).flatten(),
             en.get(i).flatten(),
@@ -3530,6 +4447,15 @@ fn build_custom_context(
                 .and_then(|cv| cv.key_values().key_at(s))
         })
         .collect();
+    let text = slots
+        .iter()
+        .map(|&s| {
+            layer
+                .text
+                .as_ref()
+                .and_then(|tv| tv.get(s).flatten().map(str::to_owned))
+        })
+        .collect();
     CustomElementContext {
         scope,
         row_slots: slots,
@@ -3539,6 +4465,7 @@ fn build_custom_context(
         y,
         x_keys,
         y_keys,
+        text,
     }
 }
 
@@ -3549,10 +4476,20 @@ struct AuthoredLayerScaleContext {
     shared_component_domains: Vec<Option<(f64, f64)>>,
     continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
+    member_overrides: Vec<(
+        crate::elements::model::OverrideKey,
+        crate::elements::model::LocalEditRecord,
+    )>,
+    occurrence: Option<crate::layout::PanelPath>,
 }
 
 impl AuthoredLayerScaleContext {
-    fn for_layer(source: &PlotDescription, slot: usize, layer: &AuthoredLayer) -> Self {
+    fn for_layer(
+        source: &PlotDescription,
+        slot: usize,
+        layer: &AuthoredLayer,
+        occurrence: Option<&crate::layout::PanelPath>,
+    ) -> Self {
         let layer_slot = crate::elements::LayerSlot::Added(slot);
         let shared_size_domain = source.shared_channel_domain_for(
             layer_slot,
@@ -3582,6 +4519,16 @@ impl AuthoredLayerScaleContext {
                 )
             })
             .collect();
+        let member_overrides: Vec<_> = source
+            .payload
+            .element_overrides
+            .iter()
+            .filter(|(k, _)| {
+                k.selection.is_some()
+                    && (k.occurrence.is_none() || k.occurrence.as_ref() == occurrence)
+            })
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         Self {
             shared_size_domain,
             shared_color_domain,
@@ -3589,7 +4536,59 @@ impl AuthoredLayerScaleContext {
             shared_component_domains,
             continuous_color_scale: source.continuous_color_scale_spec().cloned(),
             categorical_color_scale: source.categorical_color_scale_spec().cloned(),
+            member_overrides,
+            occurrence: occurrence.cloned(),
         }
+    }
+
+    fn resolve_row_override(
+        &self,
+        el_id: &crate::data::InstanceId,
+        layer: Option<&AuthoredLayer>,
+        row_idx: usize,
+    ) -> Option<crate::elements::model::LocalEditRecord> {
+        if self.member_overrides.is_empty() {
+            return None;
+        }
+        let layer_id = layer.map(|l| &l.id);
+        let row_id = layer
+            .and_then(|l| l.source_rows.as_ref())
+            .and_then(|sr| sr.get(row_idx));
+        let group_key = layer
+            .and_then(|l| l.group.as_ref().or(l.hue.as_ref()))
+            .and_then(|cv| cv.key_values().key_at(row_idx))
+            .map(crate::data::GroupKey::single);
+        let mut merged = crate::elements::model::LocalEditRecord::default();
+        let matches_sel = |sel: &crate::elements::model::ElementSelection, pass: u8| -> bool {
+            match (pass, sel) {
+                (0, crate::elements::model::ElementSelection::Group(gk)) => {
+                    group_key.as_ref() == Some(gk)
+                }
+                (1, crate::elements::model::ElementSelection::RowSlot(s)) => *s == row_idx,
+                (2, crate::elements::model::ElementSelection::RowId(id)) => row_id == Some(*id),
+                _ => false,
+            }
+        };
+        for target_id in layer_id.into_iter().chain(std::iter::once(el_id)) {
+            for is_occ in [false, true] {
+                if is_occ && self.occurrence.is_none() {
+                    continue;
+                }
+                for pass in 0..3_u8 {
+                    for (k, v) in &self.member_overrides {
+                        if &k.instance != target_id || is_occ != k.occurrence.is_some() {
+                            continue;
+                        }
+                        if let Some(sel) = &k.selection {
+                            if matches_sel(sel, pass) {
+                                merged.merge_from(v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (!merged.is_empty()).then_some(merged)
     }
 }
 

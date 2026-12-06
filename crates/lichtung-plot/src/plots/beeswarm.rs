@@ -155,6 +155,30 @@ fn packing_radius(
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<i64, Error> {
     let mut style = point_style(chart, theme, (0, 0, 0));
+    if let Some(r_ov) = crate::elements::ops::resolve_primary_mark_override(
+        chart,
+        None,
+        crate::elements::ElementRole::Point,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .point_size
+    {
+        if r_ov.is_finite() && r_ov > 0.0 {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "validated positive point radius override"
+            )]
+            {
+                style.radius = r_ov.round().clamp(1.0, f64::from(u32::MAX)) as u32;
+            }
+        }
+    }
     // Every observation retains its full glyph in the packing input. Theme,
     // fixed Color and data-alpha paint all leave the arrangement independent
     // of opacity, including an entirely transparent fill.

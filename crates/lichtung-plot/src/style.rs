@@ -51,12 +51,31 @@ impl LinePattern {
         }
     }
 
-    /// Attach a paint used to fill the gaps on a custom dash pattern.
+    /// Attach a paint used to fill the gaps on a dashed line pattern (`Solid` has no gaps).
     #[must_use]
     pub fn gap_paint(self, paint: impl Into<Paint>) -> Self {
+        let p = paint.into();
         match self {
-            Self::Dashes(p) => Self::Dashes(Box::new(p.with_gap_paint(paint.into()))),
-            other => other,
+            Self::Dashes(dp) => Self::Dashes(Box::new(dp.with_gap_paint(p))),
+            Self::ShortDash => DashPattern::new([3.0, 2.0], 0.0)
+                .ok()
+                .flatten()
+                .map_or(Self::ShortDash, |dp| {
+                    Self::Dashes(Box::new(dp.with_gap_paint(p)))
+                }),
+            Self::MediumDash => DashPattern::new([4.0, 3.0], 0.0)
+                .ok()
+                .flatten()
+                .map_or(Self::MediumDash, |dp| {
+                    Self::Dashes(Box::new(dp.with_gap_paint(p)))
+                }),
+            Self::Dashed => DashPattern::new([5.0, 3.0], 0.0)
+                .ok()
+                .flatten()
+                .map_or(Self::Dashed, |dp| {
+                    Self::Dashes(Box::new(dp.with_gap_paint(p)))
+                }),
+            Self::Solid => Self::Solid,
         }
     }
 

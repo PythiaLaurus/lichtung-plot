@@ -676,8 +676,13 @@ pub(crate) fn measure_marks(
 
                 // Inner box-and-whisker mark, matching seaborn's default inner="box" cue.
                 let (cx_px, _) = proj.project(center_x_data, 0.0);
+                let box_half_data = crate::elements::primary_emit::resolve_body_width_override(
+                    chart,
+                    crate::elements::ElementRole::BoxBody,
+                )
+                .map_or(violin_w_data * 0.08, |w| w * 0.5);
                 let box_w_px =
-                    (proj.project(violin_w_data * 0.08, 0.0).0 - proj.project(0.0, 0.0).0).abs();
+                    (proj.project(box_half_data, 0.0).0 - proj.project(0.0, 0.0).0).abs();
                 let cap_w_px = box_w_px;
                 let (_, lo_whisker_px) = proj.project(center_x_data, summary.lo_whisker);
                 let (_, q1_px) = proj.project(center_x_data, summary.q1);
@@ -830,7 +835,11 @@ pub(crate) fn measure_marks(
                 )?;
 
                 let box_center = center_x_data + violin_w_data * 0.02;
-                let box_half_width = violin_w_data * 0.08;
+                let box_half_width = crate::elements::primary_emit::resolve_body_width_override(
+                    chart,
+                    crate::elements::ElementRole::BoxBody,
+                )
+                .map_or(violin_w_data * 0.08, |w| w * 0.5);
                 let (box_left, _) = proj.project(box_center - box_half_width, 0.0);
                 let (box_right, _) = proj.project(box_center + box_half_width, 0.0);
                 let (_, q1) = proj.project(box_center, summary.q1);

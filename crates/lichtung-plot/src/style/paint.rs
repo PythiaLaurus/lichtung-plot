@@ -526,6 +526,12 @@ impl ColorStop {
         })
     }
 
+    pub(crate) fn scale_alpha(&mut self, factor: f64) {
+        self.color = self
+            .color
+            .with_alpha((self.color.get_alpha() * factor).clamp(0.0, 1.0));
+    }
+
     /// Stop position in `[0, 1]`.
     #[must_use]
     pub const fn offset(self) -> f64 {

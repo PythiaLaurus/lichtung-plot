@@ -265,12 +265,10 @@ impl ArcSegment {
         self.radius * self.sweep_radians().abs()
     }
 
-    /// Exact unwrapped arc length after offsetting along the arc's left-hand
-    /// travel normal (`+offset` moves inward for positive CCW sweeps and
-    /// outward for negative CW sweeps; for a radial sign pass `-inward` when CW).
+    /// Exact unwrapped arc length after radial offset `(radius + radial_offset) * |sweep_radians|`.
     ///
-    /// Returns an error if the offset is non-finite or collapses the effective
-    /// radius below zero.
+    /// Positive `radial_offset` expands outward from the arc center; negative values move inward.
+    /// Returns an error if the offset is non-finite or collapses the effective radius below zero.
     pub fn offset_arc_length(&self, radial_offset: f64) -> Result<f64> {
         if !radial_offset.is_finite() {
             return Err(Error::Data("arc normal offset must be finite".into()));
@@ -693,23 +691,42 @@ impl Path2D {
             .collect()
     }
 
-    /// Convert to a `kurbo::BezPath` (unwrapped arcs become multi-turn cubics).
+    /// Convert to a `kurbo::BezPath` (unwrapped arcs become multi-turn cubics,
+    /// continuing an open contour with `line_to` when a current point already exists).
     #[must_use]
     pub fn to_kurbo(&self) -> BezPath {
         let mut bez = BezPath::new();
+        let mut has_current = false;
         for &cmd in &self.commands {
             match cmd {
-                PathCommand::MoveTo(x, y) => bez.move_to(Point::new(x, y)),
-                PathCommand::LineTo(x, y) => bez.line_to(Point::new(x, y)),
+                PathCommand::MoveTo(x, y) => {
+                    bez.move_to(Point::new(x, y));
+                    has_current = true;
+                }
+                PathCommand::LineTo(x, y) => {
+                    bez.line_to(Point::new(x, y));
+                    has_current = true;
+                }
                 PathCommand::QuadTo(cx, cy, x, y) => {
                     bez.quad_to(Point::new(cx, cy), Point::new(x, y));
+                    has_current = true;
                 }
                 PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
                     bez.curve_to(Point::new(c1x, c1y), Point::new(c2x, c2y), Point::new(x, y));
+                    has_current = true;
                 }
                 PathCommand::Arc(seg) => {
                     let start = seg.point_at(0.0);
-                    bez.move_to(Point::new(start.0, start.1));
+                    let start_pt = Point::new(start.0, start.1);
+                    if has_current {
+                        let prev = bez.elements().last().and_then(PathEl::end_point);
+                        if prev.is_none_or(|p| p.distance(start_pt) > 1e-12) {
+                            bez.line_to(start_pt);
+                        }
+                    } else {
+                        bez.move_to(start_pt);
+                        has_current = true;
+                    }
                     for (_, p1, p2, p3) in seg.to_cubics() {
                         bez.curve_to(
                             Point::new(p1.0, p1.1),
@@ -718,7 +735,10 @@ impl Path2D {
                         );
                     }
                 }
-                PathCommand::Close => bez.close_path(),
+                PathCommand::Close => {
+                    bez.close_path();
+                    has_current = false;
+                }
             }
         }
         bez
@@ -763,10 +783,15 @@ impl Path2D {
                     cur = Some(p);
                 }
                 PathCommand::Arc(seg) => {
-                    total += seg.arc_length();
                     let p0 = seg.point_at(0.0);
+                    let p0_pt = Point::new(p0.0, p0.1);
+                    if let Some(c) = cur {
+                        total += c.distance(p0_pt);
+                    } else {
+                        start = Some(p0_pt);
+                    }
+                    total += seg.arc_length();
                     let p1 = seg.point_at(1.0);
-                    start = Some(Point::new(p0.0, p0.1));
                     cur = Some(Point::new(p1.0, p1.1));
                 }
                 PathCommand::Close => {
@@ -810,11 +835,103 @@ impl Path2D {
         x0.abs().max(x1.abs()).max(y0.abs()).max(y1.abs())
     }
 
-    /// Unsigned area of closed contours (or configured `reference_area` when set).
+    /// Fill-rule-aware unsigned area of closed contours (or configured `reference_area` when
+    /// the path has zero filled area, e.g. an open stroke-only marker symbol).
     #[must_use]
     pub fn filled_area(&self) -> f64 {
         use kurbo::Shape as _;
-        let raw = self.to_kurbo().area().abs();
+        let bez = self.to_kurbo();
+        let mut subpaths: Vec<(BezPath, f64)> = Vec::new();
+        let mut current = BezPath::new();
+        let mut closed = false;
+        for el in bez.elements() {
+            match *el {
+                PathEl::MoveTo(p) => {
+                    if closed && !current.elements().is_empty() {
+                        let a = current.area();
+                        subpaths.push((std::mem::take(&mut current), a));
+                    } else {
+                        current.truncate(0);
+                    }
+                    current.move_to(p);
+                    closed = false;
+                }
+                PathEl::ClosePath => {
+                    current.close_path();
+                    closed = true;
+                    let a = current.area();
+                    subpaths.push((std::mem::take(&mut current), a));
+                }
+                other => current.push(other),
+            }
+        }
+        let raw = if subpaths.is_empty() {
+            0.0
+        } else if subpaths.len() == 1 {
+            subpaths[0].1.abs()
+        } else {
+            // Compute per-contour nesting depth using an interior/boundary representative point.
+            let sample_point = |sp: &BezPath| -> Option<Point> {
+                let bb = sp.bounding_box();
+                let center = bb.center();
+                if sp.winding(center) != 0 {
+                    return Some(center);
+                }
+                sp.elements().iter().find_map(PathEl::end_point)
+            };
+            match self.fill_rule {
+                FillRule::EvenOdd => {
+                    let mut total = 0.0;
+                    for (i, (sp_i, area_i)) in subpaths.iter().enumerate() {
+                        let abs_a = area_i.abs();
+                        if abs_a <= 1e-12 {
+                            continue;
+                        }
+                        let depth = sample_point(sp_i).map_or(0_usize, |pt| {
+                            subpaths
+                                .iter()
+                                .enumerate()
+                                .filter(|&(j, (sp_j, area_j))| {
+                                    j != i && area_j.abs() > abs_a && sp_j.winding(pt) != 0
+                                })
+                                .count()
+                        });
+                        if depth.is_multiple_of(2) {
+                            total += abs_a;
+                        } else {
+                            total -= abs_a;
+                        }
+                    }
+                    total.abs()
+                }
+                FillRule::NonZero => {
+                    let mut total = 0.0;
+                    for (i, (sp_i, area_i)) in subpaths.iter().enumerate() {
+                        let abs_a = area_i.abs();
+                        if abs_a <= 1e-12 {
+                            continue;
+                        }
+                        let outer_winding = sample_point(sp_i).map_or(0_i32, |pt| {
+                            subpaths
+                                .iter()
+                                .enumerate()
+                                .filter(|&(j, (_, area_j))| j != i && area_j.abs() > abs_a)
+                                .map(|(_, (sp_j, _))| sp_j.winding(pt))
+                                .sum()
+                        });
+                        let self_sign = if *area_i >= 0.0 { 1 } else { -1 };
+                        let was_filled = outer_winding != 0;
+                        let now_filled = (outer_winding + self_sign) != 0;
+                        match (was_filled, now_filled) {
+                            (false, true) => total += abs_a,
+                            (true, false) => total -= abs_a,
+                            _ => {}
+                        }
+                    }
+                    total.abs()
+                }
+            }
+        };
         if raw > 1e-12 {
             raw
         } else {
@@ -857,7 +974,21 @@ impl Path2D {
                 }
                 PathCommand::Arc(seg) => {
                     let start = map(seg.point_at(0.0));
-                    out.push(PathCommand::MoveTo(start.0, start.1));
+                    let has_cur = matches!(
+                        out.last(),
+                        Some(
+                            PathCommand::MoveTo(..)
+                                | PathCommand::LineTo(..)
+                                | PathCommand::QuadTo(..)
+                                | PathCommand::CubicTo(..)
+                                | PathCommand::Arc(..)
+                        )
+                    );
+                    if has_cur {
+                        out.push(PathCommand::LineTo(start.0, start.1));
+                    } else {
+                        out.push(PathCommand::MoveTo(start.0, start.1));
+                    }
                     for (_, p1, p2, p3) in seg.to_cubics() {
                         let (q1, q2, q3) = (map(p1), map(p2), map(p3));
                         out.push(PathCommand::CubicTo(q1.0, q1.1, q2.0, q2.1, q3.0, q3.1));
@@ -999,11 +1130,55 @@ impl Path2D {
                     cur = Some(p3);
                 }
                 PathCommand::Arc(seg) => {
-                    pen_down = false;
-                    let raw = seg.sample_points(0.05);
-                    let mapped: Vec<_> = raw.into_iter().map(project).collect();
-                    push_polyline(&mapped, &mut out, &mut pen_down);
-                    start = Some(seg.point_at(0.0));
+                    let arc_start = seg.point_at(0.0);
+                    if let Some(prev) = cur {
+                        if (prev.0 - arc_start.0).hypot(prev.1 - arc_start.1) > 1e-12 {
+                            let mut conn = Vec::new();
+                            subdivide_param(
+                                &|t| {
+                                    (
+                                        prev.0 + t * (arc_start.0 - prev.0),
+                                        prev.1 + t * (arc_start.1 - prev.1),
+                                    )
+                                },
+                                project,
+                                0.0,
+                                1.0,
+                                tol_px,
+                                max_depth,
+                                &mut conn,
+                            );
+                            push_polyline(&conn, &mut out, &mut pen_down);
+                        }
+                    } else {
+                        pen_down = false;
+                        start = Some(arc_start);
+                    }
+                    let sweep_abs = seg.sweep_radians().abs();
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "bounded 45-degree arc chunk count"
+                    )]
+                    let chunks = ((sweep_abs / std::f64::consts::FRAC_PI_4).ceil() as usize).max(1);
+                    let mut sampled = Vec::new();
+                    for k in 0..chunks {
+                        #[expect(clippy::cast_precision_loss, reason = "bounded arc chunk count")]
+                        let t0 = k as f64 / chunks as f64;
+                        #[expect(clippy::cast_precision_loss, reason = "bounded arc chunk count")]
+                        let t1 = (k + 1) as f64 / chunks as f64;
+                        sampled.clear();
+                        subdivide_param(
+                            &|t| seg.point_at(t),
+                            project,
+                            t0,
+                            t1,
+                            tol_px,
+                            max_depth,
+                            &mut sampled,
+                        );
+                        push_polyline(&sampled, &mut out, &mut pen_down);
+                    }
                     cur = Some(seg.point_at(1.0));
                 }
                 PathCommand::Close => {
@@ -1534,6 +1709,18 @@ impl CurveShape {
         self.space
     }
 
+    /// Whether corner control points form a squared elbow (`grid::curveGrob(square=TRUE)`).
+    #[must_use]
+    pub const fn get_square(&self) -> bool {
+        self.square
+    }
+
+    /// Whether the connector forms an S-shaped inflection (`grid::curveGrob(inflect=TRUE)`).
+    #[must_use]
+    pub const fn get_inflect(&self) -> bool {
+        self.inflect
+    }
+
     /// Compute the ordered open curve vertices from `start` to `end`.
     ///
     /// Rejects non-finite or coincident endpoints (`hypot < 1e-12`).
@@ -1603,15 +1790,15 @@ impl CurveShape {
                     ));
                 }
             }
-        } else if (self.angle - 90.0).abs() < 1e-12 {
-            // Exact circular arc passing through (-half, 0), (0, h), (+half, 0).
-            // For |k| == 1, h == ±half gives exact semicircle of radius `half`.
+        } else {
+            // Exact circular arc passing through (-half, 0), (0, h), (+half, 0), sheared
+            // smoothly by `angle` along the chord (`lx' = lx + (ly / h) * skew_x`), so
+            // `angle == 90°` yields the exact circular arc and non-90° angles remain C∞-continuous.
             let cy = (h * h - half * half) / (2.0 * h);
             let r = (h * h + half * half) / (2.0 * h.abs());
             let a0 = (-cy).atan2(-half);
             let a1 = (-cy).atan2(half);
             let mut sweep = a1 - a0;
-            // Choose the arc passing through (0, h).
             let am = (h - cy).atan2(0.0);
             let between = |ang: f64, start: f64, sw: f64| -> bool {
                 let mut rel = (ang - start).rem_euclid(std::f64::consts::TAU);
@@ -1629,21 +1816,14 @@ impl CurveShape {
                     sweep + std::f64::consts::TAU
                 };
             }
+            let shear = if h.abs() > 1e-12 { skew_x / h } else { 0.0 };
             for i in 1..=self.control_point_count {
                 #[expect(clippy::cast_precision_loss, reason = "small control point count")]
                 let t = i as f64 / (self.control_point_count + 1) as f64;
                 let a = a0 + t * sweep;
-                controls.push(to_world(r * a.cos(), cy + r * a.sin()));
-            }
-        } else {
-            // Skewed circular/parabolic interior controls reflecting `angle` (0, 180).
-            for i in 1..=self.control_point_count {
-                #[expect(clippy::cast_precision_loss, reason = "small control point count")]
-                let t = i as f64 / (self.control_point_count + 1) as f64;
-                let u = 1.0 - t;
-                let lx = u * u * (-half) + 2.0 * u * t * skew_x + t * t * half;
-                let ly = 2.0 * u * t * (2.0 * h);
-                controls.push(to_world(lx, ly));
+                let lx = r * a.cos();
+                let ly = cy + r * a.sin();
+                controls.push(to_world(lx + ly * shear, ly));
             }
         }
         controls.push(p1);

@@ -57,7 +57,7 @@ struct ScatterPoint {
 pub(crate) struct ScatterPayload {
     clip: crate::layout::PixelRect,
     pub(crate) groups: Vec<(Vec<Point2D>, PointStyle)>,
-    pub(crate) vector_override: Option<Vec<crate::render::vector::CanonicalVectorPath>>,
+    pub(crate) vector_override: Option<Vec<crate::orchestrator::elements_draw::DrawOp>>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -662,16 +662,13 @@ impl PreparedScatter {
                     } else {
                         row_override.point_outline.clone()
                     };
-                    if row_override.edge_color.is_some() || row_override.edge_width.is_some() {
+                    if (row_override.edge_color.is_some()
+                        || row_override.edge_width.is_some()
+                        || row_override.edge_alpha.is_some())
+                        && !matches!(outline_override, crate::style::StyleOverride::Disabled)
+                    {
                         let base_stroke = match &outline_override {
                             crate::style::StyleOverride::Set(s) => s.clone(),
-                            crate::style::StyleOverride::Disabled => crate::style::Stroke::new(
-                                resolved_style
-                                    .outline
-                                    .as_ref()
-                                    .map_or(crate::Color::rgb(255, 255, 255), |o| o.color),
-                                row_override.edge_width.unwrap_or(1.0),
-                            )?,
                             crate::style::StyleOverride::Inherited => {
                                 let (c, w) = resolved_style
                                     .outline
@@ -684,6 +681,7 @@ impl PreparedScatter {
                                     .unwrap_or((crate::Color::rgb(255, 255, 255), 1.0));
                                 crate::style::Stroke::new(c, w)?
                             }
+                            crate::style::StyleOverride::Disabled => unreachable!(),
                         };
                         let mut updated = base_stroke;
                         if let Some(ec) = row_override
@@ -696,6 +694,15 @@ impl PreparedScatter {
                         if let Some(ew) = row_override.edge_width {
                             updated = updated.width(ew)?;
                         }
+                        if let Some(ea) = row_override
+                            .edge_alpha
+                            .as_ref()
+                            .and_then(crate::alpha::AlphaEncoding::get_fixed)
+                        {
+                            if let crate::style::Paint::Solid(c) = *updated.get_paint() {
+                                updated = updated.paint(c.with_alpha(ea.clamp(0.0, 1.0)));
+                            }
+                        }
                         outline_override = crate::style::StyleOverride::Set(updated);
                     }
                     let effects = row_override
@@ -703,18 +710,41 @@ impl PreparedScatter {
                         .clone()
                         .unwrap_or_else(|| chart.primary_path_effects_spec().to_vec());
                     let default_outline = resolved_style.outline.as_ref().and_then(|o| {
-                        o.width_for_radius(resolved_style.radius)
-                            .ok()
-                            .map(|w| (o.color, w.value()))
+                        o.width_for_radius(resolved_style.radius).ok().map(|w| {
+                            let col = match row_override.opacity {
+                                Some(op) => o
+                                    .color
+                                    .with_alpha((o.color.get_alpha() * op).clamp(0.0, 1.0)),
+                                None => o.color,
+                            };
+                            (col, w.value())
+                        })
                     });
+                    if let (Some(op), crate::style::StyleOverride::Set(ref mut st)) =
+                        (row_override.opacity, &mut outline_override)
+                    {
+                        if let crate::style::Paint::Solid(c) = st.get_paint() {
+                            *st = st
+                                .clone()
+                                .paint(c.with_alpha((c.get_alpha() * op).clamp(0.0, 1.0)));
+                        }
+                    }
+                    let area_scaled = size_channel
+                        .is_some_and(|(_, sc, _)| sc.mode() == crate::scales::SizeMode::Area);
+                    let (off_x, off_y) = row_override.placement_offset.unwrap_or((0.0, 0.0));
                     point_records.push(crate::orchestrator::elements_draw::ScatterPointRecord {
                         row_slot: point.row,
                         row_id,
                         data_x: point.x,
                         data_y: point.y,
-                        px: x,
-                        py: y,
+                        px: x + off_x,
+                        py: y - off_y,
                         radius: radius_f,
+                        area_scaled,
+                        rotation: row_override.rotation,
+                        fill_rule: row_override.fill_rule,
+                        blend: row_override.blend,
+                        isolation: row_override.isolation,
                         color: resolved_style.color,
                         shape,
                         default_outline,
@@ -752,10 +782,8 @@ impl ScatterPayload {
                     crate::elements::ElementRole::Point,
                 ),
                 |backend| {
-                    if let Some(paths) = &self.vector_override {
-                        for path in paths {
-                            backend.draw_vector_path(path)?;
-                        }
+                    if let Some(ops) = &self.vector_override {
+                        crate::orchestrator::elements_draw::replay_draw_ops(ops, backend)?;
                         return Ok(());
                     }
                     for (points, style) in &self.groups {

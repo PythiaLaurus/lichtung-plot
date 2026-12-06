@@ -790,3 +790,515 @@ fn overlay_inherits_full_axis_options_checks_bare_side_ambiguity_and_axis_in_tem
     .expect("utf8");
     assert!(cg_svg.contains("<svg"));
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end semantic test covering Phase 2 drawing, raster flip, frozen paint shift, host category/temporal coords, arrows, tiles, canvas placement, data roles, and member/geometry edits"
+)]
+fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
+    use lichtung_plot::coordinates::{AxisRef, AxisSide, SecondaryAxis, Transform2D};
+    use lichtung_plot::data::{DataRole, Date, DateValues};
+    use lichtung_plot::elements::{
+        AngleUnit, ArcEnd, CurveShape, Element, ElementEdit, ElementRole, Layer, Path2D, PixelData,
+    };
+    use lichtung_plot::layout::Rect;
+    use lichtung_plot::scales::{ColorChannel, SizeScale, WidthScale};
+    use lichtung_plot::style::{
+        ArrowEnds, ArrowHead, ArrowStyle, ColorStop, FillRule, LinePattern, Paint, PaintSpace,
+        PointShape, Stroke,
+    };
+    use lichtung_plot::{Canvas, CategoryValues, Color};
+
+    // 1. PixelData rejects non-finite present values while accepting None masks.
+    assert!(PixelData::scalar(2, 1, [Some(1.0), Some(f64::NAN)]).is_err());
+    assert!(PixelData::scalar(2, 1, [Some(f64::INFINITY), None]).is_err());
+    assert!(PixelData::scalar(2, 1, [Some(1.0), None]).is_ok());
+
+    // 2. PixelImage flips encoded PNG pixels under reversed x and y axes.
+    let rgba = vec![
+        255, 0, 0, 255, // top-left red
+        0, 255, 0, 255, // top-right green
+        0, 0, 255, 255, // bottom-left blue
+        255, 255, 0, 255, // bottom-right yellow
+    ];
+    let pd = PixelData::rgba8(2, 2, rgba)
+        .expect("rgba")
+        .extent(0.0, 2.0, 0.0, 2.0)
+        .expect("extent");
+    let normal_svg = String::from_utf8(
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 2.0]),
+            NumericValues::new("y", [0.0, 2.0]),
+        )
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .add(Element::image(pd.clone()))
+        .expect("add")
+        .encode(Format::svg())
+        .expect("svg")
+        .to_vec(),
+    )
+    .expect("utf8");
+    let flipped_horiz_svg = String::from_utf8(
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 2.0]),
+            NumericValues::new("y", [0.0, 2.0]),
+        )
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .x_reversed(true)
+        .add(Element::image(pd.clone()))
+        .expect("add")
+        .encode(Format::svg())
+        .expect("svg")
+        .to_vec(),
+    )
+    .expect("utf8");
+    let flipped_vert_svg = String::from_utf8(
+        Plot::scatter(
+            NumericValues::new("x", [0.0, 2.0]),
+            NumericValues::new("y", [0.0, 2.0]),
+        )
+        .x_limits(0.0, 2.0)
+        .y_limits(0.0, 2.0)
+        .y_reversed(true)
+        .add(Element::image(pd))
+        .expect("add")
+        .encode(Format::svg())
+        .expect("svg")
+        .to_vec(),
+    )
+    .expect("utf8");
+    let extract_png_uri = |svg: &str| -> String {
+        let marker = "data:image/png;base64,";
+        let start = svg.find(marker).expect("embedded png uri");
+        let tail = &svg[start..];
+        let end = tail.find('"').expect("closing quote");
+        tail[..end].to_owned()
+    };
+    let u_norm = extract_png_uri(&normal_svg);
+    let uri_horiz = extract_png_uri(&flipped_horiz_svg);
+    let uri_vert = extract_png_uri(&flipped_vert_svg);
+    assert_ne!(
+        u_norm, uri_horiz,
+        "reversed x-axis must flip PixelImage PNG"
+    );
+    assert_ne!(u_norm, uri_vert, "reversed y-axis must flip PixelImage PNG");
+    assert_ne!(
+        uri_horiz, uri_vert,
+        "x-flip and y-flip must produce distinct PNGs"
+    );
+
+    // 3. Frozen nested user-space linear gradient translates when placed at a new anchor.
+    let grad_rect = Element::rect(0.0, 0.0, 40.0, 20.0)
+        .expect("rect")
+        .fill(
+            Paint::linear(
+                (0.0, 0.0),
+                (40.0, 0.0),
+                vec![
+                    ColorStop::new(0.0, Color::rgb(255, 0, 0)).expect("s0"),
+                    ColorStop::new(1.0, Color::rgb(0, 0, 255)).expect("s1"),
+                ],
+            )
+            .expect("lin")
+            .space(PaintSpace::Coordinates(Box::new(Transform2D::local())))
+            .expect("space"),
+        )
+        .name("grad_box")
+        .expect("name");
+    let src_plot = lichtung_plot::Drawing::new()
+        .add(grad_rect)
+        .expect("add")
+        .size(120, 80);
+    let src_out = src_plot.render().expect("render");
+    let box_ref = src_plot
+        .elements(ElementQuery::default().name("grad_box"))
+        .expect("query")
+        .into_iter()
+        .next()
+        .expect("grad_box ref");
+    let drawn = src_out.drawn_element(&box_ref).expect("drawn");
+    let placed_svg = String::from_utf8(
+        lichtung_plot::Drawing::new()
+            .add(
+                Element::frozen(drawn)
+                    .at((50.0, 30.0), Transform2D::local())
+                    .expect("at"),
+            )
+            .expect("add frozen")
+            .size(200, 120)
+            .encode(Format::svg())
+            .expect("svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(
+        placed_svg.contains("x1=\"50\"") && placed_svg.contains("x2=\"90\""),
+        "expected translated user-space gradient x1=50 x2=90 in:\n{placed_svg}"
+    );
+
+    // 4. Authored layer resolves category coordinates by host original key order (not local index 0)
+    //    and renders Layer::text labels + exact host temporal Date coordinates.
+    let bar_host = Plot::boxplot(
+        CategoryValues::new("cat", ["Alpha", "Alpha", "Beta", "Beta", "Gamma", "Gamma"])
+            .expect("host cats"),
+        NumericValues::new("val", [8.0, 12.0, 18.0, 22.0, 28.0, 32.0]),
+    );
+    let cat_overlay = Layer::new([Element::point()])
+        .x(CategoryValues::new("cat", ["Gamma", "Alpha"]).expect("ov cats"))
+        .expect("x")
+        .y(NumericValues::new("val", [30.0, 10.0]))
+        .expect("y")
+        .text(CategoryValues::new("lbl", ["LAST_CAT", "FIRST_CAT"]).expect("lbl"))
+        .expect("text");
+    let cat_svg = String::from_utf8(
+        bar_host
+            .add(cat_overlay)
+            .expect("add")
+            .size(480, 320)
+            .encode(Format::svg().preserve_text(true))
+            .expect("svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    let x_of_text = |svg: &str, needle: &str| -> f64 {
+        let pos = svg.find(needle).expect("needle in svg");
+        let start = svg[..pos].rfind("<text ").expect("<text tag");
+        let tag = &svg[start..pos];
+        let x_attr = tag.find("x=\"").expect("x attr") + 3;
+        let rest = &tag[x_attr..];
+        let end = rest.find('"').expect("end quote");
+        rest[..end].parse::<f64>().expect("f64 x")
+    };
+    assert!(
+        x_of_text(&cat_svg, ">LAST_CAT<") > x_of_text(&cat_svg, ">FIRST_CAT<"),
+        "Gamma must land to the RIGHT of Alpha using host original key order"
+    );
+
+    let d0 = Date::new(2025, 1, 1).expect("d0");
+    let d1 = Date::new(2025, 1, 11).expect("d1");
+    let d2 = Date::new(2025, 1, 21).expect("d2");
+    let date_host = Plot::line(
+        DateValues::new("day", [d0, d2]).expect("dates"),
+        NumericValues::new("y", [0.0, 10.0]),
+    )
+    .add(
+        Layer::new([Element::text("")])
+            .x(DateValues::new("day", [d1]).expect("mid"))
+            .expect("x")
+            .y(NumericValues::new("y", [5.0]))
+            .expect("y")
+            .text(CategoryValues::new("t", ["MID_DATE"]).expect("t"))
+            .expect("text"),
+    )
+    .expect("add date layer");
+    let date_svg = String::from_utf8(
+        date_host
+            .encode(Format::svg().preserve_text(true))
+            .expect("date svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(date_svg.contains(">MID_DATE<"));
+
+    // 5. Cubic Bézier arrow uses true endpoint tangent (pointing DOWN at (100, 100), not diagonal chord)
+    //    and Paint::Tile emits stroke-dasharray + gap_paint + portable recipe roundtrips cleanly.
+    let cubic = Path2D::new()
+        .move_to(0.0, 0.0)
+        .expect("m")
+        .cubic_to(100.0, 0.0, 100.0, 0.0, 100.0, 100.0)
+        .expect("c");
+    let dashed_tile_el = Element::rect(2.0, 2.0, 12.0, 12.0)
+        .expect("tile rect")
+        .stroke(
+            Stroke::new(Color::rgb(10, 20, 30), 2.0)
+                .expect("st")
+                .pattern(LinePattern::MediumDash.gap_paint(Paint::Solid(Color::rgb(255, 200, 0)))),
+        );
+    let tile_paint = Paint::tile_element(dashed_tile_el, (16.0, 16.0)).expect("tile");
+    let curve_el = Element::curve(
+        (10.0, 10.0),
+        (90.0, 10.0),
+        CurveShape::new(0.4, 60.0, 5)
+            .expect("cs")
+            .square(true)
+            .inflect(true)
+            .space(lichtung_plot::elements::LineSpace::Data),
+    )
+    .expect("curve");
+    let tile_plot = lichtung_plot::Drawing::new()
+        .x_limits(0.0, 100.0)
+        .y_limits(0.0, 100.0)
+        .add(
+            Element::path(cubic)
+                .transform(Transform2D::local())
+                .arrow(ArrowStyle::new(ArrowHead::Filled, ArrowEnds::End, 10.0, 6.0).expect("ar")),
+        )
+        .expect("cubic")
+        .add(
+            Element::rect(0.0, 0.0, 40.0, 40.0)
+                .expect("rect")
+                .fill(tile_paint),
+        )
+        .expect("tile rect")
+        .add(curve_el)
+        .expect("curve");
+    let tile_svg =
+        String::from_utf8(tile_plot.encode(Format::svg()).expect("svg").to_vec()).expect("utf8");
+    assert!(
+        tile_svg.contains("stroke-dasharray=") && tile_svg.contains("#FFC800"),
+        "expected dashed tile stroke and gap_paint inside SVG pattern"
+    );
+    assert!(
+        tile_svg.contains("97 90") && tile_svg.contains("103 90"),
+        "expected cubic Bézier arrowhead aligned to vertical tangent (97,90)/(103,90)"
+    );
+    let tile_toml = recipe_toml(&tile_plot.get_recipe().expect("tile recipe"));
+    assert!(
+        tile_toml.contains("kind = \"tile\"")
+            && tile_toml.contains("square = true")
+            && tile_toml.contains("inflect = true")
+            && tile_toml.contains("space = \"data\""),
+        "missing tile/curve recipe fields:\n{tile_toml}"
+    );
+    let _ = read_toml(&tile_toml)
+        .expect("read tile")
+        .build()
+        .expect("rebuild tile/curve");
+
+    // 6. Fill-rule-aware filled_area (same-winding concentric squares: EvenOdd subtracts hole, NonZero keeps outer)
+    //    and SizeMode::Area rejects zero-area open path without reference_area.
+    let outer = Path2D::rect(-2.0, -2.0, 4.0, 4.0).expect("outer");
+    let inner = Path2D::rect(-1.0, -1.0, 2.0, 2.0).expect("inner");
+    let eo_ring = outer
+        .clone()
+        .extend_path(&inner)
+        .fill_rule(FillRule::EvenOdd);
+    let nz_ring = outer.extend_path(&inner).fill_rule(FillRule::NonZero);
+    assert!((eo_ring.filled_area() - 12.0).abs() < 1e-6);
+    assert!((nz_ring.filled_area() - 16.0).abs() < 1e-6);
+
+    let open_cross = Path2D::new()
+        .move_to(-1.0, 0.0)
+        .expect("m")
+        .line_to(1.0, 0.0)
+        .expect("l");
+    let bad_area = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .point_shape(PointShape::Path(Box::new(open_cross.clone())))
+    .point_size(
+        NumericValues::new("s", [1.0, 4.0]),
+        SizeScale::area(3.0, 8.0).expect("ss"),
+    );
+    assert!(bad_area.encode(Format::svg()).is_err());
+    let ok_area = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .point_shape(PointShape::Path(Box::new(
+        open_cross.reference_area(4.0).expect("ref_area"),
+    )))
+    .point_size(
+        NumericValues::new("s", [1.0, 4.0]),
+        SizeScale::area(3.0, 8.0).expect("ss"),
+    );
+    assert!(ok_area.encode(Format::svg()).is_ok());
+
+    // 7. Canvas bare local Element in panel (0, 1) lands in the right column (not root (0, 0)).
+    let left_panel = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    );
+    let right_badge = Element::rect(0.0, 0.0, 20.0, 20.0)
+        .expect("badge")
+        .fill(Paint::Solid(Color::rgb(222, 33, 44)))
+        .viewport(Rect::new(-5.0, -5.0, 30.0, 30.0).expect("vp"));
+    let canvas_svg = String::from_utf8(
+        Canvas::grid(1, 2)
+            .expect("grid")
+            .panel(0, 0, left_panel)
+            .expect("p00")
+            .panel(0, 1, right_badge)
+            .expect("p01")
+            .size(600, 300)
+            .encode(Format::svg())
+            .expect("canvas svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    let badge_pos = canvas_svg.find("#DE212C").expect("badge fill");
+    let badge_path_start = canvas_svg[..badge_pos].rfind("d=\"M ").expect("d attr") + 5;
+    let first_x: f64 = canvas_svg[badge_path_start..]
+        .split_whitespace()
+        .next()
+        .expect("x tok")
+        .parse()
+        .expect("x f64");
+    assert!(
+        first_x > 250.0,
+        "bare local Element in Canvas panel (0, 1) must land in right column; got x={first_x}"
+    );
+
+    // 8. Complete authored DataRole inventory (endpoints, arc sweep vs stop, text, channels)
+    //    with bumped DataRoleRef revision on rebind.
+    let ep_layer = Layer::new([Element::segment_template()])
+        .endpoints(
+            NumericValues::new("x0", [0.0, 1.0]),
+            NumericValues::new("y0", [0.0, 1.0]),
+            NumericValues::new("x1", [2.0, 3.0]),
+            NumericValues::new("y1", [2.0, 3.0]),
+        )
+        .expect("ep")
+        .text(CategoryValues::new("t", ["a", "b"]).expect("t"))
+        .expect("text")
+        .point_color(ColorChannel::numeric(NumericValues::new("c", [1.0, 2.0])))
+        .expect("pc")
+        .point_size(
+            NumericValues::new("s", [1.0, 2.0]),
+            SizeScale::radius(2.0, 6.0).expect("ss"),
+        )
+        .expect("ps")
+        .line_width(
+            NumericValues::new("w", [1.0, 2.0]),
+            WidthScale::linear(1.0, 3.0).expect("ws"),
+        )
+        .expect("lw");
+    let ep_infos = ep_layer.data_roles();
+    let ep_roles: Vec<DataRole> = ep_infos
+        .iter()
+        .filter_map(lichtung_plot::data::DataRoleInfo::role)
+        .collect();
+    for expected in [
+        DataRole::X0,
+        DataRole::Y0,
+        DataRole::X1,
+        DataRole::Y1,
+        DataRole::Text,
+        DataRole::PointColor,
+        DataRole::PointSize,
+        DataRole::LineWidth,
+    ] {
+        assert!(ep_roles.contains(&expected), "missing role {expected:?}");
+    }
+    assert!(
+        !ep_roles.contains(&DataRole::Labels),
+        "Layer::text must report DataRole::Text, not Labels"
+    );
+    let rev_before = ep_infos
+        .iter()
+        .find(|i| i.role() == Some(DataRole::Text))
+        .expect("text info")
+        .reference()
+        .clone();
+    let ep_updated = ep_layer
+        .text(CategoryValues::new("t2", ["c", "d"]).expect("t2"))
+        .expect("text2");
+    let rev_after = ep_updated
+        .data_roles()
+        .into_iter()
+        .find(|i| i.role() == Some(DataRole::Text))
+        .expect("text info 2")
+        .reference()
+        .clone();
+    assert_ne!(
+        rev_before, rev_after,
+        "rebinding Layer::text must bump DataRoleRef revision"
+    );
+
+    let arc_sweep_layer = Layer::new([Element::arc()])
+        .arc_sweep(
+            NumericValues::new("cx", [0.0]),
+            NumericValues::new("cy", [0.0]),
+            NumericValues::new("r", [5.0]),
+            NumericValues::new("st", [0.0]),
+            NumericValues::new("sw", [90.0]),
+            AngleUnit::Degree,
+        )
+        .expect("arc_sweep");
+    let as_roles: Vec<DataRole> = arc_sweep_layer
+        .data_roles()
+        .iter()
+        .filter_map(lichtung_plot::data::DataRoleInfo::role)
+        .collect();
+    assert!(as_roles.contains(&DataRole::Radius));
+    assert!(as_roles.contains(&DataRole::Start));
+    assert!(as_roles.contains(&DataRole::Sweep));
+    assert!(!as_roles.contains(&DataRole::Stop));
+    assert!(Path2D::arc((0.0, 0.0), 5.0, 0.0, ArcEnd::sweep(90.0), AngleUnit::Degree).is_ok());
+
+    // 9. Member-selected (row_id) override on authored Layer changes rendered SVG output,
+    //    and Waterfall bar_width edit updates rendered bar geometry.
+    let authored_pts = Layer::new([Element::point().name("apts").expect("apts")])
+        .x(NumericValues::new("x", [0.0, 1.0, 2.0]))
+        .expect("x")
+        .y(NumericValues::new("y", [0.0, 1.0, 2.0]))
+        .expect("y")
+        .source_rows(SourceRows::new([10, 20, 30]).expect("sr"))
+        .expect("sr")
+        .y_axis(AxisRef::secondary(AxisSide::Right, 0))
+        .expect("ya");
+    let host_ap = Plot::scatter(
+        NumericValues::new("x", [0.0, 2.0]),
+        NumericValues::new("y", [0.0, 2.0]),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .limits(0.0, 4.0)
+            .expect("lim"),
+    )
+    .expect("sec")
+    .add(authored_pts)
+    .expect("add");
+    let added_ref = host_ap.element_ref(LayerSlot::Added(0)).expect("added 0");
+    let apts_ref = host_ap
+        .elements(ElementQuery::default().parent(added_ref).name("apts"))
+        .expect("q")
+        .into_iter()
+        .next()
+        .expect("apts ref");
+    let host_edited = host_ap
+        .clone()
+        .edit_elements(
+            [apts_ref.row_id(20)],
+            [ElementEdit::point_color(ColorChannel::fixed(Color::rgb(
+                255, 16, 128,
+            )))],
+        )
+        .expect("edit row_id");
+    let ap_svg =
+        String::from_utf8(host_edited.encode(Format::svg()).expect("svg").to_vec()).expect("utf8");
+    assert!(
+        ap_svg.contains("#FF1080"),
+        "authored Layer row_id(20) override must render #ff1080"
+    );
+
+    let wf = Plot::waterfall(
+        CategoryValues::new("step", ["Start", "Gain", "Loss"]).expect("step"),
+        NumericValues::new("delta", [10.0, 5.0, -3.0]),
+        0.0,
+    );
+    let wf_prim = wf.element_ref(LayerSlot::Primary).expect("wf prim");
+    let wf_bar = wf
+        .elements(
+            ElementQuery::default()
+                .parent(wf_prim)
+                .role(ElementRole::Bar),
+        )
+        .expect("wf q")
+        .into_iter()
+        .next()
+        .expect("wf bar");
+    let wf_narrow = wf
+        .clone()
+        .edit_elements([wf_bar], [ElementEdit::bar_width(0.2).expect("bw")])
+        .expect("edit wf");
+    assert_ne!(
+        wf.encode(Format::svg()).expect("wf0"),
+        wf_narrow.encode(Format::svg()).expect("wf1"),
+        "Waterfall bar_width override must change rendered bar geometry"
+    );
+}

@@ -254,7 +254,16 @@ fn mark_intrinsic_body_minimum(
         .get_bodies()
         .get_waterfall_bar()
         .backend_style((0, 0, 0));
-    let geometry = BodyGeometry::new(theme);
+    let mut geometry = BodyGeometry::new(theme);
+    if let Some(bw) =
+        registered.and_then(|r| crate::elements::primary_emit::resolve_bar_width_override(r.source))
+    {
+        let clamped = bw.clamp(0.05, 1.0);
+        let free = 1.0 - clamped;
+        geometry.breadth = clamped;
+        geometry.low = free * 0.5;
+        geometry.high = 1.0 - geometry.low;
+    }
     let mut pitch = 1.0_f64 / 1024.0;
     let mut numeric = 0.0_f64;
     for span in &prepared.spans {
@@ -769,7 +778,16 @@ pub(crate) fn measure(
     crate::data::source::reserve_source(&mut bars, spans.len())?;
     crate::data::source::reserve_source(&mut source_rows, spans.len())?;
     crate::data::source::reserve_source(&mut connectors, spans.len().saturating_sub(1))?;
-    let geometry = BodyGeometry::new(theme);
+    let mut geometry = BodyGeometry::new(theme);
+    if let Some(bw) =
+        crate::elements::primary_emit::resolve_bar_width_override(context.registered.source)
+    {
+        let clamped = bw.clamp(0.05, 1.0);
+        let free = 1.0 - clamped;
+        geometry.breadth = clamped;
+        geometry.low = free * 0.5;
+        geometry.high = 1.0 - geometry.low;
+    }
     for (index, span) in spans.iter().enumerate() {
         let (start, end, delta) = (&span.start, &span.end, &span.delta);
         let y0 = index as f64 + geometry.low;

@@ -1832,8 +1832,10 @@ impl PyPixelData {
                 if cell.is_none() {
                     flat.push(None);
                 } else {
+                    // Preserve present NaN/inf so core validation rejects invalid science
+                    // while `None` encodes true missingness.
                     let v: f64 = numeric_argument(&cell)?;
-                    flat.push(if v.is_nan() { None } else { Some(v) });
+                    flat.push(Some(v));
                 }
             }
         }
@@ -2056,6 +2058,11 @@ impl PyCustomElementContext {
             .map(|opt| opt.as_ref().map(|k| key_object(py, k)).transpose())
             .collect::<PyResult<Vec<_>>>()?;
         PyTuple::new(py, items)
+    }
+
+    #[getter]
+    fn text<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.native.text)
     }
 }
 

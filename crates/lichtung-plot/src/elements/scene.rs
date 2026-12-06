@@ -213,6 +213,20 @@ impl PixelData {
                 .into(),
             ));
         }
+        for (i, v) in vals.iter().enumerate() {
+            if let Some(x) = v {
+                if !x.is_finite() {
+                    let row = i / width;
+                    let col = i % width;
+                    return Err(Error::Data(
+                        format!(
+                            "scalar pixel grid value at row {row}, col {col} must be finite (use None for missing); got {x}"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
         Ok(Self::Scalar {
             width,
             height,
@@ -307,6 +321,20 @@ impl PixelData {
                     )
                     .into(),
                 ));
+            }
+            for (i, v) in vals.iter().enumerate() {
+                if let Some(x) = v {
+                    if !x.is_finite() {
+                        let row = i / width;
+                        let col = i % width;
+                        return Err(Error::Data(
+                            format!(
+                                "PixelData::components value at component {idx}, row {row}, col {col} must be finite (use None for missing); got {x}"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
             }
             components.push(vals);
         }
@@ -467,15 +495,34 @@ impl PixelData {
         }
     }
 
-    /// Encode this pixel grid to deterministic straight-RGBA8 PNG bytes (top-down row order).
+    /// Encode this pixel grid to deterministic straight-RGBA8 PNG bytes (top-down row order),
+    /// flipping horizontally/vertically when rendered under reversed axes or mirrored transforms.
     #[allow(
         clippy::too_many_lines,
-        reason = "handles scalar colormap, bilinear pre-colormap upsampling, and rgba8 PNG encoding"
+        reason = "handles scalar colormap, bilinear pre-colormap upsampling, orientation flips, and rgba8 PNG encoding"
     )]
     pub(crate) fn encode_png_asset(
         &self,
         theme: &crate::theme::ResolvedTheme,
+        flip_x: bool,
+        flip_y: bool,
+        target_px: Option<(f64, f64)>,
     ) -> Result<ImageAsset> {
+        let map_row = |row: usize, height: usize, origin: ImageOrigin| -> usize {
+            let eff_upper = matches!(origin, ImageOrigin::Upper) ^ flip_y;
+            if eff_upper {
+                row
+            } else {
+                height - 1 - row
+            }
+        };
+        let map_col = |col: usize, width: usize| -> usize {
+            if flip_x {
+                width - 1 - col
+            } else {
+                col
+            }
+        };
         let (w, h, rgba) = match self {
             Self::Rgba8 {
                 width,
@@ -486,13 +533,13 @@ impl PixelData {
             } => {
                 let mut out = vec![0_u8; pixels.len()];
                 for row in 0..*height {
-                    let src_row = match origin {
-                        ImageOrigin::Upper => row,
-                        ImageOrigin::Lower => height - 1 - row,
-                    };
-                    let s0 = src_row * width * 4;
-                    let d0 = row * width * 4;
-                    out[d0..d0 + width * 4].copy_from_slice(&pixels[s0..s0 + width * 4]);
+                    let src_row = map_row(row, *height, *origin);
+                    for col in 0..*width {
+                        let src_col = map_col(col, *width);
+                        let s0 = (src_row * width + src_col) * 4;
+                        let d0 = (row * width + col) * 4;
+                        out[d0..d0 + 4].copy_from_slice(&pixels[s0..s0 + 4]);
+                    }
                 }
                 (*width, *height, out)
             }
@@ -534,28 +581,88 @@ impl PixelData {
                 };
                 let miss = color_to_bytes(resolved_scale.missing_color().unwrap_or(*missing_color));
                 // When filtering values *before* colormapping (`stage == Values` + `Bilinear`),
-                // upsample scalar field cleanly so the color scale evaluates interpolated scalars
-                // rather than blending already-colormapped RGB texels.
-                let factor = if *stage == InterpolationStage::Values
-                    && *sampling == ImageSampling::Bilinear
-                    && *width <= 128
-                    && *height <= 128
-                {
-                    8_usize
+                // interpolate scalar field directly in value space without silently falling back
+                // for grids larger than 128x128 (bounded cleanly to keep output size finite).
+                let value_bilinear =
+                    *stage == InterpolationStage::Values && *sampling == ImageSampling::Bilinear;
+                let (ow, oh) = if value_bilinear {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "clamped positive pixel dimensions <= 2048"
+                    )]
+                    let desired = target_px.map_or_else(
+                        || {
+                            (
+                                width.saturating_mul(8).min(2048),
+                                height.saturating_mul(8).min(2048),
+                            )
+                        },
+                        |(tw, th)| {
+                            let dw = (tw.ceil().clamp(1.0, 2048.0)) as usize;
+                            let dh = (th.ceil().clamp(1.0, 2048.0)) as usize;
+                            (
+                                dw.max(width.saturating_mul(2).min(2048))
+                                    .max(*width)
+                                    .min(2048),
+                                dh.max(height.saturating_mul(2).min(2048))
+                                    .max(*height)
+                                    .min(2048),
+                            )
+                        },
+                    );
+                    (desired.0.max(1), desired.1.max(1))
                 } else {
-                    1_usize
+                    (*width, *height)
                 };
-                let ow = width * factor;
-                let oh = height * factor;
                 let mut out = vec![0_u8; ow * oh * 4];
-                if factor == 1 {
+                if value_bilinear {
+                    let eff_origin = if flip_y {
+                        match origin {
+                            ImageOrigin::Upper => ImageOrigin::Lower,
+                            ImageOrigin::Lower => ImageOrigin::Upper,
+                        }
+                    } else {
+                        *origin
+                    };
+                    #[expect(clippy::cast_precision_loss, reason = "bounded grid size <= 2048")]
+                    let scale_x = *width as f64 / ow as f64;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded grid size <= 2048")]
+                    let scale_y = *height as f64 / oh as f64;
+                    for row in 0..oh {
+                        #[expect(clippy::cast_precision_loss, reason = "bounded grid size <= 2048")]
+                        let fy = ((row as f64 + 0.5) * scale_y) - 0.5;
+                        for col in 0..ow {
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded grid size <= 2048"
+                            )]
+                            let raw_fx = ((col as f64 + 0.5) * scale_x) - 0.5;
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "bounded grid size <= 2048"
+                            )]
+                            let fx = if flip_x {
+                                (*width as f64 - 1.0) - raw_fx
+                            } else {
+                                raw_fx
+                            };
+                            let px = match bilinear_scalar(
+                                *width, *height, values, eff_origin, fx, fy,
+                            ) {
+                                Some(v) => color_to_bytes(resolved_scale.color_rgba(Some(v))?),
+                                None => miss,
+                            };
+                            let d = (row * ow + col) * 4;
+                            out[d..d + 4].copy_from_slice(&px);
+                        }
+                    }
+                } else {
                     for row in 0..*height {
-                        let src_row = match origin {
-                            ImageOrigin::Upper => row,
-                            ImageOrigin::Lower => height - 1 - row,
-                        };
+                        let src_row = map_row(row, *height, *origin);
                         for col in 0..*width {
-                            let idx = src_row * width + col;
+                            let src_col = map_col(col, *width);
+                            let idx = src_row * width + src_col;
                             let px = match values[idx] {
                                 Some(v) if v.is_finite() => {
                                     color_to_bytes(resolved_scale.color_rgba(Some(v))?)
@@ -563,22 +670,6 @@ impl PixelData {
                                 _ => miss,
                             };
                             let d = (row * width + col) * 4;
-                            out[d..d + 4].copy_from_slice(&px);
-                        }
-                    }
-                } else {
-                    for row in 0..oh {
-                        #[expect(clippy::cast_precision_loss, reason = "bounded grid size")]
-                        let fy = ((row as f64 + 0.5) / factor as f64) - 0.5;
-                        for col in 0..ow {
-                            #[expect(clippy::cast_precision_loss, reason = "bounded grid size")]
-                            let fx = ((col as f64 + 0.5) / factor as f64) - 0.5;
-                            let px = match bilinear_scalar(*width, *height, values, *origin, fx, fy)
-                            {
-                                Some(v) => color_to_bytes(resolved_scale.color_rgba(Some(v))?),
-                                None => miss,
-                            };
-                            let d = (row * ow + col) * 4;
                             out[d..d + 4].copy_from_slice(&px);
                         }
                     }
@@ -599,12 +690,10 @@ impl PixelData {
                 let mut out = vec![0_u8; width * height * 4];
                 let mut tuple = vec![None; components.len()];
                 for row in 0..*height {
-                    let src_row = match origin {
-                        ImageOrigin::Upper => row,
-                        ImageOrigin::Lower => height - 1 - row,
-                    };
+                    let src_row = map_row(row, *height, *origin);
                     for col in 0..*width {
-                        let idx = src_row * width + col;
+                        let src_col = map_col(col, *width);
+                        let idx = src_row * width + src_col;
                         for (k, grid) in components.iter().enumerate() {
                             tuple[k] = grid[idx];
                         }
@@ -904,6 +993,8 @@ pub struct CustomElementContext {
     pub x_keys: Vec<Option<RawKey>>,
     /// Raw category `y` keys aligned with `row_slots` when `y` is categorical.
     pub y_keys: Vec<Option<RawKey>>,
+    /// Per-row text labels aligned with `row_slots` when `Layer::text` is bound.
+    pub text: Vec<Option<String>>,
 }
 
 type CustomBuildFn = dyn Fn(&CustomElementContext) -> Result<Vec<Element>> + Send + Sync + 'static;
@@ -1126,6 +1217,7 @@ pub struct Element {
     pub(crate) point_radius: Option<f64>,
     pub(crate) point_outline: StyleOverride<Stroke>,
     pub(crate) arrow: Option<ArrowStyle>,
+    pub(crate) rotation: Option<f64>,
     pub(crate) viewport: Option<Rect>,
     pub(crate) range_effect: Option<GuideRangeEffect>,
     pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
@@ -1154,6 +1246,7 @@ impl Element {
             point_radius: None,
             point_outline: StyleOverride::Inherited,
             arrow: None,
+            rotation: None,
             viewport: None,
             range_effect: None,
             closed_env: None,
@@ -2000,6 +2093,7 @@ impl Element {
                 == other.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
             && self.clip == other.clip
             && self.opacity.map(canon_bits) == other.opacity.map(canon_bits)
+            && self.rotation.map(canon_bits) == other.rotation.map(canon_bits)
             && self.blend == other.blend
             && self.isolation == other.isolation
             && self.path_effects == other.path_effects
@@ -2589,6 +2683,7 @@ pub(crate) struct AuthoredLayer {
     pub(crate) domain_use: crate::elements::DomainUse,
     pub(crate) layer_key: crate::elements::LayerKey,
     pub(crate) from_read_element: bool,
+    pub(crate) binding_revisions: std::collections::HashMap<crate::data::DataRole, InstanceId>,
 }
 
 impl AuthoredLayer {
@@ -2628,7 +2723,12 @@ impl AuthoredLayer {
             domain_use: crate::elements::DomainUse::Include,
             layer_key: crate::elements::LayerKey::Auto,
             from_read_element: false,
+            binding_revisions: std::collections::HashMap::new(),
         }
+    }
+
+    pub(crate) fn bump_role(&mut self, role: crate::data::DataRole) {
+        self.binding_revisions.insert(role, InstanceId::new());
     }
 
     pub(crate) fn with_fresh_identity(mut self) -> Self {
@@ -2656,7 +2756,27 @@ impl AuthoredLayer {
             .or_else(|| self.y1.as_ref().map(AxisValues::len))
             .or_else(|| self.lower.as_ref().map(NumericValues::len))
             .or_else(|| self.upper.as_ref().map(NumericValues::len))
+            .or_else(|| self.hue.as_ref().map(CategoryValues::len))
+            .or_else(|| self.group.as_ref().map(CategoryValues::len))
+            .or_else(|| self.text.as_ref().map(CategoryValues::len))
+            .or_else(|| self.split.as_ref().map(CategoryValues::len))
+            .or_else(|| self.split_col.as_ref().map(CategoryValues::len))
             .or_else(|| self.arc_radius.as_ref().map(NumericValues::len))
+            .or_else(|| self.arc_start.as_ref().map(NumericValues::len))
+            .or_else(|| self.arc_end.as_ref().map(NumericValues::len))
+            .or_else(|| self.point_size.as_ref().map(|(v, _)| v.len()))
+            .or_else(|| self.line_width.as_ref().map(|(v, _)| v.len()))
+            .or_else(|| {
+                self.point_color.as_ref().and_then(|c| match c {
+                    ColorChannel::Numeric { values, .. } => Some(values.len()),
+                    ColorChannel::Categorical(cv) => Some(cv.len()),
+                    ColorChannel::Literal(cols) => Some(cols.len()),
+                    ColorChannel::Components { values, .. } => {
+                        values.first().map(NumericValues::len)
+                    }
+                    ColorChannel::Fixed(_) => None,
+                })
+            })
     }
 
     /// Accumulate finite numeric `(x, y)` data bounds contributed by this layer.

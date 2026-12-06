@@ -1875,29 +1875,8 @@ impl<S: SvgSink> SvgSerializer<S> {
                     );
                 }
                 for child in paths {
-                    let f_attr = match &child.fill {
-                        Some(p) => self.emit_paint_attr(p, "fill")?,
-                        None => "fill=\"none\"".to_owned(),
-                    };
-                    let s_attr = match &child.stroke {
-                        Some(st) => {
-                            let pa = self.emit_paint_attr(&st.paint, "stroke")?;
-                            format!(
-                                " {pa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"",
-                                st.width,
-                                st.cap.as_str(),
-                                st.join.as_str(),
-                                st.miter_limit
-                            )
-                        }
-                        None => String::new(),
-                    };
-                    let _ = write!(
-                        child_svg,
-                        "<path d=\"{}\" {f_attr} fill-rule=\"{}\"{s_attr}/>",
-                        Self::escape_text(&child.svg_d),
-                        child.fill_rule.as_str()
-                    );
+                    let snippet = self.format_vector_path_svg(child)?;
+                    child_svg.push_str(&snippet);
                 }
                 let _ = write!(
                     self.gradient_defs,
@@ -1920,13 +1899,12 @@ impl<S: SvgSink> SvgSerializer<S> {
         }
     }
 
-    pub(crate) fn draw_vector_path(
+    fn format_vector_path_svg(
         &mut self,
         path: &super::vector::CanonicalVectorPath,
-    ) -> Result<(), Error> {
-        self.ensure_begun("draw_vector_path")?;
+    ) -> Result<String, Error> {
         if path.svg_d.is_empty() || (path.fill.is_none() && path.stroke.is_none()) {
-            return Ok(());
+            return Ok(String::new());
         }
         let fill_attr = match &path.fill {
             Some(p) => self.emit_paint_attr(p, "fill")?,
@@ -1942,13 +1920,11 @@ impl<S: SvgSink> SvgSerializer<S> {
         };
         let rule = path.fill_rule.as_str();
         let d = Self::escape_text(&path.svg_d);
+        let mut out = String::new();
         if let (Some(st), Some(gap_pa)) = (&path.stroke, &gap_attr) {
             if let Some(arr) = &st.dasharray {
-                // Draw fill, gaps-only inverted dash stroke (avoids double-blending under translucent dashes),
-                // then dashed foreground stroke on top.
-                let buf = self.buf();
                 if path.fill.is_some() {
-                    let _ = writeln!(buf, "<path d=\"{d}\" {fill_attr} fill-rule=\"{rule}\"/>");
+                    let _ = writeln!(out, "<path d=\"{d}\" {fill_attr} fill-rule=\"{rule}\"/>");
                 }
                 let parsed: Vec<f64> = arr
                     .split_whitespace()
@@ -1980,7 +1956,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                     String::new()
                 };
                 let _ = writeln!(
-                    buf,
+                    out,
                     "<path d=\"{d}\" fill=\"none\" {gap_pa} stroke-width=\"{}\" stroke-linecap=\"butt\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"{gap_extra}/>",
                     st.width,
                     st.join.as_str(),
@@ -1992,7 +1968,7 @@ impl<S: SvgSink> SvgSerializer<S> {
                         let _ = write!(extra, " stroke-dashoffset=\"{}\"", st.dashoffset);
                     }
                     let _ = writeln!(
-                        buf,
+                        out,
                         "<path d=\"{d}\" fill=\"none\" {sa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"{extra}/>",
                         st.width,
                         st.cap.as_str(),
@@ -2000,17 +1976,16 @@ impl<S: SvgSink> SvgSerializer<S> {
                         st.miter_limit
                     );
                 }
-                return Ok(());
+                return Ok(out);
             }
         }
-        let buf = self.buf();
-        let _ = write!(buf, "<path d=\"{d}\" {fill_attr}");
+        let _ = write!(out, "<path d=\"{d}\" {fill_attr}");
         if path.fill.is_some() && rule != "nonzero" {
-            let _ = write!(buf, " fill-rule=\"{rule}\"");
+            let _ = write!(out, " fill-rule=\"{rule}\"");
         }
         if let (Some(st), Some(sa)) = (&path.stroke, &stroke_attr) {
             let _ = write!(
-                buf,
+                out,
                 " {sa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"",
                 st.width,
                 st.cap.as_str(),
@@ -2018,13 +1993,25 @@ impl<S: SvgSink> SvgSerializer<S> {
                 st.miter_limit
             );
             if let Some(arr) = &st.dasharray {
-                let _ = write!(buf, " stroke-dasharray=\"{arr}\"");
+                let _ = write!(out, " stroke-dasharray=\"{arr}\"");
                 if st.dashoffset != 0.0 {
-                    let _ = write!(buf, " stroke-dashoffset=\"{}\"", st.dashoffset);
+                    let _ = write!(out, " stroke-dashoffset=\"{}\"", st.dashoffset);
                 }
             }
         }
-        let _ = writeln!(buf, "/>");
+        let _ = writeln!(out, "/>");
+        Ok(out)
+    }
+
+    pub(crate) fn draw_vector_path(
+        &mut self,
+        path: &super::vector::CanonicalVectorPath,
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_vector_path")?;
+        let snippet = self.format_vector_path_svg(path)?;
+        if !snippet.is_empty() {
+            let _ = write!(self.buf(), "{snippet}");
+        }
         Ok(())
     }
 

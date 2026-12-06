@@ -557,10 +557,24 @@ impl Transform2D {
         }
         out_y.is_finite().then_some(out_y)
     }
+    /// Whether the underlying vertical coordinate space increases upward before affine transforms.
+    #[must_use]
+    pub(crate) fn y_increases_upward(&self) -> bool {
+        match &self.kind {
+            TransformKind::Space(CoordSpace::Data | CoordSpace::Panel | CoordSpace::Figure) => true,
+            TransformKind::Space(
+                CoordSpace::PanelPx | CoordSpace::FigurePx | CoordSpace::Local,
+            ) => false,
+            TransformKind::Blend { y, .. } => y.y_increases_upward(),
+        }
+    }
 }
 
 /// Optional per-axis secondary projection closure/table passed into [`FrameContext`].
 pub(crate) type SecondaryAxisMapper<'a> = &'a dyn Fn(&AxisRef, f64, bool) -> Option<f64>;
+
+/// Host category key-to-axis-coordinate entry (`original key -> host tick/cell center`).
+pub(crate) type HostCategoryMap = [(crate::data::RawKey, f64)];
 
 /// Resolved top-down CSS-pixel frame context for projecting [`Transform2D`] values.
 #[derive(Clone, Copy)]
@@ -574,6 +588,8 @@ pub(crate) struct FrameContext<'a> {
     pub(crate) figure_height: f64,
     pub(crate) local_origin: (f64, f64),
     pub(crate) secondary: Option<SecondaryAxisMapper<'a>>,
+    pub(crate) host_categories: [Option<&'a HostCategoryMap>; 2],
+    pub(crate) host_temporal: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
 }
 
 impl<'a> FrameContext<'a> {
@@ -585,16 +601,19 @@ impl<'a> FrameContext<'a> {
         figure_height: f64,
     ) -> Self {
         let (x0, x1, y0, y1) = projection.pixel_box();
+        let panel_top = figure_height - y1;
         Self {
             projection: Some(projection),
             panel_left: x0,
-            panel_top: figure_height - y1,
+            panel_top,
             panel_width: (x1 - x0).max(0.0),
             panel_height: (y1 - y0).max(0.0),
             figure_width,
             figure_height,
-            local_origin: (0.0, 0.0),
+            local_origin: (x0, panel_top),
             secondary: None,
+            host_categories: [None, None],
+            host_temporal: [None, None],
         }
     }
 
@@ -611,6 +630,8 @@ impl<'a> FrameContext<'a> {
             figure_height: height,
             local_origin: (0.0, 0.0),
             secondary: None,
+            host_categories: [None, None],
+            host_temporal: [None, None],
         }
     }
 
@@ -623,6 +644,17 @@ impl<'a> FrameContext<'a> {
     #[must_use]
     pub(crate) fn with_secondary(mut self, secondary: SecondaryAxisMapper<'a>) -> Self {
         self.secondary = Some(secondary);
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_host_axes(
+        mut self,
+        host_categories: [Option<&'a HostCategoryMap>; 2],
+        host_temporal: [Option<&'a crate::coordinates::time::PreparedTemporalAxis>; 2],
+    ) -> Self {
+        self.host_categories = host_categories;
+        self.host_temporal = host_temporal;
         self
     }
 

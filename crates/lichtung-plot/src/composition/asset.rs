@@ -75,6 +75,12 @@ impl Intrinsics {
 }
 
 impl ImageAsset {
+    /// Original local filesystem path when loaded via `from_path`, if any.
+    #[must_use]
+    pub(crate) fn source_path(&self) -> Option<&Path> {
+        self.1.as_deref().map(PathBuf::as_path)
+    }
+
     /// Capture an already colored, immutable sRGB pixel buffer as an image.
     pub fn from_pixels(
         pixels: impl std::borrow::Borrow<crate::output::PixelBuffer>,

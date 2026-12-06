@@ -494,9 +494,34 @@ pub(crate) fn encode_paint(paint: &Paint) -> Result<Value> {
             }
             Ok(Value::from(t))
         }
-        Paint::Tile(_) => Err(invalid(
-            "Paint::Tile cannot be encoded inline in a portable recipe without an asset reference",
-        )),
+        Paint::Tile(tile) => {
+            let mut t = InlineTable::new();
+            t.insert("kind", Value::from("tile"));
+            t.insert("size", pair_f64_encode(tile.size));
+            if tile.origin != (0.0, 0.0) {
+                t.insert("origin", pair_f64_encode(tile.origin));
+            }
+            if let Some(af) = tile.transform {
+                t.insert("transform", encode_affine(af));
+            }
+            match &tile.source {
+                crate::style::TileSource::Element(el) => {
+                    t.insert("element", encode_element(el)?);
+                }
+                crate::style::TileSource::Image(asset) => {
+                    let Some(path) = asset.source_path() else {
+                        return Err(invalid(
+                            "Paint::Tile image without a local filesystem path cannot be encoded inline in a portable recipe",
+                        ));
+                    };
+                    let path_str = path.to_str().ok_or_else(|| {
+                        invalid("Paint::Tile asset path must be valid UTF-8 for portable recipes")
+                    })?;
+                    t.insert("asset", Value::from(path_str));
+                }
+            }
+            Ok(Value::from(t))
+        }
     }
 }
 
@@ -636,6 +661,40 @@ pub(crate) fn decode_paint(item: &Item) -> Result<Paint> {
                 }
                 if let Some(orig) = t.get("origin") {
                     hp.origin = pair_f64_decode(orig, "origin")?;
+                }
+            }
+            Ok(p)
+        }
+        "tile" => {
+            let t = table(
+                item,
+                &["kind", "size", "origin", "transform", "element", "asset"],
+            )?;
+            let size = pair_f64_decode(
+                t.get("size").ok_or_else(|| invalid("tile missing size"))?,
+                "size",
+            )?;
+            let has_el = t.get("element").is_some();
+            let has_asset = t.get("asset").is_some();
+            if has_el == has_asset {
+                return Err(invalid(
+                    "tile paint requires exactly one of `element` or `asset`",
+                ));
+            }
+            let mut p = if let Some(el_item) = t.get("element") {
+                Paint::tile_element(decode_element(el_item)?, size)?
+            } else {
+                let raw = str_field(t, "asset")?;
+                let asset = crate::composition::ImageAsset::from_path(std::path::Path::new(raw))
+                    .map_err(|e| invalid(format!("tile asset {raw:?}: {e}")))?;
+                Paint::tile_image(asset, size)?
+            };
+            if let Paint::Tile(ref mut tp) = p {
+                if let Some(orig) = t.get("origin") {
+                    tp.origin = pair_f64_decode(orig, "origin")?;
+                }
+                if let Some(af) = t.get("transform") {
+                    tp.transform = Some(decode_affine(af)?);
                 }
             }
             Ok(p)
@@ -1608,6 +1667,15 @@ fn encode_element(el: &Element) -> Result<Value> {
             t.insert("curvature", shape.get_curvature().encode());
             t.insert("angle", shape.get_angle().encode());
             t.insert("control_points", shape.get_control_point_count().encode());
+            if shape.get_square() {
+                t.insert("square", Value::from(true));
+            }
+            if shape.get_inflect() {
+                t.insert("inflect", Value::from(true));
+            }
+            if shape.get_space() != crate::layers::LineSpace::Projected {
+                t.insert("space", Value::from("data"));
+            }
         }
         ElementKind::Rect {
             x,
@@ -1672,11 +1740,35 @@ fn encode_element(el: &Element) -> Result<Value> {
                 "non-portable Element.custom callback cannot be exported in a portable recipe",
             ));
         }
-        ElementKind::ImageAsset { .. }
-        | ElementKind::PixelImage { .. }
-        | ElementKind::Frozen { .. } => {
+        ElementKind::ImageAsset {
+            asset,
+            width,
+            height,
+            rendering,
+        } => {
+            let Some(path) = asset.source_path() else {
+                return Err(invalid(
+                    "non-portable in-memory ImageAsset without a local path cannot be exported inline in a portable recipe",
+                ));
+            };
+            let path_str = path.to_str().ok_or_else(|| {
+                invalid("ImageAsset path must be valid UTF-8 for portable recipes")
+            })?;
+            t.insert("kind", Value::from("image_asset"));
+            t.insert("asset", Value::from(path_str));
+            if let Some(w) = width {
+                t.insert("width", w.encode());
+            }
+            if let Some(h) = height {
+                t.insert("height", h.encode());
+            }
+            if *rendering == crate::composition::ImageRendering::CrispEdges {
+                t.insert("rendering", Value::from("crisp-edges"));
+            }
+        }
+        ElementKind::PixelImage { .. } | ElementKind::Frozen { .. } => {
             return Err(invalid(
-                "non-portable embedded image/pixel/frozen element inside added_layers cannot be exported inline in a portable recipe",
+                "non-portable embedded pixel/frozen element inside added_layers cannot be exported inline in a portable recipe",
             ));
         }
     }
@@ -1755,6 +1847,9 @@ fn encode_element(el: &Element) -> Result<Value> {
     if let Some(off) = el.offset {
         t.insert("offset", pair_f64_encode(off));
     }
+    if let Some(rot) = el.rotation {
+        t.insert("rotation", rot.encode());
+    }
     if let Some(vp) = el.viewport {
         t.insert("viewport", vp.encode());
     }
@@ -1785,6 +1880,12 @@ fn decode_element(item: &Item) -> Result<Element> {
                 | "curvature"
                 | "angle"
                 | "control_points"
+                | "square"
+                | "inflect"
+                | "space"
+                | "asset"
+                | "rendering"
+                | "rotation"
                 | "width"
                 | "height"
                 | "lower"
@@ -1881,7 +1982,28 @@ fn decode_element(item: &Item) -> Result<Element> {
                 .transpose()?
                 .unwrap_or(90.0);
             let ncp: usize = field(t, "control_points", Some(5))?;
-            let shape = CurveShape::new(curv, angle, ncp)?;
+            let mut shape = CurveShape::new(curv, angle, ncp)?;
+            if field::<bool>(t, "square", Some(false))? {
+                shape = shape.square(true);
+            }
+            if field::<bool>(t, "inflect", Some(false))? {
+                shape = shape.inflect(true);
+            }
+            if let Some(sp_item) = t.get("space") {
+                let sp_str = sp_item
+                    .as_str()
+                    .ok_or_else(|| invalid("curve space must be a string"))?;
+                let sp = match sp_str {
+                    "projected" => crate::layers::LineSpace::Projected,
+                    "data" => crate::layers::LineSpace::Data,
+                    other => {
+                        return Err(invalid(format!(
+                            "unknown curve space {other:?}; expected \"projected\" or \"data\""
+                        )))
+                    }
+                };
+                shape = shape.space(sp);
+            }
             let mut e = Element::segment_template();
             e.kind = ElementKind::Curve {
                 x0: t.get("x0").map(|v| vec_f64_decode(v, "x0")).transpose()?,
@@ -1890,6 +2012,31 @@ fn decode_element(item: &Item) -> Result<Element> {
                 y1: t.get("y1").map(|v| vec_f64_decode(v, "y1")).transpose()?,
                 shape,
             };
+            e
+        }
+        "image_asset" => {
+            let raw = str_field(t, "asset")?;
+            let asset = crate::composition::ImageAsset::from_path(std::path::Path::new(raw))
+                .map_err(|e| invalid(format!("image_asset {raw:?}: {e}")))?;
+            let width = t.get("width").map(|v| num(v, "width")).transpose()?;
+            let height = t.get("height").map(|v| num(v, "height")).transpose()?;
+            let rendering = match t.get("rendering").and_then(Item::as_str) {
+                None | Some("auto" | "smooth") => crate::composition::ImageRendering::Auto,
+                Some("crisp-edges" | "pixelated") => crate::composition::ImageRendering::CrispEdges,
+                Some(other) => return Err(invalid(format!("unknown image rendering {other:?}"))),
+            };
+            let mut e = Element::image_asset(asset);
+            if let ElementKind::ImageAsset {
+                width: ref mut ew,
+                height: ref mut eh,
+                rendering: ref mut er,
+                ..
+            } = e.kind
+            {
+                *ew = width;
+                *eh = height;
+                *er = rendering;
+            }
             e
         }
         "rect" => Element::rect(
@@ -1972,6 +2119,9 @@ fn decode_element(item: &Item) -> Result<Element> {
     };
     if let Some(n) = t.get("name") {
         el.name = Some(String::decode(n, None)?);
+    }
+    if let Some(rot) = t.get("rotation") {
+        el.rotation = Some(num(rot, "rotation")?);
     }
     if let Some(v) = t.get("visible") {
         el.visible = Some(bool::decode(v, None)?);

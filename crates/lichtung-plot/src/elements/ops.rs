@@ -3030,8 +3030,6 @@ pub(crate) fn read_element(
             closed_layer.facet_target = None;
             closed_layer.split = None;
             closed_layer.split_col = None;
-            closed_layer.x_axis = None;
-            closed_layer.y_axis = None;
             closed_layer.from_read_element = true;
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
@@ -3431,7 +3429,9 @@ pub(crate) fn edit_elements(
                 let children_meta = active_primary_children(&staged);
                 let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
                     .iter()
-                    .map(|&(role, _, _)| (role, editable_fields_for_role(role)))
+                    .map(|&(role, _, _)| {
+                        (role, editable_fields_for_primary_role(&staged, role, false))
+                    })
                     .collect();
                 let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
                 for edit in edits {

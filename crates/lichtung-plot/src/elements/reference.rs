@@ -343,6 +343,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), vals.len(), "x")?;
         layer.x = Some(vals);
+        layer.bump_role(crate::data::DataRole::X);
         Ok(self)
     }
 
@@ -352,6 +353,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), vals.len(), "y")?;
         layer.y = Some(vals);
+        layer.bump_role(crate::data::DataRole::Y);
         Ok(self)
     }
 
@@ -360,6 +362,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "hue")?;
         layer.hue = Some(values);
+        layer.bump_role(crate::data::DataRole::Hue);
         Ok(self)
     }
 
@@ -368,6 +371,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "group")?;
         layer.group = Some(values);
+        layer.bump_role(crate::data::DataRole::Group);
         Ok(self)
     }
 
@@ -398,6 +402,10 @@ impl Layer {
         layer.y0 = Some(y0);
         layer.x1 = Some(x1);
         layer.y1 = Some(y1);
+        layer.bump_role(crate::data::DataRole::X0);
+        layer.bump_role(crate::data::DataRole::Y0);
+        layer.bump_role(crate::data::DataRole::X1);
+        layer.bump_role(crate::data::DataRole::Y1);
         Ok(self)
     }
 
@@ -406,6 +414,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "lower")?;
         layer.lower = Some(values);
+        layer.bump_role(crate::data::DataRole::Lower);
         Ok(self)
     }
 
@@ -414,6 +423,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "upper")?;
         layer.upper = Some(values);
+        layer.bump_role(crate::data::DataRole::Upper);
         Ok(self)
     }
 
@@ -422,6 +432,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "text")?;
         layer.text = Some(values);
+        layer.bump_role(crate::data::DataRole::Text);
         Ok(self)
     }
 
@@ -450,6 +461,11 @@ impl Layer {
         layer.arc_end = Some(stop);
         layer.arc_is_sweep = false;
         layer.arc_unit = unit;
+        layer.bump_role(crate::data::DataRole::X);
+        layer.bump_role(crate::data::DataRole::Y);
+        layer.bump_role(crate::data::DataRole::Radius);
+        layer.bump_role(crate::data::DataRole::Start);
+        layer.bump_role(crate::data::DataRole::Stop);
         Ok(self)
     }
 
@@ -478,6 +494,11 @@ impl Layer {
         layer.arc_end = Some(sweep);
         layer.arc_is_sweep = true;
         layer.arc_unit = unit;
+        layer.bump_role(crate::data::DataRole::X);
+        layer.bump_role(crate::data::DataRole::Y);
+        layer.bump_role(crate::data::DataRole::Radius);
+        layer.bump_role(crate::data::DataRole::Start);
+        layer.bump_role(crate::data::DataRole::Sweep);
         Ok(self)
     }
 
@@ -526,6 +547,7 @@ impl Layer {
             }
         }
         layer.point_color = Some(channel);
+        layer.bump_role(crate::data::DataRole::PointColor);
         Ok(self)
     }
 
@@ -538,6 +560,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "point_size")?;
         layer.point_size = Some((values, scale));
+        layer.bump_role(crate::data::DataRole::PointSize);
         Ok(self)
     }
 
@@ -550,6 +573,7 @@ impl Layer {
         let layer = self.authored_mut()?;
         check_layer_len(layer.row_count(), values.len(), "line_width")?;
         layer.line_width = Some((values, scale));
+        layer.bump_role(crate::data::DataRole::LineWidth);
         Ok(self)
     }
 
@@ -594,8 +618,6 @@ impl Layer {
                     a.facet_target = None;
                     a.split = None;
                     a.split_col = None;
-                    a.x_axis = None;
-                    a.y_axis = None;
                 }
                 Ok(*a)
             }
@@ -803,8 +825,6 @@ impl ElementSnapshot {
                         base.facet_target = None;
                         base.split = None;
                         base.split_col = None;
-                        base.x_axis = None;
-                        base.y_axis = None;
                         base.from_read_element = true;
                         base
                     } else {
