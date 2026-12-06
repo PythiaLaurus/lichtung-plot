@@ -75,8 +75,9 @@ impl Recipe {
     }
 
     pub(crate) fn composition_inner(&self, bindings: &Bindings<'_>) -> Result<CompositionPlan> {
-        let fields = self.document.as_table();
-        let registry = Registry::read(fields.get("bindings"))?;
+        let registry = Registry::read(self.document.get("bindings"))?;
+        let document = self.expanded_document(&registry)?;
+        let fields = document.as_table();
         registry.validate_in_memory(bindings)?;
         let mut requirements = Vec::new();
         let base = BaseBlueprint::read(
@@ -122,7 +123,9 @@ impl Recipe {
     ) -> Result<Vec<Placement>> {
         operation::run(options, || {
             bindings.with_bindings(|bindings| {
-                let fields = self.document.as_table();
+                let registry = Registry::read(self.document.get("bindings"))?;
+                let document = self.expanded_document(&registry)?;
+                let fields = document.as_table();
                 if !fields.contains_key("placements")
                     && fields
                         .get("composition")
@@ -130,7 +133,6 @@ impl Recipe {
                 {
                     return Err(invalid("recipe has no ordered placement list"));
                 }
-                let registry = Registry::read(fields.get("bindings"))?;
                 registry.validate_in_memory(bindings)?;
                 let mut requirements = Vec::new();
                 let mut steps =
@@ -157,8 +159,9 @@ impl Recipe {
 }
 
 pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result<()> {
-    let fields = recipe.document.as_table();
-    let registry = Registry::read(fields.get("bindings"))?;
+    let registry = Registry::read(recipe.document.get("bindings"))?;
+    let document = recipe.expanded_document(&registry)?;
+    let fields = document.as_table();
     registry.validate_in_memory(bindings)?;
     let mut requirements = Vec::<BindingRequirement>::new();
     let figure = FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;

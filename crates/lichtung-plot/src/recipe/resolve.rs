@@ -347,6 +347,35 @@ impl<'a> Resolver<'a> {
         requirements: &[super::declaration::BindingRequirement],
     ) -> Result<()> {
         use super::declaration::BindingValueType;
+        // Admit all selected declarations before opening any of their data.
+        // An in-memory replacement bypasses that binding's default dependency.
+        for requirement in requirements {
+            let reference = &requirement.reference;
+            let check = || {
+                if selector_pending(&reference.selector) {
+                    return Err(invalid("original key is still required"));
+                }
+                let mut name = reference.binding.as_str();
+                while self.inputs.get(&RawKey::from(name)).is_none() {
+                    crate::operation::check()?;
+                    let Some((target, selector)) = self
+                        .definitions
+                        .get(name)?
+                        .and_then(BindingSource::reference)
+                    else {
+                        break;
+                    };
+                    if selector_pending(selector) {
+                        return Err(invalid(format!(
+                            "binding {name:?}: original key is still required"
+                        )));
+                    }
+                    name = target;
+                }
+                Ok(())
+            };
+            check().map_err(|error| requirement.context(error))?;
+        }
         for requirement in requirements {
             crate::operation::check()?;
             let reference = &requirement.reference;

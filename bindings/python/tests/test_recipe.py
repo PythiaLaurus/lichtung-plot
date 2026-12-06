@@ -922,3 +922,62 @@ def test_composition_plan_retains_actual_callbacks_for_compose_but_rejects_progr
     del plan
     gc.collect()
     assert reference() is None
+
+@pytest.mark.parametrize("backend", ["pandas", "polars", "numpy"])
+def test_reused_recipe_definitions_keep_selected_native_inputs_and_independent_roles(tmp_path, backend):
+    import numpy as np
+    import pandas as pd
+    import polars as pl
+    import lichtung_plot as lp
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.layout import PanelPath
+
+    if backend == "numpy":
+        jan = np.array([[1, 5, 50, 42], [2, 6, 60, 17]])
+        feb = np.array([[1, 9, 90, 42], [2, 8, 80, 17]])[::-1]
+        fields = "x={index=0},y={index=1}"
+        id_selector = "{index=3}"
+        alternate = {"index": 2}
+    else:
+        frame = pd.DataFrame if backend == "pandas" else pl.DataFrame
+        jan = frame({"day": [1, 2], "rain": [5, 6], "other": [50, 60], "id": [42, 17]})
+        feb = frame({"day": [2, 1], "rain": [8, 9], "other": [80, 90], "id": [17, 42]})
+        fields = 'x="day",y="rain"'
+        id_selector = '"id"'
+        alternate = {"key": "other"}
+    path = tmp_path / "reuse.toml"
+    path.write_text(
+        'recipe_version="0.3.0"\n[bindings.jan]\npath="missing.csv"\n'
+        '[bindings.feb]\npath="${UNDEFINED_LICHTUNG_REUSE}/missing.csv"\n'
+        'key_map={rain={key="reading"}}\n'
+        '[definitions.trend.plot]\nkind="line"\nbinding="jan"\n'
+        f'input.xy={{{fields}}}\nsource_rows={id_selector}\n'
+        '[definitions.revisit]\nuse="trend"\nbinding_map={jan="feb"}\n'
+        '[canvas]\nrows=1\ncolumns=3\n'
+        'panels=[{row=0,column=0,name="before",use="trend"},'
+        '{row=0,column=1,name="after",use="revisit"},'
+        '{row=0,column=2,name="copy",use="revisit"}]\n'
+    )
+    recipe = Recipe.read(path)
+    supplied = {"jan": jan, "feb": feb}
+    recipe.check(supplied)
+
+    def values(canvas, owner):
+        role = canvas.data_roles(role=DataRole.Y, panel=PanelPath.root().panel(owner))[0]
+        return list(canvas.data(role.reference))
+
+    canvas = recipe.build(supplied)
+    assert isinstance(canvas, lp.Canvas)
+    assert values(canvas, "before") == [5., 6.]
+    assert values(canvas, "after") == values(canvas, "copy") == [8., 9.]
+    recipe.set_selector("canvas.panels[1].plot.input.xy.y", **alternate)
+    recipe.rename_binding("feb", "new")
+    supplied["new"] = supplied.pop("feb")
+    written = tmp_path / "edited.toml"
+    recipe.write(written)
+    rebuilt = Recipe.read(written).build(supplied)
+    assert values(rebuilt, "before") == [5., 6.]
+    assert values(rebuilt, "after") == [80., 90.]
+    assert values(rebuilt, "copy") == [8., 9.]
+    assert values(canvas, "after") == [8., 9.]
+    assert "use" in written.read_text()

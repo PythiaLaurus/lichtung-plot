@@ -158,12 +158,14 @@ impl Recipe {
     }
 
     fn project_style_root(&self) -> Result<Self> {
-        let (root, value) = if let Some(plot) = self.document.get("plot") {
+        let registry = super::resolve::Registry::read(self.document.get("bindings"))?;
+        let document = self.expanded_document(&registry)?;
+        let (root, value) = if let Some(plot) = document.get("plot") {
             (
                 "plot",
                 crate::builder::recipe::style::project(plot, None, true)?,
             )
-        } else if let Some(canvas) = self.document.get("canvas") {
+        } else if let Some(canvas) = document.get("canvas") {
             ("canvas", crate::canvas::style::project(canvas, None, true)?)
         } else {
             return Err(invalid("recipe has no native Plot or Canvas style root"));
@@ -188,8 +190,9 @@ impl Recipe {
             if owner.is_root() {
                 return self.project_style_root();
             }
-            let canvas = self
-                .document
+            let registry = super::resolve::Registry::read(self.document.get("bindings"))?;
+            let document = self.expanded_document(&registry)?;
+            let canvas = document
                 .get("canvas")
                 .and_then(Item::as_table_like)
                 .ok_or_else(|| invalid("a selected grid style requires a Canvas declaration"))?;

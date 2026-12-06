@@ -8,9 +8,10 @@ use crate::{
 };
 
 use super::{
+    address::Address,
     capture::Capture,
     codec::{invalid, table, Codec},
-    keys,
+    definitions, keys,
     resolve::{Registry, Resolver},
     section, source, BindingArguments, BindingInfo, BindingSource, BindingSourceInput, Bindings,
     PlotRecipeScope, Recipe, RecipeFigure, RecipeWarning, RECIPE_VERSION,
@@ -54,8 +55,9 @@ impl Recipe {
                 "a style recipe must be applied to an existing figure",
             ));
         }
-        let fields = self.document.as_table();
-        let registry = Registry::read(fields.get("bindings"))?;
+        let registry = Registry::read(self.document.get("bindings"))?;
+        let document = self.expanded_document(&registry)?;
+        let fields = document.as_table();
         registry.validate_in_memory(bindings)?;
         let mut requirements = Vec::new();
         if let Some(figure) =
@@ -178,10 +180,14 @@ impl Recipe {
                 if requirement.is_direct() && requirement.reference.binding == old {
                     let mut reference = requirement.reference.clone();
                     new.clone_into(&mut reference.binding);
-                    set_reference(&mut document, &requirement.role, reference.encode())?;
+                    let address = Address::parse(&requirement.role)?;
+                    if address.enclosing_use(self.document.as_item())?.is_none() {
+                        address.set_reference(document.as_item_mut(), reference.encode())?;
+                    }
                 }
             }
         }
+        definitions::rename_mappings(&mut document, old, new)?;
         document["bindings"] = Item::Table(registry.encode());
         self.install(document)
     }
@@ -201,7 +207,14 @@ impl Recipe {
         let mut reference = requirement.reference.clone();
         reference.selector = selector.into();
         let mut document = self.explicit_document()?;
-        set_reference(&mut document, role, reference.encode())?;
+        let address = Address::parse(role)?;
+        if let Some(owner) = address.enclosing_use(self.document.as_item())? {
+            let registry = Registry::read(self.document.get("bindings"))?;
+            let expanded = self.expanded_document(&registry)?;
+            let detached = owner.item(expanded.as_item())?.clone();
+            *owner.item_mut(document.as_item_mut())? = detached;
+        }
+        address.set_reference(document.as_item_mut(), reference.encode())?;
         self.install(document)
     }
 
@@ -212,11 +225,11 @@ impl Recipe {
                 if !requirement.is_direct() {
                     continue;
                 }
-                set_reference(
-                    &mut document,
-                    &requirement.role,
-                    requirement.reference.encode(),
-                )?;
+                let address = Address::parse(&requirement.role)?;
+                if address.enclosing_use(self.document.as_item())?.is_none() {
+                    address
+                        .set_reference(document.as_item_mut(), requirement.reference.encode())?;
+                }
             }
         }
         let registry = Registry::read(document.get("bindings"))?;
@@ -268,6 +281,7 @@ impl Recipe {
                 "plot",
                 "canvas",
                 "bindings",
+                "definitions",
                 "base",
                 "placements",
                 "composition",
@@ -291,7 +305,13 @@ impl Recipe {
             ));
         }
         let registry = Registry::read(fields.get("bindings"))?;
-        let requirements = figure_requirements(fields, &registry)?;
+        let expanded = definitions::expand(document, &registry)?;
+        let mut requirements = expanded.requirements;
+        requirements.extend(figure_requirements(
+            expanded.document.as_table(),
+            &registry,
+        )?);
+        let document = expanded.document.as_ref();
         let mut bindings: Vec<_> = registry
             .entries
             .into_iter()
@@ -317,7 +337,7 @@ impl Recipe {
             }
         }
         for requirement in requirements {
-            for name in group_bindings(document, &requirement.role)? {
+            for name in Address::parse(&requirement.role)?.group_bindings(document.as_item())? {
                 if !bindings.iter().any(|binding| binding.name == name) {
                     return Err(invalid(format!(
                         "{}: undeclared binding {name:?}",
@@ -396,7 +416,8 @@ impl Recipe {
                     if name != binding.name() {
                         let mut reference = requirement.reference.clone();
                         name.clone_into(&mut reference.binding);
-                        set_reference(&mut document, &requirement.role, reference.encode())?;
+                        Address::parse(&requirement.role)?
+                            .set_reference(document.as_item_mut(), reference.encode())?;
                     }
                 }
             }
@@ -550,6 +571,14 @@ fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
 }
 
 fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()> {
+    if let Some(library) = document
+        .get_mut("definitions")
+        .and_then(Item::as_table_like_mut)
+    {
+        for (_, definition) in library.iter_mut() {
+            rebase_content_assets(definition, base)?;
+        }
+    }
     if let Some(canvas) = document.get_mut("canvas") {
         rebase_canvas_assets(canvas, base)?;
     }
@@ -607,81 +636,6 @@ fn add_indirect_requirements(bindings: &mut [BindingInfo]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-enum RolePart<'a> {
-    Field(&'a str),
-    Index(usize),
-}
-
-// Role paths are emitted by the same declaration groups that consume them.
-// Array indices address actual declarations, not source rows or panel cells.
-fn role_parts(role: &str) -> Result<Vec<RolePart<'_>>> {
-    let mut parts = Vec::new();
-    for part in role.split('.') {
-        let mut fields = part.split('[');
-        let name = fields
-            .next()
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| invalid("empty role field"))?;
-        parts.push(RolePart::Field(name));
-        for index in fields {
-            let index = index
-                .strip_suffix(']')
-                .and_then(|index| index.parse::<usize>().ok())
-                .ok_or_else(|| invalid(format!("invalid role address {role:?}")))?;
-            parts.push(RolePart::Index(index));
-        }
-    }
-    Ok(parts)
-}
-
-fn group_bindings<'a>(document: &'a DocumentMut, role: &str) -> Result<Vec<&'a str>> {
-    let mut names = Vec::new();
-    let mut item = document.as_item();
-    let mut parts = role_parts(role)?.into_iter().peekable();
-    while let Some(part) = parts.next() {
-        let next = match part {
-            RolePart::Field(name) => {
-                let fields = item
-                    .as_table_like()
-                    .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
-                if let Some(name) = fields.get("binding").and_then(Item::as_str) {
-                    names.push(name);
-                }
-                if parts.peek().is_none() {
-                    break;
-                }
-                fields.get(name)
-            }
-            RolePart::Index(index) => item.get(index),
-        };
-        item = next.ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
-    }
-    Ok(names)
-}
-
-fn set_reference(document: &mut DocumentMut, role: &str, value: Value) -> Result<()> {
-    let mut item = document.as_item_mut();
-    let mut parts = role_parts(role)?.into_iter().peekable();
-    while let Some(part) = parts.next() {
-        let next = match part {
-            RolePart::Field(name) => {
-                let fields = item
-                    .as_table_like_mut()
-                    .ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
-                fields.remove("binding");
-                if parts.peek().is_none() {
-                    fields.insert(name, Item::Value(value));
-                    return Ok(());
-                }
-                fields.get_mut(name)
-            }
-            RolePart::Index(index) => item.get_mut(index),
-        };
-        item = next.ok_or_else(|| invalid(format!("invalid role path {role:?}")))?;
-    }
-    Err(invalid("role path does not select a data field"))
 }
 
 impl<K: crate::kind::Marker> crate::Plot<K> {

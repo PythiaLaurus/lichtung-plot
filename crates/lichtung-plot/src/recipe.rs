@@ -1,12 +1,14 @@
 //! Portable native declarations stored in versioned TOML documents.
 //! Reading and extracting declarations never prepares a rendered scene.
 
+mod address;
 mod bindings;
 pub(crate) mod capture;
 pub(crate) mod codec;
 pub(crate) mod collection;
 mod composition;
 pub(crate) mod declaration;
+mod definitions;
 mod document;
 pub(crate) mod figure;
 mod keys;

@@ -911,3 +911,28 @@ composition adopts only that part's dependencies. An unrelated missing
 file or unresolved data key cannot become an input to the selected base.
 Local asset paths in bases, nested Canvas content and ordered steps retain
 their declared path bases on writing to another directory.
+
+### Reused Native Declarations
+
+A document can declare named typed content under `definitions` and use
+it in an actual Canvas panel, composition base or placement with
+`use="..."`. A use retains its owning slot and geometry. The definition
+and use-point graph is validated even for declarations outside the
+requested operation. Unknown names and cycles are declaration errors;
+unadopted bindings and local assets are not opened.
+
+`binding_map` at a use replaces an entire logical source name simultaneously.
+All original role selectors, value names and shapes remain those of the
+native declaration. Nested uses apply each mapping once, from the
+innermost declaration outward. File-specific `key_map` is a separate
+source option. An in-memory replacement never applies that file option.
+
+`bindings()` reports actual use-point roles as well as the declared
+definition roles. `set_selector` can edit a definition, affecting its
+remaining uses, or detach an independent use and change just the
+addressed selector. `rename_binding` updates declarations, default
+source references and use-point mapping names together; it does not change
+original source keys or authored display text. Writing retains reusable
+declarations and their local path bases. Each ordinary use constructs
+its own native owner, while an intentionally shared binding is resolved
+once within one operation.
