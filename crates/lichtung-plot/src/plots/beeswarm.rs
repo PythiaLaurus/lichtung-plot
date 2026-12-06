@@ -662,9 +662,19 @@ pub(crate) fn measure(
                 let y = middle
                     .checked_add(point.offset)
                     .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
+                let mut style = row.3.point(point_style(chart, theme, rgb));
+                if let (Some(mapped), Some(val)) = (prepared.mapped.as_ref(), row.2) {
+                    if let Ok(rgba) = mapped.scale.color_rgba(Some(val)) {
+                        let scale_alpha = rgba.get_alpha();
+                        if (scale_alpha - 1.0).abs() > 0.0 {
+                            let next = (style.color.get_alpha() * scale_alpha).clamp(0.0, 1.0);
+                            style.color = style.color.with_alpha(next);
+                        }
+                    }
+                }
                 Ok((
                     Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
-                    row.3.point(point_style(chart, theme, rgb)),
+                    style,
                 ))
             }),
     )?;

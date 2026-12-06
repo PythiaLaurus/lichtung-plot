@@ -96,8 +96,16 @@ impl HeatmapData {
         self.fills[index].map(|fill| {
             let member = self.fill_alphas[index]
                 .expect("finite Heatmap cell retains original alpha membership");
-            crate::Color::from(fill)
-                .with_alpha(member.value.map_or(role_alpha, |value| value.alpha))
+            let base_alpha = member.value.map_or(role_alpha, |value| value.alpha);
+            let scale_alpha = self.cells[index]
+                .and_then(|v| self.color.scale.color_rgba(Some(v)).ok())
+                .map_or(1.0, |c| c.get_alpha());
+            let final_alpha = if (scale_alpha - 1.0).abs() == 0.0 {
+                base_alpha
+            } else {
+                (base_alpha * scale_alpha).clamp(0.0, 1.0)
+            };
+            crate::Color::from(fill).with_alpha(final_alpha)
         })
     }
 

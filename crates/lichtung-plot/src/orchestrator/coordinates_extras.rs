@@ -721,13 +721,14 @@ fn emit_secondary_axis(
     // Determine secondary value range and mapping from secondary value -> pixel coordinate.
     let (sec_range, scale_used) = match sec.kind() {
         SecondaryAxisKind::Converted(transform) => {
+            let scale_choice = opts.scale.clone();
             if let Some((sr, _)) = shared_sec {
-                (sr, AxisScale::Linear)
+                (sr, scale_choice)
             } else {
                 let a = transform.forward(base_range.0)?;
                 let b = transform.forward(base_range.1)?;
                 let pair = if a <= b { (a, b) } else { (b, a) };
-                (pair, AxisScale::Linear)
+                (pair, scale_choice)
             }
         }
         SecondaryAxisKind::Independent => {
@@ -1181,6 +1182,31 @@ fn emit_channel_guides(
                 FillStyle::new(rgb, rgb, 0.0),
             ));
         }
+        let extremes = selection.get_extremes();
+        if let Some(under) = extremes.under {
+            let cap_h = 6.0_f64;
+            let bot = cursor_y - bar_h;
+            snap.unclipped_polygons.push((
+                vec![
+                    Point2D::new(base_x, bot - 1.0),
+                    Point2D::new(base_x + bar_w, bot - 1.0),
+                    Point2D::new(base_x + 0.5 * bar_w, bot - 1.0 - cap_h),
+                ],
+                FillStyle::new(under, under, 0.0),
+            ));
+        }
+        if let Some(over) = extremes.over {
+            let cap_h = 6.0_f64;
+            let top = cursor_y;
+            snap.unclipped_polygons.push((
+                vec![
+                    Point2D::new(base_x, top + 1.0),
+                    Point2D::new(base_x + bar_w, top + 1.0),
+                    Point2D::new(base_x + 0.5 * bar_w, top + 1.0 + cap_h),
+                ],
+                FillStyle::new(over, over, 0.0),
+            ));
+        }
         let mid_v = resolved_color.invert_or_linear(0.5)?;
         let reps = vec![domain.0, mid_v, domain.1];
         let labs = format_axis_values(
@@ -1206,6 +1232,81 @@ fn emit_channel_guides(
                 0.0,
             ) {
                 snap.texts.push(placed);
+            }
+        }
+        cursor_y -= bar_h + 18.0;
+    }
+
+    // 3b. Categorical point_color guide matching first-seen AccentColors / palette order.
+    if let Some(ColorChannel::Categorical(cats)) = source.point_color_spec() {
+        let mut order: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for label in cats.iter().flatten() {
+            if seen.insert(label.to_owned()) {
+                order.push(label.to_owned());
+            }
+        }
+        if !order.is_empty() {
+            let title_text = source
+                .color_label_text()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| cats.name());
+            if !title_text.is_empty() {
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    title_text,
+                    0.85,
+                    Point2D::new(base_x, cursor_y),
+                    TextAnchor::Start,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                }
+                cursor_y -= 14.0;
+            }
+            let acc =
+                crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
+            let swatch = 8.0_f64;
+            let row_step = 13.0_f64;
+            for (idx, label) in order.iter().enumerate() {
+                let (r, g, b) = acc.color(idx)?;
+                let col = Color::rgb(r, g, b);
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "bounded categorical legend index"
+                )]
+                let cy = cursor_y - (idx as f64) * row_step;
+                let half = 0.5 * swatch;
+                snap.unclipped_polygons.push((
+                    vec![
+                        Point2D::new(base_x, cy - half),
+                        Point2D::new(base_x + swatch, cy - half),
+                        Point2D::new(base_x + swatch, cy + half),
+                        Point2D::new(base_x, cy + half),
+                    ],
+                    FillStyle::new(col, col, 0.0),
+                ));
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    label,
+                    0.8,
+                    Point2D::new(base_x + swatch + 5.0, cy),
+                    TextAnchor::Start,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                }
+            }
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "bounded categorical legend count"
+            )]
+            {
+                cursor_y -= (order.len() as f64) * row_step + 10.0;
             }
         }
     }

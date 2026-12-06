@@ -1884,6 +1884,9 @@ class Layer:
         transform: _TransformInput | None = None,
         x_axis: Literal["x", "y"] | AxisRef | None = None,
         y_axis: Literal["x", "y"] | AxisRef | None = None,
+        point_color: ColorChannel | Color | str | None = None,
+        point_size: tuple[object, SizeScale] | None = None,
+        line_width: tuple[object, WidthScale] | None = None,
         include_in_domain: bool = True,
         visible: bool = True,
     ) -> Layer: ...

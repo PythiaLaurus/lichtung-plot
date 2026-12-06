@@ -3243,14 +3243,16 @@ impl Canvas {
                 FitOutcome::Measured(probe) => probe,
                 FitOutcome::Miss(failure) => return Ok(FitOutcome::Miss(failure)),
             };
-            let measured = EdgeSpaceRequirements::measure_header(
-                probe
-                    .axes
-                    .as_ref()
-                    .ok_or_else(|| Error::Render("Canvas probe is missing measured axes".into()))?,
-                theme,
-            )
-            .map_err(crate::layout::fit::PlanError::into_error)?;
+            let Some(axes) = probe.axes.as_ref() else {
+                if probe.decoration_mode == crate::spec::DecorationMode::SelfManaged {
+                    continue;
+                }
+                return Err(Error::Render(
+                    "Canvas probe is missing measured axes".into(),
+                ));
+            };
+            let measured = EdgeSpaceRequirements::measure_header(axes, theme)
+                .map_err(crate::layout::fit::PlanError::into_error)?;
             let target = &mut requirements[index].2;
             target.left = target.left.max(measured.left);
             target.right = target.right.max(measured.right);

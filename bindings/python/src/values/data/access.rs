@@ -751,6 +751,9 @@ impl PyLayer {
         transform=None,
         x_axis=None,
         y_axis=None,
+        point_color=None,
+        point_size=None,
+        line_width=None,
         include_in_domain=true,
         visible=true,
     ))]
@@ -782,6 +785,9 @@ impl PyLayer {
         transform: Option<&Bound<'_, PyAny>>,
         x_axis: Option<&Bound<'_, PyAny>>,
         y_axis: Option<&Bound<'_, PyAny>>,
+        point_color: Option<&Bound<'_, PyAny>>,
+        point_size: Option<&Bound<'_, PyAny>>,
+        line_width: Option<&Bound<'_, PyAny>>,
         include_in_domain: bool,
         visible: bool,
     ) -> PyResult<Self> {
@@ -913,6 +919,45 @@ impl PyLayer {
         if let Some(ay) = y_axis {
             layer = layer
                 .y_axis(extract_axis_ref(ay)?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(pc) = point_color {
+            layer = layer
+                .point_color(crate::values::object_model::extract_color_channel(pc)?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(ps) = point_size {
+            let pair = ps.cast::<PyTuple>().map_err(|_| {
+                PyTypeError::new_err("Layer point_size must be a (values, SizeScale) tuple")
+            })?;
+            if pair.len() != 2 {
+                return Err(PyTypeError::new_err(
+                    "Layer point_size must be a (values, SizeScale) tuple",
+                ));
+            }
+            let vals = bind_layer_numeric(data, &pair.get_item(0)?, "point_size")?;
+            let scale = pair
+                .get_item(1)?
+                .extract::<PyRef<'_, crate::values::numeric::coords::PySizeScale>>()?;
+            layer = layer
+                .point_size(vals, scale.native.clone())
+                .map_err(crate::native_error)?;
+        }
+        if let Some(lw) = line_width {
+            let pair = lw.cast::<PyTuple>().map_err(|_| {
+                PyTypeError::new_err("Layer line_width must be a (values, WidthScale) tuple")
+            })?;
+            if pair.len() != 2 {
+                return Err(PyTypeError::new_err(
+                    "Layer line_width must be a (values, WidthScale) tuple",
+                ));
+            }
+            let vals = bind_layer_numeric(data, &pair.get_item(0)?, "line_width")?;
+            let scale = pair
+                .get_item(1)?
+                .extract::<PyRef<'_, crate::values::numeric::coords::PyWidthScale>>()?;
+            layer = layer
+                .line_width(vals, scale.native.clone())
                 .map_err(crate::native_error)?;
         }
         if !include_in_domain {

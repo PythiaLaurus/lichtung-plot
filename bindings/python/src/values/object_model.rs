@@ -297,7 +297,7 @@ fn extract_alpha_encoding(value: &Bound<'_, PyAny>) -> PyResult<core::scales::Al
     ))
 }
 
-fn extract_color_channel(value: &Bound<'_, PyAny>) -> PyResult<ColorChannel> {
+pub(crate) fn extract_color_channel(value: &Bound<'_, PyAny>) -> PyResult<ColorChannel> {
     if let Ok(ch) = value.extract::<PyRef<'_, PyColorChannel>>() {
         return Ok(ch.native.clone());
     }
