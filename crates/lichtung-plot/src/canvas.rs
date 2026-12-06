@@ -1213,7 +1213,9 @@ impl Canvas {
                             .into(),
                     )
                 })?;
-                if plot.x_axis_spec().window.is_some() {
+                if plot.x_axis_spec().window.is_some()
+                    || plot.x_axis_spec().temporal_window.is_some()
+                {
                     return Err(Error::Data(
                         format!("canvas x-range group panel {index} has explicit x limits").into(),
                     ));

@@ -65,6 +65,16 @@ const fn geometry(fields: &'static [Field]) -> Mode {
 }
 
 const XY: &[Field] = &[numeric("x", true), numeric("y", true)];
+const SCATTER_XY: &[Field] = &[
+    numeric("x", true),
+    numeric("y", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    custom("y_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+];
 const SAMPLES: &[Field] = &[numeric("values", true)];
 const DISTRIBUTION: &[Field] = &[category("category", true), numeric("value", true)];
 const CELLS: &[Field] = &[
@@ -81,22 +91,34 @@ const LINE: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
     custom("x_type", false, |_| {
-        grammar::choices(&["numeric", "category"])
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
     })
     .example(Example::Literal(r#""category""#)),
+    custom("y_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
 ];
 const TRAJECTORY: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
     custom("x_type", false, |_| {
-        grammar::choices(&["numeric", "category"])
+        grammar::choices(&["numeric", "category", "date", "instant", "duration"])
     })
     .example(Example::Literal(r#""category""#)),
+    custom("y_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
     category("group", true),
 ];
 const LINE_PATH: &[Field] = &[
     numeric("x", true),
     numeric("y", true),
+    custom("x_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    custom("y_type", false, |_| {
+        grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
     category("group", false),
 ];
 const POINT_INTERVAL: &[Field] = &[
@@ -258,7 +280,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
     use PlotKind as K;
     match kind {
         K::Scatter => vec![
-            group("xy", XY),
+            group("xy", SCATTER_XY),
             group("wide", WIDE_XY),
             group("indexed", INDEXED),
         ],

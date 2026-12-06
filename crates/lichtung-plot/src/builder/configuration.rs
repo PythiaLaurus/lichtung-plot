@@ -378,45 +378,85 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
-    /// Set explicit x-axis limits.
+    /// Set explicit strictly ascending x-axis limits (numeric, date, instant, or duration).
     #[must_use]
-    pub fn x_limits(mut self, min: f64, max: f64) -> Self
+    pub fn x_limits<B: Into<crate::coordinates::AxisBound>>(mut self, min: B, max: B) -> Self
     where
         K: crate::kind::NumericX,
     {
-        let axis = &mut self.description.payload_mut().axes[0];
-        *axis = std::mem::take(axis).limits(min, max);
+        set_axis_limits(
+            &mut self.description.payload_mut().axes[0],
+            min.into(),
+            max.into(),
+        );
         self
     }
 
-    /// Set explicit y-axis limits.
+    /// Set explicit strictly ascending y-axis limits (numeric, date, instant, or duration).
     #[must_use]
-    pub fn y_limits(mut self, min: f64, max: f64) -> Self
+    pub fn y_limits<B: Into<crate::coordinates::AxisBound>>(mut self, min: B, max: B) -> Self
     where
         K: crate::kind::NumericY,
     {
-        let axis = &mut self.description.payload_mut().axes[1];
-        *axis = std::mem::take(axis).limits(min, max);
+        set_axis_limits(
+            &mut self.description.payload_mut().axes[1],
+            min.into(),
+            max.into(),
+        );
         self
     }
 
-    /// Replace automatic x-axis ticks with caller-labeled numeric positions.
+    /// Set a pre-validated explicit x-axis window.
     #[must_use]
-    pub fn x_ticks(mut self, ticks: Vec<AxisTick>) -> Self
+    pub fn x_window(mut self, window: crate::coordinates::AxisWindow) -> Self
     where
         K: crate::kind::NumericX,
     {
-        self.description.payload_mut().axes[0].exact_ticks = Some(ticks);
+        set_axis_limits(
+            &mut self.description.payload_mut().axes[0],
+            window.lower.into(),
+            window.upper.into(),
+        );
         self
     }
 
-    /// Replace automatic y-axis ticks with caller-labeled numeric positions.
+    /// Set a pre-validated explicit y-axis window.
     #[must_use]
-    pub fn y_ticks(mut self, ticks: Vec<AxisTick>) -> Self
+    pub fn y_window(mut self, window: crate::coordinates::AxisWindow) -> Self
     where
         K: crate::kind::NumericY,
     {
-        self.description.payload_mut().axes[1].exact_ticks = Some(ticks);
+        set_axis_limits(
+            &mut self.description.payload_mut().axes[1],
+            window.lower.into(),
+            window.upper.into(),
+        );
+        self
+    }
+
+    /// Replace automatic x-axis ticks with caller-labeled numeric or temporal positions.
+    #[must_use]
+    pub fn x_ticks<P: Into<crate::coordinates::AxisValue>>(
+        mut self,
+        ticks: Vec<AxisTick<P>>,
+    ) -> Self
+    where
+        K: crate::kind::NumericX,
+    {
+        set_axis_ticks(&mut self.description.payload_mut().axes[0], ticks);
+        self
+    }
+
+    /// Replace automatic y-axis ticks with caller-labeled numeric or temporal positions.
+    #[must_use]
+    pub fn y_ticks<P: Into<crate::coordinates::AxisValue>>(
+        mut self,
+        ticks: Vec<AxisTick<P>>,
+    ) -> Self
+    where
+        K: crate::kind::NumericY,
+    {
+        set_axis_ticks(&mut self.description.payload_mut().axes[1], ticks);
         self
     }
 
@@ -462,11 +502,17 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn x_tick_generation(mut self, generation: crate::coordinates::TickGeneration) -> Self
+    pub fn x_tick_generation(
+        mut self,
+        generation: impl Into<crate::coordinates::AxisTickPolicy>,
+    ) -> Self
     where
         K: crate::kind::NumericX,
     {
-        self.description.payload_mut().axes[0].generation = generation;
+        set_axis_generation(
+            &mut self.description.payload_mut().axes[0],
+            generation.into(),
+        );
         self
     }
 
@@ -500,11 +546,17 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn y_tick_generation(mut self, generation: crate::coordinates::TickGeneration) -> Self
+    pub fn y_tick_generation(
+        mut self,
+        generation: impl Into<crate::coordinates::AxisTickPolicy>,
+    ) -> Self
     where
         K: crate::kind::NumericY,
     {
-        self.description.payload_mut().axes[1].generation = generation;
+        set_axis_generation(
+            &mut self.description.payload_mut().axes[1],
+            generation.into(),
+        );
         self
     }
 
@@ -1206,5 +1258,89 @@ impl Plot<crate::kind::Waterfall> {
     pub fn total_labels(mut self, labels: WaterfallLabels) -> Self {
         self.description.payload_mut().waterfall_labels = Some(labels);
         self
+    }
+}
+
+fn set_axis_limits(
+    axis: &mut crate::layout::AuthoredAxisSpec,
+    min: crate::coordinates::AxisBound,
+    max: crate::coordinates::AxisBound,
+) {
+    use crate::coordinates::{time::TemporalWindow, AxisValue};
+    axis.window = None;
+    axis.temporal_window = None;
+    axis.window_type_error = None;
+    match (min.0, max.0) {
+        (AxisValue::Numeric(lo), AxisValue::Numeric(hi)) => {
+            axis.window = Some(crate::layout::RawWindow::from_pair((lo, hi)));
+        }
+        (AxisValue::Date(lo), AxisValue::Date(hi)) => {
+            axis.temporal_window = Some(TemporalWindow::Date(lo, hi));
+        }
+        (AxisValue::Instant(lo), AxisValue::Instant(hi)) => {
+            axis.temporal_window = Some(TemporalWindow::Instant(lo, hi));
+        }
+        (AxisValue::Duration(lo), AxisValue::Duration(hi)) => {
+            axis.temporal_window = Some(TemporalWindow::Duration(lo, hi));
+        }
+        (lo, hi) => {
+            axis.window_type_error = Some(format!(
+                "axis limits must have matching types; got {} and {}",
+                lo.type_name(),
+                hi.type_name()
+            ));
+        }
+    }
+}
+
+fn set_axis_ticks<P: Into<crate::coordinates::AxisValue>>(
+    axis: &mut crate::layout::AuthoredAxisSpec,
+    ticks: Vec<AxisTick<P>>,
+) {
+    use crate::coordinates::{time::TemporalExactTick, AxisValue};
+    axis.exact_ticks = None;
+    axis.temporal_exact_ticks = None;
+    let converted: Vec<(AxisValue, String)> = ticks
+        .into_iter()
+        .map(|tick| (tick.position.into(), tick.label))
+        .collect();
+    if converted.is_empty() {
+        // Keep empty numeric slice so Vec::<AxisTick>::new() fails validation with empty-ticks error.
+        axis.exact_ticks = Some(Vec::new());
+        return;
+    }
+    if converted
+        .iter()
+        .all(|(pos, _)| matches!(pos, AxisValue::Numeric(_)))
+    {
+        axis.exact_ticks = Some(
+            converted
+                .into_iter()
+                .map(|(pos, label)| AxisTick::new(pos.as_numeric().expect("numeric"), label))
+                .collect(),
+        );
+    } else {
+        axis.temporal_exact_ticks = Some(
+            converted
+                .into_iter()
+                .map(|(position, label)| TemporalExactTick { position, label })
+                .collect(),
+        );
+    }
+}
+
+fn set_axis_generation(
+    axis: &mut crate::layout::AuthoredAxisSpec,
+    policy: crate::coordinates::AxisTickPolicy,
+) {
+    match policy {
+        crate::coordinates::AxisTickPolicy::Numeric(generation) => {
+            axis.generation = generation;
+            axis.time_generation = None;
+        }
+        crate::coordinates::AxisTickPolicy::Time(time) => {
+            axis.generation = crate::coordinates::TickGeneration::automatic();
+            axis.time_generation = Some(time);
+        }
     }
 }

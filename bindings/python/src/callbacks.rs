@@ -208,6 +208,69 @@ pub(crate) fn tick_function(
     Ok((native, roots))
 }
 
+pub(crate) fn time_tick_function(
+    py: Python<'_>,
+    callable: &Bound<'_, PyAny>,
+) -> PyResult<(core::coordinates::TimeTicks, CallbackRoots)> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    struct RevokeGuard(Arc<AtomicBool>);
+    impl Drop for RevokeGuard {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::Release);
+        }
+    }
+    let (target, roots) = gc::holder(py, callable)?;
+    let native = core::coordinates::TimeTicks::function(move |view| {
+        invoke(
+            &target,
+            CallbackKind::TimeTick,
+            CallbackSite::time_tick(view),
+            |py, callable| {
+                let active = Arc::new(AtomicBool::new(true));
+                let _guard = RevokeGuard(Arc::clone(&active));
+                let context = Py::new(
+                    py,
+                    crate::values::numeric::time::PyTimeTickContext::new(view, active),
+                )?;
+                let returned = callable.call1((context,))?;
+                let items = sequence_with_messages::<Py<PyAny>>(
+                    &returned,
+                    "temporal tick callback sequences must not be str",
+                    "temporal tick callback must return an indexable sequence of temporal values",
+                )?;
+                match view.domain().0 {
+                    core::coordinates::AxisValue::Date(_) => {
+                        let dates = items
+                            .iter()
+                            .map(|item| crate::values::data::temporal_date(item.bind(py)))
+                            .collect::<PyResult<Vec<_>>>()?;
+                        Ok(core::coordinates::TimeTickPositions::Dates(dates))
+                    }
+                    core::coordinates::AxisValue::Instant(_) => {
+                        let instants = items
+                            .iter()
+                            .map(|item| crate::values::data::temporal_instant(item.bind(py)))
+                            .collect::<PyResult<Vec<_>>>()?;
+                        Ok(core::coordinates::TimeTickPositions::Instants(instants))
+                    }
+                    core::coordinates::AxisValue::Duration(_) => {
+                        let durations = items
+                            .iter()
+                            .map(|item| crate::values::data::temporal_duration(item.bind(py)))
+                            .collect::<PyResult<Vec<_>>>()?;
+                        Ok(core::coordinates::TimeTickPositions::Durations(durations))
+                    }
+                    core::coordinates::AxisValue::Numeric(_) | _ => Err(PyTypeError::new_err(
+                        "temporal tick callback invoked on numeric domain",
+                    )),
+                }
+            },
+        )
+    });
+    Ok((native, roots))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
     context::register(module)

@@ -313,22 +313,28 @@ pub(crate) fn line_path(
     let (source, mut roots) = context(data)?;
     let polars = columns::polars_route(source.as_ref(), &inputs)?;
     let mut aliases = Vec::new();
-    let x = bind_role!(
-        source.as_ref(),
-        args.x,
-        &mut roots,
-        &mut aliases,
-        x,
-        numeric
-    )?;
-    let y = bind_role!(
-        source.as_ref(),
-        args.y,
-        &mut roots,
-        &mut aliases,
-        y,
-        numeric
-    )?;
+    let x = match columns::try_temporal_axis(source.as_ref(), args.x, "x", 1, &roots)? {
+        Some(temporal) => temporal,
+        None => core::data::AxisValues::Numeric(bind_role!(
+            source.as_ref(),
+            args.x,
+            &mut roots,
+            &mut aliases,
+            x,
+            numeric
+        )?),
+    };
+    let y = match columns::try_temporal_axis(source.as_ref(), args.y, "y", 1, &roots)? {
+        Some(temporal) => temporal,
+        None => core::data::AxisValues::Numeric(bind_role!(
+            source.as_ref(),
+            args.y,
+            &mut roots,
+            &mut aliases,
+            y,
+            numeric
+        )?),
+    };
     let group = group
         .map(|value| {
             bind_role!(

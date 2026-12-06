@@ -15,7 +15,10 @@ mod locale;
 mod precision;
 mod prefixes;
 mod ticks;
+pub(crate) mod time;
 mod unit;
+
+pub(crate) use time::PyTimeTicks;
 
 fn cleared() -> PyErr {
     PyRuntimeError::new_err("numeric configuration has been cleared by garbage collection")
@@ -153,5 +156,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyNumericFormat>()?;
     module.add_class::<PyTickGeneration>()?;
     module.add_class::<PyTickPositions>()?;
-    module.add_class::<PyNumericLabels>()
+    module.add_class::<PyNumericLabels>()?;
+    time::register(module)
 }

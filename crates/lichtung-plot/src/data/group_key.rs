@@ -190,6 +190,11 @@ impl GroupKeys {
                     AxisValues::Numeric(values) => values.get(row).flatten().map(RawKey::Float),
                     AxisValues::Category(values) => values.get(row).flatten().map(RawKey::from),
                     AxisValues::Keys(values) => values.get(row).flatten().cloned(),
+                    AxisValues::Date(values) => values.get(row).flatten().map(RawKey::Date),
+                    AxisValues::Instant(values) => {
+                        values.get(row).flatten().cloned().map(RawKey::Instant)
+                    }
+                    AxisValues::Duration(values) => values.get(row).flatten().map(RawKey::Duration),
                 }
                 .ok_or_else(|| {
                     crate::Error::Data(

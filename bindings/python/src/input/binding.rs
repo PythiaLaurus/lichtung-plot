@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use lichtung_plot::{
-    data::{BindingGeneration, BindingSelector, DataSourceInfo, RawKey, SourceRows},
+    data::{AxisValues, BindingGeneration, BindingSelector, DataSourceInfo, RawKey, SourceRows},
     kind, CategoryValues, NumericValues, Plot,
 };
 use lichtung_plot_ndarray as nd;
@@ -1006,7 +1006,7 @@ impl Y {
         }
     }
 
-    fn construct(&self, x: Option<NumericValues>) -> PyResult<ScatterConfig> {
+    fn construct(&self, x: Option<AxisValues>) -> PyResult<ScatterConfig> {
         super::wide::scatter_config(self, x)
     }
 
@@ -1282,10 +1282,16 @@ fn prepare_x(
     expanded: bool,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
-) -> PyResult<NumericValues> {
+) -> PyResult<AxisValues> {
+    if let Some(temporal) = super::columns::try_temporal_axis(source, value, "x", copies, roots)? {
+        return Ok(temporal);
+    }
     let scalar =
         super::columns::Scalar::prepare(source, value, Role::Numeric, "x", roots, aliases)?;
-    Ok(scalar.adopt_rows(scalar.numeric_on_route("x", copies, polars)?, expanded))
+    Ok(AxisValues::Numeric(scalar.adopt_rows(
+        scalar.numeric_on_route("x", copies, polars)?,
+        expanded,
+    )))
 }
 
 pub(super) fn defaults<K: kind::Marker>(
@@ -1314,11 +1320,15 @@ pub(super) fn defaults<K: kind::Marker>(
 
 pub(super) fn flat_native(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     use crate::values::data::{
-        access::PyAxisValues, PyCategoryValues, PyNumericValues, PyRawKeyValues,
+        access::PyAxisValues, PyCategoryValues, PyDateValues, PyDurationValues, PyNumericValues,
+        PyRawKeyValues, PyTimeValues,
     };
     if value.is_instance_of::<PyNumericValues>()
         || value.is_instance_of::<PyCategoryValues>()
         || value.is_instance_of::<PyRawKeyValues>()
+        || value.is_instance_of::<PyDateValues>()
+        || value.is_instance_of::<PyTimeValues>()
+        || value.is_instance_of::<PyDurationValues>()
         || value.is_instance_of::<PyAxisValues>()
     {
         return Ok(true);
@@ -1331,6 +1341,10 @@ pub(super) fn flat_native(value: &Bound<'_, PyAny>) -> PyResult<bool> {
         .is_some_and(super::native_sequence))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "preserves exact scatter mode validation and numeric/temporal fast paths"
+)]
 pub(crate) fn scatter(
     data: Option<&Bound<'_, PyAny>>,
     x: &Bound<'_, PyAny>,
@@ -1362,8 +1376,14 @@ pub(crate) fn scatter(
         // P1's exact extraction order and delayed alignment remain unchanged.
         let mut roots = InputRoots::default();
         let mut aliases = Vec::new();
-        let x = core_numeric(x, "x", &mut roots, &mut aliases)?;
-        let y = core_numeric(y, "y", &mut roots, &mut aliases)?;
+        let x = match super::columns::try_temporal_axis(None, x, "x", 1, &roots)? {
+            Some(axis) => axis,
+            None => AxisValues::Numeric(core_numeric(x, "x", &mut roots, &mut aliases)?),
+        };
+        let y = match super::columns::try_temporal_axis(None, y, "y", 1, &roots)? {
+            Some(axis) => axis,
+            None => AxisValues::Numeric(core_numeric(y, "y", &mut roots, &mut aliases)?),
+        };
         let hue = hue
             .filter(|hue| !hue.is_none())
             .map(|value| core_category(value, &mut roots, &mut aliases))
@@ -1398,6 +1418,39 @@ pub(crate) fn scatter(
                 || super::instance(x, "polars", "Series")?
                 || super::instance(x, "polars", "DataFrame")?));
     let mut aliases = Vec::new();
+    if !by_row_position && !numeric_only {
+        if let Some(y_temporal) =
+            super::columns::try_temporal_axis(source.as_ref(), y, "y", 1, &roots)?
+        {
+            let x_val = prepare_x(
+                source.as_ref(),
+                x,
+                polars,
+                1,
+                false,
+                &mut roots,
+                &mut aliases,
+            )?;
+            let config = Config {
+                native: Plot::scatter(x_val, y_temporal),
+                origin: Origin::Core,
+            };
+            let config = super::channels::initial_hue(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                hue,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            return Ok(Prepared {
+                config: defaults(config, &roots, aliases),
+                roots,
+            });
+        }
+    }
     let mut y = prepare_y(
         source.as_ref(),
         y,

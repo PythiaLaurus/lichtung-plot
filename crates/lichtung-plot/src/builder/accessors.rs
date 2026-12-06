@@ -69,11 +69,205 @@ impl PlotDescription {
             PlotInput::Line {
                 x: AxisValues::Keys(_),
                 ..
+            } | PlotInput::Line {
+                y: AxisValues::Keys(_),
+                ..
             } | PlotInput::Trajectory {
                 x: AxisValues::Keys(_),
                 ..
+            } | PlotInput::Trajectory {
+                y: AxisValues::Keys(_),
+                ..
+            } | PlotInput::Scatter {
+                x: AxisValues::Keys(_),
+                ..
+            } | PlotInput::Scatter {
+                y: AxisValues::Keys(_),
+                ..
+            } | PlotInput::LinePath {
+                x: AxisValues::Keys(_),
+                ..
+            } | PlotInput::LinePath {
+                y: AxisValues::Keys(_),
+                ..
             }
         )
+    }
+
+    pub(crate) fn temporal_axis_values(&self, x: bool) -> Option<&AxisValues> {
+        let axis = match (self.payload.input.as_ref(), x) {
+            (
+                PlotInput::Scatter { x, .. }
+                | PlotInput::Line { x, .. }
+                | PlotInput::Trajectory { x, .. }
+                | PlotInput::LinePath { x, .. },
+                true,
+            ) => x,
+            (
+                PlotInput::Scatter { y, .. }
+                | PlotInput::Line { y, .. }
+                | PlotInput::Trajectory { y, .. }
+                | PlotInput::LinePath { y, .. },
+                false,
+            ) => y,
+            _ => return None,
+        };
+        axis.temporal_kind().map(|_| axis)
+    }
+
+    pub(crate) fn temporal_axis_kind(
+        &self,
+        x: bool,
+    ) -> Option<crate::coordinates::time::TemporalKind> {
+        self.temporal_axis_values(x)
+            .and_then(AxisValues::temporal_kind)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates temporal axis window, exact ticks, policy and data span cohesively"
+    )]
+    pub(crate) fn prepared_temporal_axis(
+        &self,
+        side: usize,
+    ) -> Result<Option<crate::coordinates::time::PreparedTemporalAxis>, Error> {
+        use crate::coordinates::time::{PreparedTemporalAxis, TemporalKind};
+        let is_x = side == 0;
+        let axis_name = if is_x { "x-axis" } else { "y-axis" };
+        let spec = if is_x {
+            self.x_axis_spec()
+        } else {
+            self.y_axis_spec()
+        };
+        let Some(values) = self.temporal_axis_values(is_x) else {
+            if let Some(window) = &spec.temporal_window {
+                return Err(Error::Data(
+                    format!(
+                        "{axis_name}: {} limits cannot be applied to a non-temporal axis",
+                        window.kind().label()
+                    )
+                    .into(),
+                ));
+            }
+            if let Some(ticks) = &spec.temporal_exact_ticks {
+                let kind = ticks
+                    .first()
+                    .map_or("temporal", |tick| tick.position.type_name());
+                return Err(Error::Data(
+                    format!(
+                        "{axis_name}: {kind} exact ticks cannot be applied to a non-temporal axis"
+                    )
+                    .into(),
+                ));
+            }
+            if spec.time_generation.is_some() {
+                return Err(Error::Data(
+                    format!("{axis_name}: TimeTicks cannot be applied to a non-temporal axis")
+                        .into(),
+                ));
+            }
+            return Ok(None);
+        };
+        let kind = values.temporal_kind().expect("temporal axis");
+        if spec.format.is_some() {
+            return Err(Error::Data(
+                format!(
+                    "{axis_name}: NumericFormat cannot be applied to a {} axis; use TimeTicks with TimeFormat",
+                    kind.label()
+                )
+                .into(),
+            ));
+        }
+        if !spec.generation.is_automatic() {
+            return Err(Error::Data(
+                format!(
+                    "{axis_name}: numeric TickGeneration cannot be applied to a {} axis; use TimeTicks",
+                    kind.label()
+                )
+                .into(),
+            ));
+        }
+        if spec.window.is_some() {
+            return Err(Error::Data(
+                format!(
+                    "{axis_name}: numeric limits cannot be applied to a {} axis",
+                    kind.label()
+                )
+                .into(),
+            ));
+        }
+        if spec.exact_ticks.is_some() {
+            return Err(Error::Data(
+                format!(
+                    "{axis_name}: numeric exact ticks cannot be applied to a {} axis",
+                    kind.label()
+                )
+                .into(),
+            ));
+        }
+        if let Some(policy) = &spec.time_generation {
+            policy.validate_for(kind, axis_name)?;
+        }
+        let explicit_window = match &spec.temporal_window {
+            Some(window) => {
+                if window.kind() != kind {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis_name}: {} limits do not match {} axis",
+                            window.kind().label(),
+                            kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+                window.validate(axis_name)?;
+                Some(window.exact_pair())
+            }
+            None => None,
+        };
+        let (bounds, default_zone, duration_unit) = match values {
+            AxisValues::Date(dates) => {
+                let mut bounds: Option<(i128, i128)> = None;
+                for value in dates.iter().flatten() {
+                    let v = i128::from(value.days_since_epoch());
+                    bounds = Some(match bounds {
+                        None => (v, v),
+                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
+                    });
+                }
+                (bounds, None, None)
+            }
+            AxisValues::Instant(times) => {
+                let mut bounds: Option<(i128, i128)> = None;
+                for value in times.iter().flatten() {
+                    let v = value.unix_ns();
+                    bounds = Some(match bounds {
+                        None => (v, v),
+                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
+                    });
+                }
+                (bounds, Some(times.default_display_zone()), None)
+            }
+            AxisValues::Duration(durations) => {
+                let mut bounds: Option<(i128, i128)> = None;
+                for value in durations.iter().flatten() {
+                    let v = value.nanoseconds();
+                    bounds = Some(match bounds {
+                        None => (v, v),
+                        Some((lo, hi)) => (lo.min(v), hi.max(v)),
+                    });
+                }
+                (bounds, None, Some(durations.unit()))
+            }
+            _ => unreachable!("checked temporal kind"),
+        };
+        let _ = TemporalKind::Date;
+        let prepared =
+            PreparedTemporalAxis::new(kind, bounds, explicit_window, default_zone, duration_unit)?;
+        if let Some(ticks) = &spec.temporal_exact_ticks {
+            prepared.validate_exact_ticks(ticks, (prepared.lower, prepared.upper), axis_name)?;
+        }
+        Ok(Some(prepared))
     }
 
     pub(crate) fn row_count(&self) -> usize {
@@ -312,12 +506,26 @@ impl PlotDescription {
         })
     }
 
+    fn axis_column(values: &AxisValues) -> Option<DataColumn<'_>> {
+        match values {
+            AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
+            AxisValues::Category(values) => Some(DataColumn::Category(values)),
+            AxisValues::Keys(_) => None,
+            AxisValues::Date(values) => Some(DataColumn::Date(values)),
+            AxisValues::Instant(values) => Some(DataColumn::Instant(values)),
+            AxisValues::Duration(values) => Some(DataColumn::Duration(values)),
+        }
+    }
+
     fn x_data_column(&self) -> Option<DataColumn<'_>> {
         match self.payload.input.as_ref() {
+            PlotInput::Regression { x, .. } | PlotInput::Marginal { x, .. } => {
+                Some(DataColumn::Numeric(x))
+            }
             PlotInput::Scatter { x, .. }
-            | PlotInput::Regression { x, .. }
-            | PlotInput::Marginal { x, .. }
-            | PlotInput::LinePath { x, .. } => Some(DataColumn::Numeric(x)),
+            | PlotInput::Line { x, .. }
+            | PlotInput::Trajectory { x, .. }
+            | PlotInput::LinePath { x, .. } => Self::axis_column(x),
             PlotInput::Histogram { input } => input.samples_input().map(DataColumn::Numeric),
             PlotInput::Density { values } | PlotInput::Qq { values } => {
                 Some(DataColumn::Numeric(values))
@@ -326,11 +534,6 @@ impl PlotDescription {
                 Some(DataColumn::Numeric(estimate))
             }
             PlotInput::Coefficient { input, .. } => Some(DataColumn::Numeric(input.values())),
-            PlotInput::Line { x, .. } | PlotInput::Trajectory { x, .. } => match x {
-                AxisValues::Numeric(values) => Some(DataColumn::Numeric(values)),
-                AxisValues::Category(values) => Some(DataColumn::Category(values)),
-                AxisValues::Keys(_) => None,
-            },
             PlotInput::Interaction { condition, .. }
             | PlotInput::Dumbbell {
                 category: condition,
@@ -377,9 +580,10 @@ impl PlotDescription {
             PlotInput::Scatter { y, .. }
             | PlotInput::Line { y, .. }
             | PlotInput::Trajectory { y, .. }
-            | PlotInput::LinePath { y, .. }
-            | PlotInput::Regression { y, .. }
-            | PlotInput::Marginal { y, .. } => Some(DataColumn::Numeric(y)),
+            | PlotInput::LinePath { y, .. } => Self::axis_column(y),
+            PlotInput::Regression { y, .. } | PlotInput::Marginal { y, .. } => {
+                Some(DataColumn::Numeric(y))
+            }
             PlotInput::PointInterval { category, .. }
             | PlotInput::Coefficient { term: category, .. }
             | PlotInput::Forest { term: category, .. }
@@ -450,7 +654,14 @@ impl PlotDescription {
         };
         match column {
             Some(DataColumn::Category(values)) => Some(values),
-            Some(DataColumn::Numeric(_) | DataColumn::Boolean(_)) | None => None,
+            Some(
+                DataColumn::Numeric(_)
+                | DataColumn::Boolean(_)
+                | DataColumn::Date(_)
+                | DataColumn::Instant(_)
+                | DataColumn::Duration(_),
+            )
+            | None => None,
         }
     }
 
@@ -460,9 +671,11 @@ impl PlotDescription {
     )]
     pub(crate) fn aligned_columns(&self) -> Vec<DataColumn<'_>> {
         let mut columns = match self.payload.input.as_ref() {
-            PlotInput::Scatter { x, y }
-            | PlotInput::Regression { x, y }
-            | PlotInput::Marginal { x, y } => {
+            PlotInput::Scatter { x, y } => Self::axis_column(x)
+                .into_iter()
+                .chain(Self::axis_column(y))
+                .collect(),
+            PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
                 vec![DataColumn::Numeric(x), DataColumn::Numeric(y)]
             }
             PlotInput::Histogram { input } => input
@@ -488,14 +701,17 @@ impl PlotDescription {
             ],
             PlotInput::Line { y, .. } | PlotInput::Trajectory { y, .. } => {
                 let mut columns = self.x_data_column().into_iter().collect::<Vec<_>>();
-                columns.push(DataColumn::Numeric(y));
+                columns.extend(Self::axis_column(y));
                 if let PlotInput::Trajectory { group, .. } = self.payload.input.as_ref() {
                     columns.push(DataColumn::Category(group));
                 }
                 columns
             }
             PlotInput::LinePath { x, y, group } => {
-                let mut columns = vec![DataColumn::Numeric(x), DataColumn::Numeric(y)];
+                let mut columns: Vec<DataColumn<'_>> = Self::axis_column(x)
+                    .into_iter()
+                    .chain(Self::axis_column(y))
+                    .collect();
                 columns.extend(group.iter().map(DataColumn::Category));
                 columns
             }
@@ -729,10 +945,12 @@ impl PlotDescription {
             Target::XTick => {
                 Capability::NumericX.admits(kind)
                     && self.automatic_axis_category_values(kind, true).is_none()
+                    && self.temporal_axis_kind(true).is_none()
             }
             Target::YTick => {
                 Capability::NumericY.admits(kind)
                     && self.automatic_axis_category_values(kind, false).is_none()
+                    && self.temporal_axis_kind(false).is_none()
             }
             Target::ColorLabel => {
                 Capability::ContinuousColor.admits(kind) && self.color_col().is_some()
@@ -1549,7 +1767,14 @@ impl<K: crate::kind::Marker> Plot<K> {
         use crate::data::{BindingGeneration, CapturedCollection};
         let input = self.description.payload.input.as_ref();
         let values = match input {
-            PlotInput::Scatter { y, .. } | PlotInput::Line { y, .. } => y,
+            PlotInput::Scatter {
+                y: AxisValues::Numeric(y),
+                ..
+            }
+            | PlotInput::Line {
+                y: AxisValues::Numeric(y),
+                ..
+            } => y,
             PlotInput::Boxplot { value, .. } | PlotInput::Violin { value, .. } => value,
             PlotInput::Raincloud { input } => input.samples_input()?.1,
             PlotInput::Heatmap { x, y, fill }

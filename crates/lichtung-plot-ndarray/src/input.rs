@@ -419,6 +419,20 @@ pub trait AxisInput: sealed::Sealed {
         source: Option<&dyn ArraySource>,
         role: &'static str,
     ) -> BindingResult<AxisValues>;
+    #[doc(hidden)]
+    fn bind_axis_repeated(
+        self,
+        source: Option<&dyn ArraySource>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<AxisValues>
+    where
+        Self: Sized,
+    {
+        self.bind_axis(source, role)?
+            .repeat_rows(copies)
+            .map_err(|error| binding(role, error.to_string()))
+    }
 }
 impl AxisInput for usize {
     fn bind_axis(
@@ -475,15 +489,93 @@ impl AxisInput for AxisValues {
     fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
         Ok(self)
     }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(self)
+    }
 }
 impl AxisInput for NumericValues {
     fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Numeric(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Numeric(self))
     }
 }
 impl AxisInput for CategoryValues {
     fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
         Ok(AxisValues::Category(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Category(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::DateValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+}
+impl AxisInput for lichtung_plot::data::DateValues {
+    fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Date(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Date(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::TimeValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+}
+impl AxisInput for lichtung_plot::data::TimeValues {
+    fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Instant(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Instant(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::DurationValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+}
+impl AxisInput for lichtung_plot::data::DurationValues {
+    fn bind_axis(self, _: Option<&dyn ArraySource>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Duration(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&dyn ArraySource>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Duration(self))
     }
 }
 

@@ -607,6 +607,7 @@ pub(crate) fn prepare_axes(
         base_provenance: layout::RangeProvenance::Automatic,
         categories: None,
         projected_exact_positions: None,
+        temporal: None,
         label: std::sync::OnceLock::from(label),
     };
     let mut diagonal_density = Vec::new();

@@ -72,7 +72,7 @@ records!(PointInterval, new, from_data, estimates_input,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
     Plot::point_interval(category, estimate, Bounds::new(lower, upper)));
 records!(Trajectory, new, from_data, coordinates,
-    (x: AxisInput => bind_axis, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
+    (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));
 records!(Trajectory, new_numeric_x, from_data_numeric_x, numeric_coordinates,
     (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
@@ -81,10 +81,10 @@ records!(Trajectory, new_categorical_x, from_data_categorical_x, category_coordi
     (x: CategoryInput => bind_category, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));
 records!(LinePath, new, from_data, coordinates,
-    (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric), (),
+    (x: AxisInput => bind_axis, y: AxisInput => bind_axis), (),
     Plot::line_path(x, y));
 records!(LinePath, grouped, grouped_from_data, grouped_coordinates,
-    (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
+    (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::line_path_grouped(x, y, group));
 records!(Interaction, new, from_data, estimates_input,
     (condition: CategoryInput => bind_category, estimate: NumericInput => bind_numeric, group: CategoryInput => bind_category,

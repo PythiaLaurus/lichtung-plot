@@ -631,19 +631,45 @@ pub trait AxisInput: sealed::Sealed {
     #[doc(hidden)]
     fn bind_axis(self, source: Option<&DataFrame>, role: &'static str)
         -> BindingResult<AxisValues>;
+    #[doc(hidden)]
+    fn bind_axis_repeated(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+        copies: usize,
+    ) -> BindingResult<AxisValues>
+    where
+        Self: Sized,
+    {
+        self.bind_axis(source, role)?
+            .repeat_rows(copies)
+            .map_err(|error| binding(role, error.to_string()))
+    }
 }
 
 impl AxisInput for &Column {
-    fn bind_axis(self, source: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
+    fn bind_axis(
+        self,
+        source: Option<&DataFrame>,
+        role: &'static str,
+    ) -> BindingResult<AxisValues> {
         match self.dtype() {
             DataType::String | DataType::Categorical(..) | DataType::Enum(..) => {
-                self.bind_category(source, "x").map(AxisValues::Category)
+                self.bind_category(source, role).map(AxisValues::Category)
+            }
+            DataType::Date => bind_polars_date(self, role).map(AxisValues::Date),
+            DataType::Datetime(unit, tz) => {
+                bind_polars_datetime(self, *unit, tz.as_ref().map(|z| z.as_str()), role)
+                    .map(AxisValues::Instant)
+            }
+            DataType::Duration(unit) => {
+                bind_polars_duration(self, *unit, role).map(AxisValues::Duration)
             }
             DataType::Null => Err(binding(
-                "x",
+                role,
                 "Null dtype is ambiguous; use an explicit numeric-x or categorical-x constructor",
             )),
-            _ => self.bind_numeric(source, "x").map(AxisValues::Numeric),
+            _ => self.bind_numeric(source, role).map(AxisValues::Numeric),
         }
     }
 }
@@ -678,9 +704,25 @@ impl AxisInput for AxisValues {
     fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
         Ok(self)
     }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(self)
+    }
 }
 impl AxisInput for NumericValues {
     fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Numeric(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
         Ok(AxisValues::Numeric(self))
     }
 }
@@ -688,6 +730,193 @@ impl AxisInput for CategoryValues {
     fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
         Ok(AxisValues::Category(self))
     }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Category(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::DateValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+}
+impl AxisInput for lichtung_plot::data::DateValues {
+    fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Date(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Date(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::TimeValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+}
+impl AxisInput for lichtung_plot::data::TimeValues {
+    fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Instant(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Instant(self))
+    }
+}
+impl sealed::Sealed for lichtung_plot::data::DurationValues {
+    fn native_slots(&self) -> bool {
+        true
+    }
+}
+impl AxisInput for lichtung_plot::data::DurationValues {
+    fn bind_axis(self, _: Option<&DataFrame>, _: &'static str) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Duration(self))
+    }
+    fn bind_axis_repeated(
+        self,
+        _: Option<&DataFrame>,
+        _: &'static str,
+        _: usize,
+    ) -> BindingResult<AxisValues> {
+        Ok(AxisValues::Duration(self))
+    }
+}
+
+fn bind_polars_date(
+    column: &Column,
+    role: &'static str,
+) -> BindingResult<lichtung_plot::data::DateValues> {
+    let chunked = column
+        .date()
+        .map_err(|error| binding(role, error.to_string()))?;
+    let mut out = Vec::with_capacity(chunked.len());
+    for (index, value) in chunked.physical().iter().enumerate() {
+        let date = value
+            .map(|days| {
+                lichtung_plot::data::Date::from_days_since_epoch(i64::from(days))
+                    .map_err(|error| binding(role, format!("row {index}: {error}")))
+            })
+            .transpose()?;
+        out.push(date);
+    }
+    lichtung_plot::data::DateValues::nullable(column.name().as_str(), out)
+        .map_err(|error| binding(role, error.to_string()))
+}
+
+fn parse_polars_tz(raw: &str, role: &'static str) -> BindingResult<lichtung_plot::data::TimeZone> {
+    if raw == "UTC" || raw == "Etc/UTC" {
+        return Ok(lichtung_plot::data::TimeZone::Iana(raw.to_owned()));
+    }
+    if let Some(rest) = raw.strip_prefix('+').or_else(|| raw.strip_prefix('-')) {
+        let sign = if raw.starts_with('-') { -1 } else { 1 };
+        let parts: Vec<&str> = rest.split(':').collect();
+        if parts.len() == 2 || parts.len() == 3 {
+            if let (Ok(h), Ok(m)) = (parts[0].parse::<i32>(), parts[1].parse::<i32>()) {
+                let s = if parts.len() == 3 {
+                    parts[2].parse::<i32>().unwrap_or(-1)
+                } else {
+                    0
+                };
+                if (0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&s) {
+                    return lichtung_plot::data::TimeZone::fixed_offset(
+                        sign * (h * 3600 + m * 60 + s),
+                    )
+                    .map_err(|error| binding(role, error.to_string()));
+                }
+            }
+        }
+    }
+    lichtung_plot::data::TimeZone::iana(raw).map_err(|error| binding(role, error.to_string()))
+}
+
+fn bind_polars_datetime(
+    column: &Column,
+    unit: polars_core::prelude::TimeUnit,
+    tz: Option<&str>,
+    role: &'static str,
+) -> BindingResult<lichtung_plot::data::TimeValues> {
+    let Some(tz_name) = tz else {
+        return Err(binding(
+            role,
+            format!(
+                "column {:?} has naive Datetime dtype without a timezone; supply an explicit timezone via TimeValues::local or use a timezone-aware Polars Datetime",
+                column.name()
+            ),
+        ));
+    };
+    let zone = parse_polars_tz(tz_name, role)?;
+    let multiplier: i128 = match unit {
+        polars_core::prelude::TimeUnit::Nanoseconds => 1,
+        polars_core::prelude::TimeUnit::Microseconds => 1_000,
+        polars_core::prelude::TimeUnit::Milliseconds => 1_000_000,
+    };
+    let chunked = column
+        .datetime()
+        .map_err(|error| binding(role, error.to_string()))?;
+    let mut out = Vec::with_capacity(chunked.len());
+    for (index, value) in chunked.physical().iter().enumerate() {
+        let instant = value
+            .map(|raw| {
+                let ns = i128::from(raw)
+                    .checked_mul(multiplier)
+                    .ok_or_else(|| binding(role, format!("row {index}: timestamp overflow")))?;
+                lichtung_plot::data::Timestamp::from_unix_ns(ns)
+                    .and_then(|ts| ts.with_zone(Some(zone.clone())))
+                    .map_err(|error| binding(role, format!("row {index}: {error}")))
+            })
+            .transpose()?;
+        out.push(instant);
+    }
+    lichtung_plot::data::TimeValues::nullable(column.name().as_str(), out)
+        .map_err(|error| binding(role, error.to_string()))
+}
+
+fn bind_polars_duration(
+    column: &Column,
+    unit: polars_core::prelude::TimeUnit,
+    role: &'static str,
+) -> BindingResult<lichtung_plot::data::DurationValues> {
+    let (native_unit, multiplier) = match unit {
+        polars_core::prelude::TimeUnit::Nanoseconds => {
+            (lichtung_plot::data::DurationUnit::Nanosecond, 1_i128)
+        }
+        polars_core::prelude::TimeUnit::Microseconds => {
+            (lichtung_plot::data::DurationUnit::Microsecond, 1_000_i128)
+        }
+        polars_core::prelude::TimeUnit::Milliseconds => (
+            lichtung_plot::data::DurationUnit::Millisecond,
+            1_000_000_i128,
+        ),
+    };
+    let chunked = column
+        .duration()
+        .map_err(|error| binding(role, error.to_string()))?;
+    let mut out = Vec::with_capacity(chunked.len());
+    for (index, value) in chunked.physical().iter().enumerate() {
+        let duration = value
+            .map(|raw| {
+                i128::from(raw)
+                    .checked_mul(multiplier)
+                    .map(lichtung_plot::data::Duration::from_nanos)
+                    .ok_or_else(|| binding(role, format!("row {index}: duration overflow")))
+            })
+            .transpose()?;
+        out.push(duration);
+    }
+    lichtung_plot::data::DurationValues::nullable(column.name().as_str(), native_unit, out)
+        .map_err(|error| binding(role, error.to_string()))
 }
 
 /// Ordered columns for a rectangular heatmap or scatter matrix.

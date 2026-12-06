@@ -131,7 +131,10 @@ fn axis_permissions(kind: PlotKind, index: usize) -> [(bool, &'static [&'static 
     let numeric = [Cap::NumericX, Cap::NumericY][index].admits(kind);
     let categorical = [Cap::CategoricalX, Cap::CategoricalY][index].admits(kind);
     [
-        (numeric, &["window", "ticks", "generation", "format"]),
+        (
+            numeric,
+            &["window", "ticks", "generation", "time_generation", "format"],
+        ),
         (categorical, &["category_labels"]),
     ]
 }

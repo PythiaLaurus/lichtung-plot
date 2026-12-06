@@ -12,6 +12,10 @@ use crate::spec::{
 };
 
 impl PlotDescription {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single preflight validation sequence across plot configuration"
+    )]
     pub(crate) fn validate_configuration(&self, kind: PlotKind) -> Result<(), Error> {
         self.validate_display_text()?;
         self.x_axis_spec().validate("x-axis")?;
@@ -56,6 +60,40 @@ impl PlotDescription {
             ));
         }
         self.validate_value_alignment()?;
+        self.prepared_temporal_axis(0)?;
+        self.prepared_temporal_axis(1)?;
+        if matches!(
+            kind,
+            PlotKind::Scatter | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+        ) {
+            if let Some(crate::data::DataColumn::Category(values)) =
+                self.y_col().and_then(|col| self.data_column(col))
+            {
+                return Err(Error::Data(
+                    format!(
+                        "{kind:?}: y-axis value {:?} must be numeric or temporal, not categorical",
+                        values.name()
+                    )
+                    .into(),
+                ));
+            }
+            if matches!(
+                kind,
+                PlotKind::Scatter | PlotKind::LinePath | PlotKind::Line
+            ) {
+                if let Some(crate::data::DataColumn::Category(values)) =
+                    self.x_col().and_then(|col| self.data_column(col))
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "{kind:?}: x-axis value {:?} must be numeric or temporal, not categorical",
+                            values.name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
         if kind == PlotKind::Trajectory && self.automatic_axis_category_values(kind, true).is_some()
         {
             let condition = self
@@ -306,6 +344,9 @@ impl PlotDescription {
                     crate::data::DataColumn::Numeric(values) => values.field_key(),
                     crate::data::DataColumn::Category(values) => values.field_key(),
                     crate::data::DataColumn::Boolean(values) => values.field_key(),
+                    crate::data::DataColumn::Date(_)
+                    | crate::data::DataColumn::Instant(_)
+                    | crate::data::DataColumn::Duration(_) => None,
                 };
                 return Err(mismatch(
                     values.len(),
@@ -791,7 +832,7 @@ impl PlotDescription {
             .map_err(|error| {
                 Error::Data(format!("trajectory: column {x_column:?}: {error}").into())
             })?;
-        if source.is_numeric() {
+        if source.is_numeric() || source.is_temporal() {
             return Ok(());
         }
         if self.x_axis_spec().window.is_some() {
@@ -812,11 +853,11 @@ impl PlotDescription {
             .map_err(|error| {
                 Error::Data(format!("line path: column {x_column:?}: {error}").into())
             })?;
-        if source.is_numeric() {
+        if source.is_numeric() || source.is_temporal() {
             Ok(())
         } else {
             Err(Error::Data(
-                "line path: x must be numeric so source-ordered path geometry remains explicit"
+                "line path: x must be numeric or temporal so source-ordered path geometry remains explicit"
                     .into(),
             ))
         }

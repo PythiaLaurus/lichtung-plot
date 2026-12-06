@@ -345,7 +345,9 @@ pub(crate) fn category(value: &Bound<'_, PyAny>, role: &str) -> PyResult<Categor
     CategoryValues::nullable(role, values).map_err(crate::native_error)
 }
 
-pub(crate) fn ticks(value: &Bound<'_, PyAny>) -> PyResult<Vec<AxisTick>> {
+pub(crate) fn ticks(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Vec<AxisTick<lichtung_plot::coordinates::AxisValue>>> {
     entries(value, "ticks")?
         .into_iter()
         .map(|entry| {
@@ -355,16 +357,9 @@ pub(crate) fn ticks(value: &Bound<'_, PyAny>) -> PyResult<Vec<AxisTick>> {
                     "each exact tick must be a (position, label) tuple",
                 ));
             }
-            let position = pair.get_item(0)?;
-            if position.is_instance_of::<PyBool>()
-                || !(position.is_instance_of::<PyInt>() || position.is_instance_of::<PyFloat>())
-            {
-                return Err(PyTypeError::new_err(
-                    "an exact tick position must be numeric",
-                ));
-            }
+            let position = crate::values::data::capture_axis_value(&pair.get_item(0)?)?;
             Ok(AxisTick::new(
-                position.extract::<f64>()?,
+                position,
                 pair.get_item(1)?.extract::<String>()?,
             ))
         })

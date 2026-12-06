@@ -374,6 +374,22 @@ pub(crate) fn horizontal_gutter_preference(
             for label in &probe.labels {
                 include_label(label)?;
             }
+        } else if let Some(temporal) = base.source.temporal.as_ref() {
+            let policy = base
+                .authored()
+                .and_then(|spec| spec.time_generation.as_ref());
+            if let Some(exact) = base
+                .authored()
+                .and_then(|spec| spec.temporal_exact_ticks.as_deref())
+            {
+                for tick in exact {
+                    include_label(&tick.label)?;
+                }
+            } else {
+                for label in temporal.probe_labels(policy)? {
+                    include_label(&label)?;
+                }
+            }
         } else if !base.empty_numeric_source(
             registered.expect("prepared axis occurrence").raw_windows()[1]
                 .map(|window| window.pair()),

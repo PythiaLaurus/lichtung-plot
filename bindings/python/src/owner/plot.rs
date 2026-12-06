@@ -18,7 +18,7 @@ use crate::input::{
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
 use crate::output::PyOutput;
-use crate::values::numeric::{PyNumericFormat, PyTickGeneration};
+use crate::values::numeric::{PyNumericFormat, PyTickGeneration, PyTimeTicks};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
     PyHistogramGeometry, PyInteractionStyle, PyLabels, PyRaincloudGeometry,
@@ -1731,9 +1731,11 @@ owner_api! {
 
     fn x_limits(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] minimum: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: f64,
+        minimum: &Bound<'_, PyAny>,
+        maximum: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        let minimum = values::data::capture_axis_value(minimum)?;
+        let maximum = values::data::capture_axis_value(maximum)?;
         Self::update(slf, |native| {
             map_capability!(NumericX, native, plot => plot.x_limits(minimum, maximum))
         })
@@ -1741,9 +1743,11 @@ owner_api! {
 
     fn y_limits(
         slf: &Bound<'_, Self>,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] minimum: f64,
-        #[pyo3(from_py_with = crate::input::numeric_argument)] maximum: f64,
+        minimum: &Bound<'_, PyAny>,
+        maximum: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
+        let minimum = values::data::capture_axis_value(minimum)?;
+        let maximum = values::data::capture_axis_value(maximum)?;
         Self::update(slf, |native| {
             map_capability!(NumericY, native, plot => plot.y_limits(minimum, maximum))
         })

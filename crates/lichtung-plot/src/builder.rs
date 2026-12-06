@@ -524,10 +524,19 @@ impl Plot<crate::kind::Any> {
         }
     }
 
-    /// Construct a scatter plot.
+    /// Construct a scatter plot accepting numeric or exact temporal axes.
     #[must_use]
-    pub fn scatter(x: NumericValues, y: NumericValues) -> Plot<crate::kind::Scatter> {
-        Self::new(PlotInput::Scatter { x, y }, PlotKind::Scatter)
+    pub fn scatter(
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
+    ) -> Plot<crate::kind::Scatter> {
+        Self::new(
+            PlotInput::Scatter {
+                x: x.into(),
+                y: y.into(),
+            },
+            PlotKind::Scatter,
+        )
     }
 
     /// Construct a histogram.
@@ -565,13 +574,13 @@ impl Plot<crate::kind::Any> {
         )
     }
 
-    /// Construct an ordered line plot.
+    /// Construct an ordered line plot accepting numeric or exact temporal axes.
     #[must_use]
-    pub fn line(x: NumericValues, y: NumericValues) -> Plot<crate::kind::Line> {
+    pub fn line(x: impl Into<AxisValues>, y: impl Into<AxisValues>) -> Plot<crate::kind::Line> {
         Self::new(
             PlotInput::Line {
-                x: AxisValues::Numeric(x),
-                y,
+                x: x.into(),
+                y: y.into(),
             },
             PlotKind::Line,
         )
@@ -581,39 +590,46 @@ impl Plot<crate::kind::Any> {
     #[must_use]
     pub fn trajectory(
         x: impl Into<AxisValues>,
-        y: NumericValues,
+        y: impl Into<AxisValues>,
         group: CategoryValues,
     ) -> Plot<crate::kind::Trajectory> {
         Self::new(
             PlotInput::Trajectory {
                 x: x.into(),
-                y,
+                y: y.into(),
                 group,
             },
             PlotKind::Trajectory,
         )
     }
 
-    /// Construct a single numeric path in source-row order, with no group key.
+    /// Construct a single path in source-row order, with no group key.
     #[must_use]
-    pub fn line_path(x: NumericValues, y: NumericValues) -> Plot<crate::kind::LinePath> {
+    pub fn line_path(
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
+    ) -> Plot<crate::kind::LinePath> {
         Self::new(
-            PlotInput::LinePath { x, y, group: None },
+            PlotInput::LinePath {
+                x: x.into(),
+                y: y.into(),
+                group: None,
+            },
             PlotKind::LinePath,
         )
     }
 
-    /// Construct separately connected numeric paths using explicit group keys.
+    /// Construct separately connected paths using explicit group keys.
     #[must_use]
     pub fn line_path_grouped(
-        x: NumericValues,
-        y: NumericValues,
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(
             PlotInput::LinePath {
-                x,
-                y,
+                x: x.into(),
+                y: y.into(),
                 group: Some(group),
             },
             PlotKind::LinePath,

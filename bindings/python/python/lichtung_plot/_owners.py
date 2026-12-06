@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date as _date, datetime as _datetime, timedelta as _timedelta
 from os import PathLike
 from typing import (
     TYPE_CHECKING,
@@ -59,6 +60,7 @@ from ._native import (
     TextTheme,
     Theme,
     TickGeneration,
+    TimeTicks,
 )
 
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
@@ -118,7 +120,25 @@ if TYPE_CHECKING:
     # Bare str/int are shorthand. Complete keys use col[Hashable]; a structural
     # index protocol would also admit tables with dynamic __getattr__.
     _SingleColumn: TypeAlias = str | int | _np.integer[Any] | ColumnSelector
-    _NumericInput: TypeAlias = _NativeNumericColumn | _Array | _Series | _SingleColumn | _native.NumericValues | _native.AxisValues
+    _NativeTemporalColumn: TypeAlias = (
+        list[_date]
+        | list[_date | None]
+        | tuple[_date | None, ...]
+        | list[_datetime]
+        | list[_datetime | None]
+        | tuple[_datetime | None, ...]
+        | list[_native.Timestamp]
+        | list[_native.Timestamp | None]
+        | tuple[_native.Timestamp | None, ...]
+        | list[_timedelta]
+        | list[_timedelta | None]
+        | tuple[_timedelta | None, ...]
+        | list[_native.Duration]
+        | list[_native.Duration | None]
+        | tuple[_native.Duration | None, ...]
+    )
+    _TemporalValues: TypeAlias = _native.DateValues | _native.TimeValues | _native.DurationValues
+    _NumericInput: TypeAlias = _NativeNumericColumn | _NativeTemporalColumn | _Array | _Series | _SingleColumn | _native.NumericValues | _TemporalValues | _native.AxisValues
     _NumericRectangle: TypeAlias = (
         _NativeNumericRectangle | _Array | _Table | ColumnsSelector
     )
@@ -157,7 +177,8 @@ if TYPE_CHECKING:
     _M = TypeVar("_M", bound=tuple[str, _ResultMark])
     _ResultMapping: TypeAlias = Mapping[str, _ResultMark] | list[_M] | tuple[_M, ...]
 
-ExactTicks: TypeAlias = list[tuple[float, str]] | tuple[tuple[float, str], ...]
+AxisValueInput: TypeAlias = float | _date | _datetime | _native.Timestamp | _timedelta | _native.Duration
+ExactTicks: TypeAlias = list[tuple[AxisValueInput, str]] | tuple[tuple[AxisValueInput, str], ...]
 PathInput: TypeAlias = str | bytes | PathLike[str] | PathLike[bytes]
 TextInput: TypeAlias = str | Text
 LegendPosition: TypeAlias = (
@@ -633,7 +654,7 @@ class Plot(_Handle):
 class _NumericX(_Handle):
     __slots__ = ()
 
-    def x_limits(self: _H, minimum: float, maximum: float) -> _H:
+    def x_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
         self._owner.x_limits(minimum, maximum)
         return self
 
@@ -645,7 +666,7 @@ class _NumericX(_Handle):
         self._owner.x_tick_format(format)
         return self
 
-    def x_tick_generation(self: _H, generation: TickGeneration) -> _H:
+    def x_tick_generation(self: _H, generation: TickGeneration | TimeTicks) -> _H:
         self._owner.x_tick_generation(generation)
         return self
 
@@ -653,7 +674,7 @@ class _NumericX(_Handle):
 class _NumericY(_Handle):
     __slots__ = ()
 
-    def y_limits(self: _H, minimum: float, maximum: float) -> _H:
+    def y_limits(self: _H, minimum: AxisValueInput, maximum: AxisValueInput) -> _H:
         self._owner.y_limits(minimum, maximum)
         return self
 
@@ -665,7 +686,7 @@ class _NumericY(_Handle):
         self._owner.y_tick_format(format)
         return self
 
-    def y_tick_generation(self: _H, generation: TickGeneration) -> _H:
+    def y_tick_generation(self: _H, generation: TickGeneration | TimeTicks) -> _H:
         self._owner.y_tick_generation(generation)
         return self
 

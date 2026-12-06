@@ -512,12 +512,449 @@ pub(super) fn literal(value: &Bound<'_, PyAny>, role: &str) -> PyResult<f64> {
 
 /// Axis classification uses dtype/elements before the one selected native
 /// protocol. In particular a Null import must not turn into numeric F64 scratch.
+#[expect(
+    clippy::too_many_lines,
+    reason = "single temporal admission dispatcher across native, polars, pandas, numpy and Python sequences"
+)]
+pub(super) fn try_temporal_axis(
+    source: Option<&Source<'_>>,
+    value: &Bound<'_, PyAny>,
+    role: &'static str,
+    copies: usize,
+    roots: &InputRoots,
+) -> PyResult<Option<AxisValues>> {
+    use crate::values::data::{
+        access::PyAxisValues, capture_key, temporal_date, temporal_duration, temporal_instant,
+        PyDateValues, PyDurationValues, PyTimeValues,
+    };
+    use lichtung_plot::data::{
+        Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues, TimeZone, Timestamp,
+    };
+
+    let finish = |axis: AxisValues| -> PyResult<Option<AxisValues>> {
+        axis.repeat_rows(copies)
+            .map(Some)
+            .map_err(crate::native_error)
+    };
+
+    if let Ok(values) = value.extract::<PyRef<'_, PyDateValues>>() {
+        return finish(AxisValues::Date(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyTimeValues>>() {
+        return finish(AxisValues::Instant(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyDurationValues>>() {
+        return finish(AxisValues::Duration(values.native.clone()));
+    }
+    if let Ok(values) = value.extract::<PyRef<'_, PyAxisValues>>() {
+        if values.native.get_date().is_some()
+            || values.native.get_instant().is_some()
+            || values.native.get_duration().is_some()
+        {
+            return finish(values.native.clone());
+        }
+        return Ok(None);
+    }
+
+    let selected = source
+        .map(|source| source.resolve(value))
+        .transpose()?
+        .flatten();
+    if let Some(selected) = &selected {
+        if selected.collection {
+            return Ok(None);
+        }
+        let py = value.py();
+        if let Some(Source::Polars { .. }) = source {
+            if let Some(frame) = roots.source.as_ref() {
+                let series = frame
+                    .bind(py)
+                    .call_method1("to_series", (selected.indices[0],))?;
+                if let Some(axis) = try_polars_temporal_series(&series, role)? {
+                    return finish(axis);
+                }
+            }
+            return Ok(None);
+        }
+        if let Some(Source::Pandas(_)) = source {
+            if let Some(frame) = roots.source.as_ref() {
+                let slice_all = pyo3::types::PySlice::new(py, 0, isize::MAX, 1);
+                let series = frame
+                    .bind(py)
+                    .getattr("iloc")?
+                    .get_item((slice_all, selected.indices[0]))?;
+                if let Some(axis) = try_pandas_temporal_series(&series, role)? {
+                    return finish(axis);
+                }
+            }
+            return Ok(None);
+        }
+        return Ok(None);
+    }
+
+    if super::instance(value, "polars", "Series")? {
+        if let Some(axis) = try_polars_temporal_series(value, role)? {
+            return finish(axis);
+        }
+        return Ok(None);
+    }
+    if super::instance(value, "pandas", "Series")? {
+        if let Some(axis) = try_pandas_temporal_series(value, role)? {
+            return finish(axis);
+        }
+        return Ok(None);
+    }
+    if super::instance(value, "numpy", "ndarray")? {
+        let dtype = value.getattr("dtype")?;
+        let kind = dtype.getattr("kind")?.extract::<String>()?;
+        if kind == "M" {
+            return Err(PyTypeError::new_err(format!(
+                "{role}: NumPy datetime64 lacks timezone information; use DateValues or TimeValues with an explicit timezone"
+            )));
+        }
+        if kind == "m" {
+            let py = value.py();
+            let np = PyModule::import(py, "numpy")?;
+            let info = np.call_method1("datetime_data", (&dtype,))?;
+            let unit_str: String = info.get_item(0)?.extract()?;
+            let step: i128 = info.get_item(1)?.extract()?;
+            let (unit, mult): (DurationUnit, i128) = match unit_str.as_str() {
+                "ns" => (DurationUnit::Nanosecond, 1),
+                "us" => (DurationUnit::Microsecond, 1_000),
+                "ms" => (DurationUnit::Millisecond, 1_000_000),
+                "s" => (DurationUnit::Second, 1_000_000_000),
+                "m" => (DurationUnit::Minute, 60_000_000_000),
+                "h" => (DurationUnit::Hour, 3_600_000_000_000),
+                "D" => (DurationUnit::Day, 86_400_000_000_000),
+                "W" => (DurationUnit::Week, 604_800_000_000_000),
+                _ => {
+                    return Err(PyTypeError::new_err(format!(
+                        "{role}: unsupported NumPy timedelta64 unit {unit_str:?}"
+                    )));
+                }
+            };
+            let ndim: usize = value.getattr("ndim")?.extract()?;
+            if ndim != 1 {
+                return Err(PyTypeError::new_err(format!(
+                    "{role}: timedelta64 array must be 1D"
+                )));
+            }
+            let ints: Vec<i64> = value
+                .call_method1("view", ("int64",))?
+                .call_method0("tolist")?
+                .extract()?;
+            let mut out = Vec::with_capacity(ints.len());
+            for raw in ints {
+                if raw == i64::MIN {
+                    out.push(None);
+                } else {
+                    let ns = i128::from(raw)
+                        .checked_mul(step)
+                        .and_then(|v| v.checked_mul(mult))
+                        .ok_or_else(|| crate::data_error("timedelta64 duration overflow"))?;
+                    out.push(Some(Duration::from_nanos(ns)));
+                }
+            }
+            return finish(AxisValues::Duration(
+                DurationValues::nullable(role, unit, out).map_err(crate::native_error)?,
+            ));
+        }
+        return Ok(None);
+    }
+
+    if super::native_sequence(value) {
+        let entries = super::entries(value, role)?;
+        let Some(first) = entries.iter().find(|entry| !entry.is_none()) else {
+            return Ok(None);
+        };
+        let is_date;
+        let is_instant;
+        let is_duration;
+        match capture_key(first)? {
+            RawKey::Date(_) => {
+                is_date = true;
+                is_instant = false;
+                is_duration = false;
+            }
+            RawKey::Instant(_) => {
+                is_date = false;
+                is_instant = true;
+                is_duration = false;
+            }
+            RawKey::Duration(_) => {
+                is_date = false;
+                is_instant = false;
+                is_duration = true;
+            }
+            RawKey::LocalTimestamp(_) => {
+                return Err(PyTypeError::new_err(format!(
+                    "{role}: naive datetime without timezone cannot be plotted as an instant; attach a timezone or use TimeValues.local"
+                )));
+            }
+            _ => return Ok(None),
+        }
+        if is_date {
+            let values = entries
+                .iter()
+                .map(|entry| {
+                    if entry.is_none() {
+                        Ok(None)
+                    } else {
+                        temporal_date(entry).map(Some)
+                    }
+                })
+                .collect::<PyResult<Vec<Option<Date>>>>()?;
+            return finish(AxisValues::Date(
+                DateValues::nullable(role, values).map_err(crate::native_error)?,
+            ));
+        }
+        if is_instant {
+            let values = entries
+                .iter()
+                .map(|entry| {
+                    if entry.is_none() {
+                        Ok(None)
+                    } else {
+                        temporal_instant(entry).map(Some)
+                    }
+                })
+                .collect::<PyResult<Vec<Option<Timestamp>>>>()?;
+            return finish(AxisValues::Instant(
+                TimeValues::nullable(role, values).map_err(crate::native_error)?,
+            ));
+        }
+        if is_duration {
+            let values = entries
+                .iter()
+                .map(|entry| {
+                    if entry.is_none() {
+                        Ok(None)
+                    } else {
+                        temporal_duration(entry).map(Some)
+                    }
+                })
+                .collect::<PyResult<Vec<Option<Duration>>>>()?;
+            let _ = TimeZone::utc();
+            return finish(AxisValues::Duration(
+                DurationValues::nullable(role, DurationUnit::Nanosecond, values)
+                    .map_err(crate::native_error)?,
+            ));
+        }
+    }
+    Ok(None)
+}
+
+fn parse_tz_name(raw: &str) -> PyResult<lichtung_plot::data::TimeZone> {
+    use lichtung_plot::data::TimeZone;
+    if raw == "UTC" || raw == "Etc/UTC" {
+        return Ok(TimeZone::Iana(raw.to_owned()));
+    }
+    if let Some(rest) = raw.strip_prefix('+').or_else(|| raw.strip_prefix('-')) {
+        let sign = if raw.starts_with('-') { -1 } else { 1 };
+        let parts: Vec<&str> = rest.split(':').collect();
+        if (parts.len() == 2 || parts.len() == 3)
+            && parts[0].parse::<i32>().is_ok()
+            && parts[1].parse::<i32>().is_ok()
+        {
+            let h = parts[0].parse::<i32>().unwrap_or(0);
+            let m = parts[1].parse::<i32>().unwrap_or(0);
+            let s = if parts.len() == 3 {
+                parts[2].parse::<i32>().unwrap_or(-1)
+            } else {
+                0
+            };
+            if (0..24).contains(&h) && (0..60).contains(&m) && (0..60).contains(&s) {
+                return TimeZone::fixed_offset(sign * (h * 3600 + m * 60 + s))
+                    .map_err(crate::native_error);
+            }
+        }
+    }
+    TimeZone::iana(raw).map_err(crate::native_error)
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "converts Polars Date, timezone-aware Datetime and Duration series in one place"
+)]
+fn try_polars_temporal_series(
+    series: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<Option<AxisValues>> {
+    use lichtung_plot::data::{
+        Date, DateValues, Duration, DurationUnit, DurationValues, TimeValues, Timestamp,
+    };
+    let py = series.py();
+    let dtype = series.getattr("dtype")?;
+    let pl = PyModule::import(py, "polars")?;
+    let name: String = series.getattr("name")?.extract()?;
+    let label = if name.is_empty() {
+        role.to_owned()
+    } else {
+        name
+    };
+    if dtype.eq(pl.getattr("Date")?)? || dtype.is_instance(&pl.getattr("Date")?)? {
+        let raw: Vec<Option<i64>> = series
+            .call_method0("to_physical")?
+            .call_method0("to_list")?
+            .extract()?;
+        let out = raw
+            .into_iter()
+            .map(|item| {
+                item.map(|days| Date::from_days_since_epoch(days).map_err(crate::native_error))
+                    .transpose()
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        return Ok(Some(AxisValues::Date(
+            DateValues::nullable(label, out).map_err(crate::native_error)?,
+        )));
+    }
+    if dtype.is_instance(&pl.getattr("Datetime")?)? {
+        let tz = dtype.getattr("time_zone")?;
+        if tz.is_none() {
+            return Err(PyTypeError::new_err(format!(
+                "{role}: Polars Datetime column {label:?} is naive (time_zone=None); attach an explicit timezone or use TimeValues.local"
+            )));
+        }
+        let tz_name: String = tz.extract()?;
+        let zone = parse_tz_name(&tz_name)?;
+        let unit_str: String = dtype.getattr("time_unit")?.extract()?;
+        let mult: i128 = match unit_str.as_str() {
+            "ns" => 1,
+            "us" => 1_000,
+            "ms" => 1_000_000,
+            _ => {
+                return Err(PyTypeError::new_err(format!(
+                    "{role}: unsupported Polars time_unit {unit_str:?}"
+                )));
+            }
+        };
+        let raw: Vec<Option<i64>> = series
+            .call_method0("to_physical")?
+            .call_method0("to_list")?
+            .extract()?;
+        let out = raw
+            .into_iter()
+            .map(|item| {
+                item.map(|ticks| {
+                    let ns = i128::from(ticks)
+                        .checked_mul(mult)
+                        .ok_or_else(|| crate::data_error("Polars datetime timestamp overflow"))?;
+                    Timestamp::from_unix_ns(ns)
+                        .and_then(|ts| ts.with_zone(Some(zone.clone())))
+                        .map_err(crate::native_error)
+                })
+                .transpose()
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        return Ok(Some(AxisValues::Instant(
+            TimeValues::nullable(label, out).map_err(crate::native_error)?,
+        )));
+    }
+    if dtype.is_instance(&pl.getattr("Duration")?)? {
+        let unit_str: String = dtype.getattr("time_unit")?.extract()?;
+        let (unit, mult): (DurationUnit, i128) = match unit_str.as_str() {
+            "ns" => (DurationUnit::Nanosecond, 1),
+            "us" => (DurationUnit::Microsecond, 1_000),
+            "ms" => (DurationUnit::Millisecond, 1_000_000),
+            _ => {
+                return Err(PyTypeError::new_err(format!(
+                    "{role}: unsupported Polars duration time_unit {unit_str:?}"
+                )));
+            }
+        };
+        let raw: Vec<Option<i64>> = series
+            .call_method0("to_physical")?
+            .call_method0("to_list")?
+            .extract()?;
+        let out = raw
+            .into_iter()
+            .map(|item| {
+                item.map(|ticks| {
+                    i128::from(ticks)
+                        .checked_mul(mult)
+                        .map(Duration::from_nanos)
+                        .ok_or_else(|| crate::data_error("Polars duration overflow"))
+                })
+                .transpose()
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        return Ok(Some(AxisValues::Duration(
+            DurationValues::nullable(label, unit, out).map_err(crate::native_error)?,
+        )));
+    }
+    Ok(None)
+}
+
+fn try_pandas_temporal_series(
+    series: &Bound<'_, PyAny>,
+    role: &'static str,
+) -> PyResult<Option<AxisValues>> {
+    use crate::values::data::{temporal_duration, temporal_instant};
+    use lichtung_plot::data::{DurationUnit, DurationValues, TimeValues};
+    let py = series.py();
+    let dtype = series.getattr("dtype")?;
+    let dtype_str: String = dtype.str()?.extract()?;
+    let label = match series.getattr("name") {
+        Ok(name) if !name.is_none() => name.str()?.extract::<String>()?,
+        _ => role.to_owned(),
+    };
+    let pd = PyModule::import(py, "pandas")?;
+    let api_types = pd.getattr("api")?.getattr("types")?;
+    let is_dt_tz: bool = dtype.hasattr("tz")? && !dtype.getattr("tz")?.is_none();
+    let is_dt: bool = api_types
+        .call_method1("is_datetime64_any_dtype", (&dtype,))?
+        .extract()?;
+    if is_dt && !is_dt_tz {
+        return Err(PyTypeError::new_err(format!(
+            "{role}: pandas datetime column {label:?} ({dtype_str}) is naive without timezone; localize with tz_localize or use TimeValues.local"
+        )));
+    }
+    if is_dt_tz {
+        let mut out = Vec::with_capacity(series.len()?);
+        for item in series.try_iter()? {
+            let item = item?;
+            let missing: bool = pd.call_method1("isna", (&item,))?.extract()?;
+            if missing {
+                out.push(None);
+            } else {
+                out.push(Some(temporal_instant(&item)?));
+            }
+        }
+        return Ok(Some(AxisValues::Instant(
+            TimeValues::nullable(label, out).map_err(crate::native_error)?,
+        )));
+    }
+    let is_td: bool = api_types
+        .call_method1("is_timedelta64_dtype", (&dtype,))?
+        .extract()?;
+    if is_td {
+        let mut out = Vec::with_capacity(series.len()?);
+        for item in series.try_iter()? {
+            let item = item?;
+            let missing: bool = pd.call_method1("isna", (&item,))?.extract()?;
+            if missing {
+                out.push(None);
+            } else {
+                out.push(Some(temporal_duration(&item)?));
+            }
+        }
+        return Ok(Some(AxisValues::Duration(
+            DurationValues::nullable(label, DurationUnit::Nanosecond, out)
+                .map_err(crate::native_error)?,
+        )));
+    }
+    Ok(None)
+}
+
 pub(super) fn axis(
     source: Option<&Source<'_>>,
     value: &Bound<'_, PyAny>,
     roots: &mut InputRoots,
     aliases: &mut Vec<(String, String)>,
 ) -> PyResult<AxisValues> {
+    if let Some(temporal) = try_temporal_axis(source, value, "x", 1, roots)? {
+        return Ok(temporal);
+    }
     let selected = source
         .map(|source| source.resolve(value))
         .transpose()?

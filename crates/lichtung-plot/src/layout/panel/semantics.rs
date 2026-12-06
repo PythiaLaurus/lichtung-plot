@@ -30,6 +30,7 @@ pub(crate) struct AxisSemanticInputs {
     pub(crate) scale: AxisScale,
     pub(crate) policy: RangePolicy,
     pub(crate) generation: crate::coordinates::TickGeneration,
+    pub(crate) time_generation: Option<crate::coordinates::TimeTicks>,
     pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
 }
@@ -41,11 +42,15 @@ impl AxisSemanticInputs {
         scale: AxisScale,
         policy: RangePolicy,
     ) -> Self {
-        let (generation, category_labels, format) = match intent {
+        let (generation, time_generation, category_labels, format) = match intent {
             AxisIntentRef::Authored(spec) => (
                 spec.generation.clone(),
+                spec.time_generation.clone(),
                 spec.category_labels.clone(),
-                if spec.exact_ticks.is_some() || policy == RangePolicy::CategorySlots {
+                if spec.exact_ticks.is_some()
+                    || spec.temporal_exact_ticks.is_some()
+                    || policy == RangePolicy::CategorySlots
+                {
                     None
                 } else {
                     spec.format.clone()
@@ -53,11 +58,13 @@ impl AxisSemanticInputs {
             ),
             AxisIntentRef::MatrixVariable { format, .. } => (
                 crate::coordinates::TickGeneration::automatic(),
+                None,
                 crate::coordinates::CategoryLabelSelection::all(),
                 format.cloned(),
             ),
             AxisIntentRef::NativeAmplitude => (
                 crate::coordinates::TickGeneration::automatic(),
+                None,
                 crate::coordinates::CategoryLabelSelection::all(),
                 None,
             ),
@@ -68,6 +75,7 @@ impl AxisSemanticInputs {
             scale,
             policy,
             generation,
+            time_generation,
             category_labels,
             format,
         }
@@ -86,6 +94,10 @@ impl AxisSemanticInputs {
         }
         self.category_labels.observe(round)?;
         round.observe_text_layout(self.text_layout.as_ref())?;
+        round.observe_count(usize::from(self.time_generation.is_some()))?;
+        if let Some(time_gen) = &self.time_generation {
+            time_gen.observe_feedback(round)?;
+        }
         self.generation.observe_feedback(round)
     }
 }

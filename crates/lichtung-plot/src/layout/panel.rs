@@ -50,9 +50,17 @@ pub(crate) use range_ticks::{anchored_auto_range, continuous_auto_range};
 pub(crate) struct AuthoredAxisSpec {
     /// Explicit visible data range. When `None`, the renderer computes one.
     pub(crate) window: Option<RawWindow>,
+    /// Explicit visible temporal window (Date, Instant, or Duration).
+    pub(crate) temporal_window: Option<crate::coordinates::time::TemporalWindow>,
     /// Exact numeric tick source, selected before any automatic text is measured.
     pub(crate) exact_ticks: Option<Vec<AxisTick>>,
+    /// Exact temporal tick source, validated in exact native integer precision.
+    pub(crate) temporal_exact_ticks: Option<Vec<crate::coordinates::time::TemporalExactTick>>,
+    /// Mismatched window endpoints recorded at setter time to surface cleanly on validate/prepare.
+    pub(crate) window_type_error: Option<String>,
     pub(crate) generation: crate::coordinates::TickGeneration,
+    /// Explicit temporal tick policy (`TimeTicks`).
+    pub(crate) time_generation: Option<crate::coordinates::TimeTicks>,
     pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
 }
@@ -82,9 +90,9 @@ impl RawWindow {
 /// ("setosa", "versicolor") and numeric labels ("0.5", "10k")
 /// share the same type.
 #[derive(Debug, Clone, PartialEq)]
-pub struct AxisTick {
+pub struct AxisTick<P = f64> {
     /// Data-space position of the tick.
-    pub position: f64,
+    pub position: P,
     /// String label to render.
     pub label: String,
 }

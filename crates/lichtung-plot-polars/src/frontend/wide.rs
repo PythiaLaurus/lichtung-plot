@@ -7,8 +7,11 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::input::sealed::Sealed;
 use crate::{
-    binding::{CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput},
-    data::{BindingGeneration, ColumnKeyLookup, DataSourceInfo, KeyValues, RawKey, RawKeyValues},
+    binding::{AxisInput, CategoryInput, ColumnsInput, NumericSeriesInput, SourceRowsInput},
+    data::{
+        AxisValues, BindingGeneration, ColumnKeyLookup, DataSourceInfo, KeyValues, RawKey,
+        RawKeyValues,
+    },
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -159,9 +162,9 @@ pub(crate) fn numeric_names(source: &DataFrame) -> Vec<&str> {
 macro_rules! numeric_family {
     ($family:ident, $native:ident, $group:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {
-            /// Bind an actual x coordinate and one or an explicitly ordered collection of y variables.
+            /// Bind an actual numeric or temporal x coordinate and one or an explicitly ordered collection of y variables.
             pub fn new(
-                x: impl NumericInput,
+                x: impl AxisInput,
                 y: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::wide_input(None, x, y)
@@ -169,14 +172,14 @@ macro_rules! numeric_family {
             /// Bind actual x/y roles and retain the source for later row-scoped setters.
             pub fn from_data(
                 source: &'source DataFrame,
-                x: impl NumericInput,
+                x: impl AxisInput,
                 y: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::wide_input(Some(source), x, y)
             }
             fn wide_input(
                 source: Option<&'source DataFrame>,
-                x: impl NumericInput,
+                x: impl AxisInput,
                 y: impl NumericSeriesInput,
             ) -> BindingResult<Self> {
                 let source_names = Sealed::source_names_snapshot(&y);
@@ -184,7 +187,14 @@ macro_rules! numeric_family {
                 let (y, shape) = capture.series(y, "y")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
                 let x = capture.bind_scoped(x, copies, shape.is_some(), |input, source| {
-                    input.bind_numeric_repeated(source, "x", copies)
+                    let bound = input.bind_axis_repeated(source, "x", copies)?;
+                    if matches!(bound, AxisValues::Category(_)) {
+                        return Err(binding(
+                            "x",
+                            "categorical values are not supported as continuous x coordinates",
+                        ));
+                    }
+                    Ok(bound)
                 })?;
                 length("y", y.name(), x.len(), y.len())?;
                 let expansion = shape

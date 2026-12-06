@@ -37,6 +37,7 @@ from ._native import (
     NumericValue,
     NumericValueContext,
     SiPrefix,
+    TimeFormat,
 )
 
 __all__ = [
@@ -69,4 +70,5 @@ __all__ = [
     "NumericValue",
     "NumericValueContext",
     "SiPrefix",
+    "TimeFormat",
 ]

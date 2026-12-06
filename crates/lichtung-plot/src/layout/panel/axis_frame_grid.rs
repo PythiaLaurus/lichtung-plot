@@ -13,14 +13,10 @@ use crate::theme::AxisLengths;
 mod tests;
 
 impl AuthoredAxisSpec {
-    /// Return a copy with finite, strictly ascending explicit limits.
-    #[must_use]
-    pub fn limits(mut self, min: f64, max: f64) -> Self {
-        self.window = Some(super::RawWindow::from_pair((min, max)));
-        self
-    }
-
     pub(crate) fn validate(&self, axis: &str) -> Result<(), Error> {
+        if let Some(message) = &self.window_type_error {
+            return Err(Error::Data(format!("{axis}: {message}").into()));
+        }
         if let Some((minimum, maximum)) = self.window.map(super::RawWindow::pair) {
             if !minimum.is_finite() || !maximum.is_finite() || minimum >= maximum {
                 return Err(Error::Data(
@@ -31,17 +27,76 @@ impl AuthoredAxisSpec {
                 ));
             }
         }
+        if let Some(window) = &self.temporal_window {
+            window.validate(axis)?;
+        }
         if let Some(ticks) = &self.exact_ticks {
             Axis::validate_tick_source(ticks, self.window.map(super::RawWindow::pair), axis)?;
+        }
+        if let Some(ticks) = &self.temporal_exact_ticks {
+            if ticks.is_empty() {
+                return Err(Error::Data(
+                    format!("{axis} exact ticks must not be empty").into(),
+                ));
+            }
+            let first_kind = ticks[0].position.temporal_kind();
+            for (index, tick) in ticks.iter().enumerate() {
+                if tick.position.temporal_kind() != first_kind {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis} exact tick {index} has mismatched type {}",
+                            tick.position.type_name()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if let (Some(kind), Some(window)) = (first_kind, &self.temporal_window) {
+                if kind != window.kind() {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis} exact ticks have type {}, incompatible with {} limits",
+                            kind.label(),
+                            window.kind().label()
+                        )
+                        .into(),
+                    ));
+                }
+                let bounds = window.exact_pair();
+                let mut prev: Option<i128> = None;
+                for (index, tick) in ticks.iter().enumerate() {
+                    let raw = tick.position.exact_temporal().expect("temporal tick");
+                    if raw < bounds.0 || raw > bounds.1 {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis} exact tick {index} lies outside the closed {} limits",
+                                kind.label()
+                            )
+                            .into(),
+                        ));
+                    }
+                    if let Some(p) = prev {
+                        if raw <= p {
+                            return Err(Error::Data(
+                                format!(
+                                    "{axis} exact ticks must be strictly increasing at index {index}"
+                                )
+                                .into(),
+                            ));
+                        }
+                    }
+                    prev = Some(raw);
+                }
+            }
         }
         Ok(())
     }
 }
 
-impl AxisTick {
+impl<P> AxisTick<P> {
     /// Construct a tick with an unchanged display label.
     #[must_use]
-    pub fn new(position: f64, label: impl Into<String>) -> Self {
+    pub fn new(position: P, label: impl Into<String>) -> Self {
         Self {
             position,
             label: label.into(),

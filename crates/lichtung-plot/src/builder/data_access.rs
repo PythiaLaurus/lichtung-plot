@@ -304,6 +304,24 @@ impl<'a> RoleInventory<'a> {
                 DataComponentInfo::raw_keys(vec![], values, None),
                 values.len(),
             ),
+            AxisValues::Date(values) => self.simple(
+                role,
+                DataPayload::Date(values.clone()),
+                DataComponentInfo::date(vec![], values),
+                values.len(),
+            ),
+            AxisValues::Instant(values) => self.simple(
+                role,
+                DataPayload::Instant(values.clone()),
+                DataComponentInfo::instant(vec![], values),
+                values.len(),
+            ),
+            AxisValues::Duration(values) => self.simple(
+                role,
+                DataPayload::Duration(values.clone()),
+                DataComponentInfo::duration(vec![], values),
+                values.len(),
+            ),
         }
     }
 
@@ -319,24 +337,22 @@ impl<'a> RoleInventory<'a> {
     fn primary_input(&mut self) {
         let plot = self.description.expect("actual primary declaration");
         match plot.payload.input.as_ref() {
-            PlotInput::Scatter { x, y }
-            | PlotInput::Regression { x, y }
-            | PlotInput::Marginal { x, y } => {
-                self.numeric(Role::X, x);
-                self.numeric(Role::Y, y);
-            }
-            PlotInput::Line { x, y } => {
+            PlotInput::Scatter { x, y } | PlotInput::Line { x, y } => {
                 self.axis(Role::X, x);
+                self.axis(Role::Y, y);
+            }
+            PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
+                self.numeric(Role::X, x);
                 self.numeric(Role::Y, y);
             }
             PlotInput::Trajectory { x, y, group } => {
                 self.axis(Role::X, x);
-                self.numeric(Role::Y, y);
+                self.axis(Role::Y, y);
                 self.category(Role::Group, group);
             }
             PlotInput::LinePath { x, y, group } => {
-                self.numeric(Role::X, x);
-                self.numeric(Role::Y, y);
+                self.axis(Role::X, x);
+                self.axis(Role::Y, y);
                 if let Some(group) = group {
                     self.category(Role::Group, group);
                 }

@@ -1,5 +1,6 @@
 //! Scientific labels, number presentation and formatter contexts.
 
+pub use crate::coordinates::TimeFormat;
 pub use crate::labels::Labels;
 pub use crate::numeric::context::{
     NumericDomain, NumericFactors, NumericIdentity, NumericLabels, NumericOperand, NumericOwner,

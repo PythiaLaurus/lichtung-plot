@@ -1017,6 +1017,66 @@ impl CapturedValue for super::RawKeyValues {
     }
 }
 
+impl AxisValues {
+    /// Repeat every logical row `copies` times in row-major order for wide variable expansion.
+    #[doc(hidden)]
+    pub fn repeat_rows(self, copies: usize) -> Result<Self> {
+        if copies <= 1 {
+            return Ok(self);
+        }
+        Ok(match self {
+            Self::Numeric(values) => {
+                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
+                for value in values.iter() {
+                    out.extend(std::iter::repeat_n(value, copies));
+                }
+                Self::Numeric(NumericValues::nullable(values.name(), out))
+            }
+            Self::Category(values) => {
+                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
+                for row in 0..values.len() {
+                    let key = values.get(row).flatten().map(str::to_owned);
+                    out.extend(std::iter::repeat_n(key, copies));
+                }
+                Self::Category(CategoryValues::nullable(values.original_name(), out)?)
+            }
+            Self::Keys(values) => {
+                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
+                for row in 0..values.len() {
+                    let key = values.get(row).flatten().cloned();
+                    out.extend(std::iter::repeat_n(key, copies));
+                }
+                Self::Keys(super::RawKeyValues::nullable(values.name(), out)?)
+            }
+            Self::Date(values) => {
+                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
+                for value in values.iter() {
+                    out.extend(std::iter::repeat_n(value, copies));
+                }
+                Self::Date(super::DateValues::nullable(values.name(), out)?)
+            }
+            Self::Instant(values) => {
+                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
+                for value in values.iter() {
+                    out.extend(std::iter::repeat_n(value.cloned(), copies));
+                }
+                Self::Instant(super::TimeValues::nullable(values.name(), out)?)
+            }
+            Self::Duration(values) => {
+                let mut out = Vec::with_capacity(values.len().saturating_mul(copies));
+                for value in values.iter() {
+                    out.extend(std::iter::repeat_n(value, copies));
+                }
+                Self::Duration(super::DurationValues::nullable(
+                    values.name(),
+                    values.unit(),
+                    out,
+                )?)
+            }
+        })
+    }
+}
+
 impl CapturedValue for AxisValues {
     fn len(&self) -> usize {
         self.len()
@@ -1027,6 +1087,21 @@ impl CapturedValue for AxisValues {
             Self::Numeric(values) => Self::Numeric(values.row_scoped()),
             Self::Category(values) => Self::Category(values.row_scoped()),
             Self::Keys(values) => Self::Keys(values.row_scoped()),
+            Self::Date(values) => {
+                let mut source = values.vector_source().clone();
+                source.mark_rows();
+                Self::Date(values.with_source(source))
+            }
+            Self::Instant(values) => {
+                let mut source = values.vector_source().clone();
+                source.mark_rows();
+                Self::Instant(values.with_source(source))
+            }
+            Self::Duration(values) => {
+                let mut source = values.vector_source().clone();
+                source.mark_rows();
+                Self::Duration(values.with_source(source))
+            }
         }
     }
 
@@ -1040,6 +1115,33 @@ impl CapturedValue for AxisValues {
             Self::Numeric(values) => Self::Numeric(values.retain(source, copies, field)?),
             Self::Category(values) => Self::Category(values.retain(source, copies, field)?),
             Self::Keys(values) => Self::Keys(values.retain(source, copies, field)?),
+            Self::Date(values) => {
+                let len = values.len();
+                let vs = VectorSource::repeated(source, copies, len)?.with_original_validity(
+                    len,
+                    values.has_nulls(),
+                    |slot| values.is_valid(slot) == Some(true),
+                )?;
+                Self::Date(values.with_source(vs))
+            }
+            Self::Instant(values) => {
+                let len = values.len();
+                let vs = VectorSource::repeated(source, copies, len)?.with_original_validity(
+                    len,
+                    values.has_nulls(),
+                    |slot| values.is_valid(slot) == Some(true),
+                )?;
+                Self::Instant(values.with_source(vs))
+            }
+            Self::Duration(values) => {
+                let len = values.len();
+                let vs = VectorSource::repeated(source, copies, len)?.with_original_validity(
+                    len,
+                    values.has_nulls(),
+                    |slot| values.is_valid(slot) == Some(true),
+                )?;
+                Self::Duration(values.with_source(vs))
+            }
         })
     }
 }

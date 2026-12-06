@@ -266,7 +266,7 @@ pub(super) fn parent_orders(
                 .map_err(|error| {
                     Error::Data(format!("trajectory: column {x_column:?}: {error}").into())
                 })?;
-            if !column.is_numeric() {
+            if !column.is_numeric() && !column.is_temporal() {
                 let crate::data::DataColumn::Category(values) = column else {
                     return Err(Error::Data(
                         format!("trajectory: value {:?} must be categorical", column.name()).into(),

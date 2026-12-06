@@ -707,13 +707,75 @@ const LABEL_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Vec<String>>("y_labels"),
 ];
 
+fn axis_bound_schema(ctx: &mut Schema) -> serde_json::Value {
+    serde_json::json!({
+        "oneOf": [
+            ctx.reference::<f64>(),
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["date"],
+                "properties": { "date": { "type": "string", "minLength": 1 } }
+            },
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["timestamp"],
+                "properties": {
+                    "timestamp": { "type": "string", "minLength": 1 },
+                    "timezone": { "oneOf": [{ "type": "string", "minLength": 1 }, { "type": "integer", "minimum": -86399, "maximum": 86399 }] },
+                    "fold": { "type": "integer", "minimum": 0, "maximum": 1 }
+                }
+            },
+            {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["duration_ns"],
+                "properties": { "duration_ns": { "type": "string", "pattern": "^-?[0-9]+$" } }
+            }
+        ]
+    })
+}
+
+fn decode_axis_value(item: &Item) -> Result<crate::coordinates::AxisValue> {
+    if item.as_table_like().is_some() {
+        let key = crate::data::RawKey::decode(item, None)?;
+        return match key {
+            crate::data::RawKey::Date(date) => Ok(crate::coordinates::AxisValue::Date(date)),
+            crate::data::RawKey::Instant(ts) => Ok(crate::coordinates::AxisValue::Instant(ts)),
+            crate::data::RawKey::Duration(dur) => Ok(crate::coordinates::AxisValue::Duration(dur)),
+            other => Err(invalid(format!(
+                "axis position must be numeric, date, timestamp, or duration_ns; got {other:?}"
+            ))),
+        };
+    }
+    Ok(crate::coordinates::AxisValue::Numeric(f64::decode(
+        item, None,
+    )?))
+}
+
+fn encode_axis_value(value: &crate::coordinates::AxisValue) -> Result<Value> {
+    match value {
+        crate::coordinates::AxisValue::Numeric(v) => Ok(v.encode()),
+        crate::coordinates::AxisValue::Date(d) => {
+            crate::recipe::capture::portable_key(&crate::data::RawKey::Date(*d))
+        }
+        crate::coordinates::AxisValue::Instant(ts) => {
+            crate::recipe::capture::portable_key(&crate::data::RawKey::Instant(ts.clone()))
+        }
+        crate::coordinates::AxisValue::Duration(d) => {
+            crate::recipe::capture::portable_key(&crate::data::RawKey::Duration(*d))
+        }
+    }
+}
+
 const EXACT_TICK_FIELDS: &[grammar::Field] = &[
-    grammar::mandatory::<f64>("position"),
+    grammar::custom("position", true, axis_bound_schema),
     grammar::mandatory::<String>("label"),
 ];
 
 const AXIS_FIELDS: &[grammar::Field] = &[
-    grammar::custom("window", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("window", false, |ctx| grammar::pair(axis_bound_schema(ctx))),
     grammar::custom("ticks", false, |ctx| {
         grammar::array(grammar::record(ctx, EXACT_TICK_FIELDS))
     }),
@@ -721,6 +783,11 @@ const AXIS_FIELDS: &[grammar::Field] = &[
         "generation",
         false,
         crate::coordinates::TickGeneration::schema,
+    ),
+    grammar::custom(
+        "time_generation",
+        false,
+        crate::coordinates::TimeTicks::schema,
     ),
     grammar::custom("format", false, NumericFormat::schema),
     grammar::optional::<crate::coordinates::CategoryLabelSelection>("category_labels"),
@@ -995,6 +1062,10 @@ fn read_format(fields: &dyn toml_edit::TableLike, name: &str) -> Result<Option<N
         .map_err(|error| error.with_prefix(name))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "parses numeric and exact temporal axis fields together"
+)]
 fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     let fields = grammar::record_fields(item, AXES_FIELDS)?;
     let mut axes = [AuthoredAxisSpec::default(), AuthoredAxisSpec::default()];
@@ -1004,30 +1075,106 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
         };
         let fields = grammar::record_fields(item, AXIS_FIELDS)?;
         if let Some(window) = fields.get("window") {
-            let values = Vec::<f64>::decode(window, None)?;
-            let [lower, upper] = values.as_slice() else {
+            let arr = window
+                .as_array()
+                .ok_or_else(|| invalid("axis window must be a two-element array"))?;
+            if arr.len() != 2 {
                 return Err(invalid("axis window requires two endpoints"));
-            };
-            axis.window = Some(RawWindow::from_pair((*lower, *upper)));
+            }
+            let a = decode_axis_value(&Item::Value(arr.get(0).expect("len 2").clone()))?;
+            let b = decode_axis_value(&Item::Value(arr.get(1).expect("len 2").clone()))?;
+            match (a, b) {
+                (
+                    crate::coordinates::AxisValue::Numeric(lo),
+                    crate::coordinates::AxisValue::Numeric(hi),
+                ) => {
+                    axis.window = Some(RawWindow::from_pair((lo, hi)));
+                }
+                (
+                    crate::coordinates::AxisValue::Date(lo),
+                    crate::coordinates::AxisValue::Date(hi),
+                ) => {
+                    axis.temporal_window =
+                        Some(crate::coordinates::time::TemporalWindow::Date(lo, hi));
+                }
+                (
+                    crate::coordinates::AxisValue::Instant(lo),
+                    crate::coordinates::AxisValue::Instant(hi),
+                ) => {
+                    axis.temporal_window =
+                        Some(crate::coordinates::time::TemporalWindow::Instant(lo, hi));
+                }
+                (
+                    crate::coordinates::AxisValue::Duration(lo),
+                    crate::coordinates::AxisValue::Duration(hi),
+                ) => {
+                    axis.temporal_window =
+                        Some(crate::coordinates::time::TemporalWindow::Duration(lo, hi));
+                }
+                (lo, hi) => {
+                    return Err(invalid(format!(
+                        "axes.{key}.window endpoints must have matching types; got {} and {}",
+                        lo.type_name(),
+                        hi.type_name()
+                    )));
+                }
+            }
         }
         if let Some(ticks) = fields.get("ticks") {
             let ticks = ticks
                 .as_array()
                 .ok_or_else(|| invalid("exact ticks must be an array"))?;
-            let mut values = Vec::new();
+            let mut decoded = Vec::new();
             for tick in ticks {
                 let item = Item::Value(tick.clone());
                 let fields = grammar::record_fields(&item, EXACT_TICK_FIELDS)?;
-                values.push(crate::coordinates::AxisTick::new(
-                    field(fields, "position", None)?,
+                let pos_item = fields
+                    .get("position")
+                    .ok_or_else(|| invalid("exact tick missing position"))?;
+                decoded.push((
+                    decode_axis_value(pos_item)?,
                     field::<String>(fields, "label", None)?,
                 ));
             }
-            axis.exact_ticks = Some(values);
+            if decoded.is_empty()
+                || decoded
+                    .iter()
+                    .all(|(pos, _)| matches!(pos, crate::coordinates::AxisValue::Numeric(_)))
+            {
+                axis.exact_ticks = Some(
+                    decoded
+                        .into_iter()
+                        .map(|(pos, label)| {
+                            crate::coordinates::AxisTick::new(
+                                pos.as_numeric().expect("numeric"),
+                                label,
+                            )
+                        })
+                        .collect(),
+                );
+            } else {
+                axis.temporal_exact_ticks = Some(
+                    decoded
+                        .into_iter()
+                        .map(
+                            |(position, label)| crate::coordinates::time::TemporalExactTick {
+                                position,
+                                label,
+                            },
+                        )
+                        .collect(),
+                );
+            }
         }
         if let Some(generation) = fields.get("generation") {
             axis.generation = crate::coordinates::TickGeneration::from_recipe_value(generation)
                 .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?;
+        }
+        if let Some(time_gen) = fields.get("time_generation") {
+            axis.time_generation = Some(
+                crate::coordinates::TimeTicks::from_recipe_value(time_gen)
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.time_generation")))?,
+            );
         }
         axis.format = read_format(fields, "format")?.map(std::sync::Arc::new);
         axis.category_labels = field(
@@ -1046,6 +1193,24 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
         let mut value = InlineTable::new();
         if let Some(window) = axis.window {
             value.insert("window", vec![window.lower, window.upper].encode());
+        } else if let Some(window) = &axis.temporal_window {
+            let (lo, hi) = match window {
+                crate::coordinates::time::TemporalWindow::Date(a, b) => {
+                    (crate::data::RawKey::Date(*a), crate::data::RawKey::Date(*b))
+                }
+                crate::coordinates::time::TemporalWindow::Instant(a, b) => (
+                    crate::data::RawKey::Instant(a.clone()),
+                    crate::data::RawKey::Instant(b.clone()),
+                ),
+                crate::coordinates::time::TemporalWindow::Duration(a, b) => (
+                    crate::data::RawKey::Duration(*a),
+                    crate::data::RawKey::Duration(*b),
+                ),
+            };
+            let mut arr = toml_edit::Array::new();
+            arr.push(crate::recipe::capture::portable_key(&lo)?);
+            arr.push(crate::recipe::capture::portable_key(&hi)?);
+            value.insert("window", Value::from(arr));
         }
         if let Some(ticks) = &axis.exact_ticks {
             let values: toml_edit::Array = ticks
@@ -1058,6 +1223,15 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
                 })
                 .collect();
             value.insert("ticks", Value::from(values));
+        } else if let Some(ticks) = &axis.temporal_exact_ticks {
+            let mut values = toml_edit::Array::new();
+            for tick in ticks {
+                let mut fields = InlineTable::new();
+                fields.insert("position", encode_axis_value(&tick.position)?);
+                fields.insert("label", tick.label.encode());
+                values.push(Value::from(fields));
+            }
+            value.insert("ticks", Value::from(values));
         }
         if !axis.generation.is_automatic() {
             value.insert(
@@ -1066,6 +1240,16 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
                     .recipe_value()
                     .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?,
             );
+        }
+        if let Some(time_gen) = &axis.time_generation {
+            if !time_gen.is_automatic() {
+                value.insert(
+                    "time_generation",
+                    time_gen.recipe_value().map_err(|error| {
+                        error.with_prefix(&format!("axes.{key}.time_generation"))
+                    })?,
+                );
+            }
         }
         if let Some(format) = &axis.format {
             value.insert(

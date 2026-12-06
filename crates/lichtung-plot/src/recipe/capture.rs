@@ -612,6 +612,72 @@ impl Capture {
         )
     }
 
+    pub(crate) fn temporal_dates(
+        &mut self,
+        values: &crate::data::DateValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let raw = crate::data::RawKeyValues::nullable(
+            values.name(),
+            values
+                .iter()
+                .map(|value| value.map(crate::data::RawKey::Date)),
+        )?;
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Raw(raw)),
+            values.name(),
+            role,
+            field,
+            false,
+        )
+    }
+
+    pub(crate) fn temporal_instants(
+        &mut self,
+        values: &crate::data::TimeValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let raw = crate::data::RawKeyValues::nullable(
+            values.name(),
+            values
+                .iter()
+                .map(|value| value.cloned().map(crate::data::RawKey::Instant)),
+        )?;
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Raw(raw)),
+            values.name(),
+            role,
+            field,
+            false,
+        )
+    }
+
+    pub(crate) fn temporal_durations(
+        &mut self,
+        values: &crate::data::DurationValues,
+        role: &str,
+        field: &str,
+    ) -> Result<Value> {
+        let raw = crate::data::RawKeyValues::nullable(
+            values.name(),
+            values
+                .iter()
+                .map(|value| value.map(crate::data::RawKey::Duration)),
+        )?;
+        self.projected(
+            values.vector_source(),
+            Snapshot::whole(SnapshotValues::Raw(raw)),
+            values.name(),
+            role,
+            field,
+            false,
+        )
+    }
+
     pub(crate) fn rows(&mut self, values: &SourceRows, role: &str, field: &str) -> Result<Value> {
         self.projected(
             values.vector_source(),

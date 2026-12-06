@@ -109,3 +109,48 @@ fn empty_semantic_dtypes_are_rejected_before_physical_materialization() {
         Err(Error::UnsupportedDtype { .. })
     ));
 }
+
+#[test]
+fn polars_temporal_columns_bind_and_reject_naive_datetime() {
+    use polars_core::prelude::*;
+
+    let days = Int32Chunked::new("day".into(), [19_723, 19_754, 19_783])
+        .into_date()
+        .into_column();
+    let a = Column::new("a".into(), [1.0_f64, 2.0, 3.0]);
+    let b = Column::new("b".into(), [3.0_f64, 2.0, 1.0]);
+    let frame = DataFrame::new_infer_height(vec![days, a, b]).unwrap();
+    let plot = crate::Line::from_data(&frame, "day", ["a", "b"])
+        .unwrap()
+        .x_tick_generation(lichtung_plot::coordinates::TimeTicks::calendar(
+            lichtung_plot::coordinates::CalendarUnit::Month,
+        ));
+    plot.size(640, 360).render().unwrap();
+
+    let naive = Int64Chunked::new("ts".into(), [0_i64, 1_000_000_000])
+        .into_datetime(TimeUnit::Nanoseconds, None)
+        .into_column();
+    let y = Column::new("y".into(), [1.0_f64, 2.0]);
+    assert!(crate::Scatter::new(&naive, &y).is_err());
+
+    let aware = Int64Chunked::new("ts".into(), [0_i64, 1_000_000_000])
+        .into_datetime(
+            TimeUnit::Nanoseconds,
+            Some(polars_core::datatypes::TimeZone::UTC),
+        )
+        .into_column();
+    crate::Scatter::new(&aware, &y)
+        .unwrap()
+        .size(600, 320)
+        .render()
+        .unwrap();
+
+    let dur = Int64Chunked::new("elapsed".into(), [0_i64, 500])
+        .into_duration(TimeUnit::Milliseconds)
+        .into_column();
+    crate::Scatter::new(&dur, &y)
+        .unwrap()
+        .size(600, 320)
+        .render()
+        .unwrap();
+}

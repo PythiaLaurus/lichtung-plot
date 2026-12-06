@@ -981,6 +981,7 @@ dependencies = [
  "base64 0.22.1",
  "bytes",
  "chrono",
+ "chrono-tz",
  "csv",
  "data-url",
  "encoding_rs",
@@ -1565,6 +1566,8 @@ dependencies = [
  "bitflags",
  "boxcar",
  "bytemuck",
+ "chrono",
+ "chrono-tz",
  "either",
  "getrandom 0.4.3",
  "hashbrown",
@@ -1582,6 +1585,7 @@ dependencies = [
  "polars-schema",
  "polars-utils",
  "rayon",
+ "regex",
  "strum_macros",
  "tokio",
  "uuid",
@@ -1610,6 +1614,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f6995c2121c31687704fae5281517e29bbd34838fcf8dd15c8e8ae526bb6624"
 dependencies = [
  "parking_lot",
+ "regex",
  "signal-hook",
  "simdutf8",
 ]

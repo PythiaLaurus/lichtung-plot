@@ -1,7 +1,7 @@
 //! Local inventory of native configuration; scientific behavior stays in core.
 use super::PlotAdapter;
 use crate::{
-    coordinates::{AxisScale, AxisTick, CategoryLabelSelection, CategoryOrder, TickGeneration},
+    coordinates::{AxisScale, AxisTick, CategoryLabelSelection, CategoryOrder},
     data::EstimateStatus,
     elements::{
         BarPointLayer, GuideSpec, PlotTextAnnotation, PointLayer, Significance,
@@ -69,12 +69,52 @@ forward!(y_category_labels(selection:CategoryLabelSelection)=>CategoricalY);
 forward!(category_order(order:impl Into<CategoryOrder>)=>CategoryOrder);
 forward!(x_category_order(order:impl Into<CategoryOrder>)=>HeatmapOptions);
 forward!(y_category_order(order:impl Into<CategoryOrder>)=>HeatmapOptions);
-forward!(x_limits(min:f64,max:f64)=>NumericX);
-forward!(y_limits(min:f64,max:f64)=>NumericY);
-forward!(x_ticks(ticks:Vec<AxisTick>)=>NumericX);
-forward!(y_ticks(ticks:Vec<AxisTick>)=>NumericY);
-forward!(x_tick_generation(generation:TickGeneration)=>NumericX);
-forward!(y_tick_generation(generation:TickGeneration)=>NumericY);
+forward!(x_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericX);
+forward!(y_window(window: lichtung_plot::coordinates::AxisWindow)=>NumericY);
+forward!(x_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericX);
+forward!(y_tick_generation(generation: impl Into<lichtung_plot::coordinates::AxisTickPolicy>)=>NumericY);
+impl<K: kind::NumericX> PlotAdapter<'_, K> {
+    /// Forward native `x_limits` configuration for numeric or temporal bounds.
+    #[must_use]
+    pub fn x_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
+        mut self,
+        min: B,
+        max: B,
+    ) -> Self {
+        self.plot = self.plot.x_limits(min, max);
+        self
+    }
+    /// Forward native `x_ticks` configuration for numeric or temporal positions.
+    #[must_use]
+    pub fn x_ticks<P: Into<lichtung_plot::coordinates::AxisValue>>(
+        mut self,
+        ticks: Vec<AxisTick<P>>,
+    ) -> Self {
+        self.plot = self.plot.x_ticks(ticks);
+        self
+    }
+}
+impl<K: kind::NumericY> PlotAdapter<'_, K> {
+    /// Forward native `y_limits` configuration for numeric or temporal bounds.
+    #[must_use]
+    pub fn y_limits<B: Into<lichtung_plot::coordinates::AxisBound>>(
+        mut self,
+        min: B,
+        max: B,
+    ) -> Self {
+        self.plot = self.plot.y_limits(min, max);
+        self
+    }
+    /// Forward native `y_ticks` configuration for numeric or temporal positions.
+    #[must_use]
+    pub fn y_ticks<P: Into<lichtung_plot::coordinates::AxisValue>>(
+        mut self,
+        ticks: Vec<AxisTick<P>>,
+    ) -> Self {
+        self.plot = self.plot.y_ticks(ticks);
+        self
+    }
+}
 forward!(x_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericX);
 forward!(y_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericY);
 forward!(guide(guide:GuideSpec)=>Guides);

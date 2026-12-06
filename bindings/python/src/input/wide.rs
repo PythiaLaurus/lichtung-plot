@@ -1,6 +1,6 @@
 //! Constructors and edits whose single/many/grid shape is adapter-owned.
 
-use lichtung_plot::{self as core, kind, CategoryValues, NumericValues, Plot};
+use lichtung_plot::{self as core, data::AxisValues, kind, CategoryValues, NumericValues, Plot};
 use lichtung_plot_ndarray as nd;
 use lichtung_plot_polars as pl;
 use pyo3::exceptions::PyTypeError;
@@ -111,7 +111,7 @@ macro_rules! wide_config {
 wide_config!(
     scatter_config,
     Scatter,
-    NumericValues,
+    AxisValues,
     indexed,
     indexed_from_data,
     "y"
@@ -119,7 +119,7 @@ wide_config!(
 wide_config!(
     line_config,
     Line,
-    NumericValues,
+    AxisValues,
     indexed,
     indexed_from_data,
     "y"
@@ -185,6 +185,10 @@ fn mode(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles numeric wide-expansion and single-series temporal line binding together"
+)]
 pub(crate) fn line(
     data: Option<&Bound<'_, PyAny>>,
     args: LineArgs<'_, '_>,
@@ -201,6 +205,49 @@ pub(crate) fn line(
     let (source, mut roots) = families::context(data)?;
     let polars = columns::polars_route(source.as_ref(), &[args.y, args.x])?;
     let mut aliases = Vec::new();
+    if !args.by_row_position && !args.numeric_only {
+        if let Some(y_temporal) =
+            columns::try_temporal_axis(source.as_ref(), args.y, "y", 1, &roots)?
+        {
+            let x_val = if let Some(temporal) =
+                columns::try_temporal_axis(source.as_ref(), args.x, "x", 1, &roots)?
+            {
+                temporal
+            } else {
+                let scalar = Scalar::prepare(
+                    source.as_ref(),
+                    args.x,
+                    Role::Numeric,
+                    "x",
+                    &mut roots,
+                    &mut aliases,
+                )?;
+                AxisValues::Numeric(scalar.adopt_rows(scalar.numeric_repeated("x", 1)?, false))
+            };
+            let config = Config {
+                native: Plot::line(x_val, y_temporal),
+                origin: Origin::Core,
+            };
+            let config = super::channels::initial_hue(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.hue,
+            )?;
+            let config = super::channels::initial_group(
+                config,
+                source.as_ref(),
+                &mut roots,
+                &mut aliases,
+                args.group,
+            )?;
+            if let Some(source) = &source {
+                source.verify()?;
+            }
+            return Ok(families::finish(config, roots, aliases));
+        }
+    }
     let mut y = binding::prepare_series(
         source.as_ref(),
         args.y,
@@ -218,6 +265,10 @@ pub(crate) fn line(
     let copies = y.copies_for("y")?;
     let x = if args.by_row_position {
         None
+    } else if let Some(temporal) =
+        columns::try_temporal_axis(source.as_ref(), args.x, "x", copies, &roots)?
+    {
+        Some(temporal)
     } else {
         let scalar = Scalar::prepare(
             source.as_ref(),
@@ -227,7 +278,10 @@ pub(crate) fn line(
             &mut roots,
             &mut aliases,
         )?;
-        Some(scalar.adopt_rows(scalar.numeric_repeated("x", copies)?, y.collection()))
+        Some(AxisValues::Numeric(scalar.adopt_rows(
+            scalar.numeric_repeated("x", copies)?,
+            y.collection(),
+        )))
     };
     let config = line_config(&y, x)?;
     let config =

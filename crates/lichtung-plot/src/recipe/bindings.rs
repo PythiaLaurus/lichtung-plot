@@ -444,6 +444,68 @@ impl BindingInput for &crate::data::IntegerValues {
     }
 }
 
+fn date_binding<'a>(values: &crate::data::DateValues) -> Result<BindingObject<'a>> {
+    let raw = RawKeyValues::nullable(
+        values.name(),
+        values.iter().map(|value| value.map(RawKey::Date)),
+    )?;
+    Ok(BindingObject::keys(raw, false))
+}
+
+fn time_binding<'a>(values: &crate::data::TimeValues) -> Result<BindingObject<'a>> {
+    let raw = RawKeyValues::nullable(
+        values.name(),
+        values
+            .iter()
+            .map(|value| value.cloned().map(RawKey::Instant)),
+    )?;
+    Ok(BindingObject::keys(raw, false))
+}
+
+fn duration_binding<'a>(values: &crate::data::DurationValues) -> Result<BindingObject<'a>> {
+    let raw = RawKeyValues::nullable(
+        values.name(),
+        values.iter().map(|value| value.map(RawKey::Duration)),
+    )?;
+    Ok(BindingObject::keys(raw, false))
+}
+
+impl BindingInput for &crate::data::DateValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        date_binding(self)
+    }
+}
+
+impl BindingInput for crate::data::DateValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        date_binding(self)
+    }
+}
+
+impl BindingInput for &crate::data::TimeValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        time_binding(self)
+    }
+}
+
+impl BindingInput for crate::data::TimeValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        time_binding(self)
+    }
+}
+
+impl BindingInput for &crate::data::DurationValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        duration_binding(self)
+    }
+}
+
+impl BindingInput for crate::data::DurationValues {
+    fn binding_object(&self) -> Result<BindingObject<'_>> {
+        duration_binding(self)
+    }
+}
+
 fn status_object<'a>(values: &[crate::data::EstimateStatus]) -> Result<BindingObject<'a>> {
     let values = CategoryValues::new(
         "estimate_status",

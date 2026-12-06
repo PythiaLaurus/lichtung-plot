@@ -192,6 +192,13 @@ fn payload_axis_type(value: &DataPayload) -> Option<AxisValueType> {
         DataPayload::Axis(AxisValues::Numeric(_)) => Some(AxisValueType::Numeric),
         DataPayload::Axis(AxisValues::Category(_)) => Some(AxisValueType::Category),
         DataPayload::Axis(AxisValues::Keys(_)) => Some(AxisValueType::Keys),
+        DataPayload::Axis(AxisValues::Date(_)) | DataPayload::Date(_) => Some(AxisValueType::Date),
+        DataPayload::Axis(AxisValues::Instant(_)) | DataPayload::Instant(_) => {
+            Some(AxisValueType::Instant)
+        }
+        DataPayload::Axis(AxisValues::Duration(_)) | DataPayload::Duration(_) => {
+            Some(AxisValueType::Duration)
+        }
         _ => None,
     }
 }
@@ -311,6 +318,51 @@ impl DataComponentInfo {
         )
     }
 
+    pub(crate) fn date(path: Vec<ComponentPathPart>, values: &super::DateValues) -> Self {
+        let mut info = Self::vector(
+            path,
+            Some(values.name()),
+            DataValueType::Date,
+            values.vector_source(),
+            None,
+            values.len(),
+            true,
+            values.has_nulls(),
+        );
+        info.axis_type = Some(AxisValueType::Date);
+        info
+    }
+
+    pub(crate) fn instant(path: Vec<ComponentPathPart>, values: &super::TimeValues) -> Self {
+        let mut info = Self::vector(
+            path,
+            Some(values.name()),
+            DataValueType::Instant,
+            values.vector_source(),
+            None,
+            values.len(),
+            true,
+            values.has_nulls(),
+        );
+        info.axis_type = Some(AxisValueType::Instant);
+        info
+    }
+
+    pub(crate) fn duration(path: Vec<ComponentPathPart>, values: &super::DurationValues) -> Self {
+        let mut info = Self::vector(
+            path,
+            Some(values.name()),
+            DataValueType::Duration,
+            values.vector_source(),
+            None,
+            values.len(),
+            true,
+            values.has_nulls(),
+        );
+        info.axis_type = Some(AxisValueType::Duration);
+        info
+    }
+
     pub(crate) fn boolean(path: Vec<ComponentPathPart>, values: &BooleanValues) -> Self {
         Self::vector(
             path,
@@ -392,6 +444,9 @@ impl DataComponentInfo {
                 AxisValues::Numeric(values) => Self::numeric(path, values),
                 AxisValues::Category(values) => Self::category(path, values),
                 AxisValues::Keys(values) => Self::raw_keys(path, values, None),
+                AxisValues::Date(values) => Self::date(path, values),
+                AxisValues::Instant(values) => Self::instant(path, values),
+                AxisValues::Duration(values) => Self::duration(path, values),
             },
             DataPayload::EstimateStatuses(statuses) => Self {
                 path: path.into(),

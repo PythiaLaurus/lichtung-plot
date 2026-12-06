@@ -40,6 +40,7 @@ struct LineGroup {
 #[derive(Debug)]
 struct LinePoint {
     x: f64,
+    exact_x: Option<i128>,
     y: f64,
     interval: Option<(f64, f64)>,
     hue_key: Option<CategoryKey>,
@@ -525,7 +526,34 @@ impl PreparedLine {
         }))?;
         chart.validate_categorical_colors(channels.hue_levels.iter().map(String::as_str))?;
         let y = crate::data::strict_finite_f64(data, y_col, family)?;
-        let (x, conditions) = if data.column(x_col)?.is_numeric() {
+        let x_column = data.column(x_col)?;
+        let exact_x_values = if x_column.is_temporal() {
+            Some(crate::data::source::collect_source(
+                (0..data.height()).map(|row| {
+                    match x_column.exact_temporal_at(data.row_index(row)) {
+                        Some(Some(value)) => Ok(value),
+                        Some(None) => Err(Error::Data(
+                            format!(
+                                "{family}: value {:?} contains null at source row {}",
+                                x_column.name(),
+                                data.source_row(row)
+                            )
+                            .into(),
+                        )),
+                        None => Err(Error::Data(
+                            format!(
+                                "{family}: value {:?} length mismatch at row {row}",
+                                x_column.name()
+                            )
+                            .into(),
+                        )),
+                    }
+                }),
+            )?)
+        } else {
+            None
+        };
+        let (x, conditions) = if x_column.is_numeric() || x_column.is_temporal() {
             (crate::data::strict_finite_f64(data, x_col, family)?, None)
         } else if kind == PlotKind::Trajectory {
             let labels = crate::data::strict_normalized_strings(data, x_col, family, "condition")?;
@@ -584,18 +612,25 @@ impl PreparedLine {
             let mut rows = crate::data::source::collect_source((0..x.len()).map(Ok))?;
             crate::data::source::sort_source_by(&mut rows, |a, b| {
                 let normalized = |row: usize| if x[row] == 0.0 { 0.0 } else { x[row] };
+                let x_order = match &exact_x_values {
+                    Some(exact) => exact[*a].cmp(&exact[*b]),
+                    None => normalized(*a).total_cmp(&normalized(*b)),
+                };
                 channels.rows[*a]
                     .group
                     .cmp(&channels.rows[*b].group)
-                    .then_with(|| normalized(*a).total_cmp(&normalized(*b)))
+                    .then(x_order)
                     .then_with(|| a.cmp(b))
             })?;
 
             if let Some(row) = rows
                 .windows(2)
                 .filter(|pair| {
-                    channels.rows[pair[0]].group == channels.rows[pair[1]].group
-                        && x[pair[0]] == x[pair[1]]
+                    let same_x = match &exact_x_values {
+                        Some(exact) => exact[pair[0]] == exact[pair[1]],
+                        None => x[pair[0]] == x[pair[1]],
+                    };
+                    channels.rows[pair[0]].group == channels.rows[pair[1]].group && same_x
                 })
                 .map(|pair| pair[1])
                 .min()
@@ -691,6 +726,7 @@ impl PreparedLine {
                 };
                 Ok(LinePoint {
                     x: x[row],
+                    exact_x: exact_x_values.as_ref().map(|exact| exact[row]),
                     y: y[row],
                     alpha: ObservationAlpha::resolve(data, &alpha, row)?,
                     interval,
@@ -701,9 +737,21 @@ impl PreparedLine {
                 })
             }))?;
             if kind != PlotKind::LinePath {
-                crate::data::source::sort_source_by(&mut points, |a, b| a.x.total_cmp(&b.x))?;
+                crate::data::source::sort_source_by(&mut points, |a, b| {
+                    match (a.exact_x, b.exact_x) {
+                        (Some(la), Some(lb)) => la.cmp(&lb),
+                        _ => a.x.total_cmp(&b.x),
+                    }
+                })?;
 
-                if kind == PlotKind::Line && points.windows(2).any(|pair| pair[0].x == pair[1].x) {
+                if kind == PlotKind::Line
+                    && points
+                        .windows(2)
+                        .any(|pair| match (pair[0].exact_x, pair[1].exact_x) {
+                            (Some(la), Some(lb)) => la == lb,
+                            _ => pair[0].x == pair[1].x,
+                        })
+                {
                     return Err(Error::Data(
                         format!(
                             "line: duplicate x value within series {}",

@@ -18,6 +18,14 @@
   including natural-size track minimum and gutter accounting. Read, clear and
   transfer each policy independently through Rust, the adapters, Python and
   portable recipes.
+- Add precision temporal axis support (`DateValues`, `TimeValues`,
+  `DurationValues`, `Timestamp`, `TimeZone`, `LocalTimestamp`, `AxisValue`,
+  `AxisBound`, `AxisWindow`, `TimeFormat`, `TimeTicks`, `TimeTickContext`,
+  `CalendarUnit`) with exact integer-difference projection, IANA/fixed-offset
+  timezone and DST fold/gap validation, calendar/elapsed/callback tick
+  generation, exact temporal shared `range_group` reconciliation, native
+  Polars/ndarray/Python admissions (rejecting naive datetimes), and typed
+  recipe/schema round-trips.
 
 ### Breaking changes
 

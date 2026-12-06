@@ -232,8 +232,8 @@ pub(super) fn key_values_object(py: Python<'_>, values: &KeyValues) -> PyResult<
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct PyDuration {
-    native: Duration,
+pub(crate) struct PyDuration {
+    pub(crate) native: Duration,
 }
 
 #[pymethods]
@@ -247,6 +247,18 @@ impl PyDuration {
         }
         Ok(Self {
             native: Duration::from_nanos(nanoseconds.extract()?),
+        })
+    }
+    #[staticmethod]
+    fn from_units(count: &Bound<'_, PyAny>, unit: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if !count.is_instance_of::<PyInt>() || count.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "duration count must be an exact integer",
+            ));
+        }
+        let unit = duration_unit(unit)?;
+        Ok(Self {
+            native: Duration::from_units(count.extract()?, unit).map_err(crate::native_error)?,
         })
     }
     #[getter]
@@ -264,12 +276,30 @@ impl PyDuration {
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct PyTimeZone {
-    native: TimeZone,
+pub(crate) struct PyTimeZone {
+    pub(crate) native: TimeZone,
 }
 
 #[pymethods]
 impl PyTimeZone {
+    #[staticmethod]
+    fn utc() -> Self {
+        Self {
+            native: TimeZone::utc(),
+        }
+    }
+    #[staticmethod]
+    fn iana(name: &str) -> PyResult<Self> {
+        Ok(Self {
+            native: TimeZone::iana(name).map_err(crate::native_error)?,
+        })
+    }
+    #[staticmethod]
+    fn fixed_offset(seconds: i32) -> PyResult<Self> {
+        Ok(Self {
+            native: TimeZone::fixed_offset(seconds).map_err(crate::native_error)?,
+        })
+    }
     fn get_iana(&self) -> Option<&str> {
         match &self.native {
             TimeZone::Iana(name) => Some(name),
@@ -282,6 +312,9 @@ impl PyTimeZone {
             _ => None,
         }
     }
+    fn __str__(&self) -> String {
+        self.native.to_string()
+    }
 }
 
 #[pyclass(
@@ -293,12 +326,59 @@ impl PyTimeZone {
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct PyTimestamp {
-    native: Timestamp,
+pub(crate) struct PyTimestamp {
+    pub(crate) native: Timestamp,
 }
 
 #[pymethods]
 impl PyTimestamp {
+    #[new]
+    #[pyo3(signature = (seconds, nanos=0, *, zone=None, offset_seconds=None, fold=None))]
+    fn new(
+        seconds: i64,
+        nanos: u32,
+        zone: Option<PyRef<'_, PyTimeZone>>,
+        offset_seconds: Option<i32>,
+        fold: Option<u8>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            native: Timestamp::new(
+                seconds,
+                nanos,
+                zone.map(|z| z.native.clone()),
+                offset_seconds,
+                fold,
+            )
+            .map_err(crate::native_error)?,
+        })
+    }
+    #[staticmethod]
+    #[pyo3(signature = (seconds, nanos=0))]
+    fn from_unix(seconds: i64, nanos: u32) -> PyResult<Self> {
+        Ok(Self {
+            native: Timestamp::from_unix(seconds, nanos).map_err(crate::native_error)?,
+        })
+    }
+    #[staticmethod]
+    fn from_unix_ns(total_nanos: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if !total_nanos.is_instance_of::<PyInt>() || total_nanos.is_instance_of::<PyBool>() {
+            return Err(PyTypeError::new_err(
+                "unix_ns timestamp requires an exact integer",
+            ));
+        }
+        Ok(Self {
+            native: Timestamp::from_unix_ns(total_nanos.extract()?).map_err(crate::native_error)?,
+        })
+    }
+    fn with_zone(&self, zone: Option<PyRef<'_, PyTimeZone>>) -> PyResult<Self> {
+        Ok(Self {
+            native: self
+                .native
+                .clone()
+                .with_zone(zone.map(|z| z.native.clone()))
+                .map_err(crate::native_error)?,
+        })
+    }
     #[getter]
     fn seconds(&self) -> i64 {
         self.native.seconds()
@@ -337,12 +417,27 @@ impl PyTimestamp {
     skip_from_py_object
 )]
 #[derive(Clone, PartialEq, Eq, Hash)]
-struct PyLocalTimestamp {
-    native: LocalTimestamp,
+pub(crate) struct PyLocalTimestamp {
+    pub(crate) native: LocalTimestamp,
 }
 
 #[pymethods]
 impl PyLocalTimestamp {
+    #[new]
+    #[pyo3(signature = (date, hour=0, minute=0, second=0, nanos=0))]
+    fn new(
+        date: &Bound<'_, PyAny>,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        nanos: u32,
+    ) -> PyResult<Self> {
+        let date = temporal_date(date)?;
+        Ok(Self {
+            native: LocalTimestamp::new(date, hour, minute, second, nanos)
+                .map_err(crate::native_error)?,
+        })
+    }
     #[getter]
     fn date(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         date_object(py, self.native.date())
@@ -362,6 +457,9 @@ impl PyLocalTimestamp {
     #[getter]
     fn nanos(&self) -> u32 {
         self.native.nanos()
+    }
+    fn __str__(&self) -> String {
+        self.native.to_string()
     }
 }
 
@@ -432,7 +530,7 @@ pub(crate) fn integer_object(py: Python<'_>, integer: &ExactInteger) -> PyResult
     }
 }
 
-fn date_object(py: Python<'_>, date: Date) -> PyResult<Py<PyAny>> {
+pub(crate) fn date_object(py: Python<'_>, date: Date) -> PyResult<Py<PyAny>> {
     Ok(PyModule::import(py, "datetime")?
         .getattr("date")?
         .call1((date.year(), date.month(), date.day()))?
@@ -813,26 +911,87 @@ pub(crate) fn enum_member(
         .unbind())
 }
 
-fn temporal_date(value: &Bound<'_, PyAny>) -> PyResult<Date> {
+pub(crate) fn temporal_date(value: &Bound<'_, PyAny>) -> PyResult<Date> {
     match capture_key(value)? {
         RawKey::Date(date) => Ok(date),
         _ => Err(PyTypeError::new_err("expected an exact Gregorian date")),
     }
 }
 
-fn temporal_instant(value: &Bound<'_, PyAny>) -> PyResult<Timestamp> {
+pub(crate) fn temporal_instant(value: &Bound<'_, PyAny>) -> PyResult<Timestamp> {
     match capture_key(value)? {
         RawKey::Instant(instant) => Ok(instant),
+        RawKey::LocalTimestamp(_) => Err(PyTypeError::new_err(
+            "naive datetime without timezone cannot be interpreted as a UTC instant; supply an explicit timezone or TimeValues.local",
+        )),
         _ => Err(PyTypeError::new_err(
             "expected an exact instant with timezone information",
         )),
     }
 }
 
-fn temporal_duration(value: &Bound<'_, PyAny>) -> PyResult<Duration> {
+pub(crate) fn temporal_duration(value: &Bound<'_, PyAny>) -> PyResult<Duration> {
     match capture_key(value)? {
         RawKey::Duration(duration) => Ok(duration),
         _ => Err(PyTypeError::new_err("expected an exact elapsed duration")),
+    }
+}
+
+fn temporal_local(value: &Bound<'_, PyAny>) -> PyResult<LocalTimestamp> {
+    match capture_key(value)? {
+        RawKey::LocalTimestamp(local) => Ok(local),
+        _ => Err(PyTypeError::new_err(
+            "expected a LocalTimestamp or naive datetime.datetime",
+        )),
+    }
+}
+
+pub(crate) fn capture_axis_value(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<lichtung_plot::coordinates::AxisValue> {
+    if value.is_instance_of::<PyBool>() {
+        return Err(PyTypeError::new_err(
+            "boolean values are not valid axis coordinates",
+        ));
+    }
+    if value.is_instance_of::<PyInt>()
+        || value.is_instance_of::<PyFloat>()
+        || crate::input::instance(value, "numpy", "integer")?
+        || crate::input::instance(value, "numpy", "floating")?
+    {
+        return Ok(lichtung_plot::coordinates::AxisValue::Numeric(
+            value.extract::<f64>()?,
+        ));
+    }
+    match capture_key(value)? {
+        RawKey::Date(date) => Ok(lichtung_plot::coordinates::AxisValue::Date(date)),
+        RawKey::Instant(ts) => Ok(lichtung_plot::coordinates::AxisValue::Instant(ts)),
+        RawKey::Duration(dur) => Ok(lichtung_plot::coordinates::AxisValue::Duration(dur)),
+        RawKey::LocalTimestamp(_) => Err(PyTypeError::new_err(
+            "naive datetime without timezone is not a valid instant coordinate; attach a timezone or use Timestamp",
+        )),
+        _ => Err(PyTypeError::new_err(
+            "expected a finite number, datetime.date, timezone-aware datetime/Timestamp, or timedelta/Duration",
+        )),
+    }
+}
+
+pub(crate) fn axis_value_object(
+    py: Python<'_>,
+    value: &lichtung_plot::coordinates::AxisValue,
+) -> PyResult<Py<PyAny>> {
+    match value {
+        lichtung_plot::coordinates::AxisValue::Numeric(n) => {
+            Ok(PyFloat::new(py, *n).into_any().unbind())
+        }
+        lichtung_plot::coordinates::AxisValue::Date(d) => date_object(py, *d),
+        lichtung_plot::coordinates::AxisValue::Instant(ts) => {
+            Ok(Py::new(py, PyTimestamp { native: ts.clone() })?.into_any())
+        }
+        lichtung_plot::coordinates::AxisValue::Duration(dur) => {
+            Ok(Py::new(py, PyDuration { native: *dur })?.into_any())
+        }
+        _ => Err(PyTypeError::new_err("unsupported native axis value")),
     }
 }
 
@@ -895,6 +1054,16 @@ column_value!(
             native: DateValues::nullable(name, nullable_values(values, temporal_date)?)
                 .map_err(crate::native_error)?,
         })
+    },
+    #[staticmethod]
+    fn ymd(name: String, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let dates = nullable_values(values, |entry| {
+            let (y, m, d) = entry.extract::<(i32, u8, u8)>()?;
+            Date::new(y, m, d).map_err(crate::native_error)
+        })?;
+        Ok(Self {
+            native: DateValues::nullable(name, dates).map_err(crate::native_error)?,
+        })
     }
 );
 
@@ -910,6 +1079,110 @@ column_value!(
             native: TimeValues::nullable(name, nullable_values(values, temporal_instant)?)
                 .map_err(crate::native_error)?,
         })
+    },
+    #[staticmethod]
+    #[pyo3(signature = (name, seconds, nanos=None))]
+    fn unix(
+        name: String,
+        seconds: &Bound<'_, PyAny>,
+        nanos: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        if let Some(nanos) = nanos {
+            let secs = nullable_values(seconds, |entry| {
+                if !entry.is_instance_of::<PyInt>() || entry.is_instance_of::<PyBool>() {
+                    return Err(PyTypeError::new_err(
+                        "seconds entries must be exact integers",
+                    ));
+                }
+                entry.extract::<i64>()
+            })?;
+            let ns = nullable_values(nanos, |entry| {
+                if !entry.is_instance_of::<PyInt>() || entry.is_instance_of::<PyBool>() {
+                    return Err(PyTypeError::new_err("nanos entries must be exact integers"));
+                }
+                entry.extract::<u32>()
+            })?;
+            if secs.len() != ns.len() {
+                return Err(crate::data_error(format!(
+                    "TimeValues.unix seconds length ({}) must match nanos length ({})",
+                    secs.len(),
+                    ns.len()
+                )));
+            }
+            let out = secs
+                .into_iter()
+                .zip(ns)
+                .map(|(s, n)| match (s, n) {
+                    (None, None) => Ok(None),
+                    (Some(s), Some(n)) => Timestamp::from_unix(s, n)
+                        .map(Some)
+                        .map_err(crate::native_error),
+                    _ => Err(crate::data_error(
+                        "TimeValues.unix null mask must match between seconds and nanos",
+                    )),
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            return Ok(Self {
+                native: TimeValues::nullable(name, out).map_err(crate::native_error)?,
+            });
+        }
+        let out = nullable_values(seconds, |entry| {
+            let (s, n) = if entry.is_instance_of::<PyInt>() && !entry.is_instance_of::<PyBool>() {
+                (entry.extract::<i64>()?, 0_u32)
+            } else {
+                entry.extract::<(i64, u32)>()?
+            };
+            Timestamp::from_unix(s, n).map_err(crate::native_error)
+        })?;
+        Ok(Self {
+            native: TimeValues::nullable(name, out).map_err(crate::native_error)?,
+        })
+    },
+    #[staticmethod]
+    fn unix_ns(name: String, values: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let nanos = nullable_values(values, |entry| {
+            if !entry.is_instance_of::<PyInt>() || entry.is_instance_of::<PyBool>() {
+                return Err(PyTypeError::new_err(
+                    "TimeValues.unix_ns entries must be exact integers or None",
+                ));
+            }
+            entry.extract::<i128>()
+        })?;
+        Ok(Self {
+            native: TimeValues::unix_ns(name, nanos).map_err(crate::native_error)?,
+        })
+    },
+    #[staticmethod]
+    fn local(name: String, times: &Bound<'_, PyAny>, zone: &PyTimeZone) -> PyResult<Self> {
+        let locals = nullable_values(times, temporal_local)?;
+        Ok(Self {
+            native: TimeValues::local(name, locals, &zone.native).map_err(crate::native_error)?,
+        })
+    },
+    #[staticmethod]
+    fn local_with_folds(
+        name: String,
+        times: &Bound<'_, PyAny>,
+        zone: &PyTimeZone,
+        folds: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let locals = nullable_values(times, temporal_local)?;
+        let fold_values = nullable_values(folds, |entry| {
+            if !entry.is_instance_of::<PyInt>() || entry.is_instance_of::<PyBool>() {
+                return Err(PyTypeError::new_err("DST fold must be 0, 1, or None"));
+            }
+            entry.extract::<u8>()
+        })?;
+        Ok(Self {
+            native: TimeValues::local_with_folds(name, locals, &zone.native, fold_values)
+                .map_err(crate::native_error)?,
+        })
+    },
+    #[getter]
+    fn default_display_zone(&self) -> PyTimeZone {
+        PyTimeZone {
+            native: self.native.default_display_zone(),
+        }
     }
 );
 

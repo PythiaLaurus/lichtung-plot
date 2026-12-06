@@ -4,9 +4,9 @@ use crate::capture::Capture;
 use crate::error::{binding, length, BindingResult};
 use crate::{
     binding::{
-        ArraySource, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput,
+        ArraySource, AxisInput, CategoryInput, ColumnsInput, NumericSeriesInput, SourceRowsInput,
     },
-    data::{BindingGeneration, ColumnKeyLookup, DataSourceInfo, KeyValues, RawKey},
+    data::{AxisValues, BindingGeneration, ColumnKeyLookup, DataSourceInfo, KeyValues, RawKey},
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -219,9 +219,9 @@ impl Expansion {
 macro_rules! numeric_family {
     ($family:ident,$native:ident,$group:expr) => {
         impl<'source> PlotAdapter<'source, kind::$family> {
-            /// Bind actual x coordinates and one numeric variable or an explicit many-y matrix/selection.
+            /// Bind actual numeric or temporal x coordinates and one numeric variable or an explicit many-y matrix/selection.
             pub fn new(
-                x: impl NumericInput,
+                x: impl AxisInput,
                 y: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::wide_input(None, x, y)
@@ -229,21 +229,28 @@ macro_rules! numeric_family {
             /// Bind logical source columns/direct variables and retain later column lookup.
             pub fn from_data(
                 source: impl ArraySource + 'source,
-                x: impl NumericInput,
+                x: impl AxisInput,
                 y: impl NumericSeriesInput,
             ) -> std::result::Result<Self, AdapterError> {
                 Self::wide_input(context(source)?, x, y)
             }
             fn wide_input(
                 source: Context<'source>,
-                x: impl NumericInput,
+                x: impl AxisInput,
                 y: impl NumericSeriesInput,
             ) -> BindingResult<Self> {
                 let capture = Capture::new(source.as_deref());
                 let (y, shape) = capture.series(y, "y")?;
                 let copies = shape.as_ref().map_or(1, |(_, columns, _)| columns.len());
                 let x = capture.bind_scoped(x, copies, shape.is_some(), |input, source| {
-                    input.bind_numeric_repeated(source, "x", copies)
+                    let bound = input.bind_axis_repeated(source, "x", copies)?;
+                    if matches!(bound, AxisValues::Category(_)) {
+                        return Err(binding(
+                            "x",
+                            "categorical values are not supported as continuous x coordinates",
+                        ));
+                    }
+                    Ok(bound)
                 })?;
                 length("y", y.name(), x.len(), y.len())?;
                 let expansion = shape

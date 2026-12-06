@@ -552,6 +552,13 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                     if !group.contains(&self.registered.scope.id) {
                         continue;
                     }
+                    if self.registered.axes.sources()[0].temporal.is_some() {
+                        domains[0].extent = self.registered.axes.sources()[0]
+                            .base_seed
+                            .expect("prepared temporal shared x member");
+                        grouped = true;
+                        continue;
+                    }
                     let mut shared = None;
                     for id in group {
                         let registered = self.registration(id);

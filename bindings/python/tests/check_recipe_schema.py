@@ -365,6 +365,15 @@ use="second"
          False, False, False),
         ("unknown-root-field", '[theme]\n[future]\n', False, False, False),
         ("competing-roots", NAMED + LINE + '[canvas]\nrows=1\ncolumns=1\n', False, False, False),
+        ("temporal-axis-calendar-ticks",
+         NAMED + LINE
+         + '[plot.axes.x]\nwindow = [{ date = "2024-01-01" }, { date = "2024-04-01" }]\n'
+         + '[plot.axes.x.time_generation]\nkind = "calendar"\nunit = "month"\nstep = 1\nformat = "%Y-%m"\n',
+         True, True, False),
+        ("temporal-axis-invalid-unit",
+         NAMED + LINE
+         + '[plot.axes.x.time_generation]\nkind = "calendar"\nunit = "fortnight"\n',
+         False, False, False),
     ]
 
 

@@ -1101,6 +1101,7 @@ pub(crate) fn prepare(
         base_provenance,
         categories: None,
         projected_exact_positions: None,
+        temporal: None,
         label,
     };
     let central = std::array::from_fn(|side| {

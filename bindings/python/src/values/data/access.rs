@@ -176,6 +176,12 @@ impl PyGroupKeys {
                     Ok(AxisValues::Category(values.native.clone()))
                 } else if let Ok(values) = value.extract::<PyRef<'_, PyRawKeyValues>>() {
                     Ok(AxisValues::Keys(values.native.clone()))
+                } else if let Ok(values) = value.extract::<PyRef<'_, super::PyDateValues>>() {
+                    Ok(AxisValues::Date(values.native.clone()))
+                } else if let Ok(values) = value.extract::<PyRef<'_, super::PyTimeValues>>() {
+                    Ok(AxisValues::Instant(values.native.clone()))
+                } else if let Ok(values) = value.extract::<PyRef<'_, super::PyDurationValues>>() {
+                    Ok(AxisValues::Duration(values.native.clone()))
                 } else {
                     Err(PyTypeError::new_err(
                         "expected an owned native axis or key column",
@@ -1077,6 +1083,24 @@ impl PyAxisValues {
             .cloned()
             .map(|native| PyRawKeyValues { native })
     }
+    fn get_date(&self) -> Option<super::PyDateValues> {
+        self.native
+            .get_date()
+            .cloned()
+            .map(|native| super::PyDateValues { native })
+    }
+    fn get_instant(&self) -> Option<super::PyTimeValues> {
+        self.native
+            .get_instant()
+            .cloned()
+            .map(|native| super::PyTimeValues { native })
+    }
+    fn get_duration(&self) -> Option<super::PyDurationValues> {
+        self.native
+            .get_duration()
+            .cloned()
+            .map(|native| super::PyDurationValues { native })
+    }
     fn __len__(&self) -> usize {
         self.native.len()
     }
@@ -1120,6 +1144,27 @@ fn axis_object(py: Python<'_>, value: &AxisValues) -> PyResult<Py<PyAny>> {
         AxisValues::Keys(native) => Ok(Py::new(
             py,
             PyRawKeyValues {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        AxisValues::Date(native) => Ok(Py::new(
+            py,
+            super::PyDateValues {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        AxisValues::Instant(native) => Ok(Py::new(
+            py,
+            super::PyTimeValues {
+                native: native.clone(),
+            },
+        )?
+        .into_any()),
+        AxisValues::Duration(native) => Ok(Py::new(
+            py,
+            super::PyDurationValues {
                 native: native.clone(),
             },
         )?

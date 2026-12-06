@@ -236,6 +236,7 @@ pub(crate) struct PreparedAxisSource {
     pub(crate) base_provenance: RangeProvenance,
     pub(crate) categories: Option<PreparedCategorySource>,
     pub(crate) projected_exact_positions: Option<Vec<f64>>,
+    pub(crate) temporal: Option<crate::coordinates::time::PreparedTemporalAxis>,
     pub(crate) label: std::sync::OnceLock<Text>,
 }
 
@@ -245,10 +246,6 @@ pub(crate) struct PreparedCategorySource {
     pub(crate) ticks: Vec<AxisTick>,
 }
 
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "source construction preserves the fallible producer boundary without adding early validation"
-)]
 pub(crate) fn prepare_axis_source(
     build: &super::PlotRegistrationBuild<'_>,
     slot: AxisSlot,
@@ -264,10 +261,22 @@ pub(crate) fn prepare_axis_source(
         },
         _ => None,
     };
-    let provenance = if authored.is_some_and(|axis| axis.window.is_some()) {
-        RangeProvenance::Configured
+    let temporal = match slot {
+        AxisSlot::Pair(AxisSide::Bottom) => build.source.prepared_temporal_axis(0)?,
+        AxisSlot::Pair(AxisSide::Left) => build.source.prepared_temporal_axis(1)?,
+        _ => None,
+    };
+    let provenance =
+        if authored.is_some_and(|axis| axis.window.is_some() || axis.temporal_window.is_some()) {
+            RangeProvenance::Configured
+        } else {
+            RangeProvenance::Automatic
+        };
+    let seed = if let Some(ref temporal_axis) = temporal {
+        let (lower, upper) = temporal_axis.display_extent()?;
+        Some(DisplayExtent { lower, upper })
     } else {
-        RangeProvenance::Automatic
+        seed
     };
     let source = PreparedAxisSource {
         witness: AxisSourceWitness {
@@ -292,6 +301,7 @@ pub(crate) fn prepare_axis_source(
         base_provenance: provenance,
         categories,
         projected_exact_positions: None,
+        temporal,
         label: std::sync::OnceLock::new(),
     };
     if let Some(label) = label {
@@ -366,6 +376,9 @@ impl<'a> BaseAxisRef<'a> {
 
     pub(crate) fn can_expand(&self) -> bool {
         self.raw_window().is_none()
+            && self
+                .authored()
+                .is_none_or(|spec| spec.temporal_window.is_none())
     }
 
     #[expect(
@@ -421,6 +434,51 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         scope: &crate::layout::fit::FitScope,
         binding: crate::numeric::source::NumericBinding<'a>,
     ) -> Result<crate::layout::NumericTickPlan, crate::layout::fit::PlanError> {
+        if let Some(temporal) = self.base.source.temporal.as_ref() {
+            let authored = self.base.authored().expect("coordinate authored intent");
+            let (range, axis_ref, axis_name, span_pixels) = match side {
+                AxisSide::Bottom => (
+                    projection.x_range(),
+                    crate::coordinates::AxisRef::X,
+                    "x-axis",
+                    projection.panel_box().width(),
+                ),
+                AxisSide::Left => (
+                    projection.y_range(),
+                    crate::coordinates::AxisRef::Y,
+                    "y-axis",
+                    projection.panel_box().height(),
+                ),
+            };
+            let bounds = temporal.effective_bounds(range);
+            if let Some(exact) = authored.temporal_exact_ticks.as_deref() {
+                let ticks = temporal.validate_exact_ticks(exact, bounds, axis_name)?;
+                return Ok(crate::layout::NumericTickPlan {
+                    ticks,
+                    source: crate::layout::TickSource::EXACT,
+                    numeric: None,
+                });
+            }
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "non-negative pixel span ratio clamped to small tick hint"
+            )]
+            let hint = ((span_pixels.max(0.0) / 130.0).floor() as usize).clamp(2, 8);
+            let ticks = temporal.generate_ticks(
+                axis_ref,
+                crate::formatting::NumericOwner(binding.owner),
+                span_pixels,
+                range,
+                authored.time_generation.as_ref(),
+                hint,
+            )?;
+            return Ok(crate::layout::NumericTickPlan {
+                ticks,
+                source: crate::layout::TickSource::SUPPLIED,
+                numeric: None,
+            });
+        }
         crate::layout::layout_axis_ticks(
             self.base.exact_ticks()?,
             &self

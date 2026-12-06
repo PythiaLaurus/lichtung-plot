@@ -76,10 +76,20 @@ macro_rules! plot_api {
             $(
                 fn $generation(
                     slf: &Bound<'_, Self>,
-                    generation: PyRef<'_, PyTickGeneration>,
+                    generation: &Bound<'_, PyAny>,
                 ) -> PyResult<()> {
-                    let (native_generation, roots) = generation.snapshot(slf.py())?;
-                    drop(generation);
+                    let (native_generation, roots) =
+                        if let Ok(policy) = generation.extract::<PyRef<'_, PyTickGeneration>>() {
+                            let (native, roots) = policy.snapshot(slf.py())?;
+                            (core::coordinates::AxisTickPolicy::from(native), roots)
+                        } else if let Ok(policy) = generation.extract::<PyRef<'_, PyTimeTicks>>() {
+                            let (native, roots) = policy.snapshot(slf.py())?;
+                            (core::coordinates::AxisTickPolicy::from(native), roots)
+                        } else {
+                            return Err(PyTypeError::new_err(
+                                "tick generation policy must be TickGeneration or TimeTicks",
+                            ));
+                        };
                     Self::update_callback(slf, CallbackSlot::$tick_slot, roots, |native| {
                         map_capability!($generation_cap, native, plot =>
                             plot.$generation(native_generation))

@@ -108,10 +108,13 @@ pub(super) fn read(
             Ok(if kind == PlotKind::Line {
                 PlotInput::Line {
                     x: AxisValues::Numeric(x),
-                    y,
+                    y: AxisValues::Numeric(y),
                 }
             } else {
-                PlotInput::Scatter { x, y }
+                PlotInput::Scatter {
+                    x: AxisValues::Numeric(x),
+                    y: AxisValues::Numeric(y),
+                }
             })
         }));
     }
@@ -270,10 +273,13 @@ pub(super) fn capture(
             );
             Ok(Some(group_record("grid", fields)))
         }
-        PlotInput::Scatter { x, y }
+        PlotInput::Scatter {
+            x: AxisValues::Numeric(x),
+            y: AxisValues::Numeric(y),
+        }
         | PlotInput::Line {
             x: AxisValues::Numeric(x),
-            y,
+            y: AxisValues::Numeric(y),
         } if actual_wide(y) => capture_xy(x, y, context, path).map(Some),
         PlotInput::Boxplot { category, value } | PlotInput::Violin { category, value }
             if actual_wide(value) =>

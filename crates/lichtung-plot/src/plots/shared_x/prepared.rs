@@ -94,7 +94,10 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         numeric: crate::numeric::source::NumericBinding<'_>,
         axis_side: crate::layout::AxisSide,
     ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
-        if self.exact_ticks()?.is_some() || self.source.categories.is_some() {
+        if self.exact_ticks()?.is_some()
+            || self.source.categories.is_some()
+            || self.source.temporal.is_some()
+        {
             return Ok(None);
         }
         let Some(request) = crate::numeric::source::AxisRequest::base(numeric, self, axis_side)?
@@ -750,7 +753,7 @@ pub(crate) fn prepare_plot<'src>(
                         .ok_or_else(|| {
                             Error::Data(format!("unknown semantic value {column:?}").into())
                         })
-                        .map(|column| !column.is_numeric())
+                        .map(|column| !column.is_numeric() && !column.is_temporal())
                 })
                 .transpose()?
                 .unwrap_or(false)
@@ -1220,6 +1223,75 @@ pub(crate) fn complete_shared_bases(
         }
         PreparedComposition::Canvas(topology) => {
             for members in &topology.range_groups {
+                let mut temporal_kind: Option<crate::coordinates::time::TemporalKind> = None;
+                let mut any_temporal = false;
+                let mut any_non_temporal = false;
+                let mut exact_union: Option<(i128, i128)> = None;
+                for id in members {
+                    let panel = &panels[id.slot];
+                    let temporal = panel
+                        .axes
+                        .as_ref()
+                        .and_then(|axes| axes.sources()[0].temporal.as_ref());
+                    if let Some(temporal) = temporal {
+                        any_temporal = true;
+                        match temporal_kind {
+                            None => temporal_kind = Some(temporal.kind()),
+                            Some(kind) if kind == temporal.kind() => {}
+                            Some(_) => {
+                                return Err(Error::Data(
+                                    "canvas x-range group cannot mix incompatible temporal axis kinds"
+                                        .into(),
+                                ));
+                            }
+                        }
+                        let bounds = temporal.exact_bounds();
+                        exact_union = Some(exact_union.map_or(bounds, |prior| {
+                            (prior.0.min(bounds.0), prior.1.max(bounds.1))
+                        }));
+                    } else {
+                        any_non_temporal = true;
+                    }
+                }
+                if any_temporal && any_non_temporal {
+                    return Err(Error::Data(
+                        "canvas x-range group cannot mix numeric and temporal x axes".into(),
+                    ));
+                }
+                if let Some((union_lo, union_hi)) = exact_union {
+                    for id in members {
+                        let panel = &mut panels[id.slot];
+                        let source = &mut panel
+                            .axes
+                            .as_mut()
+                            .expect("prepared temporal shared x axes")
+                            .sources_mut()[0];
+                        let updated = source
+                            .temporal
+                            .as_ref()
+                            .expect("temporal source")
+                            .with_bounds(union_lo, union_hi);
+                        if let Some(exact) =
+                            panel.source.x_axis_spec().temporal_exact_ticks.as_deref()
+                        {
+                            let _ = updated.validate_exact_ticks(
+                                exact,
+                                (union_lo, union_hi),
+                                "x-axis",
+                            )?;
+                        }
+                        let extent = updated.display_extent()?;
+                        source.temporal = Some(updated);
+                        source.base_seed = Some(DisplayExtent {
+                            lower: extent.0,
+                            upper: extent.1,
+                        });
+                        if source.base_provenance != crate::layout::RangeProvenance::Configured {
+                            source.base_provenance = crate::layout::RangeProvenance::Shared;
+                        }
+                    }
+                    continue;
+                }
                 let mut shared: Option<(f64, f64)> = None;
                 for id in members {
                     let panel = &panels[id.slot];
@@ -1469,10 +1541,24 @@ fn prepare(
         }
         PlotKind::Scatter => {
             marks!(family, PreparedFamily::Scatter(marks) => marks, "Scatter axis inputs require prepared semantics");
-            let ranges = prepared_axes.as_ref().expect("prepared Scatter axes").ranges();
+            let axes = prepared_axes.as_ref().expect("prepared Scatter axes");
+            let ranges = axes.ranges();
+            let temporal_x = axes.sources()[0].temporal.is_some();
+            let temporal_y = axes.sources()[1].temporal.is_some();
             [
-                crate::layout::continuous_auto_range(ranges[0], x_window)?,
-                crate::layout::continuous_auto_range(ranges[1], chart.y_axis_spec().window.map(crate::layout::RawWindow::pair))?,
+                if temporal_x {
+                    shared_x_window.unwrap_or(ranges[0])
+                } else {
+                    crate::layout::continuous_auto_range(ranges[0], x_window)?
+                },
+                if temporal_y {
+                    ranges[1]
+                } else {
+                    crate::layout::continuous_auto_range(
+                        ranges[1],
+                        chart.y_axis_spec().window.map(crate::layout::RawWindow::pair),
+                    )?
+                },
             ]
         }
         PlotKind::Histogram => {
@@ -1643,7 +1729,7 @@ fn prepare(
         chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10;
     let specs = [chart.x_axis_spec(), chart.y_axis_spec()];
     let mut provenance = specs.map(|spec| {
-        if spec.window.is_some() {
+        if spec.window.is_some() || spec.temporal_window.is_some() {
             crate::layout::RangeProvenance::Configured
         } else {
             crate::layout::RangeProvenance::Automatic
@@ -1774,6 +1860,7 @@ fn prepare(
                 base_provenance: provenance[side],
                 categories: None,
                 projected_exact_positions: None,
+                temporal: None,
                 label: std::sync::OnceLock::new(),
             }),
         })

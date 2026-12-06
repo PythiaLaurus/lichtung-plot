@@ -106,7 +106,7 @@ impl RaincloudInput {
     }
 }
 
-/// Native values accepted by a line plot's horizontal axis.
+/// Native values accepted by continuous, categorical or temporal plot axes.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum AxisValues {
@@ -116,6 +116,12 @@ pub enum AxisValues {
     Category(CategoryValues),
     /// Original non-string category keys.
     Keys(crate::data::RawKeyValues),
+    /// Exact proleptic Gregorian calendar dates.
+    Date(crate::data::DateValues),
+    /// Exact UTC instants with optional source timezone metadata.
+    Instant(crate::data::TimeValues),
+    /// Exact signed elapsed durations.
+    Duration(crate::data::DurationValues),
 }
 
 impl From<NumericValues> for AxisValues {
@@ -130,6 +136,24 @@ impl From<CategoryValues> for AxisValues {
     }
 }
 
+impl From<crate::data::DateValues> for AxisValues {
+    fn from(values: crate::data::DateValues) -> Self {
+        Self::Date(values)
+    }
+}
+
+impl From<crate::data::TimeValues> for AxisValues {
+    fn from(values: crate::data::TimeValues) -> Self {
+        Self::Instant(values)
+    }
+}
+
+impl From<crate::data::DurationValues> for AxisValues {
+    fn from(values: crate::data::DurationValues) -> Self {
+        Self::Duration(values)
+    }
+}
+
 impl AxisValues {
     /// Semantic value name used for inferred labels.
     #[must_use]
@@ -138,6 +162,9 @@ impl AxisValues {
             Self::Numeric(values) => values.name(),
             Self::Category(values) => values.original_name(),
             Self::Keys(values) => values.name(),
+            Self::Date(values) => values.name(),
+            Self::Instant(values) => values.name(),
+            Self::Duration(values) => values.name(),
         }
     }
 
@@ -146,6 +173,9 @@ impl AxisValues {
             Self::Numeric(values) => values.raw_name(),
             Self::Category(values) => values.name(),
             Self::Keys(values) => values.name(),
+            Self::Date(values) => values.name(),
+            Self::Instant(values) => values.name(),
+            Self::Duration(values) => values.name(),
         }
     }
 
@@ -155,6 +185,9 @@ impl AxisValues {
             Self::Numeric(values) => values.len(),
             Self::Category(values) => values.len(),
             Self::Keys(values) => values.len(),
+            Self::Date(values) => values.len(),
+            Self::Instant(values) => values.len(),
+            Self::Duration(values) => values.len(),
         }
     }
 
@@ -187,12 +220,49 @@ impl AxisValues {
         }
     }
 
+    /// Actual original Gregorian date axis.
+    pub const fn get_date(&self) -> Option<&crate::data::DateValues> {
+        match self {
+            Self::Date(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Actual original UTC instant axis.
+    pub const fn get_instant(&self) -> Option<&crate::data::TimeValues> {
+        match self {
+            Self::Instant(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    /// Actual original elapsed duration axis.
+    pub const fn get_duration(&self) -> Option<&crate::data::DurationValues> {
+        match self {
+            Self::Duration(values) => Some(values),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn temporal_kind(&self) -> Option<crate::coordinates::time::TemporalKind> {
+        use crate::coordinates::time::TemporalKind;
+        match self {
+            Self::Date(_) => Some(TemporalKind::Date),
+            Self::Instant(_) => Some(TemporalKind::Instant),
+            Self::Duration(_) => Some(TemporalKind::Duration),
+            Self::Numeric(_) | Self::Category(_) | Self::Keys(_) => None,
+        }
+    }
+
     /// Original slot validity, independent of finite range.
     pub fn is_valid(&self, index: usize) -> Option<bool> {
         match self {
             Self::Numeric(values) => values.is_valid(index),
             Self::Category(values) => values.is_valid(index),
             Self::Keys(values) => values.is_valid(index),
+            Self::Date(values) => values.is_valid(index),
+            Self::Instant(values) => values.is_valid(index),
+            Self::Duration(values) => values.is_valid(index),
         }
     }
 }
@@ -200,8 +270,8 @@ impl AxisValues {
 #[derive(Debug, Clone)]
 pub(crate) enum PlotInput {
     Scatter {
-        x: NumericValues,
-        y: NumericValues,
+        x: AxisValues,
+        y: AxisValues,
     },
     Histogram {
         input: HistogramInput,
@@ -219,16 +289,16 @@ pub(crate) enum PlotInput {
     },
     Line {
         x: AxisValues,
-        y: NumericValues,
+        y: AxisValues,
     },
     Trajectory {
         x: AxisValues,
-        y: NumericValues,
+        y: AxisValues,
         group: CategoryValues,
     },
     LinePath {
-        x: NumericValues,
-        y: NumericValues,
+        x: AxisValues,
+        y: AxisValues,
         group: Option<CategoryValues>,
     },
     Interaction {
@@ -313,17 +383,17 @@ pub(crate) enum PlotInput {
 impl PlotInput {
     pub(crate) fn len(&self) -> usize {
         match self {
-            Self::Scatter { x, .. } | Self::Regression { x, .. } | Self::Marginal { x, .. } => {
-                x.len()
-            }
+            Self::Regression { x, .. } | Self::Marginal { x, .. } => x.len(),
             Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
             Self::Density { values } | Self::Qq { values } => values.len(),
             Self::PointInterval { estimate, .. }
             | Self::Interaction { estimate, .. }
             | Self::Forest { estimate, .. } => estimate.len(),
             Self::Coefficient { input, .. } => input.values().len(),
-            Self::Line { x, .. } | Self::Trajectory { x, .. } => x.len(),
-            Self::LinePath { x, .. } => x.len(),
+            Self::Scatter { x, .. }
+            | Self::Line { x, .. }
+            | Self::Trajectory { x, .. }
+            | Self::LinePath { x, .. } => x.len(),
             Self::Dumbbell { left, .. } => left.len(),
             Self::Heatmap { x, .. }
             | Self::Bar { category: x, .. }
@@ -345,17 +415,17 @@ impl PlotInput {
 
     pub(crate) fn x_name(&self) -> Option<&str> {
         match self {
-            Self::Scatter { x, .. } | Self::Regression { x, .. } | Self::Marginal { x, .. } => {
-                Some(x.raw_name())
-            }
+            Self::Regression { x, .. } | Self::Marginal { x, .. } => Some(x.raw_name()),
             Self::Histogram { input } => input.samples_input().map(NumericValues::raw_name),
             Self::Density { values } | Self::Qq { values } => Some(values.raw_name()),
             Self::PointInterval { estimate, .. } | Self::Forest { estimate, .. } => {
                 Some(estimate.raw_name())
             }
             Self::Coefficient { input, .. } => Some(input.values().raw_name()),
-            Self::Line { x, .. } | Self::Trajectory { x, .. } => Some(x.raw_name()),
-            Self::LinePath { x, .. } => Some(x.raw_name()),
+            Self::Scatter { x, .. }
+            | Self::Line { x, .. }
+            | Self::Trajectory { x, .. }
+            | Self::LinePath { x, .. } => Some(x.raw_name()),
             Self::Interaction { condition, .. }
             | Self::Dumbbell {
                 category: condition,
@@ -400,9 +470,8 @@ impl PlotInput {
             Self::Scatter { y, .. }
             | Self::Line { y, .. }
             | Self::Trajectory { y, .. }
-            | Self::LinePath { y, .. }
-            | Self::Regression { y, .. }
-            | Self::Marginal { y, .. } => Some(y.raw_name()),
+            | Self::LinePath { y, .. } => Some(y.raw_name()),
+            Self::Regression { y, .. } | Self::Marginal { y, .. } => Some(y.raw_name()),
             Self::PointInterval { category, .. }
             | Self::Coefficient { term: category, .. }
             | Self::Forest { term: category, .. }

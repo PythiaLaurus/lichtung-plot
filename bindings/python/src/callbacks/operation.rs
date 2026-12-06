@@ -29,6 +29,7 @@ pub(super) enum CallbackKind {
     NumericValue,
     NumericSet,
     Tick,
+    TimeTick,
 }
 
 pub(super) struct CallbackSite(String);
@@ -49,6 +50,16 @@ impl CallbackSite {
         let owner = context.owner();
         Self(format!(
             "{:?} positions, plot {:?}, Canvas {:?}",
+            context.axis(),
+            owner.plot_kind(),
+            owner.canvas_cell()
+        ))
+    }
+
+    pub(super) fn time_tick(context: &core::coordinates::TimeTickContext<'_>) -> Self {
+        let owner = context.owner();
+        Self(format!(
+            "{:?} temporal positions, plot {:?}, Canvas {:?}",
             context.axis(),
             owner.plot_kind(),
             owner.canvas_cell()

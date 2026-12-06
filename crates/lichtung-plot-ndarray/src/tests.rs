@@ -209,3 +209,44 @@ fn wide_views_preserve_actual_coordinates_selected_order_bounds_and_mapping_call
         .source_rows(array![1, 2, 3].view())
         .is_err());
 }
+
+#[test]
+fn ndarray_accepts_native_temporal_values_without_guessing_raw_integers() {
+    use lichtung_plot::data::{DateValues, DurationUnit, DurationValues, TimeValues};
+
+    let y = array![1.0_f64, 2.0, 3.0];
+    let dates = DateValues::ymd("day", [(2024, 1, 1), (2024, 2, 1), (2024, 3, 1)]).unwrap();
+    crate::Scatter::new(dates, y.view())
+        .unwrap()
+        .size(600, 320)
+        .render()
+        .unwrap();
+
+    let times = TimeValues::unix_ns("t", [Some(10), Some(11), Some(12)]).unwrap();
+    crate::Line::new(times, y.view())
+        .unwrap()
+        .size(600, 320)
+        .render()
+        .unwrap();
+
+    let durs = DurationValues::from_units(
+        "elapsed",
+        [Some(0), Some(5), Some(10)],
+        DurationUnit::Second,
+    )
+    .unwrap();
+    crate::Scatter::new(durs, y.view())
+        .unwrap()
+        .size(600, 320)
+        .render()
+        .unwrap();
+
+    // Raw integer arrays remain ordinary numeric axes, never coerced into epoch timestamps.
+    let raw_ints = array![1_700_000_000_i64, 1_700_000_001, 1_700_000_002];
+    crate::Scatter::new(raw_ints.view(), y.view())
+        .unwrap()
+        .x_tick_format(Some(lichtung_plot::NumericFormat::default()))
+        .size(600, 320)
+        .render()
+        .unwrap();
+}

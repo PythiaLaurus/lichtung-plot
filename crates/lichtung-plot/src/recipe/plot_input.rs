@@ -112,7 +112,21 @@ pub(crate) fn read(
         return collection::read(item, kind, mode, path, fallback, requirements, &allowed);
     }
     match (kind, mode) {
-        (PlotKind::Scatter, "xy") => simple!(Scatter,x:Numeric=>numeric,y:Numeric=>numeric),
+        (PlotKind::Scatter, "xy") => {
+            let mut group = group!()?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let x_bt = axis_binding_type(&x_type, false)?;
+            let y_bt = axis_binding_type(&y_type, false)?;
+            let x = group.required("x", x_bt)?;
+            let y = group.required("y", y_bt)?;
+            Ok(Box::new(move |resolver| {
+                Ok(PlotInput::Scatter {
+                    x: resolve_axis(&x, &x_type, resolver)?,
+                    y: resolve_axis(&y, &y_type, resolver)?,
+                })
+            }))
+        }
         (PlotKind::Regression, "xy") => simple!(Regression,x:Numeric=>numeric,y:Numeric=>numeric),
         (PlotKind::Marginal, "xy") => simple!(Marginal,x:Numeric=>numeric,y:Numeric=>numeric),
         (PlotKind::Density, "samples") => simple!(Density,values:Numeric=>numeric),
@@ -135,13 +149,11 @@ pub(crate) fn read(
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
-            let categorical = match x_type.as_str() {
-                "numeric" => false,
-                "category" => true,
-                _ => return Err(invalid("x_type must be numeric or category")),
-            };
-            let x = group.required("x", if categorical { Category } else { Numeric })?;
-            let y = group.required("y", Numeric)?;
+            let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let x_bt = axis_binding_type(&x_type, true)?;
+            let y_bt = axis_binding_type(&y_type, false)?;
+            let x = group.required("x", x_bt)?;
+            let y = group.required("y", y_bt)?;
             let groups = if kind == PlotKind::Trajectory {
                 Some(group.required("group", Category)?)
             } else {
@@ -151,12 +163,8 @@ pub(crate) fn read(
                 None
             };
             Ok(Box::new(move |resolver| {
-                let x = if categorical {
-                    AxisValues::Category(x.category(resolver)?)
-                } else {
-                    AxisValues::Numeric(x.numeric(resolver)?)
-                };
-                let y = y.numeric(resolver)?;
+                let x = resolve_axis(&x, &x_type, resolver)?;
+                let y = resolve_axis(&y, &y_type, resolver)?;
                 Ok(if let Some(group) = groups {
                     PlotInput::Trajectory {
                         x,
@@ -170,13 +178,17 @@ pub(crate) fn read(
         }
         (PlotKind::LinePath, "xy") => {
             let mut group = group!()?;
-            let x = group.required("x", Numeric)?;
-            let y = group.required("y", Numeric)?;
+            let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
+            let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let x_bt = axis_binding_type(&x_type, false)?;
+            let y_bt = axis_binding_type(&y_type, false)?;
+            let x = group.required("x", x_bt)?;
+            let y = group.required("y", y_bt)?;
             let group = group.optional("group", Category)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::LinePath {
-                    x: x.numeric(resolver)?,
-                    y: y.numeric(resolver)?,
+                    x: resolve_axis(&x, &x_type, resolver)?,
+                    y: resolve_axis(&y, &y_type, resolver)?,
                     group: group
                         .as_ref()
                         .map(|value| value.category(resolver))
@@ -747,9 +759,14 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
         };
     }
     match input {
-        PlotInput::Scatter { x, y }
-        | PlotInput::Regression { x, y }
-        | PlotInput::Marginal { x, y } => group!("xy",x:x=>numeric,y:y=>numeric),
+        PlotInput::Scatter { x, y } => {
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            capture_axis(y, "y", "y_type", &mut fields, context, path)?;
+            Ok(group_record("xy", fields))
+        }
+        PlotInput::Regression { x, y } | PlotInput::Marginal { x, y } => {
+            group!("xy",x:x=>numeric,y:y=>numeric)
+        }
         PlotInput::Density { values } | PlotInput::Qq { values } => {
             group!("samples",values:values=>numeric)
         }
@@ -772,27 +789,16 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             group!("estimates",category:category=>category,value:value=>numeric,series:series=>category)
         }
         PlotInput::Line { x, y } | PlotInput::Trajectory { x, y, .. } => {
-            match x {
-                AxisValues::Numeric(x) => {
-                    put!("xy", "x", x, numeric);
-                }
-                AxisValues::Category(x) => {
-                    put!("xy", "x", x, category);
-                    fields.insert("x_type", Value::from("category"));
-                }
-                AxisValues::Keys(_) => {
-                    return Err(invalid("direct raw-key axis is not a valid native figure"))
-                }
-            }
-            put!("xy", "y", y, numeric);
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             if let PlotInput::Trajectory { group, .. } = input {
                 put!("xy", "group", group, category);
             }
             Ok(group_record("xy", fields))
         }
         PlotInput::LinePath { x, y, group } => {
-            put!("xy", "x", x, numeric);
-            put!("xy", "y", y, numeric);
+            capture_axis(x, "x", "x_type", &mut fields, context, path)?;
+            capture_axis(y, "y", "y_type", &mut fields, context, path)?;
             if let Some(group) = group {
                 put!("xy", "group", group, category);
             }
@@ -1088,4 +1094,125 @@ fn capture_raincloud(
         fields.insert(domain, values.into());
     }
     Ok(group_record("geometry", fields))
+}
+
+fn axis_binding_type(axis_type: &str, allow_category: bool) -> Result<BindingValueType> {
+    match axis_type {
+        "numeric" => Ok(BindingValueType::Numeric),
+        "category" if allow_category => Ok(BindingValueType::Category),
+        "date" | "instant" | "duration" => Ok(BindingValueType::Key),
+        other => Err(invalid(format!("unsupported axis type {other:?}"))),
+    }
+}
+
+fn resolve_axis(
+    role: &crate::recipe::declaration::BindingRequirement,
+    axis_type: &str,
+    resolver: &mut Resolver<'_>,
+) -> Result<AxisValues> {
+    match axis_type {
+        "numeric" => Ok(AxisValues::Numeric(role.numeric(resolver)?)),
+        "category" => Ok(AxisValues::Category(role.category(resolver)?)),
+        "date" => {
+            let category = role.key_category(resolver)?;
+            let name = category.original_name().to_owned();
+            let mut out = Vec::with_capacity(category.len());
+            for row in 0..category.len() {
+                match category.key_at(row) {
+                    None => out.push(None),
+                    Some(crate::data::RawKey::Date(date)) => out.push(Some(date)),
+                    Some(other) => {
+                        return Err(invalid(format!(
+                            "expected date key at row {row}, got {other:?}"
+                        )));
+                    }
+                }
+            }
+            let values = crate::data::DateValues::nullable(name, out)?;
+            Ok(AxisValues::Date(
+                values.with_source(category.vector_source().clone()),
+            ))
+        }
+        "instant" => {
+            let category = role.key_category(resolver)?;
+            let name = category.original_name().to_owned();
+            let mut out = Vec::with_capacity(category.len());
+            for row in 0..category.len() {
+                match category.key_at(row) {
+                    None => out.push(None),
+                    Some(crate::data::RawKey::Instant(ts)) => out.push(Some(ts)),
+                    Some(other) => {
+                        return Err(invalid(format!(
+                            "expected instant key at row {row}, got {other:?}"
+                        )));
+                    }
+                }
+            }
+            let values = crate::data::TimeValues::nullable(name, out)?;
+            Ok(AxisValues::Instant(
+                values.with_source(category.vector_source().clone()),
+            ))
+        }
+        "duration" => {
+            let category = role.key_category(resolver)?;
+            let name = category.original_name().to_owned();
+            let mut out = Vec::with_capacity(category.len());
+            for row in 0..category.len() {
+                match category.key_at(row) {
+                    None => out.push(None),
+                    Some(crate::data::RawKey::Duration(dur)) => out.push(Some(dur)),
+                    Some(other) => {
+                        return Err(invalid(format!(
+                            "expected duration key at row {row}, got {other:?}"
+                        )));
+                    }
+                }
+            }
+            let values = crate::data::DurationValues::nullable(
+                name,
+                crate::data::DurationUnit::Nanosecond,
+                out,
+            )?;
+            Ok(AxisValues::Duration(
+                values.with_source(category.vector_source().clone()),
+            ))
+        }
+        other => Err(invalid(format!("unsupported axis type {other:?}"))),
+    }
+}
+
+fn capture_axis(
+    axis: &AxisValues,
+    name: &str,
+    type_field: &str,
+    fields: &mut InlineTable,
+    context: &mut Capture,
+    path: &str,
+) -> Result<()> {
+    let field_path = format!("{path}.input.xy.{name}");
+    match axis {
+        AxisValues::Numeric(values) => {
+            fields.insert(name, context.numeric(values, name, &field_path)?);
+        }
+        AxisValues::Category(values) => {
+            fields.insert(name, context.category(values, name, &field_path)?);
+            fields.insert(type_field, Value::from("category"));
+        }
+        AxisValues::Date(values) => {
+            fields.insert(name, context.temporal_dates(values, name, &field_path)?);
+            fields.insert(type_field, Value::from("date"));
+        }
+        AxisValues::Instant(values) => {
+            fields.insert(name, context.temporal_instants(values, name, &field_path)?);
+            fields.insert(type_field, Value::from("instant"));
+        }
+        AxisValues::Duration(values) => {
+            fields.insert(name, context.temporal_durations(values, name, &field_path)?);
+            fields.insert(type_field, Value::from("duration"));
+        }
+        AxisValues::Keys(_) => {
+            return Err(invalid("direct raw-key axis is not a valid native figure"));
+        }
+    }
+    Ok(())
 }

@@ -250,6 +250,9 @@ pub(crate) enum DataColumn<'a> {
     Numeric(&'a NumericValues),
     Category(&'a CategoryValues),
     Boolean(&'a BooleanValues),
+    Date(&'a DateValues),
+    Instant(&'a TimeValues),
+    Duration(&'a DurationValues),
 }
 
 impl<'a> DataColumn<'a> {
@@ -257,11 +260,18 @@ impl<'a> DataColumn<'a> {
         matches!(self, Self::Numeric(_))
     }
 
+    pub(crate) const fn is_temporal(self) -> bool {
+        matches!(self, Self::Date(_) | Self::Instant(_) | Self::Duration(_))
+    }
+
     pub(crate) fn name(self) -> &'a str {
         match self {
             Self::Numeric(values) => values.name(),
             Self::Category(values) => values.name(),
             Self::Boolean(values) => values.name(),
+            Self::Date(values) => values.name(),
+            Self::Instant(values) => values.name(),
+            Self::Duration(values) => values.name(),
         }
     }
 
@@ -270,6 +280,24 @@ impl<'a> DataColumn<'a> {
             Self::Numeric(values) => values.len(),
             Self::Category(values) => values.len(),
             Self::Boolean(values) => values.len(),
+            Self::Date(values) => values.len(),
+            Self::Instant(values) => values.len(),
+            Self::Duration(values) => values.len(),
+        }
+    }
+
+    #[expect(
+        clippy::option_option,
+        reason = "distinguishes non-temporal or out-of-range from explicit null temporal slot"
+    )]
+    pub(crate) fn exact_temporal_at(self, index: usize) -> Option<Option<i128>> {
+        match self {
+            Self::Date(values) => values
+                .get(index)
+                .map(|v| v.map(|d| i128::from(d.days_since_epoch()))),
+            Self::Instant(values) => values.get(index).map(|v| v.map(Timestamp::unix_ns)),
+            Self::Duration(values) => values.get(index).map(|v| v.map(Duration::nanoseconds)),
+            _ => None,
         }
     }
 }
@@ -507,13 +535,42 @@ pub(crate) fn strict_finite_f64(
     column: &str,
     plot: &str,
 ) -> Result<Vec<f64>, Error> {
-    let DataColumn::Numeric(values) = data.column(column)? else {
+    let raw = data.column(column)?;
+    if raw.is_temporal() {
+        let side = match column {
+            X => 0,
+            Y => 1,
+            _ => {
+                return Err(Error::Data(
+                    format!(
+                        "{plot}: temporal column {:?} is only supported on x/y axes",
+                        raw.name()
+                    )
+                    .into(),
+                ));
+            }
+        };
+        let temporal = data.source.prepared_temporal_axis(side)?.ok_or_else(|| {
+            Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
+        })?;
+        return crate::data::source::collect_source((0..data.height()).map(|row| {
+            match raw.exact_temporal_at(data.row_index(row)) {
+                Some(Some(value)) => temporal.to_display(value),
+                Some(None) => Err(Error::Data(
+                    format!(
+                        "{plot}: value {:?} contains null at source row {}",
+                        raw.name(),
+                        data.source_row(row)
+                    )
+                    .into(),
+                )),
+                None => Err(length_error(plot, raw.name(), row)),
+            }
+        }));
+    }
+    let DataColumn::Numeric(values) = raw else {
         return Err(Error::Data(
-            format!(
-                "{plot}: value {:?} must be numeric",
-                data.column(column)?.name()
-            )
-            .into(),
+            format!("{plot}: value {:?} must be numeric", raw.name()).into(),
         ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
@@ -670,13 +727,35 @@ pub(crate) fn nullable_finite_f64(
     column: &str,
     plot: &str,
 ) -> Result<Vec<Option<f64>>, Error> {
-    let DataColumn::Numeric(values) = data.column(column)? else {
+    let raw = data.column(column)?;
+    if raw.is_temporal() {
+        let side = match column {
+            X => 0,
+            Y => 1,
+            _ => {
+                return Err(Error::Data(
+                    format!(
+                        "{plot}: temporal column {:?} is only supported on x/y axes",
+                        raw.name()
+                    )
+                    .into(),
+                ));
+            }
+        };
+        let temporal = data.source.prepared_temporal_axis(side)?.ok_or_else(|| {
+            Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
+        })?;
+        return crate::data::source::collect_source((0..data.height()).map(|row| {
+            match raw.exact_temporal_at(data.row_index(row)) {
+                Some(Some(value)) => temporal.to_display(value).map(Some),
+                Some(None) => Ok(None),
+                None => Err(length_error(plot, raw.name(), row)),
+            }
+        }));
+    }
+    let DataColumn::Numeric(values) = raw else {
         return Err(Error::Data(
-            format!(
-                "{plot}: value {:?} must be numeric",
-                data.column(column)?.name()
-            )
-            .into(),
+            format!("{plot}: value {:?} must be numeric", raw.name()).into(),
         ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
@@ -761,13 +840,35 @@ fn optional_finite_f64(
     column: &str,
     plot: &str,
 ) -> Result<Vec<Option<f64>>, Error> {
-    let DataColumn::Numeric(values) = data.column(column)? else {
+    let raw = data.column(column)?;
+    if raw.is_temporal() {
+        let side = match column {
+            X => 0,
+            Y => 1,
+            _ => {
+                return Err(Error::Data(
+                    format!(
+                        "{plot}: temporal column {:?} is only supported on x/y axes",
+                        raw.name()
+                    )
+                    .into(),
+                ));
+            }
+        };
+        let temporal = data.source.prepared_temporal_axis(side)?.ok_or_else(|| {
+            Error::Data(format!("{plot}: missing temporal axis {column:?}").into())
+        })?;
+        return crate::data::source::collect_source((0..data.height()).map(|row| {
+            match raw.exact_temporal_at(data.row_index(row)) {
+                Some(Some(value)) => temporal.to_display(value).map(Some),
+                Some(None) => Ok(None),
+                None => Err(length_error(plot, raw.name(), row)),
+            }
+        }));
+    }
+    let DataColumn::Numeric(values) = raw else {
         return Err(Error::Data(
-            format!(
-                "{plot}: value {:?} must be numeric",
-                data.column(column)?.name()
-            )
-            .into(),
+            format!("{plot}: value {:?} must be numeric", raw.name()).into(),
         ));
     };
     crate::data::source::collect_source((0..data.height()).map(|row| {
