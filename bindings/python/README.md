@@ -299,6 +299,43 @@ intervals and illustrative display p-values. Exact capability-gated call forms
 are declared in `python/lichtung_plot/_owners.py` and
 `python/lichtung_plot/_native.pyi`.
 
+## Recipes and publication
+
+Extract a portable native declaration and supply a replacement dataset:
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.recipe import Recipe
+
+trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("Response")
+recipe = trend.recipe("trend.toml")
+later = Recipe.read("trend.toml").build(
+    {"x": [0., 5., 20.], "y": [1.2, 2.3, 3.1]}
+)
+later.svg("later")
+later.apply_style(trend.get_recipe(scope="style"))
+page = Canvas.grid(1, 1).panel(0, 0, later).name_panel(0, 0, "trend")
+layout = page.get_recipe(scope="layout")
+filled = layout.build().panel("trend", later)
+out = filled.render()
+data = out.encode("png", width=960)
+```
+
+Recipes retain original selections, native configuration and named input
+requirements without serializing observation rows. `Recipe.read`,
+`Recipe.template`, `check` and `run` use the native grammar. Local CSV/TSV,
+JSON, NPY/NPZ and Parquet readers require no optional provider. Explicit memory
+inputs replace the corresponding default file source.
+
+Named Canvas slots also accept local images, frozen Output values, and
+prose. `composition.Placement` can add these resources to an existing frozen
+picture using its actual `layout_report()`. `save_with`, `encode`, `write_to`,
+`pixels` and `pixels_into` use one publication contract. See the shared
+[specifications](https://github.com/PythiaLaurus/lichtung-plot/tree/main/specs)
+and the [English](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/en/src)
+and [Chinese](https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs/zh-CN/src)
+guides for the exact composition, appearance and recipe policies.
+
 ## Local development
 
 Use CPython 3.10 or newer, Rust 1.96 and already-installed maturin 1.16.0. From the
@@ -341,6 +378,18 @@ Install [lichtung-plot from PyPI](https://pypi.org/project/lichtung-plot/):
 python -m pip install lichtung-plot
 ```
 
+Use a version matching these APIs. From 0.3.0 an ordinary Python installation
+provides the native `lichtung-plot` command:
+
+```sh
+lichtung-plot fonts list
+lichtung-plot template line --input-mode xy -o trend.toml
+uv tool install lichtung-plot
+# Inside a uv project:
+uv add lichtung-plot
+uv run lichtung-plot --help
+```
+
 The wheel targets are Linux x86-64 (glibc 2.28 or newer), Windows x86-64
 (Windows Server 2022), and macOS arm64 (macOS 15.0 deployment target). Native
 wheels use the CPython 3.10 stable ABI. See the
@@ -363,9 +412,11 @@ license terms and Rust standard-library notices; they do not relicense those
 components under the project's own license. They are static distribution inputs,
 not an installation-time downloader or another runtime dependency.
 
-The manually triggered `.github/workflows/artifact-acceptance.yml` builds one
-shared sdist and verifies wheels on fixed manylinux, native Windows x86_64 and
-native macOS arm64 runners. It only retains candidate artifacts and evidence;
+The manually triggered `.github/workflows/artifact-acceptance.yml` verifies four
+Rust archives, builds one shared sdist and verifies wheels and standalone
+commands on fixed manylinux, native Windows x86_64 and native macOS arm64
+runners. It also exercises provider-free wheel, uv project and uv tool commands.
+It only retains candidate artifacts and evidence;
 it neither publishes packages nor certifies a platform before its checks pass.
 `just python-artifact <archive> [platform] [output]` inspects actual archive
 metadata, license texts, typing payload and wheel RECORD hashes without importing

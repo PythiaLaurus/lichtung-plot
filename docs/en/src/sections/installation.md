@@ -3,11 +3,12 @@
 
 [简体中文](../zh-CN/index.html#installation)
 
-This development checkout uses Rust 1.96.0. The renderer is the default workspace
-member at `crates/lichtung-plot`; [ndarray](#ndarray) and [Polars](#polars) adapters
-are separate packages. The coordinated Rust/Python `0.2.0` version is in
-preparation. To use this development version before publication, a
-neighboring Rust application can use the actual member path:
+This guide describes the coordinated Rust/Python 0.3.0 API. Rust uses 1.96.0.
+The renderer, [ndarray](#ndarray) adapter, [Polars](#polars) adapter and
+`lichtung-plot-cli` command are separate Rust packages. For a matching
+published version, use `cargo add lichtung-plot` or
+`python -m pip install lichtung-plot`. Before the matching version is
+published, a neighboring Rust application can use the actual member path:
 
 ```toml
 [dependencies]
@@ -20,7 +21,7 @@ a claim of support for PyPy or free-threaded Python. For example, replace this p
 with the compatible wheel you have built or received:
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.2.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.3.0-cp310-abi3-linux_x86_64.whl
 ```
 
 The filename above illustrates a local Linux build, not a portable manylinux
@@ -33,6 +34,16 @@ separately in that environment when using them. The current Polars bridge requir
 `polars==1.41.2` and `polars-runtime-32==1.41.2`, not PyArrow. Build recipes and
 provider requirements are described in `bindings/python/README.md`;
 neither the renderer nor the gallery installs dependencies.
+
+In 0.3.0 the ordinary wheel includes the `lichtung-plot` command.
+`uv tool install lichtung-plot` provides the isolated command; a uv project
+can use `uv add lichtung-plot` and `uv run lichtung-plot --help`.
+The Rust package installs it with `cargo install lichtung-plot-cli`.
+For this checkout use `cargo install --locked --path crates/lichtung-plot-cli`.
+The [release page](https://github.com/PythiaLaurus/lichtung-plot/releases)
+lists actual matching packages and independent executables, platform
+verification and artifact checksums. See [composition](#composition) for
+the shared recipe and flat-file composition commands.
 
 No renderer initialization is needed. Install suitable system fonts before
 rendering; the library never downloads them. The default ordered stack is Noto

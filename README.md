@@ -1,74 +1,164 @@
 # lichtung-plot
 
-A standalone, strongly typed scientific renderer for owned immutable display
-values, with 25 plot families, facets, Canvas composition, themes and text
-adaptation. It publishes outlined SVG, preserve-text SVG and PNG from frozen
-rendered scenes. Applications own inferential analysis; the renderer has no
-network access, asset provisioning or dependency on another `lichtung-*` crate.
+**[简体中文](README.zh-CN.md)**
 
-## Guides
+A standalone scientific renderer for Rust and Python. Build scientific plots from
+owned immutable values, arrange them in named Canvas panels, and publish a frozen
+scene as outlined SVG, selectable-text SVG, PNG, or pixels.
 
-- [English guide source](docs/en/src/index.md)
-- [Chinese guide source](docs/zh-CN/src/index.md)
+The 0.3.0 API includes 25 plot families, exact-family configuration, themes and
+text adaptation, native layout reports, local image composition, and portable
+plotting recipes. It keeps scientific data, original identities and presentation
+separate.
+
+## Gallery
+
+These figures use synthetic demonstrations. Select a figure to open its complete
+runnable Rust example.
+
+| Response curves and supplied envelopes | Distribution, summary and observations |
+| --- | --- |
+| [![Three time-response curves with supplied envelopes](docs/readme-images/time-response.svg)](crates/lichtung-plot/examples/16_time_response.rs) | [![Raincloud plot showing distributions and individual observations](docs/readme-images/distributions.svg)](crates/lichtung-plot/examples/13_distributions.rs) |
+
+[![Calibration relationship beside its residual distribution](docs/readme-images/calibration.svg)](crates/lichtung-plot/examples/17_calibration.rs)
+
+**Canvas · Calibration and residuals.** Arrange distinct scientific views in one figure.
+
+The [English guide](docs/en/src/index.md) and [中文指南](docs/zh-CN/src/index.md)
+share the full executable gallery and equivalent code walkthroughs.
+
+## Install
+
+This checkout describes the upcoming 0.3.0 API. The published
+[0.2.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.2.0)
+is available on [crates.io](https://crates.io/crates/lichtung-plot) and
+[PyPI](https://pypi.org/project/lichtung-plot/0.2.0/). Use a matching version
+when running the examples below. The renderer and two adapters are separate
+Rust packages; a core-only dependency needs neither adapter nor the command package.
+
+```sh
+cargo add lichtung-plot
+python -m pip install lichtung-plot
+```
+
+The `lichtung-plot` command is included in the ordinary Python distribution
+starting with 0.3.0. Install it as an isolated uv tool, use it inside a uv
+project, or build the native command from Rust source:
+
+```sh
+uv tool install lichtung-plot
+# Inside a uv project:
+uv add lichtung-plot
+uv run lichtung-plot --help
+# Native Rust installation:
+cargo install lichtung-plot-cli
+```
+
+See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for exact
+version availability, independently runnable command distributions, platform
+verification and checksums. Before a matching version is published, point Rust
+dependencies at their workspace members, install a matching local wheel, or
+run `cargo install --locked --path crates/lichtung-plot-cli` from this checkout.
+
+Rust uses 1.96; compatible Python wheels use CPython's stable ABI starting at
+3.10. Only optional input providers need a separate installation. Generation
+uses installed system fonts; the renderer does not download fonts or data.
+
+## Make a figure
+
+Rust:
+
+```rust
+use lichtung_plot::{NumericValues, Plot};
+
+fn main() -> lichtung_plot::Result<()> {
+    Plot::line(
+        NumericValues::new("Time (h)", [0., 5., 20.]),
+        NumericValues::new("Response", [1., 2., 3.]),
+    )
+    .title("Response over time")
+    .svg("response")?;
+    Ok(())
+}
+```
+
+Python, with named composition and reusable publication:
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.layout import RectRef
+
+trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("Response")
+page = Canvas.grid(1, 2).panel(0, 0, trend).name_panel(0, 0, "trend")
+page.reserve(0, 1, min_width=160, min_height=96).name_panel(0, 1, "notes")
+page.panel("notes", title="Observations", body="Three measurement times.")
+
+out = page.render()
+area = out.layout_report().rect(RectRef.plot_area("trend"))
+out.svg("response")
+attachment = out.encode("png", width=1200)
+```
+
+Publish the same frozen result at another size, write it to a binary stream, or
+place fixed SVG/PNG content using its actual layout. No statistical preparation,
+font discovery or layout is repeated when reusing an Output.
+
+## Reuse a declaration
+
+Extract an editable TOML recipe without keeping the observations in the file:
+
+```python
+recipe = trend.recipe("response.toml")
+next_month = recipe.build({"x": [0., 5., 20.], "y": [1.2, 2.3, 3.1]})
+next_month.svg("next-month")
+```
+
+Use complete recipes, style transfer, or fillable Canvas layouts. Named bindings
+accept memory inputs and local CSV, TSV, JSON, NPY, NPZ and Parquet sources.
+The command reads the same declaration grammar and uses the same native engine:
+
+```sh
+lichtung-plot fonts list
+lichtung-plot template line --input-mode xy -o trend.toml
+# Supply the marked selections and local data source in trend.toml.
+lichtung-plot check trend.toml
+lichtung-plot run trend.toml --action image -o trend.svg
+lichtung-plot run trend.toml --action layout
+```
+
+For existing files, use `lichtung-plot composite` to place local SVG/PNG
+overlays. The [recipe schema](specs/recipe-0.3.0.schema.json), shared
+[adapter and recipe contract](specs/09_DATA_ADAPTERS.md), and command help
+describe the actual supported fields and modes.
+
+## Documentation and development
+
+- [Rust API documentation](https://docs.rs/lichtung-plot)
+- [English guide](docs/en/src/index.md) · [简体中文指南](docs/zh-CN/src/index.md)
 - [Book and gallery build instructions](docs/README.md)
-- [Rust API reference](https://docs.rs/lichtung-plot)
+- [Changelog and 0.x migrations](CHANGELOG.md)
 
-Language editions have equal status and equivalent scope. Each opens with
-real gallery images linking to code walkthroughs on the same page, with an in-page
-contents menu for the main tutorial. Both share actual runnable examples and
-gallery outputs, not hand-copied plotting programs.
+The workspace contains the independent renderer `crates/lichtung-plot`,
+the ndarray and Polars adapters, `crates/lichtung-plot-cli`, and the Python
+bindings in `bindings/python`. The architectural source of truth is `specs/`.
+The nonpublished `docs/book-helper` executes the existing examples.
 
-## First Example
-
-From the workspace root, with suitable system fonts installed:
+From the workspace root:
 
 ```sh
 cargo run --locked --offline -p lichtung-plot --example 01_quick_start
+just book-check
+just lint
 ```
 
-Examples write to the working directory by default; an optional directory after
-`--` redirects output. The renderer never downloads fonts. See the installation
-sections' sources in [English](docs/en/src/sections/installation.md) /
-[Chinese](docs/zh-CN/src/sections/installation.md) for local dependency paths and font requirements.
+`just book` generates fresh gallery outputs and the two language guides using
+installed mdBook 0.5.4 and a selected Python environment containing the matching
+wheel. See `Justfile` for package and focused verification commands. Before 1.0,
+incompatible changes are documented in the corresponding minor-version
+changelog with migration guidance.
 
-## Workspace And Development
+The renderer owns preparation, layout and publication. Applications own
+inferential decisions and supply their results and annotations. The core has
+no network access or dependency on another `lichtung-*` crate.
 
-- [`crates/lichtung-plot/`](crates/lichtung-plot/): independent renderer, tests,
-  fixtures, runnable examples, package README and licenses; the default member.
-- [`crates/lichtung-plot-ndarray/`](crates/lichtung-plot-ndarray/): direct plotting
-  from logical views, selected columns, wide variables and masked grids, with
-  unchanged native renderer exports.
-- [`crates/lichtung-plot-polars/`](crates/lichtung-plot-polars/): eager Polars
-  field/direct-column plotting frontends and unchanged native renderer exports;
-  wide/grid roles, independent layers and scientific result bindings.
-- `bindings/python/`: all 25 exact-family interfaces across four input routes,
-  reusable Plot/Canvas/Output, immutable configuration values, alpha, independent
-  layers and supplied results. See `bindings/python/README.md` for input and
-  lifecycle rules and the shipped declarations for exact signatures.
-- `docs/book-helper/`: nonpublished Rust command checking and assembling the
-  single-page guides and executable gallery; it has no renderer/adapter dependency.
-- [`specs/`](specs/): one root architectural source of truth.
-- [`docs/`](docs/): peer-language user guides and gallery catalog.
-
-The workspace pins Rust 1.96.0 and tracks one lockfile. Use focused tests and
-`just lint` for code changes. `just book-check` checks both editions without rendering;
-`just book` generates fresh gallery outputs and invokes installed mdBook 0.5.4;
-set `LICHTUNG_PYTHON` to an absolute interpreter with the Python wheel installed
-for its Python examples. The build writes
-`target/book/site/index.html`. `just verify` is the broad source-verification
-gate; it includes structural Book checks but does not regenerate the gallery/site.
-Use the root `Justfile` for available verification recipes and `AGENTS.md` for
-repository contribution rules.
-
-## Published Packages
-
-The [Rust renderer](https://crates.io/crates/lichtung-plot) and its
-[ndarray](https://crates.io/crates/lichtung-plot-ndarray) and
-[Polars](https://crates.io/crates/lichtung-plot-polars) adapters are available
-on crates.io. The [Python package](https://pypi.org/project/lichtung-plot/)
-is available on PyPI.
-
-Use `cargo add lichtung-plot` for the Rust renderer or
-`python -m pip install lichtung-plot` for Python. See the
-[GitHub releases](https://github.com/PythiaLaurus/lichtung-plot/releases)
-for version-specific compatibility, downloads, and checksums.
+Licensed under MIT OR Apache-2.0.

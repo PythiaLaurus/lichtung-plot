@@ -44,7 +44,17 @@ it contains no plotting configuration. Twelve scientific workflows make all 25
 families discoverable through actual figures and code. Numeric/text workflows,
 both adapter examples and four Python workflows use the same execution path as
 guide references without appearing as showcase cards.
-All generated material stays under `target/book/`, never beside maintained source.
+The complete generated gallery stays under `target/book/`. The two root
+READMEs share a small selection of its outlined SVG outputs in
+`docs/readme-images/`, with links to the corresponding runnable examples.
+Refresh these three files from a successful `just book`:
+
+```sh
+cp target/book/site/gallery/time-response/time_response.svg docs/readme-images/time-response.svg
+cp target/book/site/gallery/distributions/distributions.svg docs/readme-images/distributions.svg
+cp target/book/site/gallery/calibration/calibration.svg docs/readme-images/calibration.svg
+```
+
 Generation records platform/toolchain, the lockfile and font policy. Fonts must be
 preinstalled; tools never download data or fonts. A missing output fails the build
 instead of reusing an earlier image. Structural checks do not prove prose equivalence.

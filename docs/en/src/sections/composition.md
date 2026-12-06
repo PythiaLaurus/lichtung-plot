@@ -90,9 +90,10 @@ notes_box = report.rect(RectRef.panel("notes"))
 ```
 
 The report uses CSS pixels from the top-left of the output. `grid_cells`
-distinguishes ordinary empty cells, reservations, content anchors and covered
-cells. `RectRef.slot(row, column)` selects an actual unfilled reservation's
-complete footprint. `paint_order` and `boundaries` describe the real closed
+distinguishes ordinary empty cells, reservations, vacant template slots,
+content anchors and covered cells. `RectRef.slot(row, column)` selects the
+complete footprint of an unfilled reservation or vacant slot.
+`paint_order` and `boundaries` describe the real closed
 native drawing batches and their stable adjacent gaps. Rust exposes the same
 values through `out.layout_report()?.rect(&RectRef::plot_area("overview"))?`.
 Reading an existing report requires no new scientific or layout preparation.
@@ -174,3 +175,67 @@ follows normal Canvas theme inheritance.
 Composite PNG publication defaults to 1× for a flat image base and 300 DPI
 for a native base. `comp.output` exposes the complete frozen Output,
 whose own PNG default is 300 DPI.
+
+### Reuse editable declarations
+
+The same native Recipe grammar serves Rust, Python and the command.
+Capture the actual input selections and configuration, then supply new
+observations without keeping the old rows inside the TOML file:
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.recipe import Recipe
+
+trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("January")
+trend.recipe("trend.toml")
+next_month = Recipe.read("trend.toml").build(
+    {"x": [0., 5., 20.], "y": [1.2, 2.3, 3.1]}
+).title("February")
+next_month.apply_style(trend.get_recipe(scope="style"))
+
+page = Canvas.grid(1, 1).panel(0, 0, trend).name_panel(0, 0, "trend")
+layout = page.get_recipe(scope="layout")
+filled = layout.build().panel("trend", next_month)
+filled.svg("report")
+```
+
+Full recipes restore the concrete family and its original input modes.
+Style recipes transfer applicable appearance while retaining target data and
+prose. A layout recipe preserves the real named slots and grid policy for
+later filling. The Rust equivalents are `get_recipe`,
+`get_recipe_with_scope`, `recipe::Bindings` and `build_with`; rebuilding a
+full recipe returns the actual `RecipeFigure` variant.
+`CompositionPlan` additionally retains an ordered sequence of actual
+placements over its own native or fixed base.
+
+To make a declaration usable without a plotting program, create
+`measurements.csv` containing two columns `day,rain` with rows `1,2`
+and `3,5`, then save the following as `trend.toml` beside it:
+
+```toml
+recipe_version = "0.3.0"
+[bindings.data]
+path = "measurements.csv"
+[plot]
+kind = "line"
+input.xy = {binding="data", x="day", y="rain"}
+[output]
+action = "image"
+image = "trend.svg"
+```
+
+```sh
+lichtung-plot check trend.toml
+lichtung-plot run trend.toml
+lichtung-plot run trend.toml --action layout -o layout.json
+lichtung-plot fonts check "Noto Sans" --json
+```
+
+Use `template line --input-mode xy` for a commented starting declaration.
+Omitting the layout destination writes the native report to stdout.
+An image or layout destination override applies only to this call.
+CSV, TSV, JSON, NPY, NPZ and Parquet are read locally by the native core.
+An explicit replacement memory binding skips its default file and reading
+options. `check` validates the actual scientific inputs without drawing.
+See the shared [recipe contract](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)
+for the complete grammar.

@@ -75,8 +75,8 @@ area = report.rect(RectRef.plot_area("overview"))
 notes_box = report.rect(RectRef.panel("notes"))
 ```
 
-报告使用输出左上原点的 CSS 像素。`grid_cells` 区分普通空格、预留、内容锚和覆盖格。
-`RectRef.slot(row,column)` 选择实际尚未填入的预留槽完整分配框。`paint_order` 与
+报告使用输出左上原点的 CSS 像素。`grid_cells` 区分普通空格、预留、待填模板槽、
+内容锚和覆盖格。`RectRef.slot(row,column)` 选择实际预留或待填槽的完整分配框。`paint_order` 与
 `boundaries` 保留真实的闭合绘制批次及可稳定复用的相邻间隙。Rust 用
 `out.layout_report()?.rect(&RectRef::plot_area("overview"))?` 读同一几何。
 读取已有定稿报告不再进行科学准备或布局。
@@ -148,3 +148,59 @@ Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 
 Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1×，原生基图为
 300 DPI。`comp.output` 直接取完整定稿 Output，其自身 PNG 默认值为 300 DPI。
+
+### 复用可编辑声明
+
+Rust、Python 和命令共用原生 Recipe 语法。提取实际输入选择及配置后，
+可替换下一批观测；TOML 文件无需保存旧观测数据行：
+
+```python
+from lichtung_plot import Canvas, line
+from lichtung_plot.recipe import Recipe
+
+trend = line(x=[0., 5., 20.], y=[1., 2., 3.]).title("January")
+trend.recipe("trend.toml")
+next_month = Recipe.read("trend.toml").build(
+    {"x": [0., 5., 20.], "y": [1.2, 2.3, 3.1]}
+).title("February")
+next_month.apply_style(trend.get_recipe(scope="style"))
+
+page = Canvas.grid(1, 1).panel(0, 0, trend).name_panel(0, 0, "trend")
+layout = page.get_recipe(scope="layout")
+filled = layout.build().panel("trend", next_month)
+filled.svg("report")
+```
+
+完整配方恢复具体图族及原有输入模式。样式配方转移适用外观，保留目标数据和文字。
+可填版式保留实际具名槽位及网格策略，供稍后填入内容。Rust 对应入口为
+`get_recipe`、`get_recipe_with_scope`、`recipe::Bindings` 和 `build_with`；
+恢复完整配方返回实际 `RecipeFigure` 分支。`CompositionPlan` 另外保留自身原生
+或固定底图之上的有序真实放置步骤。
+
+若要不写绘图程序而直接运行声明，先创建 `measurements.csv`，含两列
+`day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
+
+```toml
+recipe_version = "0.3.0"
+[bindings.data]
+path = "measurements.csv"
+[plot]
+kind = "line"
+input.xy = {binding="data", x="day", y="rain"}
+[output]
+action = "image"
+image = "trend.svg"
+```
+
+```sh
+lichtung-plot check trend.toml
+lichtung-plot run trend.toml
+lichtung-plot run trend.toml --action layout -o layout.json
+lichtung-plot fonts check "Noto Sans" --json
+```
+
+`template line --input-mode xy` 生成带注释的起始配方。
+布局没有专用去向时，将原生报告写到 stdout。临时覆盖图片或报告去向仅作用于本次调用。
+CSV、TSV、JSON、NPY、NPZ 和 Parquet 均由原生核心从本地读取。
+明给内存绑定会跳过该绑定的默认文件及读取选项。`check` 验证实际科学输入，
+不出图。完整语法参见共用[配方合同](https://github.com/PythiaLaurus/lichtung-plot/blob/main/specs/09_DATA_ADAPTERS.md)。

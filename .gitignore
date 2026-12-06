@@ -1,6 +1,7 @@
 /target/
 *.png
 *.svg
+!docs/readme-images/*.svg
 .cache/
 *.swp
 *.swo

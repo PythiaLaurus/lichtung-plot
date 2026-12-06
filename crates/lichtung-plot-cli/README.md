@@ -4,6 +4,11 @@ The command-line interface to the native `lichtung-plot` scientific renderer.
 It uses the same Recipe reader, font discovery, scientific preparation, composition
 and publication APIs as the Rust library and Python bindings.
 
+Use the matching published package or install this checkout with
+`cargo install --locked --path crates/lichtung-plot-cli`. Independently
+distributed platform archives contain the executable, licenses and notices;
+extract the archive and run the executable directly.
+
 ```sh
 cargo install lichtung-plot-cli
 lichtung-plot fonts list

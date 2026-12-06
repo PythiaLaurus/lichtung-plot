@@ -24,6 +24,12 @@ The latter retains a safe read-only array descriptor for later logical-column
 lookup; `.into()` releases it and moves the owned native plot. Direct vectors and
 matrices are snapshotted immediately and do not become implicit lookup sources.
 
+The native Recipe API retains actual ndarray selectors and collection
+relationships. For a source-bound plot named `data`, rebind a captured
+declaration using `plot.get_recipe()?.build_with([("data", table.view())])?`.
+Use the shared native `recipe::Bindings` for independent typed sources;
+the returned figure owns its values without extending array borrows.
+
 - `ColumnProjection::new(original_shape, &[(original_index, &one_column_source)])`
   borrows only supplied columns while preserving original bounds and selections.
   Optional `.with_identities(...)` transports raw field identities independently

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (unreleased)
 
 ### Added
 
@@ -36,13 +36,38 @@
   in-memory bindings, dynamic column selections, and actual row/cell and
   generated-dimension relationships. Recipes retain native scientific,
   formatting, annotation and visual declarations.
+- Complete, style-only and fillable-layout recipes restore actual scientific
+  declarations, appearance inheritance and named Canvas footprints. Style
+  transfer is transactional and retains target data, prose and scientific
+  calculations. Composition plans retain their actual base and ordered steps.
+- All 25 plot families support native Recipe reconstruction. Read CSV, TSV,
+  JSON, NPY, NPZ and Parquet directly through the ordinary core installation.
+  Preserve exact original keys, including generated-column integer selectors,
+  row/cell relationships, logical column order and independent supply domains.
+- Reuse named definitions with explicit binding maps; inspect and edit actual
+  role requirements and default sources. Check local declarations and data,
+  or run the image or native-layout action with call-local destinations.
+- Generate the published JSON Schema and 72 commented task templates from the
+  native declaration grammar. The command `lichtung-plot` shares fonts list/check,
+  composite, run, template and check with the Python installation.
+- Add the `lichtung-plot-cli` library and executable package, ordinary Python
+  console entry point, and build and acceptance tooling for independent command
+  archives on the three target platforms.
+- Provide peer English and Simplified Chinese root READMEs with shared
+  outlined SVG examples from the executable gallery.
 
-### Removed
+### Breaking changes
 
 - Remove the operation-wide `work_limit` and `memory_limit_bytes` parameters in
   Rust and Python, along with their cumulative accounting and diagnostic resource
   variants. Operations retain cancellation, fallible storage, concrete device
   and scientific limits, and the same atomic publication lifecycle.
+  Remove these two arguments at call sites; retain the cancellation token and
+  handle actual scientific or device errors when an operation cannot complete.
+- Replace Rust `CoordinateAxis` with `AxisRef` for numeric/tick callbacks
+  and shared horizontal-domain declarations. For example, use
+  `coordinates::AxisRef::X`. Python callback contexts retain their
+  existing `"x"` and `"y"` values.
 
 ### Fixed
 
@@ -53,6 +78,9 @@
   geometry to avoid the visible corners without changing the display domain.
   Labels and grid lines follow the same eligible tick positions. Configured
   ranges, anchored baselines and explicit tick sources retain endpoint semantics.
+- Resolve a captured label alias only for its actual original key and source
+  display name. Native I/O errors retain the actual adopted input path and
+  original OS error code; encoding failure preserves the target before path access.
 
 ## 0.2.0 — 2026-12-05
 

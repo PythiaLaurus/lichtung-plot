@@ -825,8 +825,8 @@ axes, free dimensions local axes with empty outer slots.
 
 Canvas placement uses one canonical payload/footprint record per anchor plus a
 derived occupancy lookup. Each declared owner has an optional exact name unique
-within its grid. Plot, TextPanel, fixed content and deliberate empty reservations share that
-representation. Grid-sized prepared arrays contain values only at anchors,
+within its grid. Plot, TextPanel, fixed content, deliberate empty reservations
+and vacant template slots share that representation. Grid-sized prepared arrays contain values only at anchors,
 preserving source and CanvasCell identity through preparation, guide contribution,
 child measurement and capture.
 CanvasGridAssignment separates declared row/column boundaries from optional owner
@@ -844,14 +844,16 @@ other owner in either insertion order, including covered nonanchors.
 `reserve` declares an empty owner with finite, nonnegative minimum width and
 height in CSS pixels. Its complete footprint participates in hard and preferred
 track requirements, with internal gaps included once. It has no scientific
-projection, font requirements or drawing of its own. `name_panel` changes only
+projection, font requirements or drawing of its own. A vacant template slot
+retains its declared footprint without a reservation minimum or the previous
+content's measurements. `name_panel` changes only
 the name of an existing anchor; naming a covered cell reports its actual
 anchor. `slots()` lists declared anchors in row-major order with name, row,
 column, both spans, `is_filled` and optional reservation dimensions. Ordinary
 holes and coverage cells are not additional anchors. Strict insertion at the
-anchor of an empty reservation fills that entire declared span; an explicitly
-different multi-cell footprint must not overlap it. Filling consumes the
-reservation and retains the slot name. `panel_named` (Python `panel(name, item)`)
+anchor of a reservation or vacant slot fills that entire declared span; an
+explicitly different multi-cell footprint must not overlap it. Filling consumes
+the empty payload and retains the slot name. `panel_named` (Python `panel(name, item)`)
 uses the complete declared footprint.
 
 `PanelPath::panel_named(name)` and Python `PanelPath.panel(name)` resolve the
@@ -899,10 +901,15 @@ FirstColumnPerRow resolves occupancy into distinct row-band owners, visits a ban
 once, and requires every participating Plot to cover the identical row interval.
 Missing/TextPanel peers or unequal vertical footprints refuse before fonts; equal
 visible names cannot replace full raw/order/policy identity. Coordinate range groups
-name anchors only. A row title at r cannot cut an owner with start<r<end, and at
+name anchors only. `range_group(AxisRef::X, panels)` shares the automatic
+continuous horizontal domain and aligned gutters of its actual scientific
+members. Each member keeps its own formatting and tick policy. Explicit
+windows, categorical or incompatible scales and non-scientific content are
+inadmissible. Declared vacant slots are excluded until filled.
+A row title at r cannot cut an owner with start<r<end, and at
 outer boundaries it retains the prohibition on conflicting local Plot headings.
 
-Canvas cells are Plot/TextPanel/fixed content/reserved/empty, row-major with all declared holes/trailing
+Canvas cells are Plot/TextPanel/fixed content/reserved/vacant/empty, row-major with all declared holes/trailing
 slots. Spanning records occur once at minimum covered coordinate, ordered header,
 row title, range group,cell, then declaration. Range groups are nonvisual.
 Embedded Plot title/subtitle/caption remain local exactly once; Canvas prose is
@@ -959,9 +966,9 @@ The layout tree retains actual owner paths, roles, available measured size
 requirements, allocated geometry, painted extents and actual clip scopes.
 Unknown requirements stay absent. `grid_cells` retains every declared Canvas
 track cell, its own rectangle and occupancy (`Empty`, `Filled`, `Reserved`,
-or `Covered` with its actual anchor). A spanning owner has a single complete
+`Vacant`, or `Covered` with its actual anchor). A spanning owner has a single complete
 allocation. `RectRef::viewport`, `slot`, `panel` and `plot_area` resolve
-respectively the root viewport, the complete reserved footprint, actual content
+respectively the root viewport, the complete reserved or vacant footprint, actual content
 allocation and actual scientific projection. Ordinary holes and covered cells
 are not reservations. Named paths resolve against the retained declarations;
 later edits cannot change an existing report. Facet and Matrix/Marginal region
@@ -984,7 +991,7 @@ primitive and glyph geometry, with the actual rectangular clipping. They are
 distinct from the allocation and from an exact tight export region. An enclosing
 rectangle may include space without ink; a conservative bound intersecting a clip
 does not establish a nonempty painted intersection. An empty
-reservation has known empty ink and no paint batch or clip. Unknown painted
+reservation or vacant slot has known empty ink and no paint batch or clip. Unknown painted
 extent is represented separately from known empty.
 
 ### Placement and final composition
@@ -992,7 +999,7 @@ extent is represented separately from known empty.
 `Placement` accepts a native Plot (including the two adapter captures), a
 Canvas, native text-panel content, a sealed image, or an existing frozen
 output. Choose one target: a CSS point (`at`), a box, or the complete
-allocation of a reserved slot. `PlacePoint` can use a rectangle anchor,
+allocation of an unfilled reserved or vacant slot in a frozen report. `PlacePoint` can use a rectangle anchor,
 offsets, or independent fractional x and y references. `BoxTarget` can
 resolve two corners and absolute CSS-pixel insets.
 

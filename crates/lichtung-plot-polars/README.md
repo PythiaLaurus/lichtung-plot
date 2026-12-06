@@ -25,6 +25,12 @@ with `.into()` releases the source context for native Canvas/application consume
 Output methods return native `Result<Output>`; `AdapterError` preserves native
 errors when a combined workflow uses `?`. No public adapter result alias is added.
 
+The native Recipe API retains the exact selected fields and original data
+relationships. For the main source binding `data`, use
+`plot.get_recipe()?.build_with([("data", &next_frame)])?` to rebuild with a
+later frame. Independent and heterogeneous sources use the shared native
+`recipe::Bindings` registry. Its result owns native values.
+
 `into_parts()` releases lookup and returns the native Plot plus opaque,
 source-free `BindingMetadata<K>`. Restore the pair with `from_parts`, or
 `from_parts_with_data` to borrow a fresh DataFrame for later setters. Restoration

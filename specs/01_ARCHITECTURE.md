@@ -48,7 +48,7 @@ They live at the workspace root, not in separate member-local specification tree
 | [Numeric presentation](06_NUMERIC_PRESENTATION.md) | Formats, tick generation, complete semantic sets and dependencies |
 | [Certified power conversion](07_LOG10_DISPLAY.md) | Mathematical Forest operand, interval proof, representability and independent oracle |
 | [Guide system](08_GUIDE_SYSTEM.md) | Typed explanations, composition, compatibility, measurement and parent ownership |
-| [Data adapters](09_DATA_ADAPTERS.md) | Foreign input conversion into owned native values, logical order, validity and provenance |
+| [Data adapters and recipes](09_DATA_ADAPTERS.md) | Foreign input conversion, original selections, local readers, portable declarations and shared commands |
 
 Formal requirements refer to source owners by stable file/module names, not line
 numbers, implementation-stage identifiers, execution logs or historical counts.
@@ -64,8 +64,13 @@ the renderer's public API or private implementation boundaries.
 
 Adapters and bindings consume the core's deliberate public API; the core never
 depends on them or another lichtung-* crate. A core-only consumer must not compile
-adapter or binding dependencies. Members are added with working consumers, not
-speculative empty packages. The nonpublished docs/book-helper member assembles user guides
+adapter, binding or CLI dependencies. The four distributable Rust members are the
+core, ndarray adapter, Polars adapter and `lichtung-plot-cli`. The CLI library uses
+the core's public Recipe, font, composition and publication entry points; its
+binary and the ordinary Python console entry point call the same library.
+The six local data readers belong to the core's private Recipe evaluator.
+No separate reader package or runtime provider is required for local files.
+The nonpublished docs/book-helper member assembles user guides
 and gallery artifacts by executing public examples; it is not a renderer
 dependency or another rendering implementation.
 
@@ -74,7 +79,7 @@ dependency or another rendering implementation.
 `crates/lichtung-plot/src/lib.rs` defines the common root values: Plot,
 Canvas, Theme, Text, Color, NumericFormat, Output, the native numeric/category/
 boolean inputs and Error/Result. Domain-specific values have one canonical
-public path in `plots`, `coordinates`, `data`, `elements`, `formatting`,
+public path in `plots`, `composition`, `coordinates`, `data`, `elements`, `formatting`,
 `guides`, `kind`, `layout`, `output`, `recipe`, `scales`, `stats`, `style`,
 `text` or `theme`. Python exposes its exact owner classes in `plots`, keeps
 their construction functions at the package root, and publishes the actual
@@ -125,15 +130,16 @@ fallback expands them.
   Rust scope or Python ContextVar. Existing owner copies and source restoration
   preserve the slots; operation preparation never selects appearance from TLS
   or Python context.
-- Canvas owns declared row-major topology, Plot/TextPanel cells, root appearance,
+- Canvas owns declared row-major topology, Plot/TextPanel/fixed-content owners,
+  named vacant and reserved slots, root appearance,
   root prose, headers, shared ranges and Shared-guide policy/chrome. Embedded Plot
   standalone sizing does not control cell allocation.
   crates/lichtung-plot/src/canvas/placement.rs stores one payload/validated-footprint
   record per anchor and derives slot occupancy without copying payloads. Prepared theme/domain/text
   arrays retain anchor slot identities. Declared track edges are independent of
   assigned owner rectangles and supply header/row-title geometry.
-  panel_span places one rectangular Plot owner across rows/columns and internal
-  gaps. panel and single-cell TextPanels use the same full-footprint occupancy path.
+  panel_span places one rectangular content owner across rows/columns and internal
+  gaps. All panel sources use the same full-footprint occupancy path.
   Covered nonanchors are occupied but never become independent producers or range
   group aliases; all inventories/capture visit each anchor once.
 - Plot/Canvas prose, x/y titles and TextPanel title/body use the common owned `Text`
@@ -157,6 +163,18 @@ fallback expands them.
   in binary64, with the original absolute size request retained when present;
   SVG form and PNG options belong only to each publication call. Reuse does not
   perform scientific preparation, font discovery, formatting or layout again.
+- A LayoutReport reads the accepted allocations and actual closed paint order.
+  ImageAsset seals local SVG/PNG resources. Composite adds immutable content at
+  actual rectangles or closed boundaries, retaining the chain's initial
+  origin and existing clips. All native and fixed sources use the same output
+  Format, region and destination operations.
+- Recipe owns a portable declaration, original input selections and logical
+  bindings. Full, style and layout scopes own distinct reconstruction behavior.
+  The native evaluator adopts only actual dependencies; memory replacements omit
+  their entire default file source. Its field and mode grammar also generates the
+  versioned JSON Schema and commented task templates. A CompositionPlan retains
+  independently ordered placement steps while its editable native base remains
+  an ordinary figure.
 
 ## Validation And Failure
 

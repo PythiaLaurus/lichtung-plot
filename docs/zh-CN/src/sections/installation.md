@@ -3,10 +3,11 @@
 
 [English](../en/index.html#installation)
 
-当前开发仓库使用 Rust 1.96.0。绘图核心位于 `crates/lichtung-plot`，是工作区的默认
-成员。[ndarray 适配器](#ndarray)与 [Polars 适配器](#polars)位于独立包中。
-Rust／Python 协同版本 `0.2.0` 正在准备。在该版本正式发布之前，
-相邻的 Rust 应用可以引用实际成员路径来使用开发版：
+本指南描述 Rust／Python 协同版本 0.3.0 的 API。Rust 使用 1.96.0。
+绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
+与 `lichtung-plot-cli` 命令分别打包。已有对应发行版时可用
+`cargo add lichtung-plot` 或 `python -m pip install lichtung-plot`。
+在匹配版本发布之前，相邻 Rust 应用可引用实际成员路径使用开发版：
 
 ```toml
 [dependencies]
@@ -18,7 +19,7 @@ Python 使用普通 CPython 3.10 或更新版本，并安装与操作系统、�
 自己构建或取得的兼容 wheel：
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.2.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.3.0-cp310-abi3-linux_x86_64.whl
 ```
 
 上面的文件名仅示意本地 Linux 构建，不代表便携 manylinux 发行物或平台支持承诺。
@@ -29,6 +30,15 @@ python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.2.0
 当前 Polars 桥要求 `polars==1.41.2` 和 `polars-runtime-32==1.41.2`，不要求 PyArrow。
 构建配方与提供库要求见 `bindings/python/README.md`；
 渲染器和图库都不会安装依赖。
+
+从 0.3.0 起，普通 wheel 同时提供 `lichtung-plot` 命令。
+`uv tool install lichtung-plot` 安装隔离命令；uv 项目可用
+`uv add lichtung-plot` 和 `uv run lichtung-plot --help`。
+Rust 包通过 `cargo install lichtung-plot-cli` 安装同一命令。
+本地开发仓库使用 `cargo install --locked --path crates/lichtung-plot-cli`。
+[发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际匹配的包、
+独立可执行程序、平台验收结果及制品校验值。
+共用配方及成品合成命令见[组版](#composition)。
 
 绘图器无需初始化。生成图形前，请自行安装合适的系统字体；库不会下载字体。
 默认有序字体栈为 Noto Sans、Noto Sans CJK SC、DejaVu Sans、Liberation Sans、Arial、
