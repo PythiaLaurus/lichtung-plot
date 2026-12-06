@@ -515,24 +515,43 @@ impl MatrixPayload {
             let y = variables.variables()[index / variables.len()].key.clone();
             let panel = owner.clone().matrix(x, y);
             with_paint(backend, &panel, PaintRole::Body, None, |backend| {
+                use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+                use crate::elements::ElementRole;
                 if let Some(style) = &self.frame_style {
-                    for line in cell.frame.iter().flatten() {
-                        backend.draw_line(line, style)?;
-                    }
+                    with_mark_tag(backend, &PrimaryMarkTag::chrome(), |b| {
+                        for line in cell.frame.iter().flatten() {
+                            b.draw_line(line, style)?;
+                        }
+                        Ok(())
+                    })?;
                 }
                 with_clip(backend, cell.clip, |backend| {
                     for mark in &cell.marks {
-                        mark.draw(backend)?;
+                        let role = match mark {
+                            MatrixPrimitive::Scatter(..) => ElementRole::Point,
+                            MatrixPrimitive::Polygon(..) => ElementRole::DensityFill,
+                        };
+                        with_mark_tag(
+                            backend,
+                            &PrimaryMarkTag::role(role).with_panel(panel.clone()),
+                            |b| mark.draw(b),
+                        )?;
                     }
                     Ok(())
                 })?;
-                cell.axes.draw(backend)
+                with_mark_tag(backend, &PrimaryMarkTag::chrome(), |b| cell.axes.draw(b))
             })?;
         }
         if let Some(legend) = &self.legend {
-            with_paint(backend, owner, PaintRole::Legend, None, |backend| {
-                with_layer(backend, "legend", |backend| legend.draw(backend))
-            })?;
+            crate::elements::primary_emit::with_mark_tag(
+                backend,
+                &crate::elements::primary_emit::PrimaryMarkTag::chrome(),
+                |backend| {
+                    with_paint(backend, owner, PaintRole::Legend, None, |backend| {
+                        with_layer(backend, "legend", |backend| legend.draw(backend))
+                    })
+                },
+            )?;
         }
         Ok(())
     }

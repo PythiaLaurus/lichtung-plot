@@ -47,6 +47,7 @@ impl PartialEq for ElementRef {
             && self.panel == other.panel
             && self.declaring_panel == other.declaring_panel
             && self.selection == other.selection
+            && self.domain_revision == other.domain_revision
     }
 }
 
@@ -64,6 +65,7 @@ impl std::hash::Hash for ElementRef {
         self.panel.hash(state);
         self.declaring_panel.hash(state);
         self.selection.hash(state);
+        self.domain_revision.hash(state);
     }
 }
 

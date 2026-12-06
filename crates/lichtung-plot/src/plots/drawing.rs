@@ -353,5 +353,6 @@ pub(crate) fn measure(
         marks: Some(marks),
         annotations: None,
         numeric_presentation: None,
+        primary_context: None,
     })
 }

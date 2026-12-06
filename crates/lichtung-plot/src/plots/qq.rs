@@ -205,14 +205,22 @@ pub(crate) struct QqPayload {
 
 impl QqPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         with_clip(backend, self.clip, |backend| {
             if let Some(line) = &self.line {
-                backend.draw_line(line, &self.line_style)?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::ReferenceLine),
+                    |b| b.draw_line(line, &self.line_style),
+                )?;
             }
-            for (points, style) in &self.point_batches {
-                backend.draw_scatter(points, style)?;
-            }
-            Ok(())
+            with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
+                for (points, style) in &self.point_batches {
+                    b.draw_scatter(points, style)?;
+                }
+                Ok(())
+            })
         })
     }
 }

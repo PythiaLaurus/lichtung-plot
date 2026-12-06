@@ -470,22 +470,49 @@ impl EstimatePayload {
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         with_clip(backend, self.clip, |backend| {
             if let Some(line) = &self.reference {
-                backend.draw_line(line, &self.reference_style)?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::ReferenceLine),
+                    |b| b.draw_line(line, &self.reference_style),
+                )?;
             }
-            for row in &self.rows {
+            for (idx, row) in self.rows.iter().enumerate() {
                 if let Some(line) = &row.interval {
-                    backend.draw_line(line, &row.interval_style)?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::ErrorBar).with_row(idx, None),
+                        |b| b.draw_line(line, &row.interval_style),
+                    )?;
                 }
                 for cap in row.caps.iter().flatten() {
-                    backend.draw_line(cap, &row.interval_style)?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::ErrorCap).with_row(idx, None),
+                        |b| b.draw_line(cap, &row.interval_style),
+                    )?;
                 }
                 if let Some(point) = &row.point {
-                    backend.draw_scatter(std::slice::from_ref(point), &row.point_style)?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::Point).with_row(idx, None),
+                        |b| b.draw_scatter(std::slice::from_ref(point), &row.point_style),
+                    )?;
                 }
                 if let Some(text) = &row.text {
-                    text.draw(backend)?;
+                    let text_role = if row.point.is_none() {
+                        ElementRole::StatusLabel
+                    } else {
+                        ElementRole::DataLabel
+                    };
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(text_role).with_row(idx, None),
+                        |b| text.draw(b),
+                    )?;
                 }
             }
             Ok(())

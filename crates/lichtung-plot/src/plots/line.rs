@@ -1029,10 +1029,10 @@ fn project(
                 (vals, scale, dom)
             });
             let custom_coords = layout.projection.has_custom_coordinates();
-            for (seg_idx, pair) in group.points.windows(2).enumerate() {
+            for pair in group.points.windows(2) {
                 let mut seg_style = line.clone();
                 if let Some((vals, scale, dom)) = line_width_spec {
-                    if let Some(Some(wv)) = vals.get(seg_idx) {
+                    if let Some(Some(wv)) = vals.get(pair[0].alpha.source_row) {
                         if wv.is_finite() {
                             #[expect(
                                 clippy::cast_possible_truncation,
@@ -1170,8 +1170,41 @@ fn project(
                 theme.marks.get_points().get_radii().get_trajectory()
             },
         );
+        let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
+            let dom = chart
+                .shared_channel_domain(crate::scales::ScaleChannel::LineWidth)
+                .or_else(|| scale.get_domain())
+                .or_else(|| crate::orchestrator::coordinates_extras::finite_numeric_domain(vals))
+                .unwrap_or((0.0, 1.0));
+            (vals, scale, dom)
+        });
+        let push_line_marks = |marks: &mut Vec<LineMark>, pts: Vec<Point2D>, base: &LineStyle| -> Result<(), Error> {
+            if let Some((vals, scale, dom)) = line_width_spec {
+                if pts.len() >= 2 {
+                    crate::data::source::reserve_source(marks, pts.len() - 1)?;
+                    for (seg_pts, src_pair) in pts.windows(2).zip(group.points.windows(2)) {
+                        let mut seg_style = base.clone();
+                        if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
+                            if wv.is_finite() {
+                                #[expect(
+                                    clippy::cast_possible_truncation,
+                                    reason = "CSS pixel stroke width"
+                                )]
+                                {
+                                    seg_style.width = scale.map(wv, dom) as f32;
+                                }
+                            }
+                        }
+                        marks.push(LineMark::Line(vec![seg_pts[0], seg_pts[1]], seg_style));
+                    }
+                    return Ok(());
+                }
+            }
+            crate::data::source::reserve_source(marks, 1)?;
+            marks.push(LineMark::Line(pts, base.clone()));
+            Ok(())
+        };
         if chart.kind() == PlotKind::Line && chart.markers_visible() {
-            crate::data::source::reserve_source(&mut payload.marks, 1)?;
             let mut markers = Vec::new();
             for (point, source) in points.iter().zip(&group.points) {
                 push_point(
@@ -1180,7 +1213,7 @@ fn project(
                     source.alpha.point(point_style.clone()),
                 )?;
             }
-            payload.marks.push(LineMark::Line(points, line.clone()));
+            push_line_marks(&mut payload.marks, points, &line)?;
             crate::data::source::reserve_source(&mut payload.marks, markers.len())?;
             payload.marks.extend(
                 markers
@@ -1188,8 +1221,7 @@ fn project(
                     .map(|(points, style)| LineMark::Points(points, style)),
             );
         } else {
-            crate::data::source::reserve_source(&mut payload.marks, 1)?;
-            payload.marks.push(LineMark::Line(points, line.clone()));
+            push_line_marks(&mut payload.marks, points, &line)?;
         }
     }
     // Trajectories and paths paint every connector before any point.
@@ -1446,9 +1478,15 @@ impl LinePayload {
     pub(crate) fn draw(
         &self,
         owner: &crate::layout::PanelPath,
+        source: &PlotDescription,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        use crate::{elements::LayerSlot, layout::PaintRole, render::backend::with_paint};
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::{
+            elements::{ElementRole, LayerSlot},
+            layout::PaintRole,
+            render::backend::with_paint,
+        };
         with_paint(
             backend,
             owner,
@@ -1459,11 +1497,19 @@ impl LinePayload {
                     for mark in &self.marks {
                         match mark {
                             LineMark::Ribbon(points, style) => {
-                                backend.draw_polygon(points, style)?;
+                                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Band), |b| {
+                                    b.draw_polygon(points, style)
+                                })?;
                             }
-                            LineMark::Line(points, style) => backend.draw_line(points, style)?,
+                            LineMark::Line(points, style) => {
+                                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Line), |b| {
+                                    b.draw_line(points, style)
+                                })?;
+                            }
                             LineMark::Points(points, style) => {
-                                backend.draw_scatter(points, style)?;
+                                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
+                                    b.draw_scatter(points, style)
+                                })?;
                             }
                         }
                     }
@@ -1474,17 +1520,55 @@ impl LinePayload {
         if !self.layers.is_empty() {
             // These layers share the actual single closed clip. Its complete
             // group stays intact, including independently attached labels.
-            let layer = match self.layers.as_slice() {
-                [layer] => Some(LayerSlot::Added(layer.source_index)),
+            let layer_slot = match self.layers.as_slice() {
+                [layer] => source
+                    .payload
+                    .point_layer_slots
+                    .get(layer.source_index)
+                    .copied()
+                    .or(Some(layer.source_index))
+                    .map(LayerSlot::Added),
                 _ => None,
             };
-            with_paint(backend, owner, PaintRole::Overlay, layer, |backend| {
+            with_paint(backend, owner, PaintRole::Overlay, layer_slot, |backend| {
                 with_clip(backend, self.clip, |backend| {
                     for layer in &self.layers {
-                        backend.draw_scatter(&layer.points, &layer.style)?;
-                        for text in &layer.labels {
-                            text.draw(backend)?;
-                        }
+                        let slot = source
+                            .payload
+                            .point_layer_slots
+                            .get(layer.source_index)
+                            .copied()
+                            .unwrap_or(layer.source_index);
+                        let id = source
+                            .payload
+                            .point_layers
+                            .get(layer.source_index)
+                            .map(|pl| pl.identity.clone());
+                        let pt_tag = match &id {
+                            Some(id) => PrimaryMarkTag::auxiliary(
+                                LayerSlot::Added(slot),
+                                id.clone(),
+                                ElementRole::Point,
+                            ),
+                            None => PrimaryMarkTag::chrome(),
+                        };
+                        let lbl_tag = match &id {
+                            Some(id) => PrimaryMarkTag::auxiliary(
+                                LayerSlot::Added(slot),
+                                id.clone(),
+                                ElementRole::DataLabel,
+                            ),
+                            None => PrimaryMarkTag::chrome(),
+                        };
+                        with_mark_tag(backend, &pt_tag, |b| {
+                            b.draw_scatter(&layer.points, &layer.style)
+                        })?;
+                        with_mark_tag(backend, &lbl_tag, |b| {
+                            for text in &layer.labels {
+                                text.draw(b)?;
+                            }
+                            Ok(())
+                        })?;
                     }
                     Ok(())
                 })

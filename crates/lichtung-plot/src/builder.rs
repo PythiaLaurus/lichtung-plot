@@ -1109,6 +1109,13 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
+    /// Clear any explicit primary marker shape override so the plot inherits its theme default.
+    #[must_use]
+    pub fn clear_point_shape(mut self) -> Self {
+        self.description.payload_mut().point_shape_override = None;
+        self
+    }
+
     /// Inspect explicit primary point shape override, if set.
     #[must_use]
     pub fn get_point_shape(&self) -> Option<&crate::style::PointShape> {

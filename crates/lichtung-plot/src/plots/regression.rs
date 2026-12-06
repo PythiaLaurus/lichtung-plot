@@ -340,14 +340,23 @@ pub(crate) struct RegressionPayload {
 
 impl RegressionPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         with_clip(backend, self.clip, |backend| {
             if let Some(band) = &self.band {
-                backend.draw_polygon(band, &self.band_fill)?;
+                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Band), |b| {
+                    b.draw_polygon(band, &self.band_fill)
+                })?;
             }
-            for (points, style) in &self.point_batches {
-                backend.draw_scatter(points, style)?;
-            }
-            backend.draw_line(&self.fit_line, &self.line_style)
+            with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
+                for (points, style) in &self.point_batches {
+                    b.draw_scatter(points, style)?;
+                }
+                Ok(())
+            })?;
+            with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::FitLine), |b| {
+                b.draw_line(&self.fit_line, &self.line_style)
+            })
         })
     }
 }

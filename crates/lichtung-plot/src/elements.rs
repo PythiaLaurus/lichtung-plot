@@ -17,6 +17,7 @@ pub(crate) mod ops;
 pub(crate) mod overlay;
 pub(crate) mod path;
 pub(crate) mod picking;
+pub(crate) mod primary_emit;
 mod reference;
 pub(crate) mod scene;
 

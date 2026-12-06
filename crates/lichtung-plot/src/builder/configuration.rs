@@ -178,6 +178,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Hue,
     {
         self.description.payload_mut().hue = Some(values);
+        self.description.prune_group_overrides();
         self.description.renew_role(DataRole::Hue);
         self
     }
@@ -189,6 +190,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Group,
     {
         self.description.payload_mut().group = Some(values);
+        self.description.prune_group_overrides();
         self.description.renew_role(DataRole::Group);
         self
     }
@@ -201,6 +203,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Series,
     {
         self.description.payload_mut().series = Some(values);
+        self.description.prune_group_overrides();
         self.description.renew_role(DataRole::Series);
         self
     }

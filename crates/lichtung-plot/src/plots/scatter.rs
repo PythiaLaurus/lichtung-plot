@@ -460,6 +460,28 @@ impl PreparedScatter {
             }
             _ => None,
         };
+        let resolved_categorical_color: Option<std::collections::HashMap<String, crate::Color>> =
+            match color_channel {
+                Some(crate::scales::ColorChannel::Categorical(cats)) => {
+                    let mut order: Vec<String> = Vec::new();
+                    let mut seen: std::collections::HashSet<String> =
+                        std::collections::HashSet::new();
+                    for label in cats.iter().flatten() {
+                        if seen.insert(label.to_string()) {
+                            order.push(label.to_string());
+                        }
+                    }
+                    let count = order.len().max(1);
+                    let acc = AccentColors::resolve(theme.marks.get_accents(), count)?;
+                    let mut table = std::collections::HashMap::with_capacity(order.len());
+                    for (idx, label) in order.into_iter().enumerate() {
+                        let (r, g, b) = acc.color(idx)?;
+                        table.insert(label, crate::Color::rgb(r, g, b));
+                    }
+                    Some(table)
+                }
+                _ => None,
+            };
         let accent = self
             .groups
             .iter()
@@ -563,14 +585,11 @@ impl PreparedScatter {
                         }
                         crate::scales::ColorChannel::Categorical(cats) => {
                             if let Some(Some(label)) = cats.get(point.row) {
-                                let hash = label.bytes().fold(0_usize, |a, b| {
-                                    a.wrapping_mul(31).wrapping_add(usize::from(b))
-                                });
-                                if let Ok(acc) = AccentColors::resolve(theme.marks.get_accents(), 8)
+                                if let Some(col) = resolved_categorical_color
+                                    .as_ref()
+                                    .and_then(|t| t.get(label))
                                 {
-                                    if let Ok((r, g, b)) = acc.color(hash % 8) {
-                                        pt_style.color = crate::Color::rgb(r, g, b);
-                                    }
+                                    pt_style.color = *col;
                                 }
                             }
                         }
@@ -587,14 +606,25 @@ impl PreparedScatter {
                     }
                 }
                 let mut resolved_style = point.alpha.point(pt_style);
+                let prev_alpha = resolved_style.color.get_alpha();
                 if let Some(col) = row_override
                     .point_color
                     .as_ref()
                     .and_then(crate::scales::ColorChannel::fixed_color)
                 {
-                    resolved_style.color = col;
+                    let explicit_alpha = col.get_alpha();
+                    resolved_style.color = if (explicit_alpha - 1.0).abs() < f64::EPSILON
+                        && point.alpha.value.is_some()
+                    {
+                        col.with_alpha(prev_alpha)
+                    } else {
+                        col
+                    };
                 }
                 if let Some(r_ov) = row_override.point_size {
+                    if r_ov <= 0.0 {
+                        continue;
+                    }
                     radius_f = r_ov;
                     resolved_style.radius = r_ov.round().max(1.0) as u32;
                 }
@@ -615,7 +645,7 @@ impl PreparedScatter {
                         .clone()
                         .or_else(|| chart.point_shape_override_spec().cloned())
                         .unwrap_or_else(|| resolved_style.shape.clone());
-                    let outline_override = if matches!(
+                    let mut outline_override = if matches!(
                         row_override.point_outline,
                         crate::style::StyleOverride::Inherited
                     ) {
@@ -623,6 +653,42 @@ impl PreparedScatter {
                     } else {
                         row_override.point_outline.clone()
                     };
+                    if row_override.edge_color.is_some() || row_override.edge_width.is_some() {
+                        let base_stroke = match &outline_override {
+                            crate::style::StyleOverride::Set(s) => s.clone(),
+                            crate::style::StyleOverride::Disabled => crate::style::Stroke::new(
+                                resolved_style.outline.as_ref().map_or(
+                                    crate::Color::rgb(255, 255, 255),
+                                    |o| o.color,
+                                ),
+                                row_override.edge_width.unwrap_or(1.0),
+                            )?,
+                            crate::style::StyleOverride::Inherited => {
+                                let (c, w) = resolved_style
+                                    .outline
+                                    .as_ref()
+                                    .and_then(|o| {
+                                        o.width_for_radius(resolved_style.radius)
+                                            .ok()
+                                            .map(|w| (o.color, w.value()))
+                                    })
+                                    .unwrap_or((crate::Color::rgb(255, 255, 255), 1.0));
+                                crate::style::Stroke::new(c, w)?
+                            }
+                        };
+                        let mut updated = base_stroke;
+                        if let Some(ec) = row_override
+                            .edge_color
+                            .as_ref()
+                            .and_then(crate::scales::ColorChannel::fixed_color)
+                        {
+                            updated = updated.paint(ec);
+                        }
+                        if let Some(ew) = row_override.edge_width {
+                            updated = updated.width(ew)?;
+                        }
+                        outline_override = crate::style::StyleOverride::Set(updated);
+                    }
                     let effects = row_override
                         .path_effects
                         .clone()
@@ -671,16 +737,24 @@ impl ScatterPayload {
             stages.set(counts);
         });
         with_clip(backend, self.clip, |backend| {
-            if let Some(paths) = &self.vector_override {
-                for path in paths {
-                    backend.draw_vector_path(path)?;
-                }
-                return Ok(());
-            }
-            for (points, style) in &self.groups {
-                backend.draw_scatter(points, style)?;
-            }
-            Ok(())
+            crate::elements::primary_emit::with_mark_tag(
+                backend,
+                &crate::elements::primary_emit::PrimaryMarkTag::role(
+                    crate::elements::ElementRole::Point,
+                ),
+                |backend| {
+                    if let Some(paths) = &self.vector_override {
+                        for path in paths {
+                            backend.draw_vector_path(path)?;
+                        }
+                        return Ok(());
+                    }
+                    for (points, style) in &self.groups {
+                        backend.draw_scatter(points, style)?;
+                    }
+                    Ok(())
+                },
+            )
         })
     }
 }

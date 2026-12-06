@@ -421,12 +421,16 @@ impl MarginalPayload {
             layout::{MarginalRegion, PaintRole},
             render::backend::with_paint,
         };
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         if let Some(style) = &self.tick_style {
-            with_paint(backend, owner, PaintRole::Axes, None, |backend| {
-                for tick in &self.ticks {
-                    backend.draw_line(tick, style)?;
-                }
-                Ok(())
+            with_mark_tag(backend, &PrimaryMarkTag::chrome(), |backend| {
+                with_paint(backend, owner, PaintRole::Axes, None, |backend| {
+                    for tick in &self.ticks {
+                        backend.draw_line(tick, style)?;
+                    }
+                    Ok(())
+                })
             })?;
         }
         let [joint, top, right] = [
@@ -443,10 +447,16 @@ impl MarginalPayload {
                 Some(LayerSlot::Primary),
                 |backend| {
                     with_clip(backend, self.clips()[0], |backend| {
-                        for (points, style) in &group.point_batches {
-                            backend.draw_scatter(points, style)?;
-                        }
-                        Ok(())
+                        with_mark_tag(
+                            backend,
+                            &PrimaryMarkTag::role(ElementRole::Point).with_panel(joint.clone()),
+                            |b| {
+                                for (points, style) in &group.point_batches {
+                                    b.draw_scatter(points, style)?;
+                                }
+                                Ok(())
+                            },
+                        )
                     })
                 },
             )?;
@@ -457,7 +467,11 @@ impl MarginalPayload {
                 Some(LayerSlot::Primary),
                 |backend| {
                     with_clip(backend, self.clips()[1], |backend| {
-                        backend.draw_polygon(&group.top, &group.fill)
+                        with_mark_tag(
+                            backend,
+                            &PrimaryMarkTag::role(ElementRole::DensityFill).with_panel(top.clone()),
+                            |b| b.draw_polygon(&group.top, &group.fill),
+                        )
                     })
                 },
             )?;
@@ -468,7 +482,12 @@ impl MarginalPayload {
                 Some(LayerSlot::Primary),
                 |backend| {
                     with_clip(backend, self.clips()[2], |backend| {
-                        backend.draw_polygon(&group.right, &group.fill)
+                        with_mark_tag(
+                            backend,
+                            &PrimaryMarkTag::role(ElementRole::DensityFill)
+                                .with_panel(right.clone()),
+                            |b| b.draw_polygon(&group.right, &group.fill),
+                        )
                     })
                 },
             )?;

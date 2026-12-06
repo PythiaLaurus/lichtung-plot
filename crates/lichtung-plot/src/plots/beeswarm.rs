@@ -789,9 +789,16 @@ impl BeeswarmPayload {
     pub(crate) fn draw(
         &self,
         owner: &crate::layout::PanelPath,
+        source: &PlotDescription,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
-        use crate::{elements::LayerSlot, layout::PaintRole, render::backend::with_paint};
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::{
+            elements::{ElementRole, LayerSlot},
+            layout::PaintRole,
+            render::backend::with_paint,
+        };
+        let sr = source.payload.source_rows.as_ref();
         with_paint(
             backend,
             owner,
@@ -800,18 +807,26 @@ impl BeeswarmPayload {
             |backend| {
                 with_clip(backend, self.clip, |backend| {
                     if let Some((line, style)) = &self.zero {
-                        backend.draw_line(line, style)?;
+                        with_mark_tag(
+                            backend,
+                            &PrimaryMarkTag::role(ElementRole::ReferenceLine),
+                            |b| b.draw_line(line, style),
+                        )?;
                     }
-                    for (point, style) in &self.points {
-                        backend.draw_scatter(&[*point], style)?;
+                    for (idx, (point, style)) in self.points.iter().enumerate() {
+                        let tag = PrimaryMarkTag::role(ElementRole::Point)
+                            .with_row(idx, sr.and_then(|r| r.get(idx)));
+                        with_mark_tag(backend, &tag, |b| b.draw_scatter(&[*point], style))?;
                     }
                     Ok(())
                 })
             },
         )?;
         if let Some(bar) = &self.colorbar {
-            with_paint(backend, owner, PaintRole::Legend, None, |backend| {
-                bar.draw(backend)
+            with_mark_tag(backend, &PrimaryMarkTag::chrome(), |backend| {
+                with_paint(backend, owner, PaintRole::Legend, None, |backend| {
+                    bar.draw(backend)
+                })
             })?;
         }
         Ok(())

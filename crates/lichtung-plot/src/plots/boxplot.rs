@@ -412,11 +412,27 @@ pub(crate) fn measure_marks(
         )?
     };
     let proj = &layout.projection;
-    let box_w_data = if group_active {
+    let default_box_w = if group_active {
         (0.72 / group_levels.len() as f64).min(0.32)
     } else {
         0.5
     };
+    let box_w_data = crate::elements::primary_emit::resolve_body_width_override(
+        chart,
+        crate::elements::ElementRole::BoxBody,
+    )
+    .unwrap_or(default_box_w);
+    let source_rows = chart.payload.source_rows.as_ref();
+    let per_point_flier = crate::elements::ops::has_primary_child_overrides(
+        chart,
+        crate::elements::ElementRole::Outlier,
+        None,
+    ) || context.operation.pick_collector.is_some();
+    let per_point_raw = crate::elements::ops::has_primary_child_overrides(
+        chart,
+        crate::elements::ElementRole::RawPoint,
+        None,
+    ) || context.operation.pick_collector.is_some();
 
     let mut payload = DistributionPayload::new(layout.projection.panel_box());
     for (i, stat) in stats.iter().enumerate() {
@@ -472,6 +488,10 @@ pub(crate) fn measure_marks(
             )?;
         }
 
+        let gk = Some(crate::data::GroupKey::single(
+            crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+        ));
+        let agg_member = crate::elements::MemberKey::aggregate(gk.clone().expect("group key"))?;
         // Box.
         let pts = crate::data::source::collect_source(
             [
@@ -483,28 +503,71 @@ pub(crate) fn measure_marks(
             .into_iter()
             .map(Ok),
         )?;
-        payload.polygon(pts, fill)?;
+        payload.polygon_tagged(
+            pts,
+            fill,
+            crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::BoxBody,
+            )
+            .with_group(gk.clone())
+            .with_member(agg_member.clone()),
+        )?;
 
         // Median line.
-        payload.line(
+        payload.line_tagged(
             &[
                 Point2D::new(xc - box_w_px / 2.0, y_med),
                 Point2D::new(xc + box_w_px / 2.0, y_med),
             ],
             &style,
+            crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::Median,
+            )
+            .with_group(gk.clone())
+            .with_member(agg_member.clone()),
         )?;
 
-        // Whiskers.
-        payload.line(&[Point2D::new(xc, y_q3), Point2D::new(xc, y_hi)], &style)?;
-        payload.line(&[Point2D::new(xc, y_q1), Point2D::new(xc, y_lo)], &style)?;
+        // Whiskers (Upper and Lower scientific sides).
+        payload.line_tagged(
+            &[Point2D::new(xc, y_q3), Point2D::new(xc, y_hi)],
+            &style,
+            crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::Whisker,
+            )
+            .with_side(crate::elements::ElementSide::Upper)
+            .with_group(gk.clone())
+            .with_member(agg_member.clone()),
+        )?;
+        payload.line_tagged(
+            &[Point2D::new(xc, y_q1), Point2D::new(xc, y_lo)],
+            &style,
+            crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::Whisker,
+            )
+            .with_side(crate::elements::ElementSide::Lower)
+            .with_group(gk.clone())
+            .with_member(agg_member.clone()),
+        )?;
         let cap = box_w_px * 0.3;
-        payload.line(
+        payload.line_tagged(
             &[Point2D::new(xc - cap, y_hi), Point2D::new(xc + cap, y_hi)],
             &style,
+            crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::WhiskerCap,
+            )
+            .with_side(crate::elements::ElementSide::Upper)
+            .with_group(gk.clone())
+            .with_member(agg_member.clone()),
         )?;
-        payload.line(
+        payload.line_tagged(
             &[Point2D::new(xc - cap, y_lo), Point2D::new(xc + cap, y_lo)],
             &style,
+            crate::elements::primary_emit::PrimaryMarkTag::role(
+                crate::elements::ElementRole::WhiskerCap,
+            )
+            .with_side(crate::elements::ElementSide::Lower)
+            .with_group(gk.clone())
+            .with_member(agg_member),
         )?;
 
         if overlay == RawOverlay::Hidden {
@@ -519,10 +582,16 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x_px, y_px))
                 }))?;
             if !flier_points.is_empty() {
-                payload.scatter(
+                payload.scatter_tagged(
                     flier_points,
                     &flier_style,
                     stat.fliers.iter().map(|observation| observation.alpha),
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::Outlier,
+                    )
+                    .with_group(gk.clone()),
+                    source_rows,
+                    per_point_flier,
                 )?;
             }
         }
@@ -542,7 +611,10 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x, y))
                 },
             ))?;
-            payload.scatter(
+            let gk = Some(crate::data::GroupKey::single(
+                crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+            ));
+            payload.scatter_tagged(
                 points,
                 &chart.distribution_point_style(
                     theme.marks.get_points().get_raw_overlay(),
@@ -552,6 +624,12 @@ pub(crate) fn measure_marks(
                     .observations
                     .iter()
                     .map(|observation| observation.alpha),
+                crate::elements::primary_emit::PrimaryMarkTag::role(
+                    crate::elements::ElementRole::RawPoint,
+                )
+                .with_group(gk),
+                source_rows,
+                per_point_raw,
             )?;
         }
     }

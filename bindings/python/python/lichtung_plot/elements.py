@@ -62,6 +62,7 @@ class ElementRole(_Enum):
     OUTLIER = "outlier"
     VIOLIN_BODY = "violin_body"
     RAW_POINT = "raw_point"
+    STRIP_POINT = "strip_point"
     BAR = "bar"
     ERROR_BAR = "error_bar"
     ERROR_CAP = "error_cap"

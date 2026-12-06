@@ -643,10 +643,10 @@ impl SelectedMarkPlan {
     ) -> Result<(), Error> {
         use crate::{elements::LayerSlot, layout::PaintRole, render::backend::with_paint};
         match &self.payload {
-            MarkPayload::Line(payload) => return payload.draw(owner, backend),
+            MarkPayload::Line(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Matrix(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Marginal(payload) => return payload.draw(owner, backend),
-            MarkPayload::Beeswarm(payload) => return payload.draw(owner, backend),
+            MarkPayload::Beeswarm(payload) => return payload.draw(owner, source, backend),
             MarkPayload::Heatmap(payload) => return payload.draw(owner, backend),
             _ => {}
         }
@@ -659,20 +659,21 @@ impl SelectedMarkPlan {
             (PaintRole::Primary, Some(LayerSlot::Primary))
         };
         with_paint(backend, owner, role, layer, |backend| {
-            self.draw_combined(backend)
+            self.draw_combined(source, backend)
         })
     }
 
     fn draw_combined(
         &self,
+        source: &PlotDescription,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
         match &self.payload {
             MarkPayload::Drawing(payload) => payload.draw(backend),
-            MarkPayload::Waterfall(payload) => payload.draw(backend),
+            MarkPayload::Waterfall(payload) => payload.draw(source, backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),
-            MarkPayload::Bars(payload) => payload.draw(backend),
+            MarkPayload::Bars(payload) => payload.draw(source, backend),
             MarkPayload::Estimate(payload) => payload.draw(backend),
             MarkPayload::Dumbbell(payload) => payload.draw(backend),
             MarkPayload::Scatter(payload) => payload.draw(backend),

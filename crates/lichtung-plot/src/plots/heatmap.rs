@@ -2061,15 +2061,50 @@ struct CellPayload {
 }
 
 impl CellPayload {
-    fn draw(&self, backend: &mut dyn Backend, cross_style: &LineStyle) -> Result<(), Error> {
-        backend.draw_polygon(&self.corners, &self.fill)?;
+    fn draw(
+        &self,
+        index: usize,
+        backend: &mut dyn Backend,
+        cross_style: &LineStyle,
+    ) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::{ElementRole, MemberKey};
+        let is_merged_row = self.text_owner.is_some_and(|(row, _)| row);
+        let poly_role = if is_merged_row {
+            ElementRole::MissingRow
+        } else {
+            ElementRole::Cell
+        };
+        with_mark_tag(
+            backend,
+            &PrimaryMarkTag::role(poly_role)
+                .with_row(index, None)
+                .with_member(MemberKey::index(vec![index])?),
+            |b| b.draw_polygon(&self.corners, &self.fill),
+        )?;
         if let Some(text) = &self.text {
-            text.draw(backend)?;
+            let text_role = if is_merged_row {
+                ElementRole::MissingRow
+            } else {
+                ElementRole::DataLabel
+            };
+            with_mark_tag(
+                backend,
+                &PrimaryMarkTag::role(text_role).with_row(index, None),
+                |b| text.draw(b),
+            )?;
         }
         if let Some(cross) = &self.cross {
-            for line in cross {
-                backend.draw_line(line, cross_style)?;
-            }
+            with_mark_tag(
+                backend,
+                &PrimaryMarkTag::role(ElementRole::MissingMark).with_row(index, None),
+                |b| {
+                    for line in cross {
+                        b.draw_line(line, cross_style)?;
+                    }
+                    Ok(())
+                },
+            )?;
         }
         Ok(())
     }
@@ -2165,17 +2200,23 @@ impl HeatmapPayload {
             Some(LayerSlot::Primary),
             |backend| {
                 with_clip(backend, self.clip, |backend| {
-                    for cell in &self.cells {
-                        cell.draw(backend, &self.cross_style)?;
+                    for (index, cell) in self.cells.iter().enumerate() {
+                        cell.draw(index, backend, &self.cross_style)?;
                     }
                     Ok(())
                 })
             },
         )?;
         if let Some(bar) = &self.colorbar {
-            with_paint(backend, owner, PaintRole::Legend, None, |backend| {
-                bar.draw(backend)
-            })?;
+            crate::elements::primary_emit::with_mark_tag(
+                backend,
+                &crate::elements::primary_emit::PrimaryMarkTag::chrome(),
+                |backend| {
+                    with_paint(backend, owner, PaintRole::Legend, None, |backend| {
+                        bar.draw(backend)
+                    })
+                },
+            )?;
         }
         Ok(())
     }

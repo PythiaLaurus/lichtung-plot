@@ -1397,10 +1397,6 @@ pub(crate) fn snapshot_to_py_with_roots(
     }
 }
 
-pub(crate) fn snapshot_to_py(py: Python<'_>, snapshot: ElementSnapshot) -> PyResult<Py<PyAny>> {
-    snapshot_to_py_with_roots(py, snapshot, Vec::new())
-}
-
 /// Immutable frozen native vector fragment extracted from an `Output` (`01a`).
 #[pyclass(
     frozen,
@@ -1923,7 +1919,14 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
                 if v.is_none() {
                     ElementEdit::clear(F::FillPattern)
                 } else {
-                    ElementEdit::fill_pattern(Some(parse_paint_or_hex(&v)?))
+                    let paint = parse_paint_or_hex(&v)?;
+                    if !matches!(paint, core::style::Paint::Hatch(_)) {
+                        return Err(native_error(core::Error::Data(
+                            "fill_pattern only accepts Paint.hatch(...); use fill for solid, gradient, or tile paints"
+                                .into(),
+                        )));
+                    }
+                    ElementEdit::fill_pattern(Some(paint))
                 }
             }
             "fill_alpha" => {
@@ -2200,6 +2203,21 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
             "transform" => {
                 if v.is_none() {
                     ElementEdit::clear(F::Transform)
+                } else if let Ok(s) = v.extract::<String>() {
+                    let tf = match s.as_str() {
+                        "data" => core::coordinates::Transform2D::data(),
+                        "panel" => core::coordinates::Transform2D::panel(),
+                        "figure" => core::coordinates::Transform2D::figure(),
+                        _ => {
+                            return Err(native_error(core::Error::Data(
+                                format!(
+                                    "unknown transform shorthand {s:?}; expected 'data', 'panel', 'figure', or Transform2D"
+                                )
+                                .into(),
+                            )));
+                        }
+                    };
+                    ElementEdit::transform(tf)
                 } else {
                     let tf = v.extract::<PyRef<'_, PyTransform2D>>()?;
                     ElementEdit::transform(tf.native.clone())
@@ -2223,6 +2241,20 @@ pub(crate) fn extract_edits_dict(dict: &Bound<'_, PyDict>) -> PyResult<Vec<Eleme
             "clip" => {
                 if v.is_none() {
                     ElementEdit::clear(F::Clip)
+                } else if let Ok(s) = v.extract::<String>() {
+                    let cl = match s.as_str() {
+                        "panel" => core::coordinates::DataClip::Panel,
+                        "visible" => core::coordinates::DataClip::Visible,
+                        _ => {
+                            return Err(native_error(core::Error::Data(
+                                format!(
+                                    "unknown clip shorthand {s:?}; expected 'panel', 'visible', or DataClip"
+                                )
+                                .into(),
+                            )));
+                        }
+                    };
+                    ElementEdit::clip(cl)
                 } else {
                     let cl = v.extract::<PyRef<'_, PyDataClip>>()?;
                     ElementEdit::clip(cl.native.clone())

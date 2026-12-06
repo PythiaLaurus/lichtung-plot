@@ -98,12 +98,22 @@ pub(crate) fn draw_body(
     backend: &mut dyn Backend,
 ) -> Result<crate::spec::DecorationMode, Error> {
     let mode = plan.result.draw_body(&plan.panel_path, source, backend)?;
-    with_paint(
-        backend,
-        &plan.panel_path,
-        PaintRole::Significance,
+    let sig_visible = crate::elements::primary_emit::resolve_primary_role_override(
+        source,
+        crate::elements::ElementRole::Significance,
         None,
-        |backend| crate::significance::render_selected(&plan.result, backend),
-    )?;
+        None,
+    )
+    .visible
+    .unwrap_or(true);
+    if sig_visible {
+        with_paint(
+            backend,
+            &plan.panel_path,
+            PaintRole::Significance,
+            None,
+            |backend| crate::significance::render_selected(&plan.result, backend),
+        )?;
+    }
     Ok(mode)
 }

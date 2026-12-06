@@ -88,26 +88,40 @@ impl PlotDescription {
         slot: Option<LayerSlot>,
     ) -> Vec<ElementRef> {
         let mut references = Vec::new();
-        let mut push = |current, instance| {
+        let mut push = |current, instance, rev: InstanceId| {
             if slot.is_none() || slot == Some(current) {
-                references.push(ElementRef::layer(
-                    root,
-                    placement,
-                    instance,
-                    current,
-                    panel,
-                    declaring_panel,
-                ));
+                references.push(
+                    ElementRef::layer(root, placement, instance, current, panel, declaring_panel)
+                        .with_domain_revision(Some(rev)),
+                );
             }
         };
-        push(LayerSlot::Primary, placement);
+        let primary_rev = crate::elements::ops::primary_obs_revision(self, placement);
+        push(LayerSlot::Primary, placement, primary_rev);
         for (index, layer) in self.payload.point_layers.iter().enumerate() {
-            push(LayerSlot::Added(index), &layer.identity);
+            let slot_id = self
+                .payload
+                .point_layer_slots
+                .get(index)
+                .copied()
+                .unwrap_or(index);
+            push(
+                LayerSlot::Added(slot_id),
+                &layer.identity,
+                layer.identity.clone(),
+            );
         }
         for (index, layer) in self.payload.bar_point_layers.iter().enumerate() {
+            let slot_id = self
+                .payload
+                .bar_point_layer_slots
+                .get(index)
+                .copied()
+                .unwrap_or(self.payload.point_layers.len() + index);
             push(
-                LayerSlot::Added(self.payload.point_layers.len() + index),
+                LayerSlot::Added(slot_id),
                 &layer.identity,
+                layer.identity.clone(),
             );
         }
         references

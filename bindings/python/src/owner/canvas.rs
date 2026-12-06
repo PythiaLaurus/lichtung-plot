@@ -696,7 +696,13 @@ impl PyCanvasOwner {
         let snap = native
             .read_element(&reference.native)
             .map_err(crate::native_error)?;
-        values::object_model::snapshot_to_py(py, snap)
+        let mut pins = Vec::new();
+        for panel in &self.roots {
+            for r in &panel.roots {
+                pins.push(r.clone_ref(py));
+            }
+        }
+        values::object_model::snapshot_to_py_with_roots(py, snap, pins)
     }
 
     fn edit_elements_dict(
@@ -704,9 +710,29 @@ impl PyCanvasOwner {
         targets: &Bound<'_, PyAny>,
         edits: &Bound<'_, pyo3::types::PyDict>,
     ) -> PyResult<()> {
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
         let refs = values::object_model::extract_target_refs(targets)?;
         let edit_list = values::object_model::extract_edits_dict(edits)?;
-        Self::update(slf, |native| native.edit_elements(refs, edit_list))
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .edit_elements(refs, edit_list)
+            .map_err(crate::native_error)?;
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale edit was not committed",
+                ));
+            }
+            owner.native.replace(Arc::new(candidate))
+        };
+        drop(retired);
+        Ok(())
     }
 
     fn replace_element(
@@ -715,16 +741,34 @@ impl PyCanvasOwner {
         replacement: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         let py = slf.py();
+        let expected = {
+            let owner = slf.try_borrow()?;
+            native_snapshot(owner.native.as_ref())?
+        };
         let target = reference.native.clone();
         let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
-        Self::update(slf, |native| native.replace_element(&target, snap))?;
-        if !roots.is_empty() {
+        let candidate = expected
+            .as_ref()
+            .clone()
+            .replace_element(&target, snap)
+            .map_err(crate::native_error)?;
+        let retired = {
             let mut owner = slf.try_borrow_mut()?;
-            owner.roots.push(PanelRoots {
-                anchor: (usize::MAX, usize::MAX),
-                roots,
-            });
-        }
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "canvas changed during configuration preparation; the stale replacement was not committed",
+                ));
+            }
+            if !roots.is_empty() {
+                owner.roots.push(PanelRoots {
+                    anchor: (usize::MAX, usize::MAX),
+                    roots,
+                });
+            }
+            owner.native.replace(Arc::new(candidate))
+        };
+        drop(retired);
         Ok(())
     }
 

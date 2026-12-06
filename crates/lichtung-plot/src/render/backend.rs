@@ -465,6 +465,18 @@ pub trait Backend {
     ) -> Result<(), Error> {
         Ok(())
     }
+    /// Begin tagging subsequent primitives with their primary scientific role/member identity (`02`).
+    #[doc(hidden)]
+    #[allow(
+        private_interfaces,
+        reason = "primary mark tags are crate-private renderer metadata"
+    )]
+    fn begin_mark_tag(&mut self, _tag: &crate::elements::primary_emit::PrimaryMarkTag) {}
+
+    /// Finish the active primary mark tag scope (`02`).
+    #[doc(hidden)]
+    fn end_mark_tag(&mut self) {}
+
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]
     fn begin_paint_batch(

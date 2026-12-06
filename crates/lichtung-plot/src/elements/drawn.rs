@@ -221,6 +221,11 @@ impl DrawnElement {
             && self.width.to_bits() == other.width.to_bits()
             && self.height.to_bits() == other.height.to_bits()
             && self.ops.len() == other.ops.len()
+            && self
+                .ops
+                .iter()
+                .zip(other.ops.iter())
+                .all(|(a, b)| format!("{a:?}") == format!("{b:?}"))
     }
 
     /// Materialize this frozen fragment into a standalone transparent [`Output`]
@@ -381,6 +386,12 @@ impl DrawnCollector {
                 root_id,
             });
         }
+    }
+
+    /// Discard prior fit-trial primary entries for `panel` before recording final primary marks.
+    pub(crate) fn reset_panel_primary(&mut self, panel: &PanelPath) {
+        self.entries
+            .retain(|e| !(&e.panel == panel && e.reference.layer_slot() == LayerSlot::Primary));
     }
 
     /// Discard prior fit-trial entries for `panel` before re-measuring its authored layers.

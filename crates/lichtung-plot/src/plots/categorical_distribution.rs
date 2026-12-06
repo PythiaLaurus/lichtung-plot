@@ -267,6 +267,7 @@ pub(crate) enum Mark {
 pub(crate) struct DistributionPayload {
     clip: crate::layout::PixelRect,
     pub(crate) marks: Vec<Mark>,
+    mark_tags: Vec<Option<crate::elements::primary_emit::PrimaryMarkTag>>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -275,23 +276,92 @@ impl DistributionPayload {
         Self {
             clip,
             marks: Vec::new(),
+            mark_tags: Vec::new(),
             domain_expansions: [None; 2],
         }
     }
 
-    pub(crate) fn polygon(&mut self, points: Vec<Point2D>, style: FillStyle) -> Result<(), Error> {
+    pub(crate) fn polygon_tagged(
+        &mut self,
+        points: Vec<Point2D>,
+        style: FillStyle,
+        tag: crate::elements::primary_emit::PrimaryMarkTag,
+    ) -> Result<(), Error> {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Polygon(points, style));
+        self.mark_tags.push(Some(tag));
         Ok(())
     }
 
+    pub(crate) fn line_tagged(
+        &mut self,
+        points: &[Point2D],
+        style: &LineStyle,
+        tag: crate::elements::primary_emit::PrimaryMarkTag,
+    ) -> Result<(), Error> {
+        let points = crate::data::source::collect_source(points.iter().copied().map(Ok))?;
+        crate::data::source::reserve_source(&mut self.marks, 1)?;
+        self.marks.push(Mark::Line(points, style.clone()));
+        self.mark_tags.push(Some(tag));
+        Ok(())
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "ergonomic builder-style tag argument cloned per emitted point batch"
+    )]
+    pub(crate) fn scatter_tagged(
+        &mut self,
+        points: Vec<Point2D>,
+        style: &PointStyle,
+        alphas: impl ExactSizeIterator<Item = crate::alpha::marks::ObservationAlpha>,
+        base_tag: crate::elements::primary_emit::PrimaryMarkTag,
+        source_rows: Option<&crate::values::SourceRows>,
+        per_point: bool,
+    ) -> Result<(), Error> {
+        crate::alpha::marks::require_aligned_points(points.len(), alphas.len())?;
+        if per_point {
+            crate::data::source::reserve_source(&mut self.marks, points.len())?;
+            for (point, alpha) in points.into_iter().zip(alphas) {
+                let row = alpha.source_row;
+                let rid = source_rows.and_then(|sr| sr.get(row));
+                let tag = base_tag.clone().with_row(row, rid);
+                self.marks
+                    .push(Mark::Scatter(vec![point], alpha.point(style.clone())));
+                self.mark_tags.push(Some(tag));
+            }
+            return Ok(());
+        }
+        let mut batches = Vec::new();
+        for (point, alpha) in points.into_iter().zip(alphas) {
+            crate::alpha::marks::push_point(&mut batches, point, alpha.point(style.clone()))?;
+        }
+        crate::data::source::reserve_source(&mut self.marks, batches.len())?;
+        for (pts, st) in batches {
+            self.marks.push(Mark::Scatter(pts, st));
+            self.mark_tags.push(Some(base_tag.clone()));
+        }
+        Ok(())
+    }
+
+    #[allow(dead_code, reason = "untagged helper retained for callers without custom tag")]
+    pub(crate) fn polygon(&mut self, points: Vec<Point2D>, style: FillStyle) -> Result<(), Error> {
+        crate::data::source::reserve_source(&mut self.marks, 1)?;
+        self.marks.push(Mark::Polygon(points, style));
+        self.mark_tags.push(None);
+        Ok(())
+    }
+
+    #[allow(dead_code, reason = "untagged helper retained for callers without custom tag")]
     pub(crate) fn line(&mut self, points: &[Point2D], style: &LineStyle) -> Result<(), Error> {
         let points = crate::data::source::collect_source(points.iter().copied().map(Ok))?;
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Line(points, style.clone()));
+        self.mark_tags.push(None);
         Ok(())
     }
 
+    #[allow(dead_code, reason = "untagged helper retained for callers without custom tag")]
     pub(crate) fn scatter(
         &mut self,
         points: Vec<Point2D>,
@@ -304,22 +374,29 @@ impl DistributionPayload {
             crate::alpha::marks::push_point(&mut batches, point, alpha.point(style.clone()))?;
         }
         crate::data::source::reserve_source(&mut self.marks, batches.len())?;
-        self.marks.extend(
-            batches
-                .into_iter()
-                .map(|(points, style)| Mark::Scatter(points, style)),
-        );
+        for (points, style) in batches {
+            self.marks.push(Mark::Scatter(points, style));
+            self.mark_tags.push(None);
+        }
         Ok(())
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
         crate::render::backend::with_clip(backend, self.clip, |backend| {
-            for mark in &self.marks {
-                match mark {
-                    Mark::Polygon(points, style) => backend.draw_polygon(points, style)?,
-                    Mark::Line(points, style) => backend.draw_line(points, style)?,
-                    Mark::Scatter(points, style) => backend.draw_scatter(points, style)?,
+            for (idx, mark) in self.marks.iter().enumerate() {
+                let tag = self.mark_tags.get(idx).and_then(Option::as_ref);
+                if let Some(t) = tag {
+                    backend.begin_mark_tag(t);
                 }
+                let res = match mark {
+                    Mark::Polygon(points, style) => backend.draw_polygon(points, style),
+                    Mark::Line(points, style) => backend.draw_line(points, style),
+                    Mark::Scatter(points, style) => backend.draw_scatter(points, style),
+                };
+                if tag.is_some() {
+                    backend.end_mark_tag();
+                }
+                res?;
             }
             Ok(())
         })

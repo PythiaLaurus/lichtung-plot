@@ -184,7 +184,7 @@ pub(crate) fn measure_marks(
     crate::data::source::reserve_source(&mut payload.text, prepared.significance.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.points.len())?;
     for bar in &prepared.bars {
-        let (x_center, width) = bar_data::category_bar_geometry(
+        let (x_center, default_width) = bar_data::category_bar_geometry(
             bar,
             series.len(),
             mode,
@@ -192,6 +192,8 @@ pub(crate) fn measure_marks(
             false,
             theme.marks.get_extents().get_categories(),
         );
+        let width =
+            crate::elements::primary_emit::resolve_bar_width_override(chart).unwrap_or(default_width);
         let polygon = project_bar(&layout.projection, x_center, width, bar)?;
         payload.bars.push(bar_data::BarShape {
             polygon,

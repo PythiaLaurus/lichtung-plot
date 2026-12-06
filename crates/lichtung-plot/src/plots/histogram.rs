@@ -333,15 +333,25 @@ impl HistogramPayload {
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::{ElementRole, MemberKey};
         with_clip(backend, self.clip, |backend| {
-            for (bin, fill) in &self.bins {
-                backend.draw_polygon(bin, fill)?;
+            for (idx, (bin, fill)) in self.bins.iter().enumerate() {
+                let tag = PrimaryMarkTag::role(ElementRole::Bin)
+                    .with_row(idx, None)
+                    .with_member(MemberKey::index(vec![idx])?);
+                with_mark_tag(backend, &tag, |b| b.draw_polygon(bin, fill))?;
             }
             if let Some(curve) = &self.curve {
-                backend.draw_line(curve, &self.curve_style)?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::DensityCurve),
+                    |b| b.draw_line(curve, &self.curve_style),
+                )?;
             }
-            for rug in &self.rugs {
-                backend.draw_line(rug, &self.rug_style)?;
+            for (idx, rug) in self.rugs.iter().enumerate() {
+                let tag = PrimaryMarkTag::role(ElementRole::Rug).with_row(idx, None);
+                with_mark_tag(backend, &tag, |b| b.draw_line(rug, &self.rug_style))?;
             }
             Ok(())
         })

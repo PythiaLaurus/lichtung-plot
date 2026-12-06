@@ -433,7 +433,10 @@ fn project_cloud_and_summary(
     )?;
     cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
     cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
-    payload.polygon(
+    let gk = Some(crate::data::GroupKey::single(
+        crate::data::RawKey::from(group.hue.as_deref().unwrap_or(&group.category)),
+    ));
+    payload.polygon_tagged(
         cloud,
         fill_style(
             prepared.fill_alpha,
@@ -444,6 +447,10 @@ fn project_cloud_and_summary(
                 .get_violin_body()
                 .backend_style(color),
         ),
+        crate::elements::primary_emit::PrimaryMarkTag::role(
+            crate::elements::ElementRole::ViolinBody,
+        )
+        .with_group(gk.clone()),
     )?;
 
     let box_center = center + width * 0.02;
@@ -460,7 +467,7 @@ fn project_cloud_and_summary(
         group.q1 < group.q3,
         "raincloud box polygon",
     )?;
-    payload.polygon(
+    payload.polygon_tagged(
         crate::data::source::collect_source(
             [
                 Point2D::new(box_left, q1),
@@ -477,8 +484,10 @@ fn project_cloud_and_summary(
             .get_bodies()
             .get_inner_summary()
             .backend_style(),
+        crate::elements::primary_emit::PrimaryMarkTag::role(crate::elements::ElementRole::BoxBody)
+            .with_group(gk.clone()),
     )?;
-    payload.line(
+    payload.line_tagged(
         &[
             Point2D::new(box_left, median),
             Point2D::new(box_right, median),
@@ -492,6 +501,8 @@ fn project_cloud_and_summary(
                 .get_median()
                 .backend_style(),
         ),
+        crate::elements::primary_emit::PrimaryMarkTag::role(crate::elements::ElementRole::Median)
+            .with_group(gk),
     )
 }
 
@@ -545,5 +556,18 @@ fn project_strip(
         let (_, y) = layout.projection.project(center, point.0);
         Ok(Point2D::new(x, y))
     }))?;
-    Ok(payload.scatter(points, style, prepared.alphas.iter().copied())?)
+    let gk = Some(crate::data::GroupKey::single(
+        crate::data::RawKey::from(group.hue.as_deref().unwrap_or(&group.category)),
+    ));
+    Ok(payload.scatter_tagged(
+        points,
+        style,
+        prepared.alphas.iter().copied(),
+        crate::elements::primary_emit::PrimaryMarkTag::role(
+            crate::elements::ElementRole::StripPoint,
+        )
+        .with_group(gk),
+        None,
+        true,
+    )?)
 }

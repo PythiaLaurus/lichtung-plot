@@ -341,14 +341,25 @@ pub(crate) struct DensityCurvePayload {
 
 impl DensityPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         with_clip(backend, self.clip, |backend| {
             for curve in &self.curves {
                 if curve.fill.len() >= 3 {
-                    backend.draw_polygon(&curve.fill, &curve.fill_style)?;
+                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::DensityFill), |b| {
+                        b.draw_polygon(&curve.fill, &curve.fill_style)
+                    })?;
                 }
-                for segment in &curve.segments {
-                    backend.draw_line(segment, &curve.line_style)?;
-                }
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::DensityCurve),
+                    |b| {
+                        for segment in &curve.segments {
+                            b.draw_line(segment, &curve.line_style)?;
+                        }
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         })

@@ -592,23 +592,67 @@ pub(crate) fn automatic_numeric_ink_expansion(
 impl BarPayload {
     pub(crate) fn draw(
         &self,
+        source: &PlotDescription,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::{ElementRole, LayerSlot, MemberKey};
         crate::render::backend::with_clip(backend, self.clip, |backend| {
             if let Some(line) = &self.zero {
-                backend.draw_line(line, &self.zero_style)?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::ReferenceLine),
+                    |b| b.draw_line(line, &self.zero_style),
+                )?;
             }
-            for bar in &self.bars {
-                backend.draw_polygon(&bar.polygon, &bar.fill)?;
-                for line in bar.interval.iter().flatten() {
-                    backend.draw_line(line, &bar.interval_style)?;
+            for (idx, bar) in self.bars.iter().enumerate() {
+                let mk = MemberKey::index(vec![idx])?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::Bar)
+                        .with_row(idx, None)
+                        .with_member(mk.clone()),
+                    |b| b.draw_polygon(&bar.polygon, &bar.fill),
+                )?;
+                for (seg_idx, line) in bar.interval.iter().flatten().enumerate() {
+                    let role = if seg_idx == 0 {
+                        ElementRole::ErrorBar
+                    } else {
+                        ElementRole::ErrorCap
+                    };
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(role)
+                            .with_row(idx, None)
+                            .with_member(mk.clone()),
+                        |b| b.draw_line(line, &bar.interval_style),
+                    )?;
                 }
             }
             for text in &self.text {
-                text.draw(backend)?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::Significance),
+                    |b| text.draw(b),
+                )?;
             }
-            for (point, style) in &self.points {
-                backend.draw_scatter(std::slice::from_ref(point), style)?;
+            if !self.points.is_empty() {
+                let first_aux = source
+                    .payload
+                    .bar_point_layers
+                    .first()
+                    .zip(source.payload.bar_point_layer_slots.first())
+                    .map(|(l, &s)| (LayerSlot::Added(s), l.identity.clone()));
+                let aux_tag = match first_aux {
+                    Some((slot, id)) => PrimaryMarkTag::auxiliary(slot, id, ElementRole::Point),
+                    None => PrimaryMarkTag::chrome(),
+                };
+                for (p_idx, (point, style)) in self.points.iter().enumerate() {
+                    let tag = aux_tag.clone().with_row(p_idx, None);
+                    with_mark_tag(backend, &tag, |b| {
+                        b.draw_scatter(std::slice::from_ref(point), style)
+                    })?;
+                }
             }
             Ok(())
         })

@@ -1,5 +1,6 @@
 #![allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     clippy::field_reassign_with_default,
     clippy::type_complexity,
     reason = "complete 53-field object-model dispatch, 25-family role enumeration, and atomic batch ops"
@@ -39,9 +40,57 @@ use crate::{CategoryValues, Error, Result};
 
 // ── Active scientific primary child roles ────────────────────────────────────
 
+fn has_not_estimable_status(desc: &PlotDescription) -> bool {
+    desc.payload
+        .estimate_status
+        .as_ref()
+        .is_some_and(|statuses| {
+            statuses
+                .statuses()
+                .contains(&crate::spec::EstimateStatus::NotEstimable)
+        })
+}
+
+fn heatmap_has_missing_cells(desc: &PlotDescription) -> bool {
+    let PlotInput::Heatmap { fill, .. } = desc.payload.input.as_ref() else {
+        return false;
+    };
+    (0..fill.len()).any(|i| fill.get(i).flatten().is_none())
+}
+
+fn interaction_has_multi_cell_trace(desc: &PlotDescription) -> bool {
+    let PlotInput::Interaction {
+        condition, group, ..
+    } = desc.payload.input.as_ref()
+    else {
+        return false;
+    };
+    let hue = desc.payload.hue.as_ref();
+    let len = condition.len().min(group.len());
+    let mut counts: HashMap<(Option<RawKey>, Option<RawKey>), usize> = HashMap::new();
+    for i in 0..len {
+        let key = (group.key_at(i), hue.and_then(|h| h.key_at(i)));
+        let entry = counts.entry(key).or_insert(0);
+        *entry += 1;
+        if *entry > 1 {
+            return true;
+        }
+    }
+    false
+}
+
 pub(crate) fn active_primary_children(
     desc: &PlotDescription,
 ) -> Vec<(ElementRole, Option<ElementSide>, usize)> {
+    active_primary_children_in(desc, &[])
+}
+
+pub(crate) fn active_primary_children_in(
+    desc: &PlotDescription,
+    rel_panel_steps: &[crate::layout::PanelStep],
+) -> Vec<(ElementRole, Option<ElementSide>, usize)> {
+    use crate::layout::MarginalRegion;
+    use crate::layout::PanelStep;
     use ElementRole as R;
     use ElementSide as S;
     let p = &desc.payload;
@@ -50,31 +99,30 @@ pub(crate) fn active_primary_children(
     }
     let mut out = Vec::new();
     match desc.kind {
-        PlotKind::Scatter | PlotKind::Beeswarm => out.push((R::Point, None, 0)),
+        PlotKind::Scatter => out.push((R::Point, None, 0)),
+        PlotKind::Beeswarm => {
+            out.push((R::Point, None, 0));
+            if p.zero_line {
+                out.push((R::ReferenceLine, None, 0));
+            }
+        }
         PlotKind::Histogram => {
             out.push((R::Bin, None, 0));
-            let has_kde_rug = matches!(
-                p.histogram_composite.as_ref(),
-                HistogramComposite::KdeAndRug(_)
-            );
-            let geom_has_kde = match p.input.as_ref() {
-                PlotInput::Histogram { input } => {
-                    input.get_geometry().is_some_and(|g| g.get_kde().is_some())
+            if let PlotInput::Histogram { input } = p.input.as_ref() {
+                if let Some(geom) = input.get_geometry() {
+                    if geom.get_kde().is_some() {
+                        out.push((R::DensityCurve, None, 0));
+                    }
+                    if geom.get_rug().is_some() {
+                        out.push((R::Rug, None, 0));
+                    }
+                } else if matches!(
+                    p.histogram_composite.as_ref(),
+                    HistogramComposite::KdeAndRug(_)
+                ) {
+                    out.push((R::DensityCurve, None, 0));
+                    out.push((R::Rug, None, 0));
                 }
-                _ => false,
-            };
-            let geom_has_rug = match p.input.as_ref() {
-                PlotInput::Histogram { input } => {
-                    input.get_geometry().is_some_and(|g| g.get_rug().is_some())
-                }
-                _ => false,
-            };
-            if has_kde_rug || geom_has_kde {
-                out.push((R::DensityCurve, None, 0));
-                out.push((R::DensityFill, None, 0));
-            }
-            if has_kde_rug || geom_has_rug {
-                out.push((R::Rug, None, 0));
             }
         }
         PlotKind::Density => {
@@ -94,11 +142,11 @@ pub(crate) fn active_primary_children(
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
             }
-            if p.estimate_status.is_some() {
+            if has_not_estimable_status(desc) {
                 out.push((R::StatusLabel, None, 0));
             }
         }
-        PlotKind::Line | PlotKind::LinePath => {
+        PlotKind::Line => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
                 out.push((R::Point, None, 0));
@@ -107,31 +155,53 @@ pub(crate) fn active_primary_children(
                 out.push((R::Band, None, 0));
             }
         }
-        PlotKind::Trajectory => {
+        PlotKind::LinePath => {
             out.push((R::Line, None, 0));
             if p.markers_visible {
                 out.push((R::Point, None, 0));
             }
         }
-        PlotKind::Interaction => {
-            if desc.interaction_connectors != Some(false) {
-                out.push((R::Connector, None, 0));
-            }
+        PlotKind::Trajectory => {
+            out.push((R::Line, None, 0));
             out.push((R::Point, None, 0));
-            out.push((R::ErrorBar, None, 0));
-            out.push((R::ErrorCap, None, 0));
         }
-        PlotKind::Coefficient | PlotKind::Forest => {
-            out.push((R::Point, None, 0));
-            out.push((R::ErrorBar, None, 0));
-            out.push((R::ErrorCap, None, 0));
-            if p.coefficient_reference_line.is_some() || p.zero_line {
-                out.push((R::ReferenceLine, None, 0));
+        PlotKind::Interaction => {
+            if desc.interaction_connectors != Some(false) && interaction_has_multi_cell_trace(desc)
+            {
+                out.push((R::Line, None, 0));
             }
+            if p.markers_visible {
+                out.push((R::Point, None, 0));
+            }
+            out.push((R::ErrorBar, None, 0));
+        }
+        PlotKind::Coefficient => {
+            out.push((R::Point, None, 0));
+            let has_bounds = matches!(
+                p.input.as_ref(),
+                PlotInput::Coefficient { input, .. } if input.bounds().is_some()
+            );
+            if has_bounds {
+                out.push((R::ErrorBar, None, 0));
+            }
+            // Coefficient always renders its reference line (explicit value or default 0.0).
+            out.push((R::ReferenceLine, None, 0));
             if p.estimate_labels {
                 out.push((R::DataLabel, None, 0));
             }
-            if p.estimate_status.is_some() {
+            if has_not_estimable_status(desc) {
+                out.push((R::StatusLabel, None, 0));
+            }
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
+            }
+        }
+        PlotKind::Forest => {
+            out.push((R::Point, None, 0));
+            out.push((R::ErrorBar, None, 0));
+            // Forest always renders its model reference line.
+            out.push((R::ReferenceLine, None, 0));
+            if has_not_estimable_status(desc) {
                 out.push((R::StatusLabel, None, 0));
             }
         }
@@ -145,56 +215,107 @@ pub(crate) fn active_primary_children(
             if p.heatmap_annotations {
                 out.push((R::DataLabel, None, 0));
             }
-            out.push((R::MissingMark, None, 0));
+            if heatmap_has_missing_cells(desc) {
+                out.push((R::MissingMark, None, 0));
+            }
             if !p.heatmap_null_row_annotations.is_empty() {
                 out.push((R::MissingRow, None, 0));
             }
         }
-        PlotKind::Bar | PlotKind::HorizontalBar => {
+        PlotKind::Bar => {
             out.push((R::Bar, None, 0));
-            let has_bounds = match p.input.as_ref() {
-                PlotInput::Bar { input, .. } | PlotInput::HorizontalBar { input, .. } => {
-                    input.bounds().is_some() || input.error_bar().is_some()
+            let has_intervals = match p.input.as_ref() {
+                PlotInput::Bar { input, .. } => {
+                    input.bounds().is_some()
+                        || input
+                            .error_bar()
+                            .is_some_and(|eb| !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden))
                 }
                 _ => false,
             };
-            if has_bounds {
+            if has_intervals {
+                out.push((R::ErrorBar, None, 0));
+                out.push((R::ErrorCap, None, 0));
+            }
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
+            }
+        }
+        PlotKind::HorizontalBar => {
+            out.push((R::Bar, None, 0));
+            let has_intervals = match p.input.as_ref() {
+                PlotInput::HorizontalBar { input, .. } => {
+                    input.bounds().is_some()
+                        || input
+                            .error_bar()
+                            .is_some_and(|eb| !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden))
+                }
+                _ => false,
+            };
+            if has_intervals {
                 out.push((R::ErrorBar, None, 0));
                 out.push((R::ErrorCap, None, 0));
             }
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
             }
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
+            }
         }
-        PlotKind::StackedBar | PlotKind::StackedHorizontalBar => {
+        PlotKind::StackedBar => {
+            out.push((R::Bar, None, 0));
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
+            }
+        }
+        PlotKind::StackedHorizontalBar => {
             out.push((R::Bar, None, 0));
             if p.zero_line {
                 out.push((R::ReferenceLine, None, 0));
             }
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
+            }
         }
         PlotKind::Boxplot => {
             out.push((R::BoxBody, None, 0));
-            out.push((R::Whisker, None, 0));
-            out.push((R::WhiskerCap, None, 0));
+            out.push((R::Whisker, Some(S::Lower), 0));
+            out.push((R::Whisker, Some(S::Upper), 0));
+            out.push((R::WhiskerCap, Some(S::Lower), 0));
+            out.push((R::WhiskerCap, Some(S::Upper), 0));
             out.push((R::Median, None, 0));
-            out.push((R::Outlier, None, 0));
-            if desc.raw_overlay != RawOverlay::Hidden {
+            if desc.raw_overlay == RawOverlay::Hidden {
+                out.push((R::Outlier, None, 0));
+            } else {
                 out.push((R::RawPoint, None, 0));
+            }
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
             }
         }
         PlotKind::Violin => {
             out.push((R::ViolinBody, None, 0));
+            out.push((R::Whisker, None, 0));
+            out.push((R::WhiskerCap, Some(S::Lower), 0));
+            out.push((R::WhiskerCap, Some(S::Upper), 0));
             out.push((R::BoxBody, None, 0));
             out.push((R::Median, None, 0));
             if desc.raw_overlay != RawOverlay::Hidden {
                 out.push((R::RawPoint, None, 0));
+            }
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
             }
         }
         PlotKind::Raincloud => {
             out.push((R::ViolinBody, None, 0));
             out.push((R::BoxBody, None, 0));
             out.push((R::Median, None, 0));
-            out.push((R::RawPoint, None, 0));
+            out.push((R::StripPoint, None, 0));
+            if !p.significance.is_empty() {
+                out.push((R::Significance, None, 0));
+            }
         }
         PlotKind::Regression => {
             out.push((R::Point, None, 0));
@@ -204,23 +325,41 @@ pub(crate) fn active_primary_children(
             }
         }
         PlotKind::Marginal => {
-            out.push((R::Point, None, 0));
-            out.push((R::DensityFill, None, 0));
-            out.push((R::Bin, None, 0));
+            match rel_panel_steps.last() {
+                Some(PanelStep::Marginal(MarginalRegion::Joint)) => {
+                    out.push((R::Point, None, 0));
+                }
+                Some(PanelStep::Marginal(MarginalRegion::Top | MarginalRegion::Right)) => {
+                    out.push((R::DensityFill, None, 0));
+                }
+                _ => {
+                    out.push((R::Point, None, 0));
+                    out.push((R::DensityFill, None, 0));
+                }
+            }
         }
         PlotKind::Matrix => {
-            out.push((R::Point, None, 0));
-            out.push((R::DensityFill, None, 0));
+            match rel_panel_steps.last() {
+                Some(PanelStep::Matrix(xv, yv)) if xv == yv => {
+                    out.push((R::DensityFill, None, 0));
+                }
+                Some(PanelStep::Matrix(_, _)) => {
+                    out.push((R::Point, None, 0));
+                }
+                _ => {
+                    out.push((R::Point, None, 0));
+                    out.push((R::DensityFill, None, 0));
+                }
+            }
         }
         PlotKind::Waterfall => {
             out.push((R::Bar, None, 0));
-            out.push((R::Connector, None, 0));
-            if p.zero_line {
-                out.push((R::ReferenceLine, None, 0));
+            if desc.row_count() > 1 {
+                out.push((R::Connector, None, 0));
             }
-            if p.waterfall_labels.is_some() {
-                out.push((R::DataLabel, None, 0));
-            }
+            // Waterfall always draws base and terminal reference lines and labels.
+            out.push((R::ReferenceLine, None, 0));
+            out.push((R::DataLabel, None, 0));
         }
         PlotKind::Drawing => {}
     }
@@ -236,12 +375,16 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
     use ElementEditField as F;
     use ElementRole as R;
     let mut fields = match role {
-        R::Point | R::RawPoint | R::Outlier | R::Endpoint => vec![
+        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint => vec![
             F::PointColor,
             F::PointSize,
             F::PointShape,
             F::PointAlpha,
             F::PointOutline,
+            F::EdgeColor,
+            F::EdgeWidth,
+            F::EdgeAlpha,
+            F::Rotation,
             F::Visible,
             F::PathEffects,
             F::Opacity,
@@ -251,7 +394,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::PlacementOffset,
             F::Clip,
         ],
-        R::Line | R::Segment | R::Path | R::Connector => vec![
+        R::Path => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
@@ -274,20 +417,52 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::FitLine
+        R::Segment => vec![
+            F::Stroke,
+            F::LineColor,
+            F::LineWidth,
+            F::LinePattern,
+            F::LineAlpha,
+            F::Visible,
+            F::LineCap,
+            F::LineJoin,
+            F::MiterLimit,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::Arrow,
+            F::Transform,
+            F::Clip,
+        ],
+        R::Line
+        | R::FitLine
         | R::DensityCurve
         | R::Whisker
         | R::WhiskerCap
         | R::Median
         | R::ErrorBar
         | R::ErrorCap
-        | R::ReferenceLine
-        | R::Rug => vec![
+        | R::Connector => vec![
             F::Stroke,
             F::LineColor,
             F::LineWidth,
             F::LinePattern,
             F::LineAlpha,
+            F::Visible,
+            F::LineCap,
+            F::LineJoin,
+            F::MiterLimit,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::Transform,
+            F::Clip,
+        ],
+        R::ReferenceLine | R::Rug => vec![
+            F::Stroke,
+            F::LineColor,
+            F::LineWidth,
+            F::LinePattern,
             F::Visible,
             F::LineCap,
             F::LineJoin,
@@ -336,15 +511,45 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::Bin
-        | R::Cell
-        | R::Rectangle
-        | R::Polygon
-        | R::Band
-        | R::DensityFill
-        | R::ReferenceBand
-        | R::MissingMark
-        | R::MissingRow => vec![
+        R::Bin | R::Cell | R::Rectangle | R::Polygon | R::Band | R::DensityFill | R::ReferenceBand => {
+            vec![
+                F::Fill,
+                F::FillColor,
+                F::FillPattern,
+                F::FillAlpha,
+                F::Outline,
+                F::EdgeColor,
+                F::EdgeWidth,
+                F::EdgeAlpha,
+                F::HatchSpacing,
+                F::Visible,
+                F::FillRule,
+                F::PathEffects,
+                F::Opacity,
+                F::Blend,
+                F::Transform,
+                F::Clip,
+            ]
+        }
+        R::MissingMark => vec![
+            F::Stroke,
+            F::LineColor,
+            F::LineWidth,
+            F::LinePattern,
+            F::LineCap,
+            F::LineJoin,
+            F::MiterLimit,
+            F::Fill,
+            F::FillColor,
+            F::FillAlpha,
+            F::Visible,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::Transform,
+            F::Clip,
+        ],
+        R::MissingRow => vec![
             F::Fill,
             F::FillColor,
             F::FillPattern,
@@ -353,24 +558,23 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::EdgeColor,
             F::EdgeWidth,
             F::EdgeAlpha,
-            F::Stroke,
-            F::LineColor,
-            F::LineWidth,
-            F::LinePattern,
-            F::LineAlpha,
             F::HatchSpacing,
+            F::TextColor,
+            F::TextAlpha,
+            F::FontSize,
+            F::TextStyle,
+            F::Family,
+            F::Weight,
+            F::LineHeight,
+            F::TextLayout,
             F::Visible,
-            F::LineCap,
-            F::LineJoin,
-            F::MiterLimit,
-            F::FillRule,
             F::PathEffects,
             F::Opacity,
             F::Blend,
             F::Transform,
             F::Clip,
         ],
-        R::Text | R::DataLabel | R::StatusLabel => vec![
+        R::Text => vec![
             F::TextColor,
             F::TextAlpha,
             F::FontSize,
@@ -392,18 +596,34 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::PlacementOffset,
             F::Clip,
         ],
-        R::Significance => vec![
-            F::Stroke,
-            F::LineColor,
-            F::LineWidth,
+        R::DataLabel | R::StatusLabel => vec![
             F::TextColor,
+            F::TextAlpha,
             F::FontSize,
+            F::Rotation,
+            F::Visible,
+            F::PathEffects,
+            F::Opacity,
+            F::Blend,
+            F::TextStyle,
+            F::Family,
+            F::Weight,
+            F::LineHeight,
+            F::TextLayout,
+            F::TextAnchor,
+            F::TextOffset,
+            F::Transform,
+            F::Clip,
+        ],
+        R::Significance => vec![
             F::Visible,
             F::SignificanceMarkStyle,
-            F::BracketDepthPx,
-            F::BracketOffsetPx,
+            F::TextLayout,
+            F::Rotation,
+            F::TextAnchor,
+            F::TextOffset,
         ],
-        R::Image => vec![
+        R::Image | R::Frozen => vec![
             F::Visible,
             F::Opacity,
             F::Blend,
@@ -424,8 +644,55 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Clip,
         ],
         R::Custom => vec![F::Visible, F::Opacity, F::Blend, F::Transform, F::Clip],
-        R::Frozen => vec![F::Visible, F::Opacity, F::Blend, F::Clip],
     };
+    sort_fields(&mut fields);
+    fields
+}
+
+pub(crate) fn editable_fields_for_primary_role(
+    desc: &PlotDescription,
+    role: ElementRole,
+    is_member_selected: bool,
+) -> Vec<ElementEditField> {
+    use ElementEditField as F;
+    let mut fields = editable_fields_for_role(role);
+    // Primary scientific points do not own box/point-placement anchors.
+    if matches!(
+        role,
+        ElementRole::Point
+            | ElementRole::RawPoint
+            | ElementRole::StripPoint
+            | ElementRole::Outlier
+            | ElementRole::Endpoint
+    ) {
+        fields.retain(|f| *f != F::PlacementAnchor);
+    }
+    // Primary `Line` roles on scientific plots never carry line_alpha unless admitted, and
+    // constructor-owned color sources protect declaration-level color replacement.
+    if !is_member_selected {
+        if desc.kind == PlotKind::Heatmap && role == ElementRole::Cell {
+            fields.retain(|f| !matches!(f, F::Fill | F::FillColor | F::FillPattern | F::HatchSpacing));
+        }
+        if desc.kind == PlotKind::Beeswarm
+            && role == ElementRole::Point
+            && matches!(
+                desc.payload.input.as_ref(),
+                PlotInput::Beeswarm {
+                    color: Some(crate::scales::ColorSource::Numeric(_)),
+                    ..
+                }
+            )
+        {
+            fields.retain(|f| *f != F::PointColor);
+        }
+    }
+    if desc.kind == PlotKind::Waterfall && role == ElementRole::Connector {
+        fields.retain(|f| *f != F::LineAlpha);
+    }
+    if desc.kind == PlotKind::Qq && role == ElementRole::ReferenceLine {
+        // QQ reference line admits scalar LineAlpha per DF16_ELEMENT_EDITS §2.7.
+        fields.push(F::LineAlpha);
+    }
     sort_fields(&mut fields);
     fields
 }
@@ -434,7 +701,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     use ElementRole as R;
     use GeometryKind as G;
     match role {
-        R::Point | R::RawPoint | R::Outlier | R::Endpoint => vec![G::Point],
+        R::Point | R::RawPoint | R::StripPoint | R::Outlier | R::Endpoint => vec![G::Point],
         R::Line | R::FitLine | R::DensityCurve => vec![G::Line],
         R::Segment
         | R::Whisker
@@ -450,7 +717,8 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
             vec![G::Rectangle]
         }
         R::Polygon | R::ViolinBody | R::Band | R::DensityFill => vec![G::Polygon],
-        R::Text | R::DataLabel | R::StatusLabel | R::MissingRow => vec![G::Text],
+        R::Text | R::DataLabel | R::StatusLabel => vec![G::Text],
+        R::MissingRow => vec![G::Polygon, G::Text],
         R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
         R::Group | R::Layer | R::Custom | R::Frozen => Vec::new(),
@@ -489,14 +757,18 @@ fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec<MemberKind
             vec![M::Path, M::Segment]
         }
         (PlotKind::Line | PlotKind::LinePath | PlotKind::Regression, R::Band) => vec![M::Interval],
-        (_, R::ReferenceLine | R::ReferenceBand) => vec![M::Level],
+        (PlotKind::Heatmap, R::MissingRow) => vec![M::Level, M::Index],
+        (PlotKind::Interaction, R::Line) => vec![M::Path, M::Segment],
+        (PlotKind::Waterfall, R::DataLabel) | (_, R::ReferenceLine | R::ReferenceBand) => {
+            vec![M::Level]
+        }
         _ => vec![M::Index],
     }
 }
 
 // ── Group keys & domain revision helpers ─────────────────────────────────────
 
-fn primary_obs_revision(desc: &PlotDescription, placement: &InstanceId) -> InstanceId {
+pub(crate) fn primary_obs_revision(desc: &PlotDescription, placement: &InstanceId) -> InstanceId {
     desc.payload
         .domain_revisions
         .get(&DomainSlot::Observations)
@@ -553,6 +825,133 @@ fn collect_group_keys(
         }
     }
     (dims, keys)
+}
+
+pub(crate) fn primary_group_keys(desc: &PlotDescription) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+    let series = desc
+        .payload
+        .series
+        .as_ref()
+        .or_else(|| desc.payload.input.required_series());
+    let hue = desc.payload.hue.as_ref();
+    let group = desc
+        .payload
+        .group
+        .as_ref()
+        .or_else(|| desc.payload.input.required_group());
+    let (dims, keys) = collect_group_keys(hue, group, series);
+    if !dims.is_empty() {
+        return (dims, keys);
+    }
+    let category = match desc.payload.input.as_ref() {
+        PlotInput::Boxplot { category, .. }
+        | PlotInput::Violin { category, .. }
+        | PlotInput::Bar { category, .. }
+        | PlotInput::HorizontalBar { category, .. } => Some(category),
+        PlotInput::Raincloud { input } => input
+            .samples_input()
+            .map(|(cat, _)| cat)
+            .or_else(|| input.geometry_input().map(|g| &g.data.category)),
+        _ => None,
+    };
+    if let Some(cat) = category {
+        collect_group_keys(None, Some(cat), None)
+    } else {
+        (Vec::new(), Vec::new())
+    }
+}
+
+fn validate_member_key_payload(
+    desc: &PlotDescription,
+    target: &ResolvedTarget,
+    row_count: usize,
+    group_keys: &[GroupKey],
+    mk: &crate::elements::MemberKey,
+) -> Result<()> {
+    use crate::elements::MemberKeyValue as V;
+    if let Some(gk) = mk.group_key() {
+        if !group_keys.is_empty() && !group_keys.contains(gk) {
+            return Err(unknown_key_error(format!(
+                "unknown member group key {gk:?} on target declaration"
+            )));
+        }
+    }
+    match mk.value() {
+        V::Index(indices) => {
+            if indices.is_empty() {
+                return Err(unknown_key_error("member index tuple must not be empty"));
+            }
+            if indices.len() == 1 && row_count > 0 && indices[0] >= row_count {
+                return Err(unknown_key_error(format!(
+                    "member index {} is out of range for {row_count} items",
+                    indices[0]
+                )));
+            }
+        }
+        V::Cell(row_key, col_key) => {
+            if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
+                if let PlotInput::Heatmap { x, y, .. } = desc.payload.input.as_ref() {
+                    let len = x.len().min(y.len());
+                    let found = (0..len).any(|i| {
+                        y.key_at(i).as_ref() == Some(row_key)
+                            && x.key_at(i).as_ref() == Some(col_key)
+                    });
+                    if !found {
+                        return Err(unknown_key_error(format!(
+                            "heatmap cell ({row_key:?}, {col_key:?}) is not present in bound input"
+                        )));
+                    }
+                }
+            }
+        }
+        V::Stage(stage_key) => {
+            if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
+                if let PlotInput::Waterfall { labels, .. } = desc.payload.input.as_ref() {
+                    let found = (0..labels.len()).any(|i| labels.key_at(i).as_ref() == Some(stage_key));
+                    if !found {
+                        return Err(unknown_key_error(format!(
+                            "waterfall stage {stage_key:?} is not present in bound labels"
+                        )));
+                    }
+                }
+            }
+        }
+        V::Aggregate(gk) => {
+            if !group_keys.is_empty() && !group_keys.contains(gk) {
+                return Err(unknown_key_error(format!(
+                    "aggregate member key {gk:?} is not present in bound groups"
+                )));
+            }
+        }
+        V::Bin(lo, hi) => {
+            if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
+                if let PlotInput::Histogram { input } = desc.payload.input.as_ref() {
+                    if let Some(geom) = input.get_geometry() {
+                        let bins = geom.get_bins();
+                        let found = (0..bins.bin_lower().len()).any(|i| {
+                            let l = bins.bin_lower().get(i).flatten();
+                            let u = bins.bin_upper().get(i).flatten();
+                            matches!((l, u, lo, hi), (Some(lv), Some(uv), RawKey::Float(lk), RawKey::Float(uk)) if (lv - *lk).abs() == 0.0 && (uv - *uk).abs() == 0.0)
+                        });
+                        if !found {
+                            return Err(unknown_key_error(format!(
+                                "histogram bin ({lo:?}, {hi:?}) is not present in supplied bins"
+                            )));
+                        }
+                    }
+                }
+            }
+        }
+        V::Path(k) => {
+            if !group_keys.is_empty() && !group_keys.contains(&GroupKey::single(k.clone())) {
+                return Err(unknown_key_error(format!(
+                    "path member key {k:?} is not present in bound groups"
+                )));
+            }
+        }
+        V::Interval(_, _) | V::Segment(_, _) | V::Level(_) => {}
+    }
+    Ok(())
 }
 
 // ── AuthoredLayer data_values readback ───────────────────────────────────────
@@ -815,7 +1214,7 @@ pub(crate) fn resolve_ref(
             if reference.parent_id() != Some(placement) {
                 return Err(stale_ref_error(reference));
             }
-            let children = active_primary_children(desc);
+            let children = active_primary_children_in(desc, rel_steps);
             for (order, (role, side, ordinal)) in children.into_iter().enumerate() {
                 if let Some(id) = desc.payload.primary_child_ids.get(role, side, ordinal) {
                     if id == reference.instance()
@@ -996,27 +1395,33 @@ pub(crate) fn query_elements(
         let child_panel = parent.panel();
         let obs_rev = Some(primary_obs_revision(desc, placement));
         match target {
-            ResolvedTarget::PrimaryRoot => active_primary_children(desc)
-                .into_iter()
-                .filter_map(|(role, side, ordinal)| {
-                    let id = desc.payload.primary_child_ids.get(role, side, ordinal)?;
-                    Some((
-                        ElementRef::child(
-                            root,
-                            placement,
-                            placement,
-                            id,
-                            LayerSlot::Primary,
-                            role,
-                            side,
-                            child_panel,
-                            declaring_panel,
-                            obs_rev.clone(),
-                        ),
-                        None,
-                    ))
-                })
-                .collect(),
+            ResolvedTarget::PrimaryRoot => {
+                let rel_steps = child_panel
+                    .steps()
+                    .strip_prefix(declaring_panel.steps())
+                    .unwrap_or(&[]);
+                active_primary_children_in(desc, rel_steps)
+                    .into_iter()
+                    .filter_map(|(role, side, ordinal)| {
+                        let id = desc.payload.primary_child_ids.get(role, side, ordinal)?;
+                        Some((
+                            ElementRef::child(
+                                root,
+                                placement,
+                                placement,
+                                id,
+                                LayerSlot::Primary,
+                                role,
+                                side,
+                                child_panel,
+                                declaring_panel,
+                                obs_rev.clone(),
+                            ),
+                            None,
+                        ))
+                    })
+                    .collect()
+            }
             ResolvedTarget::AuthoredRoot {
                 vec_index, slot, ..
             } => {
@@ -1354,7 +1759,7 @@ fn primary_root_properties(desc: &PlotDescription, placement: &InstanceId) -> El
     let children_meta = active_primary_children(desc);
     let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
         .iter()
-        .map(|&(r, _, _)| (r, editable_fields_for_role(r)))
+        .map(|&(r, _, _)| (r, editable_fields_for_primary_role(desc, r, false)))
         .collect();
     let (supported, ambiguous, delegates) = aggregate_container_fields(&own, &child_fields);
     let mut rec = LocalEditRecord::default();
@@ -1490,24 +1895,14 @@ fn validate_selection(
             desc.payload.source_rows.as_ref(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
-            collect_group_keys(
-                desc.payload.hue.as_ref(),
-                desc.payload.group.as_ref(),
-                desc.payload.series.as_ref(),
-            )
-            .1,
+            primary_group_keys(desc).1,
             vec![MemberKind::Index],
         ),
         ResolvedTarget::PrimaryChild { role, .. } => (
             desc.payload.source_rows.as_ref(),
             desc.row_count(),
             primary_obs_revision(desc, placement),
-            collect_group_keys(
-                desc.payload.hue.as_ref(),
-                desc.payload.group.as_ref(),
-                desc.payload.series.as_ref(),
-            )
-            .1,
+            primary_group_keys(desc).1,
             member_kinds_for_primary(desc.kind, *role),
         ),
         ResolvedTarget::PointLayer { vec_index, .. } => {
@@ -1600,6 +1995,7 @@ fn validate_selection(
                     .into(),
                 ));
             }
+            validate_member_key_payload(desc, target, row_count, &group_keys, mk)?;
         }
     }
     Ok(())
@@ -1639,11 +2035,7 @@ pub(crate) fn element_info(
                 .iter()
                 .position(|&s| s == LayerSlot::Primary)
                 .unwrap_or(0);
-            let (dims, keys) = collect_group_keys(
-                desc.payload.hue.as_ref(),
-                desc.payload.group.as_ref(),
-                desc.payload.series.as_ref(),
-            );
+            let (dims, keys) = primary_group_keys(desc);
             let mut gkinds = Vec::new();
             for (r, _, _) in active_primary_children(desc) {
                 for g in geometry_kinds_for_role(r) {
@@ -1684,11 +2076,7 @@ pub(crate) fn element_info(
                 declaring_panel,
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)));
-            let (dims, keys) = collect_group_keys(
-                desc.payload.hue.as_ref(),
-                desc.payload.group.as_ref(),
-                desc.payload.series.as_ref(),
-            );
+            let (dims, keys) = primary_group_keys(desc);
             let child_vis = desc
                 .payload
                 .element_overrides
@@ -1865,7 +2253,8 @@ pub(crate) fn element_info(
                 LayerSlot::Added(*slot),
                 declaring_panel,
                 declaring_panel,
-            );
+            )
+            .with_domain_revision(Some(layer.id.clone()));
             let roles = authored_layer_data(layer, &layer_decl)
                 .into_iter()
                 .map(|v| v.info().clone())
@@ -1924,7 +2313,11 @@ fn element_properties_resolved(
             ResolvedTarget::PrimaryRoot => primary_root_properties(desc, placement),
             ResolvedTarget::PrimaryChild { role, .. } => ElementProperties {
                 label: format!("element role '{}'", role.as_str()),
-                supported: editable_fields_for_role(*role),
+                supported: editable_fields_for_primary_role(
+                    desc,
+                    *role,
+                    reference.selection().is_some(),
+                ),
                 ambiguous: HashMap::new(),
                 record: LocalEditRecord::default(),
             },
@@ -1973,7 +2366,7 @@ fn element_properties_resolved(
         ResolvedTarget::PrimaryRoot => primary_root_properties(desc, placement),
         ResolvedTarget::PrimaryChild { role, instance, .. } => ElementProperties {
             label: format!("element role '{}'", role.as_str()),
-            supported: editable_fields_for_role(*role),
+            supported: editable_fields_for_primary_role(desc, *role, false),
             ambiguous: HashMap::new(),
             record: primary_child_record(desc, *role, instance),
         },
@@ -2074,6 +2467,12 @@ pub(crate) fn read_element(
                 .into(),
         ));
     }
+    if reference.is_occurrence_restricted() {
+        return Err(Error::Data(
+            "read_element() requires a declaration-level reference, not a facet occurrence restriction; call .declaration() first"
+                .into(),
+        ));
+    }
     let (target, canonical) = resolve_ref(desc, root, placement, declaring_panel, reference)?;
     match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
@@ -2108,7 +2507,8 @@ pub(crate) fn read_element(
                 LayerSlot::Primary,
                 declaring_panel,
                 declaring_panel,
-            );
+            )
+            .with_domain_revision(Some(primary_obs_revision(desc, placement)));
             let data_values = desc.primary_layer_data(&owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let rec = primary_child_record(desc, role, instance);
@@ -2166,7 +2566,8 @@ pub(crate) fn read_element(
                 LayerSlot::Added(slot),
                 declaring_panel,
                 declaring_panel,
-            );
+            )
+            .with_domain_revision(Some(layer.id.clone()));
             let data_values = authored_layer_data(layer, &owner);
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let mut closed_layer = layer.clone();
@@ -2184,10 +2585,33 @@ pub(crate) fn read_element(
 
 // ── Atomic batch edit validation & execution ─────────────────────────────────
 
-fn validate_edit_batch_shape(edits: &[ElementEdit]) -> Result<()> {
+pub(crate) fn validate_edit_batch_shape(edits: &[ElementEdit]) -> Result<()> {
+    if edits.is_empty() {
+        return Err(Error::Data(
+            "edit_elements() requires at least one explicit edit field".into(),
+        ));
+    }
     let mut seen: Vec<ElementEditField> = Vec::with_capacity(edits.len());
+    let mut text_has_style = false;
+    let mut text_has_layout = false;
     for edit in edits {
         let f = edit.field;
+        if f == ElementEditField::FillPattern {
+            if let ElementEditValue::Paint(paint) = &edit.value {
+                if !matches!(paint, crate::style::Paint::Hatch(_)) {
+                    return Err(Error::Data(
+                        "fill_pattern only accepts a Paint::hatch value; use fill for solid, gradient, or tile paints"
+                            .into(),
+                    ));
+                }
+            }
+        }
+        if f == ElementEditField::Text {
+            if let ElementEditValue::Text(t) = &edit.value {
+                text_has_style = t.get_style().is_some();
+                text_has_layout = t.get_layout().is_some();
+            }
+        }
         if seen.contains(&f) {
             return Err(Error::Data(
                 format!("duplicate edit field '{}' in atomic edit batch", f.as_str()).into(),
@@ -2207,7 +2631,51 @@ fn validate_edit_batch_shape(edits: &[ElementEdit]) -> Result<()> {
         }
         seen.push(f);
     }
+    if text_has_style {
+        for &f in &seen {
+            if matches!(
+                f,
+                ElementEditField::TextStyle
+                    | ElementEditField::TextColor
+                    | ElementEditField::FontSize
+                    | ElementEditField::Family
+                    | ElementEditField::Weight
+                    | ElementEditField::LineHeight
+            ) {
+                return Err(Error::Data(
+                    format!(
+                        "conflicting edit fields 'text' (with explicit style) and '{}' cannot appear in the same atomic edit batch",
+                        f.as_str()
+                    )
+                    .into(),
+                ));
+            }
+        }
+    }
+    if text_has_layout {
+        for &f in &seen {
+            if matches!(
+                f,
+                ElementEditField::TextLayout
+                    | ElementEditField::Rotation
+                    | ElementEditField::TextAnchor
+                    | ElementEditField::TextOffset
+            ) {
+                return Err(Error::Data(
+                    format!(
+                        "conflicting edit fields 'text' (with explicit layout) and '{}' cannot appear in the same atomic edit batch",
+                        f.as_str()
+                    )
+                    .into(),
+                ));
+            }
+        }
+    }
     Ok(())
+}
+
+pub(crate) fn edit_is_mapped(edit: &ElementEdit) -> bool {
+    is_mapped_value(&edit.value)
 }
 
 fn is_mapped_value(val: &ElementEditValue) -> bool {
@@ -2334,6 +2802,12 @@ fn sync_primary_direct_edit(desc: &mut PlotDescription, role: ElementRole, edit:
         (ElementRole::Line, F::LineWidth, V::WidthMapped(vals, sc)) => {
             p.line_width = Some((vals.clone(), sc.clone()));
         }
+        (ElementRole::Significance, F::SignificanceMarkStyle, V::Clear) => {
+            desc.significance_mark_style = None;
+        }
+        (ElementRole::Significance, F::SignificanceMarkStyle, V::SignificanceMarkStyle(st)) => {
+            desc.significance_mark_style = Some(*st);
+        }
         _ => {}
     }
 }
@@ -2349,13 +2823,13 @@ pub(crate) fn edit_elements(
 ) -> Result<()> {
     // Always validate batch edit syntax/conflicts even when `refs` is empty (`02` invariant).
     validate_edit_batch_shape(edits)?;
-    if refs.is_empty() || edits.is_empty() {
-        // Still validate every supplied ref if edits is empty so stale refs fail promptly.
-        for r in refs {
-            let (t, _) = resolve_ref(desc, root, placement, declaring_panel, r)?;
-            validate_selection(desc, placement, &t, r)?;
-        }
+    if refs.is_empty() {
         return Ok(());
+    }
+    if refs.len() > 1 && edits.iter().any(edit_is_mapped) {
+        return Err(Error::Data(
+            "mapped channel edits must target a single owning declaration".into(),
+        ));
     }
 
     let mut staged = desc.clone();
@@ -2374,17 +2848,29 @@ pub(crate) fn edit_elements(
         for j in (i + 1)..resolved.len() {
             let ri = resolved[i].2;
             let rj = resolved[j].2;
-            if ri.same_declaration(rj) && ri.panel() == rj.panel() {
-                if ri.selection() == rj.selection() {
-                    return Err(Error::Data(
-                        "duplicate target element reference in atomic edit_elements batch".into(),
-                    ));
-                }
-                if ri.selection().is_none() || rj.selection().is_none() {
-                    return Err(Error::Data(
-                        "overlapping declaration and member-selected target in the same atomic edit_elements batch"
-                            .into(),
-                    ));
+            if ri.same_declaration(rj) {
+                let same_or_overlapping_panel = ri.panel() == rj.panel()
+                    || !ri.is_occurrence_restricted()
+                    || !rj.is_occurrence_restricted();
+                if same_or_overlapping_panel {
+                    if ri.panel() == rj.panel() && ri.selection() == rj.selection() {
+                        return Err(Error::Data(
+                            "duplicate target element reference in atomic edit_elements batch"
+                                .into(),
+                        ));
+                    }
+                    if ri.selection().is_none() || rj.selection().is_none() {
+                        return Err(Error::Data(
+                            "overlapping declaration and member-selected or occurrence-restricted target in the same atomic edit_elements batch"
+                                .into(),
+                        ));
+                    }
+                    if selections_overlap(&staged, &resolved[i].0, ri.selection(), rj.selection()) {
+                        return Err(Error::Data(
+                            "overlapping member selections pointing to the same row or group in the same atomic edit_elements batch"
+                                .into(),
+                        ));
+                    }
                 }
                 continue;
             }
@@ -2719,10 +3205,16 @@ pub(crate) fn edit_elements(
                     let el_mut = element_at_path_mut(layer_mut, &path).expect("resolved element");
                     sync_element_direct_edit(el_mut, edit);
                     if edit.field == ElementEditField::PointColor {
-                        layer_mut.point_color = match &edit.value {
-                            ElementEditValue::ColorChannel(c) => Some(c.clone()),
-                            _ => None,
-                        };
+                        let write_layer = matches!(
+                            &edit.value,
+                            ElementEditValue::ColorChannel(ch) if !matches!(ch, ColorChannel::Fixed(_))
+                        ) || layer_mut.elements.len() == 1;
+                        if write_layer {
+                            layer_mut.point_color = match &edit.value {
+                                ElementEditValue::ColorChannel(c) => Some(c.clone()),
+                                _ => None,
+                            };
+                        }
                     } else if edit.field == ElementEditField::PointSize {
                         layer_mut.point_size = match &edit.value {
                             ElementEditValue::SizeMapped(v, s) => Some((v.clone(), s.clone())),
@@ -2749,8 +3241,105 @@ pub(crate) fn edit_elements(
         }
     }
 
+    // Prune empty override entries so clearing (`None`) leaves zero stale overrides.
+    staged
+        .payload_mut()
+        .element_overrides
+        .retain(|_, rec| !rec.is_empty());
     *desc = staged;
     Ok(())
+}
+
+fn selection_row_slot(
+    desc: &PlotDescription,
+    target: &ResolvedTarget,
+    sel: &ElementSelection,
+) -> Option<usize> {
+    match sel {
+        ElementSelection::RowSlot(s) => Some(*s),
+        ElementSelection::RowId(id) => {
+            let sr = match target {
+                ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
+                    desc.payload.source_rows.as_ref()?
+                }
+                ResolvedTarget::AuthoredRoot { vec_index, .. }
+                | ResolvedTarget::AuthoredElement { vec_index, .. } => {
+                    desc.payload.added_layers[*vec_index]
+                        .layer
+                        .source_rows
+                        .as_ref()?
+                }
+                ResolvedTarget::PointLayer { .. } | ResolvedTarget::BarPointLayer { .. } => {
+                    return None;
+                }
+            };
+            sr.as_slice().iter().position(|x| x == id)
+        }
+        _ => None,
+    }
+}
+
+fn selection_row_group(
+    desc: &PlotDescription,
+    target: &ResolvedTarget,
+    row_slot: usize,
+) -> Option<GroupKey> {
+    match target {
+        ResolvedTarget::PrimaryRoot | ResolvedTarget::PrimaryChild { .. } => {
+            primary_row_group_key(desc, row_slot)
+        }
+        ResolvedTarget::AuthoredRoot { vec_index, .. }
+        | ResolvedTarget::AuthoredElement { vec_index, .. } => {
+            let l = &desc.payload.added_layers[*vec_index].layer;
+            let mut keys = Vec::new();
+            if let Some(h) = &l.hue {
+                keys.push(h.key_at(row_slot)?);
+            }
+            if let Some(g) = &l.group {
+                keys.push(g.key_at(row_slot)?);
+            }
+            match keys.len() {
+                0 => None,
+                1 => Some(GroupKey::single(keys.pop().expect("one key"))),
+                _ => Some(GroupKey::tuple(keys)),
+            }
+        }
+        ResolvedTarget::BarPointLayer { vec_index, .. } => desc.payload.bar_point_layers
+            [*vec_index]
+            .series_values()
+            .and_then(|s| s.key_at(row_slot))
+            .map(GroupKey::single),
+        ResolvedTarget::PointLayer { .. } => None,
+    }
+}
+
+fn selections_overlap(
+    desc: &PlotDescription,
+    target: &ResolvedTarget,
+    a: Option<&ElementSelection>,
+    b: Option<&ElementSelection>,
+) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return true;
+    };
+    if a == b {
+        return true;
+    }
+    if let (Some(sa), Some(sb)) = (
+        selection_row_slot(desc, target, a),
+        selection_row_slot(desc, target, b),
+    ) {
+        return sa == sb;
+    }
+    match (a, b) {
+        (ElementSelection::Group(gk), other) | (other, ElementSelection::Group(gk)) => {
+            selection_row_slot(desc, target, other)
+                .and_then(|slot| selection_row_group(desc, target, slot))
+                .as_ref()
+                == Some(gk)
+        }
+        _ => false,
+    }
 }
 
 /// Atomically replace one declaration root (`Layer` for `Layer`) or child element (`Element` for `Element`),
@@ -3397,6 +3986,99 @@ fn prune_elements_by_id(list: &mut Vec<Element>, remove: &HashSet<InstanceId>) {
 
 // ── Per-row override resolution helper for renderers ─────────────────────────
 
+/// Compute the merged local override record for one primary scientific mark
+/// in precedence order: `declaration` < `group` < `member` < `row_slot` < `row_id`,
+/// checking both primary-root delegated overrides (`placement` / `desc.identity`)
+/// and child-role overrides (`role`, `side`).
+#[must_use]
+pub(crate) fn resolve_primary_mark_override(
+    desc: &PlotDescription,
+    placement: Option<&InstanceId>,
+    role: ElementRole,
+    side: Option<ElementSide>,
+    row_slot: Option<usize>,
+    row_id: Option<usize>,
+    group_key: Option<&GroupKey>,
+    member_key: Option<&crate::elements::MemberKey>,
+    facet_panel: Option<&PanelPath>,
+) -> LocalEditRecord {
+    let mut merged = LocalEditRecord::default();
+    let map = &desc.payload.element_overrides;
+    if map.is_empty() {
+        return merged;
+    }
+    let child_id = desc.payload.primary_child_ids.get(role, side, 0);
+    let root_id = placement.unwrap_or(&desc.identity);
+    let apply_for = |acc: &mut LocalEditRecord,
+                     inst: &InstanceId,
+                     occ: Option<&PanelPath>,
+                     sel: Option<ElementSelection>| {
+        if let Some(rec) = map.get(&OverrideKey {
+            instance: inst.clone(),
+            occurrence: occ.cloned(),
+            selection: sel,
+        }) {
+            acc.merge_from(rec);
+        }
+    };
+    let apply_layer =
+        |acc: &mut LocalEditRecord, occ: Option<&PanelPath>, sel: Option<ElementSelection>| {
+            apply_for(acc, root_id, occ, sel.clone());
+            if root_id != &desc.identity {
+                apply_for(acc, &desc.identity, occ, sel.clone());
+            }
+            if let Some(cid) = child_id {
+                apply_for(acc, cid, occ, sel);
+            }
+        };
+    // 1. Declaration-level (child only for child role, plus root occurrence/shared).
+    if let Some(cid) = child_id {
+        apply_for(&mut merged, cid, None, None);
+        if let Some(occ) = facet_panel {
+            apply_for(&mut merged, cid, Some(occ), None);
+        }
+    }
+    if let Some(occ) = facet_panel {
+        apply_for(&mut merged, root_id, Some(occ), None);
+        if root_id != &desc.identity {
+            apply_for(&mut merged, &desc.identity, Some(occ), None);
+        }
+    }
+    // 2. Group selection.
+    if let Some(gk) = group_key {
+        let sel = ElementSelection::Group(gk.clone());
+        apply_layer(&mut merged, None, Some(sel.clone()));
+        if let Some(occ) = facet_panel {
+            apply_layer(&mut merged, Some(occ), Some(sel));
+        }
+    }
+    // 3. Explicit MemberKey selection.
+    if let Some(mk) = member_key {
+        let sel = ElementSelection::Member(mk.clone());
+        apply_layer(&mut merged, None, Some(sel.clone()));
+        if let Some(occ) = facet_panel {
+            apply_layer(&mut merged, Some(occ), Some(sel));
+        }
+    }
+    // 4. Positional RowSlot selection.
+    if let Some(slot) = row_slot {
+        let sel = ElementSelection::RowSlot(slot);
+        apply_layer(&mut merged, None, Some(sel.clone()));
+        if let Some(occ) = facet_panel {
+            apply_layer(&mut merged, Some(occ), Some(sel));
+        }
+    }
+    // 5. Stable RowId selection (highest precedence).
+    if let Some(id) = row_id {
+        let sel = ElementSelection::RowId(id);
+        apply_layer(&mut merged, None, Some(sel.clone()));
+        if let Some(occ) = facet_panel {
+            apply_layer(&mut merged, Some(occ), Some(sel));
+        }
+    }
+    merged
+}
+
 /// Compute the merged local override record for one primary observation mark
 /// in precedence order: `declaration` < `group` < `row_slot` < `row_id`.
 #[must_use]
@@ -3409,83 +4091,118 @@ pub(crate) fn resolve_primary_observation_override(
     group_key: Option<&GroupKey>,
     facet_panel: Option<&PanelPath>,
 ) -> LocalEditRecord {
-    let mut merged = LocalEditRecord::default();
-    let Some(instance) = desc.payload.primary_child_ids.get(role, side, 0) else {
-        return merged;
-    };
-    let map = &desc.payload.element_overrides;
-    if map.is_empty() {
-        return merged;
-    }
-    let apply_key =
-        |acc: &mut LocalEditRecord, occ: Option<&PanelPath>, sel: Option<ElementSelection>| {
-            if let Some(rec) = map.get(&OverrideKey {
-                instance: instance.clone(),
-                occurrence: occ.cloned(),
-                selection: sel,
-            }) {
-                acc.merge_from(rec);
-            }
-        };
-    apply_key(&mut merged, None, None);
-    if let Some(occ) = facet_panel {
-        apply_key(&mut merged, Some(occ), None);
-    }
-    if let Some(gk) = group_key {
-        apply_key(&mut merged, None, Some(ElementSelection::Group(gk.clone())));
-        if let Some(occ) = facet_panel {
-            apply_key(
-                &mut merged,
-                Some(occ),
-                Some(ElementSelection::Group(gk.clone())),
-            );
-        }
-    }
-    apply_key(&mut merged, None, Some(ElementSelection::RowSlot(row_slot)));
-    if let Some(occ) = facet_panel {
-        apply_key(
-            &mut merged,
-            Some(occ),
-            Some(ElementSelection::RowSlot(row_slot)),
-        );
-    }
-    if let Some(id) = row_id {
-        apply_key(&mut merged, None, Some(ElementSelection::RowId(id)));
-        if let Some(occ) = facet_panel {
-            apply_key(&mut merged, Some(occ), Some(ElementSelection::RowId(id)));
-        }
-    }
-    merged
+    resolve_primary_mark_override(
+        desc,
+        None,
+        role,
+        side,
+        Some(row_slot),
+        row_id,
+        group_key,
+        None,
+        facet_panel,
+    )
 }
 
-/// True if any override exists on a primary child role (used to trigger vector per-point emission).
+/// True if any override exists on a primary child role or on the primary root (member/occurrence/layer).
 #[must_use]
 pub(crate) fn has_primary_child_overrides(
     desc: &PlotDescription,
     role: ElementRole,
     side: Option<ElementSide>,
 ) -> bool {
-    let Some(instance) = desc.payload.primary_child_ids.get(role, side, 0) else {
+    if desc.payload.element_overrides.is_empty() {
         return false;
-    };
-    desc.payload
-        .element_overrides
-        .keys()
-        .any(|k| &k.instance == instance)
+    }
+    let child_id = desc.payload.primary_child_ids.get(role, side, 0);
+    desc.payload.element_overrides.keys().any(|k| {
+        child_id.is_some_and(|cid| &k.instance == cid)
+            || (k.instance == desc.identity
+                && (k.selection.is_some() || k.occurrence.is_some()))
+            || (!is_known_child_or_added(desc, &k.instance)
+                && (k.selection.is_some() || k.occurrence.is_some()))
+    })
+}
+
+fn is_known_child_or_added(desc: &PlotDescription, id: &InstanceId) -> bool {
+    desc.payload.primary_child_ids.all_ids().any(|c| &c == id)
+        || desc.payload.point_layers.iter().any(|l| &l.identity == id)
+        || desc
+            .payload
+            .bar_point_layers
+            .iter()
+            .any(|l| &l.identity == id)
+        || desc.payload.added_layers.iter().any(|e| {
+            let mut ids = HashSet::new();
+            collect_layer_subtree_ids(&e.layer, &mut ids);
+            ids.contains(id)
+        })
+}
+
+/// True if any non-empty override targets the primary layer or any primary child role.
+#[must_use]
+pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
+    if desc.payload.element_overrides.is_empty() {
+        return false;
+    }
+    desc.payload.element_overrides.keys().any(|k| {
+        desc.payload
+            .primary_child_ids
+            .all_ids()
+            .any(|c| c == k.instance)
+            || !desc.payload.point_layers.iter().any(|l| l.identity == k.instance)
+                && !desc
+                    .payload
+                    .bar_point_layers
+                    .iter()
+                    .any(|l| l.identity == k.instance)
+                && !desc.payload.added_layers.iter().any(|e| {
+                    let mut ids = HashSet::new();
+                    collect_layer_subtree_ids(&e.layer, &mut ids);
+                    ids.contains(&k.instance)
+                })
+    })
 }
 
 /// Look up the effective group key for observation `row_slot` on `desc`.
 #[must_use]
 pub(crate) fn primary_row_group_key(desc: &PlotDescription, row_slot: usize) -> Option<GroupKey> {
     let mut keys: Vec<RawKey> = Vec::new();
-    if let Some(s) = &desc.payload.series {
+    let series = desc
+        .payload
+        .series
+        .as_ref()
+        .or_else(|| desc.payload.input.required_series());
+    let hue = desc.payload.hue.as_ref();
+    let group = desc
+        .payload
+        .group
+        .as_ref()
+        .or_else(|| desc.payload.input.required_group());
+    if let Some(s) = series {
         keys.push(s.key_at(row_slot)?);
     }
-    if let Some(h) = &desc.payload.hue {
+    if let Some(h) = hue {
         keys.push(h.key_at(row_slot)?);
     }
-    if let Some(g) = &desc.payload.group {
+    if let Some(g) = group {
         keys.push(g.key_at(row_slot)?);
+    }
+    if keys.is_empty() {
+        let cat = match desc.payload.input.as_ref() {
+            PlotInput::Boxplot { category, .. }
+            | PlotInput::Violin { category, .. }
+            | PlotInput::Bar { category, .. }
+            | PlotInput::HorizontalBar { category, .. } => Some(category),
+            PlotInput::Raincloud { input } => input
+                .samples_input()
+                .map(|(cat, _)| cat)
+                .or_else(|| input.geometry_input().map(|g| &g.data.point_category)),
+            _ => None,
+        };
+        if let Some(c) = cat {
+            return c.key_at(row_slot).map(GroupKey::single);
+        }
     }
     match keys.len() {
         0 => None,

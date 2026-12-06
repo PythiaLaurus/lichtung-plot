@@ -620,11 +620,16 @@ pub(crate) fn measure_marks(
         let max_d = density.maximum;
 
         let center_x_data = crate::plots::distribution_sample::center(group, group_levels.len());
-        let violin_w_data = if group_active {
+        let default_violin_w = if group_active {
             (0.72 / group_levels.len() as f64).min(0.34)
         } else {
             0.8
         };
+        let violin_w_data = crate::elements::primary_emit::resolve_body_width_override(
+            chart,
+            crate::elements::ElementRole::ViolinBody,
+        )
+        .unwrap_or(default_violin_w);
 
         let fill = crate::alpha::marks::fill_style(
             group.fill_alpha,
@@ -657,7 +662,17 @@ pub(crate) fn measure_marks(
                     let (px, py) = proj.project(center_x_data - x_off, *gy);
                     pts.push(Point2D::new(px, py));
                 }
-                payload.polygon(pts, fill)?;
+                let gk = Some(crate::data::GroupKey::single(
+                    crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+                ));
+                payload.polygon_tagged(
+                    pts,
+                    fill,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::ViolinBody,
+                    )
+                    .with_group(gk.clone()),
+                )?;
 
                 // Inner box-and-whisker mark, matching seaborn's default inner="box" cue.
                 let (cx_px, _) = proj.project(center_x_data, 0.0);
@@ -698,26 +713,43 @@ pub(crate) fn measure_marks(
                         .get_summary()
                         .backend_style(),
                 );
-                payload.line(
+                let gk = Some(crate::data::GroupKey::single(
+                    crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+                ));
+                payload.line_tagged(
                     &[
                         Point2D::new(cx_px, lo_whisker_px),
                         Point2D::new(cx_px, hi_whisker_px),
                     ],
                     &whisker_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::Whisker,
+                    )
+                    .with_group(gk.clone()),
                 )?;
-                payload.line(
+                payload.line_tagged(
                     &[
                         Point2D::new(cx_px - cap_w_px, lo_whisker_px),
                         Point2D::new(cx_px + cap_w_px, lo_whisker_px),
                     ],
                     &whisker_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::WhiskerCap,
+                    )
+                    .with_side(crate::elements::ElementSide::Lower)
+                    .with_group(gk.clone()),
                 )?;
-                payload.line(
+                payload.line_tagged(
                     &[
                         Point2D::new(cx_px - cap_w_px, hi_whisker_px),
                         Point2D::new(cx_px + cap_w_px, hi_whisker_px),
                     ],
                     &whisker_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::WhiskerCap,
+                    )
+                    .with_side(crate::elements::ElementSide::Upper)
+                    .with_group(gk.clone()),
                 )?;
                 let box_pts = crate::data::source::collect_source(
                     [
@@ -735,7 +767,14 @@ pub(crate) fn measure_marks(
                     .get_bodies()
                     .get_inner_summary()
                     .backend_style();
-                payload.polygon(box_pts, box_fill)?;
+                payload.polygon_tagged(
+                    box_pts,
+                    box_fill,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::BoxBody,
+                    )
+                    .with_group(gk.clone()),
+                )?;
 
                 let median_line = crate::alpha::marks::line_style(
                     group.line_alpha,
@@ -746,12 +785,16 @@ pub(crate) fn measure_marks(
                         .get_median()
                         .backend_style(),
                 );
-                payload.line(
+                payload.line_tagged(
                     &[
                         Point2D::new(cx_px - box_w_px, median_px),
                         Point2D::new(cx_px + box_w_px, median_px),
                     ],
                     &median_line,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::Median,
+                    )
+                    .with_group(gk),
                 )?;
             }
             DistributionLayout::Raincloud => {
@@ -774,7 +817,17 @@ pub(crate) fn measure_marks(
                 )?;
                 cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
                 cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
-                payload.polygon(cloud, fill)?;
+                let gk = Some(crate::data::GroupKey::single(
+                    crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+                ));
+                payload.polygon_tagged(
+                    cloud,
+                    fill,
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::ViolinBody,
+                    )
+                    .with_group(gk.clone()),
+                )?;
 
                 let box_center = center_x_data + violin_w_data * 0.02;
                 let box_half_width = violin_w_data * 0.08;
@@ -790,7 +843,10 @@ pub(crate) fn measure_marks(
                     summary.q1 < summary.q3,
                     "raincloud box polygon",
                 )?;
-                payload.polygon(
+                let gk = Some(crate::data::GroupKey::single(
+                    crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+                ));
+                payload.polygon_tagged(
                     crate::data::source::collect_source(
                         [
                             Point2D::new(box_left, q1),
@@ -807,8 +863,12 @@ pub(crate) fn measure_marks(
                         .get_bodies()
                         .get_inner_summary()
                         .backend_style(),
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::BoxBody,
+                    )
+                    .with_group(gk.clone()),
                 )?;
-                payload.line(
+                payload.line_tagged(
                     &[
                         Point2D::new(box_left, median),
                         Point2D::new(box_right, median),
@@ -822,16 +882,25 @@ pub(crate) fn measure_marks(
                             .get_median()
                             .backend_style(),
                     ),
+                    crate::elements::primary_emit::PrimaryMarkTag::role(
+                        crate::elements::ElementRole::Median,
+                    )
+                    .with_group(gk),
                 )?;
             }
         }
     }
     if distribution_layout == DistributionLayout::Raincloud {
-        let violin_w_data = if group_active {
+        let default_violin_w = if group_active {
             (0.72 / group_levels.len() as f64).min(0.34)
         } else {
             0.8
         };
+        let violin_w_data = crate::elements::primary_emit::resolve_body_width_override(
+            chart,
+            crate::elements::ElementRole::ViolinBody,
+        )
+        .unwrap_or(default_violin_w);
         for (index, group) in sample.groups.iter().enumerate() {
             let center = crate::plots::distribution_sample::center(group, group_levels.len());
             let (box_right, _) = proj.project(center + violin_w_data * 0.10, 0.0);
@@ -876,22 +945,41 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x, y))
                 },
             ))?;
-            payload.scatter(
+            let gk = Some(crate::data::GroupKey::single(
+                crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+            ));
+            let per_pt = crate::elements::ops::has_primary_child_overrides(
+                chart,
+                crate::elements::ElementRole::StripPoint,
+                None,
+            ) || context.operation.pick_collector.is_some();
+            payload.scatter_tagged(
                 points,
                 &style,
                 group
                     .observations
                     .iter()
                     .map(|observation| observation.alpha),
+                crate::elements::primary_emit::PrimaryMarkTag::role(
+                    crate::elements::ElementRole::StripPoint,
+                )
+                .with_group(gk),
+                chart.payload.source_rows.as_ref(),
+                per_pt,
             )?;
         }
     }
     if overlay.is_visible() {
-        let violin_w_data = if group_active {
+        let default_violin_w = if group_active {
             (0.72 / group_levels.len() as f64).min(0.34)
         } else {
             0.8
         };
+        let violin_w_data = crate::elements::primary_emit::resolve_body_width_override(
+            chart,
+            crate::elements::ElementRole::ViolinBody,
+        )
+        .unwrap_or(default_violin_w);
         for group in &sample.groups {
             let center = crate::plots::distribution_sample::center(group, group_levels.len());
             let color = group_color(group, &colors)?;
@@ -907,13 +995,27 @@ pub(crate) fn measure_marks(
                     Ok(Point2D::new(x, y))
                 },
             ))?;
-            payload.scatter(
+            let gk = Some(crate::data::GroupKey::single(
+                crate::data::RawKey::from(group.hue_label.as_deref().unwrap_or(&group.label)),
+            ));
+            let per_pt = crate::elements::ops::has_primary_child_overrides(
+                chart,
+                crate::elements::ElementRole::RawPoint,
+                None,
+            ) || context.operation.pick_collector.is_some();
+            payload.scatter_tagged(
                 points,
                 &chart.distribution_point_style(theme.marks.get_points().get_raw_overlay(), color),
                 group
                     .observations
                     .iter()
                     .map(|observation| observation.alpha),
+                crate::elements::primary_emit::PrimaryMarkTag::role(
+                    crate::elements::ElementRole::RawPoint,
+                )
+                .with_group(gk),
+                chart.payload.source_rows.as_ref(),
+                per_pt,
             )?;
         }
     }

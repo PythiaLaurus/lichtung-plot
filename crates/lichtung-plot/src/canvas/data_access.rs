@@ -155,28 +155,16 @@ impl Canvas {
     ) -> Result<Self> {
         let refs: Vec<ElementRef> = references.into_iter().collect();
         let edit_list: Vec<ElementEdit> = edits.into_iter().collect();
-        let mut staged = self.clone();
+        crate::elements::ops::validate_edit_batch_shape(&edit_list)?;
+        if refs.len() > 1 && edit_list.iter().any(crate::elements::ops::edit_is_mapped) {
+            return Err(Error::Data(
+                "mapped channel edits must target a single owning declaration".into(),
+            ));
+        }
         if refs.is_empty() {
-            // Still validate edit conflicts against empty batch.
-            if let Some(idx) =
-                (0..staged.placements.len()).find(|&i| staged.placements.plot(i).is_some())
-            {
-                let id = staged.placements.plot_identity(idx).expect("id").clone();
-                let declaring = PanelPath::root().panel(idx / staged.columns, idx % staged.columns);
-                let plot = std::sync::Arc::make_mut(&mut staged.placements)
-                    .plot_mut(idx)
-                    .expect("plot");
-                crate::elements::ops::edit_elements(
-                    plot,
-                    &staged.identity,
-                    &id,
-                    &declaring,
-                    &[],
-                    &edit_list,
-                )?;
-            }
             return Ok(self);
         }
+        let mut staged = self.clone();
         let mut by_panel: std::collections::BTreeMap<usize, Vec<ElementRef>> =
             std::collections::BTreeMap::new();
         for r in refs {

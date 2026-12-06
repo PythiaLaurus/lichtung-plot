@@ -184,6 +184,8 @@ pub(crate) fn measure_marks(
             theme.marks.get_extents().get_categories(),
         );
         let color = bar_data::bar_color(chart, categories, bar, &colors, &accents)?;
+        let height =
+            crate::elements::primary_emit::resolve_bar_width_override(chart).unwrap_or(height);
         let polygon = project_bar(&layout.projection, bar, y_center, height)?;
         payload.bars.push(bar_data::BarShape {
             polygon,

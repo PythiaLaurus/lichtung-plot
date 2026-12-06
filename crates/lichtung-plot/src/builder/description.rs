@@ -477,14 +477,10 @@ impl PlotDescription {
 
     pub(crate) fn prune_source_row_overrides(&mut self, rows: &SourceRows) {
         let valid: std::collections::HashSet<usize> = rows.as_slice().iter().copied().collect();
-        let primary_root = self.identity.clone();
         let payload = self.payload_mut();
-        let primary_children: std::collections::HashSet<crate::data::InstanceId> =
-            payload.primary_child_ids.all_ids().collect();
+        let added_ids = Self::collect_added_instance_ids(payload);
         payload.element_overrides.retain(|key, _| {
-            let is_primary_target =
-                key.instance == primary_root || primary_children.contains(&key.instance);
-            if !is_primary_target {
+            if added_ids.contains(&key.instance) {
                 return true;
             }
             match &key.selection {
@@ -493,6 +489,67 @@ impl PlotDescription {
                 _ => true,
             }
         });
+    }
+
+    pub(crate) fn prune_group_overrides(&mut self) {
+        let valid_groups: std::collections::HashSet<crate::data::GroupKey> =
+            crate::elements::ops::primary_group_keys(self)
+                .1
+                .into_iter()
+                .collect();
+        let payload = self.payload_mut();
+        let added_ids = Self::collect_added_instance_ids(payload);
+        payload.element_overrides.retain(|key, _| {
+            if added_ids.contains(&key.instance) {
+                return true;
+            }
+            match &key.selection {
+                Some(crate::elements::ElementSelection::Group(gk)) => valid_groups.contains(gk),
+                _ => true,
+            }
+        });
+    }
+
+    pub(crate) fn prune_facet_occurrence_overrides(&mut self) {
+        let payload = self.payload_mut();
+        payload.element_overrides.retain(|key, _| {
+            let Some(occ) = &key.occurrence else {
+                return true;
+            };
+            !occ.steps()
+                .iter()
+                .any(|step| matches!(step, crate::layout::PanelStep::Facet(_)))
+        });
+    }
+
+    fn collect_added_instance_ids(
+        payload: &SharedPayload,
+    ) -> std::collections::HashSet<crate::data::InstanceId> {
+        fn visit_el(
+            el: &crate::elements::Element,
+            out: &mut std::collections::HashSet<crate::data::InstanceId>,
+        ) {
+            out.insert(el.id.clone());
+            if let crate::elements::scene::ElementKind::Group { children } = &el.kind {
+                for c in children {
+                    visit_el(c, out);
+                }
+            }
+        }
+        let mut out = std::collections::HashSet::new();
+        for pl in &payload.point_layers {
+            out.insert(pl.identity.clone());
+        }
+        for bpl in &payload.bar_point_layers {
+            out.insert(bpl.identity.clone());
+        }
+        for entry in &payload.added_layers {
+            out.insert(entry.layer.id.clone());
+            for el in &entry.layer.elements {
+                visit_el(el, &mut out);
+            }
+        }
+        out
     }
 
     pub(crate) fn drawing_axes_spec(&self) -> &[crate::coordinates::AxisRef] {

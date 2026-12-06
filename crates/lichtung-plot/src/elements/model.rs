@@ -72,6 +72,8 @@ pub enum ElementRole {
     ViolinBody,
     /// Raw observation overlay points on distributions or estimates.
     RawPoint,
+    /// Mandatory observation or supplied strip points on raincloud plots.
+    StripPoint,
     /// Bar / stacked bar / waterfall bar rectangle.
     Bar,
     /// Uncertainty error bar arm.
@@ -132,6 +134,7 @@ impl ElementRole {
             Self::Outlier => "outlier",
             Self::ViolinBody => "violin_body",
             Self::RawPoint => "raw_point",
+            Self::StripPoint => "strip_point",
             Self::Bar => "bar",
             Self::ErrorBar => "error_bar",
             Self::ErrorCap => "error_cap",
@@ -177,6 +180,7 @@ impl ElementRole {
             "outlier" => Self::Outlier,
             "violin_body" => Self::ViolinBody,
             "raw_point" => Self::RawPoint,
+            "strip_point" => Self::StripPoint,
             "bar" => Self::Bar,
             "error_bar" => Self::ErrorBar,
             "error_cap" => Self::ErrorCap,
@@ -799,7 +803,8 @@ impl ElementEditField {
         use ElementEditField::{
             EdgeColor, EdgeWidth, Family, Fill, FillColor, FillPattern, FontSize, HatchSpacing,
             LineCap, LineColor, LineHeight, LineJoin, LinePattern, LineWidth, MiterLimit, Outline,
-            Stroke, TextColor, TextStyle, Weight,
+            PlacementOffset, PointOutline, Rotation, Stroke, TextAnchor, TextColor, TextLayout,
+            TextOffset, TextStyle, Transform, Weight,
         };
         let pair = (self, other);
         matches!(
@@ -810,12 +815,14 @@ impl ElementEditField {
             ) | (
                 LineColor | LineWidth | LinePattern | LineCap | LineJoin | MiterLimit,
                 Stroke
-            ) | (Outline, EdgeColor | EdgeWidth)
-                | (EdgeColor | EdgeWidth, Outline)
+            ) | (Outline | PointOutline, EdgeColor | EdgeWidth)
+                | (EdgeColor | EdgeWidth, Outline | PointOutline)
                 | (Fill, FillColor | FillPattern | HatchSpacing)
                 | (FillColor | FillPattern | HatchSpacing, Fill)
-                | (FillColor, FillPattern)
-                | (FillPattern, FillColor)
+                | (FillColor, FillPattern | HatchSpacing)
+                | (FillPattern | HatchSpacing, FillColor)
+                | (FillPattern, HatchSpacing)
+                | (HatchSpacing, FillPattern)
                 | (
                     TextStyle,
                     TextColor | FontSize | Family | Weight | LineHeight
@@ -824,6 +831,10 @@ impl ElementEditField {
                     TextColor | FontSize | Family | Weight | LineHeight,
                     TextStyle
                 )
+                | (TextLayout, Rotation | TextAnchor | TextOffset)
+                | (Rotation | TextAnchor | TextOffset, TextLayout)
+                | (Transform, PlacementOffset)
+                | (PlacementOffset, Transform)
         )
     }
 }
@@ -942,11 +953,11 @@ impl ElementEdit {
         Self::point_color(ColorChannel::fixed(color))
     }
 
-    /// Set fixed positive `point_size` (CSS px radius).
+    /// Set fixed non-negative `point_size` (CSS px radius).
     pub fn point_size(radius_px: f64) -> Result<Self> {
         Ok(Self {
             field: ElementEditField::PointSize,
-            value: ElementEditValue::Float(check_positive(radius_px, "point_size")?),
+            value: ElementEditValue::Float(check_non_negative(radius_px, "point_size")?),
         })
     }
 
@@ -1013,11 +1024,11 @@ impl ElementEdit {
         }
     }
 
-    /// Set fixed non-negative `line_width` in CSS px.
+    /// Set fixed positive `line_width` in CSS px.
     pub fn line_width(width_px: f64) -> Result<Self> {
         Ok(Self {
             field: ElementEditField::LineWidth,
-            value: ElementEditValue::Float(check_non_negative(width_px, "line_width")?),
+            value: ElementEditValue::Float(check_positive(width_px, "line_width")?),
         })
     }
 
@@ -1120,11 +1131,11 @@ impl ElementEdit {
         }
     }
 
-    /// Set fixed non-negative `edge_width` in CSS px.
+    /// Set fixed positive `edge_width` in CSS px.
     pub fn edge_width(width_px: f64) -> Result<Self> {
         Ok(Self {
             field: ElementEditField::EdgeWidth,
-            value: ElementEditValue::Float(check_non_negative(width_px, "edge_width")?),
+            value: ElementEditValue::Float(check_positive(width_px, "edge_width")?),
         })
     }
 
@@ -1172,14 +1183,18 @@ impl ElementEdit {
         })
     }
 
-    /// Set finite `rotation` in degrees.
+    /// Set finite `rotation` in degrees, normalized to `[-180, 180)`.
     pub fn rotation(degrees: f64) -> Result<Self> {
         if !degrees.is_finite() {
             return Err(Error::Data("rotation must be finite".into()));
         }
+        let mut norm = (degrees + 180.0).rem_euclid(360.0) - 180.0;
+        if norm == 0.0 {
+            norm = 0.0;
+        }
         Ok(Self {
             field: ElementEditField::Rotation,
-            value: ElementEditValue::Float(degrees),
+            value: ElementEditValue::Float(norm),
         })
     }
 
@@ -1399,11 +1414,16 @@ impl ElementEdit {
         })
     }
 
-    /// Set `bracket_offset_px`.
+    /// Set signed finite `bracket_offset_px`.
     pub fn bracket_offset_px(offset: f64) -> Result<Self> {
+        if !offset.is_finite() {
+            return Err(Error::Data(
+                format!("bracket_offset_px must be finite; got {offset}").into(),
+            ));
+        }
         Ok(Self {
             field: ElementEditField::BracketOffsetPx,
-            value: ElementEditValue::Float(check_non_negative(offset, "bracket_offset_px")?),
+            value: ElementEditValue::Float(offset),
         })
     }
 
@@ -1566,8 +1586,16 @@ impl LocalEditRecord {
             (F::PointAlpha, V::Alpha(a)) => {
                 self.point_alpha = if a.is_theme() { None } else { Some(a.clone()) };
             }
-            (F::PointOutline, V::Clear) => self.point_outline = StyleOverride::Inherited,
-            (F::PointOutline, V::StrokeOverride(s)) => self.point_outline = s.clone(),
+            (F::PointOutline, V::Clear) => {
+                self.point_outline = StyleOverride::Inherited;
+                self.edge_color = None;
+                self.edge_width = None;
+            }
+            (F::PointOutline, V::StrokeOverride(s)) => {
+                self.point_outline = s.clone();
+                self.edge_color = None;
+                self.edge_width = None;
+            }
             (F::Stroke, V::Clear) => {
                 self.stroke = StyleOverride::Inherited;
                 self.clear_stroke_subfields();
@@ -1699,8 +1727,18 @@ impl LocalEditRecord {
             (F::Weight, V::Weight(w)) => self.weight = Some(*w),
             (F::LineHeight, V::Clear) => self.line_height = None,
             (F::LineHeight, V::Float(v)) => self.line_height = Some(*v),
-            (F::TextLayout, V::Clear) => self.text_layout = None,
-            (F::TextLayout, V::TextLayout(l)) => self.text_layout = Some(l.clone()),
+            (F::TextLayout, V::Clear) => {
+                self.text_layout = None;
+                self.rotation = None;
+                self.text_anchor = None;
+                self.text_offset = None;
+            }
+            (F::TextLayout, V::TextLayout(l)) => {
+                self.text_layout = Some(l.clone());
+                self.rotation = None;
+                self.text_anchor = None;
+                self.text_offset = None;
+            }
             (F::PointLayerColor, V::Clear) => self.point_layer_color = None,
             (F::PointLayerColor, V::Color(c)) => self.point_layer_color = Some(*c),
             (F::PointLayerRadius, V::Clear) => self.point_layer_radius = None,
@@ -1727,8 +1765,14 @@ impl LocalEditRecord {
             (F::TextAnchor, V::Anchor(a)) => self.text_anchor = Some(*a),
             (F::TextOffset, V::Clear) => self.text_offset = None,
             (F::TextOffset, V::Offset(o)) => self.text_offset = Some(*o),
-            (F::Transform, V::Clear) => self.transform = None,
-            (F::Transform, V::Transform(t)) => self.transform = Some(t.clone()),
+            (F::Transform, V::Clear) => {
+                self.transform = None;
+                self.placement_offset = None;
+            }
+            (F::Transform, V::Transform(t)) => {
+                self.transform = Some(t.clone());
+                self.placement_offset = None;
+            }
             (F::PlacementAnchor, V::Clear) => self.placement_anchor = None,
             (F::PlacementAnchor, V::Anchor(a)) => self.placement_anchor = Some(*a),
             (F::PlacementOffset, V::Clear) => self.placement_offset = None,
@@ -1749,13 +1793,82 @@ impl LocalEditRecord {
         self.miter_limit = None;
     }
 
+    /// True when no local directive is set in this sparse record.
+    #[must_use]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.point_color.is_none()
+            && self.point_size.is_none()
+            && self.point_size_mapped.is_none()
+            && self.point_shape.is_none()
+            && self.point_alpha.is_none()
+            && matches!(self.point_outline, StyleOverride::Inherited)
+            && matches!(self.stroke, StyleOverride::Inherited)
+            && self.line_color.is_none()
+            && self.line_width.is_none()
+            && self.line_width_mapped.is_none()
+            && self.line_pattern.is_none()
+            && self.line_alpha.is_none()
+            && matches!(self.fill, StyleOverride::Inherited)
+            && self.fill_color.is_none()
+            && self.fill_pattern.is_none()
+            && self.fill_alpha.is_none()
+            && matches!(self.outline, StyleOverride::Inherited)
+            && self.edge_color.is_none()
+            && self.edge_width.is_none()
+            && self.edge_alpha.is_none()
+            && self.text_color.is_none()
+            && self.text_alpha.is_none()
+            && self.font_size.is_none()
+            && self.rotation.is_none()
+            && self.hatch_spacing.is_none()
+            && self.visible.is_none()
+            && self.line_cap.is_none()
+            && self.line_join.is_none()
+            && self.miter_limit.is_none()
+            && self.fill_rule.is_none()
+            && self.path_effects.is_none()
+            && self.opacity.is_none()
+            && self.blend.is_none()
+            && self.isolation.is_none()
+            && self.text_style.is_none()
+            && self.family.is_none()
+            && self.weight.is_none()
+            && self.line_height.is_none()
+            && self.text_layout.is_none()
+            && self.point_layer_color.is_none()
+            && self.point_layer_radius.is_none()
+            && self.point_layer_alpha.is_none()
+            && self.significance_mark_style.is_none()
+            && self.bar_width.is_none()
+            && self.body_width.is_none()
+            && self.arrow.is_none()
+            && self.bracket_depth_px.is_none()
+            && self.bracket_offset_px.is_none()
+            && self.text.is_none()
+            && self.text_anchor.is_none()
+            && self.text_offset.is_none()
+            && self.transform.is_none()
+            && self.placement_anchor.is_none()
+            && self.placement_offset.is_none()
+            && self.clip.is_none()
+    }
+
     /// Overlay another sparse record onto `self` (more-specific override wins).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "merges all 53 ElementEditField local directives with block-level supersession"
+    )]
     pub(crate) fn merge_from(&mut self, other: &Self) {
         if other.point_color.is_some() {
             self.point_color.clone_from(&other.point_color);
         }
         if other.point_size.is_some() {
             self.point_size = other.point_size;
+            self.point_size_mapped = None;
+        }
+        if other.point_size_mapped.is_some() {
+            self.point_size = None;
+            self.point_size_mapped.clone_from(&other.point_size_mapped);
         }
         if other.point_shape.is_some() {
             self.point_shape.clone_from(&other.point_shape);
@@ -1765,15 +1878,23 @@ impl LocalEditRecord {
         }
         if !matches!(other.point_outline, StyleOverride::Inherited) {
             self.point_outline.clone_from(&other.point_outline);
+            self.edge_color = None;
+            self.edge_width = None;
         }
         if !matches!(other.stroke, StyleOverride::Inherited) {
             self.stroke.clone_from(&other.stroke);
+            self.clear_stroke_subfields();
         }
         if other.line_color.is_some() {
             self.line_color.clone_from(&other.line_color);
         }
         if other.line_width.is_some() {
             self.line_width = other.line_width;
+            self.line_width_mapped = None;
+        }
+        if other.line_width_mapped.is_some() {
+            self.line_width = None;
+            self.line_width_mapped.clone_from(&other.line_width_mapped);
         }
         if other.line_pattern.is_some() {
             self.line_pattern.clone_from(&other.line_pattern);
@@ -1781,20 +1902,44 @@ impl LocalEditRecord {
         if other.line_alpha.is_some() {
             self.line_alpha.clone_from(&other.line_alpha);
         }
+        if other.line_cap.is_some() {
+            self.line_cap = other.line_cap;
+        }
+        if other.line_join.is_some() {
+            self.line_join = other.line_join;
+        }
+        if other.miter_limit.is_some() {
+            self.miter_limit = other.miter_limit;
+        }
         if !matches!(other.fill, StyleOverride::Inherited) {
             self.fill.clone_from(&other.fill);
+            self.fill_color = None;
+            self.fill_pattern = None;
+            self.hatch_spacing = None;
         }
         if other.fill_color.is_some() {
             self.fill_color.clone_from(&other.fill_color);
+            self.fill_pattern = None;
+            self.hatch_spacing = None;
         }
         if other.fill_pattern.is_some() {
             self.fill_pattern.clone_from(&other.fill_pattern);
+            self.fill_color = None;
+            self.hatch_spacing = None;
+        }
+        if other.hatch_spacing.is_some() {
+            self.hatch_spacing = other.hatch_spacing;
         }
         if other.fill_alpha.is_some() {
             self.fill_alpha.clone_from(&other.fill_alpha);
         }
+        if other.fill_rule.is_some() {
+            self.fill_rule = other.fill_rule;
+        }
         if !matches!(other.outline, StyleOverride::Inherited) {
             self.outline.clone_from(&other.outline);
+            self.edge_color = None;
+            self.edge_width = None;
         }
         if other.edge_color.is_some() {
             self.edge_color.clone_from(&other.edge_color);
@@ -1804,6 +1949,47 @@ impl LocalEditRecord {
         }
         if other.edge_alpha.is_some() {
             self.edge_alpha.clone_from(&other.edge_alpha);
+        }
+        if other.text_style.is_some() {
+            self.text_style.clone_from(&other.text_style);
+            self.text_color = None;
+            self.font_size = None;
+            self.family = None;
+            self.weight = None;
+            self.line_height = None;
+        }
+        if other.text_color.is_some() {
+            self.text_color.clone_from(&other.text_color);
+        }
+        if other.text_alpha.is_some() {
+            self.text_alpha.clone_from(&other.text_alpha);
+        }
+        if other.font_size.is_some() {
+            self.font_size = other.font_size;
+        }
+        if other.family.is_some() {
+            self.family.clone_from(&other.family);
+        }
+        if other.weight.is_some() {
+            self.weight = other.weight;
+        }
+        if other.line_height.is_some() {
+            self.line_height = other.line_height;
+        }
+        if other.text_layout.is_some() {
+            self.text_layout.clone_from(&other.text_layout);
+            self.rotation = None;
+            self.text_anchor = None;
+            self.text_offset = None;
+        }
+        if other.rotation.is_some() {
+            self.rotation = other.rotation;
+        }
+        if other.text_anchor.is_some() {
+            self.text_anchor = other.text_anchor;
+        }
+        if other.text_offset.is_some() {
+            self.text_offset = other.text_offset;
         }
         if other.visible.is_some() {
             self.visible = other.visible;
@@ -1820,8 +2006,48 @@ impl LocalEditRecord {
         if other.isolation.is_some() {
             self.isolation = other.isolation;
         }
+        if other.point_layer_color.is_some() {
+            self.point_layer_color = other.point_layer_color;
+        }
+        if other.point_layer_radius.is_some() {
+            self.point_layer_radius = other.point_layer_radius;
+        }
+        if other.point_layer_alpha.is_some() {
+            self.point_layer_alpha = other.point_layer_alpha;
+        }
+        if other.significance_mark_style.is_some() {
+            self.significance_mark_style = other.significance_mark_style;
+        }
+        if other.bar_width.is_some() {
+            self.bar_width = other.bar_width;
+        }
+        if other.body_width.is_some() {
+            self.body_width = other.body_width;
+        }
         if other.arrow.is_some() {
             self.arrow = other.arrow;
+        }
+        if other.bracket_depth_px.is_some() {
+            self.bracket_depth_px = other.bracket_depth_px;
+        }
+        if other.bracket_offset_px.is_some() {
+            self.bracket_offset_px = other.bracket_offset_px;
+        }
+        if other.text.is_some() {
+            self.text.clone_from(&other.text);
+        }
+        if other.transform.is_some() {
+            self.transform.clone_from(&other.transform);
+            self.placement_offset = None;
+        }
+        if other.placement_anchor.is_some() {
+            self.placement_anchor = other.placement_anchor;
+        }
+        if other.placement_offset.is_some() {
+            self.placement_offset = other.placement_offset;
+        }
+        if other.clip.is_some() {
+            self.clip.clone_from(&other.clip);
         }
     }
 }
@@ -1890,19 +2116,14 @@ pub(crate) fn primary_role_slots_for_kind(
     use ElementRole as R;
     use ElementSide as S;
     match kind {
-        K::Scatter | K::Beeswarm => &[(R::Point, None, 0)],
+        K::Scatter => &[(R::Point, None, 0)],
+        K::Beeswarm | K::Qq => &[(R::Point, None, 0), (R::ReferenceLine, None, 0)],
         K::Histogram => &[
             (R::Bin, None, 0),
             (R::DensityCurve, None, 0),
-            (R::DensityFill, None, 0),
             (R::Rug, None, 0),
         ],
-        K::Density => &[
-            (R::DensityCurve, None, 0),
-            (R::DensityFill, None, 0),
-            (R::Rug, None, 0),
-        ],
-        K::Qq => &[(R::Point, None, 0), (R::ReferenceLine, None, 0)],
+        K::Density => &[(R::DensityCurve, None, 0), (R::DensityFill, None, 0)],
         K::PointInterval => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),
@@ -1910,20 +2131,25 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::ReferenceLine, None, 0),
             (R::StatusLabel, None, 0),
         ],
-        K::Line | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
-        K::Trajectory => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::Line => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
+        K::Trajectory | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0)],
         K::Interaction => &[
-            (R::Connector, None, 0),
+            (R::Line, None, 0),
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),
-            (R::ErrorCap, None, 0),
         ],
-        K::Coefficient | K::Forest => &[
+        K::Coefficient => &[
             (R::Point, None, 0),
             (R::ErrorBar, None, 0),
-            (R::ErrorCap, None, 0),
             (R::ReferenceLine, None, 0),
             (R::DataLabel, None, 0),
+            (R::StatusLabel, None, 0),
+            (R::Significance, None, 0),
+        ],
+        K::Forest => &[
+            (R::Point, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ReferenceLine, None, 0),
             (R::StatusLabel, None, 0),
         ],
         K::Dumbbell => &[
@@ -1937,40 +2163,59 @@ pub(crate) fn primary_role_slots_for_kind(
             (R::MissingMark, None, 0),
             (R::MissingRow, None, 0),
         ],
-        K::Bar | K::HorizontalBar => &[
+        K::Bar => &[
+            (R::Bar, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorCap, None, 0),
+            (R::Significance, None, 0),
+        ],
+        K::HorizontalBar => &[
             (R::Bar, None, 0),
             (R::ErrorBar, None, 0),
             (R::ErrorCap, None, 0),
             (R::ReferenceLine, None, 0),
+            (R::Significance, None, 0),
         ],
-        K::StackedBar | K::StackedHorizontalBar => {
-            &[(R::Bar, None, 0), (R::ReferenceLine, None, 0)]
-        }
+        K::StackedBar => &[(R::Bar, None, 0), (R::Significance, None, 0)],
+        K::StackedHorizontalBar => &[
+            (R::Bar, None, 0),
+            (R::ReferenceLine, None, 0),
+            (R::Significance, None, 0),
+        ],
         K::Boxplot => &[
             (R::BoxBody, None, 0),
-            (R::Whisker, None, 0),
-            (R::WhiskerCap, None, 0),
+            (R::Whisker, Some(S::Lower), 0),
+            (R::Whisker, Some(S::Upper), 0),
+            (R::WhiskerCap, Some(S::Lower), 0),
+            (R::WhiskerCap, Some(S::Upper), 0),
             (R::Median, None, 0),
             (R::Outlier, None, 0),
             (R::RawPoint, None, 0),
+            (R::Significance, None, 0),
         ],
-        K::Violin | K::Raincloud => &[
+        K::Violin => &[
             (R::ViolinBody, None, 0),
+            (R::Whisker, None, 0),
+            (R::WhiskerCap, Some(S::Lower), 0),
+            (R::WhiskerCap, Some(S::Upper), 0),
             (R::BoxBody, None, 0),
             (R::Median, None, 0),
             (R::RawPoint, None, 0),
+            (R::Significance, None, 0),
+        ],
+        K::Raincloud => &[
+            (R::ViolinBody, None, 0),
+            (R::BoxBody, None, 0),
+            (R::Median, None, 0),
+            (R::StripPoint, None, 0),
+            (R::Significance, None, 0),
         ],
         K::Regression => &[
             (R::Point, None, 0),
             (R::FitLine, None, 0),
             (R::Band, None, 0),
         ],
-        K::Marginal => &[
-            (R::Point, None, 0),
-            (R::DensityFill, None, 0),
-            (R::Bin, None, 0),
-        ],
-        K::Matrix => &[(R::Point, None, 0), (R::DensityFill, None, 0)],
+        K::Marginal | K::Matrix => &[(R::Point, None, 0), (R::DensityFill, None, 0)],
         K::Waterfall => &[
             (R::Bar, None, 0),
             (R::Connector, None, 0),
@@ -2275,16 +2520,14 @@ impl ElementProperties {
         Ok(None)
     }
 
-    /// Local `fill_pattern` directive (projects hatch/tile from local complete `fill` if unset).
+    /// Local `fill_pattern` directive (projects hatch from local complete `fill` if unset).
     pub fn fill_pattern(&self) -> Result<Option<Paint>> {
         self.check(ElementEditField::FillPattern)?;
         if let Some(p) = &self.record.fill_pattern {
             return Ok(Some(p.clone()));
         }
-        if let StyleOverride::Set(p) = &self.record.fill {
-            if matches!(p, Paint::Hatch(_) | Paint::Tile(_)) {
-                return Ok(Some(p.clone()));
-            }
+        if let StyleOverride::Set(p @ Paint::Hatch(_)) = &self.record.fill {
+            return Ok(Some(p.clone()));
         }
         Ok(None)
     }
@@ -2312,6 +2555,11 @@ impl ElementProperties {
                 return Ok(Some(ColorChannel::fixed(c)));
             }
         }
+        if let StyleOverride::Set(st) = &self.record.point_outline {
+            if let Some(c) = st.get_paint().as_solid() {
+                return Ok(Some(ColorChannel::fixed(c)));
+            }
+        }
         Ok(None)
     }
 
@@ -2324,6 +2572,9 @@ impl ElementProperties {
         if let StyleOverride::Set(st) = &self.record.outline {
             return Ok(Some(st.get_width()));
         }
+        if let StyleOverride::Set(st) = &self.record.point_outline {
+            return Ok(Some(st.get_width()));
+        }
         Ok(None)
     }
 
@@ -2333,10 +2584,16 @@ impl ElementProperties {
         Ok(self.record.edge_alpha.clone())
     }
 
-    /// Local `text_color` directive.
+    /// Local `text_color` directive (projects paint from local complete `text_style` if unset).
     pub fn text_color(&self) -> Result<Option<ColorChannel>> {
         self.check(ElementEditField::TextColor)?;
-        Ok(self.record.text_color.clone())
+        if let Some(c) = &self.record.text_color {
+            return Ok(Some(c.clone()));
+        }
+        if let Some(ts) = &self.record.text_style {
+            return Ok(Some(ColorChannel::fixed(ts.paint)));
+        }
+        Ok(None)
     }
 
     /// Local `text_alpha` directive.
@@ -2345,23 +2602,42 @@ impl ElementProperties {
         Ok(self.record.text_alpha.clone())
     }
 
-    /// Local `font_size` directive.
+    /// Local `font_size` directive (projects size from local complete `text_style` if unset).
     pub fn font_size(&self) -> Result<Option<f64>> {
         self.check(ElementEditField::FontSize)?;
-        Ok(self.record.font_size)
+        if let Some(s) = self.record.font_size {
+            return Ok(Some(s));
+        }
+        Ok(self.record.text_style.as_ref().map(|ts| ts.font_size))
     }
 
-    /// Local `rotation` directive in degrees.
+    /// Local `rotation` directive in degrees (projects fixed orientation from `text_layout` if unset).
     pub fn rotation(&self) -> Result<Option<f64>> {
         self.check(ElementEditField::Rotation)?;
-        Ok(self.record.rotation)
+        if let Some(r) = self.record.rotation {
+            return Ok(Some(r));
+        }
+        if let Some(tl) = &self.record.text_layout {
+            if let Some(angle) = tl
+                .instructions()
+                .orientation
+                .as_ref()
+                .and_then(crate::text::TextOrientation::get_fixed_rotation)
+            {
+                return Ok(Some(angle.get_degrees()));
+            }
+        }
+        Ok(None)
     }
 
-    /// Local `hatch_spacing` directive in CSS px.
+    /// Local `hatch_spacing` directive in CSS px (projects from `fill_pattern` or `fill` if unset).
     pub fn hatch_spacing(&self) -> Result<Option<f64>> {
         self.check(ElementEditField::HatchSpacing)?;
         if let Some(s) = self.record.hatch_spacing {
             return Ok(Some(s));
+        }
+        if let Some(Paint::Hatch(h)) = &self.record.fill_pattern {
+            return Ok(Some(h.spacing));
         }
         if let StyleOverride::Set(Paint::Hatch(h)) = &self.record.fill {
             return Ok(Some(h.spacing));
@@ -2452,22 +2728,35 @@ impl ElementProperties {
         Ok(self.record.text_style.clone())
     }
 
-    /// Local font `family` stack directive.
+    /// Local font `family` stack directive (projects from local complete `text_style` if unset).
     pub fn family(&self) -> Result<Option<FontStack>> {
         self.check(ElementEditField::Family)?;
-        Ok(self.record.family.clone())
+        if let Some(f) = &self.record.family {
+            return Ok(Some(f.clone()));
+        }
+        Ok(self.record.text_style.as_ref().map(|ts| ts.stack.clone()))
     }
 
-    /// Local text `weight` directive.
+    /// Local text `weight` directive (projects from local complete `text_style` if unset).
     pub fn weight(&self) -> Result<Option<TextWeight>> {
         self.check(ElementEditField::Weight)?;
-        Ok(self.record.weight)
+        if let Some(w) = self.record.weight {
+            return Ok(Some(w));
+        }
+        Ok(self.record.text_style.as_ref().map(|ts| ts.weight))
     }
 
-    /// Local `line_height` directive.
+    /// Local `line_height` directive (projects from local complete `text_style` if unset).
     pub fn line_height(&self) -> Result<Option<f64>> {
         self.check(ElementEditField::LineHeight)?;
-        Ok(self.record.line_height)
+        if let Some(h) = self.record.line_height {
+            return Ok(Some(h));
+        }
+        Ok(self
+            .record
+            .text_style
+            .as_ref()
+            .map(|ts| ts.line_height_multiplier))
     }
 
     /// Local complete `text_layout` directive.
@@ -2542,10 +2831,18 @@ impl ElementProperties {
         Ok(self.record.text_anchor)
     }
 
-    /// Local `text_offset` directive.
+    /// Local `text_offset` directive (projects offset from local `text_layout` if unset).
     pub fn text_offset(&self) -> Result<Option<(f64, f64)>> {
         self.check(ElementEditField::TextOffset)?;
-        Ok(self.record.text_offset)
+        if let Some(o) = self.record.text_offset {
+            return Ok(Some(o));
+        }
+        if let Some(tl) = &self.record.text_layout {
+            if let Some(off) = tl.instructions().offset {
+                return Ok(Some((off.get_dx(), off.get_dy())));
+            }
+        }
+        Ok(None)
     }
 
     /// Local complete `transform` directive.

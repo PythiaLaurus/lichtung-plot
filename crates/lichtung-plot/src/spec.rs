@@ -852,6 +852,7 @@ pub(crate) struct PlotRenderResult {
     pub(crate) annotations: Option<std::sync::Arc<crate::layout::interior::SelectedAnnotationPlan>>,
     pub(crate) numeric_presentation:
         Option<std::sync::Arc<crate::numeric::set::NumericPresentation>>,
+    pub(crate) primary_context: Option<crate::elements::primary_emit::PrimaryRenderContext>,
 }
 
 /// Semantic kind of one renderer-resolved axis domain.
@@ -889,11 +890,22 @@ impl PlotRenderResult {
                 )?;
             }
         }
-        if source.primary_present_spec() && source.primary_visible_spec() {
-            self.marks
+        if source.primary_present_spec() {
+            let marks = self
+                .marks
                 .as_ref()
-                .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?
-                .draw(owner, source, backend)?;
+                .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?;
+            if let Some(pctx) = &self.primary_context {
+                let mut wrapped =
+                    crate::elements::primary_emit::PrimaryOverrideBackend::new(backend, source, pctx);
+                wrapped.begin_primary_root_effects()?;
+                let drawn = marks.draw(owner, source, &mut wrapped);
+                let finished = wrapped.finish();
+                drawn?;
+                finished?;
+            } else if source.primary_visible_spec() {
+                marks.draw(owner, source, backend)?;
+            }
         }
         crate::render::backend::with_paint(
             backend,
@@ -928,6 +940,7 @@ impl PlotRenderResult {
             marks: None,
             annotations: None,
             numeric_presentation: None,
+            primary_context: None,
         }
     }
 

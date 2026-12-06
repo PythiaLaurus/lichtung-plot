@@ -205,13 +205,35 @@ pub(crate) struct DumbbellPayload {
 
 impl DumbbellPayload {
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::{ElementRole, ElementSide};
         with_clip(backend, self.clip, |backend| {
-            for ((pair, points), connector) in
-                self.pairs.iter().zip(&self.points).zip(&self.connectors)
+            for (idx, ((pair, points), connector)) in self
+                .pairs
+                .iter()
+                .zip(&self.points)
+                .zip(&self.connectors)
+                .enumerate()
             {
-                backend.draw_line(pair, connector)?;
-                backend.draw_scatter(&pair[..1], &points[0])?;
-                backend.draw_scatter(&pair[1..], &points[1])?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::Connector).with_row(idx, None),
+                    |b| b.draw_line(pair, connector),
+                )?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::Endpoint)
+                        .with_side(ElementSide::Left)
+                        .with_row(idx, None),
+                    |b| b.draw_scatter(&pair[..1], &points[0]),
+                )?;
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::Endpoint)
+                        .with_side(ElementSide::Right)
+                        .with_row(idx, None),
+                    |b| b.draw_scatter(&pair[1..], &points[1]),
+                )?;
             }
             Ok(())
         })

@@ -19,6 +19,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         K: crate::kind::Facet,
     {
         self.description.payload_mut().facet = Some(facet);
+        self.description.prune_facet_occurrence_overrides();
         for role in [
             crate::data::DataRole::FacetRow,
             crate::data::DataRole::FacetColumn,

@@ -274,6 +274,22 @@ fn finish_selected_interior(
             );
         }
     }
+    result.primary_context = Some(crate::elements::primary_emit::PrimaryRenderContext {
+        root_id: ref_ctx.0.clone(),
+        placement_id: ref_ctx.1.clone(),
+        declaring_panel: ref_ctx.2.clone(),
+        panel_path: panel_path.clone(),
+        is_facet_panel: context
+            .registered
+            .scope
+            .numeric_owner
+            .original_facet
+            .is_some(),
+        root_size: (root_w, root_h),
+        projection: result.layout.projection.clone(),
+        pick_collector: context.operation.pick_collector.clone(),
+        drawn_collector: context.operation.drawn_collector.clone(),
+    });
     let authored = elements_draw::AuthoredElementsSnapshot::measure(
         source,
         &result.layout.projection,

@@ -1046,21 +1046,50 @@ impl WaterfallPayload {
         }
         Ok(())
     }
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+    pub(crate) fn draw(
+        &self,
+        source: &PlotDescription,
+        backend: &mut dyn Backend,
+    ) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::{ElementRole, MemberKey};
+        let stage_labels = match source.payload.input.as_ref() {
+            crate::input::PlotInput::Waterfall { labels, .. } => Some(labels),
+            _ => None,
+        };
+        let sr = source.payload.source_rows.as_ref();
         with_clip(backend, self.clip, |backend| {
             for (index, (points, style)) in self.bars.iter().enumerate() {
-                backend.draw_polygon(points, style)?;
+                let mut bar_tag = PrimaryMarkTag::role(ElementRole::Bar)
+                    .with_row(index, sr.and_then(|r| r.get(index)));
+                if let Some(sk) = stage_labels.and_then(|l| l.key_at(index)) {
+                    bar_tag = bar_tag.with_member(MemberKey::stage(sk)?);
+                }
+                with_mark_tag(backend, &bar_tag, |b| b.draw_polygon(points, style))?;
                 if let Some((points, style)) = self.connectors.get(index) {
-                    backend.draw_line(points, style)?;
+                    let mut conn_tag = PrimaryMarkTag::role(ElementRole::Connector)
+                        .with_row(index, sr.and_then(|r| r.get(index)));
+                    if let Some(sk) = stage_labels.and_then(|l| l.key_at(index)) {
+                        conn_tag = conn_tag.with_member(MemberKey::stage(sk)?);
+                    }
+                    with_mark_tag(backend, &conn_tag, |b| b.draw_line(points, style))?;
                 }
             }
-            for (points, style) in &self.references {
-                backend.draw_line(points, style)?;
+            for (index, (points, style)) in self.references.iter().enumerate() {
+                with_mark_tag(
+                    backend,
+                    &PrimaryMarkTag::role(ElementRole::ReferenceLine).with_row(index, None),
+                    |b| b.draw_line(points, style),
+                )?;
             }
             Ok(())
         })?;
-        for text in &self.text {
-            text.draw(backend)?;
+        for (index, text) in self.text.iter().enumerate() {
+            with_mark_tag(
+                backend,
+                &PrimaryMarkTag::role(ElementRole::DataLabel).with_row(index, None),
+                |b| text.draw(b),
+            )?;
         }
         Ok(())
     }

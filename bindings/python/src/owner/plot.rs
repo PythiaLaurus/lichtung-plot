@@ -1584,7 +1584,7 @@ owner_api! {
         Self::update(slf, |native| {
             map_capability!(All, native, plot => match native_shape {
                 Some(s) => plot.point_shape(s),
-                None => plot.point_shape(core::style::PointShape::Circle),
+                None => plot.clear_point_shape(),
             })
         })
     }
@@ -1786,9 +1786,9 @@ owner_api! {
         targets: &Bound<'_, PyAny>,
         edits: &Bound<'_, pyo3::types::PyDict>,
     ) -> PyResult<()> {
-        let refs = values::object_model::extract_target_refs(targets)?;
-        let edit_list = values::object_model::extract_edits_dict(edits)?;
         Self::update(slf, |native| {
+            let refs = values::object_model::extract_target_refs(targets)?;
+            let edit_list = values::object_model::extract_edits_dict(edits)?;
             macro_rules! edit_all {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {

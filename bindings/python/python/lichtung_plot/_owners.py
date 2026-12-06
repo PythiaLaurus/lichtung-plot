@@ -114,7 +114,7 @@ _AlphaEdit: TypeAlias = Alpha | _native._AlphaEncoding | float | None
 _StrokeEdit: TypeAlias = Stroke | Literal[False] | None
 _PaintEdit: TypeAlias = Paint | Color | OpaqueColor | str | Literal[False] | None
 _PatternEdit: TypeAlias = LinePattern | Literal["solid", "short_dash", "medium_dash", "dashed"] | None
-_ShapeEdit: TypeAlias = PointShape | Literal["circle", "square", "triangle_up", "triangle_down", "diamond", "plus", "cross"] | None
+_ShapeEdit: TypeAlias = PointShape | Literal["circle", "triangle_up"] | None
 _WeightValue: TypeAlias = Literal["normal", "semibold", "bold"]
 _SizeEdit: TypeAlias = float | tuple[Sequence[float | None], SizeScale] | None
 _WidthEdit: TypeAlias = float | tuple[Sequence[float | None], WidthScale] | None
@@ -488,7 +488,7 @@ class Plot(_Handle):
         blend: BlendValue | None | object = _UNSET,
         isolation: IsolationValue | None | object = _UNSET,
         text_style: TextTheme | None | object = _UNSET,
-        family: str | None | object = _UNSET,
+        family: str | Sequence[str] | None | object = _UNSET,
         weight: _WeightValue | None | object = _UNSET,
         line_height: float | None | object = _UNSET,
         text_layout: TextLayout | None | object = _UNSET,
@@ -3395,7 +3395,7 @@ class Canvas:
         blend: BlendValue | None | object = _UNSET,
         isolation: IsolationValue | None | object = _UNSET,
         text_style: TextTheme | None | object = _UNSET,
-        family: str | None | object = _UNSET,
+        family: str | Sequence[str] | None | object = _UNSET,
         weight: _WeightValue | None | object = _UNSET,
         line_height: float | None | object = _UNSET,
         text_layout: TextLayout | None | object = _UNSET,

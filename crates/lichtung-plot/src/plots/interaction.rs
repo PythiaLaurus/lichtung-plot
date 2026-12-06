@@ -535,16 +535,24 @@ impl InteractionPayload {
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         crate::render::backend::with_clip(backend, self.clip, |backend| {
             for trace in &self.traces {
                 for interval in &trace.intervals {
-                    backend.draw_line(interval, &trace.interval)?;
+                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::ErrorBar), |b| {
+                        b.draw_line(interval, &trace.interval)
+                    })?;
                 }
                 if let Some(style) = &trace.connector {
-                    backend.draw_line(&trace.points, style)?;
+                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Line), |b| {
+                        b.draw_line(&trace.points, style)
+                    })?;
                 }
                 for (points, style) in &trace.markers {
-                    backend.draw_scatter(points, style)?;
+                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
+                        b.draw_scatter(points, style)
+                    })?;
                 }
             }
             Ok(())

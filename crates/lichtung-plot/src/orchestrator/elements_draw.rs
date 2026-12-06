@@ -194,7 +194,22 @@ impl AuthoredElementsSnapshot {
         let default_panel = crate::layout::PanelPath::root();
         let active_panel = pick_ref.map_or(&default_panel, |(_, _, _, p)| p);
         for (entry, is_before) in ordered_entries {
-            let layer = &entry.layer;
+            let owned_layer;
+            let mut layer_group: Option<(f64, BlendMode, Isolation)> = None;
+            let layer = if source.payload.element_overrides.is_empty() {
+                &entry.layer
+            } else {
+                let occ = facet_cell.is_some().then_some(active_panel);
+                let (patched, grp) = apply_authored_layer_overrides(
+                    &entry.layer,
+                    &source.payload.element_overrides,
+                    occ,
+                    theme,
+                );
+                layer_group = grp;
+                owned_layer = patched;
+                &owned_layer
+            };
             if !layer.visible {
                 continue;
             }
@@ -208,7 +223,14 @@ impl AuthoredElementsSnapshot {
             } else {
                 &mut after_primary
             };
-            if capturing_drawn || capturing_picks {
+            if let Some((opacity, blend, isolation)) = layer_group {
+                target_ops.push(DrawOp::BeginGroup {
+                    opacity,
+                    blend,
+                    isolation,
+                });
+            }
+            let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
                     entry.slot,
                     layer,
@@ -223,13 +245,17 @@ impl AuthoredElementsSnapshot {
                     pick_ref,
                     capturing_picks,
                     target_ops,
-                )?;
+                )
             } else {
                 emit_authored_layer(
                     layer, &frame, panel_clip, theme, request, scope, facet_cell, operation,
                     target_ops,
-                )?;
+                )
+            };
+            if layer_group.is_some() {
+                target_ops.push(DrawOp::EndGroup);
             }
+            emit_res?;
         }
         if before_primary.is_empty() && after_primary.is_empty() {
             return Ok(None);
@@ -530,24 +556,314 @@ fn clip_from_op(op: &DrawOp, root_h: f64) -> Option<crate::elements::picking::Pi
     }
 }
 
+#[allow(
+    clippy::too_many_lines,
+    reason = "merges all 53 ElementEditField local directives onto an authored Element"
+)]
+fn apply_authored_element_override(
+    el: &mut Element,
+    overrides: &std::collections::HashMap<
+        crate::elements::model::OverrideKey,
+        crate::elements::model::LocalEditRecord,
+    >,
+    occ: Option<&crate::layout::PanelPath>,
+    theme: &ResolvedTheme,
+) {
+    let mut rec = crate::elements::model::LocalEditRecord::default();
+    if let Some(r) = overrides.get(&crate::elements::model::OverrideKey {
+        instance: el.id.clone(),
+        occurrence: None,
+        selection: None,
+    }) {
+        rec.merge_from(r);
+    }
+    if let Some(panel) = occ {
+        if let Some(r) = overrides.get(&crate::elements::model::OverrideKey {
+            instance: el.id.clone(),
+            occurrence: Some(panel.clone()),
+            selection: None,
+        }) {
+            rec.merge_from(r);
+        }
+    }
+    if !rec.is_empty() {
+        if let Some(v) = rec.visible {
+            el.visible = Some(v);
+        }
+        if let Some(op) = rec.opacity {
+            el.opacity = Some(op);
+        }
+        if let Some(b) = rec.blend {
+            el.blend = Some(b);
+        }
+        if let Some(iso) = rec.isolation {
+            el.isolation = Some(iso);
+        }
+        if let Some(pe) = &rec.path_effects {
+            el.path_effects.clone_from(pe);
+        }
+        // Apply stroke subfields onto `el.stroke` (defaulting base when editing subfields on Inherited).
+        let has_stroke_sub = rec.line_color.is_some()
+            || rec.line_width.is_some()
+            || rec.line_pattern.is_some()
+            || rec.line_alpha.is_some()
+            || rec.line_cap.is_some()
+            || rec.line_join.is_some()
+            || rec.miter_limit.is_some();
+        let has_outline_sub = !matches!(rec.outline, StyleOverride::Inherited)
+            || rec.edge_color.is_some()
+            || rec.edge_width.is_some()
+            || rec.edge_alpha.is_some();
+        if has_stroke_sub && !matches!(el.stroke, StyleOverride::Disabled) {
+            let mut st = match &el.stroke {
+                StyleOverride::Set(s) => s.clone(),
+                _ => Stroke::new(Color::rgb(20, 40, 60), 1.5).expect("valid default stroke"),
+            };
+            if let Some(c) = rec.line_color.as_ref().and_then(ColorChannel::fixed_color) {
+                st = st.paint(Paint::Solid(c));
+            }
+            if let Some(w) = rec.line_width {
+                if let Ok(next) = st.clone().width(w) {
+                    st = next;
+                }
+            }
+            if let Some(pat) = &rec.line_pattern {
+                st = st.pattern(pat.clone());
+            }
+            if let Some(a) = rec
+                .line_alpha
+                .as_ref()
+                .and_then(crate::alpha::AlphaEncoding::get_fixed)
+            {
+                if let Some(c) = st.get_paint().as_solid() {
+                    st = st.paint(Paint::Solid(c.with_alpha(a)));
+                }
+            }
+            if let Some(cap) = rec.line_cap {
+                st = st.cap(cap);
+            }
+            if let Some(join) = rec.line_join {
+                st = st.join(join);
+            }
+            if let Some(ml) = rec.miter_limit {
+                if let Ok(next) = st.clone().miter_limit(ml) {
+                    st = next;
+                }
+            }
+            el.stroke = StyleOverride::Set(st);
+        }
+        if has_outline_sub {
+            let is_point = matches!(
+                el.kind,
+                ElementKind::Point { .. } | ElementKind::Markers { .. }
+            );
+            let slot = if is_point {
+                &mut el.point_outline
+            } else {
+                &mut el.stroke
+            };
+            if !matches!(rec.outline, StyleOverride::Inherited) {
+                *slot = rec.outline.clone();
+            }
+            if !matches!(slot, StyleOverride::Disabled)
+                && (rec.edge_color.is_some() || rec.edge_width.is_some() || rec.edge_alpha.is_some())
+            {
+                let mut st = match &*slot {
+                    StyleOverride::Set(s) => s.clone(),
+                    _ => Stroke::new(Color::rgb(20, 40, 60), 1.0).expect("valid default stroke"),
+                };
+                if let Some(c) = rec.edge_color.as_ref().and_then(ColorChannel::fixed_color) {
+                    st = st.paint(Paint::Solid(c));
+                }
+                if let Some(w) = rec.edge_width {
+                    if let Ok(next) = st.clone().width(w) {
+                        st = next;
+                    }
+                }
+                if let Some(a) = rec
+                    .edge_alpha
+                    .as_ref()
+                    .and_then(crate::alpha::AlphaEncoding::get_fixed)
+                {
+                    if let Some(c) = st.get_paint().as_solid() {
+                        st = st.paint(Paint::Solid(c.with_alpha(a)));
+                    }
+                }
+                *slot = StyleOverride::Set(st);
+            }
+        }
+        // Apply fill / point_color / point_alpha subfields onto `el.fill`.
+        let is_point = matches!(
+            el.kind,
+            ElementKind::Point { .. } | ElementKind::Markers { .. }
+        );
+        if is_point {
+            if let Some(c) = rec.point_color.as_ref().and_then(ColorChannel::fixed_color) {
+                el.fill = StyleOverride::Set(Paint::Solid(c));
+            }
+            if let Some(a) = rec
+                .point_alpha
+                .as_ref()
+                .and_then(crate::alpha::AlphaEncoding::get_fixed)
+            {
+                let base = match &el.fill {
+                    StyleOverride::Set(p) => p.as_solid().unwrap_or(Color::rgb(49, 104, 142)),
+                    _ => Color::rgb(49, 104, 142),
+                };
+                el.fill = StyleOverride::Set(Paint::Solid(base.with_alpha(a)));
+            }
+        }
+        if let Some(c) = rec.fill_color.as_ref().and_then(ColorChannel::fixed_color) {
+            el.fill = StyleOverride::Set(Paint::Solid(c));
+        }
+        if let Some(pat) = &rec.fill_pattern {
+            el.fill = StyleOverride::Set(pat.clone());
+        }
+        if let Some(sp) = rec.hatch_spacing {
+            if let StyleOverride::Set(Paint::Hatch(ref mut h)) = el.fill {
+                h.spacing = sp;
+            }
+        }
+        if let Some(a) = rec
+            .fill_alpha
+            .as_ref()
+            .and_then(crate::alpha::AlphaEncoding::get_fixed)
+        {
+            if let StyleOverride::Set(ref mut p) = el.fill {
+                match p {
+                    Paint::Solid(c) => *c = c.with_alpha(a),
+                    Paint::Hatch(h) => {
+                        h.color = h.color.with_alpha(a);
+                        if let Some(bg) = h.background.as_mut() {
+                            *bg = bg.with_alpha(a);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let ElementKind::Text { ref mut text } = el.kind {
+            if let Some(ts) = &rec.text_style {
+                text.edit_style(ts.clone());
+            }
+            if rec.text_color.is_some()
+                || rec.text_alpha.is_some()
+                || rec.font_size.is_some()
+                || rec.family.is_some()
+                || rec.weight.is_some()
+                || rec.line_height.is_some()
+            {
+                let base = text
+                    .get_style()
+                    .cloned()
+                    .unwrap_or_else(|| theme.typography.axes.tick_label.clone());
+                text.edit_style(crate::elements::primary_emit::apply_text_theme_override(&base, &rec));
+            }
+            if let Some(tl) = &rec.text_layout {
+                text.edit_layout(tl.clone());
+            }
+            if let Some(rot) = rec.rotation {
+                if let Ok(tr) = crate::text::TextRotation::degrees(rot) {
+                    let mut tl = text
+                        .get_layout()
+                        .cloned()
+                        .unwrap_or(crate::text::TextLayout::EMPTY);
+                    tl.edit_instructions().orientation =
+                        Some(crate::text::TextOrientation::fixed(tr));
+                    text.edit_layout(tl);
+                }
+            }
+            if let Some((dx, dy)) = rec.text_offset {
+                if let Ok(off) =
+                    crate::text::TextOffset::new(dx, dy, crate::text::TextOffsetFrame::Screen)
+                {
+                    let mut tl = text
+                        .get_layout()
+                        .cloned()
+                        .unwrap_or(crate::text::TextLayout::EMPTY);
+                    tl.edit_instructions().offset = Some(off);
+                    text.edit_layout(tl);
+                }
+            }
+        }
+    }
+    if let ElementKind::Group { children } = &mut el.kind {
+        for c in children {
+            apply_authored_element_override(c, overrides, occ, theme);
+        }
+    }
+}
+
+fn apply_authored_layer_overrides(
+    layer: &AuthoredLayer,
+    overrides: &std::collections::HashMap<
+        crate::elements::model::OverrideKey,
+        crate::elements::model::LocalEditRecord,
+    >,
+    occ: Option<&crate::layout::PanelPath>,
+    theme: &ResolvedTheme,
+) -> (AuthoredLayer, Option<(f64, BlendMode, Isolation)>) {
+    let mut out = layer.clone();
+    let mut lrec = crate::elements::model::LocalEditRecord::default();
+    if let Some(r) = overrides.get(&crate::elements::model::OverrideKey {
+        instance: layer.id.clone(),
+        occurrence: None,
+        selection: None,
+    }) {
+        lrec.merge_from(r);
+    }
+    if let Some(panel) = occ {
+        if let Some(r) = overrides.get(&crate::elements::model::OverrideKey {
+            instance: layer.id.clone(),
+            occurrence: Some(panel.clone()),
+            selection: None,
+        }) {
+            lrec.merge_from(r);
+        }
+    }
+    if let Some(v) = lrec.visible {
+        out.visible = v;
+    }
+    let grp = (lrec.opacity.is_some()
+        || lrec.blend.is_some_and(|b| b != BlendMode::Normal)
+        || lrec.isolation == Some(Isolation::Isolate))
+    .then(|| {
+        (
+            lrec.opacity.unwrap_or(1.0),
+            lrec.blend.unwrap_or(BlendMode::Normal),
+            lrec.isolation.unwrap_or(Isolation::Auto),
+        )
+    });
+    for el in &mut out.elements {
+        apply_authored_element_override(el, overrides, occ, theme);
+    }
+    (out, grp)
+}
+
 fn extract_hit_shapes(
     ops: &[DrawOp],
     inherited_clips: &[crate::elements::picking::PickClip],
     root_h: f64,
 ) -> Vec<crate::elements::picking::PickHitShape> {
-    let mut clips = inherited_clips.to_vec();
+    let mut clips: Vec<Option<crate::elements::picking::PickClip>> =
+        inherited_clips.iter().cloned().map(Some).collect();
     let mut shapes = Vec::new();
     for op in ops {
         match op {
             DrawOp::BeginRectClip(_) | DrawOp::BeginPathClip { .. } => {
-                if let Some(c) = clip_from_op(op, root_h) {
-                    clips.push(c);
-                }
+                // Push `None` for empty/degenerate clips so `EndClip` stays balanced and
+                // hits inside an empty clip are rejected rather than escaping to outer clip.
+                clips.push(clip_from_op(op, root_h));
             }
             DrawOp::EndClip => {
                 let _ = clips.pop();
             }
             DrawOp::Path(vp) => {
+                if clips.iter().any(Option::is_none) {
+                    continue;
+                }
+                let active_clips: Vec<crate::elements::picking::PickClip> =
+                    clips.iter().filter_map(Clone::clone).collect();
                 let Some(path) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) else {
                     continue;
                 };
@@ -573,10 +889,15 @@ fn extract_hit_shapes(
                     filled,
                     fill_rule: vp.fill_rule,
                     stroke_width,
-                    clips: clips.clone(),
+                    clips: active_clips,
                 });
             }
             DrawOp::Image(img) if img.width > 0.0 && img.height > 0.0 => {
+                if clips.iter().any(Option::is_none) {
+                    continue;
+                }
+                let active_clips: Vec<crate::elements::picking::PickClip> =
+                    clips.iter().filter_map(Clone::clone).collect();
                 if let Ok(path) = Path2D::rect(img.x, img.y, img.width, img.height) {
                     shapes.push(crate::elements::picking::PickHitShape {
                         element_index: 0,
@@ -585,7 +906,29 @@ fn extract_hit_shapes(
                         filled: true,
                         fill_rule: FillRule::NonZero,
                         stroke_width: None,
-                        clips: clips.clone(),
+                        clips: active_clips,
+                    });
+                }
+            }
+            DrawOp::Text(placed) => {
+                if clips.iter().any(Option::is_none) {
+                    continue;
+                }
+                let active_clips: Vec<crate::elements::picking::PickClip> =
+                    clips.iter().filter_map(Clone::clone).collect();
+                let w = placed.plan.width().max(4.0);
+                let h = placed.plan.height().max(4.0);
+                let cx = placed.placement.position.x;
+                let cy = root_h - placed.placement.position.y;
+                if let Ok(path) = Path2D::rect(cx - w * 0.5, cy - h * 0.5, w, h) {
+                    shapes.push(crate::elements::picking::PickHitShape {
+                        element_index: 0,
+                        pass_order: 0,
+                        path,
+                        filled: true,
+                        fill_rule: FillRule::NonZero,
+                        stroke_width: None,
+                        clips: active_clips,
                     });
                 }
             }
@@ -737,7 +1080,8 @@ fn emit_authored_layer_captured(
             crate::elements::LayerSlot::Added(slot),
             panel_path,
             decl_panel,
-        );
+        )
+        .with_domain_revision(Some(layer.id.clone()));
         if let Ok(mut guard) = op.drawn_collector.lock() {
             guard.push(crate::elements::drawn::DrawnEntry {
                 reference: layer_ref,
