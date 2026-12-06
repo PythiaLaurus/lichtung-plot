@@ -96,6 +96,17 @@ pub enum FontDiscovery {
     Undetermined,
 }
 
+impl FontDiscovery {
+    /// The portable name of this discovery result.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Found => "found",
+            Self::NotFound => "not_found",
+            Self::Undetermined => "undetermined",
+        }
+    }
+}
+
 /// Support summary of the confirmed logical variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FontSupport {
@@ -109,6 +120,18 @@ pub enum FontSupport {
     NotChecked,
 }
 
+impl FontSupport {
+    /// The portable name of this support result.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Partial => "partial",
+            Self::None => "none",
+            Self::NotChecked => "not_checked",
+        }
+    }
+}
+
 /// Actual native style of one logical font variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FontStyle {
@@ -118,6 +141,17 @@ pub enum FontStyle {
     Oblique,
     /// Italic style.
     Italic,
+}
+
+impl FontStyle {
+    /// The portable name of this native variant style.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Oblique => "oblique",
+            Self::Italic => "italic",
+        }
+    }
 }
 
 impl From<Style> for FontStyle {

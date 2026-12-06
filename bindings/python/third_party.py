@@ -157,6 +157,7 @@ def generate(project: Path, cargo_about: str) -> dict[str, bytes]:
         "Cargo.toml", "bindings/python/Cargo.toml",
         "crates/lichtung-plot/Cargo.toml", "crates/lichtung-plot-ndarray/Cargo.toml",
         "crates/lichtung-plot-polars/Cargo.toml",
+        "crates/lichtung-plot-cli/Cargo.toml",
     ]
     manifest_digest = digest(b"".join(
         name.encode() + b"\0" + (workspace / name).read_bytes()

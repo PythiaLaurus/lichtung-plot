@@ -5,7 +5,10 @@ The fixtures distinguish structural rejection from native reference/data checks.
 """
 
 import json
+import os
+import subprocess
 import sys
+import sysconfig
 import tempfile
 import tomllib
 from pathlib import Path
@@ -279,7 +282,7 @@ def succeeds(action):
     return True
 
 
-def verify(schema_path: Path):
+def verify(schema_path: Path, cli: Path):
     published = schema_path.read_text(encoding="utf-8")
     assert Recipe.schema() + "\n" == published
     schema = json.loads(published)
@@ -307,6 +310,9 @@ def verify(schema_path: Path):
             assert actual == structural, (name, actual, structural)
             assert succeeds(lambda: Recipe.read(path)) == readable, name
             assert succeeds(lambda: Recipe.read(path).check()) == checkable, name
+            result = subprocess.run([str(cli), "check", str(path)], capture_output=True)
+            assert (result.returncode == 0) == checkable, (name, result.stderr)
+            assert not result.stdout
         print(f"{len(fixtures)} shared native and JSON Schema fixtures passed")
         templates = 0
         for task in Recipe.template_tasks():
@@ -314,6 +320,11 @@ def verify(schema_path: Path):
             assert succeeds(lambda: Recipe.template(task)) == (len(modes) <= 1), task
             for mode in modes or [None]:
                 text = Recipe.template(task, input_mode=mode)
+                command = [str(cli), "template", task]
+                if mode is not None:
+                    command.extend(["--input-mode", mode])
+                result = subprocess.run(command, capture_output=True, check=True)
+                assert result.stdout.decode("utf-8") == text
                 assert validator.is_valid(tomllib.loads(text)), (task, mode)
                 path = root / "template.toml"
                 path.write_text(text, encoding="utf-8")
@@ -323,4 +334,6 @@ def verify(schema_path: Path):
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]))
+    name = "lichtung-plot.exe" if os.name == "nt" else "lichtung-plot"
+    cli = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(sysconfig.get_path("scripts")) / name
+    verify(Path(sys.argv[1]),cli)

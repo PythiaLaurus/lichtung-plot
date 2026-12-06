@@ -1,0 +1,25 @@
+[package]
+name = "lichtung-plot-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command-line tools for Lichtung Plot's native scientific renderer"
+readme = "README.md"
+publish.workspace = true
+
+[[bin]]
+name = "lichtung-plot"
+path = "src/main.rs"
+doc = false
+
+[dependencies]
+lichtung-plot.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -121,7 +121,8 @@ impl Format {
         }
     }
 
-    pub(crate) fn validate(&self) -> Result<()> {
+    /// Validate compatibility of the options with the chosen native device.
+    pub fn validate(&self) -> Result<()> {
         match self.encoding {
             Encoding::Svg if self.sizing.is_some() || self.compression.is_some() => Err(
                 Error::Data("PNG sizing and compression require Format::png()".into()),

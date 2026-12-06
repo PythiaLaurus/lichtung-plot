@@ -2,8 +2,8 @@
 
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::text::{
-    self as core, FontDiscovery, FontFamily, FontFamilyReport, FontScope, FontSourceIssue,
-    FontStack, FontStyle, FontSupport, FontVariantReport,
+    self as core, FontFamily, FontFamilyReport, FontScope, FontSourceIssue, FontStack,
+    FontVariantReport,
 };
 use pyo3::{
     exceptions::PyTypeError,
@@ -60,20 +60,11 @@ impl PyFontFamilyReport {
     }
     #[getter]
     fn discovery(&self) -> &'static str {
-        match self.native.discovery {
-            FontDiscovery::Found => "found",
-            FontDiscovery::NotFound => "not_found",
-            FontDiscovery::Undetermined => "undetermined",
-        }
+        self.native.discovery.as_str()
     }
     #[getter]
     fn support(&self) -> &'static str {
-        match self.native.support {
-            FontSupport::Full => "full",
-            FontSupport::Partial => "partial",
-            FontSupport::None => "none",
-            FontSupport::NotChecked => "not_checked",
-        }
+        self.native.support.as_str()
     }
     #[getter]
     fn variants(&self) -> Vec<PyFontVariantReport> {
@@ -103,11 +94,7 @@ impl PyFontFamilyReport {
 impl PyFontVariantReport {
     #[getter]
     fn style(&self) -> &'static str {
-        match self.native.style {
-            FontStyle::Normal => "normal",
-            FontStyle::Oblique => "oblique",
-            FontStyle::Italic => "italic",
-        }
+        self.native.style.as_str()
     }
     #[getter]
     fn weight(&self) -> u16 {

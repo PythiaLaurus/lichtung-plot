@@ -238,6 +238,76 @@ pad=0
 }
 
 #[test]
+fn layout_stream_uses_the_same_confirmed_prefix_and_respects_file_priority() {
+    use lichtung_plot::{errors::OperationEffect, Error};
+    use std::io::{self, Write};
+
+    struct ShortWriter(Vec<u8>);
+    impl Write for ShortWriter {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let count = (7 - self.0.len()).min(bytes.len());
+            if count == 0 {
+                return Err(io::Error::from_raw_os_error(28));
+            }
+            self.0.extend_from_slice(&bytes[..count]);
+            Ok(count)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            panic!("the native run must not flush the caller")
+        }
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("data.csv"), "x,y\n1,2\n2,3\n").unwrap();
+    let mut recipe = write_recipe(
+        folder.path(),
+        r#"
+recipe_version="0.3.0"
+[bindings]
+path="data.csv"
+[plot]
+kind="line"
+input.xy={x="x",y="y"}
+[output]
+action="layout"
+"#,
+    );
+    let mut short = ShortWriter(Vec::new());
+    let Error::Operation(failure) = recipe
+        .run_with(RunOptions::default().layout_writer(&mut short))
+        .unwrap_err()
+    else {
+        panic!("expected a stream prefix effect")
+    };
+    assert_eq!(
+        *failure.effect(),
+        OperationEffect::StreamPrefix {
+            confirmed_bytes: 7,
+            may_have_more: false
+        }
+    );
+    assert!(matches!(failure.cause(), Error::Io(error) if error.raw_os_error() == Some(28)));
+    let mut bytes = Vec::new();
+    let RunResult::Layout(report) = recipe
+        .run_with(RunOptions::default().layout_writer(&mut bytes))
+        .unwrap()
+    else {
+        panic!("native report")
+    };
+    assert_eq!(bytes, (report.to_json().unwrap() + "\n").as_bytes());
+    assert_eq!(short.0, bytes[..7]);
+    let file = folder.path().join("layout.json");
+    recipe
+        .set_output(OutputDeclaration::layout(Some(file.clone())))
+        .unwrap();
+    recipe
+        .run_with(RunOptions::default().layout_writer(&mut short))
+        .unwrap();
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+    assert_eq!(short.0, bytes[..7]);
+}
+
+#[test]
 fn published_device_and_region_declarations_are_admitted_before_inputs() {
     let folder = tempfile::tempdir().unwrap();
     let prefix = r#"

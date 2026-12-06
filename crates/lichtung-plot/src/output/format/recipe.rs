@@ -14,6 +14,14 @@ use super::{Encoding, Format, PngCompression, PngSizing};
 choice!(Encoding {Svg=>"svg",Png=>"png"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
+impl std::str::FromStr for PngCompression {
+    type Err = crate::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::decode(&Item::Value(value.into()), None)
+    }
+}
+
 const SIZING_FIELDS: &[grammar::Field] = &[
     grammar::custom("sizing", false, |_| grammar::literal("source")),
     grammar::optional::<f64>("dpi"),

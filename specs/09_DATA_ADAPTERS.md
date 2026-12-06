@@ -1006,3 +1006,36 @@ tasks and modes, including standalone Theme, Canvas, fillable Canvas
 layout, visual styles, compositions and placements. A template is text;
 reading it still uses a real local file, and checking it requires the
 marked selections and adopted sources to be supplied.
+
+### Shared Command-Line Interface
+
+`lichtung-plot-cli` provides the executable `lichtung-plot`. The ordinary
+Python wheel installs the same native command implementation through its
+console entry point. Core-only consumers do not depend on the CLI or either
+adapter.
+
+| Command | Contract |
+| --- | --- |
+| `fonts list [--json]` | Copyable discovered family selections, one per line or the equivalent JSON string array. |
+| `fonts check FAMILY... [--json]` / `fonts check --all [--json]` | Actual native family/variant/source reports in request order, or all discovered families. A valid report succeeds even for missing, partial, unavailable or undetermined families. |
+| `composite BASE --overlay FILE … -o OUT` | Ordered local SVG/PNG overlays, with each geometry and fitting request belonging to its preceding overlay. |
+| `run FILE [--action image\|layout] [-o PATH]` | Execute one explicit native action and optional call-local destination override. Layout without a dedicated destination writes the same indented report JSON to stdout. |
+| `template TASK [--input-mode MODE] [-o FILE]` | Generate the native commented template; output defaults to stdout. |
+| `check FILE` | Validate the actual declaration and adopted inputs; do not draw or produce a measured layout. |
+
+Composition accepts exactly one `--at X Y` or
+`--box LEFT TOP WIDTH HEIGHT` per overlay. Point placement admits its own
+`--anchor`, `--overlay-width` and `--overlay-height`; box placement admits
+`--fit` and `--position`. `--image-rendering` selects the actual sampling
+request for an image. Coordinates are CSS pixels relative to the original
+base. `--expand-canvas` enlarges the completed viewport for actual visible
+ink. The destination suffix selects SVG or PNG. SVG accepts
+`--preserve-text`; PNG accepts at most one of `--dpi`, `--scale`,
+`--output-width` or `--output-height` and optional `--png-compression`.
+Without a sampling option, a flat composite uses source-size PNG sampling.
+Incompatible or unowned options fail explicitly.
+
+All commands report actual failures to stderr with a nonzero exit status.
+Recipe input I/O failures retain the actual local path, consuming declaration
+context and original OS error; Python preserves its OSError classification,
+errno and filename. Image publication uses the common atomic native terminal.

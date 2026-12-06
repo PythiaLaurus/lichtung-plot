@@ -1,6 +1,9 @@
 //! Explicit document execution and publication settings.
 
-use std::path::{Path, PathBuf};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 use toml_edit::{Item, TableLike, Value};
 
@@ -55,6 +58,7 @@ pub struct RunOptions<'a> {
     bindings: Option<&'a Bindings<'a>>,
     action: Option<RunAction>,
     output: Option<PathBuf>,
+    layout_writer: Option<&'a mut dyn Write>,
 }
 
 impl<'a> RunOptions<'a> {
@@ -73,6 +77,13 @@ impl<'a> RunOptions<'a> {
     /// Override just the selected action's destination, relative to the caller.
     pub fn output(mut self, path: impl Into<PathBuf>) -> Self {
         self.output = Some(path.into());
+        self
+    }
+
+    /// Write the native layout JSON to this stream if the layout action has no
+    /// declared or call-local file destination. Image actions do not use it.
+    pub fn layout_writer(mut self, writer: &'a mut dyn Write) -> Self {
+        self.layout_writer = Some(writer);
         self
     }
 }
@@ -318,11 +329,15 @@ impl Recipe {
         match action {
             RunAction::Layout => {
                 let report = self.layout_source(bindings)?.recipe_layout_report()?;
-                if let Some(path) = destination {
+                if destination.is_some() || options.layout_writer.is_some() {
                     operation::phase(crate::errors::OperationPhase::Write)?;
                     let mut json = report.to_json()?;
                     json.push('\n');
-                    crate::orchestrator::write_atomic(&path, json.as_bytes())?;
+                    if let Some(path) = destination {
+                        crate::orchestrator::write_atomic(&path, json.as_bytes())?;
+                    } else if let Some(writer) = options.layout_writer {
+                        crate::output::write_stream(writer, json.as_bytes())?;
+                    }
                 }
                 Ok(RunResult::Layout(report))
             }

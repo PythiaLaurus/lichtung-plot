@@ -21,6 +21,9 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.scripts]
+lichtung-plot = "lichtung_plot._cli:main"
+
 [project.urls]
 Repository = "https://github.com/PythiaLaurus/lichtung-plot"
 Documentation = "https://github.com/PythiaLaurus/lichtung-plot/tree/main/docs"

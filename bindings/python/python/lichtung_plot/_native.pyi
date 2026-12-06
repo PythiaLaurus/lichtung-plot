@@ -17,6 +17,8 @@ from .text import FontDiscovery, FontStyle, FontSupport
 from .plots import PlotKind
 from .stats import StatField, ScientificResult, Kernel, FitResponse
 
+def _cli_main(arguments: list[str]) -> int: ...
+
 __all__: list[str] = [
     "CancelToken",
     "Diagnostic",

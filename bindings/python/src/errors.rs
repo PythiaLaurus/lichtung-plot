@@ -11,7 +11,7 @@ use lichtung_plot::{
     Error,
 };
 use pyo3::{
-    exceptions::{PyIndexError, PyKeyError, PyTypeError},
+    exceptions::{PyIndexError, PyKeyError, PyOSError, PyTypeError},
     prelude::*,
     types::PyTuple,
 };
@@ -467,18 +467,30 @@ pub(crate) fn into_python_error(error: Error) -> PyErr {
 fn error_object(py: Python<'_>, error: Error) -> PyResult<PyErr> {
     match error {
         Error::Io(error) => {
-            if error
-                .get_ref()
-                .is_some_and(<dyn std::error::Error + Send + Sync>::is::<PyErr>)
-            {
-                Ok(*error
-                    .into_inner()
-                    .expect("checked Python I/O cause")
-                    .downcast::<PyErr>()
-                    .expect("checked Python error"))
+            if let Some(code) = error.raw_os_error() {
+                // Python derives the appropriate OSError subclass from errno
+                // (or from the original Win32 error code on Windows).
+                #[cfg(not(windows))]
+                let exception = PyOSError::new_err((code, error.to_string()));
+                #[cfg(windows)]
+                let exception =
+                    PyOSError::new_err((0, error.to_string(), Option::<String>::None, code));
+                Ok(exception)
             } else {
+                // PyO3 retains a wrapped original Python exception unchanged.
                 Ok(error.into())
             }
+        }
+        Error::InputIo {
+            context,
+            path,
+            source,
+        } => {
+            let error = error_object(py, Error::Io(source))?;
+            let instance = error.value(py);
+            instance.setattr("filename", path)?;
+            instance.setattr("recipe_context", context)?;
+            Ok(error)
         }
         Error::Data(diagnostic) => diagnostic_error(py, diagnostic, true),
         Error::Render(diagnostic) => diagnostic_error(py, diagnostic, false),

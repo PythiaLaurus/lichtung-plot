@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 lichtung-plot.workspace = true
+lichtung-plot-cli.workspace = true
 lichtung-plot-ndarray.workspace = true
 lichtung-plot-polars.workspace = true
 ndarray.workspace = true

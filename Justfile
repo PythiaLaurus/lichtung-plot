@@ -42,9 +42,13 @@ recipe-schema-check:
 recipe-schema-fixtures:
     "{{python}}" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.3.0.schema.json
 
-# Verify renderer/adapter packages, excluding the workspace-local Book command.
+# Verify renderer, adapter and shared command packages, excluding the Book helper.
 package:
-    cargo package --locked --offline -p lichtung-plot -p lichtung-plot-ndarray -p lichtung-plot-polars --allow-dirty
+    cargo package --locked --offline -p lichtung-plot -p lichtung-plot-ndarray -p lichtung-plot-polars -p lichtung-plot-cli --allow-dirty
+
+# Exercise the shared native command implementation.
+test-cli:
+    cargo test --locked --offline -p lichtung-plot-cli --test commands
 
 # Exercise native atomic-output contracts, including target-specific handle rules.
 test-output:

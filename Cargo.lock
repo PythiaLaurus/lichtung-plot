@@ -1026,6 +1026,17 @@ name = "lichtung-plot-book"
 version = "0.0.0"
 
 [[package]]
+name = "lichtung-plot-cli"
+version = "0.2.0"
+dependencies = [
+ "lichtung-plot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "lichtung-plot-ndarray"
 version = "0.2.0"
 dependencies = [
@@ -1048,6 +1059,7 @@ name = "lichtung-plot-python"
 version = "0.2.0"
 dependencies = [
  "lichtung-plot",
+ "lichtung-plot-cli",
  "lichtung-plot-ndarray",
  "lichtung-plot-polars",
  "ndarray",

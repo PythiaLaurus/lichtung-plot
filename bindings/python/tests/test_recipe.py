@@ -40,6 +40,24 @@ def test_native_template_uses_explicit_modes_and_marks_fillable_roles(tmp_path):
     assert all(not slot.is_filled for slot in canvas.slots())
 
 
+def test_adopted_recipe_io_error_retains_original_errno_and_actual_path(tmp_path):
+    import errno
+    from pathlib import Path
+
+    recipe_path = tmp_path / "input.toml"
+    recipe_path.write_text(
+        'recipe_version="0.3.0"\n[bindings.data]\npath="missing.csv"\n'
+        '[plot]\nkind="line"\ninput.xy={binding="data",x="day",y="mean"}\n',
+        encoding="utf-8",
+    )
+    recipe = Recipe.read(recipe_path)
+    with pytest.raises(FileNotFoundError) as failure:
+        recipe.check()
+    assert failure.value.errno == errno.ENOENT
+    assert Path(failure.value.filename) == tmp_path / "missing.csv"
+    assert "plot.input.xy.x" in failure.value.recipe_context
+
+
 def test_theme_recipe_owns_complete_native_values_and_ignores_context(tmp_path):
     base = Theme.nature()
     title = base.typography.root.title.copy_with(

@@ -9,6 +9,17 @@ pub enum Error {
     /// Filesystem input or output failed.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+    /// An adopted local input failed, retaining its actual path and OS cause.
+    #[error("{context}: I/O error at {}: {source}", path.display())]
+    InputIo {
+        /// Actual declaration context, when known.
+        context: String,
+        /// Local input path.
+        path: std::path::PathBuf,
+        /// Original I/O error, including its OS error number.
+        #[source]
+        source: std::io::Error,
+    },
     /// Input data or a data-bound visual option is invalid.
     #[error("data error: {0}")]
     Data(Diagnostic),
@@ -28,9 +39,29 @@ impl Error {
         match self {
             Self::Data(diagnostic) => Self::Data(diagnostic.with_prefix(prefix)),
             Self::Render(diagnostic) => Self::Render(diagnostic.with_prefix(prefix)),
+            Self::InputIo {
+                context,
+                path,
+                source,
+            } => Self::InputIo {
+                context: format!("{prefix}: {context}"),
+                path,
+                source,
+            },
             // The original OS error, cancellation and external effect retain
             // their own identity and error chain.
             other => other,
+        }
+    }
+
+    pub(crate) fn with_input_path(self, path: &std::path::Path) -> Self {
+        match self {
+            Self::Io(source) => Self::InputIo {
+                context: "reading local input".to_owned(),
+                path: path.to_owned(),
+                source,
+            },
+            other => other.with_prefix(&path.display().to_string()),
         }
     }
 

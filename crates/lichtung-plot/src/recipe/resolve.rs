@@ -305,41 +305,49 @@ impl<'a> Resolver<'a> {
                 break value.clone();
             }
             let definition = self.definitions.get(current)?;
-            let object =
-                if let Some(input) = self.inputs.get(&RawKey::from(current)) {
-                    input
-                } else {
-                    let source = definition
-                        .ok_or_else(|| invalid(format!("binding {current:?} requires an input")))?;
-                    match &source.source {
-                        Source::File(file) => match content {
-                            Some(super::declaration::BindingValueType::Asset) => {
-                                if file.format.is_some()
-                                    || file.delimiter.is_some()
-                                    || file.encoding.is_some()
-                                    || file.has_header.is_some()
-                                    || !file.schema.is_empty()
-                                    || !file.key_map.is_empty()
-                                    || file.null_values != super::source::NullValues::None
-                                {
-                                    return Err(invalid(
-                                        "an image asset does not use tabular reading options",
-                                    ));
-                                }
-                                BindingObject::content(self.asset_path(&file.path)?.into())
+            let object = if let Some(input) = self.inputs.get(&RawKey::from(current)) {
+                input
+            } else {
+                let source = definition
+                    .ok_or_else(|| invalid(format!("binding {current:?} requires an input")))?;
+                match &source.source {
+                    Source::File(file) => match content {
+                        Some(super::declaration::BindingValueType::Asset) => {
+                            if file.format.is_some()
+                                || file.delimiter.is_some()
+                                || file.encoding.is_some()
+                                || file.has_header.is_some()
+                                || !file.schema.is_empty()
+                                || !file.key_map.is_empty()
+                                || file.null_values != super::source::NullValues::None
+                            {
+                                return Err(invalid(
+                                    "an image asset does not use tabular reading options",
+                                ));
                             }
-                            Some(_) => return Err(invalid(
-                                "native and frozen content require an actual in-memory snapshot",
-                            )),
-                            None => readers::read(file, self.base)?,
-                        },
-                        Source::Reference { name, selector } => {
-                            chain.push((current, selector));
-                            current = name;
-                            continue;
+                            BindingObject::content(
+                                self.asset_path(&file.path)
+                                    .map_err(|error| {
+                                        error.with_prefix(&format!("bindings.{current}"))
+                                    })?
+                                    .into(),
+                            )
                         }
+                        Some(_) => {
+                            return Err(invalid(
+                                "native and frozen content require an actual in-memory snapshot",
+                            ))
+                        }
+                        None => readers::read(file, self.base)
+                            .map_err(|error| error.with_prefix(&format!("bindings.{current}")))?,
+                    },
+                    Source::Reference { name, selector } => {
+                        chain.push((current, selector));
+                        current = name;
+                        continue;
                     }
-                };
+                }
+            };
             let resolved = (object, DataSourceRef::capture());
             self.cache.insert(current.to_owned(), resolved.clone());
             break resolved;
@@ -354,7 +362,8 @@ impl<'a> Resolver<'a> {
 
     pub(crate) fn asset_path(&self, path: &Path) -> Result<crate::composition::ImageAsset> {
         let path = super::source::expand_path(path, self.base)?;
-        crate::composition::ImageAsset::from_path(path)
+        crate::composition::ImageAsset::from_path(&path)
+            .map_err(|error| error.with_input_path(&path))
     }
 
     pub(crate) fn content(

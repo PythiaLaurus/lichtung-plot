@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import configparser
 import csv
 from email.parser import BytesParser
 from email.policy import default
@@ -93,6 +94,7 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
             "Cargo.toml", "bindings/python/Cargo.toml",
             "crates/lichtung-plot/Cargo.toml", "crates/lichtung-plot-ndarray/Cargo.toml",
             "crates/lichtung-plot-polars/Cargo.toml",
+            "crates/lichtung-plot-cli/Cargo.toml",
         ]
         manifest_digest = hashlib.sha256(b"".join(
             name.encode() + b"\0" + (workspace / name).read_bytes()
@@ -118,6 +120,10 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
         tags = BytesParser(policy=default).parsebytes(files[f"{info_root}/WHEEL"])
         require(tags.get_all("Tag") == [f"cp310-abi3-{platform}"], "unexpected wheel tag")
         require(tags["Root-Is-Purelib"] == "false", "native wheel marked as pure Python")
+        entry_points = configparser.ConfigParser(interpolation=None)
+        entry_points.read_string(files[f"{info_root}/entry_points.txt"].decode())
+        require(dict(entry_points["console_scripts"]) == config["scripts"],
+                "installed command entry point differs from project declaration")
         records = list(csv.reader(StringIO(files[f"{info_root}/RECORD"].decode())))
         require(len(records) == len(files), "wheel RECORD membership differs")
         require({row[0] for row in records} == files.keys(), "wheel RECORD names differ")
@@ -144,7 +150,8 @@ def inspect(path: Path, project: Path, platform: str) -> dict:
         require(all(name.startswith(prefix) for name in files), "unexpected sdist root")
         files = {name.removeprefix(prefix): data for name, data in files.items()}
         metadata_name, license_prefix, package_prefix = "PKG-INFO", "", "python/lichtung_plot/"
-        for name in ("Cargo.toml", "Cargo.lock", "bindings/python/Cargo.toml", "_build_backend.py"):
+        for name in ("Cargo.toml", "Cargo.lock", "bindings/python/Cargo.toml",
+                     "crates/lichtung-plot-cli/Cargo.toml", "_build_backend.py"):
             require(name in files, f"missing source input: {name}")
     info = BytesParser(policy=default).parsebytes(files[metadata_name])
     for key, expected in (

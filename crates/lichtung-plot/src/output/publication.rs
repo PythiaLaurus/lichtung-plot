@@ -80,15 +80,19 @@ fn save(
     format: &Format,
     options: &OperationOptions,
 ) -> Result<Output> {
-    operation::run(options, || save_inner(source, path.as_ref(), format))
+    operation::run(options, || save_inner(source, path, format))
 }
 
-pub(crate) fn save_inner(source: &impl Source, path: &Path, format: &Format) -> Result<Output> {
+pub(crate) fn save_inner(
+    source: &impl Source,
+    path: impl AsRef<Path>,
+    format: &Format,
+) -> Result<Output> {
     format.validate()?;
     let output = source.frozen()?;
     let bytes = encode(&output, format, source.png_default())?;
     operation::checkpoint()?;
-    let path = operation::external(|| complete_suffix(path, format.suffix()))?;
+    let path = operation::external(|| complete_suffix(path.as_ref(), format.suffix()))?;
     crate::orchestrator::write_atomic(&path, &bytes)?;
     Ok(output)
 }
@@ -122,7 +126,7 @@ fn stream_failure(cause: Error, confirmed: usize, uncertain: bool) -> Error {
     )))
 }
 
-fn write_stream(writer: &mut dyn Write, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_stream(writer: &mut dyn Write, bytes: &[u8]) -> Result<()> {
     const CHUNK_BYTES: usize = 64 * 1024;
     let mut confirmed = 0;
     while confirmed < bytes.len() {

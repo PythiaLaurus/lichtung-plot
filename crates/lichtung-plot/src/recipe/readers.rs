@@ -16,6 +16,10 @@ use super::{
 
 pub(super) fn read<'a>(file: &FileSource, base: &Path) -> Result<BindingObject<'a>> {
     let path = expand_path(&file.path, base)?;
+    read_path(file, &path).map_err(|error| error.with_input_path(&path))
+}
+
+fn read_path<'a>(file: &FileSource, path: &Path) -> Result<BindingObject<'a>> {
     let format = file
         .format
         .as_deref()
@@ -33,13 +37,14 @@ pub(super) fn read<'a>(file: &FileSource, base: &Path) -> Result<BindingObject<'
         return Err(invalid("text reading options require CSV or TSV"));
     }
     let value = match format.as_str() {
-        "csv" | "tsv" => text::csv(&path, file, format == "tsv"),
-        "json" => text::json(&path),
-        "npy" => numpy::npy(std::io::BufReader::new(std::fs::File::open(&path)?)),
-        "npz" => numpy::npz(&path),
-        "parquet" => parquet::read(&path),
+        "csv" | "tsv" => text::csv(path, file, format == "tsv"),
+        "json" => text::json(path),
+        "npy" => std::fs::File::open(path)
+            .map_err(crate::Error::from)
+            .and_then(|file| numpy::npy(std::io::BufReader::new(file))),
+        "npz" => numpy::npz(path),
+        "parquet" => parquet::read(path),
         _ => Err(invalid(format!("unknown local data format {format:?}"))),
-    }
-    .map_err(|error| error.with_prefix(&format!("{}", path.display())))?;
+    }?;
     value.map_keys(&file.key_map)
 }

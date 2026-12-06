@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lichtung-plot", "crates/lichtung-plot-ndarray", "crates/lichtung-plot-polars", "bindings/python", "docs/book-helper"]
+members = ["crates/lichtung-plot", "crates/lichtung-plot-ndarray", "crates/lichtung-plot-polars", "crates/lichtung-plot-cli", "bindings/python", "docs/book-helper"]
 default-members = ["crates/lichtung-plot"]
 resolver = "2"
 
@@ -16,6 +16,7 @@ publish = ["crates-io"]
 lichtung-plot = { path = "crates/lichtung-plot", version = "0.2.0" }
 lichtung-plot-ndarray = { path = "crates/lichtung-plot-ndarray", version = "0.2.0" }
 lichtung-plot-polars = { path = "crates/lichtung-plot-polars", version = "0.2.0" }
+lichtung-plot-cli = { path = "crates/lichtung-plot-cli", version = "0.2.0" }
 ndarray = { version = "=0.17.2", default-features = false, features = ["std"] }
 numpy = { version = "=0.29.0", default-features = false }
 pyo3 = { version = "=0.29.2", features = ["abi3-py310"] }
