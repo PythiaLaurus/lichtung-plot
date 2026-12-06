@@ -81,9 +81,12 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (Cap::TextAnnotation, &["panel_text_annotations"]),
         (Cap::PointOutline, &["point_outline_visible"]),
         (Cap::Legend, &["legend", "legend_composition"]),
-        (Cap::PointAlpha, &["point_alpha"]),
-        (Cap::LineAlpha, &["line_alpha"]),
-        (Cap::FillAlpha, &["fill_alpha"]),
+        (
+            Cap::PointAlpha,
+            &["point_alpha", "point_alpha_label_format"],
+        ),
+        (Cap::LineAlpha, &["line_alpha", "line_alpha_label_format"]),
+        (Cap::FillAlpha, &["fill_alpha", "fill_alpha_label_format"]),
         (Cap::RawOverlay, &["raw_overlay"]),
         (Cap::Facet, &["facet"]),
     ]

@@ -1005,6 +1005,10 @@ def _apply_alpha(
 class _PointAlpha(_Handle):
     __slots__ = ()
 
+    def point_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+        self._owner.point_alpha_label_format(format)
+        return self
+
     @overload
     def point_alpha(self: _H, input: _AlphaInput | Wide[_AlphaInput] | Alpha | AlphaValues | None) -> _H: ...
 
@@ -1070,6 +1074,10 @@ class _PointAlpha(_Handle):
 class _LineAlpha(_Handle):
     __slots__ = ()
 
+    def line_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+        self._owner.line_alpha_label_format(format)
+        return self
+
     @overload
     def line_alpha(self: _H, input: _AlphaInput | Wide[_AlphaInput] | Alpha | AlphaValues | None) -> _H: ...
 
@@ -1134,6 +1142,10 @@ class _LineAlpha(_Handle):
 
 class _FillAlpha(_Handle):
     __slots__ = ()
+
+    def fill_alpha_label_format(self: _H, format: NumericFormat | None) -> _H:
+        self._owner.fill_alpha_label_format(format)
+        return self
 
     @overload
     def fill_alpha(self: _H, input: _AlphaInput | Wide[_AlphaInput] | Alpha | AlphaValues | None) -> _H: ...

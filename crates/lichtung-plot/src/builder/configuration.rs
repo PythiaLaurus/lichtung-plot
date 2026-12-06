@@ -63,9 +63,38 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
+            Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
         };
         *slot = format.map(std::sync::Arc::new);
         self
+    }
+
+    /// Format the original values or boundaries of numeric point-alpha mappings.
+    /// None restores automatic guide presentation. The mapping is not evaluated again.
+    #[must_use]
+    pub fn point_alpha_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self
+    where
+        K: crate::kind::PointAlpha,
+    {
+        self.with_numeric_format(NumericTarget::POINT_ALPHA_LABEL, format.into())
+    }
+
+    /// Format the original values or boundaries of numeric line-alpha mappings.
+    #[must_use]
+    pub fn line_alpha_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self
+    where
+        K: crate::kind::LineAlpha,
+    {
+        self.with_numeric_format(NumericTarget::LINE_ALPHA_LABEL, format.into())
+    }
+
+    /// Format the original values or boundaries of numeric fill-alpha mappings.
+    #[must_use]
+    pub fn fill_alpha_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self
+    where
+        K: crate::kind::FillAlpha,
+    {
+        self.with_numeric_format(NumericTarget::FILL_ALPHA_LABEL, format.into())
     }
 
     /// Set original source-row identities aligned one-to-one with the chart data.

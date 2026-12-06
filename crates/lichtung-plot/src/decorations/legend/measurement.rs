@@ -59,6 +59,7 @@ struct SectionIntrinsics {
     entries: Vec<EntryIntrinsics>,
     preferred_column: i64,
     color_width: Option<ExactLength>,
+    explanation: Option<(ExactLength, ExactLength)>,
 }
 
 fn guide_intrinsics(
@@ -134,6 +135,23 @@ fn guide_intrinsics(
             }
             GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => None,
         };
+        let explanation = section
+            .symbol_explanation()
+            .map(|text| {
+                let (minimum, preferred) = fit::intrinsic_widths(
+                    theme,
+                    text.as_str(),
+                    text.appearance(
+                        theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
+                    ),
+                    "legend numeric explanation",
+                )?;
+                Ok::<_, Error>((
+                    ExactLength::pixels(minimum)?,
+                    ExactLength::pixels(preferred.max(minimum))?,
+                ))
+            })
+            .transpose()?;
         sections.push(SectionIntrinsics {
             title_minimum: LayoutScalar::from_css_pixels(minimum, SpatialRounding::Ceil)?.quanta(),
             title_preferred: LayoutScalar::from_css_pixels(natural, SpatialRounding::Ceil)?
@@ -141,6 +159,7 @@ fn guide_intrinsics(
             entries,
             preferred_column,
             color_width,
+            explanation,
         });
     }
     Ok(sections)
@@ -188,6 +207,8 @@ struct MeasuredSection {
     title_occupancy: ExactLength,
     entries: Vec<MeasuredEntry>,
     color: Option<ColorSection>,
+    explanation: Option<crate::numeric::slot::ExplanationPlan>,
+    explanation_height: ExactLength,
 }
 
 struct ColorSection {
@@ -197,6 +218,24 @@ struct ColorSection {
 }
 
 impl MeasuredSection {
+    fn place_explanation(
+        &mut self,
+        top: &ExactLength,
+        body: &ExactLength,
+        metrics: &LegendMetrics,
+    ) -> Result<Option<crate::render::backend::PlacedText>, Error> {
+        self.explanation
+            .take()
+            .map(|plan| {
+                let position = top
+                    .add_length(&self.title_occupancy)
+                    .add_length(body)
+                    .add_length(&metrics.exact.row_gap);
+                Ok(plan.at(0.0, -pixels(hard(&position)?)))
+            })
+            .transpose()
+    }
+
     fn assigned_color(
         &mut self,
         assignment: &Assignment,
@@ -238,6 +277,7 @@ impl MeasuredSection {
         let mut maximum = 0;
         let mut preferred = self
             .title_occupancy
+            .add_length(&self.explanation_height)
             .add_length(&metrics.exact.row_gap.times(count_gaps(self.entries.len())?));
         for entry in &self.entries {
             let height = entry.height()?;
@@ -246,7 +286,12 @@ impl MeasuredSection {
         }
         let preferred = hard(&preferred)?;
         Ok(TrackSpec {
-            min: hard(&self.title_occupancy.add_length(&length(maximum)?))?,
+            min: hard(
+                &self
+                    .title_occupancy
+                    .add_length(&length(maximum)?)
+                    .add_length(&self.explanation_height),
+            )?,
             preferred,
             max: Some(preferred),
             flexible: true,
@@ -505,6 +550,24 @@ fn measure_section(
         entry.descent = descent.max(intrinsic.descent);
         entry.block = TextBlock::from_resolved(text);
     }
+    let explanation = section
+        .symbol_explanation()
+        .map(|text| {
+            crate::numeric::slot::ExplanationPlan::measure(
+                text,
+                theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
+                pixels(inner_width),
+                crate::text::TextAlignment::Start,
+                theme,
+                scope,
+            )
+        })
+        .transpose()?;
+    let explanation_height = if let Some(plan) = &explanation {
+        metrics.exact.row_gap.add_pixels(plan.height)?
+    } else {
+        length(0)?
+    };
     Ok(MeasuredSection {
         title_gap,
         title_width: ExactLength::pixels(title.occupied_size().0.max(title.fit_width()))?,
@@ -512,6 +575,8 @@ fn measure_section(
         title_ascent,
         title_occupancy,
         entries,
+        explanation,
+        explanation_height,
         color: match &section.body {
             GuideSectionBody::Symbols(_) | GuideSectionBody::Alpha(_) => None,
             GuideSectionBody::ContinuousColor(descriptor) => Some(ColorSection {
@@ -632,8 +697,14 @@ fn stack_sections(
                 None,
             )
         };
-        let occupied = section.title_occupancy.add_length(&flow.height);
-        let section_width = if section.title_width.compare(&flow.width) == Ordering::Greater {
+        let explanation = section.place_explanation(&top, &flow.height, metrics)?;
+        let occupied = section
+            .title_occupancy
+            .add_length(&flow.height)
+            .add_length(&section.explanation_height);
+        let section_width = if explanation.is_some() {
+            length(assignment.inner_width)?
+        } else if section.title_width.compare(&flow.width) == Ordering::Greater {
             section.title_width
         } else {
             flow.width
@@ -665,6 +736,7 @@ fn stack_sections(
                 .round(SpatialRounding::NearestEven)?
                 .quanta(),
             color,
+            symbol_explanation: explanation,
         });
         top = top.add_length(&occupied);
     }
@@ -833,6 +905,7 @@ pub(super) fn width_requirements(
         title = title.max(section.title_minimum);
         for candidate in std::iter::once(length(section.title_minimum)?)
             .chain(section.color_width)
+            .chain(section.explanation.map(|(minimum, _)| minimum))
             .chain(section.entries.into_iter().map(|entry| entry.minimum))
         {
             if minimum.compare(&candidate).is_lt() {
@@ -862,6 +935,7 @@ fn preferred_content_width(intrinsics: &[SectionIntrinsics]) -> Result<ExactLeng
         for candidate in std::iter::once(&title)
             .chain(symbols.as_ref())
             .chain(section.color_width.as_ref())
+            .chain(section.explanation.as_ref().map(|(_, preferred)| preferred))
         {
             if preferred.compare(candidate).is_lt() {
                 preferred = candidate.times(1);

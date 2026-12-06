@@ -9,6 +9,11 @@
   format slots; clearing with None restores the role's native default.
 - Configure Heatmap cell-value and Coefficient estimate-label visibility
   independently of their numeric format. A hidden label retains its override.
+- Configure numeric guide formatting independently for point, line, and fill
+  opacity channels via `point_alpha_label_format`, `line_alpha_label_format`,
+  `fill_alpha_label_format`, and matching `NumericTarget` variants, including
+  shared-guide policy equality, measured explanations, and portable recipe/style
+  round-trips.
 
 ### Breaking changes
 

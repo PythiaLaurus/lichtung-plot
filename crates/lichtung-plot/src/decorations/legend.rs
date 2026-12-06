@@ -571,6 +571,7 @@ struct SectionLayout {
     entries: Vec<LegendSlot>,
     body_top: i64,
     color: Option<continuous::MeasuredColorBody>,
+    symbol_explanation: Option<crate::render::backend::PlacedText>,
 }
 
 pub(crate) struct GuideWidths {
@@ -808,6 +809,11 @@ impl Legend {
                 round.observe_number(measurement::pixels(layout.body_top))?;
                 color.observe_feedback(round)?;
             }
+            round.observe_count(usize::from(layout.symbol_explanation.is_some()))?;
+            if let Some(explanation) = &layout.symbol_explanation {
+                round.observe_text(&explanation.plan)?;
+                round.observe_placement(explanation.placement)?;
+            }
         }
         Ok(())
     }
@@ -900,6 +906,9 @@ impl Legend {
                 .len()
                 .checked_add(1)
                 .and_then(|count| count.checked_add(usize::from(color.missing.is_some()) * 2))
+                .and_then(|count| {
+                    count.checked_add(usize::from(color.numeric.explanation.is_some()))
+                })
                 .ok_or_else(|| Error::Render("legend call count overflow".into()))
         })?;
         let count = [
@@ -914,6 +923,15 @@ impl Legend {
         .try_fold(0_u64, u64::checked_add)
         .and_then(|count| usize::try_from(count).ok())
         .and_then(|count| count.checked_add(color_calls))
+        .and_then(|count| {
+            count.checked_add(
+                self.layout
+                    .sections
+                    .iter()
+                    .filter(|section| section.symbol_explanation.is_some())
+                    .count(),
+            )
+        })
         .ok_or_else(|| Error::Render("legend call count overflow".into()))?;
         let mut calls = Vec::new();
         crate::data::source::reserve_source(&mut calls, count)?;
@@ -979,6 +997,13 @@ impl Legend {
             }
             if let Some(color) = &layout.color {
                 color.visit_calls(x, y - measurement::pixels(layout.body_top), &mut emit)?;
+            }
+            if let Some(explanation) = &layout.symbol_explanation {
+                let mut text = explanation.clone();
+                text.placement.position.x += x;
+                text.placement.position.y += y;
+                text.plan = text.plan.translate_paint_region(x, y);
+                emit(LegendCall::Text(text))?;
             }
         }
 

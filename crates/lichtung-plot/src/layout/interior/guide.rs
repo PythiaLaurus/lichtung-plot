@@ -516,7 +516,19 @@ pub(crate) fn prepare_guide_contribution(
             &scope.address,
             keys,
             continuous,
-            alpha.sections(&policy.labels)?,
+            alpha.sections(
+                &policy.labels,
+                source,
+                crate::numeric::source::NumericBinding {
+                    operation,
+                    owner: &scope.numeric_owner,
+                    plot_id: Some(&scope.id),
+                },
+                policy.discrete_guide_use
+                    == crate::decorations::legend::discrete::scoped::GuideUse::SharedSuppressed
+                    || (source.has_facets()
+                        && !matches!(source.kind(), PlotKind::Heatmap | PlotKind::Beeswarm)),
+            )?,
         )?
     };
     Ok(GuideContribution { descriptor, alpha })
@@ -579,6 +591,11 @@ pub(crate) fn prepare_discrete_guides(
             &order,
             "prepared discrete guide",
         )?
+    };
+    let root = if facet_cells {
+        PreparedGuide::finalize_shared_alpha(root, resources)?
+    } else {
+        root
     };
     for (registered, guide) in registered.iter_mut().zip(panels) {
         registered.guide = Some(guide);

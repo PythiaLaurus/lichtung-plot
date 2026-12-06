@@ -13,7 +13,7 @@ mod materialize;
 
 pub use encoding::AlphaEncoding;
 pub(crate) use encoding::{AlphaUnitKind, PreparedAlpha, ResolvedAlpha};
-pub(crate) use guide::AlphaExampleKey;
+pub(crate) use guide::{threshold_labels, AlphaExampleKey};
 
 pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
     if !(0.0..=1.0).contains(&value) {
@@ -32,7 +32,7 @@ pub(crate) fn validated_alpha(value: f64) -> Result<f64> {
     Ok(if value == 0.0 { 0.0 } else { value })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum AlphaTarget {
     Point,
     Line,

@@ -36,6 +36,7 @@ pub(super) struct SharedPayload {
     pub(super) domain_revisions:
         std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
     pub(super) alpha: crate::alpha::AlphaInputs,
+    pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
     pub(super) source_rows: Option<SourceRows>,
     pub(super) series: Option<CategoryValues>,
     pub(super) hue: Option<CategoryValues>,
@@ -109,6 +110,7 @@ impl PlotDescription {
                 binding_revisions: std::collections::HashMap::new(),
                 domain_revisions: std::collections::HashMap::new(),
                 alpha: crate::alpha::AlphaInputs::default(),
+                alpha_label_formats: [None, None, None],
                 source_rows: None,
                 series: None,
                 hue: None,

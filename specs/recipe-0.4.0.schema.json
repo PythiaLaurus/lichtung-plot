@@ -8697,6 +8697,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -8981,6 +8983,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -9293,6 +9296,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -9514,6 +9518,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -9735,6 +9740,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -10229,6 +10235,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -10465,6 +10472,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -10691,6 +10699,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "histogram_composite",
@@ -10907,6 +10916,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -11141,6 +11151,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -11354,6 +11365,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -11563,6 +11575,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "categorical_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -11764,6 +11778,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -12003,6 +12018,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -12246,6 +12262,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -12442,6 +12460,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "histogram_composite",
@@ -13716,6 +13736,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -13952,6 +13973,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -14105,6 +14127,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -14324,6 +14348,8 @@
                         "estimate_label_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -14655,6 +14681,9 @@
         "fill_alpha": {
           "$ref": "#/$defs/AlphaDeclaration"
         },
+        "fill_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
         "group": {
           "$ref": "#/$defs/CategoryReference"
         },
@@ -14735,6 +14764,9 @@
         "line_alpha": {
           "$ref": "#/$defs/AlphaDeclaration"
         },
+        "line_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
@@ -14746,6 +14778,9 @@
         },
         "point_alpha": {
           "$ref": "#/$defs/AlphaDeclaration"
+        },
+        "point_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormat"
         },
         "point_layers": {
           "$ref": "#/$defs/PointLayerDeclarations"
@@ -14849,6 +14884,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -14972,6 +15009,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -15094,6 +15132,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -15215,6 +15254,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -15336,6 +15376,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -15558,6 +15599,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -15677,6 +15719,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -15796,6 +15839,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "point_layers",
@@ -15901,6 +15945,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -15999,6 +16044,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -16103,6 +16149,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -16208,6 +16255,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "categorical_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -16293,6 +16342,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -16392,6 +16442,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -16494,6 +16545,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -16597,6 +16650,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -17121,6 +17176,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -17252,6 +17308,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -17345,6 +17402,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -17453,6 +17512,8 @@
                         "estimate_label_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -17608,6 +17669,9 @@
         "fill_alpha": {
           "$ref": "#/$defs/AlphaStyle"
         },
+        "fill_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
         "fixed_color": {
           "$ref": "#/$defs/Option_Color"
         },
@@ -17704,6 +17768,9 @@
         "line_alpha": {
           "$ref": "#/$defs/AlphaStyle"
         },
+        "line_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
@@ -17718,6 +17785,9 @@
         },
         "point_alpha": {
           "$ref": "#/$defs/AlphaStyle"
+        },
+        "point_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "point_layers": {
           "items": {
@@ -17829,6 +17899,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -17952,6 +18024,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -18074,6 +18147,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -18195,6 +18269,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -18316,6 +18391,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -18538,6 +18614,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -18657,6 +18734,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -18776,6 +18854,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "point_layers",
@@ -18881,6 +18960,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "interaction_styles",
@@ -18979,6 +19059,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -19083,6 +19164,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -19188,6 +19270,8 @@
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "categorical_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -19273,6 +19357,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -19372,6 +19457,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -19474,6 +19560,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -19577,6 +19665,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "interaction_styles",
                         "point_layers",
@@ -20101,6 +20191,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -20232,6 +20323,7 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
                         "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -20325,6 +20417,8 @@
                         "total_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "line_alpha_label_format",
+                        "fill_alpha_label_format",
                         "categorical_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
@@ -20433,6 +20527,8 @@
                         "estimate_label_format",
                         "heatmap_annotations",
                         "cell_value_format",
+                        "point_alpha_label_format",
+                        "line_alpha_label_format",
                         "categorical_color_scale",
                         "continuous_color_scale",
                         "significance_mark_style",
@@ -20588,6 +20684,9 @@
         "fill_alpha": {
           "$ref": "#/$defs/AlphaStyle"
         },
+        "fill_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
         "fixed_color": {
           "$ref": "#/$defs/Option_Color"
         },
@@ -20684,6 +20783,9 @@
         "line_alpha": {
           "$ref": "#/$defs/AlphaStyle"
         },
+        "line_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
+        },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
         },
@@ -20698,6 +20800,9 @@
         },
         "point_alpha": {
           "$ref": "#/$defs/AlphaStyle"
+        },
+        "point_alpha_label_format": {
+          "$ref": "#/$defs/NumericFormatStyle"
         },
         "point_layers": {
           "items": {

@@ -711,6 +711,7 @@ impl PlotDescription {
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
+            Target::AlphaLabel(target) => &payload.alpha_label_formats[target.index()],
         };
         slot.as_deref()
     }
@@ -736,6 +737,12 @@ impl PlotDescription {
             Target::CellValue => Capability::HeatmapOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
             Target::Total => kind == PlotKind::Waterfall,
+            Target::AlphaLabel(target) => [
+                Capability::PointAlpha,
+                Capability::LineAlpha,
+                Capability::FillAlpha,
+            ][target.index()]
+            .admits(kind),
         };
         if !supported {
             return Err(crate::Error::Data(
@@ -747,6 +754,10 @@ impl PlotDescription {
             ));
         }
         Ok(())
+    }
+
+    pub(crate) fn alpha_label_formats(&self) -> &[Option<Arc<NumericFormat>>; 3] {
+        &self.payload.alpha_label_formats
     }
 
     pub(crate) const fn significance_mark_style_override(

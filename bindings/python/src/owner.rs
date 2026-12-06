@@ -60,6 +60,9 @@ enum CallbackSlot {
     TotalFormat,
     XTick,
     YTick,
+    PointAlphaFormat,
+    LineAlphaFormat,
+    FillAlphaFormat,
 }
 
 impl CallbackSlot {
@@ -73,13 +76,16 @@ impl CallbackSlot {
             Self::TotalFormat => 5,
             Self::XTick => 6,
             Self::YTick => 7,
+            Self::PointAlphaFormat => 8,
+            Self::LineAlphaFormat => 9,
+            Self::FillAlphaFormat => 10,
         }
     }
 }
 
 #[derive(Default)]
 struct PlotRoots {
-    slots: [CallbackRoots; 8],
+    slots: [CallbackRoots; 11],
 }
 
 impl PlotRoots {

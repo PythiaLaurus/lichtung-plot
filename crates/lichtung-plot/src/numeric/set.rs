@@ -143,12 +143,13 @@ pub(crate) fn guide_presentation(
         &NumericFormat,
         super::source::NumericBinding<'_>,
         crate::formatting::NumericRangeOrigin,
+        crate::formatting::NumericRole,
     )>,
 ) -> Result<FormattedSet> {
     if values.iter().any(|value| !value.is_finite()) {
         return Err(Error::Data("numeric guide values must be finite".into()));
     }
-    if let Some((format, source, origin)) = format {
+    if let Some((format, source, origin, role)) = format {
         let domain =
             values
                 .first()
@@ -165,7 +166,7 @@ pub(crate) fn guide_presentation(
                     .iter()
                     .map(|value| Ok(Operand::number(*value, false))),
             )?,
-            crate::formatting::NumericRole::ContinuousColor,
+            role,
             crate::formatting::NumericPurpose::ActualSet,
             domain,
         )?;

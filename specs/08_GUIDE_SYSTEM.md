@@ -298,7 +298,11 @@ consumes the mapping, even when output coefficients coincide. Categorical/Thresh
 retains only consumed declaration members in declaration order, including0.
 Shared requires equal **complete declaration** including unused custom coordinates/
 category order/table/threshold bounds, compatible titles and projected glyphs,
-then unions actual members. Equal coefficients, examples or extents are insufficient.
+and equal complete numeric policies, then unions actual members. Equal
+coefficients, examples or extents are insufficient. Each configured numeric
+section formats the original representatives or all threshold boundaries after
+the union. Any shared unit/factor explanation occupies a measured, frozen text
+slot in the same section. Hidden guides do not consume the formatter.
 Reject conflicting presentations of the same declared member before fonts.
 Undeclared/Hidden skips only explanatory work; complete prepared scientific three-target inputs, role glyphs
 and unit membership remain in child/height/feedback identity.

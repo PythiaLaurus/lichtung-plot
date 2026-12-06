@@ -154,6 +154,9 @@ impl PreparedAlphaInputs {
     pub(crate) fn sections(
         &self,
         labels: &crate::formatting::Labels,
+        plot: &PlotDescription,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        shared: bool,
     ) -> Result<Vec<PreparedGuideSection>> {
         let mut sections = Vec::new();
         reserve_source(&mut sections, self.sources.len())?;
@@ -162,7 +165,14 @@ impl PreparedAlphaInputs {
             if values.semantics() == AlphaSemantics::Undeclared {
                 continue;
             }
-            sections.push(alpha_section(labels, source, values)?);
+            sections.push(alpha_section(
+                labels,
+                source,
+                values,
+                plot.alpha_label_formats()[source.target.index()].as_ref(),
+                binding,
+                shared,
+            )?);
         }
         Ok(sections)
     }
@@ -173,9 +183,86 @@ pub(crate) struct PreparedAlphaSection {
     pub(crate) declaration: AlphaValues,
     pub(crate) entries: Arc<[PreparedGuideEntry]>,
     pub(crate) sources: Arc<[AlphaGuideSource]>,
+    format: Option<Arc<crate::NumericFormat>>,
+    pub(crate) numeric: Option<Arc<crate::numeric::set::FormattedSet>>,
 }
 
 impl PreparedAlphaSection {
+    pub(super) fn pending_numeric(&self) -> bool {
+        self.format.is_some() && self.numeric.is_none()
+    }
+
+    fn materialize_numeric(
+        &mut self,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        identity: &AlphaSectionIdentity,
+    ) -> Result<()> {
+        if !self.pending_numeric() {
+            return Ok(());
+        }
+        let role = match identity.target {
+            AlphaTarget::Point => crate::formatting::NumericRole::PointAlphaLabels,
+            AlphaTarget::Line => crate::formatting::NumericRole::LineAlphaLabels,
+            AlphaTarget::Fill => crate::formatting::NumericRole::FillAlphaLabels,
+        };
+        let mut owner = binding.owner.try_copy()?;
+        owner.alpha_guide = Some(identity.clone());
+        let numeric = self.declaration.numeric_guide(
+            self.format.as_deref().expect("pending numeric format"),
+            crate::numeric::source::NumericBinding {
+                owner: &owner,
+                ..binding
+            },
+            role,
+        )?;
+        let thresholds = if self.declaration.semantics() == AlphaSemantics::Threshold {
+            Some(crate::alpha::threshold_labels(&numeric.labels)?)
+        } else {
+            None
+        };
+        let labels = thresholds.as_deref().unwrap_or(&numeric.labels);
+        let entries = collect_source(self.entries.iter().map(|entry| {
+            let mut entry = entry.clone();
+            let label = labels
+                .get(ordinal(&entry) as usize)
+                .ok_or_else(|| Error::Render("alpha numeric guide ordinal is absent".into()))?;
+            entry.display_label = source_arc(crate::Text::from(copy_source_string(label)?))?;
+            Ok(entry)
+        }))?;
+        self.entries = shared_slice(entries)?;
+        self.numeric = Some(source_arc(numeric)?);
+        Ok(())
+    }
+
+    pub(super) fn materialize_shared(
+        &mut self,
+        operation: &crate::font::canonical::OperationContext,
+        identity: &AlphaSectionIdentity,
+    ) -> Result<()> {
+        let kind = self.sources.first().expect("alpha guide source").producer;
+        let owner = crate::numeric::context::OwnerInfo {
+            kind: self
+                .sources
+                .iter()
+                .all(|source| source.producer == kind)
+                .then_some(kind),
+            canvas: None,
+            facet: None,
+            original_facet: None,
+            shared: true,
+            scope: None,
+            alpha_guide: None,
+        };
+        self.materialize_numeric(
+            crate::numeric::source::NumericBinding::shared(
+                &operation.root_identity(),
+                operation,
+                &owner,
+            )?,
+            identity,
+        )
+    }
+
     pub(crate) fn source_occurrences(&self) -> Result<usize> {
         self.sources
             .iter()
@@ -188,9 +275,11 @@ impl PreparedAlphaSection {
     }
 
     pub(super) fn merge(&self, other: &Self, context: &str) -> Result<Arc<Self>> {
-        if !self.declaration.same_declaration(&other.declaration) || !compatible_glyphs(self, other)
+        if !self.declaration.same_declaration(&other.declaration)
+            || !compatible_glyphs(self, other)
+            || !compatible_numeric(self, other)
         {
-            return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha declarations and complete projected glyphs must match").into()));
+            return Err(Error::Render(format!("{context} requires compatible semantic titles, labels, and styles: alpha declarations, numeric policies, and complete projected glyphs must match").into()));
         }
         let mut entries = collect_source(self.entries.iter().cloned().map(Ok))?;
         for entry in other.entries.iter() {
@@ -216,7 +305,27 @@ impl PreparedAlphaSection {
             declaration: self.declaration.clone(),
             entries: shared_slice(entries)?,
             sources: shared_slice(sources)?,
+            format: self.format.clone(),
+            numeric: self.numeric.clone(),
         })
+    }
+}
+
+fn compatible_numeric(left: &PreparedAlphaSection, right: &PreparedAlphaSection) -> bool {
+    if left.format != right.format {
+        return false;
+    }
+    match (&left.numeric, &right.numeric) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.members == right.members
+                && left.labels == right.labels
+                && left.precision == right.precision
+                && left.scales == right.scales
+                && left.unit == right.unit
+                && left.explanation == right.explanation
+        }
+        _ => false,
     }
 }
 
@@ -514,6 +623,9 @@ fn alpha_section(
     labels: &crate::formatting::Labels,
     source: &AlphaGuideSource,
     values: &AlphaValues,
+    format: Option<&Arc<crate::NumericFormat>>,
+    binding: crate::numeric::source::NumericBinding<'_>,
+    shared: bool,
 ) -> Result<PreparedGuideSection> {
     let examples = values.guide_examples(
         source
@@ -550,14 +662,20 @@ fn alpha_section(
         unit: source.unit,
     };
     let title = title(labels, values.raw_name(), source.target, source.unit)?;
+    let mut body = PreparedAlphaSection {
+        declaration: values.clone(),
+        entries: shared_slice(entries)?,
+        sources: shared_slice(collect_source(std::iter::once(Ok(source.clone())))?)?,
+        format: format.filter(|_| values.has_numeric_guide()).cloned(),
+        numeric: None,
+    };
+    if !shared {
+        body.materialize_numeric(binding, &identity)?;
+    }
     Ok(PreparedGuideSection {
         identity: GuideSectionIdentity::Alpha(identity),
         display_title: crate::data::source::source_arc(crate::Text::from(title))?,
-        body: GuideSectionBody::Alpha(source_arc(PreparedAlphaSection {
-            declaration: values.clone(),
-            entries: shared_slice(entries)?,
-            sources: shared_slice(collect_source(std::iter::once(Ok(source.clone())))?)?,
-        })?),
+        body: GuideSectionBody::Alpha(source_arc(body)?),
     })
 }
 

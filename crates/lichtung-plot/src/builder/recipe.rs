@@ -342,6 +342,9 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("total_format", false, NumericFormat::schema),
     grammar::optional::<bool>("heatmap_annotations"),
     grammar::custom("cell_value_format", false, NumericFormat::schema),
+    grammar::custom("point_alpha_label_format", false, NumericFormat::schema),
+    grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
+    grammar::custom("fill_alpha_label_format", false, NumericFormat::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<Option<crate::elements::SignificanceMarkStyle>>("significance_mark_style"),
@@ -550,6 +553,11 @@ impl Blueprint {
         let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
         let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
         let cell_value_format = read_format(fields, "cell_value_format")?.map(std::sync::Arc::new);
+        let alpha_label_formats = [
+            read_format(fields, "point_alpha_label_format")?.map(std::sync::Arc::new),
+            read_format(fields, "line_alpha_label_format")?.map(std::sync::Arc::new),
+            read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
+        ];
         let additional = extras::read(
             kind,
             mode,
@@ -627,6 +635,7 @@ impl Blueprint {
                 payload.total_format = total_format;
                 payload.heatmap_annotations = heatmap_annotations;
                 payload.cell_value_format = cell_value_format;
+                payload.alpha_label_formats = alpha_label_formats;
                 payload.axes = axes;
                 payload.line_band = band
                     .map(|(lower, upper)| {
@@ -1267,6 +1276,18 @@ impl PlotDescription {
             ),
             ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
+            (
+                "point_alpha_label_format",
+                payload.alpha_label_formats[0].as_deref(),
+            ),
+            (
+                "line_alpha_label_format",
+                payload.alpha_label_formats[1].as_deref(),
+            ),
+            (
+                "fill_alpha_label_format",
+                payload.alpha_label_formats[2].as_deref(),
+            ),
         ] {
             if let Some(value) = value {
                 fields.insert(

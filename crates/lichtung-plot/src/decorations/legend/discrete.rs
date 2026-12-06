@@ -67,6 +67,13 @@ impl PreparedGuideSection {
             GuideSectionBody::ContinuousColor(_) => &[],
         }
     }
+
+    pub(super) fn symbol_explanation(&self) -> Option<&crate::Text> {
+        match &self.body {
+            GuideSectionBody::Alpha(alpha) => alpha.numeric.as_ref()?.explanation.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -124,6 +131,36 @@ pub(super) fn shared_slice<T>(values: Vec<T>) -> Result<Arc<[T]>> {
 }
 
 impl PreparedGuide {
+    /// A shared alpha guide first merges its complete declarations and
+    /// formats the final numeric set once, under the actual shared owner.
+    pub(crate) fn finalize_shared_alpha(
+        guide: Option<Arc<Self>>,
+        operation: &crate::font::canonical::OperationContext,
+    ) -> Result<Option<Arc<Self>>> {
+        let Some(guide) = guide else {
+            return Ok(None);
+        };
+        if !guide.sections.iter().any(|section| {
+            matches!(&section.body, GuideSectionBody::Alpha(alpha) if alpha.pending_numeric())
+        }) {
+            return Ok(Some(guide));
+        }
+        let sections = crate::data::source::collect_source(guide.sections.iter().map(|section| {
+            let mut section = section.clone();
+            if let (GuideSectionIdentity::Alpha(identity), GuideSectionBody::Alpha(alpha)) =
+                (&section.identity, &mut section.body)
+            {
+                Arc::make_mut(alpha).materialize_shared(operation, identity)?;
+            }
+            Ok(section)
+        }))?;
+        Ok(Some(crate::data::source::source_arc(Self {
+            composition: guide.composition,
+            counts: guide.counts,
+            sections: shared_slice(sections)?,
+        })?))
+    }
+
     #[cfg(test)]
     pub(crate) fn prepare_for_test(
         plot: &crate::Plot,
@@ -152,6 +189,11 @@ impl PreparedGuide {
         mut stage: Option<&mut crate::layout::kernel::PreparedStage<'_>>,
     ) -> Result<()> {
         for (ordinal, section) in self.sections.iter().enumerate() {
+            if matches!(&section.body, GuideSectionBody::Alpha(alpha) if alpha.pending_numeric()) {
+                return Err(Error::Render(
+                    "shared alpha guide numeric source is not finalized".into(),
+                ));
+            }
             let section_owner = owner.child(AddressRole::LegendSection, count(ordinal)?)?;
             PreparedTextRequirement::push_authored(
                 requirements,
@@ -184,6 +226,15 @@ impl PreparedGuide {
                     stage.as_deref_mut(),
                 )?;
             }
+            PreparedTextRequirement::push_authored(
+                requirements,
+                section_owner.child(AddressRole::GuideLabel, 0)?,
+                PreparedTextRole::LegendLabel,
+                section.symbol_explanation(),
+                theme.guide_text_appearance(crate::guides::GuideTextRole::Number),
+                false,
+                stage.as_deref_mut(),
+            )?;
             if let GuideSectionBody::ContinuousColor(color) = &section.body {
                 let eligible =
                     crate::data::source::collect_source((0..color.numeric.labels.len()).map(Ok))?;

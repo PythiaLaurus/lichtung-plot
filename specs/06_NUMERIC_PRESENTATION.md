@@ -257,6 +257,7 @@ consumes retained plans without additional font planning.
 | cell_value_format | Finite active prepared Heatmap cells, displayed only with `annotations(true)` |
 | estimate_label_format | Available point-only Coefficient estimates, displayed only with `estimate_labels(true)`; intervals plus visible labels reject |
 | Plot<kind::Waterfall>::total_format | Base/terminal numeric part, separately from WaterfallLabels names |
+| point_alpha_label_format / line_alpha_label_format / fill_alpha_label_format | PointAlpha / LineAlpha / FillAlpha; original numeric guide representatives or threshold boundaries |
 
 Each attachment replaces its own complete policy independently of limits, labels,
 generation, Theme or setter order. Rust accepts a NumericFormat or None; the
@@ -267,7 +268,7 @@ checking its owner. Python uses `numeric_format(format, target="x_tick")` and
 omitted-format profile. The actual target must be applicable even when clearing
 through the dynamic entry. A missing override is distinct from explicit
 NumericFormat.default. Fixed targets use x_tick, y_tick, color_label, cell_value,
-estimate_label and total.
+estimate_label, total, point_alpha_label, line_alpha_label and fill_alpha_label.
 Family capability does not waive actual categorical-axis rejection before fonts.
 Exact ticks suppress replaced numeric conversion and text admission in either order,
 without suppressing actual-axis semantic validation.
@@ -281,9 +282,21 @@ and portable format, even when hidden. Style retains portable appearance but
 does not capture an inactive application callback. Restore exact labels and
 Waterfall's distinct three-fractional-digit default without modifying data.
 
+Each alpha target retains its own policy independently of the opacity binding.
+Numeric representatives and the complete ordered threshold-boundary set are
+formatted in their original units; threshold interval text wraps the resulting
+boundary strings. Guide labels must distinguish distinct original numeric
+operands. Categorical, undeclared, fixed and boundary-free mappings do not
+consume numeric formatting. Hidden guides retain the policy. Explicit formats
+may contribute shared factors, units and a measured explanation; neither
+formatting nor clearing the override evaluates the mapping again or modifies
+glyph opacity. The callback roles are PointAlphaLabels, LineAlphaLabels and
+FillAlphaLabels. Shared guides compare complete policies before formatting the
+merged section once under its actual shared owner.
+
 | Family | Actual x / y | Additional numeric surface |
 | --- | --- | --- |
-| Scatter, Line, LinePath, Histogram, Density, Qq, Regression | Numeric / Numeric | None |
+| Scatter, Line, LinePath, Histogram, Density, Qq, Regression | Numeric / Numeric | Applicable alpha targets |
 | Trajectory | Numeric or categorical conditions / Numeric | Categorical x rejects format/generation instructions |
 | PointInterval, Coefficient, Forest, Dumbbell | Numeric / Category | Coefficient point-only labels; Forest Linear or Log10 operand |
 | Bar, StackedBar, Boxplot, Violin, Raincloud, Interaction | Category / Numeric | None |

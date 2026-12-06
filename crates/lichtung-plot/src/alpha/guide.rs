@@ -1,12 +1,32 @@
 //! Truthful explanation operands from the owned declaration and actual consumers.
 
 use super::{collect_input, AlphaMapping, AlphaMembers, AlphaValues, ResolvedAlpha};
-use crate::data::source::{collect_source, reserve_source};
+use crate::data::source::{collect_source, copy_source_string, reserve_source};
 use crate::data::{
     category::{shared_text, RawField},
     KeyValues, RawKey,
 };
-use crate::{Error, Result};
+use crate::{Error, NumericFormat, Result};
+
+/// Labels for the actual ordered half-open threshold intervals. The complete
+/// numeric boundary set is formatted first, independently of observed bins.
+pub(crate) fn threshold_labels(boundaries: &[String]) -> Result<Vec<String>> {
+    let mut labels = Vec::new();
+    reserve_source(&mut labels, boundaries.len().saturating_add(1))?;
+    if boundaries.is_empty() {
+        labels.push(copy_source_string("all values")?);
+    } else {
+        labels.push(format!("< {}", boundaries[0]));
+        for pair in boundaries.windows(2) {
+            labels.push(format!("[{}, {})", pair[0], pair[1]));
+        }
+        labels.push(format!(
+            ">= {}",
+            boundaries.last().expect("nonempty bounds")
+        ));
+    }
+    Ok(labels)
+}
 
 /// Exact original sample or category, or the original half-open threshold interval.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +47,53 @@ pub(crate) struct AlphaExample<'a> {
 }
 
 impl AlphaValues {
+    pub(crate) fn has_numeric_guide(&self) -> bool {
+        match self.get_mapping() {
+            AlphaMapping::Linear { .. }
+            | AlphaMapping::Log10 { .. }
+            | AlphaMapping::Continuous { .. } => true,
+            AlphaMapping::Threshold { boundaries, .. } => !boundaries.is_empty(),
+            AlphaMapping::Categorical(_) | AlphaMapping::Undeclared => false,
+        }
+    }
+
+    pub(crate) fn numeric_guide(
+        &self,
+        format: &NumericFormat,
+        binding: crate::numeric::source::NumericBinding<'_>,
+        role: crate::formatting::NumericRole,
+    ) -> Result<crate::numeric::set::FormattedSet> {
+        let examples;
+        let values = match self.get_mapping() {
+            AlphaMapping::Linear { .. }
+            | AlphaMapping::Log10 { .. }
+            | AlphaMapping::Continuous { .. } => {
+                examples = collect_source(self.examples().iter().map(|&(value, _)| Ok(value)))?;
+                examples.as_slice()
+            }
+            AlphaMapping::Threshold { boundaries, .. } => boundaries.as_slice(),
+            AlphaMapping::Undeclared | AlphaMapping::Categorical(_) => {
+                return Err(Error::Render(
+                    "numeric guide has no original numeric operands".into(),
+                ));
+            }
+        };
+        if values.is_empty() {
+            return Err(Error::Render(
+                "numeric guide has no original numeric operands".into(),
+            ));
+        }
+        crate::numeric::set::guide_presentation(
+            values,
+            Some((
+                format,
+                binding,
+                crate::formatting::NumericRangeOrigin::Explicit,
+                role,
+            )),
+        )
+    }
+
     pub(crate) fn same_declaration(&self, other: &Self) -> bool {
         self.original_field() == other.original_field() && self.declaration == other.declaration
     }

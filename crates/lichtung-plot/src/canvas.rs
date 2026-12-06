@@ -1485,7 +1485,10 @@ impl Canvas {
                 }
             }
         }
-        PreparedGuide::merge(&contributions, &[], "shared canvas legend")
+        PreparedGuide::finalize_shared_alpha(
+            PreparedGuide::merge(&contributions, &[], "shared canvas legend")?,
+            resources,
+        )
     }
 
     fn prepare_shared_x(

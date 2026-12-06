@@ -121,6 +121,92 @@ fn clearing_numeric_formats_retains_exact_ticks_and_checks_actual_targets() {
 }
 
 #[test]
+fn alpha_guide_formats_retain_raw_values_opacity_and_portable_policies() {
+    use lichtung_plot::{
+        formatting::{NumericExplanation, NumericTarget},
+        guides::{CanvasLegendPolicy, LegendPolicy, LegendPosition},
+        output::Format,
+        recipe::PlotRecipeScope,
+        Canvas,
+    };
+    let x = NumericValues::new("x", [0., 1., 2.]);
+    let y = NumericValues::new("y", [2., 4., 3.]);
+    let mass = NumericValues::new("mass", [100., 200., 300.]);
+    let alpha = AlphaValues::linear(mass.clone(), (100., 300.), (0.25, 0.75)).unwrap();
+    let source = Plot::scatter(x.clone(), y.clone())
+        .point_alpha(AlphaEncoding::observations(alpha))
+        .unwrap()
+        .legend(LegendPolicy::Visible(LegendPosition::Auto))
+        .size(1000, 650);
+    let format = NumericFormat::default()
+        .prefix("mass:")
+        .unwrap()
+        .explanation(NumericExplanation::text("Input mass (kg)"));
+    let formatted = source
+        .clone()
+        .numeric_format(&format, NumericTarget::POINT_ALPHA_LABEL)
+        .unwrap();
+    let device = Format::svg().preserve_text(true);
+    let rendered = formatted.encode(device.clone()).unwrap();
+    let text = String::from_utf8_lossy(&rendered);
+    assert!(text.contains("mass:100.00") && text.contains("mass:300.00"));
+    assert!(text.contains("Input mass (kg)"));
+    assert_eq!(source.get_point_alpha(), formatted.get_point_alpha());
+    assert_eq!(
+        formatted
+            .clone()
+            .point_alpha_label_format(None)
+            .encode(device.clone())
+            .unwrap(),
+        source.encode(device.clone()).unwrap()
+    );
+    let bindings = Bindings::new()
+        .bind("x", x)
+        .unwrap()
+        .bind("y", y)
+        .unwrap()
+        .bind("point_alpha", mass)
+        .unwrap();
+    let RecipeFigure::Scatter(restored) = formatted
+        .get_recipe()
+        .unwrap()
+        .build_with(&bindings)
+        .unwrap()
+    else {
+        panic!("Scatter")
+    };
+    assert_eq!(
+        restored
+            .get_numeric_format(NumericTarget::POINT_ALPHA_LABEL)
+            .unwrap(),
+        Some(&format)
+    );
+    assert_eq!(restored.encode(device.clone()).unwrap(), rendered);
+
+    let style = formatted
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let styled = source.clone().apply_style(&style).unwrap();
+    assert_eq!(styled.get_point_alpha(), source.get_point_alpha());
+    assert_eq!(
+        styled
+            .get_numeric_format(NumericTarget::POINT_ALPHA_LABEL)
+            .unwrap()
+            .unwrap()
+            .get_prefix(),
+        Some("mass:")
+    );
+    let shared = Canvas::grid(1, 2)
+        .unwrap()
+        .panel(0, 0, formatted)
+        .unwrap()
+        .panel(0, 1, source)
+        .unwrap()
+        .legend_policy(CanvasLegendPolicy::Shared);
+    assert!(shared.preflight().is_err());
+}
+
+#[test]
 fn column_positions_rebind_to_actual_generated_keys_and_keep_original_supply() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();

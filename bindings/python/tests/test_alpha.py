@@ -29,6 +29,108 @@ def alphas(path, paint, tag=None):
     ]
 
 
+def test_numeric_alpha_guides_format_original_operands_without_remapping():
+    reached = []
+    mapped = []
+
+    def mapping(value):
+        mapped.append(value)
+        return 0.25 + (value - 100.) / 400.
+
+    def formatter(view):
+        reached.append((view.role, tuple(value.operand.binary64 for value in view.values)))
+        assert view.purpose == "actual_set"
+        return view.format_builtin().copy_with(explanation="Original source quantity")
+
+    point = lp.scatter(x=[0., 1., 2.], y=[1., 3., 2.]).point_alpha(
+        [100., 200., 300.], continuous=((100., 300.), mapping),
+    )
+    original_calls = list(mapped)
+    line = lp.line(x=[0., 1., 2.], y=[1., 3., 2.]).line_alpha(
+        single=[200.], linear=((100., 300.), (0.25, 0.75)),
+    )
+    fill = lp.heatmap(x=["a", "b", "a", "b"], y=["c", "c", "d", "d"], fill=[1., 2., 3., 4.])
+    fill.fill_alpha([100., 200., 300., 400.], threshold=([150., 250.], [0.25, 0.5, 0.75]))
+    format = lp.NumericFormat.set_function(formatter, prefix="raw:")
+    for plot, target, expected in [
+        (point, "point_alpha_label", (100., 150., 200., 250., 300.)),
+        (line, "line_alpha_label", (100., 150., 200., 250., 300.)),
+        (fill, "fill_alpha_label", (150., 250.)),
+    ]:
+        plot.size(1000, 650).legend("visible", position="outside_right")
+        assert plot.numeric_format(format, target=target) is plot
+        reached.clear()
+        frozen = plot.render()
+        assert reached == [(target + "s", expected)]
+        svg = ET.fromstring(frozen.encode("svg", preserve_text=True))
+        labels = ["".join(node.itertext()) for node in svg.iter(f"{SVG}text")]
+        assert "Original source quantity" in labels
+        assert any("raw:" + f"{value:.2f}" in label for label in labels for value in expected)
+        reached.clear()
+        frozen.encode("png", width=320)
+        assert reached == []
+        plot.legend("hidden").render()
+        assert reached == []
+        plot.get_recipe(scope="style")
+        plot.legend("visible")
+        with pytest.raises(lp.DataError, match="callback"):
+            plot.get_recipe(scope="style")
+        plot.numeric_format(None, target=target)
+        assert plot.get_numeric_format(target=target) is None
+    assert mapped == original_calls
+
+
+def test_shared_alpha_guides_materialize_only_final_numeric_sets():
+    pd = pytest.importorskip("pandas")
+
+    calls = []
+
+    def formatter(view):
+        calls.append((view.owner.is_shared, view.owner.canvas_cell, view.role))
+        return view.format_builtin()
+
+    data = pd.DataFrame({"x": [0., 1., 2.], "y": [1., 3., 2.],
+                         "mass": [100., 200., 300.], "length": [100., 200., 300.]})
+    spec = lp.NumericFormat.set_function(formatter)
+
+    def plot(field):
+        return (lp.scatter(data, x="x", y="y")
+                .point_alpha(field, linear=((100., 300.), (0.25, 0.75)))
+                .point_alpha_label_format(spec))
+
+    first, second = plot("mass"), plot("length")
+    page = (lp.Canvas.grid(1, 3).size(1800, 650)
+            .panel(0, 0, first).panel(0, 1, first.copy()).panel(0, 2, second)
+            .legend_policy("shared"))
+    frozen = page.render()
+    assert calls == [(True, None, "point_alpha_labels")] * 2
+    svg = ET.fromstring(frozen.encode("svg", preserve_text=True))
+    labels = ["".join(node.itertext()) for node in svg.iter(f"{SVG}text")]
+    assert labels.count("100.00") == 2
+    calls.clear()
+    page.legend_policy("hidden").render()
+    assert calls == []
+
+    facets = lp.scatter(
+        x=[0., 1., 0., 1.], y=[1., 2., 1., 2.],
+    ).facet_column(["a", "a", "b", "b"]).point_alpha(
+        [100., 300., 100., 300.], linear=((100., 300.), (0.25, 0.75)),
+    ).point_alpha_label_format(spec).size(1300, 600)
+    facets.render()
+    assert calls == [(True, None, "point_alpha_labels")]
+    calls.clear()
+
+    for inactive in (
+        first.copy().point_alpha(fixed=0.5),
+        first.copy().point_alpha([0.25, 0.5, 0.75]),
+        first.copy().point_alpha(["a", "b", "a"], categories=lambda key: 0.5),
+        first.copy().point_alpha([100., 200., 300.], threshold=([], [0.5])),
+    ):
+        inactive.render()
+        inactive.get_recipe(scope="style")
+    assert calls == []
+
+
 def test_mappers_see_owned_inputs_and_original_errors_precede_native_and_stale_errors(tmp_path):
     np = pytest.importorskip("numpy")
     pd = pytest.importorskip("pandas")

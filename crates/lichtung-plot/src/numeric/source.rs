@@ -52,7 +52,10 @@ impl NumericBinding<'_> {
                     match role {
                         NumericRole::XAxis => Identity::Tick(AxisRef::X, index),
                         NumericRole::YAxis => Identity::Tick(AxisRef::Y, index),
-                        NumericRole::ContinuousColor => Identity::GuideTick(index),
+                        NumericRole::ContinuousColor
+                        | NumericRole::PointAlphaLabels
+                        | NumericRole::LineAlphaLabels
+                        | NumericRole::FillAlphaLabels => Identity::GuideTick(index),
                         _ => {
                             return Err(Error::Render(
                                 "numeric indexed source has no occurrence identity".into(),
@@ -105,6 +108,7 @@ impl OwnerInfo {
                 .map(crate::layout::FacetCell::try_copy)
                 .transpose()?,
             shared: self.shared,
+            alpha_guide: self.alpha_guide.clone(),
             scope: self
                 .scope
                 .as_deref()
@@ -131,6 +135,7 @@ impl OwnerInfo {
                 })
                 .transpose()?,
             shared: false,
+            alpha_guide: None,
             scope: None,
         })
     }

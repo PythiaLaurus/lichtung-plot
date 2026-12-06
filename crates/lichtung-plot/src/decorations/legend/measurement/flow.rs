@@ -33,7 +33,12 @@ fn body_fits(
     height: Option<i64>,
 ) -> Result<bool, Error> {
     match height {
-        Some(height) => Ok(hard(&section.title_occupancy.add_length(body))? <= height),
+        Some(height) => Ok(hard(
+            &section
+                .title_occupancy
+                .add_length(body)
+                .add_length(&section.explanation_height),
+        )? <= height),
         None => Ok(true),
     }
 }

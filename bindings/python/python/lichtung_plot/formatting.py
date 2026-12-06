@@ -4,6 +4,7 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
 NumericTarget: _TypeAlias = _Literal[
     "x_tick", "y_tick", "color_label", "cell_value", "estimate_label", "total",
+    "point_alpha_label", "line_alpha_label", "fill_alpha_label",
 ]
 
 from ._native import (

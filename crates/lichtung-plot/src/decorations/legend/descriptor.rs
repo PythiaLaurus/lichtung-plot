@@ -349,5 +349,15 @@ pub(crate) fn domain_presentation(
         values[count] = domain.1;
         count + 1
     };
-    crate::numeric::set::guide_presentation(&values[..count], format)
+    crate::numeric::set::guide_presentation(
+        &values[..count],
+        format.map(|(format, binding, origin)| {
+            (
+                format,
+                binding,
+                origin,
+                crate::formatting::NumericRole::ContinuousColor,
+            )
+        }),
+    )
 }

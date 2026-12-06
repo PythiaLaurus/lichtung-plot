@@ -175,8 +175,14 @@ empty owners suppress callbacks; exceptions/cardinality failures propagate. Froz
 Output publications never invoke callbacks again.
 
 Consumers are generated numeric axes, Heatmap/Beeswarm color guides, finite active
-Heatmap cells, available point-only Coefficient labels and in-window Waterfall
-totals. Adaptive precision is uniform over the complete semantic set, not chosen
+Heatmap cells, available point-only Coefficient labels, in-window Waterfall
+totals and numeric point/line/fill-alpha guides. For example,
+`point_alpha_label_format(f)` or `numeric_format(f, target="point_alpha_label")`
+in Python changes the displayed original values and threshold boundaries.
+Rust uses `point_alpha_label_format(f)` or
+`numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`. Clear the override
+with None, or hide the guide to keep the policy for later use. Adaptive precision
+is uniform over the complete semantic set, not chosen
 per label to fit. Generated axes may try a different full source on text collision;
 fixed value labels may repeat. Forest Log10 formats certified mathematical powers,
 not rounded physical f64 powers. Shared guides require equal complete policies and

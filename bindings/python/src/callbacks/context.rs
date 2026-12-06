@@ -292,6 +292,9 @@ pub(super) fn read_set(
             core::formatting::NumericRole::HeatmapValues => "heatmap_values",
             core::formatting::NumericRole::CoefficientLabels => "coefficient_labels",
             core::formatting::NumericRole::WaterfallTotals => "waterfall_totals",
+            core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
+            core::formatting::NumericRole::LineAlphaLabels => "line_alpha_labels",
+            core::formatting::NumericRole::FillAlphaLabels => "fill_alpha_labels",
             _ => return Err(unsupported_view("numeric role")),
         })),
         Request::SetPurpose => Ok(OwnedReply::Name(match context.purpose() {

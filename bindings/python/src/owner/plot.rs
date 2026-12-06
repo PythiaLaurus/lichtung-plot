@@ -34,6 +34,9 @@ fn numeric_target(name: &str) -> PyResult<(core::formatting::NumericTarget, Call
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
         "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
+        "point_alpha_label" => (Target::POINT_ALPHA_LABEL, CallbackSlot::PointAlphaFormat),
+        "line_alpha_label" => (Target::LINE_ALPHA_LABEL, CallbackSlot::LineAlphaFormat),
+        "fill_alpha_label" => (Target::FILL_ALPHA_LABEL, CallbackSlot::FillAlphaFormat),
         _ => {
             return Err(PyValueError::new_err(format!(
                 "unknown numeric format target {name:?}"
@@ -1159,6 +1162,9 @@ owner_api! {
         estimate_label_format: Coefficient => EstimateLabels;
         cell_value_format: Heatmap => HeatmapValues;
         total_format: Waterfall => TotalFormat;
+        point_alpha_label_format: PointAlpha => PointAlphaFormat;
+        line_alpha_label_format: LineAlpha => LineAlphaFormat;
+        fill_alpha_label_format: FillAlpha => FillAlphaFormat;
     }
     generation {
         x_tick_generation: NumericX => XTick;

@@ -1,5 +1,7 @@
 //! Addresses of actual, independently configurable numeric consumers.
 
+use crate::alpha::AlphaTarget;
+
 /// Select one numeric presentation policy on a configured plot.
 ///
 /// Targets identify the original consumer, rather than a particular formatted
@@ -15,6 +17,7 @@ pub(crate) enum Target {
     CellValue,
     EstimateLabel,
     Total,
+    AlphaLabel(AlphaTarget),
 }
 
 impl NumericTarget {
@@ -30,4 +33,10 @@ impl NumericTarget {
     pub const ESTIMATE_LABEL: Self = Self(Target::EstimateLabel);
     /// Waterfall base and terminal totals.
     pub const TOTAL: Self = Self(Target::Total);
+    /// Original numeric values of the point-opacity guide.
+    pub const POINT_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Point));
+    /// Original numeric values of the line-opacity guide.
+    pub const LINE_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Line));
+    /// Original numeric values of the fill-opacity guide.
+    pub const FILL_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Fill));
 }

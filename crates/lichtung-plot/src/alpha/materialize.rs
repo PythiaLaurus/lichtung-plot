@@ -470,20 +470,7 @@ pub(super) fn threshold(
             .map(|&value| Ok(f64::from_bits(numeric_key(value)))),
     )?;
     let display_boundaries = guide_presentation(&display_boundaries, None)?;
-    let mut labels = Vec::new();
-    reserve_source(&mut labels, alphas.len())?;
-    if display_boundaries.labels.is_empty() {
-        labels.push(copy_source_string("all values")?);
-    } else {
-        labels.push(format!("< {}", display_boundaries.labels[0]));
-        for pair in display_boundaries.labels.windows(2) {
-            labels.push(format!("[{}, {})", pair[0], pair[1]));
-        }
-        labels.push(format!(
-            ">= {}",
-            display_boundaries.labels.last().expect("nonempty bounds")
-        ));
-    }
+    let labels = super::threshold_labels(&display_boundaries.labels)?;
     AlphaValues::from_parts(
         name,
         values,

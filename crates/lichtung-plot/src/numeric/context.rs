@@ -27,6 +27,12 @@ pub enum NumericRole {
     CoefficientLabels,
     /// Eligible base/terminal totals.
     WaterfallTotals,
+    /// Original representative values or thresholds of a point-alpha guide.
+    PointAlphaLabels,
+    /// Original representative values or thresholds of a line-alpha guide.
+    LineAlphaLabels,
+    /// Original representative values or thresholds of a fill-alpha guide.
+    FillAlphaLabels,
 }
 /// Whether a set is an intrinsic preference or a reached actual source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +124,7 @@ pub(crate) struct OwnerInfo {
     pub(crate) original_facet: Option<FacetCell>,
     pub(crate) shared: bool,
     pub(crate) scope: Option<String>,
+    pub(crate) alpha_guide: Option<crate::decorations::legend::alpha::AlphaSectionIdentity>,
 }
 
 /// Semantic producer description, never a kernel/backend handle.

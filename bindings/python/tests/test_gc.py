@@ -30,6 +30,29 @@ def figure():
     return scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 1.0]).size(1000, 700)
 
 
+def test_alpha_guide_formatter_roots_survive_hiding_and_retire_independently():
+    from lichtung_plot import line
+
+    plot = line(x=[0., 1., 2.], y=[1., 2., 1.])
+    point = Formatter(plot)
+    stroke = Formatter(plot)
+    point_ref, stroke_ref = weakref.ref(point), weakref.ref(stroke)
+    plot.point_alpha_label_format(NumericFormat.value_function(point))
+    plot.line_alpha_label_format(NumericFormat.value_function(stroke))
+    del point, stroke
+    plot.legend("hidden")
+    readback = plot.get_numeric_format(target="point_alpha_label")
+    plot.numeric_format(None, target="point_alpha_label")
+    gc.collect()
+    assert point_ref() is not None and stroke_ref() is not None
+    del readback
+    gc.collect()
+    assert point_ref() is None and stroke_ref() is not None
+    plot.line_alpha_label_format(None)
+    gc.collect()
+    assert stroke_ref() is None
+
+
 class Formatter:
     def __init__(self, plot):
         self.plot = plot

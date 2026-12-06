@@ -180,6 +180,12 @@ input.estimates={binding="data",term="term",estimate="estimate",lower="lower",up
          False, False, False),
         ("style-wrong-numeric-target", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\ncell_value_format={precision={fractional=1}}\n',
          False, False, False),
+        ("alpha-guide-format", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + 'line_alpha_label_format={precision={fractional=1}}\n',
+         True, True, True),
+        ("style-alpha-guide-format", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\npoint_alpha_label_format={prefix="raw:"}\n',
+         True, True, True),
+        ("style-wrong-alpha-target", '[plot]\nscope="style"\nkind="scatter"\ntheme={preset="chi"}\nline_alpha_label_format={precision={fractional=1}}\n',
+         False, False, False),
         ("style-missing-theme", '[plot]\nscope="style"\nkind="line"\n', False, False, False),
         ("style-scientific-window", '[plot]\nscope="style"\nkind="line"\ntheme={}\naxes.x.window=[0,1]\n',
          False, False, False),
@@ -321,7 +327,7 @@ use="second"
 def succeeds(action):
     try:
         action()
-    except (lp.DataError, lp.RenderError, OSError):
+    except (lp.DataError, lp.RenderError, OSError, KeyError):
         return False
     return True
 

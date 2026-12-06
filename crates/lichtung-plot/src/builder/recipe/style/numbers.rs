@@ -91,6 +91,26 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
     ] {
         capture_format(fields, key, format, reference)?;
     }
+    for (target, key) in [
+        (crate::alpha::AlphaTarget::Point, "point_alpha_label_format"),
+        (crate::alpha::AlphaTarget::Line, "line_alpha_label_format"),
+        (crate::alpha::AlphaTarget::Fill, "fill_alpha_label_format"),
+    ] {
+        let visible = payload.legend_policy != crate::guides::LegendPolicy::Hidden;
+        let numeric = source
+            .alpha_inputs()
+            .get(target)
+            .values()
+            .is_some_and(crate::alpha::AlphaValues::has_numeric_guide);
+        capture_format(
+            fields,
+            key,
+            payload.alpha_label_formats[target.index()]
+                .as_deref()
+                .filter(|format| (visible && numeric) || format.is_declarative()),
+            false,
+        )?;
+    }
     super::authored(
         fields,
         "heatmap_annotations",
@@ -192,6 +212,11 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
     let totals = read_format(fields, "total_format")?;
     let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
     let cells = read_format(fields, "cell_value_format")?;
+    let alpha = [
+        read_format(fields, "point_alpha_label_format")?,
+        read_format(fields, "line_alpha_label_format")?,
+        read_format(fields, "fill_alpha_label_format")?,
+    ];
     Ok(Box::new(move |description| {
         apply_axes(description, axes)?;
         let payload = description.payload_mut();
@@ -217,6 +242,13 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         .map(Arc::new);
         payload.heatmap_annotations = heatmap_annotations;
         payload.estimate_labels = estimate_labels;
+        for ((slot, format), key) in payload.alpha_label_formats.iter_mut().zip(alpha).zip([
+            "point_alpha_label_format",
+            "line_alpha_label_format",
+            "fill_alpha_label_format",
+        ]) {
+            *slot = apply_format(format, slot.as_deref(), key)?.map(Arc::new);
+        }
         Ok(())
     }))
 }
@@ -264,6 +296,9 @@ pub(super) fn project(
         ("estimate_label_format", false),
         ("total_format", false),
         ("cell_value_format", false),
+        ("point_alpha_label_format", false),
+        ("line_alpha_label_format", false),
+        ("fill_alpha_label_format", false),
     ] {
         if let Some(item) = source.get(key) {
             let format = NumericFormat::from_recipe_value(item)?;
