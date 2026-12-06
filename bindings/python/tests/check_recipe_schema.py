@@ -402,6 +402,14 @@ use="second"
          NAMED + LINE
          + '[[plot.secondary_axes]]\nside = "center"\nkind = "independent"\n',
          False, False, False),
+        ("drawing-blank-with-axes",
+         '[plot]\nkind = "drawing"\ninput.blank = {}\ndrawing_axes = ["x", "y"]\n'
+         + '[plot.axes.x]\nwindow = [0.0, 10.0]\n[plot.axes.y]\nwindow = [0.0, 5.0]\n',
+         True, True, True),
+        ("custom-dashes-line-pattern",
+         NAMED + '\n[plot]\nkind = "line"\ninput.xy = {binding="data", x="day", y="rain_mm"}\n'
+         + '[[plot.guides]]\nhorizontal = 3.0\npattern = { dashes = [4.0, 2.0, 1.0], offset = -1.0, unit = "line_width" }\n',
+         True, True, True),
     ]
 
 

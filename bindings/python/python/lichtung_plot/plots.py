@@ -70,6 +70,7 @@ class PlotKind(_Enum):
     MATRIX = "matrix"
     BEESWARM = "beeswarm"
     WATERFALL = "waterfall"
+    DRAWING = "drawing"
 
 
 __all__ = [

@@ -1,0 +1,753 @@
+//! Mixed coordinate transforms (`Transform2D`, `Affine2D`) and visual path
+//! clipping (`DataClip`) for native elements and layers (`04` / `B04`).
+
+use crate::coordinates::AxisRef;
+use crate::elements::path::{canon_bits, check_finite_pair, Geometry2D};
+use crate::layout::Projection;
+use crate::{Error, Result};
+
+/// A finite 2D affine matrix `[a, b, c, d, tx, ty]` mapping
+/// `(x, y) -> (a*x + c*y + tx, b*x + d*y + ty)`.
+#[derive(Debug, Clone, Copy)]
+pub struct Affine2D {
+    coeffs: [f64; 6],
+}
+
+impl Default for Affine2D {
+    fn default() -> Self {
+        Self::identity()
+    }
+}
+
+impl PartialEq for Affine2D {
+    fn eq(&self, other: &Self) -> bool {
+        self.coeffs
+            .iter()
+            .zip(&other.coeffs)
+            .all(|(a, b)| canon_bits(*a) == canon_bits(*b))
+    }
+}
+impl Eq for Affine2D {}
+
+impl Affine2D {
+    /// Identity transform.
+    #[must_use]
+    pub const fn identity() -> Self {
+        Self {
+            coeffs: [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+        }
+    }
+
+    /// Construct from explicit finite matrix coefficients `[a, b, c, d, tx, ty]`.
+    pub fn matrix(a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64) -> Result<Self> {
+        let coeffs = [a, b, c, d, tx, ty];
+        if coeffs.iter().all(|v| v.is_finite()) {
+            Ok(Self { coeffs })
+        } else {
+            Err(Error::Data(
+                "Affine2D matrix coefficients must all be finite".into(),
+            ))
+        }
+    }
+
+    /// Pure translation `(dx, dy)`.
+    pub fn translate(dx: f64, dy: f64) -> Result<Self> {
+        let (dx, dy) = check_finite_pair((dx, dy), "Affine2D translate")?;
+        Ok(Self {
+            coeffs: [1.0, 0.0, 0.0, 1.0, dx, dy],
+        })
+    }
+
+    /// Scale `(sx, sy)` about the origin.
+    pub fn scale(sx: f64, sy: f64) -> Result<Self> {
+        let (sx, sy) = check_finite_pair((sx, sy), "Affine2D scale")?;
+        Ok(Self {
+            coeffs: [sx, 0.0, 0.0, sy, 0.0, 0.0],
+        })
+    }
+
+    /// Rotation in degrees.
+    pub fn rotate_degrees(degrees: f64) -> Result<Self> {
+        if !degrees.is_finite() {
+            return Err(Error::Data("Affine2D rotation angle must be finite".into()));
+        }
+        Self::rotate_radians(degrees.to_radians())
+    }
+
+    /// Rotation in radians.
+    pub fn rotate_radians(radians: f64) -> Result<Self> {
+        if !radians.is_finite() {
+            return Err(Error::Data("Affine2D rotation angle must be finite".into()));
+        }
+        let (s, c) = radians.sin_cos();
+        Ok(Self {
+            coeffs: [c, s, -s, c, 0.0, 0.0],
+        })
+    }
+
+    /// Shear/skew by `(x_deg, y_deg)` (in degrees converted via `tan`).
+    pub fn skew_degrees(x_deg: f64, y_deg: f64) -> Result<Self> {
+        let (ax, ay) = check_finite_pair((x_deg, y_deg), "Affine2D skew")?;
+        let shear_x = ax.to_radians().tan();
+        let shear_y = ay.to_radians().tan();
+        Self::matrix(1.0, shear_y, shear_x, 1.0, 0.0, 0.0)
+    }
+
+    /// Compose `self` followed by `next` (`next(self(p))`).
+    pub fn then(self, next: Self) -> Result<Self> {
+        let [a1, b1, c1, d1, tx1, ty1] = self.coeffs;
+        let [a2, b2, c2, d2, tx2, ty2] = next.coeffs;
+        Self::matrix(
+            a2 * a1 + c2 * b1,
+            b2 * a1 + d2 * b1,
+            a2 * c1 + c2 * d1,
+            b2 * c1 + d2 * d1,
+            a2 * tx1 + c2 * ty1 + tx2,
+            b2 * tx1 + d2 * ty1 + ty2,
+        )
+    }
+
+    /// Apply this transform to a point `(x, y)`.
+    #[must_use]
+    pub fn apply(self, pt: (f64, f64)) -> (f64, f64) {
+        let [a, b, c, d, tx, ty] = self.coeffs;
+        (a * pt.0 + c * pt.1 + tx, b * pt.0 + d * pt.1 + ty)
+    }
+
+    /// Inverse matrix, or `None` if singular.
+    #[must_use]
+    pub fn inverse(self) -> Option<Self> {
+        let [a, b, c, d, tx, ty] = self.coeffs;
+        let det = a * d - b * c;
+        if !det.is_finite() || det.abs() <= 1e-18 {
+            return None;
+        }
+        let inv = 1.0 / det;
+        let out = [
+            d * inv,
+            -b * inv,
+            -c * inv,
+            a * inv,
+            (c * ty - d * tx) * inv,
+            (b * tx - a * ty) * inv,
+        ];
+        out.iter()
+            .all(|v| v.is_finite())
+            .then_some(Self { coeffs: out })
+    }
+
+    /// Matrix coefficients `[a, b, c, d, tx, ty]`.
+    #[must_use]
+    pub const fn coeffs(self) -> [f64; 6] {
+        self.coeffs
+    }
+
+    /// True if exactly the identity matrix.
+    #[must_use]
+    pub fn is_identity(self) -> bool {
+        self == Self::identity()
+    }
+
+    /// True if `self` mixes x and y (`b != 0` or `c != 0`).
+    #[must_use]
+    pub fn mixes_axes(self) -> bool {
+        self.coeffs[1] != 0.0 || self.coeffs[2] != 0.0
+    }
+}
+
+/// Base 2D coordinate space for [`Transform2D`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum CoordSpace {
+    /// Scientific data coordinates of the owning panel (or targeted axes).
+    #[default]
+    Data,
+    /// Panel-area fractions: `(0, 0)` bottom-left, `(1, 1)` top-right, y upward.
+    Panel,
+    /// Root figure fractions: `(0, 0)` bottom-left, `(1, 1)` top-right, y upward.
+    Figure,
+    /// Panel CSS pixels: `(0, 0)` panel top-left, x right, y downward.
+    PanelPx,
+    /// Root figure CSS pixels: `(0, 0)` figure top-left, x right, y downward.
+    FigurePx,
+    /// Component/marker local CSS pixels: `(0, 0)` local origin, x right, y downward.
+    Local,
+}
+
+impl CoordSpace {
+    /// Canonical string identifier.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Data => "data",
+            Self::Panel => "panel",
+            Self::Figure => "figure",
+            Self::PanelPx => "panel_px",
+            Self::FigurePx => "figure_px",
+            Self::Local => "local",
+        }
+    }
+
+    /// Parse a short named coordinate space (`"data"`, `"panel"`, `"figure"`,
+    /// `"panel_px"`, `"figure_px"`, `"local"`).
+    pub fn parse_str(value: &str) -> Result<Self> {
+        match value {
+            "data" => Ok(Self::Data),
+            "panel" => Ok(Self::Panel),
+            "figure" => Ok(Self::Figure),
+            "panel_px" => Ok(Self::PanelPx),
+            "figure_px" => Ok(Self::FigurePx),
+            "local" => Ok(Self::Local),
+            _ => Err(Error::Data(
+                format!("unknown coordinate space {value:?}").into(),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TransformKind {
+    Space(CoordSpace),
+    Blend {
+        x: Box<Transform2D>,
+        y: Box<Transform2D>,
+    },
+}
+
+/// Declared 2D coordinate mapping with optional separable axis blending and
+/// ordered pre-projection (`before`) / post-projection (`after`) affines (`04`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transform2D {
+    kind: TransformKind,
+    before: Vec<Affine2D>,
+    after: Vec<Affine2D>,
+    x_axis: Option<AxisRef>,
+    y_axis: Option<AxisRef>,
+}
+
+impl Default for Transform2D {
+    fn default() -> Self {
+        Self::data()
+    }
+}
+
+impl Transform2D {
+    fn from_space(space: CoordSpace) -> Self {
+        Self {
+            kind: TransformKind::Space(space),
+            before: Vec::new(),
+            after: Vec::new(),
+            x_axis: None,
+            y_axis: None,
+        }
+    }
+
+    /// Scientific data coordinates.
+    #[must_use]
+    pub fn data() -> Self {
+        Self::from_space(CoordSpace::Data)
+    }
+
+    /// Panel-area fractions (bottom-left origin, y upward).
+    #[must_use]
+    pub fn panel() -> Self {
+        Self::from_space(CoordSpace::Panel)
+    }
+
+    /// Root figure fractions (bottom-left origin, y upward).
+    #[must_use]
+    pub fn figure() -> Self {
+        Self::from_space(CoordSpace::Figure)
+    }
+
+    /// Panel CSS pixels (top-left origin, y downward).
+    #[must_use]
+    pub fn panel_px() -> Self {
+        Self::from_space(CoordSpace::PanelPx)
+    }
+
+    /// Root figure CSS pixels (top-left origin, y downward).
+    #[must_use]
+    pub fn figure_px() -> Self {
+        Self::from_space(CoordSpace::FigurePx)
+    }
+
+    /// Local CSS pixels (top-left origin, y downward).
+    #[must_use]
+    pub fn local() -> Self {
+        Self::from_space(CoordSpace::Local)
+    }
+
+    /// Blend independent separable horizontal (`x`) and vertical (`y`) transforms.
+    pub fn blend(x: Self, y: Self) -> Result<Self> {
+        if x.before.iter().any(|a| a.mixes_axes())
+            || x.after.iter().any(|a| a.mixes_axes())
+            || y.before.iter().any(|a| a.mixes_axes())
+            || y.after.iter().any(|a| a.mixes_axes())
+        {
+            return Err(Error::Data(
+                "Transform2D::blend requires separable x and y transforms without axis-mixing affines"
+                    .into(),
+            ));
+        }
+        Ok(Self {
+            kind: TransformKind::Blend {
+                x: Box::new(x),
+                y: Box::new(y),
+            },
+            before: Vec::new(),
+            after: Vec::new(),
+            x_axis: None,
+            y_axis: None,
+        })
+    }
+
+    /// Apply `affine` in source space **before** coordinate projection.
+    #[must_use]
+    pub fn before(mut self, affine: Affine2D) -> Self {
+        self.before.push(affine);
+        self
+    }
+
+    /// Apply `affine` in final CSS-pixel space (top-left, y-down) **after** projection.
+    #[must_use]
+    pub fn after(mut self, affine: Affine2D) -> Self {
+        self.after.push(affine);
+        self
+    }
+
+    /// Bind horizontal data lookup to an explicit [`AxisRef`] (e.g. a secondary axis).
+    #[must_use]
+    pub fn x_axis(mut self, axis: AxisRef) -> Self {
+        self.x_axis = Some(axis);
+        self
+    }
+
+    /// Bind vertical data lookup to an explicit [`AxisRef`] (e.g. a secondary axis).
+    #[must_use]
+    pub fn y_axis(mut self, axis: AxisRef) -> Self {
+        self.y_axis = Some(axis);
+        self
+    }
+
+    /// Parse a simple named space (`"data"`, `"panel"`, `"figure"`, `"panel_px"`,
+    /// `"figure_px"`, `"local"`).
+    pub fn from_name(name: &str) -> Result<Self> {
+        Ok(Self::from_space(CoordSpace::parse_str(name)?))
+    }
+
+    /// Base space when unblended.
+    #[must_use]
+    pub fn base_space(&self) -> Option<CoordSpace> {
+        match &self.kind {
+            TransformKind::Space(s) => Some(*s),
+            TransformKind::Blend { .. } => None,
+        }
+    }
+
+    /// True if this is a blended `(x, y)` transform.
+    #[must_use]
+    pub const fn is_blended(&self) -> bool {
+        matches!(self.kind, TransformKind::Blend { .. })
+    }
+
+    /// Blended `(x, y)` components, if any.
+    #[must_use]
+    pub fn blended_parts(&self) -> Option<(&Self, &Self)> {
+        match &self.kind {
+            TransformKind::Blend { x, y } => Some((x, y)),
+            TransformKind::Space(_) => None,
+        }
+    }
+
+    /// Pre-projection affines in application order.
+    #[must_use]
+    pub fn before_affines(&self) -> &[Affine2D] {
+        &self.before
+    }
+
+    /// Post-projection CSS-pixel affines in application order.
+    #[must_use]
+    pub fn after_affines(&self) -> &[Affine2D] {
+        &self.after
+    }
+
+    /// Explicit horizontal data axis target, if set.
+    #[must_use]
+    pub const fn get_x_axis(&self) -> Option<&AxisRef> {
+        self.x_axis.as_ref()
+    }
+
+    /// Explicit vertical data axis target, if set.
+    #[must_use]
+    pub const fn get_y_axis(&self) -> Option<&AxisRef> {
+        self.y_axis.as_ref()
+    }
+
+    /// True if the horizontal coordinate reads from scientific `Data` space.
+    #[must_use]
+    pub fn uses_data_x(&self) -> bool {
+        match &self.kind {
+            TransformKind::Space(CoordSpace::Data) => true,
+            TransformKind::Space(_) => false,
+            TransformKind::Blend { x, .. } => x.uses_data_x(),
+        }
+    }
+
+    /// True if the vertical coordinate reads from scientific `Data` space.
+    #[must_use]
+    pub fn uses_data_y(&self) -> bool {
+        match &self.kind {
+            TransformKind::Space(CoordSpace::Data) => true,
+            TransformKind::Space(_) => false,
+            TransformKind::Blend { y, .. } => y.uses_data_y(),
+        }
+    }
+
+    /// True if transforming a path requires nonlinear curve subdivision under `frame`.
+    #[must_use]
+    pub(crate) fn is_nonlinear_in(&self, frame: &FrameContext<'_>) -> bool {
+        if !self.uses_data_x() && !self.uses_data_y() {
+            return false;
+        }
+        let Some(proj) = frame.projection else {
+            return false;
+        };
+        proj.has_custom_coordinates()
+            || !matches!(proj.x_scale(), crate::coordinates::AxisScale::Linear)
+            || !matches!(proj.y_scale(), crate::coordinates::AxisScale::Linear)
+            || !proj.x_breaks().is_empty()
+            || !proj.y_breaks().is_empty()
+    }
+
+    /// Project a source point into top-down root CSS-pixel coordinates `(css_x, css_y)`.
+    #[must_use]
+    pub(crate) fn resolve_css(
+        &self,
+        pt: (f64, f64),
+        frame: &FrameContext<'_>,
+    ) -> Option<(f64, f64)> {
+        if !pt.0.is_finite() || !pt.1.is_finite() {
+            return None;
+        }
+        let mut p = pt;
+        for a in &self.before {
+            p = a.apply(p);
+            if !p.0.is_finite() || !p.1.is_finite() {
+                return None;
+            }
+        }
+        let mut css = match &self.kind {
+            TransformKind::Space(CoordSpace::Data) => {
+                frame.project_data_css(p, self.x_axis.as_ref(), self.y_axis.as_ref())?
+            }
+            TransformKind::Space(CoordSpace::Panel) => {
+                // Bottom-left origin, y upward within panel top-down rect.
+                let x = frame.panel_left + p.0 * frame.panel_width;
+                let y = (frame.panel_top + frame.panel_height) - p.1 * frame.panel_height;
+                (x, y)
+            }
+            TransformKind::Space(CoordSpace::Figure) => {
+                let x = p.0 * frame.figure_width;
+                let y = frame.figure_height - p.1 * frame.figure_height;
+                (x, y)
+            }
+            TransformKind::Space(CoordSpace::PanelPx) => {
+                (frame.panel_left + p.0, frame.panel_top + p.1)
+            }
+            TransformKind::Space(CoordSpace::FigurePx) => p,
+            TransformKind::Space(CoordSpace::Local) => {
+                (frame.local_origin.0 + p.0, frame.local_origin.1 + p.1)
+            }
+            TransformKind::Blend { x, y } => {
+                // Reject separable extraction from a non-separable custom 2D coordinate system.
+                if (x.uses_data_x() ^ y.uses_data_y())
+                    && frame
+                        .projection
+                        .is_some_and(Projection::has_custom_coordinates)
+                {
+                    return None;
+                }
+                let rx = x.resolve_css_x(p.0, frame)?;
+                let ry = y.resolve_css_y(p.1, frame)?;
+                (rx, ry)
+            }
+        };
+        for a in &self.after {
+            css = a.apply(css);
+        }
+        (css.0.is_finite() && css.1.is_finite()).then_some(css)
+    }
+
+    fn resolve_css_x(&self, x: f64, frame: &FrameContext<'_>) -> Option<f64> {
+        let mut p = (x, 0.0);
+        for a in &self.before {
+            p = a.apply(p);
+        }
+        let mut out_x = match &self.kind {
+            TransformKind::Space(CoordSpace::Data) => {
+                let y_mid = frame.projection.map_or(0.0, |pr| {
+                    let r = pr.y_range();
+                    f64::midpoint(r.0, r.1)
+                });
+                frame
+                    .project_data_css((p.0, y_mid), self.x_axis.as_ref(), None)?
+                    .0
+            }
+            TransformKind::Space(CoordSpace::Panel) => frame.panel_left + p.0 * frame.panel_width,
+            TransformKind::Space(CoordSpace::Figure) => p.0 * frame.figure_width,
+            TransformKind::Space(CoordSpace::PanelPx) => frame.panel_left + p.0,
+            TransformKind::Space(CoordSpace::FigurePx) => p.0,
+            TransformKind::Space(CoordSpace::Local) => frame.local_origin.0 + p.0,
+            TransformKind::Blend { x: bx, .. } => bx.resolve_css_x(p.0, frame)?,
+        };
+        for a in &self.after {
+            out_x = a.apply((out_x, 0.0)).0;
+        }
+        out_x.is_finite().then_some(out_x)
+    }
+
+    fn resolve_css_y(&self, y: f64, frame: &FrameContext<'_>) -> Option<f64> {
+        let mut p = (0.0, y);
+        for a in &self.before {
+            p = a.apply(p);
+        }
+        let mut out_y = match &self.kind {
+            TransformKind::Space(CoordSpace::Data) => {
+                let x_mid = frame.projection.map_or(0.0, |pr| {
+                    let r = pr.x_range();
+                    f64::midpoint(r.0, r.1)
+                });
+                frame
+                    .project_data_css((x_mid, p.1), None, self.y_axis.as_ref())?
+                    .1
+            }
+            TransformKind::Space(CoordSpace::Panel) => {
+                (frame.panel_top + frame.panel_height) - p.1 * frame.panel_height
+            }
+            TransformKind::Space(CoordSpace::Figure) => {
+                frame.figure_height - p.1 * frame.figure_height
+            }
+            TransformKind::Space(CoordSpace::PanelPx) => frame.panel_top + p.1,
+            TransformKind::Space(CoordSpace::FigurePx) => p.1,
+            TransformKind::Space(CoordSpace::Local) => frame.local_origin.1 + p.1,
+            TransformKind::Blend { y: by, .. } => by.resolve_css_y(p.1, frame)?,
+        };
+        for a in &self.after {
+            out_y = a.apply((0.0, out_y)).1;
+        }
+        out_y.is_finite().then_some(out_y)
+    }
+}
+
+/// Optional per-axis secondary projection closure/table passed into [`FrameContext`].
+pub(crate) type SecondaryAxisMapper<'a> = &'a dyn Fn(&AxisRef, f64, bool) -> Option<f64>;
+
+/// Resolved top-down CSS-pixel frame context for projecting [`Transform2D`] values.
+#[derive(Clone, Copy)]
+pub(crate) struct FrameContext<'a> {
+    pub(crate) projection: Option<&'a Projection>,
+    pub(crate) panel_left: f64,
+    pub(crate) panel_top: f64,
+    pub(crate) panel_width: f64,
+    pub(crate) panel_height: f64,
+    pub(crate) figure_width: f64,
+    pub(crate) figure_height: f64,
+    pub(crate) local_origin: (f64, f64),
+    pub(crate) secondary: Option<SecondaryAxisMapper<'a>>,
+}
+
+impl<'a> FrameContext<'a> {
+    /// Build from a bottom-up [`Projection`] and root figure `(width, height)`.
+    #[must_use]
+    pub(crate) fn from_projection(
+        projection: &'a Projection,
+        figure_width: f64,
+        figure_height: f64,
+    ) -> Self {
+        let (x0, x1, y0, y1) = projection.pixel_box();
+        Self {
+            projection: Some(projection),
+            panel_left: x0,
+            panel_top: figure_height - y1,
+            panel_width: (x1 - x0).max(0.0),
+            panel_height: (y1 - y0).max(0.0),
+            figure_width,
+            figure_height,
+            local_origin: (0.0, 0.0),
+            secondary: None,
+        }
+    }
+
+    /// Standalone local CSS frame with no scientific projection.
+    #[must_use]
+    pub(crate) fn local_only(width: f64, height: f64) -> Self {
+        Self {
+            projection: None,
+            panel_left: 0.0,
+            panel_top: 0.0,
+            panel_width: width,
+            panel_height: height,
+            figure_width: width,
+            figure_height: height,
+            local_origin: (0.0, 0.0),
+            secondary: None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn with_local_origin(mut self, origin: (f64, f64)) -> Self {
+        self.local_origin = origin;
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn with_secondary(mut self, secondary: SecondaryAxisMapper<'a>) -> Self {
+        self.secondary = Some(secondary);
+        self
+    }
+
+    fn project_data_css(
+        &self,
+        pt: (f64, f64),
+        x_axis: Option<&AxisRef>,
+        y_axis: Option<&AxisRef>,
+    ) -> Option<(f64, f64)> {
+        let proj = self.projection?;
+        let custom_x = x_axis.filter(|a| !matches!(a, AxisRef::X));
+        let custom_y = y_axis.filter(|a| !matches!(a, AxisRef::Y));
+        if custom_x.is_none() && custom_y.is_none() {
+            let (px, py_up) = proj.project(pt.0, pt.1);
+            if px.is_finite() && py_up.is_finite() {
+                return Some((px, self.figure_height - py_up));
+            }
+            return None;
+        }
+        let px = if let Some(ax) = custom_x {
+            self.secondary?(ax, pt.0, true)?
+        } else {
+            let ym = f64::midpoint(proj.y_range().0, proj.y_range().1);
+            proj.project(pt.0, ym).0
+        };
+        let py_up = if let Some(ay) = custom_y {
+            self.secondary?(ay, pt.1, false)?
+        } else {
+            let xm = f64::midpoint(proj.x_range().0, proj.x_range().1);
+            proj.project(xm, pt.1).1
+        };
+        (px.is_finite() && py_up.is_finite()).then_some((px, self.figure_height - py_up))
+    }
+}
+
+/// Visual clipping region for an attached layer, element, or group (`04` / `B04`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DataClip {
+    /// Clip to the owning panel rectangle.
+    #[default]
+    Panel,
+    /// Do not apply an extra panel clip (ancestor clips still apply).
+    Visible,
+    /// Clip to an arbitrary curved or polygonal region (preserving holes and fill rule).
+    Path {
+        /// Clipping shape geometry (may be explicitly empty).
+        shape: Geometry2D,
+        /// Optional coordinate space override for the clip shape.
+        transform: Option<Transform2D>,
+    },
+}
+
+impl DataClip {
+    /// Construct a path/polygon clip region (`Path2D`, `Polygon`, `MultiPolygon`, or `Geometry2D`).
+    pub fn path(shape: impl Into<Geometry2D>) -> Result<Self> {
+        Ok(Self::Path {
+            shape: shape.into(),
+            transform: None,
+        })
+    }
+
+    /// Attach an explicit [`Transform2D`] to a [`DataClip::Path`] clip region.
+    pub fn transform(self, transform: Transform2D) -> Result<Self> {
+        match self {
+            Self::Path { shape, .. } => Ok(Self::Path {
+                shape,
+                transform: Some(transform),
+            }),
+            _ => Err(Error::Data(
+                "DataClip::transform is only valid on DataClip::Path".into(),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinates::AxisScale;
+    use crate::elements::path::Path2D;
+
+    #[test]
+    fn df16_topic04_mixed_coordinates_and_before_after_counterexamples() {
+        // Root figure 300x200; panel top-left CSS (10, 20), size 200x100.
+        // Bottom-up y bounds: y_top_css = 20 -> y1 = 180; y_bot_css = 120 -> y0 = 80.
+        let proj = Projection::new((20.0, 80.0), (0.0, 1.0), (10.0, 210.0, 80.0, 180.0))
+            .with_axis_transforms(
+                AxisScale::Log10,
+                AxisScale::Linear,
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+                crate::coordinates::Aspect::Auto,
+            )
+            .unwrap();
+        let frame = FrameContext::from_projection(&proj, 300.0, 200.0);
+
+        // Counterexample 1: x=40 on log [20, 80], panel fraction y=0.25 -> (110, 95).
+        let blended = Transform2D::blend(Transform2D::data(), Transform2D::panel()).unwrap();
+        let p = blended.resolve_css((40.0, 0.25), &frame).unwrap();
+        assert!((p.0 - 110.0).abs() < 1e-9, "got x={}", p.0);
+        assert!((p.1 - 95.0).abs() < 1e-9, "got y={}", p.1);
+
+        // With CSS screen offset (8, -4) -> (118, 91).
+        let shifted = blended.after(Affine2D::translate(8.0, -4.0).unwrap());
+        let p2 = shifted.resolve_css((40.0, 0.25), &frame).unwrap();
+        assert!((p2.0 - 118.0).abs() < 1e-9);
+        assert!((p2.1 - 91.0).abs() < 1e-9);
+
+        // Counterexample 2: x=20 before +20 -> 110; after +20 -> 30.
+        let before = Transform2D::data().before(Affine2D::translate(20.0, 0.0).unwrap());
+        let after = Transform2D::data().after(Affine2D::translate(20.0, 0.0).unwrap());
+        assert!((before.resolve_css((20.0, 0.0), &frame).unwrap().0 - 110.0).abs() < 1e-9);
+        assert!((after.resolve_css((20.0, 0.0), &frame).unwrap().0 - 30.0).abs() < 1e-9);
+
+        // Counterexample 3: data segment (20, 0) -> (80, 1) on log x has y = 1/3 at x = 40 (css_x = 110).
+        let seg = Path2D::from_points([(20.0, 0.0), (80.0, 1.0)], false).unwrap();
+        let data_tf = Transform2D::data();
+        let sub = seg.project_nonlinear(&|pt| data_tf.resolve_css(pt, &frame), 0.1, 8);
+        let pts: Vec<(f64, f64)> = sub
+            .commands()
+            .iter()
+            .filter_map(|c| match *c {
+                crate::elements::path::PathCommand::MoveTo(x, y)
+                | crate::elements::path::PathCommand::LineTo(x, y) => Some((x, y)),
+                _ => None,
+            })
+            .collect();
+        // Interpolate subdivided polyline at css_x = 110.0.
+        let mut found_y = None;
+        for w in pts.windows(2) {
+            if (w[0].0 <= 110.0 && w[1].0 >= 110.0) || (w[1].0 <= 110.0 && w[0].0 >= 110.0) {
+                let frac = (110.0 - w[0].0) / (w[1].0 - w[0].0);
+                found_y = Some(w[0].1 + frac * (w[1].1 - w[0].1));
+                break;
+            }
+        }
+        let expected_y = 120.0 - (1.0 / 3.0) * 100.0;
+        let actual_y = found_y.expect("crossing at css_x=110");
+        assert!(
+            (actual_y - expected_y).abs() < 0.25,
+            "expected y≈{expected_y} (data y=1/3), got {actual_y}"
+        );
+    }
+}

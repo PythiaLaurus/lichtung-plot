@@ -57,6 +57,7 @@ struct ScatterPoint {
 pub(crate) struct ScatterPayload {
     clip: crate::layout::PixelRect,
     pub(crate) groups: Vec<(Vec<Point2D>, PointStyle)>,
+    pub(crate) vector_override: Option<Vec<crate::render::vector::CanonicalVectorPath>>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -511,6 +512,7 @@ impl PreparedScatter {
         Ok(ScatterPayload {
             clip: projection.panel_box(),
             groups,
+            vector_override: None,
             domain_expansions: [None; 2],
         })
     }
@@ -525,6 +527,12 @@ impl ScatterPayload {
             stages.set(counts);
         });
         with_clip(backend, self.clip, |backend| {
+            if let Some(paths) = &self.vector_override {
+                for path in paths {
+                    backend.draw_vector_path(path)?;
+                }
+                return Ok(());
+            }
             for (points, style) in &self.groups {
                 backend.draw_scatter(points, style)?;
             }
@@ -570,6 +578,31 @@ pub(crate) fn measure_marks(
         theme,
         data,
     )?;
+    let shape_ov = chart.point_shape_override_spec();
+    let outline_ov = chart.point_outline_stroke_spec();
+    let effects_ov = chart.primary_path_effects_spec();
+    if shape_ov.is_some()
+        || !matches!(outline_ov, crate::style::StyleOverride::Inherited)
+        || !effects_ov.is_empty()
+    {
+        let (root_w, root_h) = context
+            .assignment
+            .local
+            .dimensions
+            .canvas_size()
+            .layout_dimensions()?;
+        payload.vector_override = Some(
+            crate::orchestrator::elements_draw::build_scatter_vector_paths(
+                &payload.groups,
+                (root_w, root_h),
+                &layout.projection,
+                &context.registered.appearance,
+                shape_ov,
+                outline_ov,
+                effects_ov,
+            )?,
+        );
+    }
     let point_style = chart.point_style(
         theme,
         (0, 0, 0),

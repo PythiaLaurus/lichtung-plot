@@ -915,7 +915,8 @@ fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> (bool, bool) {
         | PlotKind::Regression
         | PlotKind::Marginal
         | PlotKind::Line
-        | PlotKind::LinePath => (true, true),
+        | PlotKind::LinePath
+        | PlotKind::Drawing => (true, true),
         PlotKind::Trajectory => {
             let numeric_x = chart
                 .x_col()

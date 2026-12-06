@@ -3,6 +3,7 @@
 mod alpha;
 pub(crate) mod composition;
 pub(crate) mod data;
+pub(crate) mod elements;
 mod font;
 mod histogram;
 mod labels;
@@ -72,6 +73,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     policy::register(m)?;
     alpha::register(m)?;
     data::register(m)?;
+    elements::register(m)?;
     layout_report::register(m)?;
     composition::register(m)?;
     placement::register(m)?;

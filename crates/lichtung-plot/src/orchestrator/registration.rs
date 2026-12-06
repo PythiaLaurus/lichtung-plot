@@ -561,6 +561,7 @@ pub(crate) enum PreparedFamily {
     Heatmap(crate::plots::heatmap::HeatmapData),
     Beeswarm(crate::plots::beeswarm::PreparedBeeswarm),
     Waterfall(crate::plots::waterfall::PreparedWaterfall),
+    Drawing(crate::plots::drawing::PreparedDrawing),
     Marginal(crate::plots::marginal::PreparedMarginal),
     Matrix(crate::plots::matrix::PreparedMatrixAxes),
 }
@@ -586,6 +587,7 @@ impl PreparedFamily {
             Self::Heatmap(marks) => FamilyRef::Heatmap(marks),
             Self::Beeswarm(marks) => FamilyRef::Beeswarm(marks),
             Self::Waterfall(marks) => FamilyRef::Waterfall(marks),
+            Self::Drawing(marks) => FamilyRef::Drawing(marks),
             Self::Marginal(marks) => FamilyRef::Marginal(marks),
             Self::Matrix(marks) => FamilyRef::Matrix(marks),
         }
@@ -625,6 +627,7 @@ pub(crate) enum FamilyRef<'v> {
     Heatmap(&'v crate::plots::heatmap::HeatmapData),
     Beeswarm(&'v crate::plots::beeswarm::PreparedBeeswarm),
     Waterfall(&'v crate::plots::waterfall::PreparedWaterfall),
+    Drawing(&'v crate::plots::drawing::PreparedDrawing),
     Marginal(&'v crate::plots::marginal::PreparedMarginal),
     Matrix(&'v crate::plots::matrix::PreparedMatrixAxes),
 }
@@ -653,6 +656,7 @@ impl<'v> FamilyRef<'v> {
             Self::Heatmap(_) => crate::plots::PlotKind::Heatmap,
             Self::Beeswarm(_) => crate::plots::PlotKind::Beeswarm,
             Self::Waterfall(_) => crate::plots::PlotKind::Waterfall,
+            Self::Drawing(_) => crate::plots::PlotKind::Drawing,
             Self::Marginal(_) => crate::plots::PlotKind::Marginal,
             Self::Matrix(_) => crate::plots::PlotKind::Matrix,
         }

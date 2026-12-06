@@ -63,13 +63,13 @@ impl std::str::FromStr for Anchor {
     fn from_str(value: &str) -> Result<Self> {
         match value {
             "top_left" => Ok(Self::TopLeft),
-            "top" => Ok(Self::Top),
+            "top" | "top_center" => Ok(Self::Top),
             "top_right" => Ok(Self::TopRight),
-            "left" => Ok(Self::Left),
+            "left" | "center_left" => Ok(Self::Left),
             "center" => Ok(Self::Center),
-            "right" => Ok(Self::Right),
+            "right" | "center_right" => Ok(Self::Right),
             "bottom_left" => Ok(Self::BottomLeft),
-            "bottom" => Ok(Self::Bottom),
+            "bottom" | "bottom_center" => Ok(Self::Bottom),
             "bottom_right" => Ok(Self::BottomRight),
             _ => Err(Error::Data(
                 format!("unknown placement anchor {value:?}").into(),
@@ -131,6 +131,10 @@ pub(super) enum PointTarget {
     Absolute((f64, f64)),
     On(RectRef, Anchor),
     Axes(RectAxisPosition, RectAxisPosition),
+    Project {
+        point: (f64, f64),
+        panel: Option<super::PanelPath>,
+    },
 }
 
 impl PlacePoint {
@@ -164,6 +168,45 @@ impl PlacePoint {
         })
     }
 
+    /// Place at a scientific data coordinate `(x, y)` projected by the target panel (`04`).
+    pub fn project(point: (f64, f64)) -> Result<Self> {
+        Ok(Self {
+            target: PointTarget::Project {
+                point: finite_point(point)?,
+                panel: None,
+            },
+            offset: (0., 0.),
+        })
+    }
+
+    /// Select the target [`super::PanelPath`] for a [`PlacePoint::project`] anchor.
+    pub fn panel(mut self, panel: super::PanelPath) -> Result<Self> {
+        match &mut self.target {
+            PointTarget::Project { panel: slot, .. } => {
+                *slot = Some(panel);
+                Ok(self)
+            }
+            _ => Err(Error::Data(
+                "PlacePoint::panel is only valid on PlacePoint::project".into(),
+            )),
+        }
+    }
+
+    /// Inspect the projected target coordinates and optional panel path, if any.
+    #[must_use]
+    pub const fn projected_target(&self) -> Option<((f64, f64), Option<&super::PanelPath>)> {
+        match &self.target {
+            PointTarget::Project { point, panel } => Some((*point, panel.as_ref())),
+            _ => None,
+        }
+    }
+
+    /// Inspect accumulated CSS-pixel offset.
+    #[must_use]
+    pub const fn get_offset(&self) -> (f64, f64) {
+        self.offset
+    }
+
     /// Add an explicit CSS-pixel displacement.
     pub fn offset(mut self, dx: f64, dy: f64) -> Result<Self> {
         self.offset = finite_point((self.offset.0 + dx, self.offset.1 + dy))?;
@@ -175,6 +218,11 @@ impl PlacePoint {
             PointTarget::Absolute(point) => *point,
             PointTarget::On(reference, anchor) => anchor.point(rect(reference)?)?,
             PointTarget::Axes(x, y) => (x.resolve(rect)?, y.resolve(rect)?),
+            PointTarget::Project { .. } => {
+                return Err(Error::Data(
+                    "PlacePoint::project requires a native target output with a scientific projection; pass an explicit CSS point for external images".into(),
+                ));
+            }
         };
         finite_point((point.0 + self.offset.0, point.1 + self.offset.1))
     }

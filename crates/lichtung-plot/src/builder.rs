@@ -863,6 +863,52 @@ impl Plot<crate::kind::Any> {
             PlotKind::Waterfall,
         )
     }
+
+    /// Construct a blank authorable 2D drawing area with zero default axes (`01`).
+    #[must_use]
+    pub fn drawing() -> Plot<crate::kind::Drawing> {
+        Self::new(PlotInput::Drawing, PlotKind::Drawing)
+    }
+}
+
+impl Plot<crate::kind::Drawing> {
+    /// Construct a blank authorable 2D drawing area with zero default axes (`01`).
+    ///
+    /// Directly callable as `Drawing::new()`.
+    #[must_use]
+    pub fn new() -> Self {
+        Plot::<crate::kind::Any>::drawing()
+    }
+
+    /// Declare which scientific axes render visible spines, ticks, and gutters (`01`).
+    ///
+    /// Requesting `AxisRef::X` or `AxisRef::Y` requires either an explicit window
+    /// (`x_limits`/`y_limits`) or trainable data from an added layer.
+    pub fn axes(
+        mut self,
+        axes: impl IntoIterator<Item = crate::coordinates::AxisRef>,
+    ) -> crate::Result<Self> {
+        let mut list = Vec::new();
+        for axis in axes {
+            if !list.contains(&axis) {
+                list.push(axis);
+            }
+        }
+        self.description.payload_mut().drawing_axes = list;
+        Ok(self)
+    }
+
+    /// Inspect currently declared visible axes on this `Drawing`.
+    #[must_use]
+    pub fn get_axes(&self) -> &[crate::coordinates::AxisRef] {
+        self.description.drawing_axes_spec()
+    }
+}
+
+impl Default for Plot<crate::kind::Drawing> {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<K: crate::kind::ExactFamily> Plot<K> {
@@ -886,5 +932,100 @@ impl<K: crate::kind::ExactFamily> Plot<K> {
             description: self.description,
             marker: PhantomData,
         }
+    }
+
+    /// Convert this exact-family plot into a [`crate::Drawing`] while retaining its
+    /// actual primary scientific layer and all configuration (`01`).
+    #[must_use]
+    pub fn into_drawing(self) -> Plot<crate::kind::Drawing> {
+        Plot {
+            description: self.description,
+            marker: PhantomData,
+        }
+    }
+}
+
+impl<K: crate::kind::Marker> Plot<K> {
+    /// Attach a native [`crate::Element`], [`crate::Layer`], [`crate::elements::Path2D`],
+    /// [`crate::elements::Polygon`], [`crate::elements::MultiPolygon`], or
+    /// [`crate::elements::Geometry2D`] as the next monotonically indexed `Added(slot)` layer (`01`).
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "DF16 public builder method Plot::add(layer_or_element)"
+    )]
+    pub fn add(
+        mut self,
+        content: impl Into<crate::elements::ElementSnapshot>,
+    ) -> crate::Result<Self> {
+        let layer = content.into().into_authored_layer()?.with_fresh_identity();
+        self.description.push_added_layer(layer)?;
+        Ok(self)
+    }
+
+    /// Attach a native element or layer with an explicit sibling `name`.
+    pub fn add_named(
+        mut self,
+        content: impl Into<crate::elements::ElementSnapshot>,
+        name: impl Into<String>,
+    ) -> crate::Result<Self> {
+        let name = name.into();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err(crate::Error::Data(
+                "layer name must be nonempty and contain no control characters".into(),
+            ));
+        }
+        let mut layer = content.into().into_authored_layer()?.with_fresh_identity();
+        layer.name = Some(name);
+        self.description.push_added_layer(layer)?;
+        Ok(self)
+    }
+
+    /// Override the primary marker shape (including custom [`crate::style::PointShape::path`], `03`).
+    #[must_use]
+    pub fn point_shape(mut self, shape: crate::style::PointShape) -> Self {
+        self.description.payload_mut().point_shape_override = Some(shape);
+        self
+    }
+
+    /// Inspect explicit primary point shape override, if set.
+    #[must_use]
+    pub fn get_point_shape(&self) -> Option<&crate::style::PointShape> {
+        self.description.point_shape_override_spec()
+    }
+
+    /// Set a complete vector [`crate::style::Stroke`] (or `StyleOverride::Disabled`) for primary point outlines (`03`).
+    #[must_use]
+    pub fn point_outline_stroke(
+        mut self,
+        stroke: impl Into<crate::style::StyleOverride<crate::style::Stroke>>,
+    ) -> Self {
+        let stroke = stroke.into();
+        if matches!(stroke, crate::style::StyleOverride::Disabled) {
+            self.description.payload_mut().point_outline_visible = false;
+        }
+        self.description.payload_mut().point_outline_stroke = stroke;
+        self
+    }
+
+    /// Inspect explicit primary point outline stroke directive.
+    #[must_use]
+    pub fn get_point_outline_stroke(&self) -> &crate::style::StyleOverride<crate::style::Stroke> {
+        self.description.point_outline_stroke_spec()
+    }
+
+    /// Set ordered pass-major [`crate::style::PathEffect`] passes on the primary layer (`03a`).
+    #[must_use]
+    pub fn primary_path_effects(
+        mut self,
+        effects: impl IntoIterator<Item = crate::style::PathEffect>,
+    ) -> Self {
+        self.description.payload_mut().primary_path_effects = effects.into_iter().collect();
+        self
+    }
+
+    /// Inspect primary layer path effects.
+    #[must_use]
+    pub fn get_primary_path_effects(&self) -> &[crate::style::PathEffect] {
+        self.description.primary_path_effects_spec()
     }
 }

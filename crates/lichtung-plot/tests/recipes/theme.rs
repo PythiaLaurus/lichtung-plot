@@ -10,12 +10,13 @@ use lichtung_plot::{
 #[test]
 fn independent_preset_and_complete_custom_theme_round_trip_without_fonts() {
     let folder = tempfile::tempdir().unwrap();
-    for (name, preset) in [
-        ("publication", Theme::publication()),
-        ("nature", Theme::nature()),
-        ("science", Theme::science()),
-        ("chi", Theme::chi()),
+    for (name, build) in [
+        ("publication", Theme::publication as fn() -> Theme),
+        ("nature", Theme::nature as fn() -> Theme),
+        ("science", Theme::science as fn() -> Theme),
+        ("chi", Theme::chi as fn() -> Theme),
     ] {
+        let preset = build();
         let path = folder.path().join(format!("{name}.toml"));
         let declaration = preset.recipe(&path).unwrap();
         assert_eq!(declaration.theme().unwrap(), preset);

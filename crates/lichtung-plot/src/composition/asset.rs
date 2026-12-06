@@ -178,6 +178,20 @@ impl ImageAsset {
         })
     }
 
+    pub(crate) fn same_asset(&self, other: &Self) -> bool {
+        if Arc::ptr_eq(&self.0, &other.0) {
+            return true;
+        }
+        match (&*self.0, &*other.0) {
+            (Asset::Png { bytes: a, .. }, Asset::Png { bytes: b, .. }) => a.as_ref() == b.as_ref(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn inline_data_uri(&self, viewport: (f64, f64)) -> Result<String> {
+        Ok(self.prepare(viewport)?.preserved.as_ref().to_owned())
+    }
+
     pub(super) fn declared_path(&self) -> Option<&Path> {
         self.1.as_deref().map(PathBuf::as_path)
     }

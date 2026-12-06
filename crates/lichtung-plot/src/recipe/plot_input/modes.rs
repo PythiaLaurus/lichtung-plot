@@ -322,6 +322,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Matrix => vec![group("columns", MATRIX)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
         K::Waterfall => vec![group("deltas", WATERFALL)],
+        K::Drawing => vec![group("blank", &[])],
     }
 }
 

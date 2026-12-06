@@ -15,7 +15,7 @@ use crate::style::{LinePattern, PointShape};
 use crate::theme::CategoryColors;
 use crate::Error;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct TraceStyle {
     point_shape: PointShape,
     line_pattern: LinePattern,
@@ -90,7 +90,7 @@ pub(crate) fn intrinsic_body_minimum(
                     (0, 0, 0),
                     theme.marks.get_points().get_radii().get_interaction(),
                 )
-                .with_shape(trace.style.point_shape);
+                .with_shape(trace.style.point_shape.clone());
             point_ink(
                 &point,
                 trace
@@ -163,7 +163,7 @@ impl PreparedInteraction {
                     (0, 0, 0),
                     theme.marks.get_points().get_radii().get_interaction(),
                 )
-                .with_shape(trace.style.point_shape);
+                .with_shape(trace.style.point_shape.clone());
             if chart.markers_visible() {
                 for cell in &trace.cells {
                     guide.point(
@@ -192,7 +192,7 @@ impl PreparedInteraction {
                     .get_data_lines()
                     .get_interaction_connector()
                     .backend_style((0, 0, 0));
-                line.pattern = trace.style.line_pattern;
+                line.pattern = trace.style.line_pattern.clone();
                 guide.line(
                     AlphaGlyphRole::Line,
                     AlphaUnitKind::Series,
@@ -285,13 +285,13 @@ impl PreparedInteraction {
                     color,
                     theme.marks.get_points().get_radii().get_interaction(),
                 )
-                .with_shape(trace.style.point_shape);
+                .with_shape(trace.style.point_shape.clone());
             let mut line = theme
                 .marks
                 .get_data_lines()
                 .get_interaction_connector()
                 .backend_style(color);
-            line.pattern = trace.style.line_pattern;
+            line.pattern = trace.style.line_pattern.clone();
             let mapped_styles = chart.interaction_styles_spec().is_some();
             let mut key = GuideSourceKey::collective(identity, chart, mapped_styles)?;
             if chart.markers_visible() {
@@ -435,7 +435,7 @@ pub(crate) fn prepare(
             identity: crate::data::source::copy_source_pair(identity)?,
             style: styles
                 .as_ref()
-                .map_or_else(TraceStyle::default, |styles| styles[index]),
+                .map_or_else(TraceStyle::default, |styles| styles[index].clone()),
             cells,
             line_alpha: line_alpha.collective(chart, identity)?,
         });
@@ -603,13 +603,13 @@ pub(crate) fn measure_marks(
                 color,
                 request.marks.get_points().get_radii().get_interaction(),
             )
-            .with_shape(trace.style.point_shape);
+            .with_shape(trace.style.point_shape.clone());
         let mut line = request
             .marks
             .get_data_lines()
             .get_interaction_connector()
             .backend_style(color);
-        line.pattern = trace.style.line_pattern;
+        line.pattern = trace.style.line_pattern.clone();
         let line = line_style(trace.line_alpha, line);
         let mut selected = TracePayload {
             intervals: Vec::new(),
@@ -699,8 +699,8 @@ fn resolve_trace_styles(
             ));
         }
         styles[index] = Some(TraceStyle {
-            point_shape: configured.get_point_shape(),
-            line_pattern: configured.get_line_pattern(),
+            point_shape: configured.get_point_shape().clone(),
+            line_pattern: configured.get_line_pattern().clone(),
         });
     }
     crate::data::source::collect_source(styles.into_iter().zip(levels).map(|(style, trace)| {

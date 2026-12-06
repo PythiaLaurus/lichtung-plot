@@ -10,6 +10,7 @@ pub use violin::result::{DensityProfiles, ProfileCounts};
 pub(crate) mod density;
 pub use density::DensityResult;
 pub(crate) mod distribution_sample;
+pub(crate) mod drawing;
 pub(crate) mod dumbbell;
 pub(crate) mod heatmap;
 pub(crate) mod histogram;

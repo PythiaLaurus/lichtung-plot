@@ -403,6 +403,7 @@ pub(crate) fn read(
                 })
             }))
         }
+        (PlotKind::Drawing, "blank") => Ok(Box::new(|_| Ok(PlotInput::Drawing))),
         _ => Err(invalid(format!(
             "{} has no input mode {mode:?}",
             kind.name()
@@ -953,6 +954,7 @@ pub(crate) fn capture(input: &PlotInput, context: &mut Capture, path: &str) -> R
             fields.insert("base", base.encode());
             Ok(group_record("deltas", fields))
         }
+        PlotInput::Drawing => Ok(group_record("blank", fields)),
     }
 }
 

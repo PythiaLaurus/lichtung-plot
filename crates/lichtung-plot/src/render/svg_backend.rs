@@ -1121,6 +1121,11 @@ macro_rules! svg_backend_methods {
 
 svg_backend_methods! {
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
+    fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
+    fn end_composite_group();
+    fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);
+    fn draw_vector_path(path: &super::vector::CanonicalVectorPath);
+    fn draw_inline_image(image: &super::vector::CanonicalInlineImage);
     fn draw_canonical_text(text: &CanonicalPlannedText);
     fn draw_canonical_bracket(bracket: &CanonicalPlannedBracket);
     fn draw_canonical_scatter(scatter: &CanonicalScatter);
@@ -1632,6 +1637,372 @@ impl<S: SvgSink> SvgSerializer<S> {
                 index,
             },
         )
+    }
+
+    pub(crate) fn begin_composite_group(
+        &mut self,
+        opacity: f64,
+        blend: crate::style::BlendMode,
+        isolation: crate::style::Isolation,
+    ) -> Result<(), Error> {
+        self.ensure_begun("begin_composite_group")?;
+        let isolate = isolation == crate::style::Isolation::Isolate
+            || opacity < 1.0
+            || blend != crate::style::BlendMode::Normal;
+        let has_blend = blend != crate::style::BlendMode::Normal;
+        let buf = self.buf();
+        let _ = write!(buf, "<g");
+        if opacity < 1.0 {
+            let _ = write!(buf, " opacity=\"{opacity}\"");
+        }
+        if isolate || has_blend {
+            let _ = write!(buf, " style=\"");
+            if isolate {
+                let _ = write!(buf, "isolation:isolate;");
+            }
+            if has_blend {
+                let _ = write!(buf, "mix-blend-mode:{};", blend.svg_name());
+            }
+            let _ = write!(buf, "\"");
+        }
+        let _ = writeln!(buf, ">");
+        self.push_group(GroupState::Layer)
+    }
+
+    pub(crate) fn end_composite_group(&mut self) -> Result<(), Error> {
+        self.end_layer()
+    }
+
+    pub(crate) fn begin_path_clip(
+        &mut self,
+        svg_d: &str,
+        fill_rule: crate::style::FillRule,
+    ) -> Result<(), Error> {
+        self.ensure_begun("begin_path_clip")?;
+        let id = self.next_clip_id;
+        self.next_clip_id = self
+            .next_clip_id
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("SVG clip identifier overflow".into()))?;
+        let rule = fill_rule.as_str();
+        let escaped = Self::escape_text(svg_d);
+        let _ = writeln!(
+            self.clip_defs,
+            "<clipPath id=\"clip-{id}\"><path d=\"{escaped}\" clip-rule=\"{rule}\" fill-rule=\"{rule}\"/></clipPath>",
+        );
+        let _ = writeln!(self.buf(), "<g clip-path=\"url(#clip-{id})\">");
+        self.push_group(GroupState::Clip)
+    }
+
+    fn alloc_paint_def(&mut self) -> Result<usize, Error> {
+        let id = self.next_gradient_id;
+        self.next_gradient_id = self
+            .next_gradient_id
+            .checked_add(1)
+            .ok_or_else(|| Error::Render("SVG paint definition identifier overflow".into()))?;
+        Ok(id)
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "dispatches solid, linear, radial, hatch and tile SVG paint defs"
+    )]
+    fn emit_paint_attr(
+        &mut self,
+        paint: &super::vector::CanonicalSvgPaint,
+        attr: &str,
+    ) -> Result<String, Error> {
+        use super::vector::CanonicalSvgPaint;
+        match paint {
+            CanonicalSvgPaint::Solid(color) => Ok(format!("{}", SvgPaint(*color).attributes(attr))),
+            CanonicalSvgPaint::Linear {
+                x1,
+                y1,
+                x2,
+                y2,
+                user_space,
+                spread,
+                stops,
+                transform,
+            } => {
+                let id = self.alloc_paint_def()?;
+                let units = if *user_space {
+                    "userSpaceOnUse"
+                } else {
+                    "objectBoundingBox"
+                };
+                let _ = write!(
+                    self.gradient_defs,
+                    "<linearGradient id=\"paint-{id}\" x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\" gradientUnits=\"{units}\" spreadMethod=\"{}\"",
+                    spread.as_str()
+                );
+                if let Some(tf) = transform {
+                    let [a, b, c, d, tx, ty] = tf.coeffs();
+                    let _ = write!(
+                        self.gradient_defs,
+                        " gradientTransform=\"matrix({a} {b} {c} {d} {tx} {ty})\""
+                    );
+                }
+                let _ = write!(self.gradient_defs, ">");
+                for stop in stops {
+                    let c = stop.color();
+                    let _ = write!(
+                        self.gradient_defs,
+                        "<stop offset=\"{}\" stop-color=\"#{:02x}{:02x}{:02x}\"",
+                        stop.offset(),
+                        c.red(),
+                        c.green(),
+                        c.blue()
+                    );
+                    if c.get_alpha() < 1.0 {
+                        let _ = write!(self.gradient_defs, " stop-opacity=\"{}\"", c.get_alpha());
+                    }
+                    let _ = write!(self.gradient_defs, "/>");
+                }
+                let _ = writeln!(self.gradient_defs, "</linearGradient>");
+                Ok(format!("{attr}=\"url(#paint-{id})\""))
+            }
+            CanonicalSvgPaint::Radial {
+                cx,
+                cy,
+                r,
+                fx,
+                fy,
+                user_space,
+                spread,
+                stops,
+                transform,
+            } => {
+                let id = self.alloc_paint_def()?;
+                let units = if *user_space {
+                    "userSpaceOnUse"
+                } else {
+                    "objectBoundingBox"
+                };
+                let _ = write!(
+                    self.gradient_defs,
+                    "<radialGradient id=\"paint-{id}\" cx=\"{cx}\" cy=\"{cy}\" r=\"{r}\" gradientUnits=\"{units}\" spreadMethod=\"{}\"",
+                    spread.as_str()
+                );
+                if let (Some(fx), Some(fy)) = (fx, fy) {
+                    let _ = write!(self.gradient_defs, " fx=\"{fx}\" fy=\"{fy}\"");
+                }
+                if let Some(tf) = transform {
+                    let [a, b, c, d, tx, ty] = tf.coeffs();
+                    let _ = write!(
+                        self.gradient_defs,
+                        " gradientTransform=\"matrix({a} {b} {c} {d} {tx} {ty})\""
+                    );
+                }
+                let _ = write!(self.gradient_defs, ">");
+                for stop in stops {
+                    let c = stop.color();
+                    let _ = write!(
+                        self.gradient_defs,
+                        "<stop offset=\"{}\" stop-color=\"#{:02x}{:02x}{:02x}\"",
+                        stop.offset(),
+                        c.red(),
+                        c.green(),
+                        c.blue()
+                    );
+                    if c.get_alpha() < 1.0 {
+                        let _ = write!(self.gradient_defs, " stop-opacity=\"{}\"", c.get_alpha());
+                    }
+                    let _ = write!(self.gradient_defs, "/>");
+                }
+                let _ = writeln!(self.gradient_defs, "</radialGradient>");
+                Ok(format!("{attr}=\"url(#paint-{id})\""))
+            }
+            CanonicalSvgPaint::Hatch {
+                angle,
+                spacing,
+                width,
+                color,
+                background,
+                origin,
+            } => {
+                let id = self.alloc_paint_def()?;
+                let _ = write!(
+                    self.gradient_defs,
+                    "<pattern id=\"paint-{id}\" width=\"{spacing}\" height=\"{spacing}\" patternUnits=\"userSpaceOnUse\" patternTransform=\"translate({},{}) rotate({angle})\">",
+                    origin.0, origin.1
+                );
+                if let Some(bg) = background {
+                    let bg_attr = SvgPaint(*bg).attributes("fill");
+                    let _ = write!(
+                        self.gradient_defs,
+                        "<rect width=\"{spacing}\" height=\"{spacing}\" {bg_attr}/>"
+                    );
+                }
+                let stroke_attr = SvgPaint(*color).attributes("stroke");
+                let mid = spacing * 0.5;
+                let _ = writeln!(
+                    self.gradient_defs,
+                    "<line x1=\"0\" y1=\"{mid}\" x2=\"{spacing}\" y2=\"{mid}\" {stroke_attr} stroke-width=\"{width}\"/></pattern>"
+                );
+                Ok(format!("{attr}=\"url(#paint-{id})\""))
+            }
+            CanonicalSvgPaint::Tile {
+                width,
+                height,
+                origin,
+                transform,
+                image_uri,
+                paths,
+            } => {
+                let id = self.alloc_paint_def()?;
+                let mut child_svg = String::new();
+                if let Some(uri) = image_uri {
+                    let img_id = format!("__lichtung_tile_{id}");
+                    let _ = write!(
+                        child_svg,
+                        "<image id=\"{img_id}\" x=\"0\" y=\"0\" width=\"{width}\" height=\"{height}\" preserveAspectRatio=\"none\" href=\"{}\"/>",
+                        Self::escape_text(uri)
+                    );
+                }
+                for child in paths {
+                    let f_attr = match &child.fill {
+                        Some(p) => self.emit_paint_attr(p, "fill")?,
+                        None => "fill=\"none\"".to_owned(),
+                    };
+                    let s_attr = match &child.stroke {
+                        Some(st) => {
+                            let pa = self.emit_paint_attr(&st.paint, "stroke")?;
+                            format!(
+                                " {pa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"",
+                                st.width,
+                                st.cap.as_str(),
+                                st.join.as_str(),
+                                st.miter_limit
+                            )
+                        }
+                        None => String::new(),
+                    };
+                    let _ = write!(
+                        child_svg,
+                        "<path d=\"{}\" {f_attr} fill-rule=\"{}\"{s_attr}/>",
+                        Self::escape_text(&child.svg_d),
+                        child.fill_rule.as_str()
+                    );
+                }
+                let _ = write!(
+                    self.gradient_defs,
+                    "<pattern id=\"paint-{id}\" width=\"{width}\" height=\"{height}\" patternUnits=\"userSpaceOnUse\""
+                );
+                if origin.0 != 0.0 || origin.1 != 0.0 || transform.is_some() {
+                    let _ = write!(self.gradient_defs, " patternTransform=\"");
+                    if origin.0 != 0.0 || origin.1 != 0.0 {
+                        let _ = write!(self.gradient_defs, "translate({} {}) ", origin.0, origin.1);
+                    }
+                    if let Some(tf) = transform {
+                        let [a, b, c, d, tx, ty] = tf.coeffs();
+                        let _ = write!(self.gradient_defs, "matrix({a} {b} {c} {d} {tx} {ty})");
+                    }
+                    let _ = write!(self.gradient_defs, "\"");
+                }
+                let _ = writeln!(self.gradient_defs, ">{child_svg}</pattern>");
+                Ok(format!("{attr}=\"url(#paint-{id})\""))
+            }
+        }
+    }
+
+    pub(crate) fn draw_vector_path(
+        &mut self,
+        path: &super::vector::CanonicalVectorPath,
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_vector_path")?;
+        if path.svg_d.is_empty() || (path.fill.is_none() && path.stroke.is_none()) {
+            return Ok(());
+        }
+        let fill_attr = match &path.fill {
+            Some(p) => self.emit_paint_attr(p, "fill")?,
+            None => "fill=\"none\"".to_owned(),
+        };
+        let gap_attr = match path.stroke.as_ref().and_then(|s| s.gap_paint.as_ref()) {
+            Some(gp) => Some(self.emit_paint_attr(gp, "stroke")?),
+            None => None,
+        };
+        let stroke_attr = match &path.stroke {
+            Some(st) => Some(self.emit_paint_attr(&st.paint, "stroke")?),
+            None => None,
+        };
+        let rule = path.fill_rule.as_str();
+        let d = Self::escape_text(&path.svg_d);
+        if let (Some(st), Some(gap_pa)) = (&path.stroke, &gap_attr) {
+            if st.dasharray.is_some() {
+                // Draw fill + continuous gap under-stroke, then dashed foreground stroke on top.
+                let buf = self.buf();
+                if path.fill.is_some() {
+                    let _ = writeln!(buf, "<path d=\"{d}\" {fill_attr} fill-rule=\"{rule}\"/>");
+                }
+                let _ = writeln!(
+                    buf,
+                    "<path d=\"{d}\" fill=\"none\" {gap_pa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"/>",
+                    st.width,
+                    st.cap.as_str(),
+                    st.join.as_str(),
+                    st.miter_limit
+                );
+                if let Some(sa) = &stroke_attr {
+                    let mut extra = String::new();
+                    if let Some(arr) = &st.dasharray {
+                        let _ = write!(extra, " stroke-dasharray=\"{arr}\"");
+                        if st.dashoffset != 0.0 {
+                            let _ = write!(extra, " stroke-dashoffset=\"{}\"", st.dashoffset);
+                        }
+                    }
+                    let _ = writeln!(
+                        buf,
+                        "<path d=\"{d}\" fill=\"none\" {sa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"{extra}/>",
+                        st.width,
+                        st.cap.as_str(),
+                        st.join.as_str(),
+                        st.miter_limit
+                    );
+                }
+                return Ok(());
+            }
+        }
+        let buf = self.buf();
+        let _ = write!(buf, "<path d=\"{d}\" {fill_attr}");
+        if path.fill.is_some() && rule != "nonzero" {
+            let _ = write!(buf, " fill-rule=\"{rule}\"");
+        }
+        if let (Some(st), Some(sa)) = (&path.stroke, &stroke_attr) {
+            let _ = write!(
+                buf,
+                " {sa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"",
+                st.width,
+                st.cap.as_str(),
+                st.join.as_str(),
+                st.miter_limit
+            );
+            if let Some(arr) = &st.dasharray {
+                let _ = write!(buf, " stroke-dasharray=\"{arr}\"");
+                if st.dashoffset != 0.0 {
+                    let _ = write!(buf, " stroke-dashoffset=\"{}\"", st.dashoffset);
+                }
+            }
+        }
+        let _ = writeln!(buf, "/>");
+        Ok(())
+    }
+
+    pub(crate) fn draw_inline_image(
+        &mut self,
+        image: &super::vector::CanonicalInlineImage,
+    ) -> Result<(), Error> {
+        self.ensure_begun("draw_inline_image")?;
+        let id = self.alloc_paint_def()?;
+        let rendering = if image.pixelated { "pixelated" } else { "auto" };
+        let href = Self::escape_text(&image.data_uri);
+        let buf = self.buf();
+        let _ = writeln!(
+            buf,
+            "<image id=\"__lichtung_inline_{id}\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" preserveAspectRatio=\"none\" image-rendering=\"{rendering}\" href=\"{href}\"/>",
+            image.x, image.y, image.width, image.height
+        );
+        Ok(())
     }
 
     pub(crate) fn begin_layer(&mut self, name: &str) -> Result<(), Error> {

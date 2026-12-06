@@ -10,12 +10,16 @@ GuideRangeEffect: _TypeAlias = _Literal["exclude", "include"]
 AspectInput: _TypeAlias = _Literal["auto", "equal"] | float
 AxisSide: _TypeAlias = _Literal["bottom", "left", "top", "right"]
 CoordinateFrame: _TypeAlias = _Literal["panel", "domain"]
+CoordSpaceName: _TypeAlias = _Literal["data", "panel", "figure", "panel_px", "figure_px", "local"]
+ClipName: _TypeAlias = _Literal["panel", "visible"]
 
 from ._native import (
+    Affine2D,
     AxisInterval,
     AxisRef,
     AxisScale,
     Coordinates,
+    DataClip,
     DataCoordinate,
     DataPosition,
     Domain2D,
@@ -27,18 +31,23 @@ from ._native import (
     TickPositions,
     TimeTickContext,
     TimeTicks,
+    Transform2D,
     UnitTransform,
 )
 
 __all__ = [
+    "Affine2D",
     "AspectInput",
     "AxisInterval",
     "AxisRef",
     "AxisScale",
     "AxisSide",
     "CalendarUnit",
+    "ClipName",
+    "CoordSpaceName",
     "CoordinateFrame",
     "Coordinates",
+    "DataClip",
     "DataCoordinate",
     "DataPosition",
     "Domain2D",
@@ -52,5 +61,6 @@ __all__ = [
     "TickPositions",
     "TimeTickContext",
     "TimeTicks",
+    "Transform2D",
     "UnitTransform",
 ]

@@ -581,6 +581,7 @@ define_plot_kinds! {
     Matrix => "Scatter matrix (small multiples).",
     Beeswarm => "Categorical rows of collision-separated points with continuous x and color values.",
     Waterfall => "Cumulative signed deltas between a base and terminal value.",
+    Drawing => "Blank authorable 2D drawing area with opt-in scientific axes.",
 }
 
 impl PlotKind {
@@ -612,6 +613,7 @@ impl PlotKind {
             Self::Matrix => "matrix",
             Self::Beeswarm => "beeswarm",
             Self::Waterfall => "waterfall",
+            Self::Drawing => "drawing",
         }
     }
 

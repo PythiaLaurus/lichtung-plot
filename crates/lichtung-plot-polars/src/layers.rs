@@ -235,6 +235,227 @@ impl From<BarPointLayerAdapter<'_>> for BarPointLayer {
     }
 }
 
+/// An authored native [`crate::Layer`] bound to an optional borrowed Polars `DataFrame` (`01`).
+///
+/// Converting via `From<LayerAdapter<'_>> for Layer` (or `ElementSnapshot`)
+/// hands off the owned native layer and ends the DataFrame borrow.
+#[derive(Clone)]
+pub struct LayerAdapter<'source> {
+    layer: crate::Layer,
+    source: Option<&'source DataFrame>,
+    source_ref: Option<crate::data::DataSourceRef>,
+}
+
+impl<'source> LayerAdapter<'source> {
+    /// Wrap an authored native [`crate::Layer`] without retaining a DataFrame borrow.
+    #[must_use]
+    pub fn new(layer: crate::Layer) -> Self {
+        Self {
+            layer,
+            source: None,
+            source_ref: None,
+        }
+    }
+
+    /// Borrow `source` so subsequent setters may resolve column names against it.
+    pub fn from_data(
+        source: &'source DataFrame,
+        layer: crate::Layer,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::new(Some(source));
+        let source_ref = cap.reference();
+        Ok(Self {
+            layer,
+            source: Some(source),
+            source_ref,
+        })
+    }
+
+    /// Replace the ordered element templates without rebinding columns.
+    pub fn set_elements(
+        mut self,
+        elements: impl IntoIterator<Item = crate::Element>,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.set_elements(elements)?;
+        Ok(self)
+    }
+
+    /// Assign an authored sibling name.
+    pub fn name(mut self, name: impl Into<String>) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.name(name)?;
+        Ok(self)
+    }
+
+    /// Bind horizontal coordinates (`x`).
+    pub fn x(
+        mut self,
+        input: impl crate::binding::AxisInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_axis(s, "layer x"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.x(vals)?;
+        Ok(self)
+    }
+
+    /// Bind vertical coordinates (`y`).
+    pub fn y(
+        mut self,
+        input: impl crate::binding::AxisInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_axis(s, "layer y"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.y(vals)?;
+        Ok(self)
+    }
+
+    /// Bind categorical hue keys.
+    pub fn hue(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer hue"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.hue(vals)?;
+        Ok(self)
+    }
+
+    /// Bind graphical group keys.
+    pub fn group(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer group"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.group(vals)?;
+        Ok(self)
+    }
+
+    /// Bind unique aligned source-row identities.
+    pub fn source_rows(
+        mut self,
+        input: impl crate::binding::SourceRowsInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let rows = input.bind_source_rows(self.source, "layer source_rows")?;
+        self.layer = self.layer.source_rows(rows)?;
+        Ok(self)
+    }
+
+    /// Bind paired endpoints `(x0, y0, x1, y1)` for segments or `27cb` curves.
+    pub fn endpoints(
+        mut self,
+        x0: impl crate::binding::AxisInput,
+        y0: impl crate::binding::AxisInput,
+        x1: impl crate::binding::AxisInput,
+        y1: impl crate::binding::AxisInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let ax = cap.bind(x0, 1, |i, s| i.bind_axis(s, "layer x0"))?;
+        let ay = cap.bind(y0, 1, |i, s| i.bind_axis(s, "layer y0"))?;
+        let bx = cap.bind(x1, 1, |i, s| i.bind_axis(s, "layer x1"))?;
+        let by = cap.bind(y1, 1, |i, s| i.bind_axis(s, "layer y1"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.endpoints(ax, ay, bx, by)?;
+        Ok(self)
+    }
+
+    /// Bind lower ribbon/interval values.
+    pub fn lower(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer lower"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.lower(vals)?;
+        Ok(self)
+    }
+
+    /// Bind upper ribbon/interval values.
+    pub fn upper(mut self, input: impl NumericInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer upper"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.upper(vals)?;
+        Ok(self)
+    }
+
+    /// Bind per-row text labels.
+    pub fn text(mut self, input: impl CategoryInput) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer text"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.text(vals)?;
+        Ok(self)
+    }
+
+    /// Bind per-row directed arc columns using unwrapped `stop` angles (`27bk`).
+    pub fn arc_stop<C: crate::binding::AxisInput>(
+        mut self,
+        center: [C; 2],
+        radius: impl NumericInput,
+        start: impl NumericInput,
+        stop: impl NumericInput,
+        unit: crate::elements::AngleUnit,
+    ) -> std::result::Result<Self, AdapterError> {
+        let [cx, cy] = center;
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let cx = cap.bind(cx, 1, |i, s| i.bind_axis(s, "arc cx"))?;
+        let cy = cap.bind(cy, 1, |i, s| i.bind_axis(s, "arc cy"))?;
+        let r = cap.bind(radius, 1, |i, s| i.bind_numeric(s, "arc radius"))?;
+        let st = cap.bind(start, 1, |i, s| i.bind_numeric(s, "arc start"))?;
+        let en = cap.bind(stop, 1, |i, s| i.bind_numeric(s, "arc stop"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.arc_stop(cx, cy, r, st, en, unit)?;
+        Ok(self)
+    }
+
+    /// Bind per-row directed arc columns using signed unwrapped `sweep` angles (`27bk`).
+    pub fn arc_sweep<C: crate::binding::AxisInput>(
+        mut self,
+        center: [C; 2],
+        radius: impl NumericInput,
+        start: impl NumericInput,
+        sweep: impl NumericInput,
+        unit: crate::elements::AngleUnit,
+    ) -> std::result::Result<Self, AdapterError> {
+        let [cx, cy] = center;
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let cx = cap.bind(cx, 1, |i, s| i.bind_axis(s, "arc cx"))?;
+        let cy = cap.bind(cy, 1, |i, s| i.bind_axis(s, "arc cy"))?;
+        let r = cap.bind(radius, 1, |i, s| i.bind_numeric(s, "arc radius"))?;
+        let st = cap.bind(start, 1, |i, s| i.bind_numeric(s, "arc start"))?;
+        let en = cap.bind(sweep, 1, |i, s| i.bind_numeric(s, "arc sweep"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.arc_sweep(cx, cy, r, st, en, unit)?;
+        Ok(self)
+    }
+
+    /// Set the visual clipping region.
+    pub fn clip(
+        mut self,
+        clip: crate::coordinates::DataClip,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.clip(clip)?;
+        Ok(self)
+    }
+
+    /// Set the coordinate transform.
+    pub fn transform(
+        mut self,
+        transform: crate::coordinates::Transform2D,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.transform(transform)?;
+        Ok(self)
+    }
+}
+
+impl From<LayerAdapter<'_>> for crate::Layer {
+    fn from(adapter: LayerAdapter<'_>) -> Self {
+        adapter.layer
+    }
+}
+
+impl From<LayerAdapter<'_>> for crate::elements::ElementSnapshot {
+    fn from(adapter: LayerAdapter<'_>) -> Self {
+        Self::Layer(adapter.layer)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,5 +480,39 @@ mod tests {
         let native: BarPointLayer = layer.into();
         assert_eq!(native.series_values().unwrap().get(0), Some(Some("S2")));
         assert_eq!(native.values().get(1), Some(Some(2.25)));
+    }
+
+    #[test]
+    fn layer_adapter_binds_authored_elements_into_drawing() {
+        let table = df!(
+            "x" => [10.0, 30.0],
+            "y" => [20.0, 40.0],
+            "row_id" => [101i64, 102i64],
+        )
+        .unwrap();
+        let layer = LayerAdapter::from_data(&table, crate::Layer::new([crate::Element::point()]))
+            .unwrap()
+            .name("raw")
+            .unwrap()
+            .x("x")
+            .unwrap()
+            .y("y")
+            .unwrap()
+            .source_rows("row_id")
+            .unwrap();
+        let drawing = crate::Drawing::new()
+            .axes([
+                crate::coordinates::AxisRef::X,
+                crate::coordinates::AxisRef::Y,
+            ])
+            .unwrap()
+            .add(layer)
+            .unwrap();
+        let out = drawing.render().unwrap();
+        let path = std::env::temp_dir().join("lichtung_pl_layer_adapter_test.svg");
+        out.svg(&path).unwrap();
+        let svg = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(svg.contains("<path"));
     }
 }

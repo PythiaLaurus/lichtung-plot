@@ -23,7 +23,7 @@ use crate::{CategoryValues, Color, NumericValues};
 /// use lichtung_plot::{elements::GuideStyle, style::LinePattern};
 /// let _ = GuideStyle::new((20, 80, 140), 1.5, LinePattern::Solid);
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GuideStyle {
     color: Color,
     width: f32,
@@ -56,9 +56,9 @@ impl GuideStyle {
         self.width
     }
 
-    /// Inspect the closed guide pattern.
-    pub const fn get_pattern(&self) -> LinePattern {
-        self.pattern
+    /// Inspect the line pattern.
+    pub fn get_pattern(&self) -> LinePattern {
+        self.pattern.clone()
     }
 
     /// Replace the complete exact guide paint.
@@ -444,8 +444,8 @@ impl GuideSpec {
     }
 
     /// The explicitly supplied pattern, if any.
-    pub const fn get_pattern(&self) -> Option<LinePattern> {
-        self.pattern
+    pub fn get_pattern(&self) -> Option<LinePattern> {
+        self.pattern.clone()
     }
 
     pub(crate) fn replace_visual(
@@ -468,7 +468,10 @@ impl GuideSpec {
         crate::render::backend::LineStyle {
             color: self.color.unwrap_or(defaults.get_color()),
             width: self.width.unwrap_or(defaults.get_width()),
-            pattern: self.pattern.unwrap_or(defaults.get_pattern()),
+            pattern: self
+                .pattern
+                .clone()
+                .unwrap_or_else(|| defaults.get_pattern()),
         }
     }
 }
@@ -503,9 +506,9 @@ impl GuideSpec {
 pub struct PointLayer {
     pub(crate) identity: crate::data::InstanceId,
     pub(crate) label_layout: Option<crate::text::TextLayout>,
-    x: NumericValues,
-    y: NumericValues,
-    labels: Option<CategoryValues>,
+    pub(crate) x: NumericValues,
+    pub(crate) y: NumericValues,
+    pub(crate) labels: Option<CategoryValues>,
     legend_label: crate::Text,
     color: Option<Color>,
     radius: Option<u32>,

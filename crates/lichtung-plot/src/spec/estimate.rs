@@ -229,8 +229,8 @@ pub enum LinePathStyle {
     Hue,
 }
 
-/// Closed point shapes accepted by interaction styles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Closed or open point marker shapes (`03`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum PointShape {
     /// Filled circular marker.
@@ -238,6 +238,20 @@ pub enum PointShape {
     Circle,
     /// Filled upward-pointing triangular marker.
     TriangleUp,
+    /// Custom vector path marker (multi-contour, holes, or open strokes).
+    Path(Box<crate::elements::Path2D>),
+}
+
+impl PointShape {
+    /// Construct a custom marker shape from a non-empty finite [`crate::elements::Path2D`].
+    pub fn path(path: crate::elements::Path2D) -> Result<Self, Error> {
+        if path.is_empty() {
+            return Err(Error::Data(
+                "PointShape::path requires a non-empty Path2D".into(),
+            ));
+        }
+        Ok(Self::Path(Box::new(path)))
+    }
 }
 
 /// One exact point and connector style owned by an interaction group.
@@ -308,14 +322,14 @@ impl InteractionStyle {
 
     /// Configured point shape.
     #[must_use]
-    pub const fn get_point_shape(&self) -> PointShape {
-        self.shape
+    pub const fn get_point_shape(&self) -> &PointShape {
+        &self.shape
     }
 
     /// Configured connector pattern.
     #[must_use]
-    pub const fn get_line_pattern(&self) -> LinePattern {
-        self.pattern
+    pub const fn get_line_pattern(&self) -> &LinePattern {
+        &self.pattern
     }
 }
 

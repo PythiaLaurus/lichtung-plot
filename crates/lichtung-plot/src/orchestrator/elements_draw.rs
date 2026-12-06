@@ -1,0 +1,1901 @@
+#![allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    reason = "2D coordinate rendering unpacks concise endpoint and channel bindings"
+)]
+//! Preparation, pass-major `PathEffect` execution, nonlinear subdivision,
+//! arrowhead generation, and canonical vector emission for authored `Layer`
+//! and `Element` declarations (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
+
+use crate::builder::PlotDescription;
+use crate::coordinates::space::FrameContext;
+use crate::coordinates::{Affine2D, AxisRef, DataClip, SecondaryAxisKind, Transform2D};
+use crate::data::{AxisValues, RawKey};
+use crate::elements::path::{AngleUnit, ArcEnd, ArcSegment, Path2D};
+use crate::elements::scene::{
+    resolve_asset_dimensions, AuthoredLayer, CustomElementContext, CustomElementScope, Element,
+    ElementKind,
+};
+use crate::layout::{fit, Anchor, PixelRect, Projection};
+use crate::render::backend::{Backend, PlacedText, PlannedTextPlacement, Point2D, TextAnchor};
+use crate::render::geometry::GeometrySnapshot;
+use crate::render::vector::{
+    CanonicalInlineImage, CanonicalSvgPaint, CanonicalSvgStroke, CanonicalVectorPath,
+};
+use crate::scales::ColorChannel;
+use crate::style::{
+    ArrowEnds, ArrowHead, ArrowStyle, BlendMode, FillRule, Isolation, LineCap, LineJoin, Paint,
+    PaintSpace, PathEffect, PointShape, Stroke, StrokeSpace, StyleOverride, TileSource,
+};
+use crate::text::TextRequestContext;
+use crate::theme::ResolvedTheme;
+use crate::{Color, Error, Result};
+
+/// One recorded draw operation emitted by an authored layer or element.
+#[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "CanonicalVectorPath is stored inline during snapshot playback"
+)]
+pub(crate) enum DrawOp {
+    BeginRectClip(PixelRect),
+    BeginPathClip {
+        svg_d: String,
+        fill_rule: FillRule,
+    },
+    EndClip,
+    BeginGroup {
+        opacity: f64,
+        blend: BlendMode,
+        isolation: Isolation,
+    },
+    EndGroup,
+    Path(CanonicalVectorPath),
+    Image(CanonicalInlineImage),
+    Text(PlacedText),
+}
+
+/// Frozen authored vector content ready for deterministic replay (`01`–`04`).
+#[derive(Debug, Clone)]
+pub(crate) struct AuthoredElementsSnapshot {
+    pub(crate) ops: Vec<DrawOp>,
+}
+
+impl AuthoredElementsSnapshot {
+    /// Measure and freeze all attached authored layers on `source` in declaration order.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "collects projection, figure frame, theme, text shaper, and geometry tracker"
+    )]
+    pub(crate) fn measure(
+        source: &PlotDescription,
+        projection: &Projection,
+        root_size: (f64, f64),
+        theme: &ResolvedTheme,
+        request: &TextRequestContext<'_, '_>,
+        scope: &fit::FitScope,
+        facet_key: Option<&RawKey>,
+        operation: Option<&crate::font::canonical::OperationContext>,
+        geometry: &mut GeometrySnapshot,
+    ) -> Result<Option<Self>> {
+        let added = source.added_layers_spec();
+        if added.is_empty() {
+            return Ok(None);
+        }
+        let sec_mapper = |axis: &AxisRef, value: f64, horiz: bool| -> Option<f64> {
+            let AxisRef::Secondary { side, index } = axis else {
+                return None;
+            };
+            let sec = source
+                .secondary_axes_spec()
+                .iter()
+                .filter(|s| s.side() == *side)
+                .nth(*index)?;
+            let (x0, x1, y0, y1) = projection.pixel_box();
+            let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
+            match sec.kind() {
+                SecondaryAxisKind::Converted(tf) => {
+                    let primary = tf.inverse(value).ok()?;
+                    let (px, py) = if horiz {
+                        projection.project(primary, projection.y_range().0)
+                    } else {
+                        projection.project(projection.x_range().0, primary)
+                    };
+                    Some(if horiz { px } else { py })
+                }
+                SecondaryAxisKind::Independent => {
+                    let opts = sec.get_options();
+                    if opts.breaks.iter().any(|b| b.contains_open(value)) {
+                        return None;
+                    }
+                    let range = opts.window.unwrap_or_else(|| {
+                        if horiz {
+                            projection.x_range()
+                        } else {
+                            projection.y_range()
+                        }
+                    });
+                    let s0 = opts.scale.forward(range.0).ok()?;
+                    let s1 = opts.scale.forward(range.1).ok()?;
+                    let s = opts.scale.forward(value).ok()?;
+                    let span = s1 - s0;
+                    if span == 0.0 || !span.is_finite() {
+                        return None;
+                    }
+                    let mut frac = (s - s0) / span;
+                    if opts.reversed {
+                        frac = 1.0 - frac;
+                    }
+                    Some(lo + frac * (hi - lo))
+                }
+            }
+        };
+        let frame = FrameContext::from_projection(projection, root_size.0, root_size.1)
+            .with_secondary(&sec_mapper);
+        let panel_clip = projection.panel_box();
+        let root_clip = PixelRect::new(0.0, root_size.0, 0.0, root_size.1);
+        let mut ops = Vec::new();
+        for entry in added {
+            let layer = &entry.layer;
+            if !layer.visible {
+                continue;
+            }
+            if let (Some(target_facet), Some(active)) = (&layer.facet, facet_key) {
+                if target_facet != active {
+                    continue;
+                }
+            } else if layer.facet.is_some() && facet_key.is_none() {
+                continue;
+            }
+            emit_authored_layer(
+                layer, &frame, panel_clip, theme, request, scope, facet_key, operation, &mut ops,
+            )?;
+        }
+        if ops.is_empty() {
+            return Ok(None);
+        }
+        for op in &ops {
+            if let DrawOp::Text(placed) = op {
+                geometry.text(placed.placement, &placed.plan, Some(root_clip))?;
+            }
+        }
+        Ok(Some(Self { ops }))
+    }
+
+    /// Measure a standalone [`Element`] or [`AuthoredLayer`] inside an explicit CSS frame
+    /// (for direct placement into `Canvas::panel` / `Output::compose`).
+    #[allow(
+        dead_code,
+        reason = "used by Step 8 direct Canvas/Output layer placement"
+    )]
+    pub(crate) fn measure_standalone_layer(
+        layer: &AuthoredLayer,
+        frame: &FrameContext<'_>,
+        panel_clip: PixelRect,
+        theme: &ResolvedTheme,
+        request: &TextRequestContext<'_, '_>,
+        scope: &fit::FitScope,
+    ) -> Result<Self> {
+        let mut ops = Vec::new();
+        if layer.visible {
+            emit_authored_layer(
+                layer, frame, panel_clip, theme, request, scope, None, None, &mut ops,
+            )?;
+        }
+        Ok(Self { ops })
+    }
+
+    /// Replay frozen draw operations onto `backend`.
+    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+        for op in &self.ops {
+            match op {
+                DrawOp::BeginRectClip(rect) => backend.begin_clip(*rect)?,
+                DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                    backend.begin_path_clip(svg_d, *fill_rule)?;
+                }
+                DrawOp::EndClip => backend.end_clip()?,
+                DrawOp::BeginGroup {
+                    opacity,
+                    blend,
+                    isolation,
+                } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
+                DrawOp::EndGroup => backend.end_composite_group()?,
+                DrawOp::Path(path) => backend.draw_vector_path(path)?,
+                DrawOp::Image(img) => backend.draw_inline_image(img)?,
+                DrawOp::Text(placed) => placed.draw(backend)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Build pass-major canonical vector paths for `Scatter` when a custom
+/// `PointShape`, vector `Stroke` outline, or `PathEffect` list is configured.
+pub(crate) fn build_scatter_vector_paths(
+    groups: &[(Vec<Point2D>, crate::render::backend::PointStyle)],
+    root_size: (f64, f64),
+    projection: &Projection,
+    theme: &ResolvedTheme,
+    shape_override: Option<&PointShape>,
+    outline_override: &StyleOverride<Stroke>,
+    effects: &[PathEffect],
+) -> Result<Vec<CanonicalVectorPath>> {
+    let frame = FrameContext::from_projection(projection, root_size.0, root_size.1);
+    let tf = Transform2D::figure_px();
+    let mut shapes = Vec::new();
+    for (points, style) in groups {
+        let shape = shape_override.unwrap_or(&style.shape);
+        let default_outline = style
+            .outline
+            .as_ref()
+            .and_then(|o| {
+                o.width_for_radius(style.radius)
+                    .ok()
+                    .map(|w| (o.color, w.value()))
+            })
+            .map(|(c, w)| Stroke::new(c, w))
+            .transpose()?;
+        let base_stroke = resolve_style_stroke(
+            outline_override,
+            default_outline.as_ref(),
+            &tf,
+            &frame,
+            theme,
+        )?;
+        for pt in points {
+            let cx = pt.x;
+            let cy = root_size.1 - pt.y;
+            let marker_path = build_marker_path_css(shape, cx, cy, f64::from(style.radius))?;
+            let closed = marker_path.has_closed_contour();
+            let base_fill = (closed && style.color.get_alpha() > 0.0)
+                .then_some(CanonicalSvgPaint::Solid(style.color));
+            let fill_rule = marker_path.get_fill_rule();
+            shapes.push(PreparedShape {
+                path_css: marker_path,
+                base_fill,
+                base_stroke: base_stroke.clone(),
+                fill_rule,
+            });
+        }
+    }
+    let mut ops = Vec::new();
+    emit_shapes_pass_major(&shapes, effects, &tf, &frame, theme, &mut ops)?;
+    Ok(ops
+        .into_iter()
+        .filter_map(|op| match op {
+            DrawOp::Path(p) => Some(p),
+            _ => None,
+        })
+        .collect())
+}
+
+fn push_clip(
+    clip: &DataClip,
+    default_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    ops: &mut Vec<DrawOp>,
+) -> bool {
+    match clip {
+        DataClip::Visible => false,
+        DataClip::Panel => {
+            if frame.projection.is_some() {
+                ops.push(DrawOp::BeginRectClip(panel_clip));
+                true
+            } else {
+                false
+            }
+        }
+        DataClip::Path { shape, transform } => {
+            let tf = transform.as_ref().unwrap_or(default_tf);
+            let mapped = project_path(&shape.to_path2d(), tf, frame);
+            let svg_d = if mapped.is_empty() {
+                // Explicit empty clip produces zero ink everywhere.
+                "M 0 0 Z".to_owned()
+            } else {
+                mapped.to_svg_d()
+            };
+            ops.push(DrawOp::BeginPathClip {
+                svg_d,
+                fill_rule: shape.fill_rule(),
+            });
+            true
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "emits one authored layer with full frame, clip, theme, and facet context"
+)]
+fn emit_authored_layer(
+    layer: &AuthoredLayer,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    facet_key: Option<&RawKey>,
+    operation: Option<&crate::font::canonical::OperationContext>,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    let mut base_tf = layer.transform.clone().unwrap_or_else(|| {
+        if frame.projection.is_some() {
+            Transform2D::data()
+        } else {
+            Transform2D::local()
+        }
+    });
+    if let Some(ax) = &layer.x_axis {
+        base_tf = base_tf.x_axis(ax.clone());
+    }
+    if let Some(ay) = &layer.y_axis {
+        base_tf = base_tf.y_axis(ay.clone());
+    }
+    let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
+    let row_mask = build_split_mask(layer, facet_key);
+    let mut custom_ordinal = 0_usize;
+    for element in &layer.elements {
+        emit_element(
+            element,
+            Some(layer),
+            row_mask.as_deref(),
+            &base_tf,
+            frame,
+            panel_clip,
+            theme,
+            request,
+            scope,
+            facet_key,
+            operation,
+            &mut custom_ordinal,
+            false,
+            ops,
+        )?;
+    }
+    if clipped {
+        ops.push(DrawOp::EndClip);
+    }
+    Ok(())
+}
+
+fn build_split_mask(layer: &AuthoredLayer, facet_key: Option<&RawKey>) -> Option<Vec<bool>> {
+    let split = layer.split.as_ref()?;
+    let active = facet_key?;
+    let kv = split.key_values();
+    let mask = (0..kv.len())
+        .map(|i| kv.key_at(i).is_some_and(|k| k == *active))
+        .collect();
+    Some(mask)
+}
+
+/// Prepared vector geometry item before pass-major `PathEffect` expansion.
+struct PreparedShape {
+    path_css: Path2D,
+    base_fill: Option<CanonicalSvgPaint>,
+    base_stroke: Option<CanonicalSvgStroke>,
+    fill_rule: FillRule,
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "dispatches all native ElementKind variants with shared transform, clip, composite, and pass-major effect logic"
+)]
+fn emit_element(
+    el: &Element,
+    layer: Option<&AuthoredLayer>,
+    row_mask: Option<&[bool]>,
+    inherited_tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    panel_clip: PixelRect,
+    theme: &ResolvedTheme,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    facet_key: Option<&RawKey>,
+    operation: Option<&crate::font::canonical::OperationContext>,
+    custom_ordinal: &mut usize,
+    in_local_symbol: bool,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    if el.visible == Some(false) {
+        return Ok(());
+    }
+    let opacity = el.opacity.unwrap_or(1.0);
+    let blend = el.blend.unwrap_or(BlendMode::Normal);
+    let isolation = el.isolation.unwrap_or(Isolation::Auto);
+    let need_group = opacity < 1.0 || blend != BlendMode::Normal || isolation == Isolation::Isolate;
+    if need_group {
+        ops.push(DrawOp::BeginGroup {
+            opacity,
+            blend,
+            isolation,
+        });
+    }
+
+    let mut eff_tf = if let Some(tf) = &el.transform {
+        tf.clone()
+    } else if in_local_symbol {
+        Transform2D::local()
+    } else {
+        inherited_tf.clone()
+    };
+    if let Some((dx, dy)) = el.offset {
+        if el.at.is_none() {
+            eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
+        }
+    }
+
+    // Apply element-level visual clip (in element's space unless clip has explicit transform).
+    let local_clipped = match &el.clip {
+        Some(clip) => push_clip(clip, &eff_tf, frame, panel_clip, ops),
+        None => false,
+    };
+
+    let default_fill_color = Color::rgb(49, 104, 142);
+    let default_stroke_color = Color::rgb(20, 40, 60);
+    let row_allowed = |i: usize| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false));
+
+    let mut shapes: Vec<PreparedShape> = Vec::new();
+    match &el.kind {
+        ElementKind::Point { x, y } => {
+            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer);
+            let default_r = el.point_radius.unwrap_or(3.5);
+            let shape = el.point_shape.clone().unwrap_or(PointShape::Circle);
+            let size_spec = layer.and_then(|l| l.point_size.as_ref());
+            let size_domain = size_spec.map(|(vals, sc)| {
+                sc.get_domain()
+                    .or_else(|| {
+                        crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
+                    })
+                    .unwrap_or((0.0, 1.0))
+            });
+            let color_spec = layer.and_then(|l| l.point_color.as_ref());
+            let outline = resolve_style_stroke(
+                if matches!(el.point_outline, StyleOverride::Inherited) {
+                    &el.stroke
+                } else {
+                    &el.point_outline
+                },
+                None,
+                &eff_tf,
+                frame,
+                theme,
+            )?;
+            for (idx, pair) in coords.into_iter().enumerate() {
+                if !row_allowed(idx) {
+                    continue;
+                }
+                let Some((sx, sy)) = pair else { continue };
+                let Some((cx, cy)) = eff_tf.resolve_css((sx, sy), frame) else {
+                    continue;
+                };
+                let r = if let (Some((vals, sc)), Some(dom)) = (size_spec, size_domain) {
+                    vals.get(idx)
+                        .flatten()
+                        .filter(|v| v.is_finite())
+                        .map_or(default_r, |v| sc.map(v, dom))
+                } else {
+                    default_r
+                };
+                let marker_path = build_marker_path_css(&shape, cx, cy, r)?;
+                let fill_rule = el.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
+                let row_color = resolve_row_color(color_spec, layer, idx, theme);
+                let closed = marker_path.has_closed_contour();
+                let base_fill = match &el.fill {
+                    StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                    StyleOverride::Inherited if closed => Some(CanonicalSvgPaint::Solid(
+                        row_color.unwrap_or(default_fill_color),
+                    )),
+                    StyleOverride::Disabled | StyleOverride::Inherited => None,
+                };
+                shapes.push(PreparedShape {
+                    path_css: marker_path,
+                    base_fill,
+                    base_stroke: outline.clone(),
+                    fill_rule,
+                });
+            }
+        }
+        ElementKind::Line { x, y } => {
+            let coords = resolve_xy_pairs(x.as_deref(), y.as_deref(), layer);
+            let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
+            let base_stroke =
+                resolve_style_stroke(&el.stroke, Some(&default_stroke), &eff_tf, frame, theme)?;
+            let groups = group_indices(coords.len(), layer, row_mask);
+            for indices in groups {
+                let mut raw = Path2D::new();
+                let mut started = false;
+                for idx in indices {
+                    if let Some((sx, sy)) = coords[idx] {
+                        if started {
+                            raw = raw.line_to(sx, sy)?;
+                        } else {
+                            raw = raw.move_to(sx, sy)?;
+                            started = true;
+                        }
+                    } else {
+                        started = false;
+                    }
+                }
+                if !raw.is_empty() {
+                    let mapped = project_path(&raw, &eff_tf, frame);
+                    if !mapped.is_empty() {
+                        shapes.push(PreparedShape {
+                            path_css: mapped,
+                            base_fill: None,
+                            base_stroke: base_stroke.clone(),
+                            fill_rule: FillRule::NonZero,
+                        });
+                    }
+                }
+            }
+        }
+        ElementKind::Segment { x0, y0, x1, y1 } => {
+            let quads = resolve_endpoint_quads(
+                x0.as_deref(),
+                y0.as_deref(),
+                x1.as_deref(),
+                y1.as_deref(),
+                layer,
+            );
+            let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
+            let base_stroke =
+                resolve_style_stroke(&el.stroke, Some(&default_stroke), &eff_tf, frame, theme)?;
+            for (idx, q) in quads.into_iter().enumerate() {
+                if !row_allowed(idx) {
+                    continue;
+                }
+                let Some((ax, ay, bx, by)) = q else { continue };
+                let raw = Path2D::from_points([(ax, ay), (bx, by)], false)?;
+                let mapped = project_path(&raw, &eff_tf, frame);
+                if !mapped.is_empty() {
+                    let end_pts = extract_polyline_endpoints(&mapped);
+                    shapes.push(PreparedShape {
+                        path_css: mapped,
+                        base_fill: None,
+                        base_stroke: base_stroke.clone(),
+                        fill_rule: FillRule::NonZero,
+                    });
+                    if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) =
+                        (el.arrow, end_pts)
+                    {
+                        append_arrowheads(
+                            arrow,
+                            p_start,
+                            p_next,
+                            p_prev,
+                            p_end,
+                            base_stroke.as_ref(),
+                            &mut shapes,
+                        )?;
+                    }
+                }
+            }
+        }
+        ElementKind::Path { path } => {
+            let mapped = project_path(path, &eff_tf, frame);
+            if !mapped.is_empty() {
+                let fill_rule = el.fill_rule.unwrap_or_else(|| path.get_fill_rule());
+                let closed = path.has_closed_contour();
+                let base_fill = match &el.fill {
+                    StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                    StyleOverride::Inherited if closed => {
+                        Some(CanonicalSvgPaint::Solid(default_fill_color))
+                    }
+                    StyleOverride::Disabled | StyleOverride::Inherited => None,
+                };
+                let default_st = (!closed)
+                    .then(|| Stroke::new(default_stroke_color, 1.5))
+                    .transpose()?;
+                let base_stroke =
+                    resolve_style_stroke(&el.stroke, default_st.as_ref(), &eff_tf, frame, theme)?;
+                let end_pts = (!closed)
+                    .then(|| extract_polyline_endpoints(&mapped))
+                    .flatten();
+                shapes.push(PreparedShape {
+                    path_css: mapped,
+                    base_fill,
+                    base_stroke: base_stroke.clone(),
+                    fill_rule,
+                });
+                if let (Some(arrow), Some((p_start, p_next, p_prev, p_end))) = (el.arrow, end_pts) {
+                    append_arrowheads(
+                        arrow,
+                        p_start,
+                        p_next,
+                        p_prev,
+                        p_end,
+                        base_stroke.as_ref(),
+                        &mut shapes,
+                    )?;
+                }
+            }
+        }
+        ElementKind::Arc {
+            cx,
+            cy,
+            radius,
+            start,
+            end,
+            is_sweep,
+            unit,
+        } => {
+            let arcs = resolve_arc_rows(
+                cx.as_deref(),
+                cy.as_deref(),
+                radius.as_deref(),
+                start.as_deref(),
+                end.as_deref(),
+                *is_sweep,
+                *unit,
+                layer,
+            )?;
+            let default_st = Stroke::new(default_stroke_color, 1.5)?;
+            let base_stroke =
+                resolve_style_stroke(&el.stroke, Some(&default_st), &eff_tf, frame, theme)?;
+            let base_fill = match &el.fill {
+                StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                StyleOverride::Disabled | StyleOverride::Inherited => None,
+            };
+            for (idx, seg_opt) in arcs.into_iter().enumerate() {
+                if !row_allowed(idx) {
+                    continue;
+                }
+                let Some(seg) = seg_opt else { continue };
+                let raw = Path2D::arc(
+                    seg.center(),
+                    seg.radius(),
+                    seg.start(),
+                    seg.end(),
+                    seg.unit(),
+                )?;
+                let mapped = project_path(&raw, &eff_tf, frame);
+                if !mapped.is_empty() {
+                    shapes.push(PreparedShape {
+                        path_css: mapped,
+                        base_fill: base_fill.clone(),
+                        base_stroke: base_stroke.clone(),
+                        fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
+                    });
+                }
+            }
+        }
+        ElementKind::Curve {
+            x0,
+            y0,
+            x1,
+            y1,
+            shape,
+        } => {
+            let quads = resolve_endpoint_quads(
+                x0.as_deref(),
+                y0.as_deref(),
+                x1.as_deref(),
+                y1.as_deref(),
+                layer,
+            );
+            let default_st = Stroke::new(default_stroke_color, 1.5)?;
+            let base_stroke =
+                resolve_style_stroke(&el.stroke, Some(&default_st), &eff_tf, frame, theme)?;
+            for (idx, q) in quads.into_iter().enumerate() {
+                if !row_allowed(idx) {
+                    continue;
+                }
+                let Some((ax, ay, bx, by)) = q else { continue };
+                let pts_css = match shape.get_space() {
+                    crate::layers::LineSpace::Projected => {
+                        let Some(p0) = eff_tf.resolve_css((ax, ay), frame) else {
+                            continue;
+                        };
+                        let Some(p1) = eff_tf.resolve_css((bx, by), frame) else {
+                            continue;
+                        };
+                        // Construct in y-up math screen space so `+curvature` bends
+                        // to the left (CCW) matching R `grid::curveGrob`, then flip y back to CSS.
+                        let m0 = (p0.0, frame.figure_height - p0.1);
+                        let m1 = (p1.0, frame.figure_height - p1.1);
+                        let sampled = shape.sample_points(m0, m1)?;
+                        sampled
+                            .into_iter()
+                            .map(|(x, y)| (x, frame.figure_height - y))
+                            .collect::<Vec<_>>()
+                    }
+                    crate::layers::LineSpace::Data => {
+                        let sampled = shape.sample_points((ax, ay), (bx, by))?;
+                        let raw = Path2D::from_points(sampled, false)?;
+                        let mapped = project_path(&raw, &eff_tf, frame);
+                        mapped
+                            .commands()
+                            .iter()
+                            .filter_map(|c| match *c {
+                                crate::elements::PathCommand::MoveTo(x, y)
+                                | crate::elements::PathCommand::LineTo(x, y) => Some((x, y)),
+                                _ => None,
+                            })
+                            .collect()
+                    }
+                };
+                if pts_css.len() >= 2 {
+                    let path_css = Path2D::from_points(pts_css.iter().copied(), false)?;
+                    let p_start = pts_css[0];
+                    let p_next = pts_css[1];
+                    let p_prev = pts_css[pts_css.len() - 2];
+                    let p_end = pts_css[pts_css.len() - 1];
+                    shapes.push(PreparedShape {
+                        path_css,
+                        base_fill: None,
+                        base_stroke: base_stroke.clone(),
+                        fill_rule: FillRule::NonZero,
+                    });
+                    if let Some(arrow) = el.arrow {
+                        append_arrowheads(
+                            arrow,
+                            p_start,
+                            p_next,
+                            p_prev,
+                            p_end,
+                            base_stroke.as_ref(),
+                            &mut shapes,
+                        )?;
+                    }
+                }
+            }
+        }
+        ElementKind::Rect {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let raw = Path2D::rect(*x, *y, *width, *height)?;
+            let mapped = project_path(&raw, &eff_tf, frame);
+            let base_fill = match &el.fill {
+                StyleOverride::Disabled => None,
+                StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(default_fill_color)),
+            };
+            let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
+            shapes.push(PreparedShape {
+                path_css: mapped,
+                base_fill,
+                base_stroke,
+                fill_rule: el.fill_rule.unwrap_or(FillRule::NonZero),
+            });
+        }
+        ElementKind::Polygon { geometry } => {
+            let raw = geometry.to_path2d();
+            let mapped = project_path(&raw, &eff_tf, frame);
+            if !mapped.is_empty() {
+                let fill_rule = el.fill_rule.unwrap_or_else(|| geometry.fill_rule());
+                let base_fill = match &el.fill {
+                    StyleOverride::Disabled => None,
+                    StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                    StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(default_fill_color)),
+                };
+                let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
+                shapes.push(PreparedShape {
+                    path_css: mapped,
+                    base_fill,
+                    base_stroke,
+                    fill_rule,
+                });
+            }
+        }
+        ElementKind::Ribbon { x, lower, upper } => {
+            let triples =
+                resolve_ribbon_rows(x.as_deref(), lower.as_deref(), upper.as_deref(), layer);
+            let valid: Vec<(f64, f64, f64)> = triples
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| row_allowed(*i))
+                .filter_map(|(_, t)| t)
+                .collect();
+            if valid.len() >= 2 {
+                let mut ring = Vec::with_capacity(valid.len() * 2);
+                for &(xv, _, uv) in &valid {
+                    ring.push((xv, uv));
+                }
+                for &(xv, lv, _) in valid.iter().rev() {
+                    ring.push((xv, lv));
+                }
+                let raw = Path2D::from_points(ring, true)?;
+                let mapped = project_path(&raw, &eff_tf, frame);
+                let base_fill = match &el.fill {
+                    StyleOverride::Disabled => None,
+                    StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
+                    StyleOverride::Inherited => {
+                        Some(CanonicalSvgPaint::Solid(default_fill_color.alpha(0.3)?))
+                    }
+                };
+                let base_stroke = resolve_style_stroke(&el.stroke, None, &eff_tf, frame, theme)?;
+                shapes.push(PreparedShape {
+                    path_css: mapped,
+                    base_fill,
+                    base_stroke,
+                    fill_rule: FillRule::NonZero,
+                });
+            }
+        }
+        ElementKind::Text { text } => {
+            let content = text.as_str();
+            if !content.is_empty() {
+                let anchor_css = if let Some((pt, at_tf)) = &el.at {
+                    at_tf.resolve_css(*pt, frame)
+                } else {
+                    eff_tf.resolve_css((0.0, 0.0), frame)
+                };
+                if let Some((mut ax, mut ay)) = anchor_css {
+                    if let Some((dx, dy)) = el.offset {
+                        if el.at.is_some() {
+                            ax += dx;
+                            ay += dy;
+                        }
+                    }
+                    let mut style = theme.typography.axes.tick_label.clone();
+                    if let Some(explicit) = text.get_style() {
+                        style = explicit.clone();
+                    }
+                    let plan = fit::measured(fit::text(
+                        request,
+                        content,
+                        &style,
+                        frame.figure_width.max(200.0),
+                        crate::text::TextAlignment::Start.into(),
+                        "authored element text",
+                        scope,
+                    ))
+                    .map_err(|e| Error::Render(format!("element text layout: {e:?}").into()))?;
+                    let anchor_mode = match el.anchor.unwrap_or(Anchor::Center) {
+                        Anchor::TopLeft
+                        | Anchor::Left
+                        | Anchor::BottomLeft
+                        | Anchor::Local(_, _) => TextAnchor::Start,
+                        Anchor::Top | Anchor::Center | Anchor::Bottom => TextAnchor::Middle,
+                        Anchor::TopRight | Anchor::Right | Anchor::BottomRight => TextAnchor::End,
+                    };
+                    let pos_up = Point2D::new(ax, frame.figure_height - ay);
+                    ops.push(DrawOp::Text(PlacedText {
+                        plan,
+                        placement: PlannedTextPlacement::middle(pos_up, anchor_mode, 0.0),
+                    }));
+                }
+            }
+        }
+        ElementKind::ImageAsset {
+            asset,
+            width,
+            height,
+            rendering,
+        } => {
+            let (w, h) = resolve_asset_dimensions(asset, *width, *height);
+            if w > 0.0 && h > 0.0 {
+                let anchor_css = if let Some((pt, at_tf)) = &el.at {
+                    at_tf.resolve_css(*pt, frame)
+                } else {
+                    eff_tf.resolve_css((0.0, 0.0), frame)
+                };
+                if let Some((mut ax, mut ay)) = anchor_css {
+                    if let Some((dx, dy)) = el.offset {
+                        if el.at.is_some() {
+                            ax += dx;
+                            ay += dy;
+                        }
+                    }
+                    let local_rect = crate::layout::Rect::new(0.0, 0.0, w, h)?;
+                    let (ox, oy) = el.anchor.unwrap_or(Anchor::TopLeft).point(local_rect)?;
+                    let uri = asset.inline_data_uri((w, h))?;
+                    ops.push(DrawOp::Image(CanonicalInlineImage {
+                        data_uri: uri,
+                        x: ax - ox,
+                        y: ay - oy,
+                        width: w,
+                        height: h,
+                        pixelated: *rendering == crate::composition::ImageRendering::CrispEdges,
+                    }));
+                }
+            }
+        }
+        ElementKind::PixelImage { pixels } => {
+            let (ex0, ex1, ey0, ey1) = pixels.resolved_extent();
+            let c0 = eff_tf.resolve_css((ex0, ey0), frame);
+            let c1 = eff_tf.resolve_css((ex1, ey1), frame);
+            if let (Some(p0), Some(p1)) = (c0, c1) {
+                let left = p0.0.min(p1.0);
+                let top = p0.1.min(p1.1);
+                let w = (p1.0 - p0.0).abs();
+                let h = (p1.1 - p0.1).abs();
+                if w > 0.0 && h > 0.0 {
+                    let asset = pixels.encode_png_asset(theme)?;
+                    let uri = asset.inline_data_uri((w, h))?;
+                    ops.push(DrawOp::Image(CanonicalInlineImage {
+                        data_uri: uri,
+                        x: left,
+                        y: top,
+                        width: w,
+                        height: h,
+                        pixelated: pixels.image_rendering()
+                            == crate::composition::ImageRendering::CrispEdges,
+                    }));
+                }
+            }
+        }
+        ElementKind::Group { children } => {
+            let child_frame = if let Some((pt, at_tf)) = &el.at {
+                if let Some((mut ax, mut ay)) = at_tf.resolve_css(*pt, frame) {
+                    if let Some((dx, dy)) = el.offset {
+                        ax += dx;
+                        ay += dy;
+                    }
+                    frame.with_local_origin((ax, ay))
+                } else {
+                    *frame
+                }
+            } else {
+                *frame
+            };
+            let child_in_local = in_local_symbol || el.at.is_some();
+            for child in children {
+                emit_element(
+                    child,
+                    layer,
+                    row_mask,
+                    &eff_tf,
+                    &child_frame,
+                    panel_clip,
+                    theme,
+                    request,
+                    scope,
+                    facet_key,
+                    operation,
+                    custom_ordinal,
+                    child_in_local,
+                    ops,
+                )?;
+            }
+        }
+        ElementKind::Markers { x, y, symbol, .. } => {
+            let n = x.len().min(y.len());
+            for i in 0..n {
+                if !row_allowed(i) {
+                    continue;
+                }
+                let (Some(xv), Some(yv)) = (axis_coord(x, i), axis_coord(y, i)) else {
+                    continue;
+                };
+                let Some(origin) = eff_tf.resolve_css((xv, yv), frame) else {
+                    continue;
+                };
+                let sym_frame = frame.with_local_origin(origin);
+                emit_element(
+                    symbol,
+                    None,
+                    None,
+                    &Transform2D::local(),
+                    &sym_frame,
+                    panel_clip,
+                    theme,
+                    request,
+                    scope,
+                    facet_key,
+                    operation,
+                    custom_ordinal,
+                    true,
+                    ops,
+                )?;
+            }
+        }
+        ElementKind::Custom {
+            scope: custom_scope,
+            callback,
+        } => {
+            if let Some(layer) = layer {
+                let ord = *custom_ordinal;
+                *custom_ordinal += 1;
+                let cache_key = (layer.id.clone(), ord, facet_key.cloned());
+                let cached = operation.and_then(|op| {
+                    op.custom_elements
+                        .lock()
+                        .ok()
+                        .and_then(|map| map.get(&cache_key).cloned())
+                });
+                let expanded = if let Some(list) = cached {
+                    list
+                } else {
+                    let n = layer.row_count().unwrap_or(0);
+                    let units = match custom_scope {
+                        CustomElementScope::Row => (0..n)
+                            .filter(|&i| row_allowed(i))
+                            .map(|i| (vec![i], row_group_key(layer, i)))
+                            .collect::<Vec<_>>(),
+                        CustomElementScope::Group => group_indices_with_keys(n, layer, row_mask),
+                    };
+                    let mut all_built = Vec::new();
+                    for (slots, gkey) in units {
+                        let ctx = build_custom_context(*custom_scope, layer, slots, gkey);
+                        all_built.extend(callback.call(&ctx)?);
+                    }
+                    if let Some(op) = operation {
+                        if let Ok(mut map) = op.custom_elements.lock() {
+                            map.insert(cache_key, all_built.clone());
+                        }
+                    }
+                    all_built
+                };
+                for child in &expanded {
+                    emit_element(
+                        child,
+                        Some(layer),
+                        None,
+                        &eff_tf,
+                        frame,
+                        panel_clip,
+                        theme,
+                        request,
+                        scope,
+                        facet_key,
+                        operation,
+                        custom_ordinal,
+                        in_local_symbol,
+                        ops,
+                    )?;
+                }
+            }
+        }
+    }
+
+    // Emit collected vector shapes in strict PASS-MAJOR `PathEffect` order (`03a`).
+    if !shapes.is_empty() {
+        emit_shapes_pass_major(&shapes, &el.path_effects, &eff_tf, frame, theme, ops)?;
+    }
+
+    if local_clipped {
+        ops.push(DrawOp::EndClip);
+    }
+    if need_group {
+        ops.push(DrawOp::EndGroup);
+    }
+    Ok(())
+}
+
+fn emit_shapes_pass_major(
+    shapes: &[PreparedShape],
+    effects: &[PathEffect],
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+    ops: &mut Vec<DrawOp>,
+) -> Result<()> {
+    if effects.is_empty() {
+        for s in shapes {
+            ops.push(DrawOp::Path(CanonicalVectorPath {
+                svg_d: s.path_css.to_svg_d(),
+                fill: s.base_fill.clone(),
+                fill_rule: s.fill_rule,
+                stroke: s.base_stroke.clone(),
+            }));
+        }
+        return Ok(());
+    }
+    for fx in effects {
+        for s in shapes {
+            let (dx, dy) = fx.get_offset();
+            let shifted = if dx == 0.0 && dy == 0.0 {
+                s.path_css.to_svg_d()
+            } else {
+                s.path_css.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d()
+            };
+            match fx {
+                PathEffect::Normal => ops.push(DrawOp::Path(CanonicalVectorPath {
+                    svg_d: shifted,
+                    fill: s.base_fill.clone(),
+                    fill_rule: s.fill_rule,
+                    stroke: s.base_stroke.clone(),
+                })),
+                PathEffect::Shadow { color, .. } => {
+                    if color.get_alpha() <= 0.0 {
+                        continue;
+                    }
+                    let fill = s
+                        .base_fill
+                        .as_ref()
+                        .map(|_| CanonicalSvgPaint::Solid(*color));
+                    let stroke = s.base_stroke.as_ref().map(|st| CanonicalSvgStroke {
+                        paint: CanonicalSvgPaint::Solid(*color),
+                        width: st.width,
+                        dasharray: st.dasharray.clone(),
+                        dashoffset: st.dashoffset,
+                        gap_paint: None,
+                        cap: st.cap,
+                        join: st.join,
+                        miter_limit: st.miter_limit,
+                    });
+                    if fill.is_some() || stroke.is_some() {
+                        ops.push(DrawOp::Path(CanonicalVectorPath {
+                            svg_d: shifted,
+                            fill,
+                            fill_rule: s.fill_rule,
+                            stroke,
+                        }));
+                    }
+                }
+                PathEffect::Stroke { stroke, .. } => {
+                    if !stroke.is_invisible() {
+                        let resolved = resolve_stroke(stroke, tf, frame, theme)?;
+                        ops.push(DrawOp::Path(CanonicalVectorPath {
+                            svg_d: shifted,
+                            fill: None,
+                            fill_rule: s.fill_rule,
+                            stroke: Some(resolved),
+                        }));
+                    }
+                }
+                PathEffect::Paint { fill, stroke, .. } => {
+                    let f = fill
+                        .as_ref()
+                        .filter(|p| !p.is_fully_transparent())
+                        .map(|p| resolve_paint(p, tf, frame, theme))
+                        .transpose()?;
+                    let st = stroke
+                        .as_ref()
+                        .filter(|st| !st.is_invisible())
+                        .map(|st| resolve_stroke(st, tf, frame, theme))
+                        .transpose()?;
+                    if f.is_some() || st.is_some() {
+                        ops.push(DrawOp::Path(CanonicalVectorPath {
+                            svg_d: shifted,
+                            fill: f,
+                            fill_rule: s.fill_rule,
+                            stroke: st,
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn project_path(path: &Path2D, tf: &Transform2D, frame: &FrameContext<'_>) -> Path2D {
+    if tf.is_nonlinear_in(frame) {
+        path.project_nonlinear(&|pt| tf.resolve_css(pt, frame), 0.15, 8)
+    } else {
+        path.map_affine(|pt| tf.resolve_css(pt, frame).unwrap_or(pt))
+    }
+}
+
+fn build_marker_path_css(shape: &PointShape, cx: f64, cy: f64, r: f64) -> Result<Path2D> {
+    match shape {
+        PointShape::Circle => Path2D::circle(cx, cy, r),
+        PointShape::TriangleUp => {
+            let h = r * 1.15;
+            Path2D::from_points(
+                [(cx, cy - h), (cx - r, cy + h * 0.7), (cx + r, cy + h * 0.7)],
+                true,
+            )
+        }
+        PointShape::Path(custom) => {
+            let ext = custom.max_axial_extent_from_origin();
+            let scale = if ext > 1e-12 { r / ext } else { 1.0 };
+            Ok(custom.map_affine(|(lx, ly)| (cx + lx * scale, cy + ly * scale)))
+        }
+    }
+}
+
+fn resolve_style_stroke(
+    override_val: &StyleOverride<Stroke>,
+    default_stroke: Option<&Stroke>,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+) -> Result<Option<CanonicalSvgStroke>> {
+    match override_val {
+        StyleOverride::Disabled => Ok(None),
+        StyleOverride::Set(s) if s.is_invisible() => Ok(None),
+        StyleOverride::Set(s) => Ok(Some(resolve_stroke(s, tf, frame, theme)?)),
+        StyleOverride::Inherited => match default_stroke {
+            Some(s) if !s.is_invisible() => Ok(Some(resolve_stroke(s, tf, frame, theme)?)),
+            _ => Ok(None),
+        },
+    }
+}
+
+#[allow(dead_code, reason = "helper for solid-only stroke snapshots")]
+fn resolve_stroke_simple(stroke: &Stroke) -> Option<CanonicalSvgStroke> {
+    if stroke.is_invisible() {
+        return None;
+    }
+    let paint = match stroke.get_paint() {
+        Paint::Solid(c) => CanonicalSvgPaint::Solid(*c),
+        _ => return None,
+    };
+    let (dasharray, dashoffset) = match stroke
+        .get_pattern()
+        .svg_dasharray_for_width(stroke.get_width())
+    {
+        Some((arr, off)) => (Some(arr), off),
+        None => (None, 0.0),
+    };
+    let gap_paint = stroke
+        .get_pattern()
+        .get_gap_paint()
+        .and_then(Paint::as_solid)
+        .map(CanonicalSvgPaint::Solid);
+    Some(CanonicalSvgStroke {
+        paint,
+        width: stroke.get_width(),
+        dasharray,
+        dashoffset,
+        gap_paint,
+        cap: stroke.get_cap(),
+        join: stroke.get_join(),
+        miter_limit: stroke.get_miter_limit(),
+    })
+}
+
+fn resolve_stroke(
+    stroke: &Stroke,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+) -> Result<CanonicalSvgStroke> {
+    let mut width = stroke.get_width();
+    if stroke.get_space() == StrokeSpace::Local {
+        if let (Some(o), Some(ux), Some(uy)) = (
+            tf.resolve_css((0.0, 0.0), frame),
+            tf.resolve_css((1.0, 0.0), frame),
+            tf.resolve_css((0.0, 1.0), frame),
+        ) {
+            let sx = (ux.0 - o.0).hypot(ux.1 - o.1);
+            let sy = (uy.0 - o.0).hypot(uy.1 - o.1);
+            let s = sx.max(sy);
+            if s.is_finite() && s > 0.0 {
+                width *= s;
+            }
+        }
+    }
+    let (dasharray, dashoffset) = match stroke.get_pattern().svg_dasharray_for_width(width) {
+        Some((arr, off)) => (Some(arr), off),
+        None => (None, 0.0),
+    };
+    let gap_paint = stroke
+        .get_pattern()
+        .get_gap_paint()
+        .map(|gp| resolve_paint(gp, tf, frame, theme))
+        .transpose()?;
+    Ok(CanonicalSvgStroke {
+        paint: resolve_paint(stroke.get_paint(), tf, frame, theme)?,
+        width,
+        dasharray,
+        dashoffset,
+        gap_paint,
+        cap: stroke.get_cap(),
+        join: stroke.get_join(),
+        miter_limit: stroke.get_miter_limit(),
+    })
+}
+
+fn resolve_paint(
+    paint: &Paint,
+    tf: &Transform2D,
+    frame: &FrameContext<'_>,
+    theme: &ResolvedTheme,
+) -> Result<CanonicalSvgPaint> {
+    match paint {
+        Paint::Solid(c) => Ok(CanonicalSvgPaint::Solid(*c)),
+        Paint::Linear(g) => {
+            let (p1, p2, user_space) = match &g.space {
+                PaintSpace::ObjectBoundingBox => (g.start, g.end, false),
+                PaintSpace::Coordinates(ptf) => (
+                    ptf.resolve_css(g.start, frame).unwrap_or(g.start),
+                    ptf.resolve_css(g.end, frame).unwrap_or(g.end),
+                    true,
+                ),
+            };
+            Ok(CanonicalSvgPaint::Linear {
+                x1: p1.0,
+                y1: p1.1,
+                x2: p2.0,
+                y2: p2.1,
+                user_space,
+                spread: g.spread,
+                stops: g.stops.clone(),
+                transform: g.transform,
+            })
+        }
+        Paint::Radial(g) => {
+            let (center, r, focal, user_space) = match &g.space {
+                PaintSpace::ObjectBoundingBox => (g.center, g.radius, g.focal, false),
+                PaintSpace::Coordinates(ptf) => {
+                    let c = ptf.resolve_css(g.center, frame).unwrap_or(g.center);
+                    let edge = ptf
+                        .resolve_css((g.center.0 + g.radius, g.center.1), frame)
+                        .unwrap_or((c.0 + g.radius, c.1));
+                    let f = g.focal.map(|fp| ptf.resolve_css(fp, frame).unwrap_or(fp));
+                    (c, (edge.0 - c.0).hypot(edge.1 - c.1).max(1e-6), f, true)
+                }
+            };
+            Ok(CanonicalSvgPaint::Radial {
+                cx: center.0,
+                cy: center.1,
+                r,
+                fx: focal.map(|f| f.0),
+                fy: focal.map(|f| f.1),
+                user_space,
+                spread: g.spread,
+                stops: g.stops.clone(),
+                transform: g.transform,
+            })
+        }
+        Paint::Hatch(h) => Ok(CanonicalSvgPaint::Hatch {
+            angle: h.angle,
+            spacing: h.spacing,
+            width: h.width,
+            color: h.color,
+            background: h.background,
+            origin: h.origin,
+        }),
+        Paint::Tile(t) => match &t.source {
+            TileSource::Image(asset) => Ok(CanonicalSvgPaint::Tile {
+                width: t.size.0,
+                height: t.size.1,
+                origin: t.origin,
+                transform: t.transform,
+                image_uri: Some(asset.inline_data_uri(t.size)?),
+                paths: Vec::new(),
+            }),
+            TileSource::Element(tile_el) => {
+                let tile_frame = FrameContext::local_only(t.size.0, t.size.1);
+                let mut child_paths = Vec::new();
+                collect_tile_paths(tile_el, &tile_frame, tf, theme, &mut child_paths)?;
+                Ok(CanonicalSvgPaint::Tile {
+                    width: t.size.0,
+                    height: t.size.1,
+                    origin: t.origin,
+                    transform: t.transform,
+                    image_uri: None,
+                    paths: child_paths,
+                })
+            }
+        },
+    }
+}
+
+fn collect_tile_paths(
+    el: &Element,
+    tile_frame: &FrameContext<'_>,
+    tf: &Transform2D,
+    theme: &ResolvedTheme,
+    out: &mut Vec<CanonicalVectorPath>,
+) -> Result<()> {
+    let local = Transform2D::local();
+    match &el.kind {
+        ElementKind::Path { path } => {
+            let f = match &el.fill {
+                StyleOverride::Set(p) => Some(resolve_paint(p, tf, tile_frame, theme)?),
+                StyleOverride::Inherited if path.has_closed_contour() => {
+                    Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40)))
+                }
+                _ => None,
+            };
+            let st = resolve_style_stroke(&el.stroke, None, &local, tile_frame, theme)?;
+            out.push(CanonicalVectorPath {
+                svg_d: path.to_svg_d(),
+                fill: f,
+                fill_rule: el.fill_rule.unwrap_or_else(|| path.get_fill_rule()),
+                stroke: st,
+            });
+        }
+        ElementKind::Rect {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let path = Path2D::rect(*x, *y, *width, *height)?;
+            let f = match &el.fill {
+                StyleOverride::Set(p) => Some(resolve_paint(p, tf, tile_frame, theme)?),
+                StyleOverride::Inherited => Some(CanonicalSvgPaint::Solid(Color::rgb(40, 40, 40))),
+                StyleOverride::Disabled => None,
+            };
+            let st = resolve_style_stroke(&el.stroke, None, &local, tile_frame, theme)?;
+            out.push(CanonicalVectorPath {
+                svg_d: path.to_svg_d(),
+                fill: f,
+                fill_rule: FillRule::NonZero,
+                stroke: st,
+            });
+        }
+        ElementKind::Group { children } => {
+            for c in children {
+                collect_tile_paths(c, tile_frame, tf, theme, out)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[allow(
+    clippy::type_complexity,
+    reason = "explicit start/next/prev/end tangent point quadruple"
+)]
+fn extract_polyline_endpoints(
+    path: &Path2D,
+) -> Option<((f64, f64), (f64, f64), (f64, f64), (f64, f64))> {
+    let pts: Vec<(f64, f64)> = path
+        .commands()
+        .iter()
+        .filter_map(|c| match *c {
+            crate::elements::PathCommand::MoveTo(x, y)
+            | crate::elements::PathCommand::LineTo(x, y)
+            | crate::elements::PathCommand::QuadTo(_, _, x, y)
+            | crate::elements::PathCommand::CubicTo(_, _, _, _, x, y) => Some((x, y)),
+            _ => None,
+        })
+        .collect();
+    if pts.len() < 2 {
+        return None;
+    }
+    Some((pts[0], pts[1], pts[pts.len() - 2], pts[pts.len() - 1]))
+}
+
+fn append_arrowheads(
+    arrow: ArrowStyle,
+    p_start: (f64, f64),
+    p_next: (f64, f64),
+    p_prev: (f64, f64),
+    p_end: (f64, f64),
+    stroke: Option<&CanonicalSvgStroke>,
+    shapes: &mut Vec<PreparedShape>,
+) -> Result<()> {
+    if arrow.get_head() == ArrowHead::None {
+        return Ok(());
+    }
+    let paint = stroke.map_or_else(
+        || CanonicalSvgPaint::Solid(Color::rgb(20, 40, 60)),
+        |s| s.paint.clone(),
+    );
+    let sw = stroke.map_or(1.5, |s| s.width);
+    let len = arrow.get_length_px();
+    let half_w = arrow.get_width_px() * 0.5;
+    let mut emit_tip = |from: (f64, f64), tip: (f64, f64)| -> Result<()> {
+        let dx = tip.0 - from.0;
+        let dy = tip.1 - from.1;
+        let d = dx.hypot(dy);
+        if d <= 1e-12 {
+            return Ok(());
+        }
+        let ux = dx / d;
+        let uy = dy / d;
+        let nx = -uy;
+        let ny = ux;
+        let left = (
+            tip.0 - ux * len + nx * half_w,
+            tip.1 - uy * len + ny * half_w,
+        );
+        let right = (
+            tip.0 - ux * len - nx * half_w,
+            tip.1 - uy * len - ny * half_w,
+        );
+        match arrow.get_head() {
+            ArrowHead::Filled => {
+                let tri = Path2D::from_points([left, tip, right], true)?;
+                shapes.push(PreparedShape {
+                    path_css: tri,
+                    base_fill: Some(paint.clone()),
+                    base_stroke: None,
+                    fill_rule: FillRule::NonZero,
+                });
+            }
+            ArrowHead::Open => {
+                let chev = Path2D::from_points([left, tip, right], false)?;
+                shapes.push(PreparedShape {
+                    path_css: chev,
+                    base_fill: None,
+                    base_stroke: Some(CanonicalSvgStroke {
+                        paint: paint.clone(),
+                        width: sw,
+                        dasharray: None,
+                        dashoffset: 0.0,
+                        gap_paint: None,
+                        cap: LineCap::Butt,
+                        join: LineJoin::Miter,
+                        miter_limit: 4.0,
+                    }),
+                    fill_rule: FillRule::NonZero,
+                });
+            }
+            ArrowHead::None => {}
+        }
+        Ok(())
+    };
+    if matches!(arrow.get_ends(), ArrowEnds::End | ArrowEnds::Both) {
+        emit_tip(p_prev, p_end)?;
+    }
+    if matches!(arrow.get_ends(), ArrowEnds::Start | ArrowEnds::Both) {
+        emit_tip(p_next, p_start)?;
+    }
+    Ok(())
+}
+
+fn axis_coord(values: &AxisValues, index: usize) -> Option<f64> {
+    if let Some(num) = values.as_numeric() {
+        return num.get(index).flatten().filter(|v| v.is_finite());
+    }
+    if let Some(cat) = values.as_category() {
+        let key = cat.key_values().key_at(index)?;
+        // First-seen categorical track index matching standard categorical axis spacing.
+        let mut seen: Vec<RawKey> = Vec::new();
+        for i in 0..cat.len() {
+            if let Some(k) = cat.key_values().key_at(i) {
+                if let Some(pos) = seen.iter().position(|s| s == &k) {
+                    if i == index {
+                        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+                        return Some(pos as f64);
+                    }
+                } else {
+                    let pos = seen.len();
+                    seen.push(k);
+                    if i == index {
+                        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+                        return Some(pos as f64);
+                    }
+                }
+            }
+        }
+        let _ = key;
+    }
+    None
+}
+
+fn resolve_xy_pairs(
+    ix: Option<&[f64]>,
+    iy: Option<&[f64]>,
+    layer: Option<&AuthoredLayer>,
+) -> Vec<Option<(f64, f64)>> {
+    if let (Some(xv), Some(yv)) = (ix, iy) {
+        return xv
+            .iter()
+            .zip(yv)
+            .map(|(&x, &y)| (x.is_finite() && y.is_finite()).then_some((x, y)))
+            .collect();
+    }
+    let Some(l) = layer else {
+        return Vec::new();
+    };
+    let (Some(xv), Some(yv)) = (&l.x, &l.y) else {
+        return Vec::new();
+    };
+    let n = xv.len().min(yv.len());
+    (0..n)
+        .map(|i| Some((axis_coord(xv, i)?, axis_coord(yv, i)?)))
+        .collect()
+}
+
+fn resolve_endpoint_quads(
+    a: Option<&[f64]>,
+    b: Option<&[f64]>,
+    c: Option<&[f64]>,
+    d: Option<&[f64]>,
+    layer: Option<&AuthoredLayer>,
+) -> Vec<Option<(f64, f64, f64, f64)>> {
+    if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (a, b, c, d) {
+        return x0
+            .iter()
+            .zip(y0)
+            .zip(x1)
+            .zip(y1)
+            .map(|(((&ax, &ay), &bx), &by)| {
+                [ax, ay, bx, by]
+                    .iter()
+                    .all(|v| v.is_finite())
+                    .then_some((ax, ay, bx, by))
+            })
+            .collect();
+    }
+    let Some(l) = layer else {
+        return Vec::new();
+    };
+    let (Some(x0), Some(y0), Some(x1), Some(y1)) = (&l.x0, &l.y0, &l.x1, &l.y1) else {
+        return Vec::new();
+    };
+    let n = x0.len().min(y0.len()).min(x1.len()).min(y1.len());
+    (0..n)
+        .map(|i| {
+            Some((
+                axis_coord(x0, i)?,
+                axis_coord(y0, i)?,
+                axis_coord(x1, i)?,
+                axis_coord(y1, i)?,
+            ))
+        })
+        .collect()
+}
+
+fn resolve_ribbon_rows(
+    x: Option<&[f64]>,
+    lo: Option<&[f64]>,
+    hi: Option<&[f64]>,
+    layer: Option<&AuthoredLayer>,
+) -> Vec<Option<(f64, f64, f64)>> {
+    if let (Some(xv), Some(lv), Some(uv)) = (x, lo, hi) {
+        return xv
+            .iter()
+            .zip(lv)
+            .zip(uv)
+            .map(|((&x, &l), &u)| [x, l, u].iter().all(|v| v.is_finite()).then_some((x, l, u)))
+            .collect();
+    }
+    let Some(l) = layer else {
+        return Vec::new();
+    };
+    let (Some(xv), Some(lv), Some(uv)) = (&l.x, &l.lower, &l.upper) else {
+        return Vec::new();
+    };
+    let n = xv.len().min(lv.len()).min(uv.len());
+    (0..n)
+        .map(|i| {
+            let x = axis_coord(xv, i)?;
+            let lo = lv.get(i).flatten().filter(|v| v.is_finite())?;
+            let hi = uv.get(i).flatten().filter(|v| v.is_finite())?;
+            Some((x, lo, hi))
+        })
+        .collect()
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "resolves either inline or layer-bound 27bk arc columns"
+)]
+fn resolve_arc_rows(
+    cx: Option<&[f64]>,
+    cy: Option<&[f64]>,
+    radius: Option<&[f64]>,
+    start: Option<&[f64]>,
+    end: Option<&[f64]>,
+    is_sweep: bool,
+    unit: AngleUnit,
+    layer: Option<&AuthoredLayer>,
+) -> Result<Vec<Option<ArcSegment>>> {
+    if let (Some(cx), Some(cy), Some(r), Some(st), Some(en)) = (cx, cy, radius, start, end) {
+        let mut out = Vec::with_capacity(cx.len());
+        for i in 0..cx.len() {
+            let ae = if is_sweep {
+                ArcEnd::Sweep(en[i])
+            } else {
+                ArcEnd::Stop(en[i])
+            };
+            out.push(Some(ArcSegment::new(
+                (cx[i], cy[i]),
+                r[i],
+                st[i],
+                ae,
+                unit,
+            )?));
+        }
+        return Ok(out);
+    }
+    let Some(l) = layer else {
+        return Ok(Vec::new());
+    };
+    let (Some(cx), Some(cy), Some(r), Some(st), Some(en)) =
+        (&l.x, &l.y, &l.arc_radius, &l.arc_start, &l.arc_end)
+    else {
+        return Ok(Vec::new());
+    };
+    let n = cx
+        .len()
+        .min(cy.len())
+        .min(r.len())
+        .min(st.len())
+        .min(en.len());
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let (Some(x), Some(y), Some(rv), Some(sv), Some(ev)) = (
+            axis_coord(cx, i),
+            axis_coord(cy, i),
+            r.get(i).flatten(),
+            st.get(i).flatten(),
+            en.get(i).flatten(),
+        ) else {
+            out.push(None);
+            continue;
+        };
+        let ae = if l.arc_is_sweep {
+            ArcEnd::Sweep(ev)
+        } else {
+            ArcEnd::Stop(ev)
+        };
+        out.push(Some(ArcSegment::new((x, y), rv, sv, ae, l.arc_unit)?));
+    }
+    Ok(out)
+}
+
+fn row_group_key(layer: &AuthoredLayer, row: usize) -> Option<RawKey> {
+    layer
+        .group
+        .as_ref()
+        .or(layer.hue.as_ref())
+        .and_then(|c| c.key_values().key_at(row))
+}
+
+fn group_indices(
+    n: usize,
+    layer: Option<&AuthoredLayer>,
+    mask: Option<&[bool]>,
+) -> Vec<Vec<usize>> {
+    let Some(l) = layer else {
+        return vec![(0..n)
+            .filter(|&i| mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
+            .collect()];
+    };
+    group_indices_with_keys(n, l, mask)
+        .into_iter()
+        .map(|(idx, _)| idx)
+        .collect()
+}
+
+fn group_indices_with_keys(
+    n: usize,
+    layer: &AuthoredLayer,
+    mask: Option<&[bool]>,
+) -> Vec<(Vec<usize>, Option<RawKey>)> {
+    let Some(col) = layer.group.as_ref().or(layer.hue.as_ref()) else {
+        let rows: Vec<usize> = (0..n)
+            .filter(|&i| mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
+            .collect();
+        return if rows.is_empty() {
+            Vec::new()
+        } else {
+            vec![(rows, None)]
+        };
+    };
+    let kv = col.key_values();
+    let mut keys: Vec<Option<RawKey>> = Vec::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for i in 0..n {
+        if !mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)) {
+            continue;
+        }
+        let k = kv.key_at(i);
+        if let Some(pos) = keys.iter().position(|e| e == &k) {
+            groups[pos].push(i);
+        } else {
+            keys.push(k);
+            groups.push(vec![i]);
+        }
+    }
+    groups.into_iter().zip(keys).collect()
+}
+
+fn build_custom_context(
+    scope: CustomElementScope,
+    layer: &AuthoredLayer,
+    slots: Vec<usize>,
+    group: Option<RawKey>,
+) -> CustomElementContext {
+    let source_rows = slots
+        .iter()
+        .map(|&s| {
+            layer
+                .source_rows
+                .as_ref()
+                .and_then(|sr| sr.as_slice().get(s).copied())
+                .unwrap_or(s)
+        })
+        .collect();
+    let x = slots
+        .iter()
+        .map(|&s| {
+            layer
+                .x
+                .as_ref()
+                .and_then(|ax| ax.as_numeric())
+                .and_then(|nv| nv.get(s).flatten())
+        })
+        .collect();
+    let y = slots
+        .iter()
+        .map(|&s| {
+            layer
+                .y
+                .as_ref()
+                .and_then(|ax| ax.as_numeric())
+                .and_then(|nv| nv.get(s).flatten())
+        })
+        .collect();
+    let x_keys = slots
+        .iter()
+        .map(|&s| {
+            layer
+                .x
+                .as_ref()
+                .and_then(|ax| ax.as_category())
+                .and_then(|cv| cv.key_values().key_at(s))
+        })
+        .collect();
+    let y_keys = slots
+        .iter()
+        .map(|&s| {
+            layer
+                .y
+                .as_ref()
+                .and_then(|ax| ax.as_category())
+                .and_then(|cv| cv.key_values().key_at(s))
+        })
+        .collect();
+    CustomElementContext {
+        scope,
+        row_slots: slots,
+        source_rows,
+        group,
+        x,
+        y,
+        x_keys,
+        y_keys,
+    }
+}
+
+fn resolve_row_color(
+    channel: Option<&ColorChannel>,
+    layer: Option<&AuthoredLayer>,
+    row: usize,
+    theme: &ResolvedTheme,
+) -> Option<Color> {
+    if let Some(ch) = channel {
+        match ch {
+            ColorChannel::Fixed(c) => return Some(*c),
+            ColorChannel::Literal(cols) => return cols.get(row).copied(),
+            ColorChannel::Numeric { values, .. } => {
+                let v = values.get(row).flatten().filter(|x| x.is_finite())?;
+                let (lo, hi) =
+                    crate::orchestrator::coordinates_extras::finite_numeric_domain(values)?;
+                let t = if (hi - lo).abs() <= 1e-18 {
+                    0.5
+                } else {
+                    ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
+                };
+                if let Ok(sel) = crate::theme::ContinuousColorScale::sequential(
+                    Some(theme.color_scales().get_sequential().clone()),
+                    None,
+                ) {
+                    if let Ok(scale) = crate::theme::ContinuousColors::selected((0.0, 1.0), &sel) {
+                        if let Ok(rgb) = scale.color(t) {
+                            return Some(rgb.into());
+                        }
+                    }
+                }
+            }
+            ColorChannel::Categorical(cats) => {
+                return categorical_color(cats, row, theme);
+            }
+        }
+    }
+    if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {
+        return categorical_color(hue, row, theme);
+    }
+    None
+}
+
+fn categorical_color(
+    cats: &crate::CategoryValues,
+    row: usize,
+    theme: &ResolvedTheme,
+) -> Option<Color> {
+    let target = cats.key_values().key_at(row)?;
+    let mut seen = Vec::new();
+    for i in 0..cats.len() {
+        if let Some(k) = cats.key_values().key_at(i) {
+            if !seen.contains(&k) {
+                seen.push(k);
+            }
+        }
+    }
+    let idx = seen.iter().position(|k| k == &target)?;
+    let palette = theme.color_scales().get_qualitative().colors();
+    if palette.is_empty() {
+        return None;
+    }
+    Some(palette[idx % palette.len()].into())
+}

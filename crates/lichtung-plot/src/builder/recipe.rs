@@ -19,7 +19,7 @@ use crate::{
         LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind, QqLine,
         RawOverlay, RegressionBand, ValueSort,
     },
-    NumericFormat, Result, Text, Theme,
+    Error, NumericFormat, Result, Text, Theme,
 };
 
 use crate::recipe::schema::{self as grammar, Schema};
@@ -329,6 +329,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("markers_visible"),
     grammar::optional::<Option<f64>>("coefficient_reference_line"),
     grammar::custom("aspect", false, |_| crate::coordinates::Aspect::schema()),
+    grammar::optional::<Vec<crate::coordinates::AxisRef>>("drawing_axes"),
     grammar::custom("secondary_axes", false, |ctx| {
         grammar::array(crate::coordinates::SecondaryAxis::schema(ctx))
     }),
@@ -512,6 +513,11 @@ impl Blueprint {
             .map(crate::coordinates::Aspect::from_recipe_item)
             .transpose()?
             .unwrap_or(crate::coordinates::Aspect::Auto);
+        let drawing_axes: Vec<crate::coordinates::AxisRef> = fields
+            .get("drawing_axes")
+            .map(|it| Codec::decode(it, None))
+            .transpose()?
+            .unwrap_or_default();
         let secondary_axes = if let Some(item) = fields.get("secondary_axes") {
             let mut list = Vec::new();
             if let Some(arr) = item.as_array() {
@@ -678,6 +684,7 @@ impl Blueprint {
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
                 payload.axes = axes;
+                payload.drawing_axes = drawing_axes;
                 payload.secondary_axes = secondary_axes;
                 payload.coordinates = coordinates;
                 payload.line_band = band
@@ -1539,6 +1546,21 @@ impl PlotDescription {
         }
         if payload.aspect != crate::coordinates::Aspect::Auto {
             fields.insert("aspect", payload.aspect.recipe_value());
+        }
+        if !payload.drawing_axes.is_empty() {
+            fields.insert("drawing_axes", payload.drawing_axes.encode());
+        }
+        for entry in &payload.added_layers {
+            if entry.layer.has_custom_callback() {
+                let label = entry.layer.name.as_deref().unwrap_or("unnamed");
+                return Err(Error::Data(
+                    format!(
+                        "added_layers[{}] ({label}).custom: non-portable Element.custom callback cannot be exported in a portable recipe",
+                        entry.slot
+                    )
+                    .into(),
+                ));
+            }
         }
         if !payload.secondary_axes.is_empty() {
             let mut arr = toml_edit::Array::new();

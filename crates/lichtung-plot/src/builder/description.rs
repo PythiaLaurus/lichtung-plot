@@ -8,6 +8,13 @@ use super::{
     SourceRows, Theme, WaterfallLabels,
 };
 
+/// One monotonically addressed attached authored layer (`LayerSlot::Added(slot)`).
+#[derive(Clone)]
+pub(crate) struct AddedLayerEntry {
+    pub(crate) slot: usize,
+    pub(crate) layer: crate::elements::AuthoredLayer,
+}
+
 #[derive(Clone)]
 pub(crate) struct PlotDescription {
     pub(crate) identity: crate::data::InstanceId,
@@ -105,6 +112,12 @@ pub(super) struct SharedPayload {
     pub(super) point_layers: Vec<PointLayer>,
     pub(super) bar_point_layers: Vec<BarPointLayer>,
     pub(super) panel_text_annotations: Vec<PlotTextAnnotation>,
+    pub(super) added_layers: Vec<AddedLayerEntry>,
+    pub(super) next_added_slot: usize,
+    pub(super) drawing_axes: Vec<crate::coordinates::AxisRef>,
+    pub(super) point_shape_override: Option<crate::style::PointShape>,
+    pub(super) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
+    pub(super) primary_path_effects: Vec<crate::style::PathEffect>,
 }
 
 impl PlotDescription {
@@ -196,11 +209,85 @@ impl PlotDescription {
                 point_layers: Vec::new(),
                 bar_point_layers: Vec::new(),
                 panel_text_annotations: Vec::new(),
+                added_layers: Vec::new(),
+                next_added_slot: 0,
+                drawing_axes: Vec::new(),
+                point_shape_override: None,
+                point_outline_stroke: crate::style::StyleOverride::Inherited,
+                primary_path_effects: Vec::new(),
             }),
         }
     }
 
     pub(super) fn payload_mut(&mut self) -> &mut SharedPayload {
         Arc::make_mut(&mut self.payload)
+    }
+
+    pub(crate) fn added_layers_spec(&self) -> &[AddedLayerEntry] {
+        &self.payload.added_layers
+    }
+
+    #[allow(dead_code, reason = "used by Step 7 element edits and Step 8 overlays")]
+    pub(crate) fn added_layers_mut(&mut self) -> &mut Vec<AddedLayerEntry> {
+        &mut self.payload_mut().added_layers
+    }
+
+    pub(crate) fn push_added_layer(
+        &mut self,
+        layer: crate::elements::AuthoredLayer,
+    ) -> crate::Result<usize> {
+        if let Some(name) = &layer.name {
+            if self
+                .payload
+                .added_layers
+                .iter()
+                .any(|e| e.layer.name.as_deref() == Some(name.as_str()))
+            {
+                return Err(crate::Error::Data(
+                    format!("duplicate sibling layer name {name:?}").into(),
+                ));
+            }
+        }
+        let payload = self.payload_mut();
+        let slot = payload.next_added_slot;
+        payload.next_added_slot = slot
+            .checked_add(1)
+            .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
+        payload.added_layers.push(AddedLayerEntry { slot, layer });
+        Ok(slot)
+    }
+
+    pub(crate) fn drawing_axes_spec(&self) -> &[crate::coordinates::AxisRef] {
+        &self.payload.drawing_axes
+    }
+
+    pub(crate) fn x_label_provided(&self) -> Option<&str> {
+        self.payload
+            .x_label
+            .provided()
+            .map(crate::Text::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn y_label_provided(&self) -> Option<&str> {
+        self.payload
+            .y_label
+            .provided()
+            .map(crate::Text::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
+    pub(crate) fn point_shape_override_spec(&self) -> Option<&crate::style::PointShape> {
+        self.payload.point_shape_override.as_ref()
+    }
+
+    pub(crate) fn point_outline_stroke_spec(
+        &self,
+    ) -> &crate::style::StyleOverride<crate::style::Stroke> {
+        &self.payload.point_outline_stroke
+    }
+
+    pub(crate) fn primary_path_effects_spec(&self) -> &[crate::style::PathEffect] {
+        &self.payload.primary_path_effects
     }
 }

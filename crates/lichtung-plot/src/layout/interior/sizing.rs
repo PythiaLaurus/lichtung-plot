@@ -241,7 +241,9 @@ pub(crate) fn body_preference(
         InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
         }
-        InteriorRoute::SpecializedGrid(SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall) => {
+        InteriorRoute::SpecializedGrid(
+            SpecializedGrid::Beeswarm | SpecializedGrid::Waterfall | SpecializedGrid::Drawing,
+        ) => {
             let ch = theme
                 .measure_text(
                     "0",

@@ -255,11 +255,22 @@ impl Tile {
         })
     }
 
-    fn composite(&mut self, source: &Self, mask: Option<&skia::Mask>, opacity: f64) {
+    fn composite(
+        &mut self,
+        source: &Self,
+        mask: Option<&skia::Mask>,
+        opacity: f64,
+        blend: usvg::BlendMode,
+    ) {
         debug_assert_eq!(self.region, source.region);
         for (index, (pixel, sample)) in self.pixels.iter_mut().zip(&source.pixels).enumerate() {
             let coverage = mask.map_or(1.0, |mask| f64::from(mask.data()[index]) / 255.0);
-            over(pixel, sample.map(|channel| channel * coverage * opacity));
+            let src = sample.map(|channel| channel * coverage * opacity);
+            if blend == usvg::BlendMode::Normal {
+                over(pixel, src);
+            } else {
+                blend_over(pixel, src, blend);
+            }
         }
     }
 
@@ -303,6 +314,196 @@ fn over(destination: &mut Pixel, source: Pixel) {
     }
 }
 
+/// W3C Compositing and Blending Level 1 source-over with arbitrary blend mode
+/// in binary64 premultiplied sRGB (`[r*a, g*a, b*a, a]`).
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    reason = "W3C Compositing and Blending Level 1 formulas use spec variable names (cb, cs, ab, as_, l, s)"
+)]
+fn blend_over(destination: &mut Pixel, source: Pixel, mode: usvg::BlendMode) {
+    let as_ = source[3].clamp(0.0, 1.0);
+    if as_ <= 0.0 {
+        return;
+    }
+    let ab = destination[3].clamp(0.0, 1.0);
+    if ab <= 0.0 {
+        *destination = source;
+        return;
+    }
+    let cs = [
+        (source[0] / as_).clamp(0.0, 1.0),
+        (source[1] / as_).clamp(0.0, 1.0),
+        (source[2] / as_).clamp(0.0, 1.0),
+    ];
+    let cb = [
+        (destination[0] / ab).clamp(0.0, 1.0),
+        (destination[1] / ab).clamp(0.0, 1.0),
+        (destination[2] / ab).clamp(0.0, 1.0),
+    ];
+    let blended = w3c_blend_rgb(cb, cs, mode);
+    let ao = as_ + ab * (1.0 - as_);
+    let ab_rem = 1.0 - ab;
+    let as_rem = 1.0 - as_;
+    let prod = as_ * ab;
+    for i in 0..3 {
+        destination[i] =
+            (ab_rem * source[i] + as_rem * destination[i] + prod * blended[i]).clamp(0.0, 1.0);
+    }
+    destination[3] = ao.clamp(0.0, 1.0);
+}
+
+fn w3c_blend_rgb(cb: [f64; 3], cs: [f64; 3], mode: usvg::BlendMode) -> [f64; 3] {
+    match mode {
+        usvg::BlendMode::Normal => cs,
+        usvg::BlendMode::Multiply => [cb[0] * cs[0], cb[1] * cs[1], cb[2] * cs[2]],
+        usvg::BlendMode::Screen => [
+            cb[0] + cs[0] - cb[0] * cs[0],
+            cb[1] + cs[1] - cb[1] * cs[1],
+            cb[2] + cs[2] - cb[2] * cs[2],
+        ],
+        usvg::BlendMode::Overlay => [
+            hard_light(cs[0], cb[0]),
+            hard_light(cs[1], cb[1]),
+            hard_light(cs[2], cb[2]),
+        ],
+        usvg::BlendMode::Darken => [cb[0].min(cs[0]), cb[1].min(cs[1]), cb[2].min(cs[2])],
+        usvg::BlendMode::Lighten => [cb[0].max(cs[0]), cb[1].max(cs[1]), cb[2].max(cs[2])],
+        usvg::BlendMode::ColorDodge => [
+            color_dodge(cb[0], cs[0]),
+            color_dodge(cb[1], cs[1]),
+            color_dodge(cb[2], cs[2]),
+        ],
+        usvg::BlendMode::ColorBurn => [
+            color_burn(cb[0], cs[0]),
+            color_burn(cb[1], cs[1]),
+            color_burn(cb[2], cs[2]),
+        ],
+        usvg::BlendMode::HardLight => [
+            hard_light(cb[0], cs[0]),
+            hard_light(cb[1], cs[1]),
+            hard_light(cb[2], cs[2]),
+        ],
+        usvg::BlendMode::SoftLight => [
+            soft_light(cb[0], cs[0]),
+            soft_light(cb[1], cs[1]),
+            soft_light(cb[2], cs[2]),
+        ],
+        usvg::BlendMode::Difference => [
+            (cb[0] - cs[0]).abs(),
+            (cb[1] - cs[1]).abs(),
+            (cb[2] - cs[2]).abs(),
+        ],
+        usvg::BlendMode::Exclusion => [
+            cb[0] + cs[0] - 2.0 * cb[0] * cs[0],
+            cb[1] + cs[1] - 2.0 * cb[1] * cs[1],
+            cb[2] + cs[2] - 2.0 * cb[2] * cs[2],
+        ],
+        usvg::BlendMode::Hue => set_lum(set_sat(cs, sat(cb)), lum(cb)),
+        usvg::BlendMode::Saturation => set_lum(set_sat(cb, sat(cs)), lum(cb)),
+        usvg::BlendMode::Color => set_lum(cs, lum(cb)),
+        usvg::BlendMode::Luminosity => set_lum(cb, lum(cs)),
+    }
+}
+
+fn color_dodge(cb: f64, cs: f64) -> f64 {
+    if cb == 0.0 {
+        0.0
+    } else if cs >= 1.0 {
+        1.0
+    } else {
+        (cb / (1.0 - cs)).min(1.0)
+    }
+}
+
+fn color_burn(cb: f64, cs: f64) -> f64 {
+    if cb >= 1.0 {
+        1.0
+    } else if cs == 0.0 {
+        0.0
+    } else {
+        1.0 - ((1.0 - cb) / cs).min(1.0)
+    }
+}
+
+fn hard_light(cb: f64, cs: f64) -> f64 {
+    if cs <= 0.5 {
+        cb * (2.0 * cs)
+    } else {
+        let s = 2.0 * cs - 1.0;
+        cb + s - cb * s
+    }
+}
+
+fn soft_light(cb: f64, cs: f64) -> f64 {
+    if cs <= 0.5 {
+        cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb)
+    } else {
+        let d = if cb <= 0.25 {
+            ((16.0 * cb - 12.0) * cb + 4.0) * cb
+        } else {
+            cb.sqrt()
+        };
+        cb + (2.0 * cs - 1.0) * (d - cb)
+    }
+}
+
+fn lum(c: [f64; 3]) -> f64 {
+    0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]
+}
+
+#[allow(
+    clippy::many_single_char_names,
+    reason = "W3C ClipColor uses canonical spec names (l, n, x, d)"
+)]
+fn clip_color(mut c: [f64; 3]) -> [f64; 3] {
+    let l = lum(c);
+    let n = c[0].min(c[1]).min(c[2]);
+    let x = c[0].max(c[1]).max(c[2]);
+    if n < 0.0 {
+        let d = l - n;
+        if d > 0.0 {
+            for ch in &mut c {
+                *ch = l + ((*ch - l) * l) / d;
+            }
+        }
+    }
+    if x > 1.0 {
+        let d = x - l;
+        if d > 0.0 {
+            for ch in &mut c {
+                *ch = l + ((*ch - l) * (1.0 - l)) / d;
+            }
+        }
+    }
+    c.map(|v| v.clamp(0.0, 1.0))
+}
+
+fn set_lum(c: [f64; 3], l: f64) -> [f64; 3] {
+    let d = l - lum(c);
+    clip_color([c[0] + d, c[1] + d, c[2] + d])
+}
+
+fn sat(c: [f64; 3]) -> f64 {
+    c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2])
+}
+
+#[allow(
+    clippy::similar_names,
+    reason = "W3C SetSat indexes minimum, middle, and maximum channels"
+)]
+fn set_sat(c: [f64; 3], s: f64) -> [f64; 3] {
+    let mut idx = [0_usize, 1, 2];
+    idx.sort_by(|&a, &b| c[a].total_cmp(&c[b]));
+    let (i_min, i_mid, i_max) = (idx[0], idx[1], idx[2]);
+    let mut out = [0.0; 3];
+    if c[i_max] > c[i_min] {
+        out[i_mid] = ((c[i_mid] - c[i_min]) * s) / (c[i_max] - c[i_min]);
+        out[i_max] = s;
+    }
+    out
+}
+
 /// All region coordinates are bounded by the admitted raster viewport.
 #[expect(
     clippy::cast_precision_loss,
@@ -340,10 +541,39 @@ fn fill_rule(rule: usvg::FillRule) -> skia::FillRule {
     }
 }
 
-fn coverage_paint(
+fn convert_stops(stops: &[usvg::Stop]) -> Vec<skia::GradientStop> {
+    stops
+        .iter()
+        .map(|stop| {
+            let color = stop.color();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "normalized opacity in [0, 1]"
+            )]
+            let a = (stop.opacity().get() * 255.0).round().clamp(0.0, 255.0) as u8;
+            skia::GradientStop::new(
+                stop.offset().get(),
+                skia::Color::from_rgba8(color.red, color.green, color.blue, a),
+            )
+        })
+        .collect()
+}
+
+fn convert_spread(method: usvg::SpreadMethod) -> skia::SpreadMode {
+    match method {
+        usvg::SpreadMethod::Pad => skia::SpreadMode::Pad,
+        usvg::SpreadMethod::Reflect => skia::SpreadMode::Reflect,
+        usvg::SpreadMethod::Repeat => skia::SpreadMode::Repeat,
+    }
+}
+
+fn coverage_paint<'p>(
+    scene: &RasterScene,
     source: &usvg::Paint,
     antialias: bool,
-) -> Result<(skia::Paint<'static>, Option<usvg::Color>)> {
+    pattern_store: &'p mut Option<skia::Pixmap>,
+) -> Result<(skia::Paint<'p>, Option<usvg::Color>)> {
     let mut paint = skia::Paint {
         anti_alias: antialias,
         ..skia::Paint::default()
@@ -356,27 +586,8 @@ fn coverage_paint(
             Ok((paint, Some(*color)))
         }
         usvg::Paint::LinearGradient(gradient) => {
-            let stops = gradient
-                .stops()
-                .iter()
-                .map(|stop| {
-                    if stop.opacity().get() < 1.0 {
-                        return Err(Error::Render(
-                            "native color gradient requires opaque stops".into(),
-                        ));
-                    }
-                    let color = stop.color();
-                    Ok(skia::GradientStop::new(
-                        stop.offset().get(),
-                        skia::Color::from_rgba8(color.red, color.green, color.blue, 255),
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let spread = match gradient.spread_method() {
-                usvg::SpreadMethod::Pad => skia::SpreadMode::Pad,
-                usvg::SpreadMethod::Reflect => skia::SpreadMode::Reflect,
-                usvg::SpreadMethod::Repeat => skia::SpreadMode::Repeat,
-            };
+            let stops = convert_stops(gradient.stops());
+            let spread = convert_spread(gradient.spread_method());
             paint.shader = skia::LinearGradient::new(
                 (gradient.x1(), gradient.y1()).into(),
                 (gradient.x2(), gradient.y2()).into(),
@@ -387,15 +598,81 @@ fn coverage_paint(
             .ok_or_else(|| Error::Render("invalid frozen linear gradient".into()))?;
             Ok((paint, None))
         }
-        _ => Err(Error::Render(
-            "unsupported paint in the frozen native raster scene".into(),
-        )),
+        usvg::Paint::RadialGradient(gradient) => {
+            let stops = convert_stops(gradient.stops());
+            let spread = convert_spread(gradient.spread_method());
+            paint.shader = skia::RadialGradient::new(
+                (gradient.fx(), gradient.fy()).into(),
+                0.0,
+                (gradient.cx(), gradient.cy()).into(),
+                gradient.r().get(),
+                stops,
+                spread,
+                gradient.transform(),
+            )
+            .ok_or_else(|| Error::Render("invalid frozen radial gradient".into()))?;
+            Ok((paint, None))
+        }
+        usvg::Paint::Pattern(pattern) => {
+            let rect = pattern.rect();
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "bounded pattern cell dimensions"
+            )]
+            let pw = (rect.width().ceil().clamp(1.0, 1024.0)) as u32;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "bounded pattern cell dimensions"
+            )]
+            let ph = (rect.height().ceil().clamp(1.0, 1024.0)) as u32;
+            let cell_region = skia::IntRect::from_xywh(0, 0, pw, ph)
+                .ok_or_else(|| Error::Render("invalid pattern tile region".into()))?;
+            let mut cell = Tile::new(cell_region, cell_region)?;
+            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 1024")]
+            let sx = pw as f32 / rect.width().max(1e-6);
+            #[expect(clippy::cast_precision_loss, reason = "pw/ph <= 1024")]
+            let sy = ph as f32 / rect.height().max(1e-6);
+            let cell_tf = skia::Transform::from_scale(sx, sy).pre_translate(-rect.x(), -rect.y());
+            children(scene, pattern.root(), cell_tf, &mut cell)?;
+            let mut pm = skia::Pixmap::new(pw, ph)
+                .ok_or_else(|| Error::Render("allocate pattern tile pixmap".into()))?;
+            for (dst, src) in pm.pixels_mut().iter_mut().zip(&cell.pixels) {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "clamped premultiplied channel"
+                )]
+                let ch = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let a = ch(src[3]);
+                let r = ch(src[0]).min(a);
+                let g = ch(src[1]).min(a);
+                let b = ch(src[2]).min(a);
+                *dst = skia::PremultipliedColorU8::from_rgba(r, g, b, a)
+                    .unwrap_or(skia::PremultipliedColorU8::TRANSPARENT);
+            }
+            let pm_ref = pattern_store.insert(pm).as_ref();
+            let pat_tf = pattern
+                .transform()
+                .pre_translate(rect.x(), rect.y())
+                .pre_scale(1.0 / sx, 1.0 / sy);
+            paint.shader = skia::Pattern::new(
+                pm_ref,
+                skia::SpreadMode::Repeat,
+                skia::FilterQuality::Bilinear,
+                1.0,
+                pat_tf,
+            );
+            Ok((paint, None))
+        }
     }
 }
 
 /// One path may carry independent fill and stroke paints. Rasterize them
 /// separately, preserving the authored paint order and exact opacity.
 fn path(
+    scene: &RasterScene,
     path: &usvg::Path,
     transform: skia::Transform,
     tile: &mut Tile,
@@ -415,6 +692,7 @@ fn path(
         usvg::PaintOrder::StrokeAndFill => [true, false],
     } {
         samples.fill(skia::Color::TRANSPARENT);
+        let mut pattern_store = None;
         let (color, opacity) = if stroke {
             let Some(stroke) = path.stroke() else {
                 continue;
@@ -422,7 +700,8 @@ fn path(
             if opacity.stroke >= 1.0 && stroke.opacity().get() < 1.0 {
                 return Err(Error::Render("untracked native stroke opacity".into()));
             }
-            let (paint, color) = coverage_paint(stroke.paint(), antialias)?;
+            let (paint, color) =
+                coverage_paint(scene, stroke.paint(), antialias, &mut pattern_store)?;
             crate::operation::check()?;
             samples.stroke_path(path.data(), &paint, &stroke.to_tiny_skia(), transform, None);
             (color, opacity.stroke)
@@ -431,7 +710,8 @@ fn path(
             if opacity.fill >= 1.0 && fill.opacity().get() < 1.0 {
                 return Err(Error::Render("untracked native fill opacity".into()));
             }
-            let (paint, color) = coverage_paint(fill.paint(), antialias)?;
+            let (paint, color) =
+                coverage_paint(scene, fill.paint(), antialias, &mut pattern_store)?;
             crate::operation::check()?;
             samples.fill_path(path.data(), &paint, fill_rule(fill.rule()), transform, None);
             (color, opacity.fill)
@@ -657,22 +937,26 @@ fn group(
         };
         return draw_image(image, placement, transform, tile);
     }
-    if source.mask().is_some()
-        || !source.filters().is_empty()
-        || source.blend_mode() != usvg::BlendMode::Normal
-    {
+    if source.mask().is_some() || !source.filters().is_empty() {
         return Err(Error::Render(
             "unsupported group effect in the frozen native raster scene".into(),
         ));
     }
+    let blend = source.blend_mode();
     let opacity = scene.opacity(source.id())?.group;
     if opacity >= 1.0 && source.opacity().get() < 1.0 {
         return Err(Error::Render("untracked native group opacity".into()));
     }
-    if !source.should_isolate() && opacity >= 1.0 {
+    let isolated_backdrop = source.isolate() || opacity < 1.0 || blend != usvg::BlendMode::Normal;
+    if !isolated_backdrop && source.clip_path().is_none() {
         return children(scene, source, transform, tile);
     }
     let mut layer = Tile::new(tile.region, tile.viewport)?;
+    if !isolated_backdrop {
+        // Non-isolated clipped group: preserve the parent backdrop so descendant
+        // `mix-blend-mode` elements blend against the real backdrop per W3C Compositing Level 1.
+        layer.pixels.clone_from(&tile.pixels);
+    }
     children(scene, source, transform, &mut layer)?;
     crate::operation::check()?;
     let mask = source
@@ -686,7 +970,26 @@ fn group(
         })
         .transpose()?;
     crate::operation::check()?;
-    tile.composite(&layer, mask.as_ref(), opacity);
+    if isolated_backdrop {
+        tile.composite(&layer, mask.as_ref(), opacity, blend);
+    } else if let Some(mask) = mask.as_ref() {
+        for ((dst, src), &cov) in tile.pixels.iter_mut().zip(&layer.pixels).zip(mask.data()) {
+            if cov == 0 {
+                continue;
+            }
+            if cov == 255 {
+                *dst = *src;
+            } else {
+                let m = f64::from(cov) / 255.0;
+                let inv = 1.0 - m;
+                for c in 0..4 {
+                    dst[c] = dst[c] * inv + src[c] * m;
+                }
+            }
+        }
+    } else {
+        tile.pixels = layer.pixels;
+    }
     Ok(())
 }
 
@@ -706,7 +1009,14 @@ fn children(
         };
         match node {
             usvg::Node::Path(value) => {
-                path(value, transform, tile, region, scene.opacity(value.id())?)?;
+                path(
+                    scene,
+                    value,
+                    transform,
+                    tile,
+                    region,
+                    scene.opacity(value.id())?,
+                )?;
             }
             usvg::Node::Group(value) => group(scene, value, transform, tile)?,
             _ => {

@@ -368,7 +368,21 @@ impl AxisTheme {
             round.observe_count(usize::from(stroke.is_some()))?;
             if let Some(stroke) = stroke {
                 round.observe_number(f64::from(stroke.get_width()))?;
-                round.observe_count(stroke.get_pattern() as usize)?;
+                let pat_tag = match stroke.get_pattern() {
+                    crate::style::LinePattern::Solid => 0_usize,
+                    crate::style::LinePattern::ShortDash => 1,
+                    crate::style::LinePattern::MediumDash => 2,
+                    crate::style::LinePattern::Dashed => 3,
+                    crate::style::LinePattern::Dashes(_) => 4,
+                };
+                round.observe_count(pat_tag)?;
+                if let Some(dp) = stroke.get_pattern().dash_pattern() {
+                    round.observe_count(dp.lengths().len())?;
+                    for &len in dp.lengths() {
+                        round.observe_number(len)?;
+                    }
+                    round.observe_number(dp.offset())?;
+                }
                 for channel in [
                     stroke.get_color().red(),
                     stroke.get_color().green(),

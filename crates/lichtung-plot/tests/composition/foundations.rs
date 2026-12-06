@@ -168,12 +168,13 @@ fn built_in_legends_are_frameless_and_explicit_frames_work_in_both_canvas_polici
         Color,
     };
 
-    for theme in [
-        Theme::publication(),
-        Theme::nature(),
-        Theme::science(),
-        Theme::chi(),
+    for build in [
+        Theme::publication as fn() -> Theme,
+        Theme::nature as fn() -> Theme,
+        Theme::science as fn() -> Theme,
+        Theme::chi as fn() -> Theme,
     ] {
+        let theme = build();
         assert!(theme.legend().get_frame().is_none());
         assert!(theme.marks().get_cells().get_cell_outline().is_none());
         assert!(theme

@@ -135,6 +135,17 @@ impl TextReplayPlan {
                 backend.draw_canonical_bracket(&call.canonical)?;
             }
             PlannedCall::Fixed(content) => backend.draw_fixed_content(content)?,
+            PlannedCall::BeginCompositeGroup {
+                opacity,
+                blend,
+                isolation,
+            } => backend.begin_composite_group(*opacity, *blend, *isolation)?,
+            PlannedCall::EndCompositeGroup => backend.end_composite_group()?,
+            PlannedCall::BeginPathClip { svg_d, fill_rule } => {
+                backend.begin_path_clip(svg_d, *fill_rule)?;
+            }
+            PlannedCall::VectorPath(path) => backend.draw_vector_path(path)?,
+            PlannedCall::InlineImage(image) => backend.draw_inline_image(image)?,
         }
         Ok(())
     }
@@ -147,7 +158,7 @@ impl TextReplayPlan {
         let mut closed_depth = 0_usize;
         for call in self.calls[..failed_index].iter().rev() {
             match call {
-                PlannedCall::EndLayer | PlannedCall::EndClip => {
+                PlannedCall::EndLayer | PlannedCall::EndClip | PlannedCall::EndCompositeGroup => {
                     closed_depth = closed_depth.checked_add(1).ok_or_else(|| {
                         Error::Render("prepared scene cleanup depth overflowed".into())
                     })?;
@@ -159,7 +170,14 @@ impl TextReplayPlan {
                         closed_depth -= 1;
                     }
                 }
-                PlannedCall::BeginClip(_) => {
+                PlannedCall::BeginCompositeGroup { .. } => {
+                    if closed_depth == 0 {
+                        backend.end_composite_group()?;
+                    } else {
+                        closed_depth -= 1;
+                    }
+                }
+                PlannedCall::BeginClip(_) | PlannedCall::BeginPathClip { .. } => {
                     if closed_depth == 0 {
                         backend.end_clip()?;
                     } else {
@@ -174,6 +192,10 @@ impl TextReplayPlan {
 }
 
 #[derive(Debug)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "CanonicalVectorPath is recorded inline during draw planning"
+)]
 enum PlannedCall {
     BeginLayer(String),
     BeginLayerWithRole(String, LayerRole),
@@ -199,6 +221,18 @@ enum PlannedCall {
     RoundedRect(CanonicalRoundedBox),
     PlannedBracket(PlannedBracketCall),
     Fixed(crate::composition::PlacedContent),
+    BeginCompositeGroup {
+        opacity: f64,
+        blend: crate::style::BlendMode,
+        isolation: crate::style::Isolation,
+    },
+    EndCompositeGroup,
+    BeginPathClip {
+        svg_d: String,
+        fill_rule: crate::style::FillRule,
+    },
+    VectorPath(crate::render::vector::CanonicalVectorPath),
+    InlineImage(crate::render::vector::CanonicalInlineImage),
 }
 
 impl PlannedCall {
@@ -229,6 +263,17 @@ impl PlannedCall {
             Self::RoundedRect(rounded) => serializer.draw_canonical_rounded_rect(*rounded)?,
             Self::PlannedBracket(call) => serializer.draw_canonical_bracket(&call.canonical)?,
             Self::Fixed(content) => serializer.draw_fixed_content(content)?,
+            Self::BeginCompositeGroup {
+                opacity,
+                blend,
+                isolation,
+            } => serializer.begin_composite_group(*opacity, *blend, *isolation)?,
+            Self::EndCompositeGroup => serializer.end_composite_group()?,
+            Self::BeginPathClip { svg_d, fill_rule } => {
+                serializer.begin_path_clip(svg_d, *fill_rule)?;
+            }
+            Self::VectorPath(path) => serializer.draw_vector_path(path)?,
+            Self::InlineImage(image) => serializer.draw_inline_image(image)?,
         }
         serializer.check_buffers()
     }
@@ -284,13 +329,15 @@ impl<'v, 'env, 'a, 'b> TextPlanningBackend<'v, 'env, 'a, 'b> {
             match call {
                 PlannedCall::BeginLayer(_)
                 | PlannedCall::BeginLayerWithRole(_, _)
-                | PlannedCall::BeginClip(_) => {
+                | PlannedCall::BeginCompositeGroup { .. }
+                | PlannedCall::BeginClip(_)
+                | PlannedCall::BeginPathClip { .. } => {
                     depth = depth.checked_add(1).ok_or_else(|| {
                         Error::Render("prepared scene scope count overflow".into())
                     })?;
                     scopes = scopes.max(depth);
                 }
-                PlannedCall::EndLayer | PlannedCall::EndClip => {
+                PlannedCall::EndLayer | PlannedCall::EndClip | PlannedCall::EndCompositeGroup => {
                     depth = depth.checked_sub(1).ok_or_else(|| {
                         Error::Render("prepared scene scope closes without opening".into())
                     })?;
@@ -389,6 +436,52 @@ impl Backend for TextPlanningBackend<'_, '_, '_, '_> {
         self.reserve_call()?;
         content.prepare()?;
         self.calls.push(PlannedCall::Fixed(content.clone()));
+        Ok(())
+    }
+    fn begin_composite_group(
+        &mut self,
+        opacity: f64,
+        blend: crate::style::BlendMode,
+        isolation: crate::style::Isolation,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        self.calls.push(PlannedCall::BeginCompositeGroup {
+            opacity,
+            blend,
+            isolation,
+        });
+        Ok(())
+    }
+    fn end_composite_group(&mut self) -> Result<(), Error> {
+        self.reserve_call()?;
+        self.calls.push(PlannedCall::EndCompositeGroup);
+        Ok(())
+    }
+    fn begin_path_clip(
+        &mut self,
+        svg_d: &str,
+        fill_rule: crate::style::FillRule,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        let svg_d = self.copy_string(svg_d, "path clip definition")?;
+        self.calls
+            .push(PlannedCall::BeginPathClip { svg_d, fill_rule });
+        Ok(())
+    }
+    fn draw_vector_path(
+        &mut self,
+        path: &crate::render::vector::CanonicalVectorPath,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        self.calls.push(PlannedCall::VectorPath(path.clone()));
+        Ok(())
+    }
+    fn draw_inline_image(
+        &mut self,
+        image: &crate::render::vector::CanonicalInlineImage,
+    ) -> Result<(), Error> {
+        self.reserve_call()?;
+        self.calls.push(PlannedCall::InlineImage(image.clone()));
         Ok(())
     }
     fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<(), Error> {
@@ -686,6 +779,38 @@ impl Backend for ValidationRecorder {
     ) -> Result<(), Error> {
         self.ensure_open("draw_fixed_content")
     }
+    fn begin_composite_group(
+        &mut self,
+        _opacity: f64,
+        _blend: crate::style::BlendMode,
+        _isolation: crate::style::Isolation,
+    ) -> Result<(), Error> {
+        self.ensure_open("begin_composite_group")?;
+        self.push_scope(NullScope::Layer)
+    }
+    fn end_composite_group(&mut self) -> Result<(), Error> {
+        self.end_layer()
+    }
+    fn begin_path_clip(
+        &mut self,
+        _svg_d: &str,
+        _fill_rule: crate::style::FillRule,
+    ) -> Result<(), Error> {
+        self.ensure_open("begin_path_clip")?;
+        self.push_scope(NullScope::Clip)
+    }
+    fn draw_vector_path(
+        &mut self,
+        _path: &crate::render::vector::CanonicalVectorPath,
+    ) -> Result<(), Error> {
+        self.ensure_open("draw_vector_path")
+    }
+    fn draw_inline_image(
+        &mut self,
+        _image: &crate::render::vector::CanonicalInlineImage,
+    ) -> Result<(), Error> {
+        self.ensure_open("draw_inline_image")
+    }
     fn draw_canonical_text(&mut self, _text: &CanonicalPlannedText) -> Result<(), Error> {
         self.ensure_open("draw_planned_text")
     }
@@ -931,6 +1056,11 @@ macro_rules! null_backend_methods {
 
 null_backend_methods! {
     fn draw_fixed_content(content: &crate::composition::PlacedContent);
+    fn begin_composite_group(opacity: f64, blend: crate::style::BlendMode, isolation: crate::style::Isolation);
+    fn end_composite_group();
+    fn begin_path_clip(svg_d: &str, fill_rule: crate::style::FillRule);
+    fn draw_vector_path(path: &crate::render::vector::CanonicalVectorPath);
+    fn draw_inline_image(image: &crate::render::vector::CanonicalInlineImage);
     fn draw_canonical_text(text: &CanonicalPlannedText);
     fn draw_canonical_bracket(bracket: &CanonicalPlannedBracket);
     fn draw_canonical_scatter(scatter: &CanonicalScatter);

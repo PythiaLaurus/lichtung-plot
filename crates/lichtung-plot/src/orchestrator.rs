@@ -10,6 +10,7 @@ mod artifacts;
 pub(crate) mod assignment;
 mod backend;
 pub(crate) mod coordinates_extras;
+pub(crate) mod elements_draw;
 mod facets;
 pub(crate) use facets::{prepare_discrete_guide, prepare_facet_scopes};
 pub(crate) mod layers;
@@ -242,6 +243,25 @@ fn finish_selected_interior(
     )?
     .map(crate::data::source::source_arc)
     .transpose()?;
+    let authored = elements_draw::AuthoredElementsSnapshot::measure(
+        source,
+        &result.layout.projection,
+        (root_w, root_h),
+        &context.registered.appearance,
+        request,
+        context.fit_scope,
+        context
+            .registered
+            .scope
+            .numeric_owner
+            .original_facet
+            .as_ref()
+            .and_then(|cell| cell.get_single()),
+        Some(context.operation),
+        &mut geometry,
+    )?
+    .map(crate::data::source::source_arc)
+    .transpose()?;
     validate_frozen_axes_and_guides(Some(context.registered), &mut result)?;
     result.panel_text = crate::decorations::panel_text::measure_plans(
         context.registered,
@@ -299,6 +319,7 @@ fn finish_selected_interior(
         crate::layout::interior::SelectedAnnotationPlan {
             guides,
             extras,
+            authored,
             panel_layer,
             panel_clip,
             text,

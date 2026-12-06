@@ -163,10 +163,10 @@ macro_rules! prepare_capability {
     };
     (Hue, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Scatter, Density, Line, Trajectory, LinePath,
-            Interaction, Marginal, Matrix], $config => $body)
+            Interaction, Marginal, Matrix, Drawing], $config => $body)
     };
     (Group, $native:expr, $config:ident => $body:expr) => {
-        prepare_kinds!($native, [Density, Line, Marginal, Matrix, Dumbbell], $config => $body)
+        prepare_kinds!($native, [Density, Line, Marginal, Matrix, Dumbbell, Drawing], $config => $body)
     };
     (Series, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [Bar, HorizontalBar, Boxplot, Violin, Raincloud], $config => $body)
@@ -175,7 +175,7 @@ macro_rules! prepare_capability {
         prepare_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval,
             Line, Trajectory, LinePath, Interaction, Coefficient, Forest, Dumbbell,
             Heatmap, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot,
-            Violin, Raincloud, Regression, Beeswarm, Waterfall], $config => $body)
+            Violin, Raincloud, Regression, Beeswarm, Waterfall, Drawing], $config => $body)
     };
     (EstimateStatus, $native:expr, $config:ident => $body:expr) => {
         prepare_kinds!($native, [PointInterval, Coefficient, Forest], $config => $body)
@@ -1275,6 +1275,157 @@ owner_api! {
     }
     }
     manual {
+    #[staticmethod]
+    #[pyo3(signature = (*, axes=None))]
+    fn drawing(py: Python<'_>, axes: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let default_theme = PyTheme::capture_default(py)?;
+        let mut native = core::Drawing::new().default_theme(default_theme);
+        if let Some(axes_obj) = axes {
+            if axes_obj.is_instance_of::<pyo3::types::PyString>() {
+                return Err(PyTypeError::new_err(
+                    "Drawing axes= must be a sequence of 'x', 'y', or AxisRef, not a bare str",
+                ));
+            }
+            let mut list = Vec::new();
+            for item in axes_obj.try_iter()? {
+                list.push(crate::values::numeric::coords::extract_axis_ref(&item?)?);
+            }
+            native = native.axes(list).map_err(crate::native_error)?;
+        }
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::Drawing(input::Config::restored(native)?))),
+            roots: PlotRoots::default(),
+            inputs: input::InputRoots::default(),
+        })
+    }
+
+    fn set_drawing_axes(slf: &Bound<'_, Self>, axes: &Bound<'_, PyAny>) -> PyResult<()> {
+        if axes.is_instance_of::<pyo3::types::PyString>() {
+            return Err(PyTypeError::new_err(
+                "axes() requires a sequence of 'x', 'y', or AxisRef, not a bare str",
+            ));
+        }
+        let mut list = Vec::new();
+        for item in axes.try_iter()? {
+            list.push(crate::values::numeric::coords::extract_axis_ref(&item?)?);
+        }
+        Self::update(slf, |native| {
+            let NativePlot::Drawing(mut config) = native else {
+                return Err(PyTypeError::new_err("axes() is only valid on Drawing"));
+            };
+            config.native = config.native.axes(list).map_err(crate::native_error)?;
+            Ok(NativePlot::Drawing(config))
+        })
+    }
+
+    fn get_drawing_axes(&self, py: Python<'_>) -> PyResult<Vec<Py<crate::values::numeric::coords::PyAxisRef>>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let NativePlot::Drawing(config) = native.as_ref() else {
+            return Err(PyTypeError::new_err("get_axes() is only valid on Drawing"));
+        };
+        config
+            .native
+            .get_axes()
+            .iter()
+            .cloned()
+            .map(|native| Py::new(py, crate::values::numeric::coords::PyAxisRef { native }))
+            .collect()
+    }
+
+    fn as_drawing(slf: &Bound<'_, Self>) -> PyResult<Self> {
+        let py = slf.py();
+        let (native_arc, mut new_roots, new_inputs) = {
+            let owner = slf.try_borrow()?;
+            let arc = native_snapshot(owner.native.as_ref())?;
+            let mut roots = PlotRoots::default();
+            owner.roots.clone_into(py, &mut roots)?;
+            let inputs = owner.inputs.clone_ref(py);
+            (arc, roots, inputs)
+        };
+        let converted = all_families!(call_configs, (*native_arc).clone(), config => {
+            config.native.into_drawing()
+        });
+        let _ = &mut new_roots;
+        Ok(Self {
+            native: Some(Arc::new(NativePlot::Drawing(input::Config::restored(
+                converted,
+            )?))),
+            roots: new_roots,
+            inputs: new_inputs,
+        })
+    }
+
+    #[pyo3(signature = (content, *, name=None))]
+    fn add_content(
+        slf: &Bound<'_, Self>,
+        content: &Bound<'_, PyAny>,
+        name: Option<String>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let (snapshot, roots): (core::elements::ElementSnapshot, CallbackRoots) =
+            if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
+                let (native, r) = layer.snapshot_parts(py)?;
+                (native.into(), r)
+            } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
+                let (native, r) = el.snapshot(py)?;
+                (native.into(), r)
+            } else if let Ok(geom) = values::elements::extract_geometry(content) {
+                (geom.into(), Vec::new())
+            } else {
+                return Err(PyTypeError::new_err(
+                    "add() expects Layer, Element, Path2D, Polygon, MultiPolygon, or Geometry2D",
+                ));
+            };
+        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+            macro_rules! add_all {
+                ([$($kind:ident),+] $val:expr) => {
+                    match $val {
+                        $(NativePlot::$kind(mut config) => {
+                            config.native = match name {
+                                Some(n) => config.native.add_named(snapshot, n).map_err(crate::native_error)?,
+                                None => config.native.add(snapshot).map_err(crate::native_error)?,
+                            };
+                            Ok(NativePlot::$kind(config))
+                        }),+
+                    }
+                };
+            }
+            all_families!(add_all, native)
+        })
+    }
+
+    fn set_point_shape(slf: &Bound<'_, Self>, shape: &Bound<'_, PyAny>) -> PyResult<()> {
+        let native_shape = if shape.is_none() {
+            None
+        } else {
+            Some(values::elements::extract_point_shape(shape)?)
+        };
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => match native_shape {
+                Some(s) => plot.point_shape(s),
+                None => plot.point_shape(core::style::PointShape::Circle),
+            })
+        })
+    }
+
+    fn set_point_outline_stroke(slf: &Bound<'_, Self>, stroke: &Bound<'_, PyAny>) -> PyResult<()> {
+        let ov = values::elements::extract_stroke_override(stroke)?;
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.point_outline_stroke(ov))
+        })
+    }
+
+    fn set_primary_path_effects(slf: &Bound<'_, Self>, effects: &Bound<'_, PyAny>) -> PyResult<()> {
+        let mut list = Vec::new();
+        for item in effects.try_iter()? {
+            let eff = item?.extract::<PyRef<'_, values::elements::PyPathEffect>>()?;
+            list.push(eff.native.clone());
+        }
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.primary_path_effects(list))
+        })
+    }
+
     #[pyo3(signature = (format, *, target, variable=None, owner=None))]
     fn numeric_format(
         slf: &Bound<'_, Self>,

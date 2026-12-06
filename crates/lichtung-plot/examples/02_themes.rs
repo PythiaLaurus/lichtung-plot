@@ -17,12 +17,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ys: Vec<f64> = (0..20)
         .map(|i| (f64::from(i) * 0.5).cos() * 3.0 + 7.0)
         .collect();
-    for (name, theme) in [
-        ("publication", Theme::publication()),
-        ("nature", Theme::nature()),
-        ("science", Theme::science()),
-        ("chi", Theme::chi()),
+    for (name, build) in [
+        ("publication", Theme::publication as fn() -> Theme),
+        ("nature", Theme::nature as fn() -> Theme),
+        ("science", Theme::science as fn() -> Theme),
+        ("chi", Theme::chi as fn() -> Theme),
     ] {
+        let theme = build();
         let path = directory.join(format!("theme_{name}.svg"));
         Plot::scatter(
             NumericValues::new("x", xs.clone()),

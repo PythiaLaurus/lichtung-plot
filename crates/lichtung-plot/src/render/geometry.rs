@@ -922,8 +922,8 @@ fn scatter_bounds(
         })
         .transpose()?
         .unwrap_or(0);
-    match style.shape {
-        PointShape::Circle => {
+    match &style.shape {
+        PointShape::Circle | PointShape::Path(_) => {
             let radius = super::coordinates::CanonicalCoordinate::nonnegative_length(
                 f64::from(style.radius),
                 "scatter radius",

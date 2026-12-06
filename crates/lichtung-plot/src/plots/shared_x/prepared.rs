@@ -141,6 +141,10 @@ pub(crate) fn prepare_plot_registration(
         .scope
         .numeric_binding(panel.source, &panel.row_source, operation)?;
     let family = match source.kind() {
+        PlotKind::Drawing => {
+            let marks = crate::plots::drawing::prepare(source)?;
+            Ok(PreparedFamily::Drawing(marks))
+        }
         PlotKind::Waterfall => {
             let (marks, labels) = crate::plots::waterfall::prepare(source, data)?;
             #[expect(
@@ -370,6 +374,7 @@ impl PreparedFamily {
         axes: Option<&PreparedAxesOwner>,
     ) -> Result<(f64, f64), Error> {
         Ok(match self {
+            Self::Drawing(marks) => marks.x_range.unwrap_or((0.0, 1.0)),
             Self::Waterfall(marks) => crate::layout::continuous_auto_range(
                 marks.range,
                 source
@@ -606,6 +611,7 @@ pub(crate) fn prepare_plot<'src>(
             | PlotKind::Violin
             | PlotKind::Raincloud
             | PlotKind::Interaction
+            | PlotKind::Drawing
     ) && !source.has_facets()
     {
         prepare_plot_registration(&mut registry.panels[0], resources)?;
@@ -801,6 +807,9 @@ pub(crate) fn prepare_plot<'src>(
                 conditions: conditions.as_deref(),
             };
             let family = match source.kind() {
+                PlotKind::Drawing => {
+                    PreparedFamily::Drawing(crate::plots::drawing::prepare(source)?)
+                }
                 PlotKind::Scatter => {
                     let (marks, ranges) =
                         crate::plots::scatter::PreparedScatter::new(source, data)?;
@@ -1527,6 +1536,23 @@ fn prepare(
     });
     let mut categories: [Option<Vec<String>>; 2] = [None, None];
     let mut ranges = match chart.kind() {
+        PlotKind::Drawing => {
+            let owned;
+            let marks = if let Some(PreparedFamily::Drawing(marks)) = family {
+                marks
+            } else {
+                owned = crate::plots::drawing::prepare(chart)?;
+                &owned
+            };
+            categories = [marks.x_categories.clone(), marks.y_categories.clone()];
+            [
+                x_window.unwrap_or_else(|| marks.x_range.unwrap_or((0.0, 1.0))),
+                chart.y_axis_spec().window.map_or_else(
+                    || marks.y_range.unwrap_or((0.0, 1.0)),
+                    crate::layout::RawWindow::pair,
+                ),
+            ]
+        }
         PlotKind::Regression => {
             marks!(family, PreparedFamily::Regression(marks) => marks, "Regression axes require prepared semantics");
             let ranges = prepared_axes.as_ref().expect("prepared Regression axes").ranges();
@@ -1936,7 +1962,11 @@ fn prepare(
     Ok(axes)
 }
 
-fn extend_range_with_guides(chart: &PlotDescription, is_x: bool, range: &mut (f64, f64)) {
+pub(crate) fn extend_range_with_guides(
+    chart: &PlotDescription,
+    is_x: bool,
+    range: &mut (f64, f64),
+) {
     use crate::elements::{GuideGeometry, GuideRangeEffect, InfiniteLineSpec};
     let mut include = |value: f64| {
         if value.is_finite() {

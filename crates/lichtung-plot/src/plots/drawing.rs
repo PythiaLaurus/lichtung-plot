@@ -1,0 +1,355 @@
+//! Blank authorable 2D drawing area (`Plot<kind::Drawing>` / `Drawing`, `01`).
+//!
+//! When no axes are declared via `.axes(...)`, a `Drawing` produces zero axis
+//! spines, ticks, gridlines, or axis gutters and never fabricates `[0, 1]`
+//! placeholder observations. Requesting visible `X` or `Y` axes without either
+//! explicit limits/categories or trainable data fails naming the missing axis.
+
+use crate::builder::PlotDescription;
+use crate::coordinates::{AxisRef, AxisScale};
+use crate::layout::fit::PlanError;
+use crate::layout::interior::SelectedMarkPlan;
+use crate::layout::{Layout, PixelRect, Projection};
+use crate::render::backend::Backend;
+use crate::spec::{AxisDomain, DecorationMode, PlotMeasureContext, PlotRenderResult};
+use crate::text::TextRequestContext;
+use crate::{Error, Result};
+
+/// Prepared metadata for a `Drawing` owner.
+#[derive(Debug, Clone)]
+pub(crate) struct PreparedDrawing {
+    pub(crate) x_range: Option<(f64, f64)>,
+    pub(crate) y_range: Option<(f64, f64)>,
+    pub(crate) x_categories: Option<Vec<String>>,
+    pub(crate) y_categories: Option<Vec<String>>,
+}
+
+/// Empty primary mark payload (all authored content is carried in `Added` layers).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct DrawingPayload;
+
+impl DrawingPayload {
+    #[allow(
+        clippy::unused_self,
+        clippy::unnecessary_wraps,
+        reason = "uniform MarkPayload::draw signature across plot families"
+    )]
+    pub(crate) fn draw(&self, _backend: &mut dyn Backend) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// Validate declared visible axes and gather real trainable domains from added layers.
+#[allow(
+    clippy::too_many_lines,
+    reason = "axis validation across x/y numeric and categorical modes"
+)]
+pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
+    let mut x_acc: Option<(f64, f64)> = None;
+    let mut y_acc: Option<(f64, f64)> = None;
+    let mut x_cats: Option<Vec<String>> = None;
+    let mut y_cats: Option<Vec<String>> = None;
+
+    for entry in source.added_layers_spec() {
+        entry.layer.data_bounds(&mut x_acc, &mut y_acc);
+        if entry.layer.domain_include {
+            if let Some(cat) = entry
+                .layer
+                .x
+                .as_ref()
+                .and_then(crate::data::AxisValues::as_category)
+            {
+                let target = x_cats.get_or_insert_with(Vec::new);
+                for s in cat.iter().flatten() {
+                    if !target.iter().any(|e| e == s) {
+                        target.push(s.to_owned());
+                    }
+                }
+            }
+            if let Some(cat) = entry
+                .layer
+                .y
+                .as_ref()
+                .and_then(crate::data::AxisValues::as_category)
+            {
+                let target = y_cats.get_or_insert_with(Vec::new);
+                for s in cat.iter().flatten() {
+                    if !target.iter().any(|e| e == s) {
+                        target.push(s.to_owned());
+                    }
+                }
+            }
+        }
+    }
+
+    let x_explicit = source
+        .x_axis_spec()
+        .window
+        .map(crate::layout::RawWindow::pair);
+    let y_explicit = source
+        .y_axis_spec()
+        .window
+        .map(crate::layout::RawWindow::pair);
+
+    let mut x_range = x_explicit.or_else(|| expand_singleton(x_acc, &source.x_axis_spec().scale));
+    let mut y_range = y_explicit.or_else(|| expand_singleton(y_acc, &source.y_axis_spec().scale));
+    if x_range.is_none() {
+        if let Some(cats) = &x_cats {
+            if !cats.is_empty() {
+                #[expect(clippy::cast_precision_loss, reason = "bounded category count")]
+                let hi = (cats.len().saturating_sub(1)) as f64 + 0.5;
+                x_range = Some((-0.5, hi));
+            }
+        }
+    }
+    if y_range.is_none() {
+        if let Some(cats) = &y_cats {
+            if !cats.is_empty() {
+                #[expect(clippy::cast_precision_loss, reason = "bounded category count")]
+                let hi = (cats.len().saturating_sub(1)) as f64 + 0.5;
+                y_range = Some((-0.5, hi));
+            }
+        }
+    }
+
+    // Extend with explicit `Include` guides if present.
+    if let Some(r) = x_range.as_mut() {
+        crate::plots::shared_x::prepared::extend_range_with_guides(source, true, r);
+    }
+    if let Some(r) = y_range.as_mut() {
+        crate::plots::shared_x::prepared::extend_range_with_guides(source, false, r);
+    }
+
+    // Verify every requested visible axis has an actual scientific domain or trainable data.
+    for axis in source.drawing_axes_spec() {
+        match axis {
+            AxisRef::X if x_range.is_none() => {
+                return Err(Error::Data(
+                    "Drawing axis \"x\" requires an explicit domain (x_limits) or trainable data from an added layer; blank drawings do not fabricate [0, 1] observations".into(),
+                ));
+            }
+            AxisRef::Y if y_range.is_none() => {
+                return Err(Error::Data(
+                    "Drawing axis \"y\" requires an explicit domain (y_limits) or trainable data from an added layer; blank drawings do not fabricate [0, 1] observations".into(),
+                ));
+            }
+            AxisRef::Secondary { side, index } => {
+                let exists = source
+                    .secondary_axes_spec()
+                    .iter()
+                    .filter(|s| s.side() == *side)
+                    .nth(*index)
+                    .is_some();
+                if !exists {
+                    return Err(Error::Data(
+                        format!(
+                            "Drawing axis references undeclared secondary axis {side:?}[{index}]"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(xr) = x_range {
+        let _ = source.x_axis_spec().scale.validate_range(xr, "drawing x")?;
+    }
+    if let Some(yr) = y_range {
+        let _ = source.y_axis_spec().scale.validate_range(yr, "drawing y")?;
+    }
+
+    Ok(PreparedDrawing {
+        x_range,
+        y_range,
+        x_categories: x_cats,
+        y_categories: y_cats,
+    })
+}
+
+fn expand_singleton(range: Option<(f64, f64)>, scale: &AxisScale) -> Option<(f64, f64)> {
+    let (lo, hi) = range?;
+    if (hi - lo).abs() > 0.0 {
+        return Some((lo, hi));
+    }
+    match scale {
+        AxisScale::Log10 | AxisScale::Log { .. } if lo > 0.0 => Some((lo * 0.5, lo * 2.0)),
+        _ => Some((lo - 0.5, hi + 0.5)),
+    }
+}
+
+/// Minimum body extent for a blank `Drawing`.
+pub(crate) fn intrinsic_body_minimum() -> (f64, f64) {
+    (1.0, 1.0)
+}
+
+/// Measure a `Drawing` owner: zero gutters/axes when `.axes(...)` is empty,
+/// standard measured axes for requested `X` and/or `Y`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "measures optional x/y axes or completely gutterless blank drawing viewport"
+)]
+pub(crate) fn measure(
+    context: &PlotMeasureContext<'_, '_>,
+    request: &TextRequestContext<'_, '_>,
+) -> std::result::Result<PlotRenderResult, PlanError> {
+    let source = context.registered.source;
+    let crate::orchestrator::registration::FamilyRef::Drawing(prepared) =
+        context.registered.family.as_ref()
+    else {
+        return Err(PlanError::from(Error::Render(
+            "Drawing measure called with non-Drawing registration".into(),
+        )));
+    };
+    let show_x = source.drawing_axes_spec().contains(&AxisRef::X);
+    let show_y = source.drawing_axes_spec().contains(&AxisRef::Y);
+    let (canvas_w, canvas_h) = context
+        .assignment
+        .local
+        .dimensions
+        .canvas_size()
+        .layout_dimensions()?;
+    let raw_panel = if show_x || show_y {
+        context.assignment.local.body
+    } else {
+        PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
+    };
+    let inset_box =
+        crate::orchestrator::coordinates_extras::inset_panel_box(raw_panel.as_tuple(), source);
+    let pw = (inset_box.1 - inset_box.0).max(1.0);
+    let ph = (inset_box.3 - inset_box.2).max(1.0);
+    // When no domain was supplied and the axis is hidden, map 1:1 to panel CSS pixels
+    // without fabricating any visible axis or `[0, 1]` placeholder observations.
+    let x_range = prepared.x_range.unwrap_or((0.0, pw));
+    let y_range = prepared.y_range.unwrap_or((0.0, ph));
+    let projection = Projection::new(x_range, y_range, inset_box)
+        .with_categories([
+            prepared.x_categories.as_ref().map(Vec::len),
+            prepared.y_categories.as_ref().map(Vec::len),
+        ])
+        .with_axis_transforms(
+            source.x_axis_spec().scale.clone(),
+            source.y_axis_spec().scale.clone(),
+            source.x_axis_spec().reversed,
+            source.y_axis_spec().reversed,
+            source.x_axis_spec().breaks.clone(),
+            source.y_axis_spec().breaks.clone(),
+            source.aspect_spec(),
+        )?
+        .with_coordinates(source.coordinates_spec())?;
+
+    let mut layout = Layout::envelope(raw_panel);
+    layout.projection = projection;
+
+    let x_domain = if prepared.x_categories.is_some() {
+        AxisDomain::Categorical
+    } else {
+        AxisDomain::Continuous
+    };
+    let y_domain = if prepared.y_categories.is_some() {
+        AxisDomain::Categorical
+    } else {
+        AxisDomain::Continuous
+    };
+
+    let (axes_plan, decoration_mode, grid_axis_gutters) = if show_x || show_y {
+        if show_x {
+            if let Some(cats) = &prepared.x_categories {
+                #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+                let ticks: Vec<_> = cats
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label.clone()))
+                    .collect();
+                layout.x_axis.ticks = ticks;
+            } else {
+                let positions = source.x_axis_spec().scale.automatic_ticks(x_range, 5)?;
+                layout.x_axis.ticks = positions
+                    .into_iter()
+                    .map(|v| {
+                        let lbl = crate::layout::panel::format_label(v, false, false, 0)
+                            .unwrap_or_else(|_| v.to_string());
+                        crate::coordinates::AxisTick::new(v, lbl)
+                    })
+                    .collect();
+            }
+            layout.x_axis.label = source.x_label_provided().map(crate::Text::new);
+        } else {
+            layout.x_axis.ticks.clear();
+            layout.x_axis.label = None;
+        }
+        if show_y {
+            if let Some(cats) = &prepared.y_categories {
+                #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+                let ticks: Vec<_> = cats
+                    .iter()
+                    .enumerate()
+                    .map(|(i, label)| crate::coordinates::AxisTick::new(i as f64, label.clone()))
+                    .collect();
+                layout.y_axis.ticks = ticks;
+            } else {
+                let positions = source.y_axis_spec().scale.automatic_ticks(y_range, 5)?;
+                layout.y_axis.ticks = positions
+                    .into_iter()
+                    .map(|v| {
+                        let lbl = crate::layout::panel::format_label(v, false, false, 0)
+                            .unwrap_or_else(|_| v.to_string());
+                        crate::coordinates::AxisTick::new(v, lbl)
+                    })
+                    .collect();
+            }
+            layout.y_axis.label = source.y_label_provided().map(crate::Text::new);
+        } else {
+            layout.y_axis.ticks.clear();
+            layout.y_axis.label = None;
+        }
+        let assigned = context
+            .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
+            .axes;
+        let axes = layout.measure_axes(
+            request,
+            context.fit_scope(),
+            std::array::from_fn(|side| {
+                let mut input = assigned[side].semantic_inputs();
+                input
+                    .text_layout
+                    .clone_from(&request.text_layouts.ticks[side]);
+                input
+            }),
+        )?;
+        (Some(axes), DecorationMode::Standard, None)
+    } else {
+        layout.x_axis.ticks.clear();
+        layout.y_axis.ticks.clear();
+        (None, DecorationMode::SelfManaged, Some([0.0; 4]))
+    };
+
+    let marks = crate::data::source::source_arc(SelectedMarkPlan {
+        payload: crate::layout::interior::MarkPayload::Drawing(DrawingPayload),
+        geometry: crate::render::geometry::GeometrySnapshot::new(),
+    })?;
+
+    Ok(PlotRenderResult {
+        layout,
+        axes: axes_plan,
+        grid_axis_gutters,
+        x_domain,
+        y_domain,
+        significance: None,
+        discrete_guide: crate::orchestrator::registration::guide_descriptor(Some(
+            context.registered,
+        ))?,
+        decoration_mode,
+        x_tick_keys: prepared.x_categories.clone(),
+        y_tick_keys: prepared.y_categories.clone(),
+        deferred_annotation_text: Vec::new(),
+        producer_text: Vec::new(),
+        panel_text: Vec::new(),
+        self_managed_legend: None,
+        matrix_axes: None,
+        marks: Some(marks),
+        annotations: None,
+        numeric_presentation: None,
+    })
+}

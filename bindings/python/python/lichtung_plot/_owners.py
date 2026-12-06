@@ -22,12 +22,12 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           Composite, Placement, compose as _compose,
                           _Slot, _Box, _Point, _AnchorInput)
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
-from .elements import LayerSlot, SignificanceTarget
+from .elements import Geometry2D, LayerSlot, MultiPolygon, Path2D, Polygon, SignificanceTarget
 from .formatting import NumericTarget, _FixedNumericTarget
 from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
-from .style import OpaqueColor
+from .style import LinePattern, OpaqueColor, PathEffect, PointShape, Stroke
 from .scales import Alpha, AlphaValues, ScaleChannel
 from ._native import (
     AxisInterval,
@@ -40,6 +40,7 @@ from ._native import (
     ConfidenceInterval,
     ContinuousColorScale,
     Coordinates,
+    Element,
     Inverse2D,
     HistogramGeometry,
     BoxSummary,
@@ -53,6 +54,7 @@ from ._native import (
     RenderWithResults,
     InteractionStyle,
     Labels,
+    Layer,
     MinorTicks,
     NumericFormat,
     Output,
@@ -781,6 +783,38 @@ class Plot(_Handle):
         return self._owner.png_preview(
             path, region=region, pad=pad, transparent=transparent, matte=matte, cancel=cancel,
         )
+
+    def add(
+        self: _H,
+        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D,
+        *,
+        name: str | None = None,
+    ) -> _H:
+        """Append an authored Layer, Element, or vector geometry to this plot."""
+        self._owner.add_content(content, name=name)
+        return self
+
+    def as_drawing(self) -> Drawing:
+        """Convert a copy of this exact plot into a general Drawing keeping its primary layer."""
+        return Drawing._from_owner(self._owner.as_drawing())
+
+    def point_shape(
+        self: _H,
+        shape: PointShape | Literal["circle", "triangle_up"] | None,
+    ) -> _H:
+        """Set the primary marker shape (including custom Path2D markers)."""
+        self._owner.set_point_shape(shape)
+        return self
+
+    def point_outline(self: _H, stroke: Stroke | Literal[False] | None) -> _H:
+        """Set, disable (`False`), or reset (`None`) the primary marker outline stroke."""
+        self._owner.set_point_outline_stroke(stroke)
+        return self
+
+    def primary_path_effects(self: _H, effects: Sequence[PathEffect]) -> _H:
+        """Set pass-major PathEffect passes on the primary data marks."""
+        self._owner.set_primary_path_effects(effects)
+        return self
 
 
 class _NumericX(_Handle):
@@ -2258,6 +2292,32 @@ class Waterfall(
     def total_text_layout(self, layout: TextLayout) -> Waterfall:
         self._owner.total_text_layout(layout)
         return self
+
+
+class Drawing(
+    _NumericX, _NumericY, _CategoricalX, _CategoricalY, _ContinuousColor,
+    _CategoricalScale, _Hue, _Group, _Facet, _Guides, _Annotations, _Outline,
+    _PointAlpha, _LineAlpha, _FillAlpha, Plot,
+):
+    """Blank or converted exact-plot vector drawing container (`01`)."""
+    __module__ = "lichtung_plot"
+    __slots__ = ()
+
+    def __init__(
+        self,
+        *,
+        axes: Sequence[Literal["x", "y"] | AxisRef] = (),
+    ) -> None:
+        self._owner = _native._PlotOwner.drawing(axes=axes)
+
+    def axes(self, axes: Sequence[Literal["x", "y"] | AxisRef]) -> Drawing:
+        """Declare which coordinate axes are visible and require real domains."""
+        self._owner.set_drawing_axes(axes)
+        return self
+
+    def get_axes(self) -> tuple[AxisRef, ...]:
+        """Return the declared visible axes on this Drawing."""
+        return tuple(self._owner.get_drawing_axes())
 
 
 @overload

@@ -6415,11 +6415,41 @@
       ]
     },
     "LinePattern": {
-      "enum": [
-        "solid",
-        "short_dash",
-        "medium_dash",
-        "dashed"
+      "anyOf": [
+        {
+          "enum": [
+            "solid",
+            "short_dash",
+            "medium_dash",
+            "dashed"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "dashes": {
+              "items": {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "offset": {
+              "type": "number"
+            },
+            "unit": {
+              "enum": [
+                "px",
+                "line_width"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "dashes"
+          ],
+          "type": "object"
+        }
       ]
     },
     "MappedKind": {
@@ -8424,6 +8454,34 @@
           "required": [
             "x",
             "y"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "offset": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "panel": {
+              "$ref": "#/$defs/PanelPath"
+            },
+            "project": {
+              "items": {
+                "$ref": "#/$defs/f64"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            }
+          },
+          "required": [
+            "project"
           ],
           "type": "object"
         }
@@ -24010,6 +24068,807 @@
                   ]
                 }
               }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "raincloud_hue_label",
+                        "series",
+                        "highlight_cells",
+                        "bar_spacing",
+                        "histogram_bins",
+                        "histogram_stat",
+                        "qq_line",
+                        "raw_overlay",
+                        "regression_band",
+                        "line_path_style",
+                        "interaction_connectors",
+                        "heatmap_layout",
+                        "category_order",
+                        "x_order",
+                        "y_order",
+                        "color_by_sign",
+                        "zero_line",
+                        "markers_visible",
+                        "coefficient_reference_line",
+                        "band",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "matrix_tick_formats",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "histogram_composite",
+                        "point_layers",
+                        "bar_point_layers",
+                        "estimate_status",
+                        "significance"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "category_labels": {
+                          "$ref": "#/$defs/CategoryLabelSelection"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "maximum": 1,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "timestamp": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "timezone": {
+                                        "oneOf": [
+                                          {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          {
+                                            "maximum": 86399,
+                                            "minimum": -86399,
+                                            "type": "integer"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "step": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "maximum": 1,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "timestamp": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "timezone": {
+                                    "oneOf": [
+                                      {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "maximum": 86399,
+                                        "minimum": -86399,
+                                        "type": "integer"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "breaks": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "category_labels": {
+                          "$ref": "#/$defs/CategoryLabelSelection"
+                        },
+                        "format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormat"
+                        },
+                        "minor_ticks": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "count": {
+                              "maximum": 20,
+                              "minimum": 2,
+                              "type": "integer"
+                            },
+                            "kind": {
+                              "enum": [
+                                "none",
+                                "automatic",
+                                "subdivisions",
+                                "log_subdivisions",
+                                "positions"
+                              ],
+                              "type": "string"
+                            },
+                            "positions": {
+                              "items": {
+                                "type": "number"
+                              },
+                              "type": "array"
+                            },
+                            "show_labels": {
+                              "type": "boolean"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "reversed": {
+                          "$ref": "#/$defs/bool"
+                        },
+                        "scale": {
+                          "oneOf": [
+                            {
+                              "enum": [
+                                "linear",
+                                "log10",
+                                "logit"
+                              ],
+                              "type": "string"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "log"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "base"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "base": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "kind": {
+                                  "const": "symlog"
+                                },
+                                "linscale": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                },
+                                "linthresh": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linthresh"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "const": "asinh"
+                                },
+                                "linear_width": {
+                                  "exclusiveMinimum": 0.0,
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "linear_width"
+                              ],
+                              "type": "object"
+                            }
+                          ]
+                        },
+                        "ticks": {
+                          "items": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "label": {
+                                "$ref": "#/$defs/String"
+                              },
+                              "position": {
+                                "oneOf": [
+                                  {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "date": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "date"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "fold": {
+                                        "maximum": 1,
+                                        "minimum": 0,
+                                        "type": "integer"
+                                      },
+                                      "timestamp": {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      "timezone": {
+                                        "oneOf": [
+                                          {
+                                            "minLength": 1,
+                                            "type": "string"
+                                          },
+                                          {
+                                            "maximum": 86399,
+                                            "minimum": -86399,
+                                            "type": "integer"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "timestamp"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "duration_ns": {
+                                        "pattern": "^-?[0-9]+$",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "duration_ns"
+                                    ],
+                                    "type": "object"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "position",
+                              "label"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "time_generation": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "elapsed_ns": {
+                              "pattern": "^[1-9][0-9]*$",
+                              "type": "string"
+                            },
+                            "format": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "automatic",
+                                "calendar",
+                                "elapsed"
+                              ],
+                              "type": "string"
+                            },
+                            "step": {
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "unit": {
+                              "enum": [
+                                "year",
+                                "quarter",
+                                "month",
+                                "week",
+                                "day",
+                                "hour",
+                                "minute",
+                                "second"
+                              ],
+                              "type": "string"
+                            },
+                            "zone": {
+                              "oneOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "maximum": 86399,
+                                  "minimum": -86399,
+                                  "type": "integer"
+                                }
+                              ]
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "window": {
+                          "items": {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "date": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "date"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fold": {
+                                    "maximum": 1,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "timestamp": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "timezone": {
+                                    "oneOf": [
+                                      {
+                                        "minLength": 1,
+                                        "type": "string"
+                                      },
+                                      {
+                                        "maximum": 86399,
+                                        "minimum": -86399,
+                                        "type": "integer"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "timestamp"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "duration_ns": {
+                                    "pattern": "^-?[0-9]+$",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "duration_ns"
+                                ],
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "input": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "blank": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "binding": {
+                              "$ref": "#/$defs/String"
+                            }
+                          },
+                          "required": [],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "blank"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "kind": {
+                  "const": "drawing"
+                },
+                "labels": {
+                  "$ref": "#/$defs/NonGridLabels"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -25031,6 +25890,9 @@
         "default_theme": {
           "$ref": "#/$defs/Theme"
         },
+        "drawing_axes": {
+          "$ref": "#/$defs/Vec_AxisRef"
+        },
         "estimate_label_format": {
           "$ref": "#/$defs/NumericFormat"
         },
@@ -25114,7 +25976,8 @@
             "marginal",
             "matrix",
             "beeswarm",
-            "waterfall"
+            "waterfall",
+            "drawing"
           ]
         },
         "labels": {
@@ -28306,6 +29169,130 @@
                   ]
                 }
               }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "raincloud_hue_label",
+                        "raw_overlay",
+                        "line_path_style",
+                        "interaction_connectors",
+                        "bar_spacing",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "matrix_tick_formats",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "endpoints",
+                        "fixed_color"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "drawing"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -28466,7 +29453,8 @@
             "marginal",
             "matrix",
             "beeswarm",
-            "waterfall"
+            "waterfall",
+            "drawing"
           ]
         },
         "legend": {
@@ -31457,6 +32445,130 @@
                   ]
                 }
               }
+            },
+            {
+              "allOf": [
+                {
+                  "propertyNames": {
+                    "not": {
+                      "enum": [
+                        "raincloud_hue_label",
+                        "raw_overlay",
+                        "line_path_style",
+                        "interaction_connectors",
+                        "bar_spacing",
+                        "markers_visible",
+                        "color_by_sign",
+                        "zero_line",
+                        "estimate_labels",
+                        "estimate_label_format",
+                        "total_format",
+                        "heatmap_annotations",
+                        "cell_value_format",
+                        "matrix_tick_formats",
+                        "significance_mark_style",
+                        "interaction_styles",
+                        "point_layers",
+                        "bar_point_layers",
+                        "heatmap_null_row_annotations",
+                        "waterfall_labels",
+                        "endpoints",
+                        "fixed_color"
+                      ]
+                    }
+                  }
+                }
+              ],
+              "properties": {
+                "axes": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "x": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    },
+                    "y": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        },
+                        "generation": {
+                          "$ref": "#/$defs/TickGeneration"
+                        },
+                        "minor_format": {
+                          "$ref": "#/$defs/NumericFormatStyle"
+                        }
+                      },
+                      "required": [],
+                      "type": "object"
+                    }
+                  },
+                  "required": [],
+                  "type": "object"
+                },
+                "kind": {
+                  "const": "drawing"
+                },
+                "text_layouts": {
+                  "$ref": "#/$defs/TextRoles",
+                  "allOf": [
+                    {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "value"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "null_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "estimate"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "significance"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_row"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "matrix_column"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "total"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
             }
           ]
         }
@@ -31617,7 +32729,8 @@
             "marginal",
             "matrix",
             "beeswarm",
-            "waterfall"
+            "waterfall",
+            "drawing"
           ]
         },
         "legend": {
@@ -34549,6 +35662,12 @@
         "ascending",
         "descending"
       ]
+    },
+    "Vec_AxisRef": {
+      "items": {
+        "$ref": "#/$defs/AxisRef"
+      },
+      "type": "array"
     },
     "Vec_CanvasHeader": {
       "items": {

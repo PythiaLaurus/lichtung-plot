@@ -1,0 +1,2629 @@
+#![allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    reason = "2D element geometry comparisons use concise coordinate bindings"
+)]
+//! Authorable native vector elements, pixel images, per-row/per-group custom
+//! element hooks, and authored scientific layers (`01` / `03` / `03a` / `04` / `27bk` / `27cb`).
+
+use std::sync::Arc;
+
+use crate::composition::{ImageAsset, ImageRendering};
+use crate::coordinates::{AxisRef, DataClip, Transform2D};
+use crate::data::{AxisValues, InstanceId, RawKey, SourceRows};
+use crate::elements::path::{
+    canon_bits, check_finite_pair, AngleUnit, CurveShape, Geometry2D, MultiPolygon, Path2D, Polygon,
+};
+use crate::layers::GuideRangeEffect;
+use crate::layout::{Anchor, InkExtent, Rect};
+use crate::scales::{ColorChannel, ContinuousColorScale, SizeScale, WidthScale};
+use crate::style::{
+    ArrowStyle, BlendMode, FillRule, Isolation, LineCap, Paint, PathEffect, PointShape, Stroke,
+    StyleOverride,
+};
+use crate::{CategoryValues, Color, Error, NumericValues, Result, Text};
+
+/// Vertical origin convention for [`PixelData`] arrays (`01a` / `04`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ImageOrigin {
+    /// Row 0 is at the top edge (`extent.3` in y-up coordinates, default).
+    #[default]
+    Upper,
+    /// Row 0 is at the bottom edge (`extent.2` in y-up coordinates).
+    Lower,
+}
+
+impl ImageOrigin {
+    /// Canonical string value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Upper => "upper",
+            Self::Lower => "lower",
+        }
+    }
+
+    /// Parse `"upper"` or `"lower"`.
+    pub fn parse_str(value: &str) -> Result<Self> {
+        match value {
+            "upper" => Ok(Self::Upper),
+            "lower" => Ok(Self::Lower),
+            _ => Err(Error::Data(
+                format!("unknown image origin {value:?}; expected \"upper\" or \"lower\"").into(),
+            )),
+        }
+    }
+}
+
+/// Resampling filter for [`PixelData`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum ImageSampling {
+    /// Sharp nearest-neighbor texel lookup (default).
+    #[default]
+    Nearest,
+    /// Smooth bilinear resampling.
+    Bilinear,
+}
+
+impl ImageSampling {
+    /// Canonical string value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Nearest => "nearest",
+            Self::Bilinear => "bilinear",
+        }
+    }
+
+    /// Parse `"nearest"` or `"bilinear"`.
+    pub fn parse_str(value: &str) -> Result<Self> {
+        match value {
+            "nearest" => Ok(Self::Nearest),
+            "bilinear" => Ok(Self::Bilinear),
+            _ => Err(Error::Data(
+                format!("unknown image sampling {value:?}; expected \"nearest\" or \"bilinear\"")
+                    .into(),
+            )),
+        }
+    }
+}
+
+/// Interpolation stage for scalar images (`01a` / `04`): filter numeric values
+/// before colormapping (`Values`) vs colormap first then filter RGBA (`Rgba`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum InterpolationStage {
+    /// Colormap each valid cell then sample RGBA (default).
+    #[default]
+    Rgba,
+    /// Filter numeric values first on a fine grid, then apply the color scale.
+    Values,
+}
+
+impl InterpolationStage {
+    /// Canonical string value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Rgba => "rgba",
+            Self::Values => "values",
+        }
+    }
+
+    /// Parse `"rgba"` or `"values"`.
+    pub fn parse_str(value: &str) -> Result<Self> {
+        match value {
+            "rgba" => Ok(Self::Rgba),
+            "values" => Ok(Self::Values),
+            _ => Err(Error::Data(
+                format!("unknown interpolation stage {value:?}; expected \"rgba\" or \"values\"")
+                    .into(),
+            )),
+        }
+    }
+}
+
+/// Regular 2D scientific pixel grid: either scalar data mapped through a color
+/// scale or direct straight-alpha `RGBA8` texels (`01a` / `04`).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum PixelData {
+    /// `[height, width]` row-major scalar values with explicit missingness (`None`).
+    Scalar {
+        /// Grid column count (`>= 1`).
+        width: usize,
+        /// Grid row count (`>= 1`).
+        height: usize,
+        /// Row-major `height * width` values (`None` or non-finite renders transparent).
+        values: Vec<Option<f64>>,
+        /// Optional explicit continuous color scale override.
+        color_scale: Option<ContinuousColorScale>,
+        /// Optional explicit extent `(x_min, x_max, y_min, y_max)`; default half-integer cell edges.
+        extent: Option<(f64, f64, f64, f64)>,
+        /// Row-0 origin (`Upper` default).
+        origin: ImageOrigin,
+        /// Resampling filter.
+        sampling: ImageSampling,
+        /// Whether resampling occurs on scalar values before colormapping or on RGBA after.
+        stage: InterpolationStage,
+        /// Color used for missing/non-finite cells (default transparent).
+        missing_color: Color,
+    },
+    /// `[height, width, 4]` row-major straight `RGBA8` pixels (never trains a scalar scale).
+    Rgba8 {
+        /// Grid column count (`>= 1`).
+        width: usize,
+        /// Grid row count (`>= 1`).
+        height: usize,
+        /// Row-major `height * width * 4` bytes `[r, g, b, a, ...]`.
+        pixels: Vec<u8>,
+        /// Optional explicit extent `(x_min, x_max, y_min, y_max)`; default half-integer cell edges.
+        extent: Option<(f64, f64, f64, f64)>,
+        /// Row-0 origin (`Upper` default).
+        origin: ImageOrigin,
+        /// Resampling filter.
+        sampling: ImageSampling,
+    },
+}
+
+impl PixelData {
+    /// Construct a scalar pixel grid from row-major `values` of length `width * height`.
+    pub fn scalar(
+        width: usize,
+        height: usize,
+        values: impl IntoIterator<Item = Option<f64>>,
+    ) -> Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(Error::Data(
+                format!("scalar pixel grid dimensions must be positive; got {width}x{height}")
+                    .into(),
+            ));
+        }
+        let expected = width
+            .checked_mul(height)
+            .ok_or_else(|| Error::Data("scalar pixel grid size overflow".into()))?;
+        let vals: Vec<Option<f64>> = values.into_iter().collect();
+        if vals.len() != expected {
+            return Err(Error::Data(
+                format!(
+                    "scalar pixel grid expected {expected} ({height}x{width}) values; got {}",
+                    vals.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::Scalar {
+            width,
+            height,
+            values: vals,
+            color_scale: None,
+            extent: None,
+            origin: ImageOrigin::Upper,
+            sampling: ImageSampling::Nearest,
+            stage: InterpolationStage::Rgba,
+            missing_color: Color::TRANSPARENT,
+        })
+    }
+
+    /// Construct a direct straight-alpha `RGBA8` grid of length `width * height * 4`.
+    pub fn rgba8(width: usize, height: usize, pixels: impl Into<Vec<u8>>) -> Result<Self> {
+        if width == 0 || height == 0 {
+            return Err(Error::Data(
+                format!("rgba8 pixel grid dimensions must be positive; got {width}x{height}")
+                    .into(),
+            ));
+        }
+        let expected = width
+            .checked_mul(height)
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| Error::Data("rgba8 pixel grid size overflow".into()))?;
+        let bytes = pixels.into();
+        if bytes.len() != expected {
+            return Err(Error::Data(
+                format!(
+                    "rgba8 pixel grid expected {expected} ({height}x{width}x4) bytes; got {}",
+                    bytes.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::Rgba8 {
+            width,
+            height,
+            pixels: bytes,
+            extent: None,
+            origin: ImageOrigin::Upper,
+            sampling: ImageSampling::Nearest,
+        })
+    }
+
+    /// Set explicit physical extent `(x_min, x_max, y_min, y_max)`.
+    pub fn extent(mut self, x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Result<Self> {
+        if ![x_min, x_max, y_min, y_max].iter().all(|v| v.is_finite())
+            || x_max <= x_min
+            || y_max <= y_min
+        {
+            return Err(Error::Data(
+                format!(
+                    "pixel image extent must be finite with x_min < x_max and y_min < y_max; got ({x_min}, {x_max}, {y_min}, {y_max})"
+                )
+                .into(),
+            ));
+        }
+        match &mut self {
+            Self::Scalar { extent, .. } | Self::Rgba8 { extent, .. } => {
+                *extent = Some((x_min, x_max, y_min, y_max));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Set row-0 origin (`Upper` or `Lower`).
+    #[must_use]
+    pub const fn origin(mut self, origin: ImageOrigin) -> Self {
+        match &mut self {
+            Self::Scalar { origin: o, .. } | Self::Rgba8 { origin: o, .. } => *o = origin,
+        }
+        self
+    }
+
+    /// Set resampling filter (`Nearest` or `Bilinear`).
+    #[must_use]
+    pub const fn sampling(mut self, sampling: ImageSampling) -> Self {
+        match &mut self {
+            Self::Scalar { sampling: s, .. } | Self::Rgba8 { sampling: s, .. } => *s = sampling,
+        }
+        self
+    }
+
+    /// Set scalar color scale (rejects `Rgba8` since direct RGBA never trains/uses a scalar scale).
+    pub fn color_scale(mut self, scale: ContinuousColorScale) -> Result<Self> {
+        match &mut self {
+            Self::Scalar { color_scale, .. } => {
+                *color_scale = Some(scale);
+                Ok(self)
+            }
+            Self::Rgba8 { .. } => Err(Error::Data(
+                "RGBA8 PixelData uses literal colors and does not accept a scalar color scale"
+                    .into(),
+            )),
+        }
+    }
+
+    /// Set scalar interpolation stage (`Rgba` or `Values`; rejects `Rgba8`).
+    pub fn interpolation_stage(mut self, stage: InterpolationStage) -> Result<Self> {
+        match &mut self {
+            Self::Scalar { stage: s, .. } => {
+                *s = stage;
+                Ok(self)
+            }
+            Self::Rgba8 { .. } => Err(Error::Data(
+                "interpolation_stage applies only to scalar PixelData".into(),
+            )),
+        }
+    }
+
+    /// Set missing-value display color on scalar grids.
+    pub fn missing_color(mut self, color: Color) -> Result<Self> {
+        match &mut self {
+            Self::Scalar { missing_color, .. } => {
+                *missing_color = color;
+                Ok(self)
+            }
+            Self::Rgba8 { .. } => Err(Error::Data(
+                "missing_color applies only to scalar PixelData".into(),
+            )),
+        }
+    }
+
+    /// Effective `(width, height)` in source texels.
+    #[must_use]
+    pub const fn dimensions(&self) -> (usize, usize) {
+        match *self {
+            Self::Scalar { width, height, .. } | Self::Rgba8 { width, height, .. } => {
+                (width, height)
+            }
+        }
+    }
+
+    /// Effective physical extent `(x_min, x_max, y_min, y_max)`.
+    /// Defaults to half-integer pixel edges `(-0.5, width - 0.5, -0.5, height - 0.5)`.
+    #[must_use]
+    pub fn resolved_extent(&self) -> (f64, f64, f64, f64) {
+        let (w, h) = self.dimensions();
+        match *self {
+            Self::Scalar {
+                extent: Some(e), ..
+            }
+            | Self::Rgba8 {
+                extent: Some(e), ..
+            } => e,
+            _ => {
+                #[expect(clippy::cast_precision_loss, reason = "bounded image dimensions")]
+                let (wf, hf) = (w as f64, h as f64);
+                (-0.5, wf - 0.5, -0.5, hf - 0.5)
+            }
+        }
+    }
+
+    /// True if this grid is direct `RGBA8`.
+    #[must_use]
+    pub const fn is_rgba8(&self) -> bool {
+        matches!(self, Self::Rgba8 { .. })
+    }
+
+    /// Configured sampling mode mapped to fixed-image `ImageRendering`.
+    #[must_use]
+    pub const fn image_rendering(&self) -> ImageRendering {
+        let s = match *self {
+            Self::Scalar { sampling, .. } | Self::Rgba8 { sampling, .. } => sampling,
+        };
+        match s {
+            ImageSampling::Nearest => ImageRendering::CrispEdges,
+            ImageSampling::Bilinear => ImageRendering::Auto,
+        }
+    }
+
+    /// Encode this pixel grid to deterministic straight-RGBA8 PNG bytes (top-down row order).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles scalar colormap, bilinear pre-colormap upsampling, and rgba8 PNG encoding"
+    )]
+    pub(crate) fn encode_png_asset(
+        &self,
+        theme: &crate::theme::ResolvedTheme,
+    ) -> Result<ImageAsset> {
+        let (w, h, rgba) = match self {
+            Self::Rgba8 {
+                width,
+                height,
+                pixels,
+                origin,
+                ..
+            } => {
+                let mut out = vec![0_u8; pixels.len()];
+                for row in 0..*height {
+                    let src_row = match origin {
+                        ImageOrigin::Upper => row,
+                        ImageOrigin::Lower => height - 1 - row,
+                    };
+                    let s0 = src_row * width * 4;
+                    let d0 = row * width * 4;
+                    out[d0..d0 + width * 4].copy_from_slice(&pixels[s0..s0 + width * 4]);
+                }
+                (*width, *height, out)
+            }
+            Self::Scalar {
+                width,
+                height,
+                values,
+                color_scale,
+                origin,
+                sampling,
+                stage,
+                missing_color,
+                ..
+            } => {
+                let (lo, hi) = scalar_domain(values, color_scale.as_ref());
+                let span = (hi - lo).abs();
+                let map_val = |v: f64| -> [u8; 4] {
+                    let t = if span <= 1e-18 {
+                        0.5
+                    } else {
+                        ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
+                    };
+                    let color = sample_continuous_color(color_scale.as_ref(), theme, t);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "alpha in [0, 1] scaled to 0..=255"
+                    )]
+                    let a = (color.get_alpha() * 255.0).round().clamp(0.0, 255.0) as u8;
+                    [color.red(), color.green(), color.blue(), a]
+                };
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "alpha in [0, 1]"
+                )]
+                let miss = [
+                    missing_color.red(),
+                    missing_color.green(),
+                    missing_color.blue(),
+                    (missing_color.get_alpha() * 255.0)
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                ];
+                // When filtering values *before* colormapping (`stage == Values` + `Bilinear`),
+                // upsample scalar field cleanly so the color scale evaluates interpolated scalars
+                // rather than blending already-colormapped RGB texels.
+                let factor = if *stage == InterpolationStage::Values
+                    && *sampling == ImageSampling::Bilinear
+                    && *width <= 128
+                    && *height <= 128
+                {
+                    8_usize
+                } else {
+                    1_usize
+                };
+                let ow = width * factor;
+                let oh = height * factor;
+                let mut out = vec![0_u8; ow * oh * 4];
+                if factor == 1 {
+                    for row in 0..*height {
+                        let src_row = match origin {
+                            ImageOrigin::Upper => row,
+                            ImageOrigin::Lower => height - 1 - row,
+                        };
+                        for col in 0..*width {
+                            let idx = src_row * width + col;
+                            let px = match values[idx] {
+                                Some(v) if v.is_finite() => map_val(v),
+                                _ => miss,
+                            };
+                            let d = (row * width + col) * 4;
+                            out[d..d + 4].copy_from_slice(&px);
+                        }
+                    }
+                } else {
+                    for row in 0..oh {
+                        #[expect(clippy::cast_precision_loss, reason = "bounded grid size")]
+                        let fy = ((row as f64 + 0.5) / factor as f64) - 0.5;
+                        for col in 0..ow {
+                            #[expect(clippy::cast_precision_loss, reason = "bounded grid size")]
+                            let fx = ((col as f64 + 0.5) / factor as f64) - 0.5;
+                            let px = match bilinear_scalar(*width, *height, values, *origin, fx, fy)
+                            {
+                                Some(v) => map_val(v),
+                                None => miss,
+                            };
+                            let d = (row * ow + col) * 4;
+                            out[d..d + 4].copy_from_slice(&px);
+                        }
+                    }
+                }
+                (ow, oh, out)
+            }
+        };
+        let mut png_bytes = Vec::new();
+        {
+            let w32 = u32::try_from(w)
+                .map_err(|_| Error::Render("pixel image width exceeds PNG limit".into()))?;
+            let h32 = u32::try_from(h)
+                .map_err(|_| Error::Render("pixel image height exceeds PNG limit".into()))?;
+            let mut enc = png::Encoder::new(&mut png_bytes, w32, h32);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc
+                .write_header()
+                .map_err(|e| Error::Render(format!("encode pixel image header: {e}").into()))?;
+            writer
+                .write_image_data(&rgba)
+                .map_err(|e| Error::Render(format!("encode pixel image body: {e}").into()))?;
+        }
+        ImageAsset::from_png_bytes(&png_bytes)
+    }
+
+    fn content_eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Scalar {
+                    width: w1,
+                    height: h1,
+                    values: v1,
+                    color_scale: s1,
+                    extent: e1,
+                    origin: o1,
+                    sampling: sm1,
+                    stage: st1,
+                    missing_color: m1,
+                },
+                Self::Scalar {
+                    width: w2,
+                    height: h2,
+                    values: v2,
+                    color_scale: s2,
+                    extent: e2,
+                    origin: o2,
+                    sampling: sm2,
+                    stage: st2,
+                    missing_color: m2,
+                },
+            ) => {
+                w1 == w2
+                    && h1 == h2
+                    && v1.len() == v2.len()
+                    && v1
+                        .iter()
+                        .zip(v2)
+                        .all(|(a, b)| a.map(canon_bits) == b.map(canon_bits))
+                    && s1 == s2
+                    && e1.map(|t| {
+                        [
+                            canon_bits(t.0),
+                            canon_bits(t.1),
+                            canon_bits(t.2),
+                            canon_bits(t.3),
+                        ]
+                    }) == e2.map(|t| {
+                        [
+                            canon_bits(t.0),
+                            canon_bits(t.1),
+                            canon_bits(t.2),
+                            canon_bits(t.3),
+                        ]
+                    })
+                    && o1 == o2
+                    && sm1 == sm2
+                    && st1 == st2
+                    && m1 == m2
+            }
+            (
+                Self::Rgba8 {
+                    width: w1,
+                    height: h1,
+                    pixels: p1,
+                    extent: e1,
+                    origin: o1,
+                    sampling: sm1,
+                },
+                Self::Rgba8 {
+                    width: w2,
+                    height: h2,
+                    pixels: p2,
+                    extent: e2,
+                    origin: o2,
+                    sampling: sm2,
+                },
+            ) => {
+                w1 == w2
+                    && h1 == h2
+                    && p1 == p2
+                    && e1.map(|t| {
+                        [
+                            canon_bits(t.0),
+                            canon_bits(t.1),
+                            canon_bits(t.2),
+                            canon_bits(t.3),
+                        ]
+                    }) == e2.map(|t| {
+                        [
+                            canon_bits(t.0),
+                            canon_bits(t.1),
+                            canon_bits(t.2),
+                            canon_bits(t.3),
+                        ]
+                    })
+                    && o1 == o2
+                    && sm1 == sm2
+            }
+            _ => false,
+        }
+    }
+}
+
+fn scalar_domain(values: &[Option<f64>], scale: Option<&ContinuousColorScale>) -> (f64, f64) {
+    if let Some(dom) = scale.and_then(ContinuousColorScale::get_domain) {
+        return dom.as_pair();
+    }
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for &v in values.iter().flatten() {
+        if v.is_finite() {
+            lo = lo.min(v);
+            hi = hi.max(v);
+        }
+    }
+    if lo.is_finite() && hi.is_finite() {
+        (lo, hi)
+    } else {
+        (0.0, 1.0)
+    }
+}
+
+fn sample_continuous_color(
+    scale: Option<&ContinuousColorScale>,
+    theme: &crate::theme::ResolvedTheme,
+    t: f64,
+) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let default_scale = crate::theme::ContinuousColorScale::sequential(
+        Some(theme.color_scales().get_sequential().clone()),
+        None,
+    )
+    .ok();
+    if let Some(sel) = scale.or(default_scale.as_ref()) {
+        if let Ok(colors) = crate::theme::ContinuousColors::selected((0.0, 1.0), sel) {
+            if let Ok(rgb) = colors.color(t) {
+                return rgb.into();
+            }
+        }
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped byte"
+    )]
+    let b = (t * 255.0).round() as u8;
+    Color::rgb(b, b, b)
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "clamped grid indices <= 128"
+)]
+fn bilinear_scalar(
+    width: usize,
+    height: usize,
+    values: &[Option<f64>],
+    origin: ImageOrigin,
+    fx: f64,
+    fy: f64,
+) -> Option<f64> {
+    let x0 = fx.floor().clamp(0.0, (width - 1) as f64) as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y0 = fy.floor().clamp(0.0, (height - 1) as f64) as usize;
+    let y1 = (y0 + 1).min(height - 1);
+    let wx = (fx - x0 as f64).clamp(0.0, 1.0);
+    let wy = (fy - y0 as f64).clamp(0.0, 1.0);
+    let sample = |r: usize, c: usize| -> Option<f64> {
+        let sr = match origin {
+            ImageOrigin::Upper => r,
+            ImageOrigin::Lower => height - 1 - r,
+        };
+        values[sr * width + c].filter(|v| v.is_finite())
+    };
+    let mut sum = 0.0;
+    let mut weight = 0.0;
+    for (r, ry) in [(y0, 1.0 - wy), (y1, wy)] {
+        for (c, rx) in [(x0, 1.0 - wx), (x1, wx)] {
+            if let Some(v) = sample(r, c) {
+                let w = rx * ry;
+                sum += v * w;
+                weight += w;
+            }
+        }
+    }
+    (weight > 1e-12).then_some(sum / weight)
+}
+
+/// Invocation granularity of [`Element::custom`] (`01`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum CustomElementScope {
+    /// Invoke once per observation row.
+    #[default]
+    Row,
+    /// Invoke once per distinct group/hue key.
+    Group,
+}
+
+impl CustomElementScope {
+    /// Canonical string value.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Row => "row",
+            Self::Group => "group",
+        }
+    }
+
+    /// Parse `"row"` or `"group"`.
+    pub fn parse_str(value: &str) -> Result<Self> {
+        match value {
+            "row" => Ok(Self::Row),
+            "group" => Ok(Self::Group),
+            _ => Err(Error::Data(
+                format!("unknown custom element scope {value:?}; expected \"row\" or \"group\"")
+                    .into(),
+            )),
+        }
+    }
+}
+
+/// Read-only view supplied to an [`Element::custom`] callback during preparation.
+#[derive(Debug, Clone)]
+pub struct CustomElementContext {
+    /// Whether this call is for one row or one group.
+    pub scope: CustomElementScope,
+    /// Zero-based row slot indices included in this unit.
+    pub row_slots: Vec<usize>,
+    /// Original source-row identities (from `source_rows` if bound, else row slots).
+    pub source_rows: Vec<usize>,
+    /// Optional raw group/hue key for this unit.
+    pub group: Option<RawKey>,
+    /// Numeric `x` values aligned with `row_slots` (`None` when missing or unbound).
+    pub x: Vec<Option<f64>>,
+    /// Numeric `y` values aligned with `row_slots` (`None` when missing or unbound).
+    pub y: Vec<Option<f64>>,
+    /// Raw category `x` keys aligned with `row_slots` when `x` is categorical.
+    pub x_keys: Vec<Option<RawKey>>,
+    /// Raw category `y` keys aligned with `row_slots` when `y` is categorical.
+    pub y_keys: Vec<Option<RawKey>>,
+}
+
+type CustomBuildFn = dyn Fn(&CustomElementContext) -> Result<Vec<Element>> + Send + Sync + 'static;
+
+/// Opaque, non-portable callback backing [`Element::custom`].
+#[derive(Clone)]
+pub struct CustomElementCallback(Arc<CustomBuildFn>);
+
+impl std::panic::UnwindSafe for CustomElementCallback {}
+impl std::panic::RefUnwindSafe for CustomElementCallback {}
+
+impl std::fmt::Debug for CustomElementCallback {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CustomElementCallback(<fn>)")
+    }
+}
+
+impl CustomElementCallback {
+    /// Wrap a `Send + Sync` closure producing native [`Element`] items for one row or group.
+    pub fn new(
+        func: impl Fn(&CustomElementContext) -> Result<Vec<Element>> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(func))
+    }
+
+    /// Invoke the callback for a single prepared unit.
+    pub fn call(&self, ctx: &CustomElementContext) -> Result<Vec<Element>> {
+        (self.0)(ctx)
+    }
+
+    /// True if two handles share the same underlying closure allocation.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Specific geometry/content variant carried by an [`Element`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum ElementKind {
+    /// Point/marker collection (direct coordinates or bound from owning `Layer`).
+    Point {
+        /// Optional inline `x` coordinates.
+        x: Option<Vec<f64>>,
+        /// Optional inline `y` coordinates.
+        y: Option<Vec<f64>>,
+    },
+    /// Open polyline (direct coordinates or bound from owning `Layer`).
+    Line {
+        /// Optional inline `x` coordinates.
+        x: Option<Vec<f64>>,
+        /// Optional inline `y` coordinates.
+        y: Option<Vec<f64>>,
+    },
+    /// Independent finite line segments `(x0, y0) -> (x1, y1)`.
+    Segment {
+        /// Optional inline start `x0`.
+        x0: Option<Vec<f64>>,
+        /// Optional inline start `y0`.
+        y0: Option<Vec<f64>>,
+        /// Optional inline end `x1`.
+        x1: Option<Vec<f64>>,
+        /// Optional inline end `y1`.
+        y1: Option<Vec<f64>>,
+    },
+    /// Explicit [`Path2D`] (multi-contour, Béziers, holes, or directed arcs).
+    Path {
+        /// Owned path geometry.
+        path: Path2D,
+    },
+    /// Per-row directed arcs (`27bk`, inline or bound from owning `Layer`).
+    Arc {
+        /// Optional inline center `x`.
+        cx: Option<Vec<f64>>,
+        /// Optional inline center `y`.
+        cy: Option<Vec<f64>>,
+        /// Optional inline radii.
+        radius: Option<Vec<f64>>,
+        /// Optional inline start angles.
+        start: Option<Vec<f64>>,
+        /// Optional inline stop or sweep angles.
+        end: Option<Vec<f64>>,
+        /// `false` = `stop`, `true` = `sweep`.
+        is_sweep: bool,
+        /// Angular unit (`Degree` or `Radian`).
+        unit: AngleUnit,
+    },
+    /// Open curvature connectors (`27cb`, `grid::curveGrob`).
+    Curve {
+        /// Optional inline start `x0`.
+        x0: Option<Vec<f64>>,
+        /// Optional inline start `y0`.
+        y0: Option<Vec<f64>>,
+        /// Optional inline end `x1`.
+        x1: Option<Vec<f64>>,
+        /// Optional inline end `y1`.
+        y1: Option<Vec<f64>>,
+        /// Curvature parameters (`curvature`, `angle`, `control_point_count`).
+        shape: CurveShape,
+    },
+    /// Explicit rectangle `(x, y, width, height)`.
+    Rect {
+        /// Origin `x`.
+        x: f64,
+        /// Origin `y`.
+        y: f64,
+        /// Non-negative width.
+        width: f64,
+        /// Non-negative height.
+        height: f64,
+    },
+    /// Explicit polygon or multi-polygon (preserving holes and fill rule).
+    Polygon {
+        /// Owned geometry.
+        geometry: Geometry2D,
+    },
+    /// Band/ribbon spanning `(x, lower)` to `(x, upper)`.
+    Ribbon {
+        /// Optional inline `x`.
+        x: Option<Vec<f64>>,
+        /// Optional inline `lower`.
+        lower: Option<Vec<f64>>,
+        /// Optional inline `upper`.
+        upper: Option<Vec<f64>>,
+    },
+    /// Native text element.
+    Text {
+        /// Complete text value.
+        text: Text,
+    },
+    /// Fixed local [`ImageAsset`] placed at an anchor or local viewport.
+    ImageAsset {
+        /// Retained image bytes.
+        asset: ImageAsset,
+        /// Optional explicit display width in CSS pixels.
+        width: Option<f64>,
+        /// Optional explicit display height in CSS pixels.
+        height: Option<f64>,
+        /// Resampling preference.
+        rendering: ImageRendering,
+    },
+    /// Scientific regular pixel grid (`Scalar` or `Rgba8`).
+    PixelImage {
+        /// Owned pixel grid.
+        pixels: PixelData,
+    },
+    /// Ordered composite group with optional isolation, opacity, blend mode, clip, and viewport.
+    Group {
+        /// Ordered child elements.
+        children: Vec<Element>,
+    },
+    /// Repeated local symbol stamped at each observation anchor `(x[i], y[i])` (`01`).
+    Markers {
+        /// Horizontal observation coordinates.
+        x: AxisValues,
+        /// Vertical observation coordinates.
+        y: AxisValues,
+        /// Optional source-row identities for picking.
+        source_rows: Option<SourceRows>,
+        /// Local prototype element stamped at every valid observation.
+        symbol: Box<Element>,
+    },
+    /// Preparation-time custom builder invoked once per row or once per group (`01`).
+    Custom {
+        /// Row vs group granularity.
+        scope: CustomElementScope,
+        /// Non-portable callback.
+        callback: CustomElementCallback,
+    },
+}
+
+/// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
+#[derive(Debug, Clone)]
+pub struct Element {
+    pub(crate) id: InstanceId,
+    pub(crate) name: Option<String>,
+    pub(crate) kind: ElementKind,
+    pub(crate) visible: Option<bool>,
+    pub(crate) transform: Option<Transform2D>,
+    pub(crate) anchor: Option<Anchor>,
+    pub(crate) at: Option<((f64, f64), Transform2D)>,
+    pub(crate) offset: Option<(f64, f64)>,
+    pub(crate) clip: Option<DataClip>,
+    pub(crate) opacity: Option<f64>,
+    pub(crate) blend: Option<BlendMode>,
+    pub(crate) isolation: Option<Isolation>,
+    pub(crate) path_effects: Vec<PathEffect>,
+    pub(crate) fill: StyleOverride<Paint>,
+    pub(crate) fill_rule: Option<FillRule>,
+    pub(crate) stroke: StyleOverride<Stroke>,
+    pub(crate) point_shape: Option<PointShape>,
+    pub(crate) point_radius: Option<f64>,
+    pub(crate) point_outline: StyleOverride<Stroke>,
+    pub(crate) arrow: Option<ArrowStyle>,
+    pub(crate) viewport: Option<Rect>,
+    pub(crate) range_effect: Option<GuideRangeEffect>,
+}
+
+impl Element {
+    fn new(kind: ElementKind) -> Self {
+        Self {
+            id: InstanceId::new(),
+            name: None,
+            kind,
+            visible: None,
+            transform: None,
+            anchor: None,
+            at: None,
+            offset: None,
+            clip: None,
+            opacity: None,
+            blend: None,
+            isolation: None,
+            path_effects: Vec::new(),
+            fill: StyleOverride::Inherited,
+            fill_rule: None,
+            stroke: StyleOverride::Inherited,
+            point_shape: None,
+            point_radius: None,
+            point_outline: StyleOverride::Inherited,
+            arrow: None,
+            viewport: None,
+            range_effect: None,
+        }
+    }
+
+    /// Mint a fresh internal instance identity (used when re-inserting or replacing).
+    #[must_use]
+    pub(crate) fn with_fresh_identity(mut self) -> Self {
+        self.id = InstanceId::new();
+        if let ElementKind::Group { children } = &mut self.kind {
+            for child in children {
+                let fresh = child.clone().with_fresh_identity();
+                *child = fresh;
+            }
+        }
+        self
+    }
+
+    /// Unbound point template (reads `x`/`y` from its owning [`crate::Layer`]).
+    #[must_use]
+    pub fn point() -> Self {
+        Self::new(ElementKind::Point { x: None, y: None })
+    }
+
+    /// Single point or point collection at explicit `(x, y)` coordinates.
+    pub fn points(
+        x: impl IntoIterator<Item = f64>,
+        y: impl IntoIterator<Item = f64>,
+    ) -> Result<Self> {
+        let xv: Vec<f64> = x.into_iter().collect();
+        let yv: Vec<f64> = y.into_iter().collect();
+        if xv.len() != yv.len() {
+            return Err(Error::Data(
+                format!(
+                    "Element::points length mismatch: x has {}, y has {}",
+                    xv.len(),
+                    yv.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Point {
+            x: Some(xv),
+            y: Some(yv),
+        }))
+    }
+
+    /// Single point at `(x, y)`.
+    pub fn point_at(x: f64, y: f64) -> Result<Self> {
+        let (x, y) = check_finite_pair((x, y), "point")?;
+        Self::points([x], [y])
+    }
+
+    /// Unbound open polyline template (reads `x`/`y` from its owning `Layer`).
+    #[must_use]
+    pub fn line() -> Self {
+        Self::new(ElementKind::Line { x: None, y: None })
+    }
+
+    /// Open polyline with explicit `(x, y)` vertices.
+    pub fn line_xy(
+        x: impl IntoIterator<Item = f64>,
+        y: impl IntoIterator<Item = f64>,
+    ) -> Result<Self> {
+        let xv: Vec<f64> = x.into_iter().collect();
+        let yv: Vec<f64> = y.into_iter().collect();
+        if xv.len() != yv.len() {
+            return Err(Error::Data(
+                format!(
+                    "Element::line_xy length mismatch: x has {}, y has {}",
+                    xv.len(),
+                    yv.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Line {
+            x: Some(xv),
+            y: Some(yv),
+        }))
+    }
+
+    /// Unbound segment template (reads `endpoints` from its owning `Layer`).
+    #[must_use]
+    pub fn segment_template() -> Self {
+        Self::new(ElementKind::Segment {
+            x0: None,
+            y0: None,
+            x1: None,
+            y1: None,
+        })
+    }
+
+    /// Single finite line segment `(x0, y0) -> (x1, y1)`.
+    pub fn segment(x0: f64, y0: f64, x1: f64, y1: f64) -> Result<Self> {
+        let (x0, y0) = check_finite_pair((x0, y0), "segment start")?;
+        let (x1, y1) = check_finite_pair((x1, y1), "segment end")?;
+        Ok(Self::new(ElementKind::Segment {
+            x0: Some(vec![x0]),
+            y0: Some(vec![y0]),
+            x1: Some(vec![x1]),
+            y1: Some(vec![y1]),
+        }))
+    }
+
+    /// Multiple independent finite segments.
+    pub fn segments(
+        x0: impl IntoIterator<Item = f64>,
+        y0: impl IntoIterator<Item = f64>,
+        x1: impl IntoIterator<Item = f64>,
+        y1: impl IntoIterator<Item = f64>,
+    ) -> Result<Self> {
+        let (a, b, c, d): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) = (
+            x0.into_iter().collect(),
+            y0.into_iter().collect(),
+            x1.into_iter().collect(),
+            y1.into_iter().collect(),
+        );
+        if a.len() != b.len() || a.len() != c.len() || a.len() != d.len() {
+            return Err(Error::Data(
+                format!(
+                    "Element::segments length mismatch: ({}, {}, {}, {})",
+                    a.len(),
+                    b.len(),
+                    c.len(),
+                    d.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Segment {
+            x0: Some(a),
+            y0: Some(b),
+            x1: Some(c),
+            y1: Some(d),
+        }))
+    }
+
+    /// Vector path element (`Path2D`).
+    #[must_use]
+    pub fn path(path: Path2D) -> Self {
+        let rule = path.get_fill_rule();
+        let mut el = Self::new(ElementKind::Path { path });
+        el.fill_rule = Some(rule);
+        el
+    }
+
+    /// Unbound per-row directed arc template (`27bk`, reads `arc_stop`/`arc_sweep` from `Layer`).
+    #[must_use]
+    pub fn arc() -> Self {
+        Self::new(ElementKind::Arc {
+            cx: None,
+            cy: None,
+            radius: None,
+            start: None,
+            end: None,
+            is_sweep: false,
+            unit: AngleUnit::Degree,
+        })
+    }
+
+    /// Single open curvature connector (`27cb`, `grid::curveGrob`).
+    pub fn curve(start: (f64, f64), end: (f64, f64), shape: CurveShape) -> Result<Self> {
+        let (x0, y0) = check_finite_pair(start, "curve start")?;
+        let (x1, y1) = check_finite_pair(end, "curve end")?;
+        if (x1 - x0).hypot(y1 - y0) < 1e-12 {
+            return Err(Error::Data(
+                "curve endpoints are coincident and cannot be oriented".into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Curve {
+            x0: Some(vec![x0]),
+            y0: Some(vec![y0]),
+            x1: Some(vec![x1]),
+            y1: Some(vec![y1]),
+            shape,
+        }))
+    }
+
+    /// Unbound curvature connector template (reads `endpoints` from `Layer`).
+    #[must_use]
+    pub fn curve_template(shape: CurveShape) -> Self {
+        Self::new(ElementKind::Curve {
+            x0: None,
+            y0: None,
+            x1: None,
+            y1: None,
+            shape,
+        })
+    }
+
+    /// Multiple open curvature connectors (`27cb`).
+    pub fn curves(
+        x0: impl IntoIterator<Item = f64>,
+        y0: impl IntoIterator<Item = f64>,
+        x1: impl IntoIterator<Item = f64>,
+        y1: impl IntoIterator<Item = f64>,
+        shape: CurveShape,
+    ) -> Result<Self> {
+        let (a, b, c, d): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) = (
+            x0.into_iter().collect(),
+            y0.into_iter().collect(),
+            x1.into_iter().collect(),
+            y1.into_iter().collect(),
+        );
+        if a.len() != b.len() || a.len() != c.len() || a.len() != d.len() {
+            return Err(Error::Data(
+                format!(
+                    "Element::curves length mismatch: ({}, {}, {}, {})",
+                    a.len(),
+                    b.len(),
+                    c.len(),
+                    d.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Curve {
+            x0: Some(a),
+            y0: Some(b),
+            x1: Some(c),
+            y1: Some(d),
+            shape,
+        }))
+    }
+
+    /// Explicit rectangle `(x, y, width, height)`.
+    pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Result<Self> {
+        let (x, y) = check_finite_pair((x, y), "rect origin")?;
+        if !width.is_finite() || !height.is_finite() || width < 0.0 || height < 0.0 {
+            return Err(Error::Data(
+                format!("rect size must be finite and non-negative; got {width}x{height}").into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Rect {
+            x,
+            y,
+            width,
+            height,
+        }))
+    }
+
+    /// Explicit polygon, multi-polygon, or `Geometry2D`.
+    #[must_use]
+    pub fn polygon(geometry: impl Into<Geometry2D>) -> Self {
+        let g = geometry.into();
+        let rule = g.fill_rule();
+        let mut el = Self::new(ElementKind::Polygon { geometry: g });
+        el.fill_rule = Some(rule);
+        el
+    }
+
+    /// Unbound ribbon template (reads `x`, `lower`, `upper` from `Layer`).
+    #[must_use]
+    pub fn ribbon_template() -> Self {
+        Self::new(ElementKind::Ribbon {
+            x: None,
+            lower: None,
+            upper: None,
+        })
+    }
+
+    /// Ribbon spanning `(x, lower)` to `(x, upper)`.
+    pub fn ribbon(
+        x: impl IntoIterator<Item = f64>,
+        lower: impl IntoIterator<Item = f64>,
+        upper: impl IntoIterator<Item = f64>,
+    ) -> Result<Self> {
+        let (xv, lv, uv): (Vec<f64>, Vec<f64>, Vec<f64>) = (
+            x.into_iter().collect(),
+            lower.into_iter().collect(),
+            upper.into_iter().collect(),
+        );
+        if xv.len() != lv.len() || xv.len() != uv.len() {
+            return Err(Error::Data(
+                format!(
+                    "Element::ribbon length mismatch: x={}, lower={}, upper={}",
+                    xv.len(),
+                    lv.len(),
+                    uv.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Ribbon {
+            x: Some(xv),
+            lower: Some(lv),
+            upper: Some(uv),
+        }))
+    }
+
+    /// Native text element.
+    #[must_use]
+    pub fn text(text: impl Into<Text>) -> Self {
+        Self::new(ElementKind::Text { text: text.into() })
+    }
+
+    /// Fixed local [`ImageAsset`] element.
+    #[must_use]
+    pub fn image_asset(asset: ImageAsset) -> Self {
+        let mut el = Self::new(ElementKind::ImageAsset {
+            asset,
+            width: None,
+            height: None,
+            rendering: ImageRendering::Auto,
+        });
+        // Per DF16 §04: decorative image assets default to Exclude from data range.
+        el.range_effect = Some(GuideRangeEffect::Exclude);
+        el
+    }
+
+    /// Scientific [`PixelData`] (`Scalar` or `Rgba8`) element.
+    #[must_use]
+    pub fn image(pixels: PixelData) -> Self {
+        Self::new(ElementKind::PixelImage { pixels })
+    }
+
+    /// Ordered composite group element (`01` / `03`).
+    #[must_use]
+    pub fn group(children: impl IntoIterator<Item = Self>) -> Self {
+        Self::new(ElementKind::Group {
+            children: children.into_iter().collect(),
+        })
+    }
+
+    /// Stamp a local prototype `symbol` at every valid `(x[i], y[i])` observation (`01`).
+    pub fn markers(
+        x: impl Into<AxisValues>,
+        y: impl Into<AxisValues>,
+        symbol: Self,
+    ) -> Result<Self> {
+        let xv = x.into();
+        let yv = y.into();
+        if xv.len() != yv.len() {
+            return Err(Error::Data(
+                format!(
+                    "Element::markers length mismatch: x has {}, y has {}",
+                    xv.len(),
+                    yv.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(Self::new(ElementKind::Markers {
+            x: xv,
+            y: yv,
+            source_rows: None,
+            symbol: Box::new(symbol),
+        }))
+    }
+
+    /// Attach aligned [`SourceRows`] to an `Element::markers` declaration.
+    pub fn marker_source_rows(mut self, rows: SourceRows) -> Result<Self> {
+        match &mut self.kind {
+            ElementKind::Markers { x, source_rows, .. } => {
+                if rows.len() != x.len() {
+                    return Err(Error::Data(
+                        format!(
+                            "marker source_rows has length {}; expected {}",
+                            rows.len(),
+                            x.len()
+                        )
+                        .into(),
+                    ));
+                }
+                *source_rows = Some(rows);
+                Ok(self)
+            }
+            _ => Err(Error::Data(
+                "marker_source_rows is only valid on Element::markers".into(),
+            )),
+        }
+    }
+
+    /// Per-row or per-group preparation callback element (`01`).
+    #[must_use]
+    pub fn custom(scope: CustomElementScope, callback: CustomElementCallback) -> Self {
+        Self::new(ElementKind::Custom { scope, callback })
+    }
+
+    /// Assign an authored sibling name to this element.
+    pub fn name(mut self, name: impl Into<String>) -> Result<Self> {
+        let name = name.into();
+        if name.is_empty() || name.chars().any(char::is_control) {
+            return Err(Error::Data(
+                "element name must be nonempty and contain no control characters".into(),
+            ));
+        }
+        self.name = Some(name);
+        Ok(self)
+    }
+
+    /// Set display width in CSS pixels (valid on `ImageAsset` elements).
+    pub fn width(mut self, width: f64) -> Result<Self> {
+        if !width.is_finite() || width <= 0.0 {
+            return Err(Error::Data(
+                format!("element image width must be positive and finite; got {width}").into(),
+            ));
+        }
+        match &mut self.kind {
+            ElementKind::ImageAsset { width: w, .. } => {
+                *w = Some(width);
+                Ok(self)
+            }
+            _ => Err(Error::Data(
+                "width() is only valid on Element::image_asset".into(),
+            )),
+        }
+    }
+
+    /// Set display height in CSS pixels (valid on `ImageAsset` elements).
+    pub fn height(mut self, height: f64) -> Result<Self> {
+        if !height.is_finite() || height <= 0.0 {
+            return Err(Error::Data(
+                format!("element image height must be positive and finite; got {height}").into(),
+            ));
+        }
+        match &mut self.kind {
+            ElementKind::ImageAsset { height: h, .. } => {
+                *h = Some(height);
+                Ok(self)
+            }
+            _ => Err(Error::Data(
+                "height() is only valid on Element::image_asset".into(),
+            )),
+        }
+    }
+
+    /// Set image rendering filter on an `ImageAsset` element.
+    pub fn image_rendering(mut self, rendering: ImageRendering) -> Result<Self> {
+        match &mut self.kind {
+            ElementKind::ImageAsset { rendering: r, .. } => {
+                *r = rendering;
+                Ok(self)
+            }
+            _ => Err(Error::Data(
+                "image_rendering() is only valid on Element::image_asset".into(),
+            )),
+        }
+    }
+
+    /// Set visibility flag (`false` hides ink and picking while preserving members).
+    #[must_use]
+    pub const fn visible(mut self, visible: bool) -> Self {
+        self.visible = Some(visible);
+        self
+    }
+
+    /// Set the coordinate transform (`Transform2D`) for this element.
+    #[must_use]
+    pub fn transform(mut self, transform: Transform2D) -> Self {
+        self.transform = Some(transform);
+        self
+    }
+
+    /// Anchor this element at `(x, y)` resolved through `transform` (`04`).
+    pub fn at(mut self, point: (f64, f64), transform: Transform2D) -> Result<Self> {
+        let point = check_finite_pair(point, "element at")?;
+        self.at = Some((point, transform));
+        Ok(self)
+    }
+
+    /// Set content viewport alignment anchor (`04`).
+    #[must_use]
+    pub const fn anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = Some(anchor);
+        self
+    }
+
+    /// Set named terminal CSS-pixel offset `(dx, dy)` (right and down positive, `04`).
+    pub fn offset(mut self, dx: f64, dy: f64) -> Result<Self> {
+        self.offset = Some(check_finite_pair((dx, dy), "element offset")?);
+        Ok(self)
+    }
+
+    /// Set visual clipping region (`DataClip::Panel`, `Visible`, or `Path`).
+    #[must_use]
+    pub fn clip(mut self, clip: DataClip) -> Self {
+        self.clip = Some(clip);
+        self
+    }
+
+    /// Configure isolated group compositing opacity (`[0, 1]`) and W3C [`BlendMode`] (`03`).
+    pub fn composite(mut self, opacity: f64, blend: BlendMode) -> Result<Self> {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(Error::Data(
+                format!("group composite opacity must be finite in [0, 1]; got {opacity}").into(),
+            ));
+        }
+        self.opacity = Some(opacity);
+        self.blend = Some(blend);
+        if opacity < 1.0 || blend != BlendMode::Normal {
+            self.isolation = Some(Isolation::Isolate);
+        }
+        Ok(self)
+    }
+
+    /// Set group opacity in `[0, 1]`.
+    pub fn opacity(mut self, opacity: f64) -> Result<Self> {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(Error::Data(
+                format!("opacity must be finite in [0, 1]; got {opacity}").into(),
+            ));
+        }
+        self.opacity = Some(opacity);
+        Ok(self)
+    }
+
+    /// Set W3C [`BlendMode`].
+    #[must_use]
+    pub const fn blend(mut self, blend: BlendMode) -> Self {
+        self.blend = Some(blend);
+        self
+    }
+
+    /// Set explicit group isolation mode (`Auto` or `Isolate`).
+    #[must_use]
+    pub const fn isolation(mut self, isolation: Isolation) -> Self {
+        self.isolation = Some(isolation);
+        self
+    }
+
+    /// Replace ordered multi-pass [`PathEffect`] sequence (`[]` clears to default single pass).
+    #[must_use]
+    pub fn path_effects(mut self, effects: impl IntoIterator<Item = PathEffect>) -> Self {
+        self.path_effects = effects.into_iter().collect();
+        self
+    }
+
+    /// Set fill paint override (`Paint`, `Color`, or `StyleOverride::Disabled`).
+    #[must_use]
+    pub fn fill(mut self, fill: impl Into<StyleOverride<Paint>>) -> Self {
+        self.fill = fill.into();
+        self
+    }
+
+    /// Convenience: set solid or gradient fill from any `impl Into<Paint>`.
+    #[must_use]
+    pub fn fill_paint(mut self, paint: impl Into<Paint>) -> Self {
+        self.fill = StyleOverride::Set(paint.into());
+        self
+    }
+
+    /// Explicitly disable fill (`fill=False`).
+    #[must_use]
+    pub fn no_fill(mut self) -> Self {
+        self.fill = StyleOverride::Disabled;
+        self
+    }
+
+    /// Set fill rule (`NonZero` or `EvenOdd`).
+    #[must_use]
+    pub const fn fill_rule(mut self, rule: FillRule) -> Self {
+        self.fill_rule = Some(rule);
+        self
+    }
+
+    /// Set stroke override (`Stroke` or `StyleOverride::Disabled`).
+    #[must_use]
+    pub fn stroke(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        self.stroke = stroke.into();
+        self
+    }
+
+    /// Explicitly disable stroke (`stroke=False`).
+    #[must_use]
+    pub fn no_stroke(mut self) -> Self {
+        self.stroke = StyleOverride::Disabled;
+        self
+    }
+
+    /// Set marker shape (`Circle`, `TriangleUp`, or `PointShape::path(...)`).
+    #[must_use]
+    pub fn point_shape(mut self, shape: PointShape) -> Self {
+        self.point_shape = Some(shape);
+        self
+    }
+
+    /// Set point/marker radius in CSS pixels (`> 0`, finite).
+    pub fn point_radius(mut self, radius: f64) -> Result<Self> {
+        if !radius.is_finite() || radius <= 0.0 {
+            return Err(Error::Data(
+                format!("point radius must be positive and finite; got {radius}").into(),
+            ));
+        }
+        self.point_radius = Some(radius);
+        Ok(self)
+    }
+
+    /// Set point outline stroke override.
+    #[must_use]
+    pub fn point_outline(mut self, stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        self.point_outline = stroke.into();
+        self
+    }
+
+    /// Set arrowhead style on segments, paths, or curves (`27cb`).
+    #[must_use]
+    pub const fn arrow(mut self, arrow: ArrowStyle) -> Self {
+        self.arrow = Some(arrow);
+        self
+    }
+
+    /// Declare an explicit local CSS viewport box (preserving negative origins and padding, `01a`).
+    #[must_use]
+    pub const fn viewport(mut self, rect: Rect) -> Self {
+        self.viewport = Some(rect);
+        self
+    }
+
+    /// Control whether this element's data coordinates contribute to auto-ranging (`04`).
+    #[must_use]
+    pub const fn range_effect(mut self, effect: GuideRangeEffect) -> Self {
+        self.range_effect = Some(effect);
+        self
+    }
+
+    /// Authored sibling name, if set.
+    #[must_use]
+    pub fn get_name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Geometry variant of this element.
+    #[must_use]
+    pub const fn kind(&self) -> &ElementKind {
+        &self.kind
+    }
+
+    /// Visibility override, if set.
+    #[must_use]
+    pub const fn get_visible(&self) -> Option<bool> {
+        self.visible
+    }
+
+    /// Transform override, if set.
+    #[must_use]
+    pub const fn get_transform(&self) -> Option<&Transform2D> {
+        self.transform.as_ref()
+    }
+
+    /// Path effect sequence.
+    #[must_use]
+    pub fn get_path_effects(&self) -> &[PathEffect] {
+        &self.path_effects
+    }
+
+    /// Opacity override, if set.
+    #[must_use]
+    pub const fn get_opacity(&self) -> Option<f64> {
+        self.opacity
+    }
+
+    /// Blend mode override, if set.
+    #[must_use]
+    pub const fn get_blend(&self) -> Option<BlendMode> {
+        self.blend
+    }
+
+    /// Isolation override, if set.
+    #[must_use]
+    pub const fn get_isolation(&self) -> Option<Isolation> {
+        self.isolation
+    }
+
+    /// Explicit local viewport, if set.
+    #[must_use]
+    pub const fn get_viewport(&self) -> Option<Rect> {
+        self.viewport
+    }
+
+    /// Fill override.
+    #[must_use]
+    pub const fn get_fill(&self) -> &StyleOverride<Paint> {
+        &self.fill
+    }
+
+    /// Stroke override.
+    #[must_use]
+    pub const fn get_stroke(&self) -> &StyleOverride<Stroke> {
+        &self.stroke
+    }
+
+    /// Clip override.
+    #[must_use]
+    pub const fn get_clip(&self) -> Option<&DataClip> {
+        self.clip.as_ref()
+    }
+
+    /// Arrow override.
+    #[must_use]
+    pub const fn get_arrow(&self) -> Option<ArrowStyle> {
+        self.arrow
+    }
+
+    /// True if this element or any descendant contains a non-portable [`ElementKind::Custom`] hook.
+    #[must_use]
+    pub fn has_custom_callback(&self) -> bool {
+        match &self.kind {
+            ElementKind::Custom { .. } => true,
+            ElementKind::Group { children } => children.iter().any(Self::has_custom_callback),
+            ElementKind::Markers { symbol, .. } => symbol.has_custom_callback(),
+            _ => false,
+        }
+    }
+
+    /// Structural equality ignoring internal birth [`InstanceId`].
+    #[must_use]
+    pub(crate) fn content_eq(&self, other: &Self) -> bool {
+        self.name == other.name
+            && self.visible == other.visible
+            && self.transform == other.transform
+            && self.anchor == other.anchor
+            && self.at == other.at
+            && self.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
+                == other.offset.map(|p| (canon_bits(p.0), canon_bits(p.1)))
+            && self.clip == other.clip
+            && self.opacity.map(canon_bits) == other.opacity.map(canon_bits)
+            && self.blend == other.blend
+            && self.isolation == other.isolation
+            && self.path_effects == other.path_effects
+            && self.fill == other.fill
+            && self.fill_rule == other.fill_rule
+            && self.stroke == other.stroke
+            && self.point_shape == other.point_shape
+            && self.point_radius.map(canon_bits) == other.point_radius.map(canon_bits)
+            && self.point_outline == other.point_outline
+            && self.arrow == other.arrow
+            && self.viewport == other.viewport
+            && self.range_effect == other.range_effect
+            && kind_eq(&self.kind, &other.kind)
+    }
+
+    /// Compute exact local CSS ink bounding box (top-left y-down convention),
+    /// including stroke half-width, caps, point radius, multi-pass `PathEffect`
+    /// offsets/strokes (`03a`), local affines, and `DataClip::Path` intersection (`01a`).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "exact local ink bounds across all ElementKind variants, path effects, and group clips"
+    )]
+    pub fn local_ink_bounds(&self) -> Result<InkExtent> {
+        if self.visible == Some(false) || self.opacity == Some(0.0) {
+            return Ok(InkExtent::Empty);
+        }
+        let raw_bb = match &self.kind {
+            ElementKind::Point {
+                x: Some(xv),
+                y: Some(yv),
+            } => {
+                let r = self.point_radius.unwrap_or(3.5);
+                let mut acc: Option<(f64, f64, f64, f64)> = None;
+                let outline_pad = match &self.point_outline {
+                    StyleOverride::Set(s) if !s.is_invisible() => s.get_width() * 0.5,
+                    _ => 0.0,
+                };
+                for (&x, &y) in xv.iter().zip(yv) {
+                    if !x.is_finite() || !y.is_finite() {
+                        continue;
+                    }
+                    let shape_bb = match &self.point_shape {
+                        Some(PointShape::Path(p)) => {
+                            let ext = p.max_axial_extent_from_origin();
+                            let scale = if ext > 1e-12 { r / ext } else { 1.0 };
+                            p.bounds().map(|(x0, y0, x1, y1)| {
+                                (
+                                    x + x0 * scale,
+                                    y + y0 * scale,
+                                    x + x1 * scale,
+                                    y + y1 * scale,
+                                )
+                            })
+                        }
+                        _ => Some((x - r, y - r, x + r, y + r)),
+                    };
+                    if let Some((bx0, by0, bx1, by1)) = shape_bb {
+                        let b = apply_path_effects_bounds(
+                            (bx0, by0, bx1, by1),
+                            outline_pad,
+                            true,
+                            &self.path_effects,
+                        );
+                        acc = union_opt(acc, b);
+                    }
+                }
+                acc
+            }
+            ElementKind::Segment {
+                x0: Some(a),
+                y0: Some(b),
+                x1: Some(c),
+                y1: Some(d),
+            } => {
+                let mut acc = None;
+                let (pad_x, pad_y, has_base) = stroke_pad_for_segment(&self.stroke);
+                for (((&x0, &y0), &x1), &y1) in a.iter().zip(b).zip(c).zip(d) {
+                    if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+                        continue;
+                    }
+                    let horizontal = (y1 - y0).abs() <= 1e-12;
+                    let vertical = (x1 - x0).abs() <= 1e-12;
+                    let base = (x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1));
+                    let (px, py) = if horizontal {
+                        (pad_x, pad_y)
+                    } else if vertical {
+                        (pad_y, pad_x)
+                    } else {
+                        let m = pad_x.max(pad_y);
+                        (m, m)
+                    };
+                    let bb = if self.path_effects.is_empty() {
+                        has_base.then_some((base.0 - px, base.1 - py, base.2 + px, base.3 + py))
+                    } else {
+                        apply_path_effects_bounds(base, pad_y, has_base, &self.path_effects)
+                    };
+                    acc = union_opt(acc, bb);
+                }
+                acc
+            }
+            ElementKind::Line {
+                x: Some(xv),
+                y: Some(yv),
+            } => {
+                let path = Path2D::from_points(
+                    xv.iter()
+                        .zip(yv)
+                        .filter(|(x, y)| x.is_finite() && y.is_finite())
+                        .map(|(&x, &y)| (x, y)),
+                    false,
+                )?;
+                path_ink_bounds(
+                    &path,
+                    &StyleOverride::Disabled,
+                    &self.stroke,
+                    &self.path_effects,
+                )
+            }
+            ElementKind::Path { path } => {
+                path_ink_bounds(path, &self.fill, &self.stroke, &self.path_effects)
+            }
+            ElementKind::Rect {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let base = (*x, *y, *x + *width, *y + *height);
+                let has_fill = !matches!(&self.fill, StyleOverride::Disabled)
+                    && !matches!(&self.fill, StyleOverride::Set(p) if p.is_fully_transparent());
+                let stroke_half = match &self.stroke {
+                    StyleOverride::Set(s) if !s.is_invisible() => s.get_width() * 0.5,
+                    _ => 0.0,
+                };
+                if *width == 0.0 && *height == 0.0 && stroke_half == 0.0 {
+                    None
+                } else {
+                    apply_path_effects_bounds(
+                        base,
+                        stroke_half,
+                        has_fill || stroke_half > 0.0,
+                        &self.path_effects,
+                    )
+                }
+            }
+            ElementKind::Polygon { geometry } => {
+                let path = geometry.to_path2d();
+                path_ink_bounds(&path, &self.fill, &self.stroke, &self.path_effects)
+            }
+            ElementKind::Curve {
+                x0: Some(a),
+                y0: Some(b),
+                x1: Some(c),
+                y1: Some(d),
+                shape,
+            } => {
+                let mut acc = None;
+                for (((&x0, &y0), &x1), &y1) in a.iter().zip(b).zip(c).zip(d) {
+                    if let Ok(pts) = shape.sample_points((x0, y0), (x1, y1)) {
+                        let path = Path2D::from_points(pts, false)?;
+                        acc = union_opt(
+                            acc,
+                            path_ink_bounds(
+                                &path,
+                                &StyleOverride::Disabled,
+                                &self.stroke,
+                                &self.path_effects,
+                            ),
+                        );
+                    }
+                }
+                acc
+            }
+            ElementKind::ImageAsset {
+                asset,
+                width,
+                height,
+                ..
+            } => {
+                let (w, h) = resolve_asset_dimensions(asset, *width, *height);
+                (w > 0.0 && h > 0.0).then_some((0.0, 0.0, w, h))
+            }
+            ElementKind::PixelImage { pixels } => {
+                let (x0, x1, y0, y1) = pixels.resolved_extent();
+                Some((x0, y0, x1, y1))
+            }
+            ElementKind::Group { children } => {
+                let mut acc = None;
+                for child in children {
+                    if let InkExtent::Bounds(r) = child.local_ink_bounds()? {
+                        acc = union_opt(
+                            acc,
+                            Some((
+                                r.left(),
+                                r.top(),
+                                r.left() + r.width(),
+                                r.top() + r.height(),
+                            )),
+                        );
+                    }
+                }
+                acc
+            }
+            _ => None,
+        };
+
+        // Intersect with local DataClip::Path before applying this element's own transform/offset.
+        let clipped = match (raw_bb, &self.clip) {
+            (None, _) => None,
+            (Some(bb), Some(DataClip::Path { shape, .. })) => {
+                if shape.is_empty() {
+                    None
+                } else if let Some(cb) = shape.to_path2d().bounds() {
+                    intersect_bb(bb, cb)
+                } else {
+                    None
+                }
+            }
+            (Some(bb), _) => Some(bb),
+        };
+        let Some(mut bb) = clipped else {
+            return Ok(InkExtent::Empty);
+        };
+        if let Some(tf) = &self.transform {
+            for a in tf.before_affines().iter().chain(tf.after_affines()) {
+                bb = map_bb(bb, *a);
+            }
+        }
+        if let Some((dx, dy)) = self.offset {
+            bb = (bb.0 + dx, bb.1 + dy, bb.2 + dx, bb.3 + dy);
+        }
+        let w = (bb.2 - bb.0).max(0.0);
+        let h = (bb.3 - bb.1).max(0.0);
+        Ok(InkExtent::Bounds(Rect::new(bb.0, bb.1, w, h)?))
+    }
+}
+
+pub(crate) fn resolve_asset_dimensions(
+    asset: &ImageAsset,
+    width: Option<f64>,
+    height: Option<f64>,
+) -> (f64, f64) {
+    let iw = asset.width();
+    let ih = asset.height();
+    let ratio = asset.aspect_ratio().or_else(|| match (iw, ih) {
+        (Some(w), Some(h)) if h > 0.0 => Some(w / h),
+        _ => None,
+    });
+    match (width, height) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, ratio.map_or(w, |r| w / r)),
+        (None, Some(h)) => (ratio.map_or(h, |r| h * r), h),
+        (None, None) => (iw.unwrap_or(0.0), ih.unwrap_or(0.0)),
+    }
+}
+
+fn union_opt(
+    a: Option<(f64, f64, f64, f64)>,
+    b: Option<(f64, f64, f64, f64)>,
+) -> Option<(f64, f64, f64, f64)> {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(a), Some(b)) => Some((a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))),
+    }
+}
+
+fn intersect_bb(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let x0 = a.0.max(b.0);
+    let y0 = a.1.max(b.1);
+    let x1 = a.2.min(b.2);
+    let y1 = a.3.min(b.3);
+    (x0 < x1 || y0 < y1)
+        .then_some((x0, y0, x1.max(x0), y1.max(y0)))
+        .filter(|r| {
+            a.0 <= b.2 && b.0 <= a.2 && a.1 <= b.3 && b.1 <= a.3 && (r.2 > r.0 || r.3 > r.1)
+        })
+}
+
+fn map_bb(bb: (f64, f64, f64, f64), a: crate::coordinates::Affine2D) -> (f64, f64, f64, f64) {
+    let corners = [
+        a.apply((bb.0, bb.1)),
+        a.apply((bb.2, bb.1)),
+        a.apply((bb.2, bb.3)),
+        a.apply((bb.0, bb.3)),
+    ];
+    let mut x0 = f64::INFINITY;
+    let mut y0 = f64::INFINITY;
+    let mut x1 = f64::NEG_INFINITY;
+    let mut y1 = f64::NEG_INFINITY;
+    for (x, y) in corners {
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    (x0, y0, x1, y1)
+}
+
+fn stroke_pad_for_segment(stroke: &StyleOverride<Stroke>) -> (f64, f64, bool) {
+    match stroke {
+        StyleOverride::Disabled => (0.0, 0.0, false),
+        StyleOverride::Inherited => (0.0, 0.75, true),
+        StyleOverride::Set(s) if s.is_invisible() => (0.0, 0.0, false),
+        StyleOverride::Set(s) => {
+            let half = s.get_width() * 0.5;
+            let axial = match s.get_cap() {
+                LineCap::Butt => 0.0,
+                LineCap::Round | LineCap::Square => half,
+            };
+            (axial, half, true)
+        }
+    }
+}
+
+fn path_ink_bounds(
+    path: &Path2D,
+    fill: &StyleOverride<Paint>,
+    stroke: &StyleOverride<Stroke>,
+    effects: &[PathEffect],
+) -> Option<(f64, f64, f64, f64)> {
+    let base = path.bounds()?;
+    let has_fill = match fill {
+        StyleOverride::Disabled => false,
+        StyleOverride::Set(p) => !p.is_fully_transparent(),
+        StyleOverride::Inherited => path.has_closed_contour(),
+    };
+    let (stroke_pad, has_stroke) = match stroke {
+        StyleOverride::Disabled => (0.0, false),
+        StyleOverride::Set(s) if s.is_invisible() => (0.0, false),
+        StyleOverride::Set(s) => (s.get_width() * 0.5, true),
+        StyleOverride::Inherited => (0.75, !path.has_closed_contour()),
+    };
+    apply_path_effects_bounds(base, stroke_pad, has_fill || has_stroke, effects)
+}
+
+fn apply_path_effects_bounds(
+    base: (f64, f64, f64, f64),
+    base_stroke_half: f64,
+    has_base_ink: bool,
+    effects: &[PathEffect],
+) -> Option<(f64, f64, f64, f64)> {
+    let expand = |b: (f64, f64, f64, f64), pad: f64, off: (f64, f64)| {
+        (
+            b.0 - pad + off.0,
+            b.1 - pad + off.1,
+            b.2 + pad + off.0,
+            b.3 + pad + off.1,
+        )
+    };
+    if effects.is_empty() {
+        return has_base_ink.then_some(expand(base, base_stroke_half, (0.0, 0.0)));
+    }
+    let mut acc = None;
+    for fx in effects {
+        let pass = match fx {
+            PathEffect::Normal => {
+                has_base_ink.then_some(expand(base, base_stroke_half, (0.0, 0.0)))
+            }
+            PathEffect::Shadow { color, offset } => (has_base_ink && color.get_alpha() > 0.0)
+                .then_some(expand(base, base_stroke_half, *offset)),
+            PathEffect::Stroke { stroke, offset } => {
+                (!stroke.is_invisible()).then_some(expand(base, stroke.get_width() * 0.5, *offset))
+            }
+            PathEffect::Paint {
+                fill,
+                stroke,
+                offset,
+            } => {
+                let hf = fill.as_ref().is_some_and(|p| !p.is_fully_transparent());
+                let hs = stroke.as_ref().is_some_and(|s| !s.is_invisible());
+                let pad = if hs {
+                    stroke.as_ref().map_or(0.0, |s| s.get_width() * 0.5)
+                } else {
+                    0.0
+                };
+                (hf || hs).then_some(expand(base, pad, *offset))
+            }
+        };
+        acc = union_opt(acc, pass);
+    }
+    acc
+}
+
+#[allow(
+    clippy::ref_option,
+    reason = "matches borrowed Option<Vec<f64>> fields in ElementKind pattern match"
+)]
+fn opt_vec_eq(a: &Option<Vec<f64>>, b: &Option<Vec<f64>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(x), Some(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .zip(y)
+                    .all(|(p, q)| canon_bits(*p) == canon_bits(*q))
+        }
+        _ => false,
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "structural equality across all ElementKind variants"
+)]
+fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
+    match (a, b) {
+        (ElementKind::Point { x: x1, y: y1 }, ElementKind::Point { x: x2, y: y2 })
+        | (ElementKind::Line { x: x1, y: y1 }, ElementKind::Line { x: x2, y: y2 }) => {
+            opt_vec_eq(x1, x2) && opt_vec_eq(y1, y2)
+        }
+        (
+            ElementKind::Segment {
+                x0: a1,
+                y0: b1,
+                x1: c1,
+                y1: d1,
+            },
+            ElementKind::Segment {
+                x0: a2,
+                y0: b2,
+                x1: c2,
+                y1: d2,
+            },
+        ) => opt_vec_eq(a1, a2) && opt_vec_eq(b1, b2) && opt_vec_eq(c1, c2) && opt_vec_eq(d1, d2),
+        (ElementKind::Path { path: p1 }, ElementKind::Path { path: p2 }) => p1 == p2,
+        (
+            ElementKind::Arc {
+                cx: a1,
+                cy: b1,
+                radius: r1,
+                start: s1,
+                end: e1,
+                is_sweep: sw1,
+                unit: u1,
+            },
+            ElementKind::Arc {
+                cx: a2,
+                cy: b2,
+                radius: r2,
+                start: s2,
+                end: e2,
+                is_sweep: sw2,
+                unit: u2,
+            },
+        ) => {
+            opt_vec_eq(a1, a2)
+                && opt_vec_eq(b1, b2)
+                && opt_vec_eq(r1, r2)
+                && opt_vec_eq(s1, s2)
+                && opt_vec_eq(e1, e2)
+                && sw1 == sw2
+                && u1 == u2
+        }
+        (
+            ElementKind::Curve {
+                x0: a1,
+                y0: b1,
+                x1: c1,
+                y1: d1,
+                shape: s1,
+            },
+            ElementKind::Curve {
+                x0: a2,
+                y0: b2,
+                x1: c2,
+                y1: d2,
+                shape: s2,
+            },
+        ) => {
+            opt_vec_eq(a1, a2)
+                && opt_vec_eq(b1, b2)
+                && opt_vec_eq(c1, c2)
+                && opt_vec_eq(d1, d2)
+                && s1 == s2
+        }
+        (
+            ElementKind::Rect {
+                x: x1,
+                y: y1,
+                width: w1,
+                height: h1,
+            },
+            ElementKind::Rect {
+                x: x2,
+                y: y2,
+                width: w2,
+                height: h2,
+            },
+        ) => {
+            canon_bits(*x1) == canon_bits(*x2)
+                && canon_bits(*y1) == canon_bits(*y2)
+                && canon_bits(*w1) == canon_bits(*w2)
+                && canon_bits(*h1) == canon_bits(*h2)
+        }
+        (ElementKind::Polygon { geometry: g1 }, ElementKind::Polygon { geometry: g2 }) => g1 == g2,
+        (
+            ElementKind::Ribbon {
+                x: x1,
+                lower: l1,
+                upper: u1,
+            },
+            ElementKind::Ribbon {
+                x: x2,
+                lower: l2,
+                upper: u2,
+            },
+        ) => opt_vec_eq(x1, x2) && opt_vec_eq(l1, l2) && opt_vec_eq(u1, u2),
+        (ElementKind::Text { text: t1 }, ElementKind::Text { text: t2 }) => t1 == t2,
+        (
+            ElementKind::ImageAsset {
+                asset: a1,
+                width: w1,
+                height: h1,
+                rendering: r1,
+            },
+            ElementKind::ImageAsset {
+                asset: a2,
+                width: w2,
+                height: h2,
+                rendering: r2,
+            },
+        ) => {
+            a1.same_asset(a2)
+                && w1.map(canon_bits) == w2.map(canon_bits)
+                && h1.map(canon_bits) == h2.map(canon_bits)
+                && r1 == r2
+        }
+        (ElementKind::PixelImage { pixels: p1 }, ElementKind::PixelImage { pixels: p2 }) => {
+            p1.content_eq(p2)
+        }
+        (ElementKind::Group { children: c1 }, ElementKind::Group { children: c2 }) => {
+            c1.len() == c2.len() && c1.iter().zip(c2).all(|(x, y)| x.content_eq(y))
+        }
+        (
+            ElementKind::Custom {
+                scope: s1,
+                callback: c1,
+            },
+            ElementKind::Custom {
+                scope: s2,
+                callback: c2,
+            },
+        ) => s1 == s2 && c1.ptr_eq(c2),
+        _ => false,
+    }
+}
+
+/// Authored layer holding ordered [`Element`] declarations plus independent
+/// columnar bindings (`x`, `y`, `hue`, `group`, `source_rows`, `endpoints`,
+/// `lower`, `upper`, `text`, `arc_stop`/`arc_sweep`, aesthetic channels) (`01`).
+#[derive(Debug, Clone)]
+pub(crate) struct AuthoredLayer {
+    pub(crate) id: InstanceId,
+    pub(crate) name: Option<String>,
+    pub(crate) elements: Vec<Element>,
+    pub(crate) x: Option<AxisValues>,
+    pub(crate) y: Option<AxisValues>,
+    pub(crate) hue: Option<CategoryValues>,
+    pub(crate) group: Option<CategoryValues>,
+    pub(crate) source_rows: Option<SourceRows>,
+    pub(crate) x0: Option<AxisValues>,
+    pub(crate) y0: Option<AxisValues>,
+    pub(crate) x1: Option<AxisValues>,
+    pub(crate) y1: Option<AxisValues>,
+    pub(crate) lower: Option<NumericValues>,
+    pub(crate) upper: Option<NumericValues>,
+    pub(crate) text: Option<CategoryValues>,
+    pub(crate) arc_radius: Option<NumericValues>,
+    pub(crate) arc_start: Option<NumericValues>,
+    pub(crate) arc_end: Option<NumericValues>,
+    pub(crate) arc_is_sweep: bool,
+    pub(crate) arc_unit: AngleUnit,
+    pub(crate) point_color: Option<ColorChannel>,
+    pub(crate) point_size: Option<(NumericValues, SizeScale)>,
+    pub(crate) line_width: Option<(NumericValues, WidthScale)>,
+    pub(crate) clip: DataClip,
+    pub(crate) x_axis: Option<AxisRef>,
+    pub(crate) y_axis: Option<AxisRef>,
+    pub(crate) transform: Option<Transform2D>,
+    pub(crate) visible: bool,
+    pub(crate) facet: Option<RawKey>,
+    pub(crate) split: Option<CategoryValues>,
+    pub(crate) domain_include: bool,
+}
+
+impl AuthoredLayer {
+    pub(crate) fn new(elements: Vec<Element>) -> Self {
+        Self {
+            id: InstanceId::new(),
+            name: None,
+            elements,
+            x: None,
+            y: None,
+            hue: None,
+            group: None,
+            source_rows: None,
+            x0: None,
+            y0: None,
+            x1: None,
+            y1: None,
+            lower: None,
+            upper: None,
+            text: None,
+            arc_radius: None,
+            arc_start: None,
+            arc_end: None,
+            arc_is_sweep: false,
+            arc_unit: AngleUnit::Degree,
+            point_color: None,
+            point_size: None,
+            line_width: None,
+            clip: DataClip::Panel,
+            x_axis: None,
+            y_axis: None,
+            transform: None,
+            visible: true,
+            facet: None,
+            split: None,
+            domain_include: true,
+        }
+    }
+
+    pub(crate) fn with_fresh_identity(mut self) -> Self {
+        self.id = InstanceId::new();
+        self.elements = self
+            .elements
+            .into_iter()
+            .map(Element::with_fresh_identity)
+            .collect();
+        self
+    }
+
+    pub(crate) fn has_custom_callback(&self) -> bool {
+        self.elements.iter().any(Element::has_custom_callback)
+    }
+
+    pub(crate) fn row_count(&self) -> Option<usize> {
+        self.x
+            .as_ref()
+            .map(AxisValues::len)
+            .or_else(|| self.y.as_ref().map(AxisValues::len))
+            .or_else(|| self.x0.as_ref().map(AxisValues::len))
+            .or_else(|| self.y0.as_ref().map(AxisValues::len))
+            .or_else(|| self.x1.as_ref().map(AxisValues::len))
+            .or_else(|| self.y1.as_ref().map(AxisValues::len))
+            .or_else(|| self.lower.as_ref().map(NumericValues::len))
+            .or_else(|| self.upper.as_ref().map(NumericValues::len))
+            .or_else(|| self.arc_radius.as_ref().map(NumericValues::len))
+    }
+
+    /// Accumulate finite numeric `(x, y)` data bounds contributed by this layer.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "gathers numeric data extents across layer columns and element geometries"
+    )]
+    pub(crate) fn data_bounds(
+        &self,
+        x_acc: &mut Option<(f64, f64)>,
+        y_acc: &mut Option<(f64, f64)>,
+    ) {
+        if !self.domain_include {
+            return;
+        }
+        let extend = |acc: &mut Option<(f64, f64)>, v: f64| {
+            if v.is_finite() {
+                *acc = Some(match *acc {
+                    None => (v, v),
+                    Some((lo, hi)) => (lo.min(v), hi.max(v)),
+                });
+            }
+        };
+        let extend_axis = |acc: &mut Option<(f64, f64)>, vals: &AxisValues| {
+            if let Some(num) = vals.as_numeric() {
+                for v in num.iter().flatten() {
+                    extend(acc, v);
+                }
+            }
+        };
+        if self.x_axis.as_ref().is_none_or(|a| *a == AxisRef::X) {
+            if let Some(x) = &self.x {
+                extend_axis(x_acc, x);
+            }
+            if let Some(x0) = &self.x0 {
+                extend_axis(x_acc, x0);
+            }
+            if let Some(x1) = &self.x1 {
+                extend_axis(x_acc, x1);
+            }
+        }
+        if self.y_axis.as_ref().is_none_or(|a| *a == AxisRef::Y) {
+            if let Some(y) = &self.y {
+                extend_axis(y_acc, y);
+            }
+            if let Some(y0) = &self.y0 {
+                extend_axis(y_acc, y0);
+            }
+            if let Some(y1) = &self.y1 {
+                extend_axis(y_acc, y1);
+            }
+            if let Some(lo) = &self.lower {
+                for v in lo.iter().flatten() {
+                    extend(y_acc, v);
+                }
+            }
+            if let Some(hi) = &self.upper {
+                for v in hi.iter().flatten() {
+                    extend(y_acc, v);
+                }
+            }
+        }
+        // Inline element coordinates in Data space (unless explicitly excluded).
+        for el in &self.elements {
+            if el.range_effect == Some(GuideRangeEffect::Exclude) {
+                continue;
+            }
+            let tf = el.transform.as_ref().or(self.transform.as_ref());
+            let use_x = tf.is_none_or(Transform2D::uses_data_x)
+                && self.x_axis.as_ref().is_none_or(|a| *a == AxisRef::X);
+            let use_y = tf.is_none_or(Transform2D::uses_data_y)
+                && self.y_axis.as_ref().is_none_or(|a| *a == AxisRef::Y);
+            match &el.kind {
+                ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
+                    if use_x {
+                        if let Some(xv) = x {
+                            for &v in xv {
+                                extend(x_acc, v);
+                            }
+                        }
+                    }
+                    if use_y {
+                        if let Some(yv) = y {
+                            for &v in yv {
+                                extend(y_acc, v);
+                            }
+                        }
+                    }
+                }
+                ElementKind::Segment { x0, y0, x1, y1 }
+                | ElementKind::Curve { x0, y0, x1, y1, .. } => {
+                    if use_x {
+                        for list in [x0, x1].into_iter().flatten() {
+                            for &v in list {
+                                extend(x_acc, v);
+                            }
+                        }
+                    }
+                    if use_y {
+                        for list in [y0, y1].into_iter().flatten() {
+                            for &v in list {
+                                extend(y_acc, v);
+                            }
+                        }
+                    }
+                }
+                ElementKind::Path { path } => {
+                    if let Some((px0, py0, px1, py1)) = path.bounds() {
+                        if use_x {
+                            extend(x_acc, px0);
+                            extend(x_acc, px1);
+                        }
+                        if use_y {
+                            extend(y_acc, py0);
+                            extend(y_acc, py1);
+                        }
+                    }
+                }
+                ElementKind::Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    if use_x {
+                        extend(x_acc, *x);
+                        extend(x_acc, *x + *width);
+                    }
+                    if use_y {
+                        extend(y_acc, *y);
+                        extend(y_acc, *y + *height);
+                    }
+                }
+                ElementKind::Polygon { geometry } => {
+                    if let Some((px0, py0, px1, py1)) = geometry.to_path2d().bounds() {
+                        if use_x {
+                            extend(x_acc, px0);
+                            extend(x_acc, px1);
+                        }
+                        if use_y {
+                            extend(y_acc, py0);
+                            extend(y_acc, py1);
+                        }
+                    }
+                }
+                ElementKind::PixelImage { pixels } => {
+                    let (ex0, ex1, ey0, ey1) = pixels.resolved_extent();
+                    if use_x {
+                        extend(x_acc, ex0);
+                        extend(x_acc, ex1);
+                    }
+                    if use_y {
+                        extend(y_acc, ey0);
+                        extend(y_acc, ey1);
+                    }
+                }
+                ElementKind::Markers { x, y, .. } => {
+                    if use_x {
+                        extend_axis(x_acc, x);
+                    }
+                    if use_y {
+                        extend_axis(y_acc, y);
+                    }
+                }
+                ElementKind::Ribbon { x, lower, upper } => {
+                    if use_x {
+                        if let Some(xv) = x {
+                            for &v in xv {
+                                extend(x_acc, v);
+                            }
+                        }
+                    }
+                    if use_y {
+                        for list in [lower, upper].into_iter().flatten() {
+                            for &v in list {
+                                extend(y_acc, v);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Convenience `From` conversions allowing raw geometry into [`Element`].
+impl From<Path2D> for Element {
+    fn from(path: Path2D) -> Self {
+        Self::path(path)
+    }
+}
+impl From<Polygon> for Element {
+    fn from(polygon: Polygon) -> Self {
+        Self::polygon(polygon)
+    }
+}
+impl From<MultiPolygon> for Element {
+    fn from(polygons: MultiPolygon) -> Self {
+        Self::polygon(polygons)
+    }
+}
+impl From<Geometry2D> for Element {
+    fn from(geometry: Geometry2D) -> Self {
+        Self::polygon(geometry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::coordinates::Affine2D;
+
+    #[test]
+    fn df16_topic03a_path_effect_exact_ink_bounds_and_clear() {
+        let fx = [
+            PathEffect::shadow(Color::rgba(0, 0, 0, 0.5).unwrap(), (8.0, 4.0)).unwrap(),
+            PathEffect::stroke(Stroke::new(Color::rgb(255, 255, 255), 4.0).unwrap()),
+            PathEffect::Normal,
+        ];
+        let pt = Element::point_at(30.0, 20.0)
+            .unwrap()
+            .point_radius(3.0)
+            .unwrap()
+            .fill_paint(Color::rgb(0, 0, 255))
+            .path_effects(fx);
+        let InkExtent::Bounds(r) = pt.local_ink_bounds().unwrap() else {
+            panic!("expected ink bounds");
+        };
+        // Exact DF16 §03a counterexample: [25, 41] x [15, 27].
+        assert_eq!(
+            (
+                r.left(),
+                r.left() + r.width(),
+                r.top(),
+                r.top() + r.height()
+            ),
+            (25.0, 41.0, 15.0, 27.0)
+        );
+        // Clearing effects restores [27, 33] x [17, 23].
+        let cleared = pt.path_effects([]);
+        let InkExtent::Bounds(rc) = cleared.local_ink_bounds().unwrap() else {
+            panic!("expected cleared ink bounds");
+        };
+        assert_eq!(
+            (
+                rc.left(),
+                rc.left() + rc.width(),
+                rc.top(),
+                rc.top() + rc.height()
+            ),
+            (27.0, 33.0, 17.0, 23.0)
+        );
+    }
+
+    #[test]
+    fn df16_topic01a_group_translate_and_clip_ink_bounds() {
+        // Group translate (10, 5), clip [2, 8] x [0, 4], solid rect [0, 6] x [1, 3]
+        // -> exact ink [12, 16] x [6, 8] (size 4x2).
+        let child = Element::rect(0.0, 1.0, 6.0, 2.0)
+            .unwrap()
+            .fill_paint(Color::rgb(20, 40, 60))
+            .no_stroke();
+        let clip_rect = Path2D::rect(2.0, 0.0, 6.0, 4.0).unwrap();
+        let grp = Element::group([child])
+            .clip(DataClip::path(clip_rect).unwrap())
+            .transform(Transform2D::local().after(Affine2D::translate(10.0, 5.0).unwrap()));
+        let InkExtent::Bounds(r) = grp.local_ink_bounds().unwrap() else {
+            panic!("expected clipped group ink");
+        };
+        assert_eq!(
+            (r.left(), r.top(), r.width(), r.height()),
+            (12.0, 6.0, 4.0, 2.0)
+        );
+
+        // Horizontal 20px segment with 2px butt stroke -> [0, 20] x [-1, 1].
+        let seg = Element::segment(0.0, 0.0, 20.0, 0.0).unwrap().stroke(
+            Stroke::new(Color::rgb(0, 0, 0), 2.0)
+                .unwrap()
+                .cap(LineCap::Butt),
+        );
+        let InkExtent::Bounds(rs) = seg.local_ink_bounds().unwrap() else {
+            panic!("expected segment ink");
+        };
+        assert_eq!(
+            (
+                rs.left(),
+                rs.left() + rs.width(),
+                rs.top(),
+                rs.top() + rs.height()
+            ),
+            (0.0, 20.0, -1.0, 1.0)
+        );
+    }
+}

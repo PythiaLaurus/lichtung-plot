@@ -100,6 +100,19 @@ impl PyPlacePoint {
         })
     }
 
+    #[staticmethod]
+    #[pyo3(signature=(point, *, panel=None))]
+    fn project(
+        point: (f64, f64),
+        panel: Option<&super::data::access::PyPanelPath>,
+    ) -> PyResult<Self> {
+        let mut p = PlacePoint::project(point).map_err(crate::native_error)?;
+        if let Some(panel) = panel {
+            p = p.panel(panel.native.clone()).map_err(crate::native_error)?;
+        }
+        Ok(Self { native: p })
+    }
+
     fn offset(
         &self,
         #[pyo3(from_py_with=crate::input::numeric_argument)] dx: f64,

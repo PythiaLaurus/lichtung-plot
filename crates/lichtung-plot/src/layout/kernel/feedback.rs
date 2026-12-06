@@ -523,7 +523,7 @@ impl FeedbackRound {
                 Ok::<_, Error>(PointGlyphState {
                     color: style.color,
                     radius: style.radius,
-                    shape: style.shape,
+                    shape: style.shape.clone(),
                     outline: style
                         .outline
                         .as_ref()
@@ -534,7 +534,11 @@ impl FeedbackRound {
         let line = line
             .map(|style| {
                 crate::render::backend::validate_line_style(style)?;
-                Ok::<_, Error>((style.color, number(f64::from(style.width))?, style.pattern))
+                Ok::<_, Error>((
+                    style.color,
+                    number(f64::from(style.width))?,
+                    style.pattern.clone(),
+                ))
             })
             .transpose()?;
         let fill = fill

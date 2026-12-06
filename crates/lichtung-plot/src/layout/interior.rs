@@ -61,7 +61,7 @@ macro_rules! interior_routes {
 interior_routes! {
     StandardCoordinate { Scatter, Line, Trajectory, LinePath, Histogram, Density, Qq, Regression },
     OneCategoricalAxis { PointInterval, Coefficient, Forest, Dumbbell, Bar, HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin, Raincloud, Interaction },
-    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall },
+    SpecializedGrid { Heatmap, Matrix, Marginal, Beeswarm, Waterfall, Drawing },
 }
 
 impl InteriorRoute {
@@ -130,6 +130,9 @@ pub(crate) fn measure(
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Waterfall) => {
             crate::plots::waterfall::measure(context, request)
+        }
+        InteriorRoute::SpecializedGrid(SpecializedGrid::Drawing) => {
+            crate::plots::drawing::measure(context, request)
         }
     }
 }
@@ -357,6 +360,7 @@ impl PlotDescription {
             PlotKind::Waterfall => Some(crate::plots::waterfall::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme, ranges,
             )?),
+            PlotKind::Drawing => Some(crate::plots::drawing::intrinsic_body_minimum()),
             PlotKind::Marginal => Some(crate::plots::marginal::intrinsic_body_minimum(
                 self, registered, intrinsic, operation, theme,
             )?),
@@ -611,6 +615,7 @@ pub(crate) struct SelectedMarkPlan {
 
 #[derive(Debug)]
 pub(crate) enum MarkPayload {
+    Drawing(crate::plots::drawing::DrawingPayload),
     Waterfall(crate::plots::waterfall::WaterfallPayload),
     Beeswarm(crate::plots::beeswarm::BeeswarmPayload),
     Matrix(crate::plots::matrix::MatrixPayload),
@@ -663,6 +668,7 @@ impl SelectedMarkPlan {
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
         match &self.payload {
+            MarkPayload::Drawing(payload) => payload.draw(backend),
             MarkPayload::Waterfall(payload) => payload.draw(backend),
             MarkPayload::Interaction(payload) => payload.draw(backend),
             MarkPayload::Distribution(payload) => payload.draw(backend),
@@ -691,6 +697,8 @@ pub(crate) struct SelectedAnnotationPlan {
     pub(crate) guides: crate::orchestrator::layers::GuideSnapshot,
     pub(crate) extras:
         Option<std::sync::Arc<crate::orchestrator::coordinates_extras::CoordinateExtrasSnapshot>>,
+    pub(crate) authored:
+        Option<std::sync::Arc<crate::orchestrator::elements_draw::AuthoredElementsSnapshot>>,
     pub(crate) panel_layer: Option<String>,
     pub(crate) panel_clip: crate::layout::PixelRect,
     pub(crate) text: Vec<crate::render::backend::PlacedText>,
@@ -706,6 +714,9 @@ impl SelectedAnnotationPlan {
         self.guides.draw(backend)?;
         if let Some(extras) = &self.extras {
             extras.draw(backend)?;
+        }
+        if let Some(authored) = &self.authored {
+            authored.draw(backend)?;
         }
         if let Some(explanation) = &self.explanation {
             explanation.draw(backend)?;

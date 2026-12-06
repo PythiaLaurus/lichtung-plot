@@ -409,6 +409,58 @@ pub(crate) fn curvilinear_functions(
     Ok((coords, roots))
 }
 
+pub(crate) fn custom_element_function(
+    py: Python<'_>,
+    build: &Bound<'_, PyAny>,
+) -> PyResult<(core::elements::CustomElementCallback, CallbackRoots)> {
+    let (target, roots) = gc::holder(py, build)?;
+    let cb = core::elements::CustomElementCallback::new(move |ctx| {
+        invoke(
+            &target,
+            CallbackKind::CustomElement,
+            CallbackSite::custom_element(ctx.scope),
+            |py, callable| {
+                let py_ctx = Py::new(
+                    py,
+                    crate::values::elements::PyCustomElementContext {
+                        native: ctx.clone(),
+                    },
+                )?;
+                let res = callable.call1((py_ctx,))?;
+                if res.is_none() {
+                    return Ok(Vec::new());
+                }
+                if let Ok(el) = res.extract::<PyRef<'_, crate::values::elements::PyElement>>() {
+                    let (native, _) = el.snapshot(py)?;
+                    if native.has_custom_callback() {
+                        return Err(PyTypeError::new_err(
+                            "Element.custom callback may not return nested Element.custom elements",
+                        ));
+                    }
+                    return Ok(vec![native]);
+                }
+                let mut out = Vec::new();
+                for item in res.try_iter().map_err(|_| {
+                    PyTypeError::new_err(
+                        "Element.custom build callback must return Element, sequence of Element, or None",
+                    )
+                })? {
+                    let el = item?.extract::<PyRef<'_, crate::values::elements::PyElement>>()?;
+                    let (native, _) = el.snapshot(py)?;
+                    if native.has_custom_callback() {
+                        return Err(PyTypeError::new_err(
+                            "Element.custom callback may not return nested Element.custom elements",
+                        ));
+                    }
+                    out.push(native);
+                }
+                Ok(out)
+            },
+        )
+    });
+    Ok((cb, roots))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
     context::register(module)

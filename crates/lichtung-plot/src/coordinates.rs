@@ -2,6 +2,7 @@
 
 pub(crate) mod scale;
 pub(crate) mod secondary;
+pub(crate) mod space;
 pub(crate) mod time;
 pub(crate) mod transform;
 
@@ -15,6 +16,7 @@ pub use scale::{Aspect, AxisInterval, AxisScale, MinorTicks, ScaleFunction};
 pub use secondary::{
     AxisOptions, AxisSide, SecondaryAxis, SecondaryAxisKind, TransformFunction, UnitTransform,
 };
+pub use space::{Affine2D, CoordSpace, DataClip, Transform2D};
 pub use time::{
     AxisBound, AxisTickPolicy, AxisValue, AxisWindow, CalendarUnit, TimeFormat, TimeTickContext,
     TimeTickPositions, TimeTicks,

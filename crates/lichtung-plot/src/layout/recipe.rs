@@ -485,6 +485,12 @@ const POINT_AXES: &[grammar::Field] = &[
     grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
+const POINT_PROJECT: &[grammar::Field] = &[
+    grammar::custom("project", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::optional::<PanelPath>("panel"),
+    grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+];
+
 impl Codec for PlacePoint {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::one_of([
@@ -492,6 +498,7 @@ impl Codec for PlacePoint {
             grammar::record(ctx, POINT_XY),
             grammar::record(ctx, POINT_ON),
             grammar::record(ctx, POINT_AXES),
+            grammar::record(ctx, POINT_PROJECT),
         ])
     }
 
@@ -510,6 +517,12 @@ impl Codec for PlacePoint {
                 fields.insert("x", x.encode());
                 fields.insert("y", y.encode());
             }
+            PointTarget::Project { point, panel } => {
+                fields.insert("project", array(&[point.0, point.1]));
+                if let Some(p) = panel {
+                    fields.insert("panel", p.encode());
+                }
+            }
         }
         if self.offset != (0., 0.) {
             fields.insert("offset", array(&[self.offset.0, self.offset.1]));
@@ -522,7 +535,10 @@ impl Codec for PlacePoint {
             let [x, y] = exact_pair(item)?;
             return Self::xy(x, y);
         }
-        let fields = table(item, &["xy", "on", "anchor", "x", "y", "offset"])?;
+        let fields = table(
+            item,
+            &["xy", "on", "anchor", "x", "y", "project", "panel", "offset"],
+        )?;
         let point = if let Some(xy) = fields.get("xy") {
             grammar::record_fields(item, POINT_XY)?;
             let [x, y] = exact_pair(xy)?;
@@ -533,6 +549,14 @@ impl Codec for PlacePoint {
                 RectRef::decode(reference, None)?,
                 field(fields, "anchor", Some(Anchor::TopLeft))?,
             )
+        } else if let Some(proj) = fields.get("project") {
+            grammar::record_fields(item, POINT_PROJECT)?;
+            let [x, y] = exact_pair(proj)?;
+            let mut p = Self::project((x, y))?;
+            if let Some(panel) = field::<Option<PanelPath>>(fields, "panel", Some(None))? {
+                p = p.panel(panel)?;
+            }
+            p
         } else {
             grammar::record_fields(item, POINT_AXES)?;
             Self::axes(field(fields, "x", None)?, field(fields, "y", None)?)?

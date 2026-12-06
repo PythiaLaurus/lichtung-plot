@@ -81,7 +81,11 @@ reference!(
     "lichtung_plot.data",
     ComponentPathPart
 );
-record!(PyLayer, "Layer", "lichtung_plot", Layer);
+#[pyclass(name = "Layer", module = "lichtung_plot", weakref)]
+pub(crate) struct PyLayer {
+    native: Option<Layer>,
+    roots: crate::callbacks::CallbackRoots,
+}
 record!(
     PyDataRoleInfo,
     "DataRoleInfo",
@@ -596,9 +600,30 @@ pub(crate) fn roles_tuple<'py>(
 }
 
 impl PyLayer {
+    fn cleared() -> PyErr {
+        pyo3::exceptions::PyRuntimeError::new_err(
+            "this Layer has been cleared by garbage collection",
+        )
+    }
+
+    pub(crate) fn snapshot_parts(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(Layer, crate::callbacks::CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(Self::cleared)?;
+        crate::callbacks::ensure_live(py, &self.roots)?;
+        Ok((
+            native.clone(),
+            crate::callbacks::clone_roots(py, &self.roots)?,
+        ))
+    }
+
     pub(crate) fn snapshot(snapshot: ElementSnapshot) -> PyResult<Self> {
         match snapshot {
-            ElementSnapshot::Layer(native) => Ok(Self { native }),
+            ElementSnapshot::Layer(native) => Ok(Self {
+                native: Some(native),
+                roots: Vec::new(),
+            }),
             _ => Err(PyTypeError::new_err(
                 "unsupported native declaration snapshot",
             )),
@@ -607,23 +632,291 @@ impl PyLayer {
 
     pub(crate) fn read(&self, selector: DataSelector) -> PyResult<PyDataValue> {
         self.native
+            .as_ref()
+            .ok_or_else(Self::cleared)?
             .values(selector)
             .map(|native| PyDataValue { native })
             .map_err(crate::native_error)
     }
 }
 
+fn collect_elements(
+    py: Python<'_>,
+    elements: &Bound<'_, PyAny>,
+) -> PyResult<(Vec<lichtung_plot::Element>, crate::callbacks::CallbackRoots)> {
+    use crate::values::elements::PyElement;
+    if let Ok(single) = elements.extract::<PyRef<'_, PyElement>>() {
+        let (native, roots) = single.snapshot(py)?;
+        return Ok((vec![native], roots));
+    }
+    let mut out = Vec::new();
+    let mut roots = Vec::new();
+    for item in elements.try_iter()? {
+        let el = item?.extract::<PyRef<'_, PyElement>>()?;
+        let (native, child_roots) = el.snapshot(py)?;
+        out.push(native);
+        roots.extend(child_roots);
+    }
+    Ok((out, roots))
+}
+
 #[pymethods]
 impl PyLayer {
-    #[getter]
-    fn reference(&self) -> PyElementRef {
-        PyElementRef {
-            native: self.native.reference().clone(),
+    #[new]
+    #[allow(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "complete DF16 Layer constructor keywords"
+    )]
+    #[pyo3(signature = (
+        elements,
+        *,
+        data=None,
+        x=None,
+        y=None,
+        hue=None,
+        group=None,
+        source_rows=None,
+        x0=None,
+        y0=None,
+        x1=None,
+        y1=None,
+        lower=None,
+        upper=None,
+        text=None,
+        cx=None,
+        cy=None,
+        radius=None,
+        start=None,
+        stop=None,
+        sweep=None,
+        angle_unit="degree",
+        name=None,
+        clip=None,
+        transform=None,
+        x_axis=None,
+        y_axis=None,
+        include_in_domain=true,
+        visible=true,
+    ))]
+    fn new(
+        py: Python<'_>,
+        elements: &Bound<'_, PyAny>,
+        data: Option<&Bound<'_, PyAny>>,
+        x: Option<&Bound<'_, PyAny>>,
+        y: Option<&Bound<'_, PyAny>>,
+        hue: Option<&Bound<'_, PyAny>>,
+        group: Option<&Bound<'_, PyAny>>,
+        source_rows: Option<&Bound<'_, PyAny>>,
+        x0: Option<&Bound<'_, PyAny>>,
+        y0: Option<&Bound<'_, PyAny>>,
+        x1: Option<&Bound<'_, PyAny>>,
+        y1: Option<&Bound<'_, PyAny>>,
+        lower: Option<&Bound<'_, PyAny>>,
+        upper: Option<&Bound<'_, PyAny>>,
+        text: Option<&Bound<'_, PyAny>>,
+        cx: Option<&Bound<'_, PyAny>>,
+        cy: Option<&Bound<'_, PyAny>>,
+        radius: Option<&Bound<'_, PyAny>>,
+        start: Option<&Bound<'_, PyAny>>,
+        stop: Option<&Bound<'_, PyAny>>,
+        sweep: Option<&Bound<'_, PyAny>>,
+        angle_unit: &str,
+        name: Option<String>,
+        clip: Option<&Bound<'_, PyAny>>,
+        transform: Option<&Bound<'_, PyAny>>,
+        x_axis: Option<&Bound<'_, PyAny>>,
+        y_axis: Option<&Bound<'_, PyAny>>,
+        include_in_domain: bool,
+        visible: bool,
+    ) -> PyResult<Self> {
+        use crate::values::elements::{
+            bind_layer_axis, bind_layer_category, bind_layer_numeric, bind_layer_source_rows,
+            extract_clip, extract_transform,
+        };
+        use crate::values::numeric::coords::extract_axis_ref;
+
+        let (els, roots) = collect_elements(py, elements)?;
+        let mut layer = Layer::new(els);
+        if let Some(n) = name {
+            layer = layer.name(n).map_err(crate::native_error)?;
         }
+        if let Some(v) = x {
+            layer = layer
+                .x(bind_layer_axis(data, v, "x")?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = y {
+            layer = layer
+                .y(bind_layer_axis(data, v, "y")?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = hue {
+            layer = layer
+                .hue(bind_layer_category(data, v, "hue")?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = group {
+            layer = layer
+                .group(bind_layer_category(data, v, "group")?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = source_rows {
+            layer = layer
+                .source_rows(bind_layer_source_rows(data, v, "source_rows")?)
+                .map_err(crate::native_error)?;
+        }
+        if x0.is_some() || y0.is_some() || x1.is_some() || y1.is_some() {
+            let (Some(sx0), Some(sy0), Some(sx1), Some(sy1)) = (x0, y0, x1, y1) else {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Layer endpoints require all four of x0, y0, x1, y1",
+                ));
+            };
+            layer = layer
+                .endpoints(
+                    bind_layer_axis(data, sx0, "x0")?,
+                    bind_layer_axis(data, sy0, "y0")?,
+                    bind_layer_axis(data, sx1, "x1")?,
+                    bind_layer_axis(data, sy1, "y1")?,
+                )
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = lower {
+            layer = layer
+                .lower(bind_layer_numeric(data, v, "lower")?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = upper {
+            layer = layer
+                .upper(bind_layer_numeric(data, v, "upper")?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(v) = text {
+            layer = layer
+                .text(bind_layer_category(data, v, "text")?)
+                .map_err(crate::native_error)?;
+        }
+        if cx.is_some()
+            || cy.is_some()
+            || radius.is_some()
+            || start.is_some()
+            || stop.is_some()
+            || sweep.is_some()
+        {
+            let (Some(acx), Some(acy), Some(ar), Some(ast)) = (cx, cy, radius, start) else {
+                return Err(pyo3::exceptions::PyValueError::new_err(
+                    "Layer arc columns require cx, cy, radius, start, and exactly one of stop or sweep",
+                ));
+            };
+            let unit = lichtung_plot::elements::AngleUnit::parse_str(angle_unit)
+                .map_err(crate::native_error)?;
+            match (stop, sweep) {
+                (Some(aen), None) => {
+                    layer = layer
+                        .arc_stop(
+                            bind_layer_axis(data, acx, "cx")?,
+                            bind_layer_axis(data, acy, "cy")?,
+                            bind_layer_numeric(data, ar, "radius")?,
+                            bind_layer_numeric(data, ast, "start")?,
+                            bind_layer_numeric(data, aen, "stop")?,
+                            unit,
+                        )
+                        .map_err(crate::native_error)?;
+                }
+                (None, Some(asw)) => {
+                    layer = layer
+                        .arc_sweep(
+                            bind_layer_axis(data, acx, "cx")?,
+                            bind_layer_axis(data, acy, "cy")?,
+                            bind_layer_numeric(data, ar, "radius")?,
+                            bind_layer_numeric(data, ast, "start")?,
+                            bind_layer_numeric(data, asw, "sweep")?,
+                            unit,
+                        )
+                        .map_err(crate::native_error)?;
+                }
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err(
+                        "Layer arc columns require exactly one of stop= or sweep=",
+                    ));
+                }
+            }
+        }
+        if let Some(c) = clip {
+            layer = layer.clip(extract_clip(c)?).map_err(crate::native_error)?;
+        }
+        if let Some(t) = transform {
+            layer = layer
+                .transform(extract_transform(t)?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(ax) = x_axis {
+            layer = layer
+                .x_axis(extract_axis_ref(ax)?)
+                .map_err(crate::native_error)?;
+        }
+        if let Some(ay) = y_axis {
+            layer = layer
+                .y_axis(extract_axis_ref(ay)?)
+                .map_err(crate::native_error)?;
+        }
+        if !include_in_domain {
+            layer = layer
+                .include_in_domain(false)
+                .map_err(crate::native_error)?;
+        }
+        if !visible {
+            layer = layer.visible(false).map_err(crate::native_error)?;
+        }
+        Ok(Self {
+            native: Some(layer),
+            roots,
+        })
+    }
+
+    fn copy(&self, py: Python<'_>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot_parts(py)?;
+        Ok(Self {
+            native: Some(native),
+            roots,
+        })
+    }
+
+    fn set_elements(&mut self, py: Python<'_>, elements: &Bound<'_, PyAny>) -> PyResult<()> {
+        let native = self.native.as_ref().ok_or_else(Self::cleared)?.clone();
+        let (els, new_roots) = collect_elements(py, elements)?;
+        let updated = native.set_elements(els).map_err(crate::native_error)?;
+        self.native = Some(updated);
+        self.roots = new_roots;
+        Ok(())
+    }
+
+    #[getter]
+    fn get_name(&self) -> PyResult<Option<String>> {
+        Ok(self
+            .native
+            .as_ref()
+            .ok_or_else(Self::cleared)?
+            .get_name()
+            .map(str::to_owned))
+    }
+
+    #[getter]
+    fn reference(&self) -> PyResult<PyElementRef> {
+        Ok(PyElementRef {
+            native: self
+                .native
+                .as_ref()
+                .ok_or_else(Self::cleared)?
+                .reference()
+                .clone(),
+        })
     }
 
     fn get_significance<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
         self.native
+            .as_ref()
+            .ok_or_else(Self::cleared)?
             .get_significance()
             .map(|annotations| {
                 PyTuple::new(
@@ -642,7 +935,11 @@ impl PyLayer {
         py: Python<'py>,
         role: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'py, PyTuple>> {
-        roles_tuple(py, self.native.data_roles(), role)
+        roles_tuple(
+            py,
+            self.native.as_ref().ok_or_else(Self::cleared)?.data_roles(),
+            role,
+        )
     }
 
     fn values(&self, value: &Bound<'_, PyAny>) -> PyResult<PyDataValue> {
@@ -659,6 +956,22 @@ impl PyLayer {
     }
     fn axis(&self, value: &Bound<'_, PyAny>) -> PyResult<PyAxisValues> {
         self.values(value)?.axis()
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.native = None;
+        self.roots.clear();
     }
 }
 

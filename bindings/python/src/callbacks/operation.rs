@@ -32,6 +32,7 @@ pub(super) enum CallbackKind {
     TimeTick,
     Scale,
     Coordinate,
+    CustomElement,
 }
 
 pub(super) struct CallbackSite(String);
@@ -74,6 +75,10 @@ impl CallbackSite {
 
     pub(super) fn coordinate(direction: &'static str) -> Self {
         Self(format!("custom coordinate {direction}"))
+    }
+
+    pub(super) fn custom_element(scope: core::elements::CustomElementScope) -> Self {
+        Self(format!("Element.custom(per={:?})", scope.as_str()))
     }
 }
 

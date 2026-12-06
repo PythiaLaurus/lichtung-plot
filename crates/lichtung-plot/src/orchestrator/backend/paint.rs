@@ -239,6 +239,34 @@ fn batch_geometry(calls: &[PlannedCall], viewport: Rect) -> Result<(InkExtent, V
                 crate::data::source::reserve_source(&mut stack, 1)?;
                 stack.push(effective);
             }
+            PlannedCall::BeginPathClip { svg_d, .. } => {
+                let prior = stack.last().copied().flatten();
+                let effective = if let Some(prior_rect) = prior {
+                    kurbo::BezPath::from_svg(svg_d)
+                        .ok()
+                        .map_or(Some(prior_rect), |bp| {
+                            use kurbo::Shape as _;
+                            let bb = bp.bounding_box();
+                            let w = (bb.x1 - bb.x0).max(0.0);
+                            let h = (bb.y1 - bb.y0).max(0.0);
+                            if w == 0.0 || h == 0.0 {
+                                None
+                            } else {
+                                Rect::new(bb.x0, bb.y0, w, h)
+                                    .ok()
+                                    .and_then(|r| prior_rect.intersection(r))
+                            }
+                        })
+                } else {
+                    None
+                };
+                if let Some(r) = effective {
+                    crate::data::source::reserve_source(&mut clips, 1)?;
+                    clips.push(r);
+                }
+                crate::data::source::reserve_source(&mut stack, 1)?;
+                stack.push(effective);
+            }
             PlannedCall::EndClip => {
                 stack.pop();
             }

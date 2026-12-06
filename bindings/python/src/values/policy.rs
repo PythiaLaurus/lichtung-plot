@@ -394,6 +394,10 @@ pub(crate) fn line_pattern(value: &str) -> PyResult<core::style::LinePattern> {
     }
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "matches theme/paint.rs choice! macro getter signature"
+)]
 pub(crate) fn line_pattern_name(value: core::style::LinePattern) -> PyResult<&'static str> {
     Ok(match value {
         core::style::LinePattern::Solid => "solid",
@@ -414,6 +418,10 @@ pub(crate) fn point_shape(value: &str) -> PyResult<core::style::PointShape> {
     }
 }
 
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "matches theme/paint.rs choice! macro getter signature"
+)]
 pub(crate) fn point_shape_name(value: core::style::PointShape) -> PyResult<&'static str> {
     Ok(match value {
         core::style::PointShape::Circle => "circle",
@@ -456,12 +464,12 @@ impl PyInteractionStyle {
 
     #[getter]
     fn point_shape(&self) -> PyResult<&'static str> {
-        point_shape_name(self.native.get_point_shape())
+        point_shape_name(self.native.get_point_shape().clone())
     }
 
     #[getter]
     fn line_pattern(&self) -> PyResult<&'static str> {
-        line_pattern_name(self.native.get_line_pattern())
+        line_pattern_name(self.native.get_line_pattern().clone())
     }
 
     #[pyo3(signature = (*, group = omitted(), point_shape = omitted(), line_pattern = omitted()),

@@ -18,7 +18,7 @@ macro_rules! all_families {
             [Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory,
              LinePath, Interaction, Coefficient, Forest, Dumbbell, Heatmap, Bar,
              HorizontalBar, StackedBar, StackedHorizontalBar, Boxplot, Violin,
-             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall]
+             Raincloud, Regression, Marginal, Matrix, Beeswarm, Waterfall, Drawing]
             $($args)*
         }
     };

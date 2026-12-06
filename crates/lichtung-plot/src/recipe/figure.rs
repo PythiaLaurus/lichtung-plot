@@ -224,4 +224,5 @@ families! {
     Heatmap=>"heatmap", Bar=>"bar", HorizontalBar=>"horizontal_bar", StackedBar=>"stacked_bar",
     StackedHorizontalBar=>"stacked_horizontal_bar", Boxplot=>"boxplot", Violin=>"violin", Raincloud=>"raincloud",
     Regression=>"regression", Marginal=>"marginal", Matrix=>"matrix", Beeswarm=>"beeswarm", Waterfall=>"waterfall",
+    Drawing=>"drawing",
 }

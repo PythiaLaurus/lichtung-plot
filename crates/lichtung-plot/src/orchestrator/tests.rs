@@ -190,7 +190,7 @@ impl Backend for RecordingBackend {
             LineStyle {
                 color: style.color,
                 width: style.width.value() as f32,
-                pattern: style.pattern,
+                pattern: style.pattern.clone(),
             },
             self.active_clips,
         ));

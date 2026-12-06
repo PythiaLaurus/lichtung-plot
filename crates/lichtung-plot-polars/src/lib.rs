@@ -41,10 +41,12 @@ pub use frontend::{
     Raincloud, Regression, Scatter, StackedBar, StackedHorizontalBar, Trajectory, Violin,
     Waterfall,
 };
+pub use layers::LayerAdapter;
 pub use lichtung_plot::{
     composition, coordinates, data, errors, formatting, guides, kind, layout, operation, output,
     plots, recipe, scales, stats, style, text, theme, BooleanValues, Canvas, CategoryValues, Color,
-    Error, Layer, NumericFormat, NumericValues, Output, Plot, Result, Text, Theme,
+    Drawing, Element, Error, Layer, NumericFormat, NumericValues, Output, Plot, Result, Text,
+    Theme,
 };
 
 #[cfg(test)]

@@ -1,0 +1,2640 @@
+//! Native vector geometry, paint, compositing, path effects, transforms, and elements (`01`/`03`/`03a`/`04`/`27bk`/`27cb`).
+
+use lichtung_plot as core;
+use lichtung_plot::{
+    coordinates::{Affine2D, DataClip, Transform2D},
+    data::{AxisValues, SourceRows},
+    elements::{
+        AngleUnit, ArcEnd, CurveShape, CustomElementContext, CustomElementScope, Element,
+        Geometry2D, GuideRangeEffect, ImageOrigin, ImageSampling, InterpolationStage, LineSpace,
+        MultiPolygon, Path2D, PixelData, Polygon,
+    },
+    layout::Rect,
+    style::{
+        ArrowEnds, ArrowHead, ArrowStyle, BlendMode, ColorStop, DashUnit, FillRule, Isolation,
+        LineCap, LineJoin, LinePattern, Paint, PaintSpace, PathEffect, PointShape, SpreadMode,
+        Stroke, StrokeSpace, StyleOverride,
+    },
+    CategoryValues, NumericValues,
+};
+use pyo3::{
+    exceptions::{PyRuntimeError, PyTypeError, PyValueError},
+    prelude::*,
+    types::{PyBool, PyFloat, PyInt, PyString, PyTuple},
+    PyTraverseError, PyVisit,
+};
+
+use super::composition::PyImageAsset;
+use super::data::{
+    access::PyAxisValues, key_object, PyCategoryValues, PyDateValues, PyDurationValues,
+    PyNumericValues, PyTimeValues,
+};
+use super::layout_report::{PyInkExtent, PyRect};
+use super::numeric::coords::extract_axis_ref;
+use super::placement::parse_anchor;
+use super::policy::PyContinuousColorScale;
+use super::theme::{PyColor, PyOpaqueColor};
+use super::PyText;
+use crate::callbacks::{self, CallbackRoots};
+use crate::input::numeric_argument;
+use crate::native_error;
+
+const ELEMENTS: &str = "lichtung_plot.elements";
+const STYLE: &str = "lichtung_plot.style";
+const COORDS: &str = "lichtung_plot.coordinates";
+
+fn cleared_element() -> PyErr {
+    PyRuntimeError::new_err("this Element has been cleared by garbage collection")
+}
+
+fn extract_pair(value: &Bound<'_, PyAny>, label: &str) -> PyResult<(f64, f64)> {
+    let items: Vec<Bound<'_, PyAny>> = value
+        .try_iter()
+        .map_err(|_| PyTypeError::new_err(format!("{label} must be a 2-element coordinate pair")))?
+        .collect::<PyResult<_>>()?;
+    if items.len() != 2 {
+        return Err(PyValueError::new_err(format!(
+            "{label} requires exactly two coordinates; got {}",
+            items.len()
+        )));
+    }
+    Ok((numeric_argument(&items[0])?, numeric_argument(&items[1])?))
+}
+
+fn extract_points(value: &Bound<'_, PyAny>, label: &str) -> PyResult<Vec<(f64, f64)>> {
+    if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!("{label} must not be str")));
+    }
+    value
+        .try_iter()
+        .map_err(|_| PyTypeError::new_err(format!("{label} must be an iterable of (x, y) pairs")))?
+        .map(|item| extract_pair(&item?, label))
+        .collect()
+}
+
+fn extract_f64_vec(value: &Bound<'_, PyAny>, label: &str) -> PyResult<Vec<f64>> {
+    if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!("{label} must not be str")));
+    }
+    value
+        .try_iter()
+        .map_err(|_| PyTypeError::new_err(format!("{label} must be an iterable of numbers")))?
+        .map(|item| numeric_argument::<f64>(&item?))
+        .collect()
+}
+
+fn extract_arc_end(stop: Option<f64>, sweep: Option<f64>) -> PyResult<ArcEnd> {
+    match (stop, sweep) {
+        (Some(v), None) => Ok(ArcEnd::stop(v)),
+        (None, Some(v)) => Ok(ArcEnd::sweep(v)),
+        (Some(_), Some(_)) => Err(PyValueError::new_err(
+            "arc requires exactly one of stop= or sweep=, not both",
+        )),
+        (None, None) => Err(PyValueError::new_err("arc requires either stop= or sweep=")),
+    }
+}
+
+fn extract_color(value: &Bound<'_, PyAny>) -> PyResult<core::Color> {
+    if let Ok(c) = value.extract::<PyRef<'_, PyColor>>() {
+        return Ok(c.native);
+    }
+    if let Ok(c) = value.extract::<PyRef<'_, PyOpaqueColor>>() {
+        return Ok(c.native.into());
+    }
+    Err(PyTypeError::new_err("expected Color or OpaqueColor"))
+}
+
+pub(crate) fn extract_paint(value: &Bound<'_, PyAny>) -> PyResult<Paint> {
+    if let Ok(p) = value.extract::<PyRef<'_, PyPaint>>() {
+        return Ok(p.native.clone());
+    }
+    if let Ok(c) = extract_color(value) {
+        return Ok(Paint::Solid(c));
+    }
+    Err(PyTypeError::new_err(
+        "expected Paint, Color, or OpaqueColor",
+    ))
+}
+
+pub(crate) fn extract_line_pattern(value: &Bound<'_, PyAny>) -> PyResult<LinePattern> {
+    if let Ok(p) = value.extract::<PyRef<'_, PyLinePattern>>() {
+        return Ok(p.native.clone());
+    }
+    if let Ok(name) = value.extract::<&str>() {
+        return super::policy::line_pattern(name);
+    }
+    Err(PyTypeError::new_err(
+        "pattern must be a LinePattern or 'solid', 'short_dash', 'medium_dash', or 'dashed'",
+    ))
+}
+
+pub(crate) fn extract_point_shape(value: &Bound<'_, PyAny>) -> PyResult<PointShape> {
+    if let Ok(s) = value.extract::<PyRef<'_, PyPointShape>>() {
+        return Ok(s.native.clone());
+    }
+    if let Ok(name) = value.extract::<&str>() {
+        return super::policy::point_shape(name);
+    }
+    Err(PyTypeError::new_err(
+        "point shape must be a PointShape or 'circle' or 'triangle_up'",
+    ))
+}
+
+pub(crate) fn extract_transform(value: &Bound<'_, PyAny>) -> PyResult<Transform2D> {
+    if let Ok(t) = value.extract::<PyRef<'_, PyTransform2D>>() {
+        return Ok(t.native.clone());
+    }
+    if let Ok(name) = value.extract::<&str>() {
+        return Transform2D::from_name(name).map_err(native_error);
+    }
+    Err(PyTypeError::new_err(
+        "transform must be a Transform2D or one of 'data', 'panel', 'figure', 'panel_px', 'figure_px', 'local'",
+    ))
+}
+
+pub(crate) fn extract_clip(value: &Bound<'_, PyAny>) -> PyResult<DataClip> {
+    if let Ok(c) = value.extract::<PyRef<'_, PyDataClip>>() {
+        return Ok(c.native.clone());
+    }
+    if let Ok(name) = value.extract::<&str>() {
+        return match name {
+            "panel" => Ok(DataClip::Panel),
+            "visible" => Ok(DataClip::Visible),
+            other => Err(PyValueError::new_err(format!(
+                "clip string must be 'panel' or 'visible'; got {other:?}"
+            ))),
+        };
+    }
+    Err(PyTypeError::new_err(
+        "clip must be a DataClip, 'panel', or 'visible'",
+    ))
+}
+
+pub(crate) fn extract_geometry(value: &Bound<'_, PyAny>) -> PyResult<Geometry2D> {
+    if let Ok(g) = value.extract::<PyRef<'_, PyGeometry2D>>() {
+        return Ok(g.native.clone());
+    }
+    if let Ok(p) = value.extract::<PyRef<'_, PyPolygon>>() {
+        return Ok(Geometry2D::Polygon(p.native.clone()));
+    }
+    if let Ok(mp) = value.extract::<PyRef<'_, PyMultiPolygon>>() {
+        return Ok(Geometry2D::MultiPolygon(mp.native.clone()));
+    }
+    if let Ok(path) = value.extract::<PyRef<'_, PyPath2D>>() {
+        return Ok(Geometry2D::Path(path.native.clone()));
+    }
+    Err(PyTypeError::new_err(
+        "expected Path2D, Polygon, MultiPolygon, or Geometry2D",
+    ))
+}
+
+fn extract_fill_override(value: &Bound<'_, PyAny>) -> PyResult<StyleOverride<Paint>> {
+    if value.is_none() {
+        return Ok(StyleOverride::Inherited);
+    }
+    if let Ok(b) = value.cast::<PyBool>() {
+        return if b.is_true() {
+            Err(PyValueError::new_err(
+                "fill accepts Paint, Color, False (disable), or None (inherit)",
+            ))
+        } else {
+            Ok(StyleOverride::Disabled)
+        };
+    }
+    Ok(StyleOverride::Set(extract_paint(value)?))
+}
+
+pub(crate) fn extract_stroke_override(value: &Bound<'_, PyAny>) -> PyResult<StyleOverride<Stroke>> {
+    if value.is_none() {
+        return Ok(StyleOverride::Inherited);
+    }
+    if let Ok(b) = value.cast::<PyBool>() {
+        return if b.is_true() {
+            Err(PyValueError::new_err(
+                "stroke accepts Stroke, False (disable), or None (inherit)",
+            ))
+        } else {
+            Ok(StyleOverride::Disabled)
+        };
+    }
+    let st = value.extract::<PyRef<'_, PyStroke>>()?;
+    Ok(StyleOverride::Set(st.native.clone()))
+}
+
+fn parse_line_space(value: &str) -> PyResult<LineSpace> {
+    match value {
+        "data" => Ok(LineSpace::Data),
+        "projected" => Ok(LineSpace::Projected),
+        other => Err(PyValueError::new_err(format!(
+            "line space must be 'data' or 'projected'; got {other:?}"
+        ))),
+    }
+}
+
+fn extract_text(value: &Bound<'_, PyAny>) -> PyResult<core::Text> {
+    if let Ok(t) = value.extract::<PyRef<'_, PyText>>() {
+        return Ok(t.native.clone());
+    }
+    if let Ok(s) = value.extract::<String>() {
+        return Ok(core::Text::new(s));
+    }
+    Err(PyTypeError::new_err("text must be str or Text"))
+}
+
+fn resolve_column<'py>(
+    data: Option<&Bound<'py, PyAny>>,
+    spec: &Bound<'py, PyAny>,
+    role: &str,
+) -> PyResult<(String, Bound<'py, PyAny>)> {
+    if let Some(table) = data {
+        if let Ok(col_name) = spec.extract::<String>() {
+            let column = table.get_item(&col_name)?;
+            return Ok((col_name, column));
+        }
+    }
+    Ok((role.to_owned(), spec.clone()))
+}
+
+fn iter_items<'py>(value: &Bound<'py, PyAny>, role: &str) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(format!(
+            "{role} requires column values (pass data=... to select a column by name)"
+        )));
+    }
+    if value.hasattr("to_list")? {
+        let converted = value.call_method0("to_list")?;
+        return converted.try_iter()?.collect::<PyResult<Vec<_>>>();
+    }
+    if value.hasattr("tolist")? {
+        let converted = value.call_method0("tolist")?;
+        return converted.try_iter()?.collect::<PyResult<Vec<_>>>();
+    }
+    value
+        .try_iter()
+        .map_err(|_| PyTypeError::new_err(format!("{role} must be a sequence or series")))?
+        .collect()
+}
+
+pub(crate) fn bind_layer_numeric(
+    data: Option<&Bound<'_, PyAny>>,
+    spec: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<NumericValues> {
+    if let Ok(v) = spec.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(v.native.clone());
+    }
+    let (name, col) = resolve_column(data, spec, role)?;
+    if let Ok(v) = col.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(v.native.clone());
+    }
+    let items = iter_items(&col, role)?;
+    let mut vals = Vec::with_capacity(items.len());
+    for (idx, it) in items.iter().enumerate() {
+        if it.is_none() {
+            vals.push(None);
+            continue;
+        }
+        if it.is_instance_of::<PyBool>()
+            || !(it.is_instance_of::<PyInt>() || it.is_instance_of::<PyFloat>())
+        {
+            return Err(PyTypeError::new_err(format!(
+                "{role}[{idx}] must be int, float, or None; bool is not numeric"
+            )));
+        }
+        let f: f64 = it.extract()?;
+        vals.push(if f.is_nan() { None } else { Some(f) });
+    }
+    Ok(NumericValues::nullable(name, vals))
+}
+
+pub(crate) fn bind_layer_category(
+    data: Option<&Bound<'_, PyAny>>,
+    spec: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<CategoryValues> {
+    if let Ok(v) = spec.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(v.native.clone());
+    }
+    let (name, col) = resolve_column(data, spec, role)?;
+    if let Ok(v) = col.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(v.native.clone());
+    }
+    let items = iter_items(&col, role)?;
+    let mut vals = Vec::with_capacity(items.len());
+    for (idx, it) in items.iter().enumerate() {
+        if it.is_none() {
+            vals.push(None);
+        } else {
+            vals.push(Some(it.extract::<String>().map_err(|_| {
+                PyTypeError::new_err(format!("{role}[{idx}] must be str or None"))
+            })?));
+        }
+    }
+    CategoryValues::nullable(name, vals).map_err(native_error)
+}
+
+pub(crate) fn bind_layer_axis(
+    data: Option<&Bound<'_, PyAny>>,
+    spec: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<AxisValues> {
+    if let Ok(v) = spec.extract::<PyRef<'_, PyAxisValues>>() {
+        return Ok(v.native.clone());
+    }
+    if let Ok(v) = spec.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(AxisValues::Numeric(v.native.clone()));
+    }
+    if let Ok(v) = spec.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(AxisValues::Category(v.native.clone()));
+    }
+    if let Ok(v) = spec.extract::<PyRef<'_, PyDateValues>>() {
+        return Ok(AxisValues::Date(v.native.clone()));
+    }
+    if let Ok(v) = spec.extract::<PyRef<'_, PyTimeValues>>() {
+        return Ok(AxisValues::Instant(v.native.clone()));
+    }
+    if let Ok(v) = spec.extract::<PyRef<'_, PyDurationValues>>() {
+        return Ok(AxisValues::Duration(v.native.clone()));
+    }
+    let (name, col) = resolve_column(data, spec, role)?;
+    if let Ok(v) = col.extract::<PyRef<'_, PyAxisValues>>() {
+        return Ok(v.native.clone());
+    }
+    if let Ok(v) = col.extract::<PyRef<'_, PyNumericValues>>() {
+        return Ok(AxisValues::Numeric(v.native.clone()));
+    }
+    if let Ok(v) = col.extract::<PyRef<'_, PyCategoryValues>>() {
+        return Ok(AxisValues::Category(v.native.clone()));
+    }
+    if let Ok(v) = col.extract::<PyRef<'_, PyDateValues>>() {
+        return Ok(AxisValues::Date(v.native.clone()));
+    }
+    if let Ok(v) = col.extract::<PyRef<'_, PyTimeValues>>() {
+        return Ok(AxisValues::Instant(v.native.clone()));
+    }
+    if let Ok(v) = col.extract::<PyRef<'_, PyDurationValues>>() {
+        return Ok(AxisValues::Duration(v.native.clone()));
+    }
+    let items = iter_items(&col, role)?;
+    let first_non_none = items.iter().find(|it| !it.is_none());
+    if let Some(sample) = first_non_none {
+        if sample.is_instance_of::<PyString>() {
+            let mut vals = Vec::with_capacity(items.len());
+            for (idx, it) in items.iter().enumerate() {
+                if it.is_none() {
+                    vals.push(None);
+                } else {
+                    vals.push(Some(it.extract::<String>().map_err(|_| {
+                        PyTypeError::new_err(format!("{role}[{idx}] must be str or None"))
+                    })?));
+                }
+            }
+            return CategoryValues::nullable(name, vals)
+                .map(AxisValues::Category)
+                .map_err(native_error);
+        }
+    }
+    let mut vals = Vec::with_capacity(items.len());
+    for (idx, it) in items.iter().enumerate() {
+        if it.is_none() {
+            vals.push(None);
+            continue;
+        }
+        if it.is_instance_of::<PyBool>()
+            || !(it.is_instance_of::<PyInt>() || it.is_instance_of::<PyFloat>())
+        {
+            return Err(PyTypeError::new_err(format!(
+                "{role}[{idx}] must be int, float, str, or None"
+            )));
+        }
+        let f: f64 = it.extract()?;
+        vals.push(if f.is_nan() { None } else { Some(f) });
+    }
+    Ok(AxisValues::Numeric(NumericValues::nullable(name, vals)))
+}
+
+pub(crate) fn bind_layer_source_rows(
+    data: Option<&Bound<'_, PyAny>>,
+    spec: &Bound<'_, PyAny>,
+    role: &str,
+) -> PyResult<SourceRows> {
+    let (_name, col) = resolve_column(data, spec, role)?;
+    let items = iter_items(&col, role)?;
+    let mut rows = Vec::with_capacity(items.len());
+    for (idx, it) in items.iter().enumerate() {
+        if it.is_instance_of::<PyBool>() || !it.is_instance_of::<PyInt>() {
+            return Err(PyTypeError::new_err(format!(
+                "{role}[{idx}] must be a non-negative integer row identity"
+            )));
+        }
+        let v: isize = it.extract()?;
+        let row_id = usize::try_from(v).map_err(|_| {
+            PyValueError::new_err(format!("{role}[{idx}] must be non-negative; got {v}"))
+        })?;
+        rows.push(row_id);
+    }
+    SourceRows::new(rows).map_err(native_error)
+}
+
+// ============================================================================
+// Geometry: Path2D, Polygon, MultiPolygon, Geometry2D, CurveShape
+// ============================================================================
+
+#[pyclass(
+    name = "Path2D",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPath2D {
+    pub(crate) native: Path2D,
+}
+
+#[pymethods]
+impl PyPath2D {
+    #[new]
+    #[pyo3(signature = (points=None, *, closed=false))]
+    fn new(points: Option<&Bound<'_, PyAny>>, closed: bool) -> PyResult<Self> {
+        let native = match points {
+            None => Path2D::new(),
+            Some(pts) => {
+                Path2D::from_points(extract_points(pts, "points")?, closed).map_err(native_error)?
+            }
+        };
+        Ok(Self { native })
+    }
+
+    #[staticmethod]
+    fn rect(
+        #[pyo3(from_py_with = numeric_argument)] x: f64,
+        #[pyo3(from_py_with = numeric_argument)] y: f64,
+        #[pyo3(from_py_with = numeric_argument)] width: f64,
+        #[pyo3(from_py_with = numeric_argument)] height: f64,
+    ) -> PyResult<Self> {
+        Path2D::rect(x, y, width, height)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn circle(
+        #[pyo3(from_py_with = numeric_argument)] cx: f64,
+        #[pyo3(from_py_with = numeric_argument)] cy: f64,
+        #[pyo3(from_py_with = numeric_argument)] radius: f64,
+    ) -> PyResult<Self> {
+        Path2D::circle(cx, cy, radius)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn ellipse(
+        #[pyo3(from_py_with = numeric_argument)] cx: f64,
+        #[pyo3(from_py_with = numeric_argument)] cy: f64,
+        #[pyo3(from_py_with = numeric_argument)] rx: f64,
+        #[pyo3(from_py_with = numeric_argument)] ry: f64,
+    ) -> PyResult<Self> {
+        Path2D::ellipse(cx, cy, rx, ry)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (center, radius, start, *, stop=None, sweep=None, angle_unit="degree"))]
+    fn arc(
+        center: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = numeric_argument)] radius: f64,
+        #[pyo3(from_py_with = numeric_argument)] start: f64,
+        #[pyo3(from_py_with = numeric_argument)] stop: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] sweep: Option<f64>,
+        angle_unit: &str,
+    ) -> PyResult<Self> {
+        let center = extract_pair(center, "center")?;
+        let end = extract_arc_end(stop, sweep)?;
+        let unit = AngleUnit::parse_str(angle_unit).map_err(native_error)?;
+        Path2D::arc(center, radius, start, end, unit)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn move_to(
+        &self,
+        #[pyo3(from_py_with = numeric_argument)] x: f64,
+        #[pyo3(from_py_with = numeric_argument)] y: f64,
+    ) -> PyResult<Self> {
+        self.native
+            .clone()
+            .move_to(x, y)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn line_to(
+        &self,
+        #[pyo3(from_py_with = numeric_argument)] x: f64,
+        #[pyo3(from_py_with = numeric_argument)] y: f64,
+    ) -> PyResult<Self> {
+        self.native
+            .clone()
+            .line_to(x, y)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn quad_to(
+        &self,
+        #[pyo3(from_py_with = numeric_argument)] cx: f64,
+        #[pyo3(from_py_with = numeric_argument)] cy: f64,
+        #[pyo3(from_py_with = numeric_argument)] x: f64,
+        #[pyo3(from_py_with = numeric_argument)] y: f64,
+    ) -> PyResult<Self> {
+        self.native
+            .clone()
+            .quad_to(cx, cy, x, y)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn cubic_to(
+        &self,
+        #[pyo3(from_py_with = numeric_argument)] cx1: f64,
+        #[pyo3(from_py_with = numeric_argument)] cy1: f64,
+        #[pyo3(from_py_with = numeric_argument)] cx2: f64,
+        #[pyo3(from_py_with = numeric_argument)] cy2: f64,
+        #[pyo3(from_py_with = numeric_argument)] x: f64,
+        #[pyo3(from_py_with = numeric_argument)] y: f64,
+    ) -> PyResult<Self> {
+        self.native
+            .clone()
+            .cubic_to(cx1, cy1, cx2, cy2, x, y)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[pyo3(signature = (center, radius, start, *, stop=None, sweep=None, angle_unit="degree"))]
+    fn append_arc(
+        &self,
+        center: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = numeric_argument)] radius: f64,
+        #[pyo3(from_py_with = numeric_argument)] start: f64,
+        #[pyo3(from_py_with = numeric_argument)] stop: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] sweep: Option<f64>,
+        angle_unit: &str,
+    ) -> PyResult<Self> {
+        let center = extract_pair(center, "center")?;
+        let end = extract_arc_end(stop, sweep)?;
+        let unit = AngleUnit::parse_str(angle_unit).map_err(native_error)?;
+        self.native
+            .clone()
+            .append_arc(center, radius, start, end, unit)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn close(&self) -> Self {
+        Self {
+            native: self.native.clone().close(),
+        }
+    }
+
+    fn extend_path(&self, other: &Self) -> Self {
+        Self {
+            native: self.native.clone().extend_path(&other.native),
+        }
+    }
+
+    fn fill_rule(&self, rule: &str) -> PyResult<Self> {
+        let rule = FillRule::parse_str(rule).map_err(native_error)?;
+        Ok(Self {
+            native: self.native.clone().fill_rule(rule),
+        })
+    }
+
+    fn reference_area(&self, #[pyo3(from_py_with = numeric_argument)] area: f64) -> PyResult<Self> {
+        self.native
+            .clone()
+            .reference_area(area)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[getter]
+    fn arc_length(&self) -> f64 {
+        self.native.arc_length()
+    }
+
+    fn offset_arc_length(
+        &self,
+        #[pyo3(from_py_with = numeric_argument)] radial_offset: f64,
+    ) -> PyResult<f64> {
+        let arcs = self.native.arcs();
+        if arcs.is_empty() {
+            return Err(PyValueError::new_err(
+                "offset_arc_length requires a Path2D containing at least one directed arc",
+            ));
+        }
+        let mut total = 0.0;
+        for arc in arcs {
+            total += arc.offset_arc_length(radial_offset).map_err(native_error)?;
+        }
+        Ok(total)
+    }
+
+    #[getter]
+    fn sweep(&self) -> Option<f64> {
+        let arcs = self.native.arcs();
+        (arcs.len() == 1).then(|| arcs[0].sweep())
+    }
+
+    #[getter]
+    fn stop(&self) -> Option<f64> {
+        let arcs = self.native.arcs();
+        (arcs.len() == 1).then(|| arcs[0].stop())
+    }
+
+    #[getter]
+    fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        self.native.bounds()
+    }
+
+    #[getter]
+    fn filled_area(&self) -> f64 {
+        self.native.filled_area()
+    }
+
+    #[getter]
+    fn has_closed_contour(&self) -> bool {
+        self.native.has_closed_contour()
+    }
+
+    #[getter]
+    fn is_empty(&self) -> bool {
+        self.native.is_empty()
+    }
+
+    fn to_svg_d(&self) -> String {
+        self.native.to_svg_d()
+    }
+}
+
+#[pyclass(
+    name = "Polygon",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPolygon {
+    pub(crate) native: Polygon,
+}
+
+#[pymethods]
+impl PyPolygon {
+    #[new]
+    #[pyo3(signature = (exterior, *, holes=None, fill_rule="evenodd"))]
+    fn new(
+        exterior: &Bound<'_, PyAny>,
+        holes: Option<&Bound<'_, PyAny>>,
+        fill_rule: &str,
+    ) -> PyResult<Self> {
+        let rule = FillRule::parse_str(fill_rule).map_err(native_error)?;
+        let mut poly = Polygon::new(extract_points(exterior, "exterior")?).map_err(native_error)?;
+        if let Some(rings) = holes {
+            for ring in rings.try_iter()? {
+                poly = poly
+                    .hole(extract_points(&ring?, "hole ring")?)
+                    .map_err(native_error)?;
+            }
+        }
+        Ok(Self {
+            native: poly.fill_rule(rule),
+        })
+    }
+
+    fn hole(&self, ring: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.native
+            .clone()
+            .hole(extract_points(ring, "hole ring")?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn fill_rule(&self, rule: &str) -> PyResult<Self> {
+        let rule = FillRule::parse_str(rule).map_err(native_error)?;
+        Ok(Self {
+            native: self.native.clone().fill_rule(rule),
+        })
+    }
+
+    #[getter]
+    fn exterior(&self) -> Vec<(f64, f64)> {
+        self.native.exterior().to_vec()
+    }
+
+    #[getter]
+    fn holes(&self) -> Vec<Vec<(f64, f64)>> {
+        self.native.hole_rings().to_vec()
+    }
+
+    fn to_path2d(&self) -> PyPath2D {
+        PyPath2D {
+            native: self.native.to_path2d(),
+        }
+    }
+}
+
+#[pyclass(
+    name = "MultiPolygon",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyMultiPolygon {
+    pub(crate) native: MultiPolygon,
+}
+
+#[pymethods]
+impl PyMultiPolygon {
+    #[new]
+    #[pyo3(signature = (polygons, *, fill_rule="evenodd"))]
+    fn new(polygons: &Bound<'_, PyAny>, fill_rule: &str) -> PyResult<Self> {
+        let rule = FillRule::parse_str(fill_rule).map_err(native_error)?;
+        let mut list = Vec::new();
+        for item in polygons.try_iter()? {
+            let p = item?.extract::<PyRef<'_, PyPolygon>>()?;
+            list.push(p.native.clone());
+        }
+        Ok(Self {
+            native: MultiPolygon::new(list).fill_rule(rule),
+        })
+    }
+
+    #[getter]
+    fn is_empty(&self) -> bool {
+        self.native.is_empty()
+    }
+
+    fn __len__(&self) -> usize {
+        self.native.polygons().len()
+    }
+
+    fn to_path2d(&self) -> PyPath2D {
+        PyPath2D {
+            native: self.native.to_path2d(),
+        }
+    }
+}
+
+#[pyclass(
+    name = "Geometry2D",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyGeometry2D {
+    pub(crate) native: Geometry2D,
+}
+
+#[pymethods]
+impl PyGeometry2D {
+    #[staticmethod]
+    fn path(path: &PyPath2D) -> Self {
+        Self {
+            native: Geometry2D::Path(path.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn polygon(polygon: &PyPolygon) -> Self {
+        Self {
+            native: Geometry2D::Polygon(polygon.native.clone()),
+        }
+    }
+
+    #[staticmethod]
+    fn multi_polygon(multi_polygon: &PyMultiPolygon) -> Self {
+        Self {
+            native: Geometry2D::MultiPolygon(multi_polygon.native.clone()),
+        }
+    }
+
+    #[getter]
+    fn is_empty(&self) -> bool {
+        self.native.is_empty()
+    }
+
+    fn to_path2d(&self) -> PyPath2D {
+        PyPath2D {
+            native: self.native.to_path2d(),
+        }
+    }
+}
+
+#[pyclass(
+    name = "CurveShape",
+    module = "lichtung_plot.elements",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyCurveShape {
+    pub(crate) native: CurveShape,
+}
+
+#[pymethods]
+impl PyCurveShape {
+    #[new]
+    #[pyo3(signature = (*, curvature=0.5, angle=90.0, control_point_count=5, square=false, inflect=false, space="projected"))]
+    fn new(
+        #[pyo3(from_py_with = numeric_argument)] curvature: f64,
+        #[pyo3(from_py_with = numeric_argument)] angle: f64,
+        control_point_count: usize,
+        square: bool,
+        inflect: bool,
+        space: &str,
+    ) -> PyResult<Self> {
+        let line_space = parse_line_space(space)?;
+        let native = CurveShape::new(curvature, angle, control_point_count)
+            .map_err(native_error)?
+            .square(square)
+            .inflect(inflect)
+            .space(line_space);
+        Ok(Self { native })
+    }
+
+    #[getter]
+    fn curvature(&self) -> f64 {
+        self.native.get_curvature()
+    }
+
+    #[getter]
+    fn angle(&self) -> f64 {
+        self.native.get_angle()
+    }
+
+    #[getter]
+    fn control_point_count(&self) -> usize {
+        self.native.get_control_point_count()
+    }
+
+    #[getter]
+    fn space(&self) -> &'static str {
+        match self.native.get_space() {
+            LineSpace::Data => "data",
+            LineSpace::Projected => "projected",
+        }
+    }
+
+    fn sample_points(
+        &self,
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+    ) -> PyResult<Vec<(f64, f64)>> {
+        self.native
+            .sample_points(extract_pair(start, "start")?, extract_pair(end, "end")?)
+            .map_err(native_error)
+    }
+}
+
+// ============================================================================
+// Coordinates: Affine2D, Transform2D, DataClip
+// ============================================================================
+
+#[pyclass(
+    name = "Affine2D",
+    module = "lichtung_plot.coordinates",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyAffine2D {
+    pub(crate) native: Affine2D,
+}
+
+#[pymethods]
+impl PyAffine2D {
+    #[staticmethod]
+    fn identity() -> Self {
+        Self {
+            native: Affine2D::identity(),
+        }
+    }
+
+    #[staticmethod]
+    fn matrix(
+        #[pyo3(from_py_with = numeric_argument)] a: f64,
+        #[pyo3(from_py_with = numeric_argument)] b: f64,
+        #[pyo3(from_py_with = numeric_argument)] c: f64,
+        #[pyo3(from_py_with = numeric_argument)] d: f64,
+        #[pyo3(from_py_with = numeric_argument)] tx: f64,
+        #[pyo3(from_py_with = numeric_argument)] ty: f64,
+    ) -> PyResult<Self> {
+        Affine2D::matrix(a, b, c, d, tx, ty)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn translate(
+        #[pyo3(from_py_with = numeric_argument)] tx: f64,
+        #[pyo3(from_py_with = numeric_argument)] ty: f64,
+    ) -> PyResult<Self> {
+        Affine2D::translate(tx, ty)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (sx, sy=None))]
+    fn scale(
+        #[pyo3(from_py_with = numeric_argument)] sx: f64,
+        #[pyo3(from_py_with = numeric_argument)] sy: Option<f64>,
+    ) -> PyResult<Self> {
+        Affine2D::scale(sx, sy.unwrap_or(sx))
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn rotate(#[pyo3(from_py_with = numeric_argument)] degrees: f64) -> PyResult<Self> {
+        Affine2D::rotate_degrees(degrees)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn rotate_radians(#[pyo3(from_py_with = numeric_argument)] radians: f64) -> PyResult<Self> {
+        Affine2D::rotate_radians(radians)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (x_degrees, y_degrees=0.0))]
+    fn skew(
+        #[pyo3(from_py_with = numeric_argument)] x_degrees: f64,
+        #[pyo3(from_py_with = numeric_argument)] y_degrees: f64,
+    ) -> PyResult<Self> {
+        Affine2D::skew_degrees(x_degrees, y_degrees)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn then(&self, next: &Self) -> PyResult<Self> {
+        self.native
+            .then(next.native)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn apply(&self, point: &Bound<'_, PyAny>) -> PyResult<(f64, f64)> {
+        Ok(self.native.apply(extract_pair(point, "point")?))
+    }
+
+    fn inverse(&self) -> Option<Self> {
+        self.native.inverse().map(|native| Self { native })
+    }
+
+    #[getter]
+    fn coeffs(&self) -> (f64, f64, f64, f64, f64, f64) {
+        let [a, b, c, d, tx, ty] = self.native.coeffs();
+        (a, b, c, d, tx, ty)
+    }
+
+    #[getter]
+    fn is_identity(&self) -> bool {
+        self.native.is_identity()
+    }
+
+    #[getter]
+    fn mixes_axes(&self) -> bool {
+        self.native.mixes_axes()
+    }
+}
+
+#[pyclass(
+    name = "Transform2D",
+    module = "lichtung_plot.coordinates",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyTransform2D {
+    pub(crate) native: Transform2D,
+}
+
+#[pymethods]
+impl PyTransform2D {
+    #[staticmethod]
+    fn data() -> Self {
+        Self {
+            native: Transform2D::data(),
+        }
+    }
+
+    #[staticmethod]
+    fn panel() -> Self {
+        Self {
+            native: Transform2D::panel(),
+        }
+    }
+
+    #[staticmethod]
+    fn figure() -> Self {
+        Self {
+            native: Transform2D::figure(),
+        }
+    }
+
+    #[staticmethod]
+    fn panel_px() -> Self {
+        Self {
+            native: Transform2D::panel_px(),
+        }
+    }
+
+    #[staticmethod]
+    fn figure_px() -> Self {
+        Self {
+            native: Transform2D::figure_px(),
+        }
+    }
+
+    #[staticmethod]
+    fn local() -> Self {
+        Self {
+            native: Transform2D::local(),
+        }
+    }
+
+    #[staticmethod]
+    fn blend(x: &Bound<'_, PyAny>, y: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Transform2D::blend(extract_transform(x)?, extract_transform(y)?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn before(&self, affine: &PyAffine2D) -> Self {
+        Self {
+            native: self.native.clone().before(affine.native),
+        }
+    }
+
+    fn after(&self, affine: &PyAffine2D) -> Self {
+        Self {
+            native: self.native.clone().after(affine.native),
+        }
+    }
+
+    fn x_axis(&self, axis: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.clone().x_axis(extract_axis_ref(axis)?),
+        })
+    }
+
+    fn y_axis(&self, axis: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.clone().y_axis(extract_axis_ref(axis)?),
+        })
+    }
+}
+
+#[pyclass(
+    name = "DataClip",
+    module = "lichtung_plot.coordinates",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyDataClip {
+    pub(crate) native: DataClip,
+}
+
+#[pymethods]
+impl PyDataClip {
+    #[staticmethod]
+    fn panel() -> Self {
+        Self {
+            native: DataClip::Panel,
+        }
+    }
+
+    #[staticmethod]
+    fn visible() -> Self {
+        Self {
+            native: DataClip::Visible,
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (shape, *, transform=None))]
+    fn path(shape: &Bound<'_, PyAny>, transform: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let geom = extract_geometry(shape)?;
+        let mut clip = DataClip::path(geom).map_err(native_error)?;
+        if let Some(tf) = transform {
+            clip = clip
+                .transform(extract_transform(tf)?)
+                .map_err(native_error)?;
+        }
+        Ok(Self { native: clip })
+    }
+}
+
+// ============================================================================
+// Style: LinePattern, PointShape, ColorStop, Paint, Stroke, PathEffect, ArrowStyle
+// ============================================================================
+
+#[pyclass(
+    name = "LinePattern",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyLinePattern {
+    pub(crate) native: LinePattern,
+}
+
+#[pymethods]
+impl PyLinePattern {
+    #[staticmethod]
+    fn solid() -> Self {
+        Self {
+            native: LinePattern::Solid,
+        }
+    }
+
+    #[staticmethod]
+    fn short_dash() -> Self {
+        Self {
+            native: LinePattern::ShortDash,
+        }
+    }
+
+    #[staticmethod]
+    fn medium_dash() -> Self {
+        Self {
+            native: LinePattern::MediumDash,
+        }
+    }
+
+    #[staticmethod]
+    fn dashed() -> Self {
+        Self {
+            native: LinePattern::Dashed,
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (lengths, *, offset=0.0, unit="px", gap_paint=None))]
+    fn dashes(
+        lengths: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = numeric_argument)] offset: f64,
+        unit: &str,
+        gap_paint: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let unit = DashUnit::parse_str(unit).map_err(native_error)?;
+        let mut pat = LinePattern::dashes(extract_f64_vec(lengths, "lengths")?, offset)
+            .map_err(native_error)?;
+        pat = pat.dash_unit(unit);
+        if let Some(gp) = gap_paint {
+            pat = pat.gap_paint(extract_paint(gp)?);
+        }
+        Ok(Self { native: pat })
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.native {
+            LinePattern::Solid => "solid",
+            LinePattern::ShortDash => "short_dash",
+            LinePattern::MediumDash => "medium_dash",
+            LinePattern::Dashed => "dashed",
+            LinePattern::Dashes(_) => "dashes",
+            _ => "other",
+        }
+    }
+
+    #[getter]
+    fn lengths(&self) -> Option<Vec<f64>> {
+        self.native.dash_pattern().map(|p| p.lengths().to_vec())
+    }
+
+    #[getter]
+    fn offset(&self) -> f64 {
+        self.native
+            .dash_pattern()
+            .map_or(0.0, core::style::DashPattern::offset)
+    }
+
+    #[getter]
+    fn unit(&self) -> &'static str {
+        self.native
+            .dash_pattern()
+            .map_or("px", |p| p.unit().as_str())
+    }
+}
+
+#[pyclass(
+    name = "PointShape",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPointShape {
+    pub(crate) native: PointShape,
+}
+
+#[pymethods]
+impl PyPointShape {
+    #[staticmethod]
+    fn circle() -> Self {
+        Self {
+            native: PointShape::Circle,
+        }
+    }
+
+    #[staticmethod]
+    fn triangle_up() -> Self {
+        Self {
+            native: PointShape::TriangleUp,
+        }
+    }
+
+    #[staticmethod]
+    fn path(path: &PyPath2D) -> PyResult<Self> {
+        PointShape::path(path.native.clone())
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.native {
+            PointShape::Circle => "circle",
+            PointShape::TriangleUp => "triangle_up",
+            PointShape::Path(_) => "path",
+            _ => "other",
+        }
+    }
+}
+
+#[pyclass(
+    name = "PaintStop",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyColorStop {
+    pub(crate) native: ColorStop,
+}
+
+#[pymethods]
+impl PyColorStop {
+    #[new]
+    fn new(
+        #[pyo3(from_py_with = numeric_argument)] offset: f64,
+        color: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        ColorStop::new(offset, extract_color(color)?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[getter]
+    fn offset(&self) -> f64 {
+        self.native.offset()
+    }
+
+    #[getter]
+    fn color(&self) -> PyColor {
+        PyColor {
+            native: self.native.color(),
+        }
+    }
+}
+
+fn extract_stops(value: &Bound<'_, PyAny>) -> PyResult<Vec<ColorStop>> {
+    let mut stops = Vec::new();
+    for item in value.try_iter()? {
+        let item = item?;
+        if let Ok(cs) = item.extract::<PyRef<'_, PyColorStop>>() {
+            stops.push(cs.native);
+        } else if let Ok(pair) = item.cast::<PyTuple>() {
+            if pair.len() != 2 {
+                return Err(PyValueError::new_err(
+                    "gradient stop tuple must be (offset, color)",
+                ));
+            }
+            let offset: f64 = numeric_argument(&pair.get_item(0)?)?;
+            let color = extract_color(&pair.get_item(1)?)?;
+            stops.push(ColorStop::new(offset, color).map_err(native_error)?);
+        } else {
+            return Err(PyTypeError::new_err(
+                "gradient stops must be ColorStop or (offset, Color) tuples",
+            ));
+        }
+    }
+    Ok(stops)
+}
+
+fn extract_paint_space(value: &Bound<'_, PyAny>) -> PyResult<PaintSpace> {
+    if let Ok(s) = value.extract::<&str>() {
+        if s == "object" || s == "object_bounding_box" {
+            return Ok(PaintSpace::ObjectBoundingBox);
+        }
+        return Ok(PaintSpace::Coordinates(Box::new(
+            Transform2D::from_name(s).map_err(native_error)?,
+        )));
+    }
+    if let Ok(tf) = value.extract::<PyRef<'_, PyTransform2D>>() {
+        return Ok(PaintSpace::Coordinates(Box::new(tf.native.clone())));
+    }
+    Err(PyTypeError::new_err(
+        "paint space must be 'object', a coordinate space name, or Transform2D",
+    ))
+}
+
+#[pyclass(
+    name = "Paint",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPaint {
+    pub(crate) native: Paint,
+}
+
+#[pymethods]
+impl PyPaint {
+    #[staticmethod]
+    fn solid(color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: Paint::solid(extract_color(color)?),
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (start, end, stops, *, spread="pad", space=None, transform=None))]
+    fn linear(
+        start: &Bound<'_, PyAny>,
+        end: &Bound<'_, PyAny>,
+        stops: &Bound<'_, PyAny>,
+        spread: &str,
+        space: Option<&Bound<'_, PyAny>>,
+        transform: Option<&PyAffine2D>,
+    ) -> PyResult<Self> {
+        let mut p = Paint::linear(
+            extract_pair(start, "start")?,
+            extract_pair(end, "end")?,
+            extract_stops(stops)?,
+        )
+        .map_err(native_error)?;
+        p = p
+            .spread(SpreadMode::parse_str(spread).map_err(native_error)?)
+            .map_err(native_error)?;
+        if let Some(sp) = space {
+            p = p.space(extract_paint_space(sp)?).map_err(native_error)?;
+        }
+        if let Some(tf) = transform {
+            p = p.transform(tf.native).map_err(native_error)?;
+        }
+        Ok(Self { native: p })
+    }
+
+    #[staticmethod]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete radial gradient paint parameters"
+    )]
+    #[pyo3(signature = (center, radius, stops, *, focal=None, spread="pad", space=None, transform=None))]
+    fn radial(
+        center: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = numeric_argument)] radius: f64,
+        stops: &Bound<'_, PyAny>,
+        focal: Option<&Bound<'_, PyAny>>,
+        spread: &str,
+        space: Option<&Bound<'_, PyAny>>,
+        transform: Option<&PyAffine2D>,
+    ) -> PyResult<Self> {
+        let mut p = Paint::radial(
+            extract_pair(center, "center")?,
+            radius,
+            extract_stops(stops)?,
+        )
+        .map_err(native_error)?;
+        if let Some(f) = focal {
+            let fp = extract_pair(f, "focal")?;
+            if let Paint::Radial(ref mut r) = p {
+                r.focal = Some(fp);
+            }
+        }
+        p = p
+            .spread(SpreadMode::parse_str(spread).map_err(native_error)?)
+            .map_err(native_error)?;
+        if let Some(sp) = space {
+            p = p.space(extract_paint_space(sp)?).map_err(native_error)?;
+        }
+        if let Some(tf) = transform {
+            p = p.transform(tf.native).map_err(native_error)?;
+        }
+        Ok(Self { native: p })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (angle, spacing, width, color, *, background=None, origin=None))]
+    fn hatch(
+        #[pyo3(from_py_with = numeric_argument)] angle: f64,
+        #[pyo3(from_py_with = numeric_argument)] spacing: f64,
+        #[pyo3(from_py_with = numeric_argument)] width: f64,
+        color: &Bound<'_, PyAny>,
+        background: Option<&Bound<'_, PyAny>>,
+        origin: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let mut p =
+            Paint::hatch(angle, spacing, width, extract_color(color)?).map_err(native_error)?;
+        if let Some(bg) = background {
+            p = p.background(extract_color(bg)?).map_err(native_error)?;
+        }
+        if let Some(orig) = origin {
+            p = p
+                .origin(extract_pair(orig, "origin")?)
+                .map_err(native_error)?;
+        }
+        Ok(Self { native: p })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (source, size, *, origin=None, transform=None))]
+    fn tile(
+        py: Python<'_>,
+        source: &Bound<'_, PyAny>,
+        size: &Bound<'_, PyAny>,
+        origin: Option<&Bound<'_, PyAny>>,
+        transform: Option<&PyAffine2D>,
+    ) -> PyResult<Self> {
+        let sz = extract_pair(size, "size")?;
+        let mut p = if let Ok(asset) = source.extract::<PyRef<'_, PyImageAsset>>() {
+            Paint::tile_image(asset.native.clone(), sz).map_err(native_error)?
+        } else if let Ok(el) = source.extract::<PyRef<'_, PyElement>>() {
+            let (native, _) = el.snapshot(py)?;
+            if native.has_custom_callback() {
+                return Err(PyValueError::new_err(
+                    "Paint.tile does not accept Element.custom callbacks",
+                ));
+            }
+            Paint::tile_element(native, sz).map_err(native_error)?
+        } else {
+            return Err(PyTypeError::new_err(
+                "Paint.tile source must be ImageAsset or Element",
+            ));
+        };
+        if let Some(orig) = origin {
+            p = p
+                .origin(extract_pair(orig, "origin")?)
+                .map_err(native_error)?;
+        }
+        if let Some(tf) = transform {
+            p = p.transform(tf.native).map_err(native_error)?;
+        }
+        Ok(Self { native: p })
+    }
+
+    fn spread(&self, spread: &str) -> PyResult<Self> {
+        self.native
+            .clone()
+            .spread(SpreadMode::parse_str(spread).map_err(native_error)?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn space(&self, space: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.native
+            .clone()
+            .space(extract_paint_space(space)?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn transform(&self, affine: &PyAffine2D) -> PyResult<Self> {
+        self.native
+            .clone()
+            .transform(affine.native)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn background(&self, color: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.native
+            .clone()
+            .background(extract_color(color)?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn origin(&self, origin: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.native
+            .clone()
+            .origin(extract_pair(origin, "origin")?)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+}
+
+#[pyclass(
+    name = "Stroke",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyStroke {
+    pub(crate) native: Stroke,
+}
+
+#[pymethods]
+impl PyStroke {
+    #[new]
+    #[pyo3(signature = (paint, width=1.0, *, pattern=None, cap="butt", join="miter", miter_limit=4.0, space="screen"))]
+    fn new(
+        paint: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = numeric_argument)] width: f64,
+        pattern: Option<&Bound<'_, PyAny>>,
+        cap: &str,
+        join: &str,
+        #[pyo3(from_py_with = numeric_argument)] miter_limit: f64,
+        space: &str,
+    ) -> PyResult<Self> {
+        let mut st = Stroke::new(extract_paint(paint)?, width).map_err(native_error)?;
+        if let Some(pat) = pattern {
+            st = st.pattern(extract_line_pattern(pat)?);
+        }
+        st = st
+            .cap(LineCap::parse_str(cap).map_err(native_error)?)
+            .join(LineJoin::parse_str(join).map_err(native_error)?)
+            .miter_limit(miter_limit)
+            .map_err(native_error)?
+            .space(match space {
+                "screen" => StrokeSpace::Screen,
+                "local" => StrokeSpace::Local,
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "stroke space must be 'screen' or 'local'; got {other:?}"
+                    )));
+                }
+            });
+        Ok(Self { native: st })
+    }
+
+    #[getter]
+    fn width(&self) -> f64 {
+        self.native.get_width()
+    }
+
+    #[getter]
+    fn cap(&self) -> &'static str {
+        self.native.get_cap().as_str()
+    }
+
+    #[getter]
+    fn join(&self) -> &'static str {
+        self.native.get_join().as_str()
+    }
+
+    #[getter]
+    fn miter_limit(&self) -> f64 {
+        self.native.get_miter_limit()
+    }
+
+    #[getter]
+    fn space(&self) -> &'static str {
+        match self.native.get_space() {
+            StrokeSpace::Local => "local",
+            _ => "screen",
+        }
+    }
+
+    #[getter]
+    fn pattern(&self) -> PyLinePattern {
+        PyLinePattern {
+            native: self.native.get_pattern().clone(),
+        }
+    }
+
+    #[getter]
+    fn paint(&self) -> PyPaint {
+        PyPaint {
+            native: self.native.get_paint().clone(),
+        }
+    }
+}
+
+#[pyclass(
+    name = "PathEffect",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyPathEffect {
+    pub(crate) native: PathEffect,
+}
+
+#[pymethods]
+impl PyPathEffect {
+    #[staticmethod]
+    fn normal() -> Self {
+        Self {
+            native: PathEffect::normal(),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (color, offset=(0.0, 0.0)))]
+    fn shadow(color: &Bound<'_, PyAny>, offset: (f64, f64)) -> PyResult<Self> {
+        PathEffect::shadow(extract_color(color)?, offset)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (stroke, *, offset=(0.0, 0.0)))]
+    fn stroke(stroke: &PyStroke, offset: (f64, f64)) -> PyResult<Self> {
+        PathEffect::stroke(stroke.native.clone())
+            .offset(offset)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, fill=None, stroke=None, offset=(0.0, 0.0)))]
+    fn paint(
+        fill: Option<&Bound<'_, PyAny>>,
+        stroke: Option<&PyStroke>,
+        offset: (f64, f64),
+    ) -> PyResult<Self> {
+        let fill = fill.map(extract_paint).transpose()?;
+        let stroke = stroke.map(|s| s.native.clone());
+        PathEffect::paint(fill, stroke)
+            .map_err(native_error)?
+            .offset(offset)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn offset(
+        &self,
+        #[pyo3(from_py_with = numeric_argument)] dx: f64,
+        #[pyo3(from_py_with = numeric_argument)] dy: f64,
+    ) -> PyResult<Self> {
+        self.native
+            .clone()
+            .offset((dx, dy))
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+}
+
+#[pyclass(
+    name = "ArrowStyle",
+    module = "lichtung_plot.style",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PyArrowStyle {
+    pub(crate) native: ArrowStyle,
+}
+
+#[pymethods]
+impl PyArrowStyle {
+    #[new]
+    #[pyo3(signature = (head="open", ends="last", length=8.0, width=6.0))]
+    fn new(
+        head: &str,
+        ends: &str,
+        #[pyo3(from_py_with = numeric_argument)] length: f64,
+        #[pyo3(from_py_with = numeric_argument)] width: f64,
+    ) -> PyResult<Self> {
+        ArrowStyle::new(
+            ArrowHead::parse_str(head).map_err(native_error)?,
+            ArrowEnds::parse_str(ends).map_err(native_error)?,
+            length,
+            width,
+        )
+        .map(|native| Self { native })
+        .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn open() -> Self {
+        Self {
+            native: ArrowStyle::open(),
+        }
+    }
+
+    #[staticmethod]
+    fn filled() -> Self {
+        Self {
+            native: ArrowStyle::filled(),
+        }
+    }
+
+    fn ends(&self, ends: &str) -> PyResult<Self> {
+        Ok(Self {
+            native: self
+                .native
+                .ends(ArrowEnds::parse_str(ends).map_err(native_error)?),
+        })
+    }
+}
+
+// ============================================================================
+// PixelData & CustomElementContext & Element
+// ============================================================================
+
+#[pyclass(
+    name = "PixelData",
+    module = "lichtung_plot.elements",
+    frozen,
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyPixelData {
+    pub(crate) native: PixelData,
+}
+
+#[pymethods]
+impl PyPixelData {
+    #[staticmethod]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete scalar pixel-data specification"
+    )]
+    #[pyo3(signature = (values, *, extent=None, origin="upper", sampling="nearest", stage="rgba", color_scale=None, missing_color=None))]
+    fn scalar(
+        values: &Bound<'_, PyAny>,
+        extent: Option<(f64, f64, f64, f64)>,
+        origin: &str,
+        sampling: &str,
+        stage: &str,
+        color_scale: Option<&PyContinuousColorScale>,
+        missing_color: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let rows = iter_items(values, "scalar values")?;
+        if rows.is_empty() {
+            return Err(PyValueError::new_err("scalar PixelData must be non-empty"));
+        }
+        let height = rows.len();
+        let mut width: Option<usize> = None;
+        let mut flat = Vec::new();
+        for row in rows {
+            let cols = iter_items(&row, "scalar row")?;
+            match width {
+                None => {
+                    if cols.is_empty() {
+                        return Err(PyValueError::new_err(
+                            "scalar PixelData row must be non-empty",
+                        ));
+                    }
+                    width = Some(cols.len());
+                }
+                Some(w) if cols.len() != w => {
+                    return Err(PyValueError::new_err(format!(
+                        "scalar PixelData rows must have uniform width {w}; got {}",
+                        cols.len()
+                    )));
+                }
+                _ => {}
+            }
+            for cell in cols {
+                if cell.is_none() {
+                    flat.push(None);
+                } else {
+                    let v: f64 = numeric_argument(&cell)?;
+                    flat.push(if v.is_nan() { None } else { Some(v) });
+                }
+            }
+        }
+        let mut pd = PixelData::scalar(width.unwrap_or(0), height, flat).map_err(native_error)?;
+        if let Some((x0, x1, y0, y1)) = extent {
+            pd = pd.extent(x0, x1, y0, y1).map_err(native_error)?;
+        }
+        pd = pd
+            .origin(ImageOrigin::parse_str(origin).map_err(native_error)?)
+            .sampling(ImageSampling::parse_str(sampling).map_err(native_error)?)
+            .interpolation_stage(InterpolationStage::parse_str(stage).map_err(native_error)?)
+            .map_err(native_error)?;
+        if let Some(cs) = color_scale {
+            pd = pd.color_scale(cs.native.clone()).map_err(native_error)?;
+        }
+        if let Some(mc) = missing_color {
+            pd = pd.missing_color(extract_color(mc)?).map_err(native_error)?;
+        }
+        Ok(Self { native: pd })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (pixels, *, extent=None, origin="upper", sampling="nearest"))]
+    fn rgba8(
+        pixels: &Bound<'_, PyAny>,
+        extent: Option<(f64, f64, f64, f64)>,
+        origin: &str,
+        sampling: &str,
+    ) -> PyResult<Self> {
+        let rows = iter_items(pixels, "rgba8 pixels")?;
+        if rows.is_empty() {
+            return Err(PyValueError::new_err("rgba8 PixelData must be non-empty"));
+        }
+        let height = rows.len();
+        let mut width: Option<usize> = None;
+        let mut bytes = Vec::new();
+        for row in rows {
+            let cols = iter_items(&row, "rgba8 row")?;
+            match width {
+                None => {
+                    if cols.is_empty() {
+                        return Err(PyValueError::new_err(
+                            "rgba8 PixelData row must be non-empty",
+                        ));
+                    }
+                    width = Some(cols.len());
+                }
+                Some(w) if cols.len() != w => {
+                    return Err(PyValueError::new_err(format!(
+                        "rgba8 PixelData rows must have uniform width {w}; got {}",
+                        cols.len()
+                    )));
+                }
+                _ => {}
+            }
+            for px in cols {
+                let ch = iter_items(&px, "rgba8 pixel")?;
+                if ch.len() != 4 {
+                    return Err(PyValueError::new_err(format!(
+                        "rgba8 pixel must have 4 channels (R, G, B, A); got {}",
+                        ch.len()
+                    )));
+                }
+                for c in ch {
+                    bytes.push(c.extract::<u8>()?);
+                }
+            }
+        }
+        let mut pd = PixelData::rgba8(width.unwrap_or(0), height, bytes).map_err(native_error)?;
+        if let Some((x0, x1, y0, y1)) = extent {
+            pd = pd.extent(x0, x1, y0, y1).map_err(native_error)?;
+        }
+        pd = pd
+            .origin(ImageOrigin::parse_str(origin).map_err(native_error)?)
+            .sampling(ImageSampling::parse_str(sampling).map_err(native_error)?);
+        Ok(Self { native: pd })
+    }
+
+    #[getter]
+    fn width(&self) -> usize {
+        self.native.dimensions().0
+    }
+
+    #[getter]
+    fn height(&self) -> usize {
+        self.native.dimensions().1
+    }
+
+    #[getter]
+    fn extent(&self) -> (f64, f64, f64, f64) {
+        self.native.resolved_extent()
+    }
+}
+
+#[pyclass(
+    name = "CustomElementContext",
+    module = "lichtung_plot.elements",
+    frozen
+)]
+pub(crate) struct PyCustomElementContext {
+    pub(crate) native: CustomElementContext,
+}
+
+#[pymethods]
+impl PyCustomElementContext {
+    #[getter]
+    fn scope(&self) -> &'static str {
+        self.native.scope.as_str()
+    }
+
+    #[getter]
+    fn row_slots<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.native.row_slots)
+    }
+
+    #[getter]
+    fn source_rows<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.native.source_rows)
+    }
+
+    #[getter]
+    fn group(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        self.native
+            .group
+            .as_ref()
+            .map(|k| key_object(py, k))
+            .transpose()
+    }
+
+    #[getter]
+    fn x<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.native.x)
+    }
+
+    #[getter]
+    fn y<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.native.y)
+    }
+
+    #[getter]
+    fn x_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let items = self
+            .native
+            .x_keys
+            .iter()
+            .map(|opt| opt.as_ref().map(|k| key_object(py, k)).transpose())
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, items)
+    }
+
+    #[getter]
+    fn y_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let items = self
+            .native
+            .y_keys
+            .iter()
+            .map(|opt| opt.as_ref().map(|k| key_object(py, k)).transpose())
+            .collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, items)
+    }
+}
+
+#[pyclass(name = "Element", module = "lichtung_plot", weakref)]
+pub(crate) struct PyElement {
+    native: Option<Element>,
+    roots: CallbackRoots,
+}
+
+impl PyElement {
+    pub(crate) fn plain(native: Element) -> Self {
+        Self {
+            native: Some(native),
+            roots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn from_parts(native: Element, roots: CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    pub(crate) fn snapshot(&self, py: Python<'_>) -> PyResult<(Element, CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(cleared_element)?;
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((native.clone(), callbacks::clone_roots(py, &self.roots)?))
+    }
+}
+
+#[pymethods]
+impl PyElement {
+    #[staticmethod]
+    #[pyo3(signature = (*, x=None, y=None))]
+    fn point(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        match (x, y) {
+            (None, None) => Ok(Self::plain(Element::point())),
+            (Some(xv), Some(yv)) => {
+                if (xv.is_instance_of::<PyInt>() || xv.is_instance_of::<PyFloat>())
+                    && !xv.is_instance_of::<PyBool>()
+                {
+                    let fx: f64 = numeric_argument(xv)?;
+                    let fy: f64 = numeric_argument(yv)?;
+                    Element::point_at(fx, fy)
+                        .map(Self::plain)
+                        .map_err(native_error)
+                } else {
+                    Element::points(extract_f64_vec(xv, "x")?, extract_f64_vec(yv, "y")?)
+                        .map(Self::plain)
+                        .map_err(native_error)
+                }
+            }
+            _ => Err(PyValueError::new_err(
+                "Element.point requires both x and y, or neither for a layer-bound template",
+            )),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, x=None, y=None))]
+    fn line(x: Option<&Bound<'_, PyAny>>, y: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        match (x, y) {
+            (None, None) => Ok(Self::plain(Element::line())),
+            (Some(xv), Some(yv)) => {
+                Element::line_xy(extract_f64_vec(xv, "x")?, extract_f64_vec(yv, "y")?)
+                    .map(Self::plain)
+                    .map_err(native_error)
+            }
+            _ => Err(PyValueError::new_err(
+                "Element.line requires both x and y, or neither for a layer-bound template",
+            )),
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (start=None, end=None, *, x0=None, y0=None, x1=None, y1=None))]
+    fn segment(
+        start: Option<&Bound<'_, PyAny>>,
+        end: Option<&Bound<'_, PyAny>>,
+        x0: Option<&Bound<'_, PyAny>>,
+        y0: Option<&Bound<'_, PyAny>>,
+        x1: Option<&Bound<'_, PyAny>>,
+        y1: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        if let (Some(s), Some(e)) = (start, end) {
+            if x0.is_some() || y0.is_some() || x1.is_some() || y1.is_some() {
+                return Err(PyValueError::new_err(
+                    "pass either (start, end) or (x0, y0, x1, y1), not both",
+                ));
+            }
+            let (ax, ay) = extract_pair(s, "start")?;
+            let (bx, by) = extract_pair(e, "end")?;
+            return Element::segment(ax, ay, bx, by)
+                .map(Self::plain)
+                .map_err(native_error);
+        }
+        if start.is_some() || end.is_some() {
+            return Err(PyValueError::new_err(
+                "Element.segment requires both start and end",
+            ));
+        }
+        match (x0, y0, x1, y1) {
+            (None, None, None, None) => Ok(Self::plain(Element::segment_template())),
+            (Some(a), Some(b), Some(c), Some(d)) => {
+                if (a.is_instance_of::<PyInt>() || a.is_instance_of::<PyFloat>())
+                    && !a.is_instance_of::<PyBool>()
+                {
+                    Element::segment(
+                        numeric_argument(a)?,
+                        numeric_argument(b)?,
+                        numeric_argument(c)?,
+                        numeric_argument(d)?,
+                    )
+                    .map(Self::plain)
+                    .map_err(native_error)
+                } else {
+                    Element::segments(
+                        extract_f64_vec(a, "x0")?,
+                        extract_f64_vec(b, "y0")?,
+                        extract_f64_vec(c, "x1")?,
+                        extract_f64_vec(d, "y1")?,
+                    )
+                    .map(Self::plain)
+                    .map_err(native_error)
+                }
+            }
+            _ => Err(PyValueError::new_err(
+                "Element.segment requires all of x0, y0, x1, y1, or none for a layer-bound template",
+            )),
+        }
+    }
+
+    #[staticmethod]
+    fn path(path: &PyPath2D) -> Self {
+        Self::plain(Element::path(path.native.clone()))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (center=None, radius=None, start=None, *, stop=None, sweep=None, angle_unit="degree"))]
+    fn arc(
+        center: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with = numeric_argument)] radius: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] start: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] stop: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] sweep: Option<f64>,
+        angle_unit: &str,
+    ) -> PyResult<Self> {
+        if center.is_none()
+            && radius.is_none()
+            && start.is_none()
+            && stop.is_none()
+            && sweep.is_none()
+        {
+            return Ok(Self::plain(Element::arc()));
+        }
+        let c = center.ok_or_else(|| PyValueError::new_err("Element.arc requires center"))?;
+        let r = radius.ok_or_else(|| PyValueError::new_err("Element.arc requires radius"))?;
+        let s = start.ok_or_else(|| PyValueError::new_err("Element.arc requires start"))?;
+        let end = extract_arc_end(stop, sweep)?;
+        let unit = AngleUnit::parse_str(angle_unit).map_err(native_error)?;
+        let path =
+            Path2D::arc(extract_pair(c, "center")?, r, s, end, unit).map_err(native_error)?;
+        Ok(Self::plain(Element::path(path)))
+    }
+
+    #[staticmethod]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete 27cb CurveShape and endpoint keywords"
+    )]
+    #[pyo3(signature = (start=None, end=None, *, curvature=0.5, angle=90.0, control_point_count=5, square=false, inflect=false, space="projected", shape=None, x0=None, y0=None, x1=None, y1=None))]
+    fn curve(
+        start: Option<&Bound<'_, PyAny>>,
+        end: Option<&Bound<'_, PyAny>>,
+        #[pyo3(from_py_with = numeric_argument)] curvature: f64,
+        #[pyo3(from_py_with = numeric_argument)] angle: f64,
+        control_point_count: usize,
+        square: bool,
+        inflect: bool,
+        space: &str,
+        shape: Option<&PyCurveShape>,
+        x0: Option<&Bound<'_, PyAny>>,
+        y0: Option<&Bound<'_, PyAny>>,
+        x1: Option<&Bound<'_, PyAny>>,
+        y1: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let curve_shape = match shape {
+            Some(s) => s.native,
+            None => CurveShape::new(curvature, angle, control_point_count)
+                .map_err(native_error)?
+                .square(square)
+                .inflect(inflect)
+                .space(parse_line_space(space)?),
+        };
+        if let (Some(s), Some(e)) = (start, end) {
+            return Element::curve(
+                extract_pair(s, "start")?,
+                extract_pair(e, "end")?,
+                curve_shape,
+            )
+            .map(Self::plain)
+            .map_err(native_error);
+        }
+        if start.is_some() || end.is_some() {
+            return Err(PyValueError::new_err(
+                "Element.curve requires both start and end",
+            ));
+        }
+        match (x0, y0, x1, y1) {
+            (None, None, None, None) => Ok(Self::plain(Element::curve_template(curve_shape))),
+            (Some(a), Some(b), Some(c), Some(d)) => Element::curves(
+                extract_f64_vec(a, "x0")?,
+                extract_f64_vec(b, "y0")?,
+                extract_f64_vec(c, "x1")?,
+                extract_f64_vec(d, "y1")?,
+                curve_shape,
+            )
+            .map(Self::plain)
+            .map_err(native_error),
+            _ => Err(PyValueError::new_err(
+                "Element.curve requires all of x0, y0, x1, y1, or none for a layer-bound template",
+            )),
+        }
+    }
+
+    #[staticmethod]
+    fn rect(
+        #[pyo3(from_py_with = numeric_argument)] x: f64,
+        #[pyo3(from_py_with = numeric_argument)] y: f64,
+        #[pyo3(from_py_with = numeric_argument)] width: f64,
+        #[pyo3(from_py_with = numeric_argument)] height: f64,
+    ) -> PyResult<Self> {
+        Element::rect(x, y, width, height)
+            .map(Self::plain)
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn polygon(geometry: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(g) = extract_geometry(geometry) {
+            return Ok(Self::plain(Element::polygon(g)));
+        }
+        let poly = Polygon::new(extract_points(geometry, "polygon")?).map_err(native_error)?;
+        Ok(Self::plain(Element::polygon(poly)))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, x=None, lower=None, upper=None))]
+    fn ribbon(
+        x: Option<&Bound<'_, PyAny>>,
+        lower: Option<&Bound<'_, PyAny>>,
+        upper: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        match (x, lower, upper) {
+            (None, None, None) => Ok(Self::plain(Element::ribbon_template())),
+            (Some(xv), Some(lo), Some(hi)) => Element::ribbon(
+                extract_f64_vec(xv, "x")?,
+                extract_f64_vec(lo, "lower")?,
+                extract_f64_vec(hi, "upper")?,
+            )
+            .map(Self::plain)
+            .map_err(native_error),
+            _ => Err(PyValueError::new_err(
+                "Element.ribbon requires x, lower, and upper together, or none for a layer-bound template",
+            )),
+        }
+    }
+
+    #[staticmethod]
+    fn text(text: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self::plain(Element::text(extract_text(text)?)))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (source, *, width=None, height=None, rendering="auto"))]
+    fn image(
+        source: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = numeric_argument)] width: Option<f64>,
+        #[pyo3(from_py_with = numeric_argument)] height: Option<f64>,
+        rendering: &str,
+    ) -> PyResult<Self> {
+        if let Ok(asset) = source.extract::<PyRef<'_, PyImageAsset>>() {
+            let mut el = Element::image_asset(asset.native.clone());
+            if let Some(w) = width {
+                el = el.width(w).map_err(native_error)?;
+            }
+            if let Some(h) = height {
+                el = el.height(h).map_err(native_error)?;
+            }
+            let r = match rendering {
+                "auto" => core::composition::ImageRendering::Auto,
+                "crisp_edges" => core::composition::ImageRendering::CrispEdges,
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "image rendering must be 'auto' or 'crisp_edges'; got {other:?}"
+                    )));
+                }
+            };
+            el = el.image_rendering(r).map_err(native_error)?;
+            return Ok(Self::plain(el));
+        }
+        if let Ok(pd) = source.extract::<PyRef<'_, PyPixelData>>() {
+            if width.is_some() || height.is_some() {
+                return Err(PyValueError::new_err(
+                    "PixelData uses extent= rather than fixed width=/height=",
+                ));
+            }
+            return Ok(Self::plain(Element::image(pd.native.clone())));
+        }
+        Err(PyTypeError::new_err(
+            "Element.image source must be ImageAsset or PixelData",
+        ))
+    }
+
+    #[staticmethod]
+    fn group(py: Python<'_>, children: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let mut native_children = Vec::new();
+        let mut roots = Vec::new();
+        for item in children.try_iter()? {
+            let child = item?.extract::<PyRef<'_, Self>>()?;
+            let (native, child_roots) = child.snapshot(py)?;
+            native_children.push(native);
+            roots.extend(child_roots);
+        }
+        Ok(Self::from_parts(Element::group(native_children), roots))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (x, y, symbol, *, source_rows=None))]
+    fn markers(
+        py: Python<'_>,
+        x: &Bound<'_, PyAny>,
+        y: &Bound<'_, PyAny>,
+        symbol: &Self,
+        source_rows: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let (sym_native, sym_roots) = symbol.snapshot(py)?;
+        let xv = bind_layer_axis(None, x, "markers x")?;
+        let yv = bind_layer_axis(None, y, "markers y")?;
+        let mut el = Element::markers(xv, yv, sym_native).map_err(native_error)?;
+        if let Some(sr) = source_rows {
+            el = el
+                .marker_source_rows(bind_layer_source_rows(None, sr, "marker source_rows")?)
+                .map_err(native_error)?;
+        }
+        Ok(Self::from_parts(el, sym_roots))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, per="row", build))]
+    fn custom(py: Python<'_>, per: &str, build: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let scope = CustomElementScope::parse_str(per).map_err(native_error)?;
+        let (cb, roots) = callbacks::custom_element_function(py, build)?;
+        Ok(Self::from_parts(Element::custom(scope, cb), roots))
+    }
+
+    // ---- Immutable modifiers ----
+
+    fn name(&self, py: Python<'_>, name: String) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.name(name).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn visible(&self, py: Python<'_>, visible: bool) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(native.visible(visible), roots))
+    }
+
+    fn transform(&self, py: Python<'_>, transform: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.transform(extract_transform(transform)?),
+            roots,
+        ))
+    }
+
+    #[pyo3(signature = (point, *, transform=None))]
+    fn at(
+        &self,
+        py: Python<'_>,
+        point: &Bound<'_, PyAny>,
+        transform: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let pt = extract_pair(point, "point")?;
+        let tf = match transform {
+            Some(t) => extract_transform(t)?,
+            None => native
+                .get_transform()
+                .cloned()
+                .unwrap_or_else(Transform2D::data),
+        };
+        Ok(Self::from_parts(
+            native.at(pt, tf).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn anchor(&self, py: Python<'_>, anchor: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.anchor(parse_anchor(anchor)?),
+            roots,
+        ))
+    }
+
+    fn offset(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] dx: f64,
+        #[pyo3(from_py_with = numeric_argument)] dy: f64,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.offset(dx, dy).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn clip(&self, py: Python<'_>, clip: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(native.clip(extract_clip(clip)?), roots))
+    }
+
+    #[pyo3(signature = (*, opacity=1.0, blend="normal"))]
+    fn composite(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] opacity: f64,
+        blend: &str,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let mode = BlendMode::parse_str(blend).map_err(native_error)?;
+        Ok(Self::from_parts(
+            native.composite(opacity, mode).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn opacity(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] opacity: f64,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.opacity(opacity).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn blend(&self, py: Python<'_>, blend: &str) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.blend(BlendMode::parse_str(blend).map_err(native_error)?),
+            roots,
+        ))
+    }
+
+    fn isolation(&self, py: Python<'_>, isolation: &str) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.isolation(Isolation::parse_str(isolation).map_err(native_error)?),
+            roots,
+        ))
+    }
+
+    fn path_effects(&self, py: Python<'_>, effects: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let mut list = Vec::new();
+        for item in effects.try_iter()? {
+            let eff = item?.extract::<PyRef<'_, PyPathEffect>>()?;
+            list.push(eff.native.clone());
+        }
+        Ok(Self::from_parts(native.path_effects(list), roots))
+    }
+
+    fn fill(&self, py: Python<'_>, fill: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.fill(extract_fill_override(fill)?),
+            roots,
+        ))
+    }
+
+    fn fill_rule(&self, py: Python<'_>, rule: &str) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.fill_rule(FillRule::parse_str(rule).map_err(native_error)?),
+            roots,
+        ))
+    }
+
+    fn stroke(&self, py: Python<'_>, stroke: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.stroke(extract_stroke_override(stroke)?),
+            roots,
+        ))
+    }
+
+    fn point_shape(&self, py: Python<'_>, shape: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.point_shape(extract_point_shape(shape)?),
+            roots,
+        ))
+    }
+
+    fn point_radius(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] radius: f64,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.point_radius(radius).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn point_outline(&self, py: Python<'_>, stroke: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.point_outline(extract_stroke_override(stroke)?),
+            roots,
+        ))
+    }
+
+    fn arrow(&self, py: Python<'_>, arrow: &PyArrowStyle) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(native.arrow(arrow.native), roots))
+    }
+
+    fn viewport(&self, py: Python<'_>, rect: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let r = if let Ok(pr) = rect.extract::<PyRef<'_, PyRect>>() {
+            pr.native
+        } else {
+            let (l, t, w, h): (f64, f64, f64, f64) = rect.extract()?;
+            Rect::new(l, t, w, h).map_err(native_error)?
+        };
+        Ok(Self::from_parts(native.viewport(r), roots))
+    }
+
+    fn range_effect(&self, py: Python<'_>, effect: &str) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let eff = match effect {
+            "exclude" => GuideRangeEffect::Exclude,
+            "include" => GuideRangeEffect::Include,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "range_effect must be 'exclude' or 'include'; got {other:?}"
+                )));
+            }
+        };
+        Ok(Self::from_parts(native.range_effect(eff), roots))
+    }
+
+    fn width(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] width: f64,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.width(width).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    fn height(
+        &self,
+        py: Python<'_>,
+        #[pyo3(from_py_with = numeric_argument)] height: f64,
+    ) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        Ok(Self::from_parts(
+            native.height(height).map_err(native_error)?,
+            roots,
+        ))
+    }
+
+    #[getter]
+    fn local_ink_bounds(&self, py: Python<'_>) -> PyResult<PyInkExtent> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(PyInkExtent {
+            native: native.local_ink_bounds().map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn get_name(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_name().map(str::to_owned))
+    }
+
+    #[getter]
+    fn has_custom_callback(&self, py: Python<'_>) -> PyResult<bool> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.has_custom_callback())
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.native = None;
+        self.roots.clear();
+    }
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    let _ = (ELEMENTS, STYLE, COORDS);
+    module.add_class::<PyPath2D>()?;
+    module.add_class::<PyPolygon>()?;
+    module.add_class::<PyMultiPolygon>()?;
+    module.add_class::<PyGeometry2D>()?;
+    module.add_class::<PyCurveShape>()?;
+    module.add_class::<PyAffine2D>()?;
+    module.add_class::<PyTransform2D>()?;
+    module.add_class::<PyDataClip>()?;
+    module.add_class::<PyLinePattern>()?;
+    module.add_class::<PyPointShape>()?;
+    module.add_class::<PyColorStop>()?;
+    module.add_class::<PyPaint>()?;
+    module.add_class::<PyStroke>()?;
+    module.add_class::<PyPathEffect>()?;
+    module.add_class::<PyArrowStyle>()?;
+    module.add_class::<PyPixelData>()?;
+    module.add_class::<PyCustomElementContext>()?;
+    module.add_class::<PyElement>()
+}

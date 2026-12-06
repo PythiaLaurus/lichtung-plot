@@ -1365,6 +1365,10 @@ impl SealedTextVerifier<'_> {
     }
 }
 
+/// Per-operation memoization key for [`crate::Element::custom`] expansion across fit trials.
+pub(crate) type CustomElementCacheKey =
+    (crate::data::InstanceId, usize, Option<crate::data::RawKey>);
+
 #[derive(Debug, Clone)]
 pub(crate) struct OperationContext {
     captures_results: bool,
@@ -1374,6 +1378,8 @@ pub(crate) struct OperationContext {
     fonts: Arc<Mutex<FontOperation>>,
     pub(crate) numeric_presentations: Arc<Mutex<crate::numeric::table::PresentationTable>>,
     pub(crate) tick_positions: Arc<Mutex<crate::spec::ticks::function::PositionTable>>,
+    pub(crate) custom_elements:
+        Arc<Mutex<std::collections::HashMap<CustomElementCacheKey, Vec<crate::Element>>>>,
 }
 
 #[derive(Debug, Default)]
@@ -1446,6 +1452,7 @@ impl OperationContext {
             fonts: Arc::default(),
             numeric_presentations: Arc::default(),
             tick_positions: Arc::default(),
+            custom_elements: Arc::default(),
         }
     }
 }

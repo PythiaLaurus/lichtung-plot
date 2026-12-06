@@ -337,8 +337,131 @@ impl Codec for FontStack {
 
 choice!(TextWeight {Normal=>"normal",Semibold=>"semibold",Bold=>"bold"});
 choice!(TextAlignment {Start=>"start",Center=>"center",End=>"end"});
-choice!(LinePattern {Solid=>"solid",ShortDash=>"short_dash",MediumDash=>"medium_dash",Dashed=>"dashed"});
-choice!(PointShape {Circle=>"circle",TriangleUp=>"triangle_up"});
+impl Codec for LinePattern {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let _ = ctx;
+        grammar::any_of([
+            crate::recipe::schema::choices(&["solid", "short_dash", "medium_dash", "dashed"]),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["dashes"],
+                "properties": {
+                    "dashes": { "type": "array", "items": { "type": "number", "minimum": 0.0 } },
+                    "offset": { "type": "number" },
+                    "unit": { "type": "string", "enum": ["px", "line_width"] }
+                }
+            }),
+        ])
+    }
+
+    fn encode(&self) -> Value {
+        match self {
+            Self::Solid => Value::from("solid"),
+            Self::ShortDash => Value::from("short_dash"),
+            Self::MediumDash => Value::from("medium_dash"),
+            Self::Dashed => Value::from("dashed"),
+            Self::Dashes(dp) => {
+                let mut t = InlineTable::new();
+                let mut arr = toml_edit::Array::new();
+                for &v in dp.lengths() {
+                    arr.push(v);
+                }
+                t.insert("dashes", Value::Array(arr));
+                if dp.offset() != 0.0 {
+                    t.insert("offset", Value::from(dp.offset()));
+                }
+                if dp.unit() != crate::style::DashUnit::Px {
+                    t.insert("unit", Value::from(dp.unit().as_str()));
+                }
+                Value::InlineTable(t)
+            }
+        }
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if let Some(s) = item.as_str() {
+            return match s {
+                "solid" => Ok(Self::Solid),
+                "short_dash" => Ok(Self::ShortDash),
+                "medium_dash" => Ok(Self::MediumDash),
+                "dashed" => Ok(Self::Dashed),
+                _ => Err(invalid(
+                    "expected solid, short_dash, medium_dash, or dashed",
+                )),
+            };
+        }
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| invalid("expected line pattern string or dashes table"))?;
+        for (k, _) in table.iter() {
+            if !matches!(k, "dashes" | "offset" | "unit") {
+                return Err(invalid(format!("unknown line pattern field {k:?}")));
+            }
+        }
+        let arr = table
+            .get("dashes")
+            .and_then(Item::as_array)
+            .ok_or_else(|| invalid("line pattern table requires array field `dashes`"))?;
+        let mut lengths = Vec::with_capacity(arr.len());
+        for v in arr {
+            #[allow(
+                clippy::cast_precision_loss,
+                reason = "TOML integer dash lengths convert to CSS pixel f64"
+            )]
+            let n = v
+                .as_float()
+                .or_else(|| v.as_integer().map(|i| i as f64))
+                .ok_or_else(|| invalid("dash length must be numeric"))?;
+            lengths.push(n);
+        }
+        let offset = table
+            .get("offset")
+            .map(|it| {
+                #[allow(
+                    clippy::cast_precision_loss,
+                    reason = "TOML integer dash offset converts to CSS pixel f64"
+                )]
+                it.as_float()
+                    .or_else(|| it.as_integer().map(|i| i as f64))
+                    .ok_or_else(|| invalid("dash offset must be numeric"))
+            })
+            .transpose()?
+            .unwrap_or(0.0);
+        let unit = table
+            .get("unit")
+            .map(|it| {
+                it.as_str()
+                    .ok_or_else(|| invalid("dash unit must be a string"))
+                    .and_then(crate::style::DashUnit::parse_str)
+            })
+            .transpose()?
+            .unwrap_or(crate::style::DashUnit::Px);
+        Ok(Self::dashes(lengths, offset)?.dash_unit(unit))
+    }
+}
+
+impl Codec for PointShape {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        crate::recipe::schema::choices(&["circle", "triangle_up"])
+    }
+
+    fn encode(&self) -> Value {
+        match self {
+            Self::Circle => Value::from("circle"),
+            Self::TriangleUp => Value::from("triangle_up"),
+            Self::Path(_) => Value::from("path"),
+        }
+    }
+
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("circle") => Ok(Self::Circle),
+            Some("triangle_up") => Ok(Self::TriangleUp),
+            _ => Err(invalid("expected one of: circle, triangle_up")),
+        }
+    }
+}
 
 record!(TextTheme {
     family=>get_stack[borrow],

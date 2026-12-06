@@ -277,7 +277,7 @@ fn storage<T>(
     Ok(values)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct CanonicalLineStyle {
     pub(crate) color: Color,
     pub(crate) width: CanonicalCoordinate,
@@ -293,7 +293,7 @@ impl CanonicalLineStyle {
                 f64::from(style.width),
                 "line stroke width",
             )?,
-            pattern: style.pattern,
+            pattern: style.pattern.clone(),
         })
     }
 }
@@ -380,8 +380,8 @@ impl CanonicalScatter {
 
         stage: Option<&mut FinalStage<'_>>,
     ) -> Result<Self, Error> {
-        let markers = match style.shape {
-            PointShape::Circle => {
+        let markers = match &style.shape {
+            PointShape::Circle | PointShape::Path(_) => {
                 let mut points = storage(raw.len(), stage, "prepared scatter points")?;
                 for point in coordinates::canonical_points_iter(raw, "scatter") {
                     points.push(point?.inverted(height)?);

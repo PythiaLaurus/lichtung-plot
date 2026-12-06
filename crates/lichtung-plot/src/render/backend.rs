@@ -75,7 +75,7 @@ impl PointStyle {
 
     /// Set the marker geometry.
     #[must_use]
-    pub const fn with_shape(mut self, shape: PointShape) -> Self {
+    pub fn with_shape(mut self, shape: PointShape) -> Self {
         self.shape = shape;
         self
     }
@@ -411,6 +411,59 @@ pub trait Backend {
         Err(Error::Render(
             "backend does not support fixed image content".into(),
         ))
+    }
+
+    /// Begin a compositing `<g>` scope with opacity, W3C blend mode, and isolation (`03`).
+    #[doc(hidden)]
+    fn begin_composite_group(
+        &mut self,
+        _opacity: f64,
+        _blend: crate::style::BlendMode,
+        _isolation: crate::style::Isolation,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// End the active compositing `<g>` scope (`03`).
+    #[doc(hidden)]
+    fn end_composite_group(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Begin an arbitrary top-down vector path clip scope (`04` / `B04`), closed by `end_clip`.
+    #[doc(hidden)]
+    fn begin_path_clip(
+        &mut self,
+        _svg_d: &str,
+        _fill_rule: crate::style::FillRule,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Draw a resolved top-down CSS-pixel vector path (`01` / `03` / `03a`).
+    #[doc(hidden)]
+    #[allow(
+        private_interfaces,
+        reason = "canonical vector paths are internal renderer operands"
+    )]
+    fn draw_vector_path(
+        &mut self,
+        _path: &super::vector::CanonicalVectorPath,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Draw an inline top-down raster/SVG image encoded as a data URI (`01a` / `04`).
+    #[doc(hidden)]
+    #[allow(
+        private_interfaces,
+        reason = "canonical inline images are internal renderer operands"
+    )]
+    fn draw_inline_image(
+        &mut self,
+        _image: &super::vector::CanonicalInlineImage,
+    ) -> Result<(), Error> {
+        Ok(())
     }
     /// Begin a semantic batch in the actual native capture.
     #[doc(hidden)]

@@ -20,6 +20,7 @@ from . import theme as theme
 from ._native import (
     Color,
     DataError,
+    Element,
     Layer,
     NumericFormat,
     Output,
@@ -31,6 +32,7 @@ from ._native import (
 )
 from ._owners import (
     Canvas,
+    Drawing,
     Plot,
     bar,
     beeswarm,
@@ -63,6 +65,8 @@ __all__ = [
     "Canvas",
     "Color",
     "DataError",
+    "Drawing",
+    "Element",
     "Layer",
     "NumericFormat",
     "Output",

@@ -949,4 +949,54 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot = self.plot.apply_style(source)?;
         Ok(self)
     }
+
+    /// Attach a native element, layer, geometry, or [`crate::LayerAdapter`].
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "forwards DF16 public builder method Plot::add"
+    )]
+    pub fn add(
+        mut self,
+        content: impl Into<crate::elements::ElementSnapshot>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.add(content)?;
+        Ok(self)
+    }
+
+    /// Attach a named native element, layer, geometry, or [`crate::LayerAdapter`].
+    pub fn add_named(
+        mut self,
+        content: impl Into<crate::elements::ElementSnapshot>,
+        name: impl Into<String>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.add_named(content, name)?;
+        Ok(self)
+    }
+
+    /// Override primary marker shape (including `PointShape::path`).
+    #[must_use]
+    pub fn point_shape(mut self, shape: crate::style::PointShape) -> Self {
+        self.plot = self.plot.point_shape(shape);
+        self
+    }
+
+    /// Override primary point outline with a complete vector [`crate::style::Stroke`].
+    #[must_use]
+    pub fn point_outline_stroke(
+        mut self,
+        stroke: impl Into<crate::style::StyleOverride<crate::style::Stroke>>,
+    ) -> Self {
+        self.plot = self.plot.point_outline_stroke(stroke);
+        self
+    }
+
+    /// Set ordered pass-major [`crate::style::PathEffect`] passes on the primary layer.
+    #[must_use]
+    pub fn primary_path_effects(
+        mut self,
+        effects: impl IntoIterator<Item = crate::style::PathEffect>,
+    ) -> Self {
+        self.plot = self.plot.primary_path_effects(effects);
+        self
+    }
 }

@@ -124,6 +124,22 @@ pub enum AxisValues {
     Duration(crate::data::DurationValues),
 }
 
+impl AxisValues {
+    pub(crate) const fn as_numeric(&self) -> Option<&NumericValues> {
+        match self {
+            Self::Numeric(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn as_category(&self) -> Option<&CategoryValues> {
+        match self {
+            Self::Category(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
 impl From<NumericValues> for AxisValues {
     fn from(values: NumericValues) -> Self {
         Self::Numeric(values)
@@ -378,6 +394,7 @@ pub(crate) enum PlotInput {
         deltas: NumericValues,
         base: f64,
     },
+    Drawing,
 }
 
 impl PlotInput {
@@ -410,6 +427,7 @@ impl PlotInput {
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
             Self::Waterfall { labels, .. } => labels.len(),
+            Self::Drawing => 0,
         }
     }
 
@@ -461,7 +479,7 @@ impl PlotInput {
             } => Some(condition.name()),
             Self::Raincloud { input } => input.samples_input().map(|(category, _)| category.name()),
             Self::Beeswarm { value, .. } => Some(value.raw_name()),
-            Self::Matrix { .. } => None,
+            Self::Matrix { .. } | Self::Drawing => None,
         }
     }
 
@@ -501,7 +519,8 @@ impl PlotInput {
             Self::Histogram { .. }
             | Self::Density { .. }
             | Self::Qq { .. }
-            | Self::Matrix { .. } => None,
+            | Self::Matrix { .. }
+            | Self::Drawing => None,
         }
     }
 

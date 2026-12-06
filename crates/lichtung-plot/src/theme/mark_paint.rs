@@ -102,9 +102,9 @@ impl StrokeTheme {
     pub fn get_width(&self) -> f32 {
         self.width
     }
-    /// Inspect the closed stroke pattern.
+    /// Inspect the stroke pattern.
     pub fn get_pattern(&self) -> LinePattern {
-        self.pattern
+        self.pattern.clone()
     }
 
     /// Replace only the complete stroke paint.
@@ -393,9 +393,9 @@ impl PointTheme {
     pub fn get_fill_alpha(&self) -> f64 {
         self.fill_alpha
     }
-    /// Inspect the closed point shape.
+    /// Inspect the point shape.
     pub fn get_shape(&self) -> PointShape {
-        self.shape
+        self.shape.clone()
     }
     /// Borrow the optional independent outline.
     pub fn get_outline(&self) -> Option<&PointOutlineTheme> {
@@ -461,9 +461,9 @@ impl DataLineTheme {
     pub fn get_alpha(&self) -> f64 {
         self.alpha
     }
-    /// Inspect the closed stroke pattern.
+    /// Inspect the stroke pattern.
     pub fn get_pattern(&self) -> LinePattern {
-        self.pattern
+        self.pattern.clone()
     }
     /// Replace only the positive CSS width.
     pub fn width(self, width: f32) -> Result<Self> {
