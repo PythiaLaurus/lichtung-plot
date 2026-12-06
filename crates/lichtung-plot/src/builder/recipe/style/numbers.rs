@@ -6,8 +6,7 @@ use toml_edit::{InlineTable, Item, TableLike};
 use crate::{
     coordinates::TickGeneration,
     kind::Capability,
-    recipe::codec::{invalid, table},
-    spec::HeatmapAnnotations,
+    recipe::codec::{field, invalid, table},
     NumericFormat, Result,
 };
 
@@ -72,14 +71,33 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             payload.color_label_format.as_deref(),
             true,
         ),
-        ("estimate_labels", payload.estimate_labels.as_ref(), false),
+        (
+            "estimate_label_format",
+            payload
+                .estimate_label_format
+                .as_deref()
+                .filter(|format| payload.estimate_labels || format.is_declarative()),
+            false,
+        ),
+        (
+            "cell_value_format",
+            payload
+                .cell_value_format
+                .as_deref()
+                .filter(|format| payload.heatmap_annotations || format.is_declarative()),
+            false,
+        ),
         ("total_format", payload.total_format.as_deref(), false),
     ] {
         capture_format(fields, key, format, reference)?;
     }
-    if let HeatmapAnnotations::Values(format) = &payload.heatmap_annotations {
-        capture_format(fields, "heatmap_annotations", Some(format), false)?;
-    }
+    super::authored(
+        fields,
+        "heatmap_annotations",
+        &payload.heatmap_annotations,
+        &false,
+    );
+    super::authored(fields, "estimate_labels", &payload.estimate_labels, &false);
     Ok(())
 }
 
@@ -169,13 +187,11 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         }
     }
     let color = read_format(fields, "color_label_format")?;
-    let estimates = read_format(fields, "estimate_labels")?;
+    let estimate_labels = field(fields, "estimate_labels", Some(false))?;
+    let estimates = read_format(fields, "estimate_label_format")?;
     let totals = read_format(fields, "total_format")?;
-    let cells = if fields.get("heatmap_annotations").and_then(Item::as_str) == Some("hidden") {
-        None
-    } else {
-        read_format(fields, "heatmap_annotations")?
-    };
+    let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
+    let cells = read_format(fields, "cell_value_format")?;
     Ok(Box::new(move |description| {
         apply_axes(description, axes)?;
         let payload = description.payload_mut();
@@ -185,19 +201,22 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
             "color_label_format",
         )?
         .map(Arc::new);
-        payload.estimate_labels = apply_format(
+        payload.estimate_label_format = apply_format(
             estimates,
-            payload.estimate_labels.as_ref(),
-            "estimate_labels",
-        )?;
+            payload.estimate_label_format.as_deref(),
+            "estimate_label_format",
+        )?
+        .map(Arc::new);
         payload.total_format =
             apply_format(totals, payload.total_format.as_deref(), "total_format")?.map(Arc::new);
-        let cell_target = match &payload.heatmap_annotations {
-            HeatmapAnnotations::Values(format) => Some(format),
-            HeatmapAnnotations::Hidden => None,
-        };
-        payload.heatmap_annotations = apply_format(cells, cell_target, "heatmap_annotations")?
-            .map_or(HeatmapAnnotations::Hidden, HeatmapAnnotations::Values);
+        payload.cell_value_format = apply_format(
+            cells,
+            payload.cell_value_format.as_deref(),
+            "cell_value_format",
+        )?
+        .map(Arc::new);
+        payload.heatmap_annotations = heatmap_annotations;
+        payload.estimate_labels = estimate_labels;
         Ok(())
     }))
 }
@@ -242,17 +261,15 @@ pub(super) fn project(
     }
     for (key, reference_unit) in [
         ("color_label_format", true),
-        ("estimate_labels", false),
+        ("estimate_label_format", false),
         ("total_format", false),
-        ("heatmap_annotations", false),
+        ("cell_value_format", false),
     ] {
-        if let Some(item) = source
-            .get(key)
-            .filter(|item| item.as_str() != Some("hidden"))
-        {
+        if let Some(item) = source.get(key) {
             let format = NumericFormat::from_recipe_value(item)?;
             capture_format(target, key, Some(&format), reference_unit)?;
         }
     }
+    crate::recipe::style::copy_fields(source, target, &["heatmap_annotations", "estimate_labels"])?;
     Ok(())
 }

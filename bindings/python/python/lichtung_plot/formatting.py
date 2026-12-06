@@ -1,5 +1,11 @@
 """Label and numeric presentation values, including borrowed formatter views."""
 
+from typing import Literal as _Literal, TypeAlias as _TypeAlias
+
+NumericTarget: _TypeAlias = _Literal[
+    "x_tick", "y_tick", "color_label", "cell_value", "estimate_label", "total",
+]
+
 from ._native import (
     Labels,
     NumericCompactRule,
@@ -55,6 +61,7 @@ __all__ = [
     "NumericSetContext",
     "NumericSymbols",
     "NumericSymbolsView",
+    "NumericTarget",
     "NumericUnit",
     "NumericUnitView",
     "NumericValue",

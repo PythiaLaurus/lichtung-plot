@@ -46,7 +46,7 @@ def test_adopted_recipe_io_error_retains_original_errno_and_actual_path(tmp_path
 
     recipe_path = tmp_path / "input.toml"
     recipe_path.write_text(
-        'recipe_version="0.3.0"\n[bindings.data]\npath="missing.csv"\n'
+        'recipe_version="0.4.0"\n[bindings.data]\npath="missing.csv"\n'
         '[plot]\nkind="line"\ninput.xy={binding="data",x="day",y="mean"}\n',
         encoding="utf-8",
     )
@@ -94,7 +94,7 @@ def test_theme_recipe_owns_complete_native_values_and_ignores_context(tmp_path):
 
 def test_recipe_path_and_unknown_field_diagnostics(tmp_path):
     path = tmp_path / "paper.toml"
-    path.write_text('recipe_version = "0.3.0"\n[theme]\npreset = "science"\n'
+    path.write_text('recipe_version = "0.4.0"\n[theme]\npreset = "science"\n'
                     '[theme.axes]\ngrid = false\n', encoding="utf-8")
     recipe = Recipe.read(path)
     assert recipe.theme().axes.grid is None
@@ -102,7 +102,7 @@ def test_recipe_path_and_unknown_field_diagnostics(tmp_path):
     copy = tmp_path / "copy.toml"
     recipe.write(copy)
     assert copy.read_bytes() == path.read_bytes()
-    path.write_text('recipe_version = "0.3.0"\n[theme.axes]\ngrids = false\n', encoding="utf-8")
+    path.write_text('recipe_version = "0.4.0"\n[theme.axes]\ngrids = false\n', encoding="utf-8")
     with pytest.raises(DataError, match="theme.*axes.*grids"):
         Recipe.read(path)
     with pytest.raises(FileNotFoundError):
@@ -209,7 +209,7 @@ def test_reader_data_roles_and_real_file_formats(tmp_path):
 
     path = tmp_path / "trend.toml"
     path.write_text(
-        'recipe_version = "0.3.0"\n[bindings]\npath="trend.csv"\n'
+        'recipe_version = "0.4.0"\n[bindings]\npath="trend.csv"\n'
         '[plot]\nkind="line"\n[plot.input.xy]\nx="day"\ny="mean"\n',
         encoding="utf-8",
     )
@@ -233,7 +233,7 @@ def test_reader_data_roles_and_real_file_formats(tmp_path):
     r.set_binding_source("data", old_file)
     assert list(r.build().data(DataRole.X).numeric()) == [1., 2.]
     path.write_text(
-        'recipe_version = "0.3.0"\n[bindings]\npath="original.csv"\n'
+        'recipe_version = "0.4.0"\n[bindings]\npath="original.csv"\n'
         '[plot]\nkind="horizontal_bar"\n[plot.input.estimates]\ncategory="day"\nvalue="mean"\n',
         encoding="utf-8",
     )
@@ -343,7 +343,7 @@ def test_recipe_color_domains_and_supplied_histogram_overlay_preserve_geometry()
     x, y, fill = ["a", "b", "a", "b"], ["one", "one", "two", "two"], [-1., 1., None, None]
     plot = (lp.heatmap(x=x, y=y, fill=fill).size(900, 650)
             .continuous_color_scale(ContinuousColorScale.diverging(0., domain=ColorDomain(-2., 2.)))
-            .annotations(lp.NumericFormat.from_specifier(".1f"))
+            .annotations(True).cell_value_format(lp.NumericFormat.from_specifier(".1f"))
             .heatmap_null_row_annotation("two", "Not available"))
     r = plot.get_recipe()
     assert r.build({"x": x, "y": y, "fill": fill}).render().encode("svg") == plot.render().encode("svg")
@@ -403,7 +403,7 @@ def test_recipe_adopts_typed_target_and_facet_sequences(tmp_path):
 
     path = tmp_path / "typed.toml"
     path.write_text("""
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.data]
 [bindings.targets]
 [bindings.marks]
@@ -737,7 +737,7 @@ def test_canvas_recipe_fixed_sources_and_relative_asset_paths(tmp_path):
         recipe.build({**supplied, "panel_0_1_frozen": photo})
 
     file = tmp_path / "image.toml"
-    file.write_text('recipe_version="0.3.0"\n[bindings.photo]\npath="${NO_LICHTUNG_ASSET_DIR}/unavailable.svg"\n'
+    file.write_text('recipe_version="0.4.0"\n[bindings.photo]\npath="${NO_LICHTUNG_ASSET_DIR}/unavailable.svg"\n'
                     '[canvas]\nrows=1\ncolumns=2\n'
                     'panels=[{row=0,column=0,asset="local.svg"}, {row=0,column=1,asset={binding="photo"}}]\n')
     recipe = Recipe.read(file)
@@ -762,7 +762,7 @@ def test_canvas_recipe_native_content_and_explicit_binding_owner_names(tmp_path)
     assert [binding.name for binding in plate.get_recipe().bindings()] == ["left_trend", "right_trend"]
 
     path = tmp_path / "native.toml"
-    path.write_text('recipe_version="0.3.0"\n[bindings.model]\n'
+    path.write_text('recipe_version="0.4.0"\n[bindings.model]\n'
                     '[canvas]\nrows=1\ncolumns=1\npanels=[{row=0,column=0,native={binding="model"}}]\n')
     built = Recipe.read(path).build({"model": plot})
     assert built.slots()[0].is_filled
@@ -829,7 +829,7 @@ def test_project_selected_canvas_style_without_adopting_observations(tmp_path):
 
     path = tmp_path / "plate.toml"
     path.write_text(
-        'recipe_version="0.3.0"\n[bindings.obs]\npath="missing.csv"\n'
+        'recipe_version="0.4.0"\n[bindings.obs]\npath="missing.csv"\n'
         '[canvas]\nrows=1\ncolumns=2\ndefault_theme.preset="nature"\n'
         '[[canvas.panels]]\nname="left"\nrow=0\ncolumn=0\nplot.kind="line"\n'
         'plot.default_theme.preset="science"\nplot.input.xy={binding="obs",x="day",y="rain"}\n'
@@ -918,7 +918,7 @@ def test_native_composition_plan_keeps_real_base_and_placement_dependencies(tmp_
 
     mixed = tmp_path / "mixed.toml"
     mixed.write_text(
-        'recipe_version="0.3.0"\n[bindings.obs]\npath="missing.csv"\n'
+        'recipe_version="0.4.0"\n[bindings.obs]\npath="missing.csv"\n'
         '[bindings.badge]\npath="${UNDEFINED_LICHTUNG_ASSET}/badge.svg"\n'
         '[plot]\nkind="line"\ninput.xy={binding="obs",x="day",y="rain"}\n'
         '[base]\nnative=true\n'
@@ -1028,7 +1028,7 @@ def test_reused_recipe_definitions_keep_selected_native_inputs_and_independent_r
         alternate = {"key": "other"}
     path = tmp_path / "reuse.toml"
     path.write_text(
-        'recipe_version="0.3.0"\n[bindings.jan]\npath="missing.csv"\n'
+        'recipe_version="0.4.0"\n[bindings.jan]\npath="missing.csv"\n'
         '[bindings.feb]\npath="${UNDEFINED_LICHTUNG_REUSE}/missing.csv"\n'
         'key_map={rain={key="reading"}}\n'
         '[definitions.trend.plot]\nkind="line"\nbinding="jan"\n'
@@ -1071,7 +1071,7 @@ def test_recipe_run_uses_only_native_layout_inputs_and_returns_the_same_frozen_i
 
     path = tmp_path / "actions.toml"
     path.write_text(
-        'recipe_version="0.3.0"\n[bindings.obs]\npath="missing.csv"\n'
+        'recipe_version="0.4.0"\n[bindings.obs]\npath="missing.csv"\n'
         '[bindings.badge]\npath="${UNDEFINED_LICHTUNG_RUN}/missing.svg"\n'
         '[bindings.extra]\npath="missing.csv"\n'
         '[canvas]\nrows=1\ncolumns=2\nsize={width=1000,height=600}\n'

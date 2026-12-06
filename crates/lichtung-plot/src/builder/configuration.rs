@@ -1,13 +1,12 @@
 use super::Plot;
-use crate::formatting::Labels;
+use crate::formatting::{Labels, NumericTarget};
 use crate::input::PlotInput;
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
 use crate::layout::AxisTick;
 use crate::spec::{
-    AxisScale, BarSpacing, CategoryOrder, HeatmapAnnotations, HeatmapLayout,
-    HeatmapNullRowAnnotation, HistogramBins, HistogramComposite, HistogramStat, InteractionStyle,
-    LegendPolicy, LinePathStyle, PlotTextAnnotation, QqLine, RawOverlay, RegressionBand,
-    WaterfallLabels,
+    AxisScale, BarSpacing, CategoryOrder, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
+    HistogramComposite, HistogramStat, InteractionStyle, LegendPolicy, LinePathStyle,
+    PlotTextAnnotation, QqLine, RawOverlay, RegressionBand, WaterfallLabels,
 };
 use crate::theme::Theme;
 use crate::{
@@ -17,6 +16,58 @@ use crate::{
 };
 
 impl<K: crate::kind::Marker> Plot<K> {
+    /// Replace the complete format of one actual numeric consumer.
+    ///
+    /// Unlike the exact-family convenience methods, a dynamically selected
+    /// target is checked immediately, including when clearing its override.
+    /// This does not open a guide, show labels, or replace exact tick text.
+    ///
+    /// ```
+    /// use lichtung_plot::{formatting::NumericTarget, NumericFormat, NumericValues, Plot};
+    /// let format = NumericFormat::from_specifier(".1f")?;
+    /// let plot = Plot::line(
+    ///     NumericValues::new("time", [0., 1.]),
+    ///     NumericValues::new("response", [2., 3.]),
+    /// ).numeric_format(&format, NumericTarget::X_TICK)?;
+    /// assert_eq!(plot.get_numeric_format(NumericTarget::X_TICK)?, Some(&format));
+    /// let plot = plot.numeric_format(None, NumericTarget::X_TICK)?;
+    /// assert!(plot.get_numeric_format(NumericTarget::X_TICK)?.is_none());
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    pub fn numeric_format<'f>(
+        self,
+        format: impl Into<Option<&'f NumericFormat>>,
+        target: NumericTarget,
+    ) -> crate::Result<Self> {
+        self.description.validate_numeric_target(target)?;
+        let format = format.into().map(NumericFormat::try_copy).transpose()?;
+        Ok(self.with_numeric_format(target, format))
+    }
+
+    /// Read the actual authored override, apart from the consumer's default.
+    pub fn get_numeric_format(
+        &self,
+        target: NumericTarget,
+    ) -> crate::Result<Option<&NumericFormat>> {
+        self.description.validate_numeric_target(target)?;
+        Ok(self.description.numeric_format_spec(target))
+    }
+
+    fn with_numeric_format(mut self, target: NumericTarget, format: Option<NumericFormat>) -> Self {
+        use crate::numeric::target::Target;
+        let payload = self.description.payload_mut();
+        let slot = match target.0 {
+            Target::XTick => &mut payload.axes[0].format,
+            Target::YTick => &mut payload.axes[1].format,
+            Target::ColorLabel => &mut payload.color_label_format,
+            Target::CellValue => &mut payload.cell_value_format,
+            Target::EstimateLabel => &mut payload.estimate_label_format,
+            Target::Total => &mut payload.total_format,
+        };
+        *slot = format.map(std::sync::Arc::new);
+        self
+    }
+
     /// Set original source-row identities aligned one-to-one with the chart data.
     #[must_use]
     pub fn source_rows(mut self, source_rows: SourceRows) -> Self
@@ -87,12 +138,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn color_label_format(mut self, format: NumericFormat) -> Self
+    pub fn color_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self
     where
         K: crate::kind::ContinuousColor,
     {
-        self.description.payload_mut().color_label_format = Some(std::sync::Arc::new(format));
-        self
+        self.with_numeric_format(NumericTarget::COLOR_LABEL, format.into())
     }
 
     /// Add caller-owned wrapped text for one fully-null Cartesian heatmap row.
@@ -119,21 +169,31 @@ impl<K: crate::kind::Marker> Plot<K> {
         self
     }
 
-    /// Draw numeric labels beside point-only Coefficient estimates.
+    /// Show or hide numeric labels beside point-only Coefficient estimates.
     /// One precision is selected from every available prepared estimate in the panel.
     /// ```compile_fail
-    /// use lichtung_plot::{kind, NumericFormat, Plot};
-    /// fn unsupported(plot: Plot<kind::Forest>, format: NumericFormat) {
-    ///     let _ = plot.estimate_labels(format);
+    /// use lichtung_plot::{kind, Plot};
+    /// fn unsupported(plot: Plot<kind::Forest>) {
+    ///     let _ = plot.estimate_labels(true);
     /// }
     /// ```
     #[must_use]
-    pub fn estimate_labels(mut self, format: NumericFormat) -> Self
+    pub fn estimate_labels(mut self, visible: bool) -> Self
     where
         K: crate::kind::CoefficientOptions,
     {
-        self.description.payload_mut().estimate_labels = Some(format);
+        self.description.payload_mut().estimate_labels = visible;
         self
+    }
+
+    /// Replace the estimate-label format, independently of its visibility.
+    /// None restores automatic numeric presentation.
+    #[must_use]
+    pub fn estimate_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self
+    where
+        K: crate::kind::CoefficientOptions,
+    {
+        self.with_numeric_format(NumericTarget::ESTIMATE_LABEL, format.into())
     }
 
     /// Configure significance typography independently of axis text.
@@ -418,12 +478,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn x_tick_format(mut self, format: NumericFormat) -> Self
+    pub fn x_tick_format(self, format: impl Into<Option<NumericFormat>>) -> Self
     where
         K: crate::kind::NumericX,
     {
-        self.description.payload_mut().axes[0].format = Some(std::sync::Arc::new(format));
-        self
+        self.with_numeric_format(NumericTarget::X_TICK, format.into())
     }
 
     /// Replace generated numeric y-tick presentation; exact tick text takes precedence.
@@ -435,12 +494,11 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// }
     /// ```
     #[must_use]
-    pub fn y_tick_format(mut self, format: NumericFormat) -> Self
+    pub fn y_tick_format(self, format: impl Into<Option<NumericFormat>>) -> Self
     where
         K: crate::kind::NumericY,
     {
-        self.description.payload_mut().axes[1].format = Some(std::sync::Arc::new(format));
-        self
+        self.with_numeric_format(NumericTarget::Y_TICK, format.into())
     }
 
     /// Append a numeric guide rendered in data space.
@@ -818,9 +876,16 @@ impl Plot<crate::kind::Heatmap> {
 
     /// Configure optional heatmap cell-value annotations.
     #[must_use]
-    pub fn annotations(mut self, annotations: HeatmapAnnotations) -> Self {
-        self.description.payload_mut().heatmap_annotations = annotations;
+    pub fn annotations(mut self, visible: bool) -> Self {
+        self.description.payload_mut().heatmap_annotations = visible;
         self
+    }
+
+    /// Replace the cell-value format, without changing annotation visibility.
+    /// None restores automatic numeric presentation.
+    #[must_use]
+    pub fn cell_value_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::CELL_VALUE, format.into())
     }
 }
 
@@ -1052,9 +1117,8 @@ impl Plot<crate::kind::Waterfall> {
     /// }
     /// ```
     #[must_use]
-    pub fn total_format(mut self, format: NumericFormat) -> Self {
-        self.description.payload_mut().total_format = Some(std::sync::Arc::new(format));
-        self
+    pub fn total_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::TOTAL, format.into())
     }
 
     /// Set caller-owned labels for base and terminal annotations.

@@ -184,7 +184,7 @@ fn mixed_documents_adopt_only_the_requested_base_or_placement_dependencies() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.obs]
 path="missing.csv"
 [bindings.badge]
@@ -247,7 +247,7 @@ fn placement_only_and_relative_plan_assets_keep_declared_local_path_bases() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [base]
 asset="base.svg"
 [composition]
@@ -316,11 +316,11 @@ fn composition_recipe_admits_the_actual_frozen_base_type_and_rejects_conflicting
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("bad.toml");
     for text in [
-        r#"recipe_version="0.3.0"
+        r#"recipe_version="0.4.0"
 [base]
 native=true
 "#,
-        r#"recipe_version="0.3.0"
+        r#"recipe_version="0.4.0"
 placements=[]
 [base]
 asset="missing.svg"

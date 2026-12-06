@@ -127,7 +127,7 @@ Rust 使用 `theme.recipe(path)?` 及 `recipe::Recipe::read(path)?.theme()?`。
 和有序字体选择可往返，不受读取者当前构造作用域影响。例如：
 
 ```toml
-recipe_version = "0.3.0"
+recipe_version = "0.4.0"
 
 [theme]
 preset = "nature"

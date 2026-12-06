@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::Error;
 
 use super::{Plot, PlotDescription};
@@ -13,9 +15,9 @@ use crate::layout::AxisTick;
 use crate::render::backend::PointStyle;
 use crate::spec::{
     AxisScale, BarInput, BarSpacing, Bootstrap, CategoryOrder, ConfidenceIntervalAlgorithm,
-    DumbbellEndpoints, ErrorBarKind, HeatmapAnnotations, HeatmapLayout, HeatmapNullRowAnnotation,
-    HistogramBins, HistogramComposite, HistogramStat, LegendPolicy, LegendPosition, LinePathStyle,
-    PlotKind, PlotTextAnnotation, QqLine, RawOverlay, RegressionBand, WaterfallLabels,
+    DumbbellEndpoints, ErrorBarKind, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
+    HistogramComposite, HistogramStat, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
+    PlotTextAnnotation, QqLine, RawOverlay, RegressionBand, WaterfallLabels,
 };
 use crate::{
     plots::{HistogramGeometry, RaincloudGeometry},
@@ -665,8 +667,8 @@ impl PlotDescription {
 
     /// Requested heatmap annotation policy.
     #[must_use]
-    pub(crate) fn heatmap_annotations_spec(&self) -> &HeatmapAnnotations {
-        &self.payload.heatmap_annotations
+    pub(crate) fn heatmap_annotations_spec(&self) -> bool {
+        self.payload.heatmap_annotations
     }
 
     /// Caller-owned annotations for fully-null heatmap rows.
@@ -684,8 +686,67 @@ impl PlotDescription {
 
     /// Fixed numeric labels configured for point-only coefficient estimates.
     #[must_use]
-    pub(crate) fn estimate_labels_spec(&self) -> Option<&NumericFormat> {
-        self.payload.estimate_labels.as_ref()
+    pub(crate) fn estimate_labels_spec(&self) -> bool {
+        self.payload.estimate_labels
+    }
+
+    pub(crate) fn cell_value_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.cell_value_format.as_ref()
+    }
+
+    pub(crate) fn estimate_label_format_spec(&self) -> Option<&Arc<NumericFormat>> {
+        self.payload.estimate_label_format.as_ref()
+    }
+
+    pub(crate) fn numeric_format_spec(
+        &self,
+        target: crate::formatting::NumericTarget,
+    ) -> Option<&NumericFormat> {
+        use crate::numeric::target::Target;
+        let payload = &self.payload;
+        let slot = match target.0 {
+            Target::XTick => &payload.axes[0].format,
+            Target::YTick => &payload.axes[1].format,
+            Target::ColorLabel => &payload.color_label_format,
+            Target::CellValue => &payload.cell_value_format,
+            Target::EstimateLabel => &payload.estimate_label_format,
+            Target::Total => &payload.total_format,
+        };
+        slot.as_deref()
+    }
+
+    pub(crate) fn validate_numeric_target(
+        &self,
+        target: crate::formatting::NumericTarget,
+    ) -> crate::Result<()> {
+        use crate::{kind::Capability, numeric::target::Target};
+        let kind = self.kind();
+        let supported = match target.0 {
+            Target::XTick => {
+                Capability::NumericX.admits(kind)
+                    && self.automatic_axis_category_values(kind, true).is_none()
+            }
+            Target::YTick => {
+                Capability::NumericY.admits(kind)
+                    && self.automatic_axis_category_values(kind, false).is_none()
+            }
+            Target::ColorLabel => {
+                Capability::ContinuousColor.admits(kind) && self.color_col().is_some()
+            }
+            Target::CellValue => Capability::HeatmapOptions.admits(kind),
+            Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
+            Target::Total => kind == PlotKind::Waterfall,
+        };
+        if !supported {
+            return Err(crate::Error::Data(
+                format!(
+                    "plot kind {kind:?}: no compatible numeric target {:?}",
+                    target.0
+                )
+                .into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) const fn significance_mark_style_override(

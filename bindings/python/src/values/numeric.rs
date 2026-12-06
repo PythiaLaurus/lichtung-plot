@@ -29,6 +29,13 @@ pub(crate) struct PyNumericFormat {
 }
 
 impl PyNumericFormat {
+    pub(crate) fn from_parts(native: core::NumericFormat, roots: CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
     fn live_native(&self, py: Python<'_>) -> PyResult<&core::NumericFormat> {
         let native = self.native.as_ref().ok_or_else(cleared)?;
         callbacks::ensure_live(py, &self.roots)?;

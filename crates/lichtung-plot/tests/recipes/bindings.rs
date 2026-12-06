@@ -86,7 +86,7 @@ fn file_and_reference_defaults_are_lazy_and_editing_cycles_is_atomic() {
     std::fs::write(
         &file,
         r#"
-recipe_version = "0.3.0"
+recipe_version = "0.4.0"
 [bindings.data]
 path = "${UNDEFINED_LICHTUNG_RECIPE_DATA_DIR}/rain.unknown"
 format = "unsupported"
@@ -141,7 +141,7 @@ y = { binding = "y", value_name = "rain" }
 }
 
 fn file_recipe(path: &std::path::Path, source: &str, input: &str) -> Recipe {
-    std::fs::write(path,format!("recipe_version = \"0.3.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n[plot.input.xy]\n{input}\n")).unwrap();
+    std::fs::write(path,format!("recipe_version = \"0.4.0\"\n[bindings]\n{source}\n[plot]\nkind = \"line\"\n[plot.input.xy]\n{input}\n")).unwrap();
     Recipe::read(path).unwrap()
 }
 

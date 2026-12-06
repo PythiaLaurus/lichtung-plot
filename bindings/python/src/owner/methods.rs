@@ -56,12 +56,18 @@ macro_rules! plot_api {
                 }
             )*
             $(
+                #[pyo3(signature = (format))]
                 fn $format(
                     slf: &Bound<'_, Self>,
-                    format: PyRef<'_, PyNumericFormat>,
+                    format: Option<PyRef<'_, PyNumericFormat>>,
                 ) -> PyResult<()> {
-                    let (native_format, roots) = format.snapshot(slf.py())?;
-                    drop(format);
+                    let (native_format, roots) = match format {
+                        Some(format) => {
+                            let (native, roots) = format.snapshot(slf.py())?;
+                            (Some(native), roots)
+                        }
+                        None => (None, Vec::new()),
+                    };
                     Self::update_callback(slf, CallbackSlot::$slot, roots, |native| {
                         map_capability!($format_cap, native, plot => plot.$format(native_format))
                     })

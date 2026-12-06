@@ -87,7 +87,7 @@ def smoke(command: list[str], expected_version: str, env: dict[str, str] | None 
         data.write_text("day,rain\n1,2\n2,4\n3,3\n", encoding="utf-8")
         recipe = sources / "figure.toml"
         recipe.write_text("""
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.observations]
 path="observations.csv"
 [plot]

@@ -15,9 +15,9 @@ use crate::{
         RecipeFigure,
     },
     spec::{
-        AxisScale, BarSpacing, CategoryOrder, HeatmapAnnotations, HeatmapLayout, HistogramBins,
-        HistogramStat, LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind,
-        QqLine, RawOverlay, RegressionBand, ValueSort,
+        AxisScale, BarSpacing, CategoryOrder, HeatmapLayout, HistogramBins, HistogramStat,
+        LegendComposition, LegendPolicy, LegendPosition, LinePathStyle, PlotKind, QqLine,
+        RawOverlay, RegressionBand, ValueSort,
     },
     NumericFormat, Result, Text, Theme,
 };
@@ -337,11 +337,11 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<Vec<crate::spec::HeatmapNullRowAnnotation>>("heatmap_null_row_annotations"),
     grammar::optional::<Option<crate::spec::WaterfallLabels>>("waterfall_labels"),
     grammar::custom("color_label_format", false, NumericFormat::schema),
-    grammar::custom("estimate_labels", false, NumericFormat::schema),
+    grammar::optional::<bool>("estimate_labels"),
+    grammar::custom("estimate_label_format", false, NumericFormat::schema),
     grammar::custom("total_format", false, NumericFormat::schema),
-    grammar::custom("heatmap_annotations", false, |ctx| {
-        grammar::any_of([grammar::literal("hidden"), NumericFormat::schema(ctx)])
-    }),
+    grammar::optional::<bool>("heatmap_annotations"),
+    grammar::custom("cell_value_format", false, NumericFormat::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<Option<crate::elements::SignificanceMarkStyle>>("significance_mark_style"),
@@ -544,16 +544,12 @@ impl Blueprint {
         let waterfall_labels = field(fields, "waterfall_labels", Some(None))?;
         let color_label_format =
             read_format(fields, "color_label_format")?.map(std::sync::Arc::new);
-        let estimate_labels = read_format(fields, "estimate_labels")?;
+        let estimate_labels = field(fields, "estimate_labels", Some(false))?;
+        let estimate_label_format =
+            read_format(fields, "estimate_label_format")?.map(std::sync::Arc::new);
         let total_format = read_format(fields, "total_format")?.map(std::sync::Arc::new);
-        let heatmap_annotations = match fields.get("heatmap_annotations") {
-            None => HeatmapAnnotations::Hidden,
-            Some(value) if value.as_str() == Some("hidden") => HeatmapAnnotations::Hidden,
-            Some(value) => HeatmapAnnotations::Values(
-                NumericFormat::from_recipe_value(value)
-                    .map_err(|error| error.with_prefix("heatmap_annotations"))?,
-            ),
-        };
+        let heatmap_annotations = field(fields, "heatmap_annotations", Some(false))?;
+        let cell_value_format = read_format(fields, "cell_value_format")?.map(std::sync::Arc::new);
         let additional = extras::read(
             kind,
             mode,
@@ -627,8 +623,10 @@ impl Blueprint {
                 payload.waterfall_labels = waterfall_labels;
                 payload.color_label_format = color_label_format;
                 payload.estimate_labels = estimate_labels;
+                payload.estimate_label_format = estimate_label_format;
                 payload.total_format = total_format;
                 payload.heatmap_annotations = heatmap_annotations;
+                payload.cell_value_format = cell_value_format;
                 payload.axes = axes;
                 payload.line_band = band
                     .map(|(lower, upper)| {
@@ -1263,7 +1261,11 @@ impl PlotDescription {
         }
         for (name, value) in [
             ("color_label_format", payload.color_label_format.as_deref()),
-            ("estimate_labels", payload.estimate_labels.as_ref()),
+            (
+                "estimate_label_format",
+                payload.estimate_label_format.as_deref(),
+            ),
+            ("cell_value_format", payload.cell_value_format.as_deref()),
             ("total_format", payload.total_format.as_deref()),
         ] {
             if let Some(value) = value {
@@ -1275,14 +1277,18 @@ impl PlotDescription {
                 );
             }
         }
-        if let HeatmapAnnotations::Values(format) = &payload.heatmap_annotations {
-            fields.insert(
-                "heatmap_annotations",
-                format
-                    .recipe_value()
-                    .map_err(|error| error.with_prefix("heatmap_annotations"))?,
-            );
-        }
+        authored(
+            &mut fields,
+            "heatmap_annotations",
+            &payload.heatmap_annotations,
+            &false,
+        );
+        authored(
+            &mut fields,
+            "estimate_labels",
+            &payload.estimate_labels,
+            &false,
+        );
         extras::capture(self, context, path, &mut fields)?;
         let axes = encode_axes(&payload.axes)?;
         if axes

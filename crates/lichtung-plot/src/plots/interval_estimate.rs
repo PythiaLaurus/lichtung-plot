@@ -848,7 +848,7 @@ fn prepare_model<'a>(
     }
     let (labels, estimates) = model_values(chart, data, family, require_intervals)?;
     let has_intervals = chart.interval_bound_cols().is_some();
-    if chart.estimate_labels_spec().is_some() && has_intervals {
+    if chart.estimate_labels_spec() && has_intervals {
         return Err(Error::Data(format!(
             "{family}: numeric estimate labels are supported only for point-only displays without intervals"
         ).into()).into());
@@ -962,50 +962,37 @@ fn prepare_model<'a>(
             })
             .transpose()?
     };
-    let value_presentation = chart
-        .estimate_labels_spec()
-        .map(|format| -> Result<_, Error> {
-            let format = crate::data::source::source_arc(format.try_copy()?)?;
-            numeric.check_data(data)?;
-            let values = crate::numeric::source::collect_values(
-                estimates.iter().flatten().count(),
-                estimates
-                    .iter()
-                    .zip(&labels)
-                    .filter_map(|(estimate, label)| {
-                        estimate.as_ref().map(|estimate| (estimate, label))
+    let value_presentation = if chart.estimate_labels_spec() {
+        numeric.check_data(data)?;
+        let values = crate::numeric::source::collect_values(
+            estimates.iter().flatten().count(),
+            estimates
+                .iter()
+                .zip(&labels)
+                .filter_map(|(estimate, label)| estimate.as_ref().map(|estimate| (estimate, label)))
+                .map(|(estimate, label)| {
+                    Ok(crate::numeric::context::ContextValue {
+                        operand: crate::numeric::operand::Operand::number(estimate.estimate, false),
+                        identity: crate::numeric::context::Identity::Estimate(
+                            crate::data::source::copy_source_string(label)?,
+                        ),
                     })
-                    .map(|(estimate, label)| {
-                        Ok(crate::numeric::context::ContextValue {
-                            operand: crate::numeric::operand::Operand::number(
-                                estimate.estimate,
-                                false,
-                            ),
-                            identity: crate::numeric::context::Identity::Estimate(
-                                crate::data::source::copy_source_string(label)?,
-                            ),
-                        })
-                    }),
-            )?;
-            let info = numeric.context(
-                crate::formatting::NumericRole::CoefficientLabels,
-                crate::formatting::NumericPurpose::ActualSet,
-                values,
-                None,
-            )?;
-            let set = format
-                .materialize(numeric.operation, info, false)?
-                .ok_or_else(|| {
-                    Error::Data(
-                        "Coefficient estimate labels are not unique at configured precision".into(),
-                    )
-                })?;
-            crate::data::source::source_arc(crate::numeric::set::NumericPresentation {
-                format: Some(format),
-                set,
-            })
-        })
-        .transpose()?;
+                }),
+        )?;
+        let info = numeric.context(
+            crate::formatting::NumericRole::CoefficientLabels,
+            crate::formatting::NumericPurpose::ActualSet,
+            values,
+            None,
+        )?;
+        Some(crate::numeric::set::NumericPresentation::annotations(
+            chart.estimate_label_format_spec(),
+            numeric,
+            info,
+        )?)
+    } else {
+        None
+    };
     let mut selected = value_presentation
         .as_ref()
         .map(|presentation| presentation.set.labels.iter());

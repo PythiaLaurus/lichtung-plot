@@ -15,9 +15,7 @@ use crate::layout::{AxisTick, Layout, PhysicalTextAlignment, PixelRect, TextBloc
 use crate::render::backend::{
     with_clip, Backend, FillStyle, GradientStop, LineStyle, PlacedText, Point2D, TextAnchor,
 };
-use crate::spec::{
-    CategoryOrder, HeatmapAnnotations, HeatmapLayout, PlotMeasureContext, PlotRenderResult,
-};
+use crate::spec::{CategoryOrder, HeatmapLayout, PlotMeasureContext, PlotRenderResult};
 use crate::theme::{ContinuousColorScale, OpaqueColor};
 #[cfg(test)]
 use crate::Plot;
@@ -1702,10 +1700,7 @@ pub(crate) fn prepare(
         active_cell(heatmap_layout, x_index, y_index) && value.is_none()
     });
 
-    let value_presentation = if let HeatmapAnnotations::Values(format) =
-        chart.heatmap_annotations_spec()
-    {
-        let format = crate::data::source::source_arc(format.try_copy()?)?;
+    let value_presentation = if chart.heatmap_annotations_spec() {
         numeric.check_data(data)?;
         let values = crate::numeric::source::collect_values(
             cells.iter().flatten().count(),
@@ -1733,16 +1728,10 @@ pub(crate) fn prepare(
             values,
             None,
         )?;
-        let set = format
-            .materialize(numeric.operation, info, false)?
-            .ok_or_else(|| {
-                Error::Data("Heatmap value labels are not unique at configured precision".into())
-            })?;
-        Some(crate::data::source::source_arc(
-            crate::numeric::set::NumericPresentation {
-                format: Some(format),
-                set,
-            },
+        Some(crate::numeric::set::NumericPresentation::annotations(
+            chart.cell_value_format_spec(),
+            numeric,
+            info,
         )?)
     } else {
         None
@@ -2388,7 +2377,7 @@ fn measure_annotations(
         .map_err(|_| Error::Render("heatmap row plans allocation failed".into()))?;
     plans.values.resize(prepared.cells.len(), None);
     plans.rows.resize(prepared.null_row_annotations.len(), None);
-    if let HeatmapAnnotations::Values(_) = chart.heatmap_annotations_spec() {
+    if chart.heatmap_annotations_spec() {
         let eligible = crate::data::source::collect_source(
             prepared
                 .value_labels

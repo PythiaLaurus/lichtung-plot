@@ -227,6 +227,30 @@ def _holder_ids(value):
     ]
 
 
+def test_numeric_targets_clear_and_preserve_independent_estimate_labels():
+    plot = lp.coefficient(term=["a", "b"], estimate=[4., 12.]).size(850, 540)
+    baseline = plot.render().encode("svg", preserve_text=True)
+    format = lp.NumericFormat(prefix="estimate:")
+    assert plot.numeric_format(format, target="estimate_label") is plot
+    assert plot.get_numeric_format(target="estimate_label").prefix == "estimate:"
+    assert plot.render().encode("svg", preserve_text=True) == baseline
+    with pytest.raises(ValueError):
+        plot.numeric_format(None, target="unknown")
+    with pytest.raises(lp.DataError):
+        plot.numeric_format(None, target="y_tick")
+    with pytest.raises(TypeError):
+        plot.numeric_format(target="estimate_label")
+    plot.estimate_labels(True)
+    assert b"estimate:4.00" in plot.render().encode("svg", preserve_text=True)
+    plot.estimate_labels(False)
+    assert plot.render().encode("svg", preserve_text=True) == baseline
+    assert plot.get_numeric_format(target="estimate_label").prefix == "estimate:"
+    plot.estimate_labels(True).estimate_label_format(None)
+    assert plot.get_numeric_format(target="estimate_label") is None
+    automatic = lp.coefficient(term=["a", "b"], estimate=[4., 12.]).size(850, 540).estimate_labels(True)
+    assert plot.render().encode("svg", preserve_text=True) == automatic.render().encode("svg", preserve_text=True)
+
+
 def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp_path):
     reached = []
 
@@ -240,7 +264,8 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
     holder = _holder_ids(format)[0]
     plot = (
         lp.heatmap(grid=[[1.0, 2.0], [3.0, 4.0]])
-        .annotations(format)
+        .annotations(True)
+        .cell_value_format(format)
         .color_label_format(format)
         .continuous_color_scale(
             lp.scales.ContinuousColorScale.sequential(domain=lp.scales.ColorDomain(0.0, 4.0))
@@ -268,12 +293,18 @@ def test_heatmap_values_and_continuous_color_keep_distinct_same_holder_edges(tmp
     assert _holder_ids(canvas._owner) == [holder] * 4
     assert reached == []
 
-    # Hiding values retires only that slot. Continuous color still really runs.
-    plot.annotations("hidden")
-    assert _holder_ids(plot._owner) == [fresh_holder]
+    # Visibility keeps the format and its callback alive for later reuse.
+    plot.annotations(False)
+    assert _holder_ids(plot._owner) == [fresh_holder, holder]
     plot.svg(tmp_path / "hidden-values-keeps-color", preserve_text=True)
     assert reached and {role for role, _ in reached} == {"continuous_color"}
     reached.clear()
+    retained = plot.get_numeric_format(target="cell_value")
+    assert retained is not None and _holder_ids(retained) == [holder]
+    plot.numeric_format(None, target="cell_value")
+    assert _holder_ids(plot._owner) == [fresh_holder]
+    assert plot.get_numeric_format(target="cell_value") is None
+    del retained
     del copied, plot, labels, format, fresh
     gc.collect()
     assert callback_ref() is not None

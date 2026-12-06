@@ -347,7 +347,7 @@ jobs:
           export LICHTUNG_PYTHON="$executable"
           "$executable" -I -B -m pytest -q --import-mode=importlib -p no:cacheprovider bindings/python/tests --junitxml="$OUTPUT/runtime-3.13.xml"
           "$executable" -I -B bindings/python/tests/check_typing.py
-          "$executable" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.3.0.schema.json
+          "$executable" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.4.0.schema.json
           "$executable" -I -B bindings/python/examples/four_inputs.py "$OUTPUT/examples"
           "$executable" -I -B bindings/python/examples/complete_appearance.py "$OUTPUT/examples"
           uv pip freeze --python "$executable" > "$OUTPUT/environment-3.13.txt"

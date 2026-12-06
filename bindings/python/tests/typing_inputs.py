@@ -11,7 +11,7 @@ from __future__ import annotations
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, bar, beeswarm, col, cols, heatmap, line_path, scatter
+from lichtung_plot import Canvas, Color, NumericFormat, bar, beeswarm, col, cols, heatmap, line_path, scatter
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath
 from lichtung_plot.data import Wide
 from lichtung_plot.scales import Alpha, AlphaValues
@@ -48,6 +48,9 @@ def role_boundaries(
     scatter(x=[0], y=None)  # type: ignore[call-overload]
 
     plot = scatter(frame, x=col["x"], y=col["y"])
+    plot.numeric_format(NumericFormat(), target="x_tick").x_tick_format(None)
+    plot.numeric_format(None, target="not_a_target")  # type: ignore[arg-type]
+    plot.get_numeric_format(target="y_tick")
     plot.hue(cols["group"])  # type: ignore[arg-type]
     plot.hue(frame)  # type: ignore[arg-type]
     plot.hue(polars_frame)  # type: ignore[arg-type]
@@ -58,6 +61,8 @@ def role_boundaries(
     plot.labels(None)  # type: ignore[arg-type]
     Canvas.grid(1, 1).labels(None)  # type: ignore[arg-type]
     grid: Heatmap = heatmap(frame, grid=cols["a", "b"]).y_labels(col["label"])
+    grid.annotations(True).cell_value_format(None)
+    grid.annotations(NumericFormat())  # type: ignore[arg-type]
     grid.highlight_cells([[True, False], [False, True]])
     grid.y_labels(["First", "Second"])
     path: LinePath = line_path(x=[0.0, 1.0, 0.0], y=[0.0, 1.0, 2.0])

@@ -24,9 +24,9 @@ use crate::input::{AxisValues, PlotInput};
 use crate::layers::{BarPointLayer, GuideSpec, PointLayer};
 use crate::layout::AuthoredAxisSpec;
 use crate::spec::{
-    AxisScale, BarSpacing, CategoryOrder, DumbbellEndpoints, FacetSpec, HeatmapAnnotations,
-    HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins, HistogramComposite, HistogramStat,
-    LegendPolicy, LinePathStyle, PlotKind, PlotTextAnnotation, QqLine, RawOverlay, RegressionBand,
+    AxisScale, BarSpacing, CategoryOrder, DumbbellEndpoints, FacetSpec, HeatmapLayout,
+    HeatmapNullRowAnnotation, HistogramBins, HistogramComposite, HistogramStat, LegendPolicy,
+    LinePathStyle, PlotKind, PlotTextAnnotation, QqLine, RawOverlay, RegressionBand,
     WaterfallLabels,
 };
 use crate::theme::Theme;

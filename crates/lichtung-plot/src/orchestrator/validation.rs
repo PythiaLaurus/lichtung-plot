@@ -684,7 +684,9 @@ impl PlotDescription {
                 format!("plot kind {kind:?}: a heatmap highlight column is not supported").into(),
             ));
         }
-        if self.estimate_labels_spec().is_some() && kind != PlotKind::Coefficient {
+        if (self.estimate_labels_spec() || self.estimate_label_format_spec().is_some())
+            && kind != PlotKind::Coefficient
+        {
             return Err(Error::Data(
                 format!(
                     "plot kind {kind:?}: numeric estimate labels are supported only by Coefficient"

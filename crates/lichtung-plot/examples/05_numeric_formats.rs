@@ -10,7 +10,7 @@ use lichtung_plot::{
         NumericFactor, NumericLocale, NumericNotation, NumericPrecision, NumericPrefixes,
         NumericRate, NumericRounding, NumericSymbol, NumericUnit, NumericUnitPlacement,
     },
-    plots::{CoefficientInput, HeatmapAnnotations},
+    plots::CoefficientInput,
     Canvas, CategoryValues, NumericFormat, NumericValues, Plot,
 };
 
@@ -51,15 +51,18 @@ fn main() -> lichtung_plot::Result<()> {
         NumericValues::new("fraction", [0.125, 0.875]),
     )
     .color_label_format(percent)
-    .annotations(HeatmapAnnotations::Values(adaptive.clone().unit(Some(
-        NumericUnit::new("fraction", NumericUnitPlacement::Shared),
-    ))?))
+    .annotations(true)
+    .cell_value_format(adaptive.clone().unit(Some(NumericUnit::new(
+        "fraction",
+        NumericUnitPlacement::Shared,
+    )))?)
     .title("Raw values and percentage guide");
     let estimates = Plot::coefficient(
         CategoryValues::new("term", ["a", "b"])?,
         CoefficientInput::estimates(NumericValues::new("estimate", [1.01, 1.02])),
     )
-    .estimate_labels(
+    .estimate_labels(true)
+    .estimate_label_format(
         adaptive
             .unit(Some(NumericUnit::new(
                 "units",

@@ -2,7 +2,7 @@
 
 use crate::layout::Layout;
 use crate::significance::SignificancePlan;
-use crate::{NumericFormat, NumericValues};
+use crate::NumericValues;
 
 mod bar;
 mod categorical;
@@ -245,16 +245,6 @@ pub enum HeatmapLayout {
         /// Whether diagonal coordinates are active cells.
         diagonal: bool,
     },
-}
-
-/// In-cell value-label policy for heatmaps.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub enum HeatmapAnnotations {
-    /// Draw no values inside cells.
-    #[default]
-    Hidden,
-    /// Draw finite raw values using one complete panel-local numeric format set.
-    Values(NumericFormat),
 }
 
 /// Caller-owned annotation for one fully-null Cartesian heatmap row.

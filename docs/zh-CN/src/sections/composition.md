@@ -181,7 +181,7 @@ filled.svg("report")
 `day,rain` 及两行 `1,2`、`3,5`；再在同一目录将下列内容保存为 `trend.toml`：
 
 ```toml
-recipe_version = "0.3.0"
+recipe_version = "0.4.0"
 [bindings.data]
 path = "measurements.csv"
 [plot]

@@ -213,7 +213,7 @@ To make a declaration usable without a plotting program, create
 and `3,5`, then save the following as `trend.toml` beside it:
 
 ```toml
-recipe_version = "0.3.0"
+recipe_version = "0.4.0"
 [bindings.data]
 path = "measurements.csv"
 [plot]

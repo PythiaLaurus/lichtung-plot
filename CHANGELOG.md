@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+### Added
+
+- Select and read an actual numeric format using `NumericTarget` /
+  `numeric_format(..., target=...)`. The specialized setters use the same
+  format slots; clearing with None restores the role's native default.
+- Configure Heatmap cell-value and Coefficient estimate-label visibility
+  independently of their numeric format. A hidden label retains its override.
+
+### Breaking changes
+
+- Replace `HeatmapAnnotations::Values(f)` with
+  `annotations(true).cell_value_format(f)` in Rust. Python changes
+  `annotations(f)` to `annotations(True).cell_value_format(f)`, and
+  `annotations("hidden")` to `annotations(False)`. Migrate
+  `estimate_labels(f)` to `estimate_labels(true).estimate_label_format(f)`
+  (Python `True`). No explicit format is needed to show either label set.
+- Recipe version 0.4.0 represents `heatmap_annotations` and
+  `estimate_labels` as booleans, with format overrides in
+  `cell_value_format` and `estimate_label_format`. To migrate 0.3.0
+  declarations, separate the old coupled format from visibility and change
+  `recipe_version` to `"0.4.0"`.
+
 ## 0.3.0 (unreleased)
 
 ### Added

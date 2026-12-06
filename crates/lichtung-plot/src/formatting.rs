@@ -20,4 +20,5 @@ pub use crate::numeric::prefixes::{
     NumericCompactRule, NumericFactor, NumericPrefixes, NumericPromotion, NumericSelection,
     SiPrefix,
 };
+pub use crate::numeric::target::NumericTarget;
 pub use crate::numeric::unit::{NumericExplanation, NumericUnit, NumericUnitPlacement};

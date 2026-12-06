@@ -254,15 +254,32 @@ consumes retained plans without additional font planning.
 | --- | --- |
 | x_tick_format / y_tick_format | Existing sealed NumericX/NumericY; generated axis presentation |
 | color_label_format | ContinuousColor: Heatmap and Beeswarm guide numbers |
-| HeatmapAnnotations::Values(format) | Finite active prepared panel cells |
-| Plot<kind::Coefficient>::estimate_labels | Existing point-only restriction; intervals plus labels reject |
+| cell_value_format | Finite active prepared Heatmap cells, displayed only with `annotations(true)` |
+| estimate_label_format | Available point-only Coefficient estimates, displayed only with `estimate_labels(true)`; intervals plus visible labels reject |
 | Plot<kind::Waterfall>::total_format | Base/terminal numeric part, separately from WaterfallLabels names |
 
 Each attachment replaces its own complete policy independently of limits, labels,
-generation, Theme or setter order. Any gains no numeric attachment. Family
-capability does not waive actual categorical-axis rejection before fonts.
+generation, Theme or setter order. Rust accepts a NumericFormat or None; the
+dynamic `numeric_format(&format, NumericTarget::X_TICK)` and
+`get_numeric_format(NumericTarget::X_TICK)` operate on the same actual slot after
+checking its owner. Python uses `numeric_format(format, target="x_tick")` and
+`get_numeric_format(target="x_tick")`. Clear with None, restoring the consumer's
+omitted-format profile. The actual target must be applicable even when clearing
+through the dynamic entry. A missing override is distinct from explicit
+NumericFormat.default. Fixed targets use x_tick, y_tick, color_label, cell_value,
+estimate_label and total.
+Family capability does not waive actual categorical-axis rejection before fonts.
 Exact ticks suppress replaced numeric conversion and text admission in either order,
 without suppressing actual-axis semantic validation.
+
+Heatmap and Coefficient annotation visibility is independent of numeric format.
+Hiding retains the declared format, but does not execute it or consume its font
+requirements. Showing without an override formats the complete actual value set
+with the native automatic magnitude profile, permitting repeated labels as with
+explicit formats on these local values. Full Recipes retain the separate boolean
+and portable format, even when hidden. Style retains portable appearance but
+does not capture an inactive application callback. Restore exact labels and
+Waterfall's distinct three-fractional-digit default without modifying data.
 
 | Family | Actual x / y | Additional numeric surface |
 | --- | --- | --- |

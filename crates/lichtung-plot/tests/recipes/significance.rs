@@ -106,7 +106,7 @@ fn recipes_reject_inapplicable_fields_and_invalid_mapping_before_input_resolutio
         ("point_alpha = {kind='single',values={key='alpha'},mapping={kind='threshold',boundaries=[0.5],alphas=[0.5]}}","coefficient"),
     ] {
         std::fs::write(&file,format!(r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings]
 path="not-a-file.csv"
 [plot]
@@ -133,7 +133,7 @@ fn csv_key_role_honors_exact_schema_without_coercing_category_text() {
     .unwrap();
     let path = directory.path().join("recipe.toml");
     std::fs::write(&path,r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.data]
 path="results.csv"
 schema={station="u64"}

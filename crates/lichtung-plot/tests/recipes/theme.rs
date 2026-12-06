@@ -114,7 +114,7 @@ fn hand_authored_theme_overrides_complete_siblings_and_rejects_unknown_fields() 
     std::fs::write(
         &path,
         r##"
-recipe_version = "0.3.0"
+recipe_version = "0.4.0"
 
 [theme]
 preset = "nature"
@@ -167,12 +167,12 @@ root_padding = {left = {px = 2}, top = {em = {numerator = 1, denominator = 3}}}
 
     std::fs::write(
         &path,
-        "recipe_version = \"0.3.0\"\n[theme.axes]\ngrids = false\n",
+        "recipe_version = \"0.4.0\"\n[theme.axes]\ngrids = false\n",
     )
     .unwrap();
     let error = Recipe::read(&path).unwrap_err().to_string();
     assert!(error.contains("theme") && error.contains("axes") && error.contains("grids"));
-    std::fs::write(&path, "recipe_version = \"0.4.0\"\n[theme]\n").unwrap();
+    std::fs::write(&path, "recipe_version = \"0.3.0\"\n[theme]\n").unwrap();
     assert!(Recipe::read(&path)
         .unwrap_err()
         .to_string()

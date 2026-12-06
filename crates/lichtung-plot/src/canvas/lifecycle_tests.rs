@@ -247,7 +247,8 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
             crate::NumericValues::new("color", values),
         )
         .color_label_format(guide.clone())
-        .annotations(crate::plots::HeatmapAnnotations::Values(cell.clone()))
+        .annotations(true)
+        .cell_value_format(cell.clone())
         .value_text_layout(
             crate::text::TextLayout::default()
                 .bounds(crate::text::TextBounds::new(Some(70.0), None, None).unwrap())

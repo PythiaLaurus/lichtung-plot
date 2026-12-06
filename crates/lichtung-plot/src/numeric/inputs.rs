@@ -5,26 +5,17 @@
 use std::sync::Arc;
 
 use super::format::NumericFormat;
-use crate::builder::PlotDescription;
 use crate::orchestrator::registration::PlotRegistration;
-use crate::{plots::HeatmapAnnotations, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NumericInputs {
     scale: crate::coordinates::AxisScale,
     axes: [Option<Arc<NumericFormat>>; 2],
     color: Option<Arc<NumericFormat>>,
-    cells: Option<NumericFormat>,
-    estimates: Option<NumericFormat>,
+    cells: (bool, Option<Arc<NumericFormat>>),
+    estimates: (bool, Option<Arc<NumericFormat>>),
     totals: Option<Arc<NumericFormat>>,
     owner: Option<[usize; 6]>,
-}
-
-fn cells(source: &PlotDescription) -> Option<&NumericFormat> {
-    match source.heatmap_annotations_spec() {
-        HeatmapAnnotations::Hidden => None,
-        HeatmapAnnotations::Values(format) => Some(format),
-    }
 }
 
 impl NumericInputs {
@@ -35,26 +26,26 @@ impl NumericInputs {
         canvas?.owner_topology_at(registered.scope.numeric_owner.canvas?)
     }
 
-    pub(crate) fn new(
-        registered: &PlotRegistration<'_>,
-        canvas: Option<&crate::Canvas>,
-    ) -> Result<Self> {
+    pub(crate) fn new(registered: &PlotRegistration<'_>, canvas: Option<&crate::Canvas>) -> Self {
         let source = registered.source;
-        Ok(Self {
+        Self {
             scale: source.axis_scale_spec(),
             axes: [
                 source.x_axis_spec().format.clone(),
                 source.y_axis_spec().format.clone(),
             ],
             color: source.color_label_format_spec().cloned(),
-            cells: cells(source).map(NumericFormat::try_copy).transpose()?,
-            estimates: source
-                .estimate_labels_spec()
-                .map(NumericFormat::try_copy)
-                .transpose()?,
+            cells: (
+                source.heatmap_annotations_spec(),
+                source.cell_value_format_spec().cloned(),
+            ),
+            estimates: (
+                source.estimate_labels_spec(),
+                source.estimate_label_format_spec().cloned(),
+            ),
             totals: source.total_format_spec().cloned(),
             owner: Self::owner(registered, canvas),
-        })
+        }
     }
 
     pub(crate) fn matches(
@@ -68,8 +59,10 @@ impl NumericInputs {
             && self.axes[0] == source.x_axis_spec().format
             && self.axes[1] == source.y_axis_spec().format
             && self.color.as_ref() == source.color_label_format_spec()
-            && self.cells.as_ref() == cells(source)
-            && self.estimates.as_ref() == source.estimate_labels_spec()
+            && self.cells.0 == source.heatmap_annotations_spec()
+            && self.cells.1.as_ref() == source.cell_value_format_spec()
+            && self.estimates.0 == source.estimate_labels_spec()
+            && self.estimates.1.as_ref() == source.estimate_label_format_spec()
             && self.totals.as_ref() == source.total_format_spec()
     }
 }

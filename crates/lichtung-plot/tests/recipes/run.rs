@@ -22,7 +22,7 @@ fn run_layout_adopts_only_the_editable_native_base_and_writes_actual_report() {
     let mut recipe = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.obs]
 path="missing.csv"
 [bindings.extra]
@@ -130,7 +130,7 @@ fn run_keeps_the_actual_composition_sampling_default_and_explicit_device_overrid
     let mut recipe = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [base]
 asset="base.svg"
 [output]
@@ -175,7 +175,7 @@ fn run_uses_independent_declared_paths_and_rejects_missing_actions() {
     let mut recipe = write_recipe(
         &original,
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings]
 path="data.csv"
 [plot]
@@ -262,7 +262,7 @@ fn layout_stream_uses_the_same_confirmed_prefix_and_respects_file_priority() {
     let mut recipe = write_recipe(
         folder.path(),
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings]
 path="data.csv"
 [plot]
@@ -311,7 +311,7 @@ action="layout"
 fn published_device_and_region_declarations_are_admitted_before_inputs() {
     let folder = tempfile::tempdir().unwrap();
     let prefix = r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.obs]
 path="missing.csv"
 [plot]

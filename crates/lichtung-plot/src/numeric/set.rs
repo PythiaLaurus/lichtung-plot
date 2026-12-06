@@ -27,6 +27,41 @@ pub(crate) struct NumericPresentation {
 }
 
 impl NumericPresentation {
+    /// Materialize a complete non-distinct numeric annotation source.
+    /// The omitted format uses the native automatic magnitude profile;
+    /// it is independent of an explicitly supplied NumericFormat::default().
+    pub(crate) fn annotations(
+        format: Option<&std::sync::Arc<NumericFormat>>,
+        binding: super::source::NumericBinding<'_>,
+        info: super::context::ContextInfo,
+    ) -> Result<std::sync::Arc<Self>> {
+        let set = if let Some(format) = format {
+            format
+                .materialize(binding.operation, info, false)?
+                .ok_or_else(|| Error::Render("numeric annotation source was not retained".into()))?
+        } else {
+            let profile = super::profiles::BuiltinProfile::Automatic(None);
+            let members = crate::data::source::collect_source(
+                info.values.iter().map(|value| Ok(value.operand.clone())),
+            )?;
+            let labels = crate::data::source::collect_source(
+                members
+                    .iter()
+                    .map(|value| profile.format(value.binary64()?)),
+            )?;
+            FormattedSet {
+                members,
+                labels,
+                context: Some(crate::data::source::source_arc(info)?),
+                ..FormattedSet::default()
+            }
+        };
+        crate::data::source::source_arc(Self {
+            format: format.cloned(),
+            set,
+        })
+    }
+
     pub(crate) fn observe_feedback(
         &self,
         round: &mut crate::layout::kernel::FeedbackRound,

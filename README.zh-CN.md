@@ -5,7 +5,7 @@
 面向 Rust 和 Python 的独立科研绘图器。从自有不可变科学值构建图形，使用具名
 Canvas 面板组版，再将定稿发布为轮廓 SVG、保留文字的 SVG、PNG 或像素数据。
 
-0.3.0 API 提供 25 个科学图族、精确图族配置、主题和文本适配、原生布局报告、
+当前 API 提供 25 个科学图族、精确图族配置、主题和文本适配、原生布局报告、
 本地图片合成及可移植绘图配方。科学量、原始身份与显示样式分别保存。
 
 ## 示例图库
@@ -25,7 +25,7 @@ Canvas 面板组版，再将定稿发布为轮廓 SVG、保留文字的 SVG、PN
 
 ## 安装
 
-本仓库描述尚待发布的 0.3.0 API。已发布的
+本仓库正在开发 0.4.0 API。已发布的
 [0.2.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.2.0)
 可在 [crates.io](https://crates.io/crates/lichtung-plot) 与
 [PyPI](https://pypi.org/project/lichtung-plot/0.2.0/) 安装。运行下文示例时
@@ -120,7 +120,7 @@ lichtung-plot run trend.toml --action layout
 ```
 
 已有图形可通过 `lichtung-plot composite` 放置本地 SVG／PNG 素材。
-[配方 Schema](specs/recipe-0.3.0.schema.json)、共用的
+[配方 Schema](specs/recipe-0.4.0.schema.json)、共用的
 [适配器及配方合同](specs/09_DATA_ADAPTERS.md)与命令帮助描述实际支持的字段与模式。
 
 ## 文档与开发

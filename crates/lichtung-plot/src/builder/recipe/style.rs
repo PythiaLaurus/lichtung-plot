@@ -56,8 +56,10 @@ const FIELDS: &[&str] = &[
     "axes",
     "color_label_format",
     "estimate_labels",
+    "estimate_label_format",
     "total_format",
     "heatmap_annotations",
+    "cell_value_format",
     "categorical_color_scale",
     "continuous_color_scale",
     "significance_mark_style",
@@ -372,13 +374,10 @@ pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
                     | "y_label"
                     | "color_label"
                     | "raincloud_hue_label" => crate::recipe::style::text_schema(ctx),
-                    "color_label_format" | "estimate_labels" | "total_format" => {
-                        NumericFormat::style_schema(ctx)
-                    }
-                    "heatmap_annotations" => grammar::any_of([
-                        grammar::literal("hidden"),
-                        NumericFormat::style_schema(ctx),
-                    ]),
+                    "color_label_format"
+                    | "estimate_label_format"
+                    | "cell_value_format"
+                    | "total_format" => NumericFormat::style_schema(ctx),
                     "point_alpha" | "line_alpha" | "fill_alpha" => {
                         super::opacity::style_schema(ctx)
                     }

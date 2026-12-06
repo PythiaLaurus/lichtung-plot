@@ -3,7 +3,7 @@
 
 [English](../en/index.html#installation)
 
-本指南描述 Rust／Python 协同版本 0.3.0 的 API。Rust 使用 1.96.0。
+本指南描述当前 Rust／Python 0.4.0 开发版本的 API。Rust 使用 1.96.0。
 绘图核心、[ndarray 适配器](#ndarray)、[Polars 适配器](#polars)
 与 `lichtung-plot-cli` 命令分别打包。已有对应发行版时可用
 `cargo add lichtung-plot` 或 `python -m pip install lichtung-plot`。
@@ -19,7 +19,7 @@ Python 使用普通 CPython 3.10 或更新版本，并安装与操作系统、�
 自己构建或取得的兼容 wheel：
 
 ```sh
-python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.3.0-cp310-abi3-linux_x86_64.whl
+python -m pip install --no-index --no-deps /absolute/path/to/lichtung_plot-0.4.0-cp310-abi3-linux_x86_64.whl
 ```
 
 上面的文件名仅示意本地 Linux 构建，不代表便携 manylinux 发行物或平台支持承诺。

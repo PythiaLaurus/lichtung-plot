@@ -14,8 +14,8 @@ use crate::{
     kind,
     output::PngOptions,
     plots::{
-        BarSpacing, HeatmapAnnotations, HeatmapLayout, HeatmapNullRowAnnotation,
-        HistogramComposite, InteractionStyle, LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
+        BarSpacing, HeatmapLayout, HeatmapNullRowAnnotation, HistogramComposite, InteractionStyle,
+        LinePathStyle, QqLine, RawOverlay, WaterfallLabels,
     },
     scales::{CategoricalColorScale, ContinuousColorScale},
     stats::{HistogramBins, HistogramStat, RegressionBand},
@@ -60,9 +60,10 @@ forward!(width(width: u32));
 forward!(max_width(maximum: u32));
 forward!(size(width: u32, height: u32));
 forward!(color_label(label: impl Into<Text>) => ContinuousColor);
-forward!(color_label_format(format: NumericFormat) => ContinuousColor);
+forward!(color_label_format(format: impl Into<Option<NumericFormat>>) => ContinuousColor);
 forward!(heatmap_null_row_annotation(annotation: HeatmapNullRowAnnotation) => HeatmapOptions);
-forward!(estimate_labels(format: NumericFormat) => CoefficientOptions);
+forward!(estimate_labels(visible: bool) => CoefficientOptions);
+forward!(estimate_label_format(format: impl Into<Option<NumericFormat>>) => CoefficientOptions);
 forward!(significance_mark_style(style: SignificanceMarkStyle) => SignificanceStyle);
 forward!(text_annotation(annotation: PlotTextAnnotation) => TextAnnotation);
 forward!(x_category_labels(selection: CategoryLabelSelection) => CategoricalX);
@@ -76,8 +77,8 @@ forward!(x_ticks(ticks: Vec<AxisTick>) => NumericX);
 forward!(y_ticks(ticks: Vec<AxisTick>) => NumericY);
 forward!(x_tick_generation(generation: TickGeneration) => NumericX);
 forward!(y_tick_generation(generation: TickGeneration) => NumericY);
-forward!(x_tick_format(format: NumericFormat) => NumericX);
-forward!(y_tick_format(format: NumericFormat) => NumericY);
+forward!(x_tick_format(format: impl Into<Option<NumericFormat>>) => NumericX);
+forward!(y_tick_format(format: impl Into<Option<NumericFormat>>) => NumericY);
 forward!(guide(guide: GuideSpec) => Guides);
 forward!(categorical_color_scale(scale: CategoricalColorScale) => CategoricalScale);
 forward!(continuous_color_scale(scale: ContinuousColorScale) => ContinuousColor);
@@ -110,7 +111,8 @@ macro_rules! family_forward {
     };
 }
 family_forward!(Heatmap, layout(layout: HeatmapLayout));
-family_forward!(Heatmap, annotations(annotations: HeatmapAnnotations));
+family_forward!(Heatmap, annotations(visible: bool));
+family_forward!(Heatmap, cell_value_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Heatmap, value_text_layout(layout: TextLayout));
 family_forward!(Heatmap, null_row_text_layout(layout: TextLayout));
 family_forward!(Forest, scale(scale: AxisScale));
@@ -128,7 +130,7 @@ family_forward!(Raincloud, clear_hue_label_layout());
 family_forward!(Coefficient, reference_line(value: f64));
 family_forward!(Interaction, connectors(visible: bool));
 family_forward!(Interaction, styles(styles: impl IntoIterator<Item = InteractionStyle>));
-family_forward!(Waterfall, total_format(format: NumericFormat));
+family_forward!(Waterfall, total_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Waterfall, total_labels(labels: WaterfallLabels));
 family_forward!(Waterfall, total_text_layout(layout: TextLayout));
 family_forward!(Matrix, matrix_row_text_layout(layout: TextLayout));
@@ -631,6 +633,24 @@ regional_density_result!(Marginal);
 regional_density_result!(Matrix);
 
 impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Replace one actual numeric consumer's format without changing data lookup.
+    pub fn numeric_format<'f>(
+        mut self,
+        format: impl Into<Option<&'f NumericFormat>>,
+        target: crate::formatting::NumericTarget,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.numeric_format(format, target)?;
+        Ok(self)
+    }
+
+    /// Read the actual original authored numeric format.
+    pub fn get_numeric_format(
+        &self,
+        target: crate::formatting::NumericTarget,
+    ) -> crate::Result<Option<&NumericFormat>> {
+        self.plot.get_numeric_format(target)
+    }
+
     /// Capture the actual native declaration and its input requirements.
     pub fn get_recipe(&self) -> crate::Result<crate::recipe::Recipe> {
         self.plot.get_recipe()

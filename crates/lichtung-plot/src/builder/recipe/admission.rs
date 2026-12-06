@@ -54,13 +54,18 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
                 "highlight_cells",
                 "heatmap_layout",
                 "heatmap_annotations",
+                "cell_value_format",
                 "x_order",
                 "y_order",
             ],
         ),
         (
             Cap::CoefficientOptions,
-            &["estimate_labels", "coefficient_reference_line"],
+            &[
+                "estimate_labels",
+                "estimate_label_format",
+                "coefficient_reference_line",
+            ],
         ),
         (
             Cap::SignificanceStyle,

@@ -22,6 +22,7 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           _Slot, _Box, _Point, _AnchorInput)
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
+from .formatting import NumericTarget
 from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
@@ -252,6 +253,17 @@ class Plot(_Handle):
 
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
+
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *, target: NumericTarget,
+    ) -> _P:
+        """Replace one actual numeric presentation policy; None restores its default."""
+        self._owner.numeric_format(format, target=target)
+        return self
+
+    def get_numeric_format(self, *, target: NumericTarget) -> NumericFormat | None:
+        """Read the actual authored override without preparing the plot."""
+        return self._owner.get_numeric_format(target=target)
 
     def elements(self, *, slot: LayerSlot | int | None = None, panel: PanelPath | None = None) -> tuple[_native.ElementRef, ...]:
         return self._owner.elements(slot=slot, panel=panel)
@@ -607,7 +619,7 @@ class _NumericX(_Handle):
         self._owner.x_ticks(ticks)
         return self
 
-    def x_tick_format(self: _H, format: NumericFormat) -> _H:
+    def x_tick_format(self: _H, format: NumericFormat | None) -> _H:
         self._owner.x_tick_format(format)
         return self
 
@@ -627,7 +639,7 @@ class _NumericY(_Handle):
         self._owner.y_ticks(ticks)
         return self
 
-    def y_tick_format(self: _H, format: NumericFormat) -> _H:
+    def y_tick_format(self: _H, format: NumericFormat | None) -> _H:
         self._owner.y_tick_format(format)
         return self
 
@@ -830,7 +842,7 @@ class _ContinuousColor(_Handle):
         self._owner.continuous_color_scale(scale)
         return self
 
-    def color_label_format(self: _H, format: NumericFormat) -> _H:
+    def color_label_format(self: _H, format: NumericFormat | None) -> _H:
         self._owner.color_label_format(format)
         return self
 
@@ -1604,8 +1616,12 @@ class Coefficient(
         self._owner.coefficient_reference_line(value)
         return self
 
-    def estimate_labels(self, format: NumericFormat) -> Coefficient:
-        self._owner.estimate_labels(format)
+    def estimate_labels(self, visible: bool) -> Coefficient:
+        self._owner.estimate_labels(visible)
+        return self
+
+    def estimate_label_format(self, format: NumericFormat | None) -> Coefficient:
+        self._owner.estimate_label_format(format)
         return self
 
 
@@ -1651,8 +1667,12 @@ class Heatmap(
         self._owner.layout(layout, diagonal, _UNSET)
         return self
 
-    def annotations(self, annotations: NumericFormat | Literal["hidden"]) -> Heatmap:
-        self._owner.annotations(annotations)
+    def annotations(self, visible: bool) -> Heatmap:
+        self._owner.annotations(visible)
+        return self
+
+    def cell_value_format(self, format: NumericFormat | None) -> Heatmap:
+        self._owner.cell_value_format(format)
         return self
 
     def x_category_order(self, order: _HeatmapOrder) -> Heatmap:
@@ -1868,7 +1888,7 @@ class Waterfall(
         self._owner.total_labels(base, terminal, _UNSET)
         return self
 
-    def total_format(self, format: NumericFormat) -> Waterfall:
+    def total_format(self, format: NumericFormat | None) -> Waterfall:
         self._owner.total_format(format)
         return self
 

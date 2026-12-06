@@ -165,7 +165,7 @@ impl HeightInputs {
             continuous_hidden: crate::orchestrator::registration::continuous_guide_suppressed(
                 Some(registered),
             ),
-            numeric: crate::numeric::inputs::NumericInputs::new(registered, canvas)?,
+            numeric: crate::numeric::inputs::NumericInputs::new(registered, canvas),
             alpha: source.alpha_inputs().clone(),
             guides: ScopedGuideInputs::capture_sizing(
                 registered,

@@ -35,6 +35,7 @@ pub(crate) mod slot;
 pub(crate) mod source;
 mod specifier;
 pub(crate) mod table;
+pub(crate) mod target;
 pub(crate) mod unit;
 pub(crate) mod values;
 

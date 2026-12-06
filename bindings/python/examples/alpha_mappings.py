@@ -35,7 +35,7 @@ def main(directory: Path) -> None:
         .continuous_color_scale(
             ContinuousColorScale.diverging(0.0, domain=ColorDomain(-1.0, 1.0))
         )
-        .annotations(NumericFormat(precision=NumericPrecision.fractional(1)))
+        .annotations(True).cell_value_format(NumericFormat(precision=NumericPrecision.fractional(1)))
         .fill_alpha(
             Wide.cells([1.0, 0.8, 0.4, 0.6, 0.9, 1.0]),
             linear=((0.0, 1.0), (1 / 3, 1.0)),

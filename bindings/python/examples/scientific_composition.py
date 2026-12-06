@@ -52,7 +52,7 @@ def main(directory: Path) -> None:
         .continuous_color_scale(
             ContinuousColorScale.diverging(0.0, domain=ColorDomain(-1.0, 1.0))
         )
-        .annotations(NumericFormat(precision=NumericPrecision.fractional(1)))
+        .annotations(True).cell_value_format(NumericFormat(precision=NumericPrecision.fractional(1)))
         .highlight_cells([[True, False, False], [False, False, True]])
         .title("Supplied cell values")
         .x_label("Time point")

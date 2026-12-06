@@ -6,7 +6,7 @@ A standalone scientific renderer for Rust and Python. Build scientific plots fro
 owned immutable values, arrange them in named Canvas panels, and publish a frozen
 scene as outlined SVG, selectable-text SVG, PNG, or pixels.
 
-The 0.3.0 API includes 25 plot families, exact-family configuration, themes and
+The current API includes 25 plot families, exact-family configuration, themes and
 text adaptation, native layout reports, local image composition, and portable
 plotting recipes. It keeps scientific data, original identities and presentation
 separate.
@@ -29,7 +29,7 @@ share the full executable gallery and equivalent code walkthroughs.
 
 ## Install
 
-This checkout describes the upcoming 0.3.0 API. The published
+This checkout develops the 0.4.0 API. The published
 [0.2.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.2.0)
 is available on [crates.io](https://crates.io/crates/lichtung-plot) and
 [PyPI](https://pypi.org/project/lichtung-plot/0.2.0/). Use a matching version
@@ -127,7 +127,7 @@ lichtung-plot run trend.toml --action layout
 ```
 
 For existing files, use `lichtung-plot composite` to place local SVG/PNG
-overlays. The [recipe schema](specs/recipe-0.3.0.schema.json), shared
+overlays. The [recipe schema](specs/recipe-0.4.0.schema.json), shared
 [adapter and recipe contract](specs/09_DATA_ADAPTERS.md), and command help
 describe the actual supported fields and modes.
 

@@ -313,7 +313,7 @@ fn run_layout_consumes_only_native_base_and_respects_the_report_destination() {
         root,
         "figure.toml",
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.data]
 path="observations.csv"
 [plot]
@@ -375,7 +375,7 @@ fn run_image_retains_declared_encoder_and_actual_input_error_context() {
         root,
         "trend.toml",
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.data]
 path="observations.csv"
 [plot]

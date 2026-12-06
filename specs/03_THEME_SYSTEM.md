@@ -618,7 +618,7 @@ scientific preparation. `Theme::get_recipe()` captures a complete immutable
 Theme; `Theme::recipe(path)` writes the same declaration atomically and returns
 it. `Recipe::read(path)` accepts a local TOML file and `recipe.theme()` restores
 the independent `[theme]` value. The grammar begins with
-`recipe_version = "0.3.0"`. Reading, extracting and writing a Theme never
+`recipe_version = "0.4.0"`. Reading, extracting and writing a Theme never
 discovers fonts or captures a construction context.
 
 `theme.preset` chooses one complete native built-in (`publication`, `nature`,

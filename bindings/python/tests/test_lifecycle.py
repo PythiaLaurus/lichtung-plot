@@ -733,7 +733,7 @@ def test_directional_content_insets_use_the_measured_region(tmp_path: Path) -> N
         ("heatmap", lp.heatmap(x=["c1", "c2", "c1", "c2"], y=["r1", "r1", "r2", "r2"],
                               fill=[101, 202, None, None])
          .heatmap_null_row_annotation("r2", "Missing probe")
-         .annotations(lp.NumericFormat(prefix="v=")),
+         .annotations(True).cell_value_format(lp.NumericFormat(prefix="v=")),
          {"v=101.00": (18, 20), "v=202.00": (18, 20), "Missing probe": (18, 20)}),
         ("estimate", lp.coefficient(term=["one", "two"], estimate=[1, None])
          .estimate_status(["estimated", "not_estimable"]).x_limits(0, 2),

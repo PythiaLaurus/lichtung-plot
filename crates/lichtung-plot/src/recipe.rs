@@ -47,7 +47,7 @@ use codec::{invalid, Codec};
 
 /// Initial stable recipe grammar version. Compatible declaration additions
 /// do not depend on the package's patch version.
-pub const RECIPE_VERSION: &str = "0.3.0";
+pub const RECIPE_VERSION: &str = "0.4.0";
 
 /// The authored range of a Plot recipe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

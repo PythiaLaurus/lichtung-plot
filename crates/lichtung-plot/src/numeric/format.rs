@@ -149,6 +149,10 @@ impl Default for NumericFormat {
 }
 
 impl NumericFormat {
+    pub(crate) const fn is_declarative(&self) -> bool {
+        self.emitter.is_builtin()
+    }
+
     pub(crate) fn try_copy(&self) -> Result<Self> {
         Ok(Self {
             notation: self.notation,

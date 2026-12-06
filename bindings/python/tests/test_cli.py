@@ -71,7 +71,7 @@ def test_installed_recipe_actions_use_the_native_report_and_actual_destination(t
     (sources / "data.csv").write_text("day,mean\n1,3\n2,4\n", encoding="utf-8")
     path = sources / "figure.toml"
     path.write_text("""
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.observations]
 path="data.csv"
 [plot]

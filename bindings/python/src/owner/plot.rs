@@ -25,6 +25,23 @@ use crate::values::{
     PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
 };
 
+fn numeric_target(name: &str) -> PyResult<(core::formatting::NumericTarget, CallbackSlot)> {
+    use core::formatting::NumericTarget as Target;
+    Ok(match name {
+        "x_tick" => (Target::X_TICK, CallbackSlot::XFormat),
+        "y_tick" => (Target::Y_TICK, CallbackSlot::YFormat),
+        "color_label" => (Target::COLOR_LABEL, CallbackSlot::ColorFormat),
+        "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
+        "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
+        "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
+        _ => {
+            return Err(PyValueError::new_err(format!(
+                "unknown numeric format target {name:?}"
+            )))
+        }
+    })
+}
+
 // Typed input preparation has a separate boundary from pure native edits. Each
 // arm calls D's exact producer and wraps its matching Config<K>/roots together.
 macro_rules! prepare_all {
@@ -1139,7 +1156,8 @@ owner_api! {
         x_tick_format: NumericX => XFormat;
         y_tick_format: NumericY => YFormat;
         color_label_format: ContinuousColor => ColorFormat;
-        estimate_labels: Coefficient => EstimateLabels;
+        estimate_label_format: Coefficient => EstimateLabels;
+        cell_value_format: Heatmap => HeatmapValues;
         total_format: Waterfall => TotalFormat;
     }
     generation {
@@ -1149,9 +1167,53 @@ owner_api! {
     flag {
         show_markers: Markers;
         connectors: Interaction;
+        annotations: Heatmap;
+        estimate_labels: Coefficient;
     }
     }
     manual {
+    #[pyo3(signature = (format, *, target))]
+    fn numeric_format(
+        slf: &Bound<'_, Self>,
+        format: Option<PyRef<'_, PyNumericFormat>>,
+        target: &str,
+    ) -> PyResult<()> {
+        let (target, slot) = numeric_target(target)?;
+        let (format, roots) = match format {
+            Some(format) => {
+                let (native, roots) = format.snapshot(slf.py())?;
+                (Some(native), roots)
+            }
+            None => (None, Vec::new()),
+        };
+        Self::update_callback(slf, slot, roots, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = config.native.numeric_format(format.as_ref(), target)
+                    .map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    #[pyo3(signature = (*, target))]
+    fn get_numeric_format(
+        &self,
+        py: Python<'_>,
+        target: &str,
+    ) -> PyResult<Option<PyNumericFormat>> {
+        let (target, slot) = numeric_target(target)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let format = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_numeric_format(target)).map_err(crate::native_error)?;
+        format.map(|format| {
+            Ok(PyNumericFormat::from_parts(
+                format.clone(),
+                callbacks::clone_roots(py, &self.roots.slots[slot.index()])?,
+            ))
+        }).transpose()
+    }
+
     fn bar_point_layer(
         slf: &Bound<'_, Self>,
         data: &Bound<'_, PyAny>,
@@ -1906,23 +1968,6 @@ owner_api! {
         };
         Self::update(slf, |native| {
             map_capability!(Heatmap, native, plot => plot.layout(layout))
-        })
-    }
-
-    fn annotations(slf: &Bound<'_, Self>, annotations: &Bound<'_, PyAny>) -> PyResult<()> {
-        let (annotations, roots) = if annotations.is_instance_of::<pyo3::types::PyString>() {
-            if annotations.extract::<&str>()? != "hidden" {
-                return Err(PyValueError::new_err("annotations string must be 'hidden'"));
-            }
-            (core::plots::HeatmapAnnotations::Hidden, Vec::new())
-        } else {
-            let format = annotations.extract::<PyRef<'_, PyNumericFormat>>()?;
-            let (native, roots) = format.snapshot(slf.py())?;
-            drop(format);
-            (core::plots::HeatmapAnnotations::Values(native), roots)
-        };
-        Self::update_callback(slf, CallbackSlot::HeatmapValues, roots, |native| {
-            map_capability!(Heatmap, native, plot => plot.annotations(annotations))
         })
     }
 

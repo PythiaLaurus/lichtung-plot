@@ -19,7 +19,7 @@ import lichtung_plot as lp
 from lichtung_plot.recipe import Recipe
 
 
-VERSION = 'recipe_version = "0.3.0"\n'
+VERSION = 'recipe_version = "0.4.0"\n'
 LINE = '''
 [plot]
 kind = "line"
@@ -172,6 +172,14 @@ input.estimates={binding="data",term="term",estimate="estimate",lower="lower",up
 ''', False, False, False),
         ("style", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\naxes.x.format={precision={fractional=3}}\n',
          True, True, True),
+        ("style-cell-format-hidden", '[plot]\nscope="style"\nkind="heatmap"\ntheme={preset="chi"}\nheatmap_annotations=false\ncell_value_format={precision={fractional=1}}\n',
+         True, True, True),
+        ("style-estimate-visibility-only", '[plot]\nscope="style"\nkind="coefficient"\ntheme={preset="chi"}\nestimate_labels=true\n',
+         True, True, True),
+        ("legacy-coupled-cell-format", '[plot]\nscope="style"\nkind="heatmap"\ntheme={preset="chi"}\nheatmap_annotations={precision={fractional=1}}\n',
+         False, False, False),
+        ("style-wrong-numeric-target", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\ncell_value_format={precision={fractional=1}}\n',
+         False, False, False),
         ("style-missing-theme", '[plot]\nscope="style"\nkind="line"\n', False, False, False),
         ("style-scientific-window", '[plot]\nscope="style"\nkind="line"\ntheme={}\naxes.x.window=[0,1]\n',
          False, False, False),

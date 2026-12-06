@@ -394,7 +394,7 @@ impl ComposedInputs {
             suppress_continuous_guide:
                 crate::orchestrator::registration::continuous_guide_suppressed(registered),
             root_size: context.assignment.local.dimensions.canvas,
-            numeric: crate::numeric::inputs::NumericInputs::new(registration, context.canvas)?,
+            numeric: crate::numeric::inputs::NumericInputs::new(registration, context.canvas),
             alpha: source.payload.alpha.clone(),
             guides,
         })

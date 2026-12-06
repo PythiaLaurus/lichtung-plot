@@ -176,7 +176,7 @@ fn complete_canvas_preserves_fixed_source_types_and_shared_binding_names() {
     std::fs::write(
         &file,
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.trend]
 [canvas]
 rows=1
@@ -225,7 +225,7 @@ fn canvas_declarations_reject_missing_and_conflicting_owners_before_reading_sour
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("plate.toml");
     let prefix = r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.trend]
 path="missing.csv"
 [canvas]
@@ -261,7 +261,7 @@ fn native_content_binding_checks_portability_in_the_core() {
     std::fs::write(
         &path,
         r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.model]
 [canvas]
 rows=1

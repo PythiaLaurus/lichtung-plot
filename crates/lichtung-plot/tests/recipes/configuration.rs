@@ -10,6 +10,117 @@ use lichtung_plot::{
 };
 
 #[test]
+fn numeric_targets_and_annotation_visibility_share_the_actual_format_slots() {
+    use lichtung_plot::{
+        formatting::NumericTarget, output::Format, recipe::PlotRecipeScope, CategoryValues,
+    };
+    let x = CategoryValues::new("column", ["a", "b"]).unwrap();
+    let y = CategoryValues::new("row", ["one", "one"]).unwrap();
+    let fill = NumericValues::new("value", [4., 12.]);
+    let format = NumericFormat::default().prefix("cell:").unwrap();
+    let hidden = Plot::heatmap(x.clone(), y.clone(), fill.clone())
+        .size(850, 540)
+        .numeric_format(&format, NumericTarget::CELL_VALUE)
+        .unwrap();
+    assert_eq!(
+        hidden
+            .get_numeric_format(NumericTarget::CELL_VALUE)
+            .unwrap(),
+        Some(&format)
+    );
+    let svg = Format::svg().preserve_text(true);
+    let hidden_svg = hidden.encode(svg.clone()).unwrap();
+    assert!(!String::from_utf8_lossy(&hidden_svg).contains("cell:"));
+    let shown = hidden.clone().annotations(true);
+    assert!(String::from_utf8_lossy(&shown.encode(svg.clone()).unwrap()).contains("cell:4.00"));
+    let default = shown.clone().cell_value_format(None);
+    assert!(default
+        .get_numeric_format(NumericTarget::CELL_VALUE)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        default.encode(svg.clone()).unwrap(),
+        Plot::heatmap(x.clone(), y.clone(), fill.clone())
+            .size(850, 540)
+            .annotations(true)
+            .encode(svg.clone())
+            .unwrap()
+    );
+
+    let bindings = Bindings::new()
+        .bind("x", x)
+        .unwrap()
+        .bind("y", y)
+        .unwrap()
+        .bind("fill", fill)
+        .unwrap();
+    let RecipeFigure::Heatmap(restored) =
+        hidden.get_recipe().unwrap().build_with(&bindings).unwrap()
+    else {
+        panic!("Heatmap")
+    };
+    assert_eq!(
+        restored
+            .get_numeric_format(NumericTarget::CELL_VALUE)
+            .unwrap(),
+        Some(&format)
+    );
+    assert_eq!(restored.encode(svg.clone()).unwrap(), hidden_svg);
+    let style = hidden
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let styled = default.apply_style(&style).unwrap();
+    assert_eq!(
+        styled
+            .get_numeric_format(NumericTarget::CELL_VALUE)
+            .unwrap(),
+        Some(&format)
+    );
+    assert_eq!(styled.encode(svg).unwrap(), hidden_svg);
+    assert!(styled.numeric_format(None, NumericTarget::X_TICK).is_err());
+}
+
+#[test]
+fn clearing_numeric_formats_retains_exact_ticks_and_checks_actual_targets() {
+    use lichtung_plot::{
+        coordinates::AxisTick, formatting::NumericTarget, output::Format, CategoryValues,
+    };
+    let format = NumericFormat::default().prefix("unused:").unwrap();
+    let plot = Plot::line(
+        NumericValues::new("day", [0., 1.]),
+        NumericValues::new("rain", [2., 3.]),
+    )
+    .x_tick_format(format.clone())
+    .x_ticks(vec![AxisTick::new(0., "start"), AxisTick::new(1., "end")]);
+    assert_eq!(
+        plot.get_numeric_format(NumericTarget::X_TICK).unwrap(),
+        Some(&format)
+    );
+    let svg = Format::svg().preserve_text(true);
+    let cleared = plot
+        .clone()
+        .numeric_format(None, NumericTarget::X_TICK)
+        .unwrap();
+    assert!(cleared
+        .get_numeric_format(NumericTarget::X_TICK)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        plot.encode(svg.clone()).unwrap(),
+        cleared.encode(svg).unwrap()
+    );
+    assert!(plot.numeric_format(None, NumericTarget::TOTAL).is_err());
+    let trajectory = Plot::trajectory(
+        CategoryValues::new("condition", ["a", "b"]).unwrap(),
+        NumericValues::new("value", [1., 2.]),
+        CategoryValues::new("subject", ["s", "s"]).unwrap(),
+    );
+    assert!(trajectory
+        .numeric_format(None, NumericTarget::X_TICK)
+        .is_err());
+}
+
+#[test]
 fn column_positions_rebind_to_actual_generated_keys_and_keep_original_supply() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
@@ -17,7 +128,7 @@ fn column_positions_rebind_to_actual_generated_keys_and_keep_original_supply() {
     std::fs::write(root.join("alpha.csv"), "position,quality\n1,0.25\n2,0.75\n").unwrap();
     let path = root.join("columns.toml");
     std::fs::write(&path,r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.obs]
 path="obs.csv"
 [bindings.alpha]
@@ -91,7 +202,7 @@ fn an_authored_original_key_alias_resolves_only_its_actual_source_display() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("aliases.toml");
     std::fs::write(&path,r#"
-recipe_version="0.3.0"
+recipe_version="0.4.0"
 [bindings.first]
 [bindings.second]
 [plot]

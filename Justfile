@@ -31,16 +31,16 @@ docs:
 # Regenerate the published schema from the native declaration tables.
 recipe-schema:
     cargo run --locked --offline -q -p lichtung-plot --example recipe_schema > target/recipe-schema.json
-    mv target/recipe-schema.json specs/recipe-0.3.0.schema.json
+    mv target/recipe-schema.json specs/recipe-0.4.0.schema.json
 
 # Check that the published grammar is precisely the native projection.
 recipe-schema-check:
     cargo run --locked --offline -q -p lichtung-plot --example recipe_schema > target/recipe-schema.json
-    cmp target/recipe-schema.json specs/recipe-0.3.0.schema.json
+    cmp target/recipe-schema.json specs/recipe-0.4.0.schema.json
 
 # Validate the same structural fixtures with the installed native reader.
 recipe-schema-fixtures:
-    "{{python}}" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.3.0.schema.json
+    "{{python}}" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.4.0.schema.json
 
 # Verify renderer, adapter and shared command packages, excluding the Book helper.
 package:
