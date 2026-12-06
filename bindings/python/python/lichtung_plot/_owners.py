@@ -2106,19 +2106,25 @@ class Scatter(
         self,
         fixed: Color | None = None,
         *,
-        numeric: Sequence[float | None] | None = None,
-        categories: Sequence[str | None] | None = None,
+        numeric: str | Sequence[float | None] | None = None,
+        categories: str | Sequence[str | None] | None = None,
         colors: Sequence[Color] | None = None,
+        components: Sequence[object] | None = None,
+        scale: _native.ComponentColorScale | None = None,
         unit: str | None = None,
+        units: Sequence[str | None] | None = None,
         name: str = "Color",
     ) -> Scatter:
         self._owner.point_color(
-            fixed,
-            numeric,
-            categories,
-            list(colors) if colors is not None else None,
-            unit,
-            name,
+            fixed=fixed,
+            numeric=numeric,
+            categories=categories,
+            colors=list(colors) if colors is not None else None,
+            components=components,
+            scale=scale,
+            unit=unit,
+            units=list(units) if units is not None else None,
+            name=name,
         )
         return self
 

@@ -111,10 +111,170 @@ impl Codec for ColorDomain {
         Self::exact(*minimum, *maximum)
     }
 }
+const COLOR_EXTREMES_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<crate::Color>>("under"),
+    grammar::optional::<Option<crate::Color>>("over"),
+    grammar::optional::<Option<crate::Color>>("missing"),
+];
+
+impl Codec for crate::scales::ColorExtremes {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, COLOR_EXTREMES_FIELDS)
+    }
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        if let Some(u) = self.under {
+            t.insert("under", u.encode());
+        }
+        if let Some(o) = self.over {
+            t.insert("over", o.encode());
+        }
+        if let Some(m) = self.missing {
+            t.insert("missing", m.encode());
+        }
+        t.into()
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, COLOR_EXTREMES_FIELDS)?;
+        Ok(Self {
+            under: field(fields, "under", Some(None))?,
+            over: field(fields, "over", Some(None))?,
+            missing: field(fields, "missing", Some(None))?,
+        })
+    }
+}
+
+fn norm_schema(_ctx: &mut Schema) -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "required": ["kind"],
+        "additionalProperties": false,
+        "properties": {
+            "kind": { "type": "string", "enum": ["linear", "log", "symlog", "asinh", "power", "two_slope", "control_points", "cyclic", "binned"] },
+            "base": { "type": "number" },
+            "linthresh": { "type": "number" },
+            "linscale": { "type": "number" },
+            "linear_width": { "type": "number" },
+            "gamma": { "type": "number" },
+            "vcenter": { "type": "number" },
+            "values": { "type": "array", "items": { "type": "number" } },
+            "positions": { "type": "array", "items": { "type": "number" } },
+            "start": { "type": "number" },
+            "period": { "type": "number" },
+            "boundaries": { "type": "array", "items": { "type": "number" } },
+            "right_closed": { "type": "boolean" }
+        }
+    })
+}
+
+impl Codec for crate::scales::Normalization {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        norm_schema(ctx)
+    }
+    fn encode(&self) -> Value {
+        let mut t = InlineTable::new();
+        t.insert("kind", Value::from(self.kind_name()));
+        match self {
+            Self::Linear | Self::Function(_) => {}
+            Self::Log { base } => {
+                t.insert("base", base.encode());
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                t.insert("linthresh", linthresh.encode());
+                t.insert("linscale", linscale.encode());
+                t.insert("base", base.encode());
+            }
+            Self::Asinh { linear_width } => {
+                t.insert("linear_width", linear_width.encode());
+            }
+            Self::Power { gamma } => {
+                t.insert("gamma", gamma.encode());
+            }
+            Self::TwoSlope { vcenter } => {
+                t.insert("vcenter", vcenter.encode());
+            }
+            Self::ControlPoints { values, positions } => {
+                t.insert("values", values.to_vec().encode());
+                t.insert("positions", positions.to_vec().encode());
+            }
+            Self::Cyclic { start, period } => {
+                t.insert("start", start.encode());
+                t.insert("period", period.encode());
+            }
+            Self::Binned {
+                boundaries,
+                right_closed,
+            } => {
+                t.insert("boundaries", boundaries.to_vec().encode());
+                t.insert("right_closed", Value::from(*right_closed));
+            }
+        }
+        t.into()
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        let fields = table(
+            item,
+            &[
+                "kind",
+                "base",
+                "linthresh",
+                "linscale",
+                "linear_width",
+                "gamma",
+                "vcenter",
+                "values",
+                "positions",
+                "start",
+                "period",
+                "boundaries",
+                "right_closed",
+            ],
+        )?;
+        match field::<String>(fields, "kind", None)?.as_str() {
+            "linear" => Ok(Self::Linear),
+            "log" => Self::log(field(fields, "base", Some(10.0))?),
+            "symlog" => Self::symlog(
+                field(fields, "linthresh", None)?,
+                field(fields, "linscale", Some(1.0))?,
+                field(fields, "base", Some(10.0))?,
+            ),
+            "asinh" => Self::asinh(field(fields, "linear_width", Some(1.0))?),
+            "power" => Self::power(field(fields, "gamma", None)?),
+            "two_slope" => Self::two_slope(field(fields, "vcenter", None)?),
+            "control_points" => {
+                let vals: Vec<f64> = field(fields, "values", None)?;
+                let pos: Vec<f64> = field(fields, "positions", None)?;
+                if vals.len() != pos.len() {
+                    return Err(invalid(
+                        "control_points values and positions must have equal length",
+                    ));
+                }
+                Self::control_points(vals.into_iter().zip(pos))
+            }
+            "cyclic" => Self::cyclic(
+                field(fields, "start", None)?,
+                field(fields, "period", None)?,
+            ),
+            "binned" => Self::binned(
+                field::<Vec<f64>>(fields, "boundaries", None)?,
+                field(fields, "right_closed", Some(false))?,
+            ),
+            other => Err(invalid(format!("unknown normalization kind {other:?}"))),
+        }
+    }
+}
+
 const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| grammar::literal("sequential")),
     grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
     grammar::optional::<Option<ColorDomain>>("domain"),
+    grammar::optional::<crate::scales::Normalization>("normalization"),
+    grammar::optional::<crate::scales::ColorExtremes>("extremes"),
+    grammar::optional::<Vec<f64>>("alpha_range"),
 ];
 
 const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
@@ -122,6 +282,27 @@ const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
     grammar::mandatory::<f64>("center"),
     grammar::optional::<Option<crate::scales::DivergingGradient>>("gradient"),
     grammar::optional::<Option<ColorDomain>>("domain"),
+    grammar::optional::<crate::scales::Normalization>("normalization"),
+    grammar::optional::<crate::scales::ColorExtremes>("extremes"),
+    grammar::optional::<Vec<f64>>("alpha_range"),
+];
+
+const CONTINUOUS_CYCLIC: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("cyclic")),
+    grammar::mandatory::<f64>("start"),
+    grammar::mandatory::<f64>("period"),
+    grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
+    grammar::optional::<crate::scales::ColorExtremes>("extremes"),
+    grammar::optional::<Vec<f64>>("alpha_range"),
+];
+
+const CONTINUOUS_BINNED: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("binned")),
+    grammar::mandatory::<Vec<f64>>("boundaries"),
+    grammar::optional::<bool>("right_closed"),
+    grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
+    grammar::optional::<crate::scales::ColorExtremes>("extremes"),
+    grammar::optional::<Vec<f64>>("alpha_range"),
 ];
 
 impl Codec for ContinuousColorScale {
@@ -129,6 +310,8 @@ impl Codec for ContinuousColorScale {
         grammar::one_of([
             grammar::record(ctx, CONTINUOUS_SEQUENTIAL),
             grammar::record(ctx, CONTINUOUS_DIVERGING),
+            grammar::record(ctx, CONTINUOUS_CYCLIC),
+            grammar::record(ctx, CONTINUOUS_BINNED),
         ])
     }
 
@@ -140,6 +323,12 @@ impl Codec for ContinuousColorScale {
                 if let Some(gradient) = self.get_sequential_gradient() {
                     fields.insert("gradient", gradient.encode());
                 }
+                if let Some(domain) = self.get_domain() {
+                    fields.insert("domain", domain.encode());
+                }
+                if !self.get_normalization().is_linear() {
+                    fields.insert("normalization", self.get_normalization().encode());
+                }
             }
             ContinuousScaleKind::Diverging => {
                 fields.insert("kind", Value::from("diverging"));
@@ -150,31 +339,129 @@ impl Codec for ContinuousColorScale {
                 if let Some(gradient) = self.get_diverging_gradient() {
                     fields.insert("gradient", gradient.encode());
                 }
+                if let Some(domain) = self.get_domain() {
+                    fields.insert("domain", domain.encode());
+                }
+                if !self.get_normalization().is_linear() {
+                    fields.insert("normalization", self.get_normalization().encode());
+                }
+            }
+            ContinuousScaleKind::Cyclic => {
+                fields.insert("kind", Value::from("cyclic"));
+                if let crate::scales::Normalization::Cyclic { start, period } =
+                    self.get_normalization()
+                {
+                    fields.insert("start", start.encode());
+                    fields.insert("period", period.encode());
+                }
+                if let Some(gradient) = self.get_sequential_gradient() {
+                    fields.insert("gradient", gradient.encode());
+                }
+            }
+            ContinuousScaleKind::Binned => {
+                fields.insert("kind", Value::from("binned"));
+                if let crate::scales::Normalization::Binned {
+                    boundaries,
+                    right_closed,
+                } = self.get_normalization()
+                {
+                    fields.insert("boundaries", boundaries.to_vec().encode());
+                    if *right_closed {
+                        fields.insert("right_closed", Value::from(true));
+                    }
+                }
+                if let Some(gradient) = self.get_sequential_gradient() {
+                    fields.insert("gradient", gradient.encode());
+                }
             }
         }
-        if let Some(domain) = self.get_domain() {
-            fields.insert("domain", domain.encode());
+        if !self.get_extremes().is_empty() {
+            fields.insert("extremes", self.get_extremes().encode());
+        }
+        if let Some((a0, a1)) = self.get_alpha_range() {
+            fields.insert("alpha_range", vec![a0, a1].encode());
         }
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["kind", "center", "gradient", "domain"])?;
-        let domain = field(fields, "domain", Some(None))?;
-        match field::<String>(fields, "kind", None)?.as_str() {
+        let fields = table(
+            item,
+            &[
+                "kind",
+                "center",
+                "gradient",
+                "domain",
+                "normalization",
+                "extremes",
+                "alpha_range",
+                "start",
+                "period",
+                "boundaries",
+                "right_closed",
+            ],
+        )?;
+        let extremes: crate::scales::ColorExtremes = field(
+            fields,
+            "extremes",
+            Some(crate::scales::ColorExtremes::new()),
+        )?;
+        let alpha_pair = match field::<Option<Vec<f64>>>(fields, "alpha_range", Some(None))? {
+            Some(v) if v.len() == 2 => Some((v[0], v[1])),
+            Some(_) => {
+                return Err(invalid(
+                    "alpha_range must contain exactly 2 numbers [a0, a1]",
+                ))
+            }
+            None => None,
+        };
+        let mut scale = match field::<String>(fields, "kind", None)?.as_str() {
             "sequential" => {
                 grammar::record_fields(item, CONTINUOUS_SEQUENTIAL)?;
-                Self::sequential(field(fields, "gradient", Some(None))?, domain)
+                let norm = field(
+                    fields,
+                    "normalization",
+                    Some(crate::scales::Normalization::Linear),
+                )?;
+                Self::sequential(
+                    field(fields, "gradient", Some(None))?,
+                    field(fields, "domain", Some(None))?,
+                )?
+                .normalization(norm)?
             }
             "diverging" => {
                 grammar::record_fields(item, CONTINUOUS_DIVERGING)?;
+                let norm = field(
+                    fields,
+                    "normalization",
+                    Some(crate::scales::Normalization::Linear),
+                )?;
                 Self::diverging(
                     field(fields, "center", None)?,
                     field(fields, "gradient", Some(None))?,
-                    domain,
-                )
+                    field(fields, "domain", Some(None))?,
+                )?
+                .normalization(norm)?
             }
-            _ => Err(invalid("unknown continuous color scale")),
-        }
+            "cyclic" => {
+                grammar::record_fields(item, CONTINUOUS_CYCLIC)?;
+                Self::cyclic(
+                    field(fields, "start", None)?,
+                    field(fields, "period", None)?,
+                    field(fields, "gradient", Some(None))?,
+                )?
+            }
+            "binned" => {
+                grammar::record_fields(item, CONTINUOUS_BINNED)?;
+                Self::binned(
+                    field::<Vec<f64>>(fields, "boundaries", None)?,
+                    field(fields, "right_closed", Some(false))?,
+                    field(fields, "gradient", Some(None))?,
+                )?
+            }
+            _ => return Err(invalid("unknown continuous color scale")),
+        };
+        scale = scale.extremes(extremes).alpha_range(alpha_pair)?;
+        Ok(scale)
     }
 }
 const INTERACTION_FIELDS: &[grammar::Field] = &[
@@ -1117,6 +1404,11 @@ pub(super) fn capture(
         fields.insert("categorical_color_scale", value.encode());
     }
     if let Some(value) = &payload.continuous_color_scale {
+        if !value.is_portable() {
+            return Err(crate::Error::Data(
+                "continuous_color_scale.normalization uses a non-portable callback function and cannot be exported to a recipe".into(),
+            ));
+        }
         fields.insert("continuous_color_scale", value.encode());
     }
     if let Some(value) = &payload.interaction_styles {

@@ -565,4 +565,90 @@ mod tests {
             .unwrap();
         assert!(comp.width() > 0.0);
     }
+
+    #[test]
+    fn heatmap_and_scatter_consume_normalized_and_component_color_scales() {
+        use lichtung_plot::scales::{
+            ColorChannel, ColorDomain, ColorExtremes, ColorLut, ColorSpace, ColorStop,
+            ComponentColorScale, ContinuousColorScale, GamutPolicy, HueDirection, Normalization,
+            SequentialGradient, TableSampling,
+        };
+        use lichtung_plot::style::OpaqueColor;
+        use polars_core::prelude::{Column, DataFrame};
+
+        let bw = SequentialGradient::with_options(
+            [
+                ColorStop::new(0.0, OpaqueColor::rgb(0, 0, 0)).unwrap(),
+                ColorStop::new(1.0, OpaqueColor::rgb(255, 255, 255)).unwrap(),
+            ],
+            ColorSpace::Srgb,
+            HueDirection::default(),
+            GamutPolicy::default(),
+            false,
+        )
+        .unwrap();
+        let log_sc = ContinuousColorScale::sequential(
+            Some(bw),
+            Some(ColorDomain::exact(1.0, 100.0).unwrap()),
+        )
+        .unwrap()
+        .normalization(Normalization::log(10.0).unwrap())
+        .unwrap()
+        .extremes(ColorExtremes::with(
+            Some(Color::rgb(0, 255, 255)),
+            Some(Color::rgb(255, 255, 0)),
+            Some(Color::rgb(255, 0, 255)),
+        ));
+        let df = DataFrame::new(
+            2,
+            vec![
+                Column::new("a".into(), &[Some(1.0_f64), None][..]),
+                Column::new("b".into(), &[Some(10.0_f64), Some(100.0)][..]),
+            ],
+        )
+        .unwrap();
+        let hm = crate::Heatmap::from_data(&df, ["a", "b"])
+            .unwrap()
+            .size(420, 320)
+            .continuous_color_scale(log_sc);
+        assert!(hm.render().unwrap().width() > 0.0);
+
+        let lut = ColorLut::from_opaque(
+            2,
+            2,
+            [
+                OpaqueColor::rgb(0, 0, 0),
+                OpaqueColor::rgb(255, 0, 0),
+                OpaqueColor::rgb(0, 255, 0),
+                OpaqueColor::rgb(255, 255, 0),
+            ],
+        )
+        .unwrap();
+        let bi = ComponentColorScale::table(lut)
+            .unwrap()
+            .sampling(TableSampling::Bilinear)
+            .unwrap()
+            .space(ColorSpace::Srgb)
+            .unwrap();
+        let obs = DataFrame::new(
+            2,
+            vec![
+                Column::new("east".into(), &[1.0_f64, 2.0][..]),
+                Column::new("north".into(), &[3.0_f64, 4.0][..]),
+            ],
+        )
+        .unwrap();
+        let ch = ColorChannel::components(
+            [
+                NumericValues::new("u", [0.0, 1.0]),
+                NumericValues::new("v", [0.0, 1.0]),
+            ],
+            bi,
+        )
+        .unwrap();
+        let sc = crate::Scatter::from_data(&obs, "east", "north")
+            .unwrap()
+            .point_color(ch);
+        assert!(sc.render().unwrap().width() > 0.0);
+    }
 }

@@ -103,6 +103,45 @@ impl PyQualitativePalette {
         Self::from_parts(self::colors(colors)?, "extendable")
     }
 
+    #[staticmethod]
+    #[pyo3(signature = (n, *, hue = 0.0, saturation = 0.7, lightness = 0.55))]
+    fn hls(n: usize, hue: f64, saturation: f64, lightness: f64) -> PyResult<Self> {
+        let opts = core::scales::PaletteHueOptions {
+            start_hue: hue,
+            saturation,
+            lightness,
+        };
+        Ok(Self {
+            native: core::scales::QualitativePalette::hls(n, opts).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (n, *, hue = 0.0, saturation = 0.7, lightness = 0.55))]
+    fn husl(n: usize, hue: f64, saturation: f64, lightness: f64) -> PyResult<Self> {
+        let opts = core::scales::PaletteHueOptions {
+            start_hue: hue,
+            saturation,
+            lightness,
+        };
+        Ok(Self {
+            native: core::scales::QualitativePalette::husl(n, opts).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    fn named(name: &str) -> PyResult<Self> {
+        Ok(Self {
+            native: core::scales::QualitativePalette::named(name).map_err(native_error)?,
+        })
+    }
+
+    fn sample(&self, n: usize) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.sample(n).map_err(native_error)?,
+        })
+    }
+
     #[getter]
     fn colors<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
         color_tuple(py, self.native.colors())
@@ -207,63 +246,379 @@ fn stop_tuple<'py>(
     PyTuple::new(py, values)
 }
 
-macro_rules! gradient {
-    ($wrapper:ident, $name:literal, $native:ident, {$($extra:item)*}) => {
-        #[pyclass(name = $name, module = "lichtung_plot.scales", frozen, eq, skip_from_py_object)]
-        #[derive(Clone, PartialEq)]
-        pub(crate) struct $wrapper {
-            pub(crate) native: core::scales::$native,
-        }
-
-        #[pymethods]
-        impl $wrapper {
-            #[new]
-            fn new(stops: &Bound<'_, PyAny>) -> PyResult<Self> {
-                Ok(Self {
-                    native: core::scales::$native::new(self::stops(stops)?).map_err(native_error)?,
-                })
-            }
-
-            #[getter]
-            fn stops<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-                stop_tuple(py, self.native.stops())
-            }
-
-            #[pyo3(signature = (*, stops = omitted()),
-                text_signature = "($self, *, stops=...)")]
-            fn copy_with(&self, py: Python<'_>, stops: Py<PyAny>) -> PyResult<Self> {
-                let stops = &stops.into_bound(py);
-                if is_omitted(stops) {
-                    Ok(self.clone())
-                } else {
-                    Self::new(stops)
-                }
-            }
-
-            $($extra)*
-        }
-    };
+#[pyclass(
+    name = "SequentialGradient",
+    module = "lichtung_plot.scales",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PySequentialGradient {
+    pub(crate) native: core::scales::SequentialGradient,
 }
 
-gradient!(
-    PySequentialGradient,
-    "SequentialGradient",
-    SequentialGradient,
-    {}
-);
-gradient!(
-    PyDivergingGradient,
-    "DivergingGradient",
-    DivergingGradient,
-    {
-        #[getter]
-        fn neutral(&self) -> PyOpaqueColor {
-            PyOpaqueColor {
-                native: self.native.neutral(),
-            }
+#[pymethods]
+impl PySequentialGradient {
+    #[new]
+    #[pyo3(signature = (stops, *, space = "oklab", hue_direction = "shorter", gamut = "reduce_chroma", cyclic = false))]
+    fn new(
+        stops: &Bound<'_, PyAny>,
+        space: &str,
+        hue_direction: &str,
+        gamut: &str,
+        cyclic: bool,
+    ) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let hd = core::scales::HueDirection::parse(hue_direction).map_err(native_error)?;
+        let gp = core::scales::GamutPolicy::parse(gamut).map_err(native_error)?;
+        Ok(Self {
+            native: core::scales::SequentialGradient::with_options(
+                self::stops(stops)?,
+                sp,
+                hd,
+                gp,
+                cyclic,
+            )
+            .map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    fn light(color: &PyOpaqueColor) -> PyResult<Self> {
+        Ok(Self {
+            native: core::scales::SequentialGradient::light(color.native).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    fn dark(color: &PyOpaqueColor) -> PyResult<Self> {
+        Ok(Self {
+            native: core::scales::SequentialGradient::dark(color.native).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (colors, *, space = "oklab"))]
+    fn blend(colors: &Bound<'_, PyAny>, space: &str) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        Ok(Self {
+            native: core::scales::SequentialGradient::blend(self::colors(colors)?, sp)
+                .map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "exact Dave Green / Seaborn cubehelix parameters per DF16 22"
+    )]
+    #[pyo3(signature = (*, start = 0.0, rot = 0.4, gamma = 1.0, hue = 0.8, light = 0.85, dark = 0.15, reverse = false, stops = 16))]
+    fn cubehelix(
+        start: f64,
+        rot: f64,
+        gamma: f64,
+        hue: f64,
+        light: f64,
+        dark: f64,
+        reverse: bool,
+        stops: usize,
+    ) -> PyResult<Self> {
+        let opts = core::scales::CubehelixOptions {
+            start,
+            rot,
+            gamma,
+            hue,
+            light,
+            dark,
+            reverse,
+            stops,
+        };
+        Ok(Self {
+            native: core::scales::SequentialGradient::cubehelix(opts).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 extracts Python sequence of segment tuples into owned Vec"
+    )]
+    fn concat(segments: Vec<(f64, f64, PyRef<'_, PySequentialGradient>)>) -> PyResult<Self> {
+        let native_segs: Vec<_> = segments
+            .iter()
+            .map(|(lo, hi, g)| (*lo, *hi, g.native.clone()))
+            .collect();
+        Ok(Self {
+            native: core::scales::SequentialGradient::concat(&native_segs).map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn stops<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        stop_tuple(py, self.native.stops())
+    }
+
+    #[getter]
+    fn space(&self) -> &'static str {
+        self.native.space().as_str()
+    }
+
+    #[getter]
+    fn hue_direction(&self) -> &'static str {
+        self.native.hue_direction().as_str()
+    }
+
+    #[getter]
+    fn gamut(&self) -> &'static str {
+        self.native.gamut().as_str()
+    }
+
+    #[getter]
+    fn cyclic(&self) -> bool {
+        self.native.is_cyclic()
+    }
+
+    fn at(&self, t: f64) -> PyResult<PyOpaqueColor> {
+        Ok(PyOpaqueColor {
+            native: self.native.at(t).map_err(native_error)?,
+        })
+    }
+
+    fn sample(&self, n: usize) -> PyResult<PyQualitativePalette> {
+        Ok(PyQualitativePalette {
+            native: self.native.sample(n).map_err(native_error)?,
+        })
+    }
+
+    fn reversed(&self) -> Self {
+        Self {
+            native: self.native.reversed(),
         }
     }
-);
+
+    fn truncated(&self, lo: f64, hi: f64) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.truncated(lo, hi).map_err(native_error)?,
+        })
+    }
+
+    #[pyo3(signature = (*, stops = omitted(), space = omitted(), hue_direction = omitted(), gamut = omitted(), cyclic = omitted()),
+        text_signature = "($self, *, stops=..., space=..., hue_direction=..., gamut=..., cyclic=...)")]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        stops: Py<PyAny>,
+        space: Py<PyAny>,
+        hue_direction: Py<PyAny>,
+        gamut: Py<PyAny>,
+        cyclic: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let stops_b = &stops.into_bound(py);
+        let space_b = &space.into_bound(py);
+        let hd_b = &hue_direction.into_bound(py);
+        let gamut_b = &gamut.into_bound(py);
+        let cyclic_b = &cyclic.into_bound(py);
+        let next_stops = if is_omitted(stops_b) {
+            self.native.stops().to_vec()
+        } else {
+            self::stops(stops_b)?
+        };
+        let next_space = if is_omitted(space_b) {
+            self.native.space()
+        } else {
+            core::scales::ColorSpace::parse(space_b.extract::<&str>()?).map_err(native_error)?
+        };
+        let next_hd = if is_omitted(hd_b) {
+            self.native.hue_direction()
+        } else {
+            core::scales::HueDirection::parse(hd_b.extract::<&str>()?).map_err(native_error)?
+        };
+        let next_gamut = if is_omitted(gamut_b) {
+            self.native.gamut()
+        } else {
+            core::scales::GamutPolicy::parse(gamut_b.extract::<&str>()?).map_err(native_error)?
+        };
+        let next_cyclic = if is_omitted(cyclic_b) {
+            self.native.is_cyclic()
+        } else {
+            cyclic_b.extract::<bool>()?
+        };
+        Ok(Self {
+            native: core::scales::SequentialGradient::with_options(
+                next_stops,
+                next_space,
+                next_hd,
+                next_gamut,
+                next_cyclic,
+            )
+            .map_err(native_error)?,
+        })
+    }
+}
+
+#[pyclass(
+    name = "DivergingGradient",
+    module = "lichtung_plot.scales",
+    frozen,
+    eq,
+    skip_from_py_object
+)]
+#[derive(Clone, PartialEq)]
+pub(crate) struct PyDivergingGradient {
+    pub(crate) native: core::scales::DivergingGradient,
+}
+
+#[pymethods]
+impl PyDivergingGradient {
+    #[new]
+    #[pyo3(signature = (stops, *, space = "oklab", hue_direction = "shorter", gamut = "reduce_chroma"))]
+    fn new(
+        stops: &Bound<'_, PyAny>,
+        space: &str,
+        hue_direction: &str,
+        gamut: &str,
+    ) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let hd = core::scales::HueDirection::parse(hue_direction).map_err(native_error)?;
+        let gp = core::scales::GamutPolicy::parse(gamut).map_err(native_error)?;
+        Ok(Self {
+            native: core::scales::DivergingGradient::with_options(self::stops(stops)?, sp, hd, gp)
+                .map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (neg, pos, *, saturation = 0.75, lightness = 0.50, center_light = true, space = "oklab"))]
+    fn from_hues(
+        neg: f64,
+        pos: f64,
+        saturation: f64,
+        lightness: f64,
+        center_light: bool,
+        space: &str,
+    ) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let opts = core::scales::DivergingHueOptions {
+            saturation,
+            lightness,
+            center_light,
+            space: sp,
+        };
+        Ok(Self {
+            native: core::scales::DivergingGradient::from_hues(neg, pos, opts)
+                .map_err(native_error)?,
+        })
+    }
+
+    #[getter]
+    fn stops<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        stop_tuple(py, self.native.stops())
+    }
+
+    #[getter]
+    fn neutral(&self) -> PyOpaqueColor {
+        PyOpaqueColor {
+            native: self.native.neutral(),
+        }
+    }
+
+    #[getter]
+    fn space(&self) -> &'static str {
+        self.native.space().as_str()
+    }
+
+    #[getter]
+    fn hue_direction(&self) -> &'static str {
+        self.native.hue_direction().as_str()
+    }
+
+    #[getter]
+    fn gamut(&self) -> &'static str {
+        self.native.gamut().as_str()
+    }
+
+    fn at(&self, t: f64) -> PyResult<PyOpaqueColor> {
+        Ok(PyOpaqueColor {
+            native: self.native.at(t).map_err(native_error)?,
+        })
+    }
+
+    fn sample(&self, n: usize) -> PyResult<PyQualitativePalette> {
+        Ok(PyQualitativePalette {
+            native: self.native.sample(n).map_err(native_error)?,
+        })
+    }
+
+    fn reversed(&self) -> Self {
+        Self {
+            native: self.native.reversed(),
+        }
+    }
+
+    fn to_sequential(&self) -> PySequentialGradient {
+        PySequentialGradient {
+            native: self.native.to_sequential(),
+        }
+    }
+
+    /// Truncate to `[lo, hi]`, returning `DivergingGradient` ONLY when the neutral `0.5`
+    /// stop remains at `0.5`; off-center slices return `SequentialGradient` (`22`).
+    fn truncated(&self, py: Python<'_>, lo: f64, hi: f64) -> PyResult<Py<PyAny>> {
+        if core::scales::DivergingGradient::is_symmetric_slice(lo, hi) {
+            let native = self
+                .native
+                .truncated_symmetric(lo, hi)
+                .map_err(native_error)?;
+            Ok(Py::new(py, Self { native })?.into_any())
+        } else {
+            let native = self.native.truncated(lo, hi).map_err(native_error)?;
+            Ok(Py::new(py, PySequentialGradient { native })?.into_any())
+        }
+    }
+
+    #[pyo3(signature = (*, stops = omitted(), space = omitted(), hue_direction = omitted(), gamut = omitted()),
+        text_signature = "($self, *, stops=..., space=..., hue_direction=..., gamut=...)")]
+    fn copy_with(
+        &self,
+        py: Python<'_>,
+        stops: Py<PyAny>,
+        space: Py<PyAny>,
+        hue_direction: Py<PyAny>,
+        gamut: Py<PyAny>,
+    ) -> PyResult<Self> {
+        let stops_b = &stops.into_bound(py);
+        let space_b = &space.into_bound(py);
+        let hd_b = &hue_direction.into_bound(py);
+        let gamut_b = &gamut.into_bound(py);
+        let next_stops = if is_omitted(stops_b) {
+            self.native.stops().to_vec()
+        } else {
+            self::stops(stops_b)?
+        };
+        let next_space = if is_omitted(space_b) {
+            self.native.space()
+        } else {
+            core::scales::ColorSpace::parse(space_b.extract::<&str>()?).map_err(native_error)?
+        };
+        let next_hd = if is_omitted(hd_b) {
+            self.native.hue_direction()
+        } else {
+            core::scales::HueDirection::parse(hd_b.extract::<&str>()?).map_err(native_error)?
+        };
+        let next_gamut = if is_omitted(gamut_b) {
+            self.native.gamut()
+        } else {
+            core::scales::GamutPolicy::parse(gamut_b.extract::<&str>()?).map_err(native_error)?
+        };
+        Ok(Self {
+            native: core::scales::DivergingGradient::with_options(
+                next_stops, next_space, next_hd, next_gamut,
+            )
+            .map_err(native_error)?,
+        })
+    }
+}
 
 theme_record!(PyColorScales, "ColorScales", core::theme::ColorScales, "lichtung_plot.theme", {
     qualitative: PyRef<'_, PyQualitativePalette> => get_qualitative (PyQualitativePalette) [borrow PyQualitativePalette],

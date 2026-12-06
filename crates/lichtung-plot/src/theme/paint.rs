@@ -1,5 +1,10 @@
 //! Immutable RGB samples and opacity coefficients shared by theme resolution and rendering.
 
+use super::color_spaces::{
+    components_to_opaque, desaturate_opaque, mix_color, mix_opaque, opaque_to_components,
+    saturate_opaque, ColorSpace, GamutPolicy, HueDirection,
+};
+use super::named_colors::lookup_named;
 use crate::{Error, Result};
 
 /// Opaque RGB identity; there is no alpha-discarding conversion from `Color`.
@@ -20,6 +25,60 @@ impl OpaqueColor {
     pub fn hex(value: &str) -> Result<Self> {
         let [red, green, blue, _] = hex_channels(value, false)?;
         Ok(Self::rgb(red, green, blue))
+    }
+
+    /// Look up a vetted static named color with an explicit namespace prefix
+    /// (`"css:..."`, `"xkcd:..."`, or `"crayon:..."`). No cross-catalog fallback.
+    pub fn named(spec: &str) -> Result<Self> {
+        lookup_named(spec)
+    }
+
+    /// Read working-space coordinates of this color (`22`).
+    pub fn components(self, space: ColorSpace) -> Result<[f64; 3]> {
+        opaque_to_components(self, space)
+    }
+
+    /// Construct from working-space coordinates under the requested sRGB gamut policy (`22`).
+    pub fn from_components(
+        space: ColorSpace,
+        components: [f64; 3],
+        gamut: GamutPolicy,
+    ) -> Result<Self> {
+        components_to_opaque(space, components, gamut)
+    }
+
+    /// Interpolate toward `other` at fraction `t` in `[0, 1]` using default OKLab space.
+    pub fn mix(self, other: Self, t: f64) -> Result<Self> {
+        mix_opaque(
+            self,
+            other,
+            t,
+            ColorSpace::Oklab,
+            HueDirection::Shorter,
+            GamutPolicy::ReduceChroma,
+        )
+    }
+
+    /// Interpolate toward `other` at fraction `t` in `[0, 1]` in an explicit color space.
+    pub fn mix_with(
+        self,
+        other: Self,
+        t: f64,
+        space: ColorSpace,
+        hue_direction: HueDirection,
+        gamut: GamutPolicy,
+    ) -> Result<Self> {
+        mix_opaque(self, other, t, space, hue_direction, gamut)
+    }
+
+    /// Scale HLS saturation by `proportion` in `[0, 1]` (`22`).
+    pub fn desaturate(self, proportion: f64) -> Result<Self> {
+        desaturate_opaque(self, proportion)
+    }
+
+    /// Scale HLS saturation by finite `factor >= 0.0`, clamping saturation to `[0, 1]`.
+    pub fn saturate(self, factor: f64) -> Result<Self> {
+        saturate_opaque(self, factor)
     }
 
     /// Inspect the red channel.
@@ -90,6 +149,68 @@ impl Color {
     pub fn hex(value: &str) -> Result<Self> {
         let [red, green, blue, alpha] = hex_channels(value, true)?;
         Self::rgba(red, green, blue, f64::from(alpha) / 255.0)
+    }
+
+    /// Look up a vetted static opaque named color with an explicit namespace prefix
+    /// (`"css:..."`, `"xkcd:..."`, or `"crayon:..."`).
+    pub fn named(spec: &str) -> Result<Self> {
+        Ok(OpaqueColor::named(spec)?.into())
+    }
+
+    /// Read working-space coordinates of the RGB identity (independent of alpha).
+    pub fn components(self, space: ColorSpace) -> Result<[f64; 3]> {
+        self.rgb.components(space)
+    }
+
+    /// Construct a complete RGBA paint from working-space coordinates, alpha, and gamut policy.
+    pub fn from_components(
+        space: ColorSpace,
+        components: [f64; 3],
+        alpha: f64,
+        gamut: GamutPolicy,
+    ) -> Result<Self> {
+        let rgb = OpaqueColor::from_components(space, components, gamut)?;
+        Self::from(rgb).alpha(alpha)
+    }
+
+    /// Premultiplied-alpha interpolation toward `other` at `t` in `[0, 1]` in default OKLab.
+    pub fn mix(self, other: Self, t: f64) -> Result<Self> {
+        mix_color(
+            self,
+            other,
+            t,
+            ColorSpace::Oklab,
+            HueDirection::Shorter,
+            GamutPolicy::ReduceChroma,
+        )
+    }
+
+    /// Premultiplied-alpha interpolation toward `other` at `t` in `[0, 1]` in an explicit space.
+    pub fn mix_with(
+        self,
+        other: Self,
+        t: f64,
+        space: ColorSpace,
+        hue_direction: HueDirection,
+        gamut: GamutPolicy,
+    ) -> Result<Self> {
+        mix_color(self, other, t, space, hue_direction, gamut)
+    }
+
+    /// Scale HLS saturation by `proportion` in `[0, 1]`, preserving exact paint alpha.
+    pub fn desaturate(self, proportion: f64) -> Result<Self> {
+        Ok(Self {
+            rgb: self.rgb.desaturate(proportion)?,
+            alpha: self.alpha,
+        })
+    }
+
+    /// Scale HLS saturation by finite `factor >= 0.0`, preserving exact paint alpha.
+    pub fn saturate(self, factor: f64) -> Result<Self> {
+        Ok(Self {
+            rgb: self.rgb.saturate(factor)?,
+            alpha: self.alpha,
+        })
     }
 
     /// Inspect the red channel.

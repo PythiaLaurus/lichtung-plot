@@ -7,8 +7,8 @@ use toml_edit::{InlineTable, Item, Value};
 use crate::{
     layout::{GridGap, Insets, Length, LengthUnit, RelativeSpacing},
     scales::{
-        AccentPalette, ColorStop, DivergingGradient, PaletteCapacity, QualitativePalette,
-        SequentialGradient,
+        AccentPalette, ColorSpace, ColorStop, DivergingGradient, GamutPolicy, HueDirection,
+        PaletteCapacity, QualitativePalette, SequentialGradient,
     },
     style::{LinePattern, OpaqueColor, PointShape},
     text::{FontFamily, FontStack, TextAlignment, TextWeight},
@@ -634,40 +634,152 @@ impl Codec for AccentPalette {
 
 record!(ColorStop {offset=>offset[copy],color=>color[copy]});
 
-const GRADIENT_FIELDS: &[grammar::Field] = &[grammar::optional::<Vec<ColorStop>>("stops")];
+choice!(ColorSpace {
+    Srgb => "srgb",
+    SrgbLinear => "srgb_linear",
+    Hsl => "hsl",
+    Hsv => "hsv",
+    Hsluv => "hsluv",
+    Oklab => "oklab",
+    Oklch => "oklch",
+    CieLab => "cielab",
+    CieLch => "cielch",
+    DisplayP3 => "display_p3"
+});
+choice!(HueDirection {
+    Shorter => "shorter",
+    Longer => "longer",
+    Increasing => "increasing",
+    Decreasing => "decreasing"
+});
+choice!(GamutPolicy {
+    ReduceChroma => "reduce_chroma",
+    ClipRgb => "clip_rgb",
+    Error => "error"
+});
 
-macro_rules! gradient {
-    ($type:ty) => {
-        impl Codec for $type {
-            fn schema(ctx: &mut Schema) -> serde_json::Value {
-                grammar::with(
-                    grammar::record(ctx, GRADIENT_FIELDS),
-                    grammar::required(&["stops"]),
-                )
-            }
-            fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
-                grammar::record(ctx, GRADIENT_FIELDS)
-            }
-            fn encode(&self) -> Value {
-                let mut value = InlineTable::new();
-                value.insert("stops", array(self.stops()));
-                value.into()
-            }
+const SEQ_GRADIENT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Vec<ColorStop>>("stops"),
+    grammar::optional::<ColorSpace>("space"),
+    grammar::optional::<HueDirection>("hue_direction"),
+    grammar::optional::<GamutPolicy>("gamut"),
+    grammar::optional::<bool>("cyclic"),
+];
 
-            fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-                let fields = grammar::record_fields(item, GRADIENT_FIELDS)?;
-                let stops: Vec<ColorStop> = field(
-                    fields,
-                    "stops",
-                    base.as_ref().map(|base| base.stops().to_vec()),
-                )?;
-                Self::new(stops)
-            }
+const DIV_GRADIENT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Vec<ColorStop>>("stops"),
+    grammar::optional::<ColorSpace>("space"),
+    grammar::optional::<HueDirection>("hue_direction"),
+    grammar::optional::<GamutPolicy>("gamut"),
+];
+
+impl Codec for SequentialGradient {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, SEQ_GRADIENT_FIELDS),
+            grammar::required(&["stops"]),
+        )
+    }
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, SEQ_GRADIENT_FIELDS)
+    }
+    fn encode(&self) -> Value {
+        let mut value = InlineTable::new();
+        value.insert("stops", array(self.stops()));
+        if self.space() != ColorSpace::Oklab {
+            value.insert("space", self.space().encode());
         }
-    };
+        if self.hue_direction() != HueDirection::Shorter {
+            value.insert("hue_direction", self.hue_direction().encode());
+        }
+        if self.gamut() != GamutPolicy::ReduceChroma {
+            value.insert("gamut", self.gamut().encode());
+        }
+        if self.is_cyclic() {
+            value.insert("cyclic", Value::from(true));
+        }
+        value.into()
+    }
+    fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, SEQ_GRADIENT_FIELDS)?;
+        let stops: Vec<ColorStop> =
+            field(fields, "stops", base.as_ref().map(|b| b.stops().to_vec()))?;
+        let space: ColorSpace = field(
+            fields,
+            "space",
+            Some(base.as_ref().map_or(ColorSpace::Oklab, Self::space)),
+        )?;
+        let hue_direction: HueDirection = field(
+            fields,
+            "hue_direction",
+            Some(
+                base.as_ref()
+                    .map_or(HueDirection::Shorter, Self::hue_direction),
+            ),
+        )?;
+        let gamut: GamutPolicy = field(
+            fields,
+            "gamut",
+            Some(base.as_ref().map_or(GamutPolicy::ReduceChroma, Self::gamut)),
+        )?;
+        let cyclic: bool = field(
+            fields,
+            "cyclic",
+            Some(base.as_ref().is_some_and(Self::is_cyclic)),
+        )?;
+        Self::with_options(stops, space, hue_direction, gamut, cyclic)
+    }
 }
-gradient!(SequentialGradient);
-gradient!(DivergingGradient);
+
+impl Codec for DivergingGradient {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, DIV_GRADIENT_FIELDS),
+            grammar::required(&["stops"]),
+        )
+    }
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, DIV_GRADIENT_FIELDS)
+    }
+    fn encode(&self) -> Value {
+        let mut value = InlineTable::new();
+        value.insert("stops", array(self.stops()));
+        if self.space() != ColorSpace::Oklab {
+            value.insert("space", self.space().encode());
+        }
+        if self.hue_direction() != HueDirection::Shorter {
+            value.insert("hue_direction", self.hue_direction().encode());
+        }
+        if self.gamut() != GamutPolicy::ReduceChroma {
+            value.insert("gamut", self.gamut().encode());
+        }
+        value.into()
+    }
+    fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
+        let fields = grammar::record_fields(item, DIV_GRADIENT_FIELDS)?;
+        let stops: Vec<ColorStop> =
+            field(fields, "stops", base.as_ref().map(|b| b.stops().to_vec()))?;
+        let space: ColorSpace = field(
+            fields,
+            "space",
+            Some(base.as_ref().map_or(ColorSpace::Oklab, Self::space)),
+        )?;
+        let hue_direction: HueDirection = field(
+            fields,
+            "hue_direction",
+            Some(
+                base.as_ref()
+                    .map_or(HueDirection::Shorter, Self::hue_direction),
+            ),
+        )?;
+        let gamut: GamutPolicy = field(
+            fields,
+            "gamut",
+            Some(base.as_ref().map_or(GamutPolicy::ReduceChroma, Self::gamut)),
+        )?;
+        Self::with_options(stops, space, hue_direction, gamut)
+    }
+}
 record!(FrameSides {
     top => get_top [copy],
     right => get_right [copy],

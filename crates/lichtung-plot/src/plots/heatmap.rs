@@ -101,6 +101,13 @@ impl HeatmapData {
         })
     }
 
+    fn missing_cell_fill(&self, theme: &crate::theme::ResolvedTheme) -> crate::Color {
+        self.color
+            .scale
+            .missing_color()
+            .unwrap_or_else(|| theme.marks.get_cells().get_missing_fill())
+    }
+
     pub(crate) fn guide_semantics(
         &self,
         theme: &crate::theme::ResolvedTheme,
@@ -110,7 +117,7 @@ impl HeatmapData {
             .has_missing
             .then(|| -> Result<_, Error> {
                 Ok(crate::decorations::legend::descriptor::MissingKey {
-                    fill: theme.marks.get_cells().get_missing_fill(),
+                    fill: self.missing_cell_fill(theme),
                     outline: theme.marks.get_cells().get_missing_key_outline().cloned(),
                     label: crate::data::source::copy_source_string("Missing")?,
                 })
@@ -1062,7 +1069,7 @@ pub(crate) fn heatmap_minima(
         Ok(next)
     })?;
     minimum.0 = minimum.0.max(total_columns);
-    let default = theme.contrasting_text(theme.marks.get_cells().get_missing_fill())?;
+    let default = theme.contrasting_text(prepared.missing_cell_fill(theme.theme))?;
     let eligible = crate::data::source::collect_source(
         prepared
             .null_row_annotations
@@ -2245,7 +2252,7 @@ fn select_cells(
                     Point2D::new(left, top),
                 ],
                 fill: crate::theme::FixedFillTheme::new(
-                    theme.marks.get_cells().get_missing_fill(),
+                    prepared.missing_cell_fill(theme),
                     theme.marks.get_cells().get_missing_row_outline().cloned(),
                 )?
                 .backend_style(),
@@ -2267,7 +2274,7 @@ fn select_cells(
                     y_index * x_count + x_index,
                     theme.marks.get_cells().get_fill_alpha(),
                 )
-                .unwrap_or(theme.marks.get_cells().get_missing_fill());
+                .unwrap_or_else(|| prepared.missing_cell_fill(theme));
             let mut cell = CellPayload {
                 corners: [
                     Point2D::new(left, bottom),
@@ -2447,7 +2454,7 @@ fn measure_annotations(
         };
         let appearance = annotation.appearance(
             crate::text::TextAppearance::from(
-                theme.contrasting_text(theme.marks.get_cells().get_missing_fill())?,
+                theme.contrasting_text(prepared.missing_cell_fill(theme.theme))?,
             )
             .layout(theme.text_layouts.null_row.as_ref()),
         );

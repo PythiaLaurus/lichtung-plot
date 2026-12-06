@@ -59,7 +59,11 @@ pub(crate) fn has_visible_channel_guide(source: &PlotDescription) -> bool {
     let has_width = source.line_width_spec().is_some() && source.line_width_legend_spec();
     let has_color = matches!(
         source.point_color_spec(),
-        Some(ColorChannel::Numeric { .. } | ColorChannel::Categorical(_))
+        Some(
+            ColorChannel::Numeric { .. }
+                | ColorChannel::Categorical(_)
+                | ColorChannel::Components { .. }
+        )
     );
     has_size || has_width || has_color
 }
@@ -1113,6 +1117,8 @@ fn emit_channel_guides(
             snap.texts.push(placed);
             cursor_y -= 14.0;
         }
+        let selection = source.continuous_selection_in(theme.color_scales())?;
+        let resolved_color = crate::theme::ContinuousColors::selected(domain, &selection)?;
         let bar_h = 84.0_f64;
         let bar_w = 12.0_f64;
         let slices = 24_usize;
@@ -1128,7 +1134,8 @@ fn emit_channel_guides(
             )]
             let t1 = (i + 1) as f64 / slices as f64;
             let tm = f64::midpoint(t0, t1);
-            let rgb = sample_scatter_color(source, theme, tm);
+            let data_v = resolved_color.invert_or_linear(tm)?;
+            let rgb = resolved_color.color_rgba(Some(data_v))?;
             let sy0 = cursor_y - bar_h + t0 * bar_h;
             let sy1 = cursor_y - bar_h + t1 * bar_h;
             snap.unclipped_polygons.push((
@@ -1141,7 +1148,8 @@ fn emit_channel_guides(
                 FillStyle::new(rgb, rgb, 0.0),
             ));
         }
-        let reps = vec![domain.0, f64::midpoint(domain.0, domain.1), domain.1];
+        let mid_v = resolved_color.invert_or_linear(0.5)?;
+        let reps = vec![domain.0, mid_v, domain.1];
         let labs = format_axis_values(
             binding,
             &AxisRef::Y,
@@ -1165,6 +1173,273 @@ fn emit_channel_guides(
                 0.0,
             ) {
                 snap.texts.push(placed);
+            }
+        }
+    }
+
+    // 4. Multi-component 2D bivariate square/circle key or 3+ component multi-bar + formula key (`22a`).
+    if let Some(ColorChannel::Components {
+        values,
+        scale,
+        units,
+    }) = source.point_color_spec()
+    {
+        let raw_cols: Vec<Vec<Option<f64>>> = values
+            .iter()
+            .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
+            .collect();
+        let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
+        let domains = scale.train_domains(&slices)?;
+        let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
+        let comp_title = |idx: usize| -> String {
+            let base = scale
+                .get_labels()
+                .get(idx)
+                .and_then(|o| o.as_deref())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| values[idx].name());
+            match units.get(idx).and_then(|u| u.as_deref()) {
+                Some(u) if !u.is_empty() => format!("{base} ({u})"),
+                _ => base.to_owned(),
+            }
+        };
+        if scale.arity() == 2 {
+            let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
+            let (nx, ny) = match (scale.get_lut(), scale.get_sampling()) {
+                (Some(lut), Some(crate::scales::TableSampling::Cells)) => {
+                    (lut.cols().min(24), lut.rows().min(24))
+                }
+                _ => (16, 16),
+            };
+            let key_size = 56.0_f64;
+            let kx0 = base_x + 4.0;
+            let ky0 = cursor_y - key_size - 14.0;
+            if let Some(placed) = plan_label(
+                request,
+                theme,
+                scope,
+                &comp_title(1),
+                0.78,
+                Point2D::new(kx0, ky0 + key_size + 7.0),
+                TextAnchor::Start,
+                0.0,
+            ) {
+                snap.texts.push(placed);
+            }
+            #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
+            let (nxf, nyf) = (nx as f64, ny as f64);
+            for j in 0..ny {
+                for i in 0..nx {
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let u = (i as f64 + 0.5) / nxf;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let v = (j as f64 + 0.5) / nyf;
+                    let Some(c) = resolved.sample_unit_2d(u, v)? else {
+                        continue;
+                    };
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let x0 = kx0 + (i as f64 / nxf) * key_size;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let x1 = kx0 + ((i + 1) as f64 / nxf) * key_size;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let y0 = ky0 + (j as f64 / nyf) * key_size;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let y1 = ky0 + ((j + 1) as f64 / nyf) * key_size;
+                    snap.unclipped_polygons.push((
+                        vec![
+                            Point2D::new(x0, y0),
+                            Point2D::new(x1, y0),
+                            Point2D::new(x1, y1),
+                            Point2D::new(x0, y1),
+                        ],
+                        FillStyle::new(c, c, 0.0),
+                    ));
+                }
+            }
+            let frame_style = solid_line(Color::rgb(60, 60, 60), 0.9);
+            if is_circle {
+                let cx = kx0 + key_size * 0.5;
+                let cy = ky0 + key_size * 0.5;
+                let r = key_size * 0.5;
+                let ring: Vec<Point2D> = (0..=48)
+                    .map(|k| {
+                        let a = std::f64::consts::TAU * (f64::from(k) / 48.0);
+                        Point2D::new(cx + r * a.cos(), cy + r * a.sin())
+                    })
+                    .collect();
+                snap.unclipped_lines.push((ring, frame_style));
+            } else {
+                snap.unclipped_lines.push((
+                    vec![
+                        Point2D::new(kx0, ky0),
+                        Point2D::new(kx0 + key_size, ky0),
+                        Point2D::new(kx0 + key_size, ky0 + key_size),
+                        Point2D::new(kx0, ky0 + key_size),
+                        Point2D::new(kx0, ky0),
+                    ],
+                    frame_style,
+                ));
+            }
+            // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
+            let x_vals = [domains[0].0, domains[0].1];
+            let x_labs = format_axis_values(
+                binding,
+                &AxisRef::X,
+                domains[0],
+                &AxisScale::Linear,
+                source.component_color_format_spec(0),
+                &x_vals,
+            )?;
+            let y_vals = [domains[1].0, domains[1].1];
+            let y_labs = format_axis_values(
+                binding,
+                &AxisRef::Y,
+                domains[1],
+                &AxisScale::Linear,
+                source.component_color_format_spec(1),
+                &y_vals,
+            )?;
+            for (idx, lab) in x_labs.iter().enumerate() {
+                let tx = if idx == 0 { kx0 } else { kx0 + key_size };
+                let anchor = if idx == 0 {
+                    TextAnchor::Start
+                } else {
+                    TextAnchor::End
+                };
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    lab,
+                    0.72,
+                    Point2D::new(tx, ky0 - 8.0),
+                    anchor,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                }
+            }
+            if let Some(placed) = plan_label(
+                request,
+                theme,
+                scope,
+                &comp_title(0),
+                0.76,
+                Point2D::new(kx0 + key_size * 0.5, ky0 - 18.0),
+                TextAnchor::Middle,
+                0.0,
+            ) {
+                snap.texts.push(placed);
+            }
+            for (idx, lab) in y_labs.iter().enumerate() {
+                let ty = if idx == 0 { ky0 } else { ky0 + key_size };
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    lab,
+                    0.72,
+                    Point2D::new(kx0 + key_size + 4.0, ty),
+                    TextAnchor::Start,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                }
+            }
+            if let Some(mode) = scale.get_combination() {
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    &format!("mode: {}", mode.as_str()),
+                    0.70,
+                    Point2D::new(kx0, ky0 - 29.0),
+                    TextAnchor::Start,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                }
+            }
+        } else if let (Some(comp_scales), Some(mode)) =
+            (scale.get_scales(), scale.get_combination())
+        {
+            // 3+ component combination: explicit per-component ramps + formula label (never 1 scalar bar!).
+            let mut cy = cursor_y;
+            if let Some(placed) = plan_label(
+                request,
+                theme,
+                scope,
+                &format!("combine: {}", mode.as_str()),
+                0.80,
+                Point2D::new(base_x, cy),
+                TextAnchor::Start,
+                0.0,
+            ) {
+                snap.texts.push(placed);
+                cy -= 13.0;
+            }
+            let bar_w = 56.0_f64;
+            let bar_h = 8.0_f64;
+            for (k, cs) in comp_scales.iter().enumerate() {
+                let dom = domains[k];
+                let sel = cs.resolved_in(theme.color_scales())?;
+                let rc = crate::theme::ContinuousColors::selected(dom, &sel)?;
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    &comp_title(k),
+                    0.74,
+                    Point2D::new(base_x, cy),
+                    TextAnchor::Start,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                    cy -= 10.0;
+                }
+                for s in 0..12_u8 {
+                    let t0 = f64::from(s) / 12.0;
+                    let t1 = f64::from(s + 1) / 12.0;
+                    let c = rc.color_rgba(Some(rc.invert_or_linear(f64::midpoint(t0, t1))?))?;
+                    snap.unclipped_polygons.push((
+                        vec![
+                            Point2D::new(base_x + t0 * bar_w, cy - bar_h),
+                            Point2D::new(base_x + t1 * bar_w, cy - bar_h),
+                            Point2D::new(base_x + t1 * bar_w, cy),
+                            Point2D::new(base_x + t0 * bar_w, cy),
+                        ],
+                        FillStyle::new(c, c, 0.0),
+                    ));
+                }
+                let labs = format_axis_values(
+                    binding,
+                    &AxisRef::X,
+                    dom,
+                    &AxisScale::Linear,
+                    source.component_color_format_spec(k),
+                    &[dom.0, dom.1],
+                )?;
+                for (li, lab) in labs.iter().enumerate() {
+                    let lx = if li == 0 { base_x } else { base_x + bar_w };
+                    let anchor = if li == 0 {
+                        TextAnchor::Start
+                    } else {
+                        TextAnchor::End
+                    };
+                    if let Some(placed) = plan_label(
+                        request,
+                        theme,
+                        scope,
+                        lab,
+                        0.68,
+                        Point2D::new(lx, cy - bar_h - 7.0),
+                        anchor,
+                        0.0,
+                    ) {
+                        snap.texts.push(placed);
+                    }
+                }
+                cy -= bar_h + 18.0;
             }
         }
     }
@@ -1199,29 +1474,6 @@ pub(crate) fn resolve_scatter_color_domain(
         }
     }
     finite_numeric_domain(values).unwrap_or((0.0, 1.0))
-}
-
-#[must_use]
-pub(crate) fn sample_scatter_color(
-    source: &PlotDescription,
-    theme: &ResolvedTheme,
-    t: f64,
-) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    if let Ok(selection) = source.continuous_selection_in(theme.color_scales()) {
-        if let Ok(scale) = crate::theme::ContinuousColors::selected((0.0, 1.0), &selection) {
-            if let Ok(rgb) = scale.color(t) {
-                return rgb.into();
-            }
-        }
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped 0..=255"
-    )]
-    let c = (t * 255.0).round() as u8;
-    Color::rgb(c, 100, 255 - c)
 }
 
 fn format_axis_values(

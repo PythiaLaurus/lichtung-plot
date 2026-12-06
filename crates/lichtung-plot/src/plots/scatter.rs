@@ -418,15 +418,46 @@ impl PreparedScatter {
                         .into(),
                     ));
                 }
+                crate::scales::ColorChannel::Components { values, .. } => {
+                    for (idx, col) in values.iter().enumerate() {
+                        if col.len() != row_count {
+                            return Err(Error::Data(
+                                format!(
+                                    "scatter component point_color[{idx}] ({:?}) length {} does not match row count {row_count}",
+                                    col.name(),
+                                    col.len()
+                                )
+                                .into(),
+                            ));
+                        }
+                    }
+                }
                 _ => {}
             }
         }
-        let color_numeric_dom = match color_channel {
-            Some(crate::scales::ColorChannel::Numeric { values, .. }) => Some(
-                crate::orchestrator::coordinates_extras::resolve_scatter_color_domain(
+        let resolved_numeric_color = match color_channel {
+            Some(crate::scales::ColorChannel::Numeric { values, .. }) => {
+                let selection = chart.continuous_selection_in(theme.color_scales())?;
+                for v in values.iter().flatten() {
+                    selection.get_normalization().validate_input(v)?;
+                }
+                let dom = crate::orchestrator::coordinates_extras::resolve_scatter_color_domain(
                     chart, values,
-                ),
-            ),
+                );
+                Some(crate::theme::ContinuousColors::selected(dom, &selection)?)
+            }
+            _ => None,
+        };
+        let resolved_component_color = match color_channel {
+            Some(crate::scales::ColorChannel::Components { values, scale, .. }) => {
+                let raw_cols: Vec<Vec<Option<f64>>> = values
+                    .iter()
+                    .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
+                    .collect();
+                let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
+                let domains = scale.train_domains(&slices)?;
+                Some(scale.prepare(&domains, Some(theme.color_scales()))?)
+            }
             _ => None,
         };
         let accent = self
@@ -513,23 +544,22 @@ impl PreparedScatter {
                             }
                         }
                         crate::scales::ColorChannel::Numeric { values, .. } => {
-                            let Some(Some(cv)) = values.get(point.row) else {
-                                continue;
-                            };
-                            if !cv.is_finite() {
-                                continue;
+                            let val = values.get(point.row).flatten();
+                            let scale = resolved_numeric_color
+                                .as_ref()
+                                .expect("resolved numeric color scale");
+                            match val {
+                                None => {
+                                    if let Some(miss) = scale.missing_color() {
+                                        pt_style.color = miss;
+                                    } else {
+                                        continue;
+                                    }
+                                }
+                                Some(cv) => {
+                                    pt_style.color = scale.color_rgba(Some(cv))?;
+                                }
                             }
-                            let dom = color_numeric_dom.unwrap_or((0.0, 1.0));
-                            let span = dom.1 - dom.0;
-                            let t = if span <= 0.0 {
-                                0.5
-                            } else {
-                                (cv - dom.0) / span
-                            };
-                            pt_style.color =
-                                crate::orchestrator::coordinates_extras::sample_scatter_color(
-                                    chart, theme, t,
-                                );
                         }
                         crate::scales::ColorChannel::Categorical(cats) => {
                             if let Some(Some(label)) = cats.get(point.row) {
@@ -543,6 +573,16 @@ impl PreparedScatter {
                                     }
                                 }
                             }
+                        }
+                        crate::scales::ColorChannel::Components { values, .. } => {
+                            let tuple: Vec<Option<f64>> = values
+                                .iter()
+                                .map(|col| col.get(point.row).flatten())
+                                .collect();
+                            let scale = resolved_component_color
+                                .as_ref()
+                                .expect("resolved component color scale");
+                            pt_style.color = scale.color(&tuple)?;
                         }
                     }
                 }

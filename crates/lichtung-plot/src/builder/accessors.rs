@@ -863,9 +863,10 @@ impl PlotDescription {
         let family = match self.kind() {
             crate::plots::PlotKind::Heatmap => "heatmap",
             crate::plots::PlotKind::Beeswarm => "beeswarm",
+            crate::plots::PlotKind::Scatter => "scatter",
             _ => {
                 return Err(crate::Error::Render(
-                    "continuous selection requires Heatmap or Beeswarm".into(),
+                    "continuous selection requires Heatmap, Beeswarm, or Scatter".into(),
                 ))
             }
         };
@@ -1002,13 +1003,21 @@ impl PlotDescription {
                             .as_ref()
                             .is_some_and(crate::scales::ColorChannel::is_numeric))
             }
-            Target::ColorLabelFor(_) => {
-                self.color_col().is_some()
-                    || self
-                        .payload
-                        .point_color
-                        .as_ref()
-                        .is_some_and(crate::scales::ColorChannel::is_numeric)
+            Target::ColorLabelFor(scale_ref) => {
+                if let Some(crate::scales::ColorChannel::Components { scale, .. }) =
+                    self.payload.point_color.as_ref()
+                {
+                    scale_ref
+                        .component_index()
+                        .is_none_or(|idx| idx < scale.arity())
+                } else {
+                    self.color_col().is_some()
+                        || self
+                            .payload
+                            .point_color
+                            .as_ref()
+                            .is_some_and(crate::scales::ColorChannel::is_numeric)
+                }
             }
             Target::PointSizeLabel => {
                 kind == PlotKind::Scatter && self.payload.point_size.is_some()
@@ -1948,6 +1957,20 @@ impl PlotDescription {
         &self,
     ) -> Option<&std::sync::Arc<crate::numeric::format::NumericFormat>> {
         self.payload.color_label_format.as_ref()
+    }
+
+    /// Resolve an explicit numeric formatter targeted at component `index` of a multi-component
+    /// color guide (`owner=ScaleRef::component(index)`), falling back to the general `color_label` formatter.
+    pub(crate) fn component_color_format_spec(
+        &self,
+        index: usize,
+    ) -> Option<&crate::numeric::format::NumericFormat> {
+        self.payload
+            .scale_color_formats
+            .iter()
+            .find(|(sref, _)| sref.component_index() == Some(index))
+            .map(|(_, fmt)| fmt.as_ref())
+            .or_else(|| self.payload.color_label_format.as_deref())
     }
 
     pub(crate) const fn kind(&self) -> PlotKind {

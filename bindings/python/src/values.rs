@@ -1,6 +1,7 @@
 //! Immutable Python configuration values backed only by complete native values.
 
 mod alpha;
+pub(crate) mod color_scales;
 pub(crate) mod composition;
 pub(crate) mod data;
 pub(crate) mod elements;
@@ -72,6 +73,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     numeric::register(m)?;
     scientific::register(m)?;
     policy::register(m)?;
+    color_scales::register(m)?;
     alpha::register(m)?;
     data::register(m)?;
     elements::register(m)?;

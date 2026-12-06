@@ -1,0 +1,714 @@
+//! Scalar color-scale normalizations and out-of-range/missing extreme colors (`22`).
+
+use std::fmt;
+use std::panic::{AssertUnwindSafe, RefUnwindSafe, UnwindSafe};
+use std::sync::Arc;
+
+use crate::{Error, Result};
+
+use super::Color;
+
+/// Explicit color overrides for values below domain (`under`), above domain (`over`),
+/// and missing observations (`missing`).
+///
+/// Finite values inside the normalization's mathematical domain but outside the exact
+/// color domain select `under` / `over` when provided (otherwise saturating to endpoints).
+/// Domain-invalid values such as non-positive inputs under [`Normalization::log`] are
+/// always errors, never coerced to `under`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ColorExtremes {
+    /// Color for finite in-math-domain values strictly below `domain.minimum`.
+    pub under: Option<Color>,
+    /// Color for finite in-math-domain values strictly above `domain.maximum`.
+    pub over: Option<Color>,
+    /// Color for missing (`None`) observations.
+    pub missing: Option<Color>,
+}
+
+impl ColorExtremes {
+    /// Construct empty (saturating endpoints, caller default missing) extremes.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            under: None,
+            over: None,
+            missing: None,
+        }
+    }
+
+    /// Construct with explicit optional `under`, `over`, and `missing` colors.
+    #[must_use]
+    pub const fn with(under: Option<Color>, over: Option<Color>, missing: Option<Color>) -> Self {
+        Self {
+            under,
+            over,
+            missing,
+        }
+    }
+
+    /// Whether all three overrides are unset.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.under.is_none() && self.over.is_none() && self.missing.is_none()
+    }
+}
+
+type NormFn = dyn Fn(f64) -> Result<f64> + Send + Sync;
+
+/// Opaque user-supplied forward/inverse scalar normalization callback (`22`).
+///
+/// Non-portable: cannot be serialized into a TOML recipe.
+#[derive(Clone)]
+pub struct CustomNormalization {
+    forward: Arc<AssertUnwindSafe<Box<NormFn>>>,
+    inverse: Arc<AssertUnwindSafe<Box<NormFn>>>,
+}
+
+impl UnwindSafe for CustomNormalization {}
+impl RefUnwindSafe for CustomNormalization {}
+
+impl fmt::Debug for CustomNormalization {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CustomNormalization")
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for CustomNormalization {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.forward, &other.forward) && Arc::ptr_eq(&self.inverse, &other.inverse)
+    }
+}
+impl Eq for CustomNormalization {}
+
+impl CustomNormalization {
+    /// Construct from thread-safe forward and inverse functions.
+    pub fn new(
+        forward: impl Fn(f64) -> Result<f64> + Send + Sync + 'static,
+        inverse: impl Fn(f64) -> Result<f64> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            forward: Arc::new(AssertUnwindSafe(Box::new(forward))),
+            inverse: Arc::new(AssertUnwindSafe(Box::new(inverse))),
+        }
+    }
+
+    /// Evaluate the forward transform, rejecting non-finite outputs.
+    pub fn apply(&self, x: f64) -> Result<f64> {
+        let y = (self.forward.0)(x)?;
+        if !y.is_finite() {
+            return Err(Error::Data(
+                format!("custom normalization forward({x}) returned non-finite value {y}").into(),
+            ));
+        }
+        Ok(y)
+    }
+
+    /// Evaluate the inverse transform, rejecting non-finite outputs.
+    pub fn invert(&self, y: f64) -> Result<f64> {
+        let x = (self.inverse.0)(y)?;
+        if !x.is_finite() {
+            return Err(Error::Data(
+                format!("custom normalization inverse({y}) returned non-finite value {x}").into(),
+            ));
+        }
+        Ok(x)
+    }
+}
+
+/// Scalar domain-to-gradient normalization strategy (`22`).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub enum Normalization {
+    /// Standard linear normalization `(x - lo) / (hi - lo)`.
+    #[default]
+    Linear,
+    /// Logarithmic normalization in the given positive base (`base != 1.0`).
+    /// Non-positive inputs (`x <= 0.0`) fail with `Error::Data` (never `under`).
+    Log {
+        /// Positive logarithm base (`base > 0`, `base != 1`).
+        base: f64,
+    },
+    /// Symmetric logarithm with a linear zone `[-linthresh, +linthresh]`.
+    SymLog {
+        /// Half-width of the linear central zone (`> 0`).
+        linthresh: f64,
+        /// Visual stretch factor for the linear zone (`> 0`, default `1.0`).
+        linscale: f64,
+        /// Logarithm base (`> 0`, `!= 1`, default `10.0`).
+        base: f64,
+    },
+    /// Inverse hyperbolic sine normalization `asinh(x / linear_width)`.
+    Asinh {
+        /// Scale controlling linear-to-log transition (`> 0`).
+        linear_width: f64,
+    },
+    /// Power-law normalization `sign(t) * |t|^gamma` over `[lo, hi]` (`gamma > 0`).
+    Power {
+        /// Positive exponent.
+        gamma: f64,
+    },
+    /// Two-slope piecewise-linear normalization pinning `vcenter` to `0.5`.
+    TwoSlope {
+        /// Exact finite center inside `[lo, hi]`.
+        vcenter: f64,
+    },
+    /// Strictly monotonic piecewise-linear control points `(values[i] -> positions[i] in [0, 1])`.
+    ControlPoints {
+        /// Strictly ascending finite data values (`len >= 2`).
+        values: Arc<[f64]>,
+        /// Strictly ascending finite gradient positions in `[0, 1]` (`len == values.len()`).
+        positions: Arc<[f64]>,
+    },
+    /// Periodic wrap modulo `period` starting at `start`: `((x - start) mod period) / period`.
+    Cyclic {
+        /// Cycle origin.
+        start: f64,
+        /// Positive cycle period (`> 0`).
+        period: f64,
+    },
+    /// Discrete ordered bins without a unique continuous inverse (`BoundaryNorm`).
+    Binned {
+        /// Strictly ascending finite bin boundaries (`len >= 2`, defining `len - 1` bins).
+        boundaries: Arc<[f64]>,
+        /// If `false` (default): `[b_k, b_{k+1})` with last bin `[b_{n-1}, b_n]`.
+        /// If `true`: `(b_k, b_{k+1}]` with first bin `[b_0, b_1]`.
+        right_closed: bool,
+    },
+    /// Non-portable user-supplied forward/inverse normalization callbacks (`FuncNorm`).
+    Function(CustomNormalization),
+}
+
+impl Eq for Normalization {}
+
+/// Result of classifying and normalizing a single scalar observation against `domain`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum NormalizedSample {
+    /// Inside domain with normalized fraction `t` in `[0, 1]` (or discrete bin fraction).
+    Fraction(f64),
+    /// Strictly below domain (valid in the normalization's mathematical domain).
+    Under,
+    /// Strictly above domain (valid in the normalization's mathematical domain).
+    Over,
+    /// Missing (`None`) input.
+    Missing,
+}
+
+impl Normalization {
+    /// Standard linear normalization.
+    #[must_use]
+    pub const fn linear() -> Self {
+        Self::Linear
+    }
+
+    /// Logarithmic normalization (`base > 0`, `base != 1`).
+    pub fn log(base: f64) -> Result<Self> {
+        if !base.is_finite() || base <= 0.0 || (base - 1.0).abs() == 0.0 {
+            return Err(Error::Data(
+                format!("log normalization base must be finite, > 0, and != 1; got {base}").into(),
+            ));
+        }
+        Ok(Self::Log { base })
+    }
+
+    /// Symmetric log normalization.
+    pub fn symlog(linthresh: f64, linscale: f64, base: f64) -> Result<Self> {
+        if !linthresh.is_finite() || linthresh <= 0.0 {
+            return Err(Error::Data(
+                format!("symlog linthresh must be finite and > 0; got {linthresh}").into(),
+            ));
+        }
+        if !linscale.is_finite() || linscale <= 0.0 {
+            return Err(Error::Data(
+                format!("symlog linscale must be finite and > 0; got {linscale}").into(),
+            ));
+        }
+        if !base.is_finite() || base <= 0.0 || (base - 1.0).abs() == 0.0 {
+            return Err(Error::Data(
+                format!("symlog base must be finite, > 0, and != 1; got {base}").into(),
+            ));
+        }
+        Ok(Self::SymLog {
+            linthresh,
+            linscale,
+            base,
+        })
+    }
+
+    /// Inverse hyperbolic sine normalization (`linear_width > 0`).
+    pub fn asinh(linear_width: f64) -> Result<Self> {
+        if !linear_width.is_finite() || linear_width <= 0.0 {
+            return Err(Error::Data(
+                format!("asinh linear_width must be finite and > 0; got {linear_width}").into(),
+            ));
+        }
+        Ok(Self::Asinh { linear_width })
+    }
+
+    /// Power-law normalization (`gamma > 0`).
+    pub fn power(gamma: f64) -> Result<Self> {
+        if !gamma.is_finite() || gamma <= 0.0 {
+            return Err(Error::Data(
+                format!("power normalization gamma must be finite and > 0; got {gamma}").into(),
+            ));
+        }
+        Ok(Self::Power { gamma })
+    }
+
+    /// Two-slope normalization centered at finite `vcenter`.
+    pub fn two_slope(vcenter: f64) -> Result<Self> {
+        if !vcenter.is_finite() {
+            return Err(Error::Data(
+                format!("two_slope vcenter must be finite; got {vcenter}").into(),
+            ));
+        }
+        Ok(Self::TwoSlope {
+            vcenter: if vcenter == 0.0 { 0.0 } else { vcenter },
+        })
+    }
+
+    /// Strictly monotonic piecewise-linear control points `(data_value, gradient_position)`.
+    pub fn control_points(points: impl IntoIterator<Item = (f64, f64)>) -> Result<Self> {
+        let mut values = Vec::new();
+        let mut positions = Vec::new();
+        for (v, p) in points {
+            if !v.is_finite() || !p.is_finite() || !(0.0..=1.0).contains(&p) {
+                return Err(Error::Data(
+                    "control_points require finite values and positions in [0, 1]".into(),
+                ));
+            }
+            values.push(if v == 0.0 { 0.0 } else { v });
+            positions.push(if p == 0.0 { 0.0 } else { p });
+        }
+        if values.len() < 2
+            || values.windows(2).any(|w| w[0] >= w[1])
+            || positions.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(Error::Data(
+                "control_points require at least 2 strictly ascending values and positions".into(),
+            ));
+        }
+        Ok(Self::ControlPoints {
+            values: values.into(),
+            positions: positions.into(),
+        })
+    }
+
+    /// Cyclic wrap normalization modulo `period > 0` from `start`.
+    pub fn cyclic(start: f64, period: f64) -> Result<Self> {
+        if !start.is_finite() || !period.is_finite() || period <= 0.0 {
+            return Err(Error::Data(
+                format!("cyclic normalization requires finite start and period > 0; got ({start}, {period})")
+                    .into(),
+            ));
+        }
+        Ok(Self::Cyclic {
+            start: if start == 0.0 { 0.0 } else { start },
+            period,
+        })
+    }
+
+    /// Discrete boundary normalization (`len >= 2`, strictly ascending finite boundaries).
+    pub fn binned(boundaries: impl IntoIterator<Item = f64>, right_closed: bool) -> Result<Self> {
+        let mut bounds: Vec<f64> = boundaries
+            .into_iter()
+            .map(|b| if b == 0.0 { 0.0 } else { b })
+            .collect();
+        if bounds.len() < 2
+            || bounds.iter().any(|b| !b.is_finite())
+            || bounds.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err(Error::Data(
+                "binned normalization requires at least 2 strictly ascending finite boundaries"
+                    .into(),
+            ));
+        }
+        bounds.shrink_to_fit();
+        Ok(Self::Binned {
+            boundaries: bounds.into(),
+            right_closed,
+        })
+    }
+
+    /// Non-portable user-supplied forward/inverse normalization (`FuncNorm`).
+    pub fn function(
+        forward: impl Fn(f64) -> Result<f64> + Send + Sync + 'static,
+        inverse: impl Fn(f64) -> Result<f64> + Send + Sync + 'static,
+    ) -> Self {
+        Self::Function(CustomNormalization::new(forward, inverse))
+    }
+
+    /// Whether this normalization can be serialized into a portable TOML recipe.
+    #[must_use]
+    pub const fn is_portable(&self) -> bool {
+        !matches!(self, Self::Function(_))
+    }
+
+    /// Whether this normalization is linear (default `0.3.0` behavior).
+    #[must_use]
+    pub const fn is_linear(&self) -> bool {
+        matches!(self, Self::Linear)
+    }
+
+    /// Canonical kind tag.
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::Log { .. } => "log",
+            Self::SymLog { .. } => "symlog",
+            Self::Asinh { .. } => "asinh",
+            Self::Power { .. } => "power",
+            Self::TwoSlope { .. } => "two_slope",
+            Self::ControlPoints { .. } => "control_points",
+            Self::Cyclic { .. } => "cyclic",
+            Self::Binned { .. } => "binned",
+            Self::Function(_) => "function",
+        }
+    }
+
+    /// Validate that `x` belongs to the mathematical domain of this normalization.
+    pub fn validate_input(&self, x: f64) -> Result<()> {
+        if !x.is_finite() {
+            return Err(Error::Data(
+                format!("color scale observation must be finite; got {x}").into(),
+            ));
+        }
+        if let Self::Log { .. } = self {
+            if x <= 0.0 {
+                return Err(Error::Data(
+                    format!(
+                        "log color normalization requires strictly positive values; got {x} (non-positive inputs are domain errors, not 'under')"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Forward scalar transform `g(x)` for continuous monotone normalizations.
+    pub fn forward_scalar(&self, x: f64) -> Result<f64> {
+        self.validate_input(x)?;
+        match self {
+            Self::Linear | Self::Power { .. } | Self::TwoSlope { .. } | Self::Cyclic { .. } => {
+                Ok(x)
+            }
+            Self::Log { base } => Ok(x.log(*base)),
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                let ax = x.abs();
+                let s = if ax <= *linthresh {
+                    (x / linthresh) * linscale
+                } else {
+                    x.signum() * (linscale + (ax / linthresh).log(*base))
+                };
+                Ok(s)
+            }
+            Self::Asinh { linear_width } => Ok((x / linear_width).asinh()),
+            Self::ControlPoints { values, positions } => Ok(piecewise_linear(values, positions, x)),
+            Self::Binned { .. } => Err(Error::Data(
+                "binned normalization maps directly to discrete bins and has no scalar transform"
+                    .into(),
+            )),
+            Self::Function(custom) => custom.apply(x),
+        }
+    }
+
+    /// Validate that `domain = (lo, hi)` is admissible for this normalization.
+    pub fn validate_domain(&self, domain: (f64, f64)) -> Result<()> {
+        let (lo, hi) = domain;
+        if !lo.is_finite() || !hi.is_finite() || hi < lo {
+            return Err(Error::Data(
+                format!("color domain must be finite with lo <= hi; got ({lo}, {hi})").into(),
+            ));
+        }
+        match self {
+            Self::Log { .. } => {
+                if lo <= 0.0 || hi <= 0.0 {
+                    return Err(Error::Data(
+                        format!(
+                            "log color normalization requires strictly positive domain bounds; got ({lo}, {hi})"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            Self::TwoSlope { vcenter } => {
+                if *vcenter < lo || *vcenter > hi {
+                    return Err(Error::Data(
+                        format!(
+                            "two_slope vcenter {vcenter} must lie within color domain [{lo}, {hi}]"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            Self::Function(custom) => {
+                let glo = custom.apply(lo)?;
+                let ghi = custom.apply(hi)?;
+                if lo < hi && ghi <= glo {
+                    return Err(Error::Data(
+                        format!(
+                            "custom normalization must be strictly increasing on [{lo}, {hi}]; got forward({lo})={glo}, forward({hi})={ghi}"
+                        )
+                        .into(),
+                    ));
+                }
+                // Check forward/inverse compatibility at endpoints (and midpoint when non-constant).
+                for &pt in &[lo, f64::midpoint(lo, hi), hi] {
+                    let y = custom.apply(pt)?;
+                    let back = custom.invert(y)?;
+                    let tol = 1e-5 * (1.0 + pt.abs());
+                    if (back - pt).abs() > tol {
+                        return Err(Error::Data(
+                            format!(
+                                "custom normalization inverse(forward({pt})) returned {back} (incompatible with {pt})"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Normalize an optional scalar observation against `domain` into `NormalizedSample`.
+    /// Validates mathematical domain (e.g. non-positive log is ALWAYS an error, never `Under`).
+    pub(crate) fn normalize(
+        &self,
+        domain: (f64, f64),
+        value: Option<f64>,
+    ) -> Result<NormalizedSample> {
+        let Some(x) = value else {
+            return Ok(NormalizedSample::Missing);
+        };
+        self.validate_input(x)?;
+        match self {
+            Self::Cyclic { start, period } => {
+                let u = (x - start).rem_euclid(*period) / *period;
+                let clamped = u.clamp(0.0, 1.0);
+                Ok(NormalizedSample::Fraction(if clamped == 0.0 {
+                    0.0
+                } else {
+                    clamped
+                }))
+            }
+            Self::Binned {
+                boundaries,
+                right_closed,
+            } => {
+                let first = boundaries[0];
+                let last = boundaries[boundaries.len() - 1];
+                if x < first {
+                    return Ok(NormalizedSample::Under);
+                }
+                if x > last {
+                    return Ok(NormalizedSample::Over);
+                }
+                let n_bins = boundaries.len() - 1;
+                let bin = if n_bins == 1 {
+                    0
+                } else if *right_closed {
+                    // [b0, b1], (b1, b2], ..., (b_{n-1}, b_n]
+                    if x <= first {
+                        0
+                    } else {
+                        let pos = boundaries.partition_point(|&b| b < x);
+                        pos.saturating_sub(1).min(n_bins - 1)
+                    }
+                } else {
+                    // [b0, b1), [b1, b2), ..., [b_{n-1}, b_n]
+                    if x >= last {
+                        n_bins - 1
+                    } else {
+                        let pos = boundaries.partition_point(|&b| b <= x);
+                        pos.saturating_sub(1).min(n_bins - 1)
+                    }
+                };
+                #[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
+                let frac = if n_bins == 1 {
+                    0.5
+                } else {
+                    bin as f64 / (n_bins - 1) as f64
+                };
+                Ok(NormalizedSample::Fraction(frac))
+            }
+            Self::ControlPoints { values, positions } => {
+                let first = values[0];
+                let last = values[values.len() - 1];
+                if x < first {
+                    return Ok(NormalizedSample::Under);
+                }
+                if x > last {
+                    return Ok(NormalizedSample::Over);
+                }
+                let val = piecewise_linear(values, positions, x).clamp(0.0, 1.0);
+                Ok(NormalizedSample::Fraction(if val == 0.0 {
+                    0.0
+                } else {
+                    val
+                }))
+            }
+            _ => {
+                let (lo, hi) = domain;
+                if x < lo {
+                    return Ok(NormalizedSample::Under);
+                }
+                if x > hi {
+                    return Ok(NormalizedSample::Over);
+                }
+                if lo.to_bits() == hi.to_bits() {
+                    return Ok(NormalizedSample::Fraction(0.5));
+                }
+                let t = self.normalize_unclamped(domain, x)?.clamp(0.0, 1.0);
+                Ok(NormalizedSample::Fraction(if t == 0.0 { 0.0 } else { t }))
+            }
+        }
+    }
+
+    /// Normalize a finite value `x` WITHOUT clamping outside `[0, 1]` (needed by `22a`
+    /// circular radial clamp `c + 0.5 * (p - c) / ||p - c||`).
+    pub(crate) fn normalize_unclamped(&self, domain: (f64, f64), x: f64) -> Result<f64> {
+        self.validate_input(x)?;
+        let (lo, hi) = domain;
+        match self {
+            Self::Linear => {
+                if lo.to_bits() == hi.to_bits() {
+                    Ok(0.5)
+                } else {
+                    Ok((x - lo) / (hi - lo))
+                }
+            }
+            Self::Power { gamma } => {
+                if lo.to_bits() == hi.to_bits() {
+                    return Ok(0.5);
+                }
+                let u = (x - lo) / (hi - lo);
+                Ok(u.signum() * u.abs().powf(*gamma))
+            }
+            Self::TwoSlope { vcenter } => {
+                if lo.to_bits() == hi.to_bits() {
+                    return Ok(0.5);
+                }
+                if x.to_bits() == vcenter.to_bits() || (x == 0.0 && *vcenter == 0.0) {
+                    Ok(0.5)
+                } else if x < *vcenter {
+                    let span = *vcenter - lo;
+                    if span == 0.0 {
+                        Ok(0.0)
+                    } else {
+                        Ok(0.5 * (x - lo) / span)
+                    }
+                } else {
+                    let span = hi - *vcenter;
+                    if span == 0.0 {
+                        Ok(1.0)
+                    } else {
+                        Ok(0.5 + 0.5 * (x - *vcenter) / span)
+                    }
+                }
+            }
+            Self::Cyclic { start, period } => Ok((x - start).rem_euclid(*period) / *period),
+            Self::ControlPoints { values, positions } => Ok(piecewise_linear(values, positions, x)),
+            Self::Binned { .. } => match self.normalize(domain, Some(x))? {
+                NormalizedSample::Fraction(f) => Ok(f),
+                NormalizedSample::Under => Ok(-1.0),
+                NormalizedSample::Over => Ok(2.0),
+                NormalizedSample::Missing => unreachable!(),
+            },
+            Self::Log { .. } | Self::SymLog { .. } | Self::Asinh { .. } | Self::Function(_) => {
+                let glo = self.forward_scalar(lo)?;
+                let ghi = self.forward_scalar(hi)?;
+                let gx = self.forward_scalar(x)?;
+                if (ghi - glo).abs() == 0.0 {
+                    Ok(0.5)
+                } else {
+                    Ok((gx - glo) / (ghi - glo))
+                }
+            }
+        }
+    }
+
+    /// Invert a normalized fraction `t` in `[0, 1]` back into a data value for colorbar tick placement.
+    pub fn inverse(&self, domain: (f64, f64), t: f64) -> Result<f64> {
+        if !t.is_finite() {
+            return Err(Error::Data(
+                format!("normalization inverse fraction must be finite; got {t}").into(),
+            ));
+        }
+        let (lo, hi) = domain;
+        if lo.to_bits() == hi.to_bits() {
+            return Ok(lo);
+        }
+        match self {
+            Self::Linear => Ok(lo + (hi - lo) * t),
+            Self::Log { base } => {
+                let glo = lo.log(*base);
+                let ghi = hi.log(*base);
+                Ok(base.powf(glo + (ghi - glo) * t))
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                let glo = self.forward_scalar(lo)?;
+                let ghi = self.forward_scalar(hi)?;
+                let s = glo + (ghi - glo) * t;
+                let a = s.abs();
+                if a <= *linscale {
+                    Ok(s / linscale * linthresh)
+                } else {
+                    Ok(s.signum() * linthresh * base.powf(a - linscale))
+                }
+            }
+            Self::Asinh { linear_width } => {
+                let glo = (lo / linear_width).asinh();
+                let ghi = (hi / linear_width).asinh();
+                Ok((glo + (ghi - glo) * t).sinh() * linear_width)
+            }
+            Self::Power { gamma } => {
+                let u = t.signum() * t.abs().powf(1.0 / gamma);
+                Ok(lo + (hi - lo) * u)
+            }
+            Self::TwoSlope { vcenter } => {
+                if t <= 0.5 {
+                    Ok(lo + (vcenter - lo) * (t * 2.0))
+                } else {
+                    Ok(vcenter + (hi - vcenter) * ((t - 0.5) * 2.0))
+                }
+            }
+            Self::ControlPoints { values, positions } => Ok(piecewise_linear(positions, values, t)),
+            Self::Cyclic { start, period } => Ok(start + t * period),
+            Self::Binned { .. } => Err(Error::Data(
+                "binned normalization has no unique continuous inverse".into(),
+            )),
+            Self::Function(custom) => {
+                let glo = custom.apply(lo)?;
+                let ghi = custom.apply(hi)?;
+                custom.invert(glo + (ghi - glo) * t)
+            }
+        }
+    }
+}
+
+fn piecewise_linear(xs: &[f64], ys: &[f64], x: f64) -> f64 {
+    if x <= xs[0] {
+        let span = xs[1] - xs[0];
+        return ys[0] + (ys[1] - ys[0]) * ((x - xs[0]) / span);
+    }
+    let last = xs.len() - 1;
+    if x >= xs[last] {
+        let span = xs[last] - xs[last - 1];
+        return ys[last] + (ys[last] - ys[last - 1]) * ((x - xs[last]) / span);
+    }
+    let idx = xs.partition_point(|&v| v <= x).saturating_sub(1);
+    let u = (x - xs[idx]) / (xs[idx + 1] - xs[idx]);
+    ys[idx] + (ys[idx + 1] - ys[idx]) * u
+}

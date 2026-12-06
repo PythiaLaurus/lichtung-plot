@@ -555,4 +555,86 @@ mod tests {
             .unwrap();
         assert!(comp.width() > 0.0);
     }
+
+    #[test]
+    fn heatmap_and_scatter_consume_normalized_and_component_color_scales() {
+        use lichtung_plot::scales::{
+            ColorChannel, ColorDomain, ColorExtremes, ColorLut, ColorSpace, ColorStop,
+            ComponentColorScale, ContinuousColorScale, GamutPolicy, HueDirection, Normalization,
+            SequentialGradient, TableSampling,
+        };
+        use lichtung_plot::style::OpaqueColor;
+
+        let bw = SequentialGradient::with_options(
+            [
+                ColorStop::new(0.0, OpaqueColor::rgb(0, 0, 0)).unwrap(),
+                ColorStop::new(1.0, OpaqueColor::rgb(255, 255, 255)).unwrap(),
+            ],
+            ColorSpace::Srgb,
+            HueDirection::default(),
+            GamutPolicy::default(),
+            false,
+        )
+        .unwrap();
+        let ext = ColorExtremes::with(
+            Some(Color::rgb(0, 255, 255)),
+            Some(Color::rgb(255, 255, 0)),
+            Some(Color::rgb(255, 0, 255)),
+        );
+        let log_sc = ContinuousColorScale::sequential(
+            Some(bw),
+            Some(ColorDomain::exact(1.0, 100.0).unwrap()),
+        )
+        .unwrap()
+        .normalization(Normalization::log(10.0).unwrap())
+        .unwrap()
+        .extremes(ext);
+        let values = ndarray::array![[1.0_f64, 10.0], [20.0, 100.0]];
+        let present = ndarray::array![[true, true], [false, true]];
+        let hm = crate::Heatmap::new((values.view(), present.view()))
+            .unwrap()
+            .size(420, 320)
+            .continuous_color_scale(log_sc.clone());
+        assert!(hm.render().unwrap().width() > 0.0);
+
+        let bad = ndarray::array![[0.0_f64, 10.0], [20.0, 100.0]];
+        assert!(crate::Heatmap::new(bad.view())
+            .unwrap()
+            .continuous_color_scale(log_sc)
+            .render()
+            .is_err());
+
+        // Bivariate LUT on Scatter
+        let lut = ColorLut::from_opaque(
+            2,
+            3,
+            [
+                OpaqueColor::rgb(0, 0, 0),
+                OpaqueColor::rgb(255, 0, 0),
+                OpaqueColor::rgb(255, 255, 0),
+                OpaqueColor::rgb(0, 0, 255),
+                OpaqueColor::rgb(255, 0, 255),
+                OpaqueColor::rgb(255, 255, 255),
+            ],
+        )
+        .unwrap();
+        let bi = ComponentColorScale::table(lut)
+            .unwrap()
+            .sampling(TableSampling::Cells)
+            .unwrap();
+        let x = ndarray::array![1.0_f64, 2.0, 3.0];
+        let y = ndarray::array![2.0_f64, 4.0, 6.0];
+        let ch = ColorChannel::components(
+            [
+                NumericValues::nullable("temp", [Some(0.0), Some(1.0), Some(999.0)]),
+                NumericValues::nullable("rh", [Some(0.0), Some(1.0), None]),
+            ],
+            bi,
+        )
+        .unwrap();
+        let sc = crate::Scatter::new(x.view(), y.view())
+            .unwrap()
+            .point_color(ch);
+        assert!(sc.render().unwrap().width() > 0.0);
+    }
 }

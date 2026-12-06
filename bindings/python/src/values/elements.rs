@@ -1912,6 +1912,69 @@ impl PyPixelData {
         Ok(Self { native: pd })
     }
 
+    #[staticmethod]
+    #[pyo3(signature = (grids, scale, *, extent=None, origin="upper", sampling="nearest"))]
+    fn components(
+        grids: &Bound<'_, PyAny>,
+        scale: &super::color_scales::PyComponentColorScale,
+        extent: Option<(f64, f64, f64, f64)>,
+        origin: &str,
+        sampling: &str,
+    ) -> PyResult<Self> {
+        let items = iter_items(grids, "component grids")?;
+        let mut parsed = Vec::with_capacity(items.len());
+        for (idx, grid) in items.iter().enumerate() {
+            let rows = iter_items(grid, &format!("component[{idx}] grid"))?;
+            if rows.is_empty() {
+                return Err(crate::data_error(format!(
+                    "component[{idx}] grid must be non-empty"
+                )));
+            }
+            let height = rows.len();
+            let mut width: Option<usize> = None;
+            let mut flat = Vec::new();
+            for row in rows {
+                let cols = iter_items(&row, &format!("component[{idx}] row"))?;
+                match width {
+                    None => {
+                        if cols.is_empty() {
+                            return Err(crate::data_error(format!(
+                                "component[{idx}] grid row must be non-empty"
+                            )));
+                        }
+                        width = Some(cols.len());
+                    }
+                    Some(w) if cols.len() != w => {
+                        return Err(crate::data_error(format!(
+                            "component[{idx}] grid rows must have uniform width {w}; got {}",
+                            cols.len()
+                        )));
+                    }
+                    _ => {}
+                }
+                for cell in cols {
+                    if cell.is_none() {
+                        flat.push(None);
+                    } else {
+                        // Preserve present NaN/inf so core validation rejects invalid science
+                        // rather than masking it as missing (`22a`).
+                        let v: f64 = numeric_argument(&cell)?;
+                        flat.push(Some(v));
+                    }
+                }
+            }
+            parsed.push((height, width.unwrap_or(0), flat));
+        }
+        let mut pd = PixelData::components(parsed, scale.native.clone()).map_err(native_error)?;
+        if let Some((x0, x1, y0, y1)) = extent {
+            pd = pd.extent(x0, x1, y0, y1).map_err(native_error)?;
+        }
+        pd = pd
+            .origin(ImageOrigin::parse_str(origin).map_err(native_error)?)
+            .sampling(ImageSampling::parse_str(sampling).map_err(native_error)?);
+        Ok(Self { native: pd })
+    }
+
     #[getter]
     fn width(&self) -> usize {
         self.native.dimensions().0

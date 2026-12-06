@@ -25,9 +25,14 @@ impl From<NumericValues> for ColorSource {
 }
 
 pub(crate) mod channels;
+pub(crate) mod components;
 
 pub use crate::alpha::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
 pub use crate::spec::CategoricalColorMap;
+pub use crate::theme::color_spaces::{
+    ColorSpace, CubehelixOptions, DivergingHueOptions, GamutPolicy, HueDirection, PaletteHueOptions,
+};
+pub use crate::theme::normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub use crate::theme::scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,
     ContinuousScaleKind, DivergingGradient, PaletteCapacity, QualitativePalette,
@@ -36,4 +41,7 @@ pub use crate::theme::scale_values::{
 pub use channels::{
     ColorChannel, RangeShare, ScaleChannel, ScaleGroup, ScaleRef, ScaleShare, SizeMode, SizeScale,
     WidthScale,
+};
+pub use components::{
+    ColorCombination, ColorLut, ComponentColorScale, OutsidePolicy, TableSampling, TableShape,
 };

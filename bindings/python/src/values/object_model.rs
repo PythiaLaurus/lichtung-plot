@@ -381,13 +381,70 @@ impl PyColorChannel {
         })
     }
 
+    #[staticmethod]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 extracts PyRef and Option<Vec<String>> by value"
+    )]
+    #[pyo3(signature = (values, scale, *, units=None, names=None))]
+    fn components(
+        values: &Bound<'_, PyAny>,
+        scale: PyRef<'_, super::color_scales::PyComponentColorScale>,
+        units: Option<Vec<Option<String>>>,
+        names: Option<Vec<String>>,
+    ) -> PyResult<Self> {
+        if values.is_instance_of::<PyString>() {
+            return Err(PyTypeError::new_err(
+                "ColorChannel.components expects a sequence of numeric variables, not str",
+            ));
+        }
+        let mut cols = Vec::new();
+        for (idx, item) in values.try_iter()?.enumerate() {
+            let item = item?;
+            let col_name = names
+                .as_ref()
+                .and_then(|v| v.get(idx))
+                .cloned()
+                .unwrap_or_else(|| format!("component_{idx}"));
+            let nv = if let Ok(v) = item.extract::<PyRef<'_, PyNumericValues>>() {
+                v.native.clone()
+            } else {
+                let raw = callbacks::sequence_with_messages::<Option<f64>>(
+                    &item,
+                    "component color values must not be str",
+                    "component color values must be a sequence of floats or None",
+                )?;
+                core::NumericValues::nullable(col_name, raw)
+            };
+            cols.push(nv);
+        }
+        let mut ch = ColorChannel::components(cols, scale.native.clone()).map_err(native_error)?;
+        if let Some(u) = units {
+            ch = ch.component_units(u).map_err(native_error)?;
+        }
+        Ok(Self { native: ch })
+    }
+
     #[getter]
     fn kind(&self) -> &'static str {
         match &self.native {
             ColorChannel::Literal(_) => "literal",
             ColorChannel::Numeric { .. } => "numeric",
             ColorChannel::Categorical(_) => "categorical",
+            ColorChannel::Components { .. } => "components",
             _ => "fixed",
+        }
+    }
+
+    #[getter]
+    fn component_scale(&self) -> Option<super::color_scales::PyComponentColorScale> {
+        match &self.native {
+            ColorChannel::Components { scale, .. } => {
+                Some(super::color_scales::PyComponentColorScale {
+                    native: scale.clone(),
+                })
+            }
+            _ => None,
         }
     }
 

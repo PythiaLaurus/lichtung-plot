@@ -3,12 +3,15 @@
 pub(crate) mod annotation;
 pub(crate) mod axis;
 mod color;
+pub(crate) mod color_spaces;
 mod component;
 pub(crate) mod composition;
 mod contrast;
 pub(crate) mod guide;
 pub(crate) mod mark;
 mod mark_paint;
+pub(crate) mod named_colors;
+pub(crate) mod normalization;
 pub(crate) mod paint;
 mod resolved;
 mod scale;
@@ -38,6 +41,10 @@ pub use typography::{
     RootTextRoles, TypographyTheme,
 };
 
+pub use color_spaces::{
+    ColorSpace, CubehelixOptions, DivergingHueOptions, GamutPolicy, HueDirection, PaletteHueOptions,
+};
+pub use normalization::{ColorExtremes, CustomNormalization, Normalization};
 pub(crate) use scale::{AccentColors, CategoryColors, ContinuousColors, PaletteCache};
 pub use scale_values::ColorScales;
 pub(crate) use scale_values::{

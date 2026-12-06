@@ -413,6 +413,15 @@ pub enum ColorChannel {
     },
     /// Per-observation categorical keys mapped via `CategoricalColorScale`.
     Categorical(CategoryValues),
+    /// Multi-component numeric observations mapped via [`super::ComponentColorScale`] (`22a`).
+    Components {
+        /// Ordered numeric component columns (all aligned to the same observation count).
+        values: Vec<NumericValues>,
+        /// Bivariate lookup table or multivariate combination scale.
+        scale: super::ComponentColorScale,
+        /// Optional per-component literal display unit annotations (`B08` metadata).
+        units: Vec<Option<String>>,
+    },
 }
 
 impl ColorChannel {
@@ -438,6 +447,71 @@ impl ColorChannel {
     #[must_use]
     pub const fn categorical(values: CategoryValues) -> Self {
         Self::Categorical(values)
+    }
+
+    /// Multi-component numeric color mapping (`22a`).
+    /// Validates that `values.len() == scale.arity()` and all columns share the same row length.
+    pub fn components(
+        values: impl IntoIterator<Item = NumericValues>,
+        scale: super::ComponentColorScale,
+    ) -> Result<Self> {
+        let cols: Vec<NumericValues> = values.into_iter().collect();
+        if cols.len() != scale.arity() {
+            return Err(Error::Data(
+                format!(
+                    "ColorChannel::components expected {} variables matching scale arity; got {}",
+                    scale.arity(),
+                    cols.len()
+                )
+                .into(),
+            ));
+        }
+        let len = cols[0].len();
+        for (idx, col) in cols.iter().enumerate() {
+            if col.len() != len {
+                return Err(Error::Data(
+                    format!(
+                        "ColorChannel::components variable {idx} ({:?}) has length {}, expected {len}",
+                        col.name(),
+                        col.len()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        let units = vec![None; cols.len()];
+        Ok(Self::Components {
+            values: cols,
+            scale,
+            units,
+        })
+    }
+
+    /// Attach per-component literal display unit labels to a [`Self::Components`] channel.
+    pub fn component_units(
+        mut self,
+        units: impl IntoIterator<Item = Option<String>>,
+    ) -> Result<Self> {
+        let vec: Vec<Option<String>> = units.into_iter().collect();
+        if let Self::Components {
+            values,
+            units: slot,
+            ..
+        } = &mut self
+        {
+            if vec.len() != values.len() {
+                return Err(Error::Data(
+                    format!(
+                        "component_units length {} does not match {} components",
+                        vec.len(),
+                        values.len()
+                    )
+                    .into(),
+                ));
+            }
+            *slot = vec;
+        }
+        Ok(self)
     }
 
     /// Attach a display unit label annotation to a numeric color channel.

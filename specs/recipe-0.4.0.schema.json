@@ -3191,6 +3191,36 @@
       "minItems": 2,
       "type": "array"
     },
+    "ColorExtremes": {
+      "additionalProperties": false,
+      "properties": {
+        "missing": {
+          "$ref": "#/$defs/Option_Color"
+        },
+        "over": {
+          "$ref": "#/$defs/Option_Color"
+        },
+        "under": {
+          "$ref": "#/$defs/Option_Color"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ColorSpace": {
+      "enum": [
+        "srgb",
+        "srgb_linear",
+        "hsl",
+        "hsv",
+        "hsluv",
+        "oklab",
+        "oklch",
+        "cielab",
+        "cielch",
+        "display_p3"
+      ]
+    },
     "ColorStop": {
       "additionalProperties": false,
       "properties": {
@@ -3416,14 +3446,23 @@
         {
           "additionalProperties": false,
           "properties": {
+            "alpha_range": {
+              "$ref": "#/$defs/Vec_f64"
+            },
             "domain": {
               "$ref": "#/$defs/Option_ColorDomain"
+            },
+            "extremes": {
+              "$ref": "#/$defs/ColorExtremes"
             },
             "gradient": {
               "$ref": "#/$defs/Option_SequentialGradient"
             },
             "kind": {
               "const": "sequential"
+            },
+            "normalization": {
+              "$ref": "#/$defs/Normalization"
             }
           },
           "required": [
@@ -3434,22 +3473,88 @@
         {
           "additionalProperties": false,
           "properties": {
+            "alpha_range": {
+              "$ref": "#/$defs/Vec_f64"
+            },
             "center": {
               "$ref": "#/$defs/f64"
             },
             "domain": {
               "$ref": "#/$defs/Option_ColorDomain"
             },
+            "extremes": {
+              "$ref": "#/$defs/ColorExtremes"
+            },
             "gradient": {
               "$ref": "#/$defs/Option_DivergingGradient"
             },
             "kind": {
               "const": "diverging"
+            },
+            "normalization": {
+              "$ref": "#/$defs/Normalization"
             }
           },
           "required": [
             "kind",
             "center"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "alpha_range": {
+              "$ref": "#/$defs/Vec_f64"
+            },
+            "extremes": {
+              "$ref": "#/$defs/ColorExtremes"
+            },
+            "gradient": {
+              "$ref": "#/$defs/Option_SequentialGradient"
+            },
+            "kind": {
+              "const": "cyclic"
+            },
+            "period": {
+              "$ref": "#/$defs/f64"
+            },
+            "start": {
+              "$ref": "#/$defs/f64"
+            }
+          },
+          "required": [
+            "kind",
+            "start",
+            "period"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "alpha_range": {
+              "$ref": "#/$defs/Vec_f64"
+            },
+            "boundaries": {
+              "$ref": "#/$defs/Vec_f64"
+            },
+            "extremes": {
+              "$ref": "#/$defs/ColorExtremes"
+            },
+            "gradient": {
+              "$ref": "#/$defs/Option_SequentialGradient"
+            },
+            "kind": {
+              "const": "binned"
+            },
+            "right_closed": {
+              "$ref": "#/$defs/bool"
+            }
+          },
+          "required": [
+            "kind",
+            "boundaries"
           ],
           "type": "object"
         }
@@ -3754,6 +3859,15 @@
         }
       ],
       "properties": {
+        "gamut": {
+          "$ref": "#/$defs/GamutPolicy"
+        },
+        "hue_direction": {
+          "$ref": "#/$defs/HueDirection"
+        },
+        "space": {
+          "$ref": "#/$defs/ColorSpace"
+        },
         "stops": {
           "$ref": "#/$defs/Vec_ColorStop"
         }
@@ -4631,6 +4745,13 @@
       "required": [],
       "type": "object"
     },
+    "GamutPolicy": {
+      "enum": [
+        "reduce_chroma",
+        "clip_rgb",
+        "error"
+      ]
+    },
     "GeneratedColumns": {
       "additionalProperties": false,
       "properties": {
@@ -4982,6 +5103,14 @@
         "density"
       ]
     },
+    "HueDirection": {
+      "enum": [
+        "shorter",
+        "longer",
+        "increasing",
+        "decreasing"
+      ]
+    },
     "ImageRendering": {
       "enum": [
         "auto",
@@ -5260,6 +5389,15 @@
         "diverging": {
           "additionalProperties": false,
           "properties": {
+            "gamut": {
+              "$ref": "#/$defs/GamutPolicy"
+            },
+            "hue_direction": {
+              "$ref": "#/$defs/HueDirection"
+            },
+            "space": {
+              "$ref": "#/$defs/ColorSpace"
+            },
             "stops": {
               "$ref": "#/$defs/Vec_ColorStop"
             }
@@ -5283,6 +5421,18 @@
         "sequential": {
           "additionalProperties": false,
           "properties": {
+            "cyclic": {
+              "$ref": "#/$defs/bool"
+            },
+            "gamut": {
+              "$ref": "#/$defs/GamutPolicy"
+            },
+            "hue_direction": {
+              "$ref": "#/$defs/HueDirection"
+            },
+            "space": {
+              "$ref": "#/$defs/ColorSpace"
+            },
             "stops": {
               "$ref": "#/$defs/Vec_ColorStop"
             }
@@ -6596,6 +6746,74 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "Normalization": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "type": "number"
+        },
+        "boundaries": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "gamma": {
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "linear",
+            "log",
+            "symlog",
+            "asinh",
+            "power",
+            "two_slope",
+            "control_points",
+            "cyclic",
+            "binned"
+          ],
+          "type": "string"
+        },
+        "linear_width": {
+          "type": "number"
+        },
+        "linscale": {
+          "type": "number"
+        },
+        "linthresh": {
+          "type": "number"
+        },
+        "period": {
+          "type": "number"
+        },
+        "positions": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "right_closed": {
+          "type": "boolean"
+        },
+        "start": {
+          "type": "number"
+        },
+        "values": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array"
+        },
+        "vcenter": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "kind"
+      ],
       "type": "object"
     },
     "NumericAlignment": {
@@ -33815,6 +34033,18 @@
         }
       ],
       "properties": {
+        "cyclic": {
+          "$ref": "#/$defs/bool"
+        },
+        "gamut": {
+          "$ref": "#/$defs/GamutPolicy"
+        },
+        "hue_direction": {
+          "$ref": "#/$defs/HueDirection"
+        },
+        "space": {
+          "$ref": "#/$defs/ColorSpace"
+        },
         "stops": {
           "$ref": "#/$defs/Vec_ColorStop"
         }

@@ -5,7 +5,13 @@ use std::sync::Arc;
 use crate::spec::CategoricalColorMap;
 use crate::{Error, Result};
 
-use super::OpaqueColor;
+use super::color_spaces::{
+    cubehelix_at, hue_ring_palette, mix_opaque, ColorSpace, CubehelixOptions, DivergingHueOptions,
+    GamutPolicy, HueDirection, PaletteHueOptions,
+};
+use super::named_colors::lookup_named_palette;
+use super::normalization::{ColorExtremes, Normalization};
+use super::{Color, OpaqueColor};
 
 fn invalid(message: &str) -> Error {
     Error::Data(message.into())
@@ -85,6 +91,46 @@ impl QualitativePalette {
     /// Inspect the explicit supply policy.
     pub fn capacity(&self) -> PaletteCapacity {
         self.capacity
+    }
+
+    /// Generate `n >= 1` equally spaced hues in cylindrical HLS (`22`).
+    pub fn hls(n: usize, options: PaletteHueOptions) -> Result<Self> {
+        Self::fixed(hue_ring_palette(n, options, false)?)
+    }
+
+    /// Generate `n >= 1` equally spaced hues in perceptually bounded HSLuv / HUSL (`22`).
+    pub fn husl(n: usize, options: PaletteHueOptions) -> Result<Self> {
+        Self::fixed(hue_ring_palette(n, options, true)?)
+    }
+
+    /// Load a vetted built-in named qualitative palette (e.g. `"seaborn:deep"`, `"okabe_ito"`, `"tableau10"`).
+    pub fn named(name: &str) -> Result<Self> {
+        Self::fixed(lookup_named_palette(name)?)
+    }
+
+    /// Sample `n >= 1` concrete opaque colors as a fixed palette using the palette's real capacity contract (`22`).
+    pub fn sample(&self, n: usize) -> Result<Self> {
+        if n == 0 {
+            return Err(invalid("palette sample size n must be at least 1"));
+        }
+        match self.capacity {
+            PaletteCapacity::Fixed => {
+                if n > self.colors.len() {
+                    return Err(Error::Data(
+                        format!(
+                            "fixed qualitative palette has {} colors, cannot sample {n}",
+                            self.colors.len()
+                        )
+                        .into(),
+                    ));
+                }
+                Self::fixed(self.colors[..n].iter().copied())
+            }
+            PaletteCapacity::Extendable => {
+                let extended = super::color::extend_palette(&self.colors, n)?;
+                Self::fixed(extended)
+            }
+        }
     }
 }
 
@@ -236,35 +282,425 @@ fn validate_stops(stops: &[ColorStop], diverging: bool) -> Result<()> {
     Ok(())
 }
 
-macro_rules! gradient {
-    ($name:ident, $diverging:expr) => {
-        #[derive(Debug, Clone, PartialEq, Eq)]
-        #[doc = concat!("Complete strictly ordered opaque `", stringify!($name), "` with exact zero/one endpoints.")]
-        pub struct $name {
-            stops: Arc<Vec<ColorStop>>,
+fn eval_stops(
+    stops: &[ColorStop],
+    t: f64,
+    space: ColorSpace,
+    hue_direction: HueDirection,
+    gamut: GamutPolicy,
+    cyclic: bool,
+) -> Result<OpaqueColor> {
+    if !t.is_finite() {
+        return Err(invalid("gradient lookup position must be finite"));
+    }
+    let pos = if cyclic {
+        let w = t.rem_euclid(1.0);
+        if w >= 1.0 {
+            0.0
+        } else {
+            w
         }
-        impl $name {
-            /// Retain and validate every ordered semantic stop without sorting or repair.
-            /// Diverging input also requires one explicit neutral stop at exactly 0.5.
-            pub fn new(stops: impl IntoIterator<Item = ColorStop>) -> Result<Self> {
-                let stops = retain(stops)?;
-                validate_stops(&stops, $diverging)?;
-                Ok(Self { stops })
-            }
-            /// Borrow the complete ordered semantic stop sequence.
-            pub fn stops(&self) -> &[ColorStop] {
-                &self.stops
-            }
+    } else {
+        if !(0.0..=1.0).contains(&t) {
+            return Err(Error::Data(
+                format!("gradient lookup position must be within [0, 1]; got {t}").into(),
+            ));
         }
+        zero(t)
     };
+    for stop in stops {
+        if stop.offset.to_bits() == pos.to_bits() {
+            return Ok(stop.color);
+        }
+    }
+    for pair in stops.windows(2) {
+        if pos <= pair[1].offset {
+            let span = pair[1].offset - pair[0].offset;
+            let local = ((pos - pair[0].offset) / span).clamp(0.0, 1.0);
+            return mix_opaque(
+                pair[0].color,
+                pair[1].color,
+                local,
+                space,
+                hue_direction,
+                gamut,
+            );
+        }
+    }
+    Ok(stops.last().expect("validated non-empty stops").color)
 }
-gradient!(SequentialGradient, false);
-gradient!(DivergingGradient, true);
+
+fn flip_hue_direction(dir: HueDirection) -> HueDirection {
+    match dir {
+        HueDirection::Increasing => HueDirection::Decreasing,
+        HueDirection::Decreasing => HueDirection::Increasing,
+        other => other,
+    }
+}
+
+fn reverse_stops(stops: &[ColorStop]) -> Vec<ColorStop> {
+    stops
+        .iter()
+        .rev()
+        .map(|s| {
+            let offset = if s.offset.to_bits() == 0.0_f64.to_bits() {
+                1.0
+            } else if s.offset.to_bits() == 1.0_f64.to_bits() {
+                0.0
+            } else if s.offset.to_bits() == 0.5_f64.to_bits() {
+                0.5
+            } else {
+                zero((1.0 - s.offset).clamp(0.0, 1.0))
+            };
+            ColorStop {
+                offset,
+                color: s.color,
+            }
+        })
+        .collect()
+}
+
+fn truncate_stops(
+    stops: &[ColorStop],
+    lo: f64,
+    hi: f64,
+    space: ColorSpace,
+    hue_direction: HueDirection,
+    gamut: GamutPolicy,
+    cyclic: bool,
+) -> Result<Vec<ColorStop>> {
+    if !lo.is_finite() || !hi.is_finite() || lo < 0.0 || hi > 1.0 || lo >= hi {
+        return Err(Error::Data(
+            format!("gradient truncation requires 0 <= lo < hi <= 1; got ({lo}, {hi})").into(),
+        ));
+    }
+    let start_color = eval_stops(stops, lo, space, hue_direction, gamut, cyclic)?;
+    let end_color = eval_stops(stops, hi, space, hue_direction, gamut, cyclic)?;
+    let span = hi - lo;
+    let mut out = Vec::with_capacity(stops.len() + 2);
+    out.push(ColorStop::new(0.0, start_color)?);
+    for s in stops {
+        if s.offset > lo && s.offset < hi {
+            let remapped = (s.offset - lo) / span;
+            if remapped > 0.0 && remapped < 1.0 && remapped > out.last().unwrap().offset {
+                out.push(ColorStop::new(remapped, s.color)?);
+            }
+        }
+    }
+    out.push(ColorStop::new(1.0, end_color)?);
+    Ok(out)
+}
+
+fn sample_gradient(
+    stops: &[ColorStop],
+    n: usize,
+    space: ColorSpace,
+    hue_direction: HueDirection,
+    gamut: GamutPolicy,
+    cyclic: bool,
+) -> Result<QualitativePalette> {
+    if n == 0 {
+        return Err(invalid("gradient sample size n must be at least 1"));
+    }
+    let mut colors = Vec::with_capacity(n);
+    for i in 0..n {
+        #[expect(clippy::cast_precision_loss, reason = "palette sample index")]
+        let t = if cyclic {
+            i as f64 / n as f64
+        } else if n == 1 {
+            0.5
+        } else {
+            i as f64 / (n - 1) as f64
+        };
+        colors.push(eval_stops(stops, t, space, hue_direction, gamut, cyclic)?);
+    }
+    QualitativePalette::fixed(colors)
+}
+
+/// Complete strictly ordered opaque `SequentialGradient` with exact zero/one endpoints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SequentialGradient {
+    stops: Arc<Vec<ColorStop>>,
+    space: ColorSpace,
+    hue_direction: HueDirection,
+    gamut: GamutPolicy,
+    cyclic: bool,
+}
 
 impl SequentialGradient {
+    /// Retain and validate every ordered semantic stop without sorting or repair.
+    pub fn new(stops: impl IntoIterator<Item = ColorStop>) -> Result<Self> {
+        Self::with_options(
+            stops,
+            ColorSpace::Oklab,
+            HueDirection::Shorter,
+            GamutPolicy::ReduceChroma,
+            false,
+        )
+    }
+
+    /// Construct with explicit interpolation space, polar hue direction, gamut policy, and cyclic flag.
+    pub fn with_options(
+        stops: impl IntoIterator<Item = ColorStop>,
+        space: ColorSpace,
+        hue_direction: HueDirection,
+        gamut: GamutPolicy,
+        cyclic: bool,
+    ) -> Result<Self> {
+        let stops = retain(stops)?;
+        validate_stops(&stops, false)?;
+        Ok(Self {
+            stops,
+            space,
+            hue_direction,
+            gamut,
+            cyclic,
+        })
+    }
+
+    /// Build a light sequential ramp rising from a bright low-chroma tint to `color` (`22`).
+    pub fn light(color: OpaqueColor) -> Result<Self> {
+        let low = color.mix(OpaqueColor::rgb(245, 245, 245), 0.88)?;
+        Self::new([ColorStop::new(0.0, low)?, ColorStop::new(1.0, color)?])
+    }
+
+    /// Build a dark sequential ramp rising from a deep shade to `color` (`22`).
+    pub fn dark(color: OpaqueColor) -> Result<Self> {
+        let low = color.mix(OpaqueColor::rgb(26, 26, 26), 0.85)?;
+        Self::new([ColorStop::new(0.0, low)?, ColorStop::new(1.0, color)?])
+    }
+
+    /// Build an evenly spaced multi-stop gradient blending `colors` (`len >= 2`) in `space` (`22`).
+    pub fn blend(colors: impl IntoIterator<Item = OpaqueColor>, space: ColorSpace) -> Result<Self> {
+        let items: Vec<OpaqueColor> = colors.into_iter().collect();
+        if items.len() < 2 {
+            return Err(invalid(
+                "SequentialGradient::blend requires at least 2 colors",
+            ));
+        }
+        let end_idx = items.len() - 1;
+        let mut stops = Vec::with_capacity(items.len());
+        for (i, c) in items.into_iter().enumerate() {
+            #[expect(clippy::cast_precision_loss, reason = "stop index")]
+            let offset = if i == 0 {
+                0.0
+            } else if i == end_idx {
+                1.0
+            } else {
+                i as f64 / end_idx as f64
+            };
+            stops.push(ColorStop::new(offset, c)?);
+        }
+        Self::with_options(
+            stops,
+            space,
+            HueDirection::Shorter,
+            GamutPolicy::ReduceChroma,
+            false,
+        )
+    }
+
+    /// Build a Dave Green / Seaborn 0.13.2 cubehelix sequential gradient (`22`).
+    pub fn cubehelix(options: CubehelixOptions) -> Result<Self> {
+        if options.stops < 2 {
+            return Err(invalid("cubehelix requires at least 2 stops"));
+        }
+        let last = options.stops - 1;
+        let mut stops = Vec::with_capacity(options.stops);
+        for i in 0..options.stops {
+            #[expect(clippy::cast_precision_loss, reason = "cubehelix stop index")]
+            let t = if i == 0 {
+                0.0
+            } else if i == last {
+                1.0
+            } else {
+                i as f64 / last as f64
+            };
+            stops.push(ColorStop::new(t, cubehelix_at(t, options)?)?);
+        }
+        Self::with_options(
+            stops,
+            ColorSpace::Srgb,
+            HueDirection::Shorter,
+            GamutPolicy::ClipRgb,
+            false,
+        )
+    }
+
+    /// Piecewise-concatenate adjacent segments covering `[0, 1]`, preserving every interior stop (`22`).
+    pub fn concat(segments: &[(f64, f64, Self)]) -> Result<Self> {
+        if segments.is_empty() {
+            return Err(invalid(
+                "SequentialGradient::concat requires at least 1 segment",
+            ));
+        }
+        if segments[0].0.to_bits() != 0.0_f64.to_bits()
+            || segments.last().unwrap().1.to_bits() != 1.0_f64.to_bits()
+        {
+            return Err(invalid(
+                "SequentialGradient::concat segments must start at 0.0 and end at 1.0",
+            ));
+        }
+        let mut stops = Vec::new();
+        let space = segments[0].2.space;
+        let hue_direction = segments[0].2.hue_direction;
+        let gamut = segments[0].2.gamut;
+        for (idx, (lo, hi, grad)) in segments.iter().enumerate() {
+            if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+                return Err(invalid(
+                    "SequentialGradient::concat requires finite strictly ascending segment bounds",
+                ));
+            }
+            if idx > 0 && segments[idx - 1].1.to_bits() != lo.to_bits() {
+                return Err(invalid(
+                    "SequentialGradient::concat segments must be strictly contiguous",
+                ));
+            }
+            let span = hi - lo;
+            for (si, s) in grad.stops().iter().enumerate() {
+                let offset = if idx == 0 && si == 0 {
+                    0.0
+                } else if idx + 1 == segments.len() && si + 1 == grad.stops().len() {
+                    1.0
+                } else {
+                    zero((lo + span * s.offset).clamp(0.0, 1.0))
+                };
+                if let Some(prev) = stops.last_mut() {
+                    let prev_stop: &mut ColorStop = prev;
+                    if prev_stop.offset.to_bits() == offset.to_bits() {
+                        *prev_stop = ColorStop::new(offset, s.color)?;
+                        continue;
+                    }
+                    if offset <= prev_stop.offset {
+                        continue;
+                    }
+                }
+                stops.push(ColorStop::new(offset, s.color)?);
+            }
+        }
+        Self::with_options(stops, space, hue_direction, gamut, false)
+    }
+
+    /// Borrow the complete ordered semantic stop sequence.
+    pub fn stops(&self) -> &[ColorStop] {
+        &self.stops
+    }
+
+    /// Inspect working interpolation color space (default `ColorSpace::Oklab`).
+    #[must_use]
+    pub const fn space(&self) -> ColorSpace {
+        self.space
+    }
+
+    /// Inspect polar hue interpolation direction (default `HueDirection::Shorter`).
+    #[must_use]
+    pub const fn hue_direction(&self) -> HueDirection {
+        self.hue_direction
+    }
+
+    /// Inspect sRGB gamut policy (default `GamutPolicy::ReduceChroma`).
+    #[must_use]
+    pub const fn gamut(&self) -> GamutPolicy {
+        self.gamut
+    }
+
+    /// Whether this gradient wraps cyclically (affecting `at` and half-open `sample(n)`).
+    #[must_use]
+    pub const fn is_cyclic(&self) -> bool {
+        self.cyclic
+    }
+
+    /// Return a copy with an explicit interpolation color space.
+    #[must_use]
+    pub fn in_space(mut self, space: ColorSpace) -> Self {
+        self.space = space;
+        self
+    }
+
+    /// Return a copy with an explicit polar hue direction.
+    #[must_use]
+    pub fn with_hue_direction(mut self, hue_direction: HueDirection) -> Self {
+        self.hue_direction = hue_direction;
+        self
+    }
+
+    /// Return a copy with an explicit gamut mapping policy.
+    #[must_use]
+    pub fn with_gamut(mut self, gamut: GamutPolicy) -> Self {
+        self.gamut = gamut;
+        self
+    }
+
+    /// Return a copy marked cyclic or non-cyclic.
+    #[must_use]
+    pub fn with_cyclic(mut self, cyclic: bool) -> Self {
+        self.cyclic = cyclic;
+        self
+    }
+
+    /// Evaluate the exact opaque color at normalized position `t` (`22`).
+    pub fn at(&self, t: f64) -> Result<OpaqueColor> {
+        eval_stops(
+            &self.stops,
+            t,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            self.cyclic,
+        )
+    }
+
+    /// Sample `n >= 1` colors into a fixed [`QualitativePalette`] (`22`).
+    /// Non-cyclic gradients include both endpoints (`n == 1` returns midpoint `0.5`);
+    /// cyclic gradients sample half-open `[0, 1)` without repeating the endpoint.
+    pub fn sample(&self, n: usize) -> Result<QualitativePalette> {
+        sample_gradient(
+            &self.stops,
+            n,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            self.cyclic,
+        )
+    }
+
+    /// Reverse stop ordering (`offset -> 1 - offset`) without mutating `self`.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            stops: Arc::new(reverse_stops(&self.stops)),
+            space: self.space,
+            hue_direction: flip_hue_direction(self.hue_direction),
+            gamut: self.gamut,
+            cyclic: self.cyclic,
+        }
+    }
+
+    /// Truncate to `[lo, hi]` with `0 <= lo < hi <= 1`, retaining all interior stops
+    /// (`G'(t) = G(lo + (hi - lo) * t)`) (`22`).
+    pub fn truncated(&self, lo: f64, hi: f64) -> Result<Self> {
+        let stops = truncate_stops(
+            &self.stops,
+            lo,
+            hi,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            self.cyclic,
+        )?;
+        Self::with_options(stops, self.space, self.hue_direction, self.gamut, false)
+    }
+
     /// Compare complete normalized content; immutable
     /// payload sharing is a constant-work witness for the same exact value.
     pub(crate) fn same_in(&self, other: &Self) -> bool {
+        if self.space != other.space
+            || self.hue_direction != other.hue_direction
+            || self.gamut != other.gamut
+            || self.cyclic != other.cyclic
+        {
+            return false;
+        }
         if Arc::ptr_eq(&self.stops, &other.stops) {
             return true;
         }
@@ -280,7 +716,127 @@ impl SequentialGradient {
     }
 }
 
+/// Complete strictly ordered opaque `DivergingGradient` with exact `0.0`, `0.5`, and `1.0` stops.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DivergingGradient {
+    stops: Arc<Vec<ColorStop>>,
+    space: ColorSpace,
+    hue_direction: HueDirection,
+    gamut: GamutPolicy,
+}
+
 impl DivergingGradient {
+    /// Retain and validate every ordered semantic stop without sorting or repair.
+    /// Diverging input also requires one explicit neutral stop at exactly 0.5.
+    pub fn new(stops: impl IntoIterator<Item = ColorStop>) -> Result<Self> {
+        Self::with_options(
+            stops,
+            ColorSpace::Oklab,
+            HueDirection::Shorter,
+            GamutPolicy::ReduceChroma,
+        )
+    }
+
+    /// Construct with explicit interpolation space, polar hue direction, and gamut policy.
+    pub fn with_options(
+        stops: impl IntoIterator<Item = ColorStop>,
+        space: ColorSpace,
+        hue_direction: HueDirection,
+        gamut: GamutPolicy,
+    ) -> Result<Self> {
+        let stops = retain(stops)?;
+        validate_stops(&stops, true)?;
+        Ok(Self {
+            stops,
+            space,
+            hue_direction,
+            gamut,
+        })
+    }
+
+    /// Construct a diverging gradient from two HSLuv hue angles in degrees (`22`).
+    pub fn from_hues(neg_hue: f64, pos_hue: f64, options: DivergingHueOptions) -> Result<Self> {
+        if ![neg_hue, pos_hue, options.saturation, options.lightness]
+            .into_iter()
+            .all(f64::is_finite)
+            || !(0.0..=1.0).contains(&options.saturation)
+            || !(0.0..=1.0).contains(&options.lightness)
+        {
+            return Err(invalid(
+                "DivergingGradient::from_hues requires finite hues and saturation/lightness in [0, 1]",
+            ));
+        }
+        let neg = OpaqueColor::from_components(
+            ColorSpace::Hsluv,
+            [neg_hue, options.saturation, options.lightness],
+            GamutPolicy::ReduceChroma,
+        )?;
+        let pos = OpaqueColor::from_components(
+            ColorSpace::Hsluv,
+            [pos_hue, options.saturation, options.lightness],
+            GamutPolicy::ReduceChroma,
+        )?;
+        let mid = if options.center_light {
+            OpaqueColor::rgb(242, 242, 242)
+        } else {
+            OpaqueColor::rgb(34, 34, 34)
+        };
+        Self::with_options(
+            [
+                ColorStop::new(0.0, neg)?,
+                ColorStop::new(0.5, mid)?,
+                ColorStop::new(1.0, pos)?,
+            ],
+            options.space,
+            HueDirection::Shorter,
+            GamutPolicy::ReduceChroma,
+        )
+    }
+
+    /// Borrow the complete ordered semantic stop sequence.
+    pub fn stops(&self) -> &[ColorStop] {
+        &self.stops
+    }
+
+    /// Inspect working interpolation color space (default `ColorSpace::Oklab`).
+    #[must_use]
+    pub const fn space(&self) -> ColorSpace {
+        self.space
+    }
+
+    /// Inspect polar hue interpolation direction (default `HueDirection::Shorter`).
+    #[must_use]
+    pub const fn hue_direction(&self) -> HueDirection {
+        self.hue_direction
+    }
+
+    /// Inspect sRGB gamut policy (default `GamutPolicy::ReduceChroma`).
+    #[must_use]
+    pub const fn gamut(&self) -> GamutPolicy {
+        self.gamut
+    }
+
+    /// Return a copy with an explicit interpolation color space.
+    #[must_use]
+    pub fn in_space(mut self, space: ColorSpace) -> Self {
+        self.space = space;
+        self
+    }
+
+    /// Return a copy with an explicit polar hue direction.
+    #[must_use]
+    pub fn with_hue_direction(mut self, hue_direction: HueDirection) -> Self {
+        self.hue_direction = hue_direction;
+        self
+    }
+
+    /// Return a copy with an explicit gamut mapping policy.
+    #[must_use]
+    pub fn with_gamut(mut self, gamut: GamutPolicy) -> Self {
+        self.gamut = gamut;
+        self
+    }
+
     /// Inspect the unique explicitly supplied neutral stop color at exactly 0.5.
     pub fn neutral(&self) -> OpaqueColor {
         self.stops()
@@ -288,6 +844,100 @@ impl DivergingGradient {
             .find(|s| s.offset.to_bits() == 0.5_f64.to_bits())
             .expect("validated neutral stop")
             .color()
+    }
+
+    /// Convert to an equivalent [`SequentialGradient`] preserving all stops and options.
+    #[must_use]
+    pub fn to_sequential(&self) -> SequentialGradient {
+        SequentialGradient {
+            stops: Arc::clone(&self.stops),
+            space: self.space,
+            hue_direction: self.hue_direction,
+            gamut: self.gamut,
+            cyclic: false,
+        }
+    }
+
+    /// Evaluate the exact opaque color at normalized position `t in [0, 1]`.
+    pub fn at(&self, t: f64) -> Result<OpaqueColor> {
+        eval_stops(
+            &self.stops,
+            t,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            false,
+        )
+    }
+
+    /// Sample `n >= 1` colors into a fixed [`QualitativePalette`].
+    pub fn sample(&self, n: usize) -> Result<QualitativePalette> {
+        sample_gradient(
+            &self.stops,
+            n,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            false,
+        )
+    }
+
+    /// Reverse stop ordering (`offset -> 1 - offset`), keeping the neutral center at `0.5`.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        Self {
+            stops: Arc::new(reverse_stops(&self.stops)),
+            space: self.space,
+            hue_direction: flip_hue_direction(self.hue_direction),
+            gamut: self.gamut,
+        }
+    }
+
+    /// Truncate to `[lo, hi]` as a [`SequentialGradient`] retaining all interior stops (`22`).
+    ///
+    /// Off-center slices no longer have the original neutral center at `0.5` and therefore
+    /// return `SequentialGradient` rather than impersonating a symmetric diverging gradient.
+    pub fn truncated(&self, lo: f64, hi: f64) -> Result<SequentialGradient> {
+        self.to_sequential().truncated(lo, hi)
+    }
+
+    /// Truncate symmetrically around `0.5` (`lo + hi == 1.0`), preserving `DivergingGradient`
+    /// with an exact neutral stop at `0.5`. Rejects asymmetric intervals.
+    pub fn truncated_symmetric(&self, lo: f64, hi: f64) -> Result<Self> {
+        if !Self::is_symmetric_slice(lo, hi) {
+            return Err(invalid(
+                "truncated_symmetric requires lo + hi == 1.0 with 0 <= lo < 0.5 < hi <= 1; use truncated() for off-center slices",
+            ));
+        }
+        let mut stops = truncate_stops(
+            &self.stops,
+            lo,
+            hi,
+            self.space,
+            self.hue_direction,
+            self.gamut,
+            false,
+        )?;
+        let neutral = self.neutral();
+        if let Some(existing) = stops.iter_mut().find(|s| (s.offset - 0.5).abs() <= 1e-12) {
+            *existing = ColorStop::new(0.5, neutral)?;
+        } else {
+            let pos = stops.partition_point(|s| s.offset < 0.5);
+            stops.insert(pos, ColorStop::new(0.5, neutral)?);
+        }
+        Self::with_options(stops, self.space, self.hue_direction, self.gamut)
+    }
+
+    /// Whether `[lo, hi]` maps the original `0.5` neutral stop to `0.5`.
+    #[must_use]
+    pub fn is_symmetric_slice(lo: f64, hi: f64) -> bool {
+        lo.is_finite()
+            && hi.is_finite()
+            && lo >= 0.0
+            && hi <= 1.0
+            && lo < 0.5
+            && hi > 0.5
+            && ((0.5 - lo) / (hi - lo) - 0.5).abs() <= 1e-12
     }
 }
 
@@ -388,9 +1038,14 @@ pub enum ContinuousScaleKind {
     Sequential,
     /// Two semantic branches around an exact neutral center.
     Diverging,
+    /// Periodic cyclic chromatic mapping modulo a declared period.
+    Cyclic,
+    /// Discrete ordered boundary-binned mapping (`BoundaryNorm`).
+    Binned,
 }
 
-/// One complete continuous kind, optional gradient and optional exact domain.
+/// One complete continuous kind, optional gradient, optional exact domain,
+/// normalization, extreme color overrides, and optional RGBA alpha ramp (`22`).
 ///
 /// ```
 /// use lichtung_plot::{
@@ -413,11 +1068,16 @@ pub enum ContinuousScaleKind {
 /// ```compile_fail
 /// use lichtung_plot::HeatmapScale;
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ContinuousColorScale {
     selection: ContinuousSelection,
     domain: Option<ColorDomain>,
+    normalization: Normalization,
+    extremes: ColorExtremes,
+    alpha_range: Option<(f64, f64)>,
 }
+impl Eq for ContinuousColorScale {}
+
 #[derive(Debug, Clone, PartialEq)]
 enum ContinuousSelection {
     Sequential(Option<SequentialGradient>),
@@ -425,6 +1085,8 @@ enum ContinuousSelection {
         center: f64,
         gradient: Option<DivergingGradient>,
     },
+    Cyclic(Option<SequentialGradient>),
+    Binned(Option<SequentialGradient>),
 }
 impl Eq for ContinuousSelection {}
 
@@ -437,6 +1099,9 @@ impl ContinuousColorScale {
         Ok(Self {
             selection: ContinuousSelection::Sequential(gradient),
             domain,
+            normalization: Normalization::Linear,
+            extremes: ColorExtremes::new(),
+            alpha_range: None,
         })
     }
     /// Select a finite center and optional complete gradient/domain containing that center.
@@ -451,9 +1116,46 @@ impl ContinuousColorScale {
                 gradient,
             },
             domain,
+            normalization: Normalization::Linear,
+            extremes: ColorExtremes::new(),
+            alpha_range: None,
         };
         value.validate()?;
         Ok(value)
+    }
+    /// Select a periodic cyclic mapping wrapping modulo `period > 0` from `start` (`22`).
+    pub fn cyclic(start: f64, period: f64, gradient: Option<SequentialGradient>) -> Result<Self> {
+        let norm = Normalization::cyclic(start, period)?;
+        let domain = Some(ColorDomain::exact(start, start + period)?);
+        let grad = gradient.map(|g| g.with_cyclic(true));
+        Ok(Self {
+            selection: ContinuousSelection::Cyclic(grad),
+            domain,
+            normalization: norm,
+            extremes: ColorExtremes::new(),
+            alpha_range: None,
+        })
+    }
+    /// Select a discrete boundary-binned mapping (`BoundaryNorm`, `22`).
+    pub fn binned(
+        boundaries: impl IntoIterator<Item = f64>,
+        right_closed: bool,
+        gradient: Option<SequentialGradient>,
+    ) -> Result<Self> {
+        let norm = Normalization::binned(boundaries, right_closed)?;
+        let (lo, hi) = match &norm {
+            Normalization::Binned { boundaries, .. } => {
+                (boundaries[0], boundaries[boundaries.len() - 1])
+            }
+            _ => unreachable!(),
+        };
+        Ok(Self {
+            selection: ContinuousSelection::Binned(gradient),
+            domain: Some(ColorDomain::exact(lo, hi)?),
+            normalization: norm,
+            extremes: ColorExtremes::new(),
+            alpha_range: None,
+        })
     }
     fn validate(&self) -> Result<()> {
         if let Some(center) = self.get_center() {
@@ -468,6 +1170,13 @@ impl ContinuousColorScale {
                 ));
             }
         }
+        if let Some(domain) = &self.domain {
+            self.normalization.validate_domain(domain.as_pair())?;
+        }
+        if let Some((a0, a1)) = self.alpha_range {
+            crate::alpha::validated_alpha(a0)?;
+            crate::alpha::validated_alpha(a1)?;
+        }
         Ok(())
     }
     /// Inspect the closed mapping kind.
@@ -475,23 +1184,27 @@ impl ContinuousColorScale {
         match self.selection {
             ContinuousSelection::Sequential(_) => ContinuousScaleKind::Sequential,
             ContinuousSelection::Diverging { .. } => ContinuousScaleKind::Diverging,
+            ContinuousSelection::Cyclic(_) => ContinuousScaleKind::Cyclic,
+            ContinuousSelection::Binned(_) => ContinuousScaleKind::Binned,
         }
     }
-    /// Inspect the exact diverging center, or None for sequential mapping.
+    /// Inspect the exact diverging center, or None for non-diverging mapping.
     pub fn get_center(&self) -> Option<f64> {
         match self.selection {
-            ContinuousSelection::Sequential(_) => None,
             ContinuousSelection::Diverging { center, .. } => Some(center),
+            _ => None,
         }
     }
     /// Borrow the optional exact domain; None means automatic from active finite values.
     pub fn get_domain(&self) -> Option<&ColorDomain> {
         self.domain.as_ref()
     }
-    /// Borrow a supplied sequential gradient, if this is its selected kind.
+    /// Borrow a supplied sequential/cyclic/binned gradient, if applicable.
     pub fn get_sequential_gradient(&self) -> Option<&SequentialGradient> {
         match &self.selection {
-            ContinuousSelection::Sequential(gradient) => gradient.as_ref(),
+            ContinuousSelection::Sequential(gradient)
+            | ContinuousSelection::Cyclic(gradient)
+            | ContinuousSelection::Binned(gradient) => gradient.as_ref(),
             ContinuousSelection::Diverging { .. } => None,
         }
     }
@@ -499,19 +1212,53 @@ impl ContinuousColorScale {
     pub fn get_diverging_gradient(&self) -> Option<&DivergingGradient> {
         match &self.selection {
             ContinuousSelection::Diverging { gradient, .. } => gradient.as_ref(),
-            ContinuousSelection::Sequential(_) => None,
+            _ => None,
         }
     }
-    /// Replace the optional exact domain, preserving kind and any center containment.
+    /// Whether this scale carries an explicit gradient.
+    #[must_use]
+    pub fn has_gradient(&self) -> bool {
+        self.get_sequential_gradient().is_some() || self.get_diverging_gradient().is_some()
+    }
+    /// Borrow the active scalar normalization (`Normalization::Linear` by default).
+    #[must_use]
+    pub const fn get_normalization(&self) -> &Normalization {
+        &self.normalization
+    }
+    /// Inspect the explicit `under` / `over` / `missing` overrides.
+    #[must_use]
+    pub const fn get_extremes(&self) -> ColorExtremes {
+        self.extremes
+    }
+    /// Inspect optional RGBA alpha ramp `(alpha_at_0, alpha_at_1)`.
+    #[must_use]
+    pub const fn get_alpha_range(&self) -> Option<(f64, f64)> {
+        self.alpha_range
+    }
+    /// Whether this scale can be serialized into a portable TOML recipe.
+    #[must_use]
+    pub const fn is_portable(&self) -> bool {
+        self.normalization.is_portable()
+    }
+    /// Whether any extreme color or alpha ramp is non-opaque.
+    #[must_use]
+    pub fn has_transparency(&self) -> bool {
+        self.alpha_range
+            .is_some_and(|(a0, a1)| a0 < 1.0 || a1 < 1.0)
+            || self.extremes.under.is_some_and(|c| c.get_alpha() < 1.0)
+            || self.extremes.over.is_some_and(|c| c.get_alpha() < 1.0)
+            || self.extremes.missing.is_some_and(|c| c.get_alpha() < 1.0)
+    }
+    /// Replace the optional exact domain, preserving kind, center containment, and normalization.
     pub fn domain(mut self, domain: Option<ColorDomain>) -> Result<Self> {
         self.domain = domain;
         self.validate()?;
         Ok(self)
     }
-    /// Replace a diverging center; reject sequential kind or an excluding exact domain.
+    /// Replace a diverging center; reject non-diverging kind or an excluding exact domain.
     pub fn center(mut self, value: f64) -> Result<Self> {
         let ContinuousSelection::Diverging { center, .. } = &mut self.selection else {
-            return Err(invalid("sequential scale has no center"));
+            return Err(invalid("only diverging scales have a center"));
         };
         *center = zero(value);
         self.validate()?;
@@ -519,25 +1266,74 @@ impl ContinuousColorScale {
     }
     /// Replace the optional sequential gradient; reject a diverging selection.
     pub fn sequential_gradient(mut self, value: Option<SequentialGradient>) -> Result<Self> {
-        let ContinuousSelection::Sequential(gradient) = &mut self.selection else {
-            return Err(invalid("diverging scale cannot take a sequential gradient"));
+        match &mut self.selection {
+            ContinuousSelection::Sequential(gradient) | ContinuousSelection::Binned(gradient) => {
+                *gradient = value;
+            }
+            ContinuousSelection::Cyclic(gradient) => {
+                *gradient = value.map(|g| g.with_cyclic(true));
+            }
+            ContinuousSelection::Diverging { .. } => {
+                return Err(invalid("diverging scale cannot take a sequential gradient"));
+            }
+        }
+        self.validate()?;
+        Ok(self)
+    }
+    /// Replace the optional diverging gradient; reject a non-diverging selection.
+    pub fn diverging_gradient(mut self, value: Option<DivergingGradient>) -> Result<Self> {
+        let ContinuousSelection::Diverging { gradient, .. } = &mut self.selection else {
+            return Err(invalid(
+                "non-diverging scale cannot take a diverging gradient",
+            ));
         };
         *gradient = value;
         self.validate()?;
         Ok(self)
     }
-    /// Replace the optional diverging gradient; reject a sequential selection.
-    pub fn diverging_gradient(mut self, value: Option<DivergingGradient>) -> Result<Self> {
-        let ContinuousSelection::Diverging { gradient, .. } = &mut self.selection else {
-            return Err(invalid("sequential scale cannot take a diverging gradient"));
-        };
-        *gradient = value;
+    /// Replace the scalar normalization (`22`).
+    pub fn normalization(mut self, norm: Normalization) -> Result<Self> {
+        self.normalization = norm;
         self.validate()?;
         Ok(self)
+    }
+    /// Replace `under`, `over`, and `missing` color overrides (`22`).
+    #[must_use]
+    pub fn extremes(mut self, extremes: ColorExtremes) -> Self {
+        self.extremes = extremes;
+        self
+    }
+    /// Set an optional RGBA alpha ramp `(alpha_at_0, alpha_at_1)` (used for full-paint
+    /// consumers and `ComponentColorScale::combine` alpha products, `22a`).
+    pub fn alpha_range(mut self, range: Option<(f64, f64)>) -> Result<Self> {
+        if let Some((a0, a1)) = range {
+            let v0 = crate::alpha::validated_alpha(a0)?;
+            let v1 = crate::alpha::validated_alpha(a1)?;
+            self.alpha_range = Some((v0, v1));
+        } else {
+            self.alpha_range = None;
+        }
+        Ok(self)
+    }
+    /// Convenience: set a constant RGBA alpha `(a, a)` on this continuous scale.
+    pub fn fixed_alpha(self, alpha: f64) -> Result<Self> {
+        self.alpha_range(Some((alpha, alpha)))
+    }
+    /// Direct lookup when both an explicit gradient and an explicit domain are attached.
+    pub fn map_value(&self, value: Option<f64>) -> Result<Color> {
+        let Some(dom) = self.domain.as_ref() else {
+            return Err(invalid(
+                "ContinuousColorScale::map_value requires an explicit domain",
+            ));
+        };
+        let resolved = super::ContinuousColors::selected(dom.as_pair(), self)?;
+        resolved.color_rgba(value)
     }
     pub(crate) fn stops(&self) -> Result<&[ColorStop]> {
         match &self.selection {
-            ContinuousSelection::Sequential(Some(gradient)) => Ok(gradient.stops()),
+            ContinuousSelection::Sequential(Some(gradient))
+            | ContinuousSelection::Cyclic(Some(gradient))
+            | ContinuousSelection::Binned(Some(gradient)) => Ok(gradient.stops()),
             ContinuousSelection::Diverging {
                 gradient: Some(gradient),
                 ..
@@ -545,6 +1341,20 @@ impl ContinuousColorScale {
             _ => Err(Error::Render(
                 "prepared continuous selection has no retained gradient".into(),
             )),
+        }
+    }
+    pub(crate) fn gradient_options(&self) -> (ColorSpace, HueDirection, GamutPolicy, bool) {
+        if let Some(g) = self.get_sequential_gradient() {
+            (g.space(), g.hue_direction(), g.gamut(), g.is_cyclic())
+        } else if let Some(g) = self.get_diverging_gradient() {
+            (g.space(), g.hue_direction(), g.gamut(), false)
+        } else {
+            (
+                ColorSpace::Oklab,
+                HueDirection::Shorter,
+                GamutPolicy::ReduceChroma,
+                matches!(self.selection, ContinuousSelection::Cyclic(_)),
+            )
         }
     }
 }

@@ -3046,6 +3046,22 @@ fn resolve_row_color(
             ColorChannel::Categorical(cats) => {
                 return categorical_color(cats, row, theme);
             }
+            ColorChannel::Components { values, scale, .. } => {
+                let raw_cols: Vec<Vec<Option<f64>>> = values
+                    .iter()
+                    .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
+                    .collect();
+                let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
+                if let Ok(domains) = scale.train_domains(&slices) {
+                    if let Ok(resolved) = scale.prepare(&domains, Some(theme.color_scales())) {
+                        let tuple: Vec<Option<f64>> =
+                            values.iter().map(|col| col.get(row).flatten()).collect();
+                        if let Ok(c) = resolved.color(&tuple) {
+                            return Some(c);
+                        }
+                    }
+                }
+            }
         }
     }
     if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {

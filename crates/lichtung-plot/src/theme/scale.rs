@@ -1,8 +1,10 @@
 //! One immutable opaque mapping over prepared raw semantic identities.
 //! Prepared family and guide consumers share this opaque mapping.
 
+use super::color_spaces::ColorSpace;
+use super::normalization::{ColorExtremes, Normalization, NormalizedSample};
 use super::{
-    AccentPalette, CategoricalColorScale, ColorDomain, ColorScales, ColorStop,
+    AccentPalette, CategoricalColorScale, Color, ColorDomain, ColorScales, ColorStop,
     ContinuousColorScale, OpaqueColor, PaletteCapacity, QualitativePalette, SequentialGradient,
 };
 use crate::font::canonical::OperationContext;
@@ -14,26 +16,37 @@ type Rgb = (u8, u8, u8);
 
 impl ContinuousColorScale {
     pub(crate) fn resolved_in(&self, owner: &ColorScales) -> Result<Self, Error> {
-        if let Some(center) = self.get_center() {
-            Self::diverging(
-                center,
+        let mut resolved = match self.kind() {
+            super::scale_values::ContinuousScaleKind::Diverging => Self::diverging(
+                self.get_center().expect("diverging center"),
                 Some(
                     self.get_diverging_gradient()
                         .unwrap_or(owner.get_diverging())
                         .clone(),
                 ),
                 self.get_domain().cloned(),
-            )
-        } else {
-            Self::sequential(
+            )?,
+            super::scale_values::ContinuousScaleKind::Sequential => Self::sequential(
                 Some(
                     self.get_sequential_gradient()
                         .unwrap_or(owner.get_sequential())
                         .clone(),
                 ),
                 self.get_domain().cloned(),
-            )
-        }
+            )?,
+            super::scale_values::ContinuousScaleKind::Cyclic
+            | super::scale_values::ContinuousScaleKind::Binned => {
+                let g = self
+                    .get_sequential_gradient()
+                    .unwrap_or(owner.get_sequential())
+                    .clone();
+                self.clone().sequential_gradient(Some(g))?
+            }
+        };
+        resolved = resolved.normalization(self.get_normalization().clone())?;
+        resolved = resolved.extremes(self.get_extremes());
+        resolved = resolved.alpha_range(self.get_alpha_range())?;
+        Ok(resolved)
     }
 
     pub(crate) fn prepared_domain(
@@ -41,12 +54,18 @@ impl ContinuousColorScale {
         values: &[f64],
         family: &str,
     ) -> Result<ColorDomain, Error> {
+        for &value in values {
+            self.get_normalization().validate_input(value)?;
+        }
         if let Some(domain) = self.get_domain() {
+            self.get_normalization().validate_domain(domain.as_pair())?;
             return Ok(domain.clone());
         }
         let (minimum, maximum) = crate::data::min_max(values.iter().copied(), family)?;
         let Some(center) = self.get_center() else {
-            return ColorDomain::exact(minimum, maximum);
+            let dom = ColorDomain::exact(minimum, maximum)?;
+            self.get_normalization().validate_domain(dom.as_pair())?;
+            return Ok(dom);
         };
         let mut radius = 0.0_f64;
         for value in values {
@@ -235,29 +254,29 @@ impl AccentColors {
     }
 }
 
-/// One prepared numeric domain and ordered opaque stops, shared by marks and
-/// their guide. Normalization happens before first-party OKLab interpolation.
+/// One prepared numeric domain, normalization, extreme overrides, alpha ramp,
+/// and ordered opaque stops, shared by marks and their guide.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ContinuousColors {
     domain: ColorDomain,
     gradient: SequentialGradient,
     neutral: Option<(f64, OpaqueColor)>,
+    normalization: Normalization,
+    extremes: ColorExtremes,
+    alpha_range: Option<(f64, f64)>,
 }
 
 impl ContinuousColors {
     pub(crate) fn same(&self, other: &Self) -> bool {
-        if self.domain != other.domain || self.neutral != other.neutral {
+        if self.domain != other.domain
+            || self.neutral != other.neutral
+            || self.normalization != other.normalization
+            || self.extremes != other.extremes
+            || self.alpha_range != other.alpha_range
+        {
             return false;
         }
         self.gradient.same_in(&other.gradient)
-    }
-
-    pub(crate) fn resolve(domain: (f64, f64), stops: &[ColorStop]) -> Result<Self, Error> {
-        Ok(Self {
-            domain: ColorDomain::exact(domain.0, domain.1)?,
-            gradient: SequentialGradient::new(stops.iter().copied())?,
-            neutral: None,
-        })
     }
 
     pub(crate) fn selected(
@@ -266,9 +285,27 @@ impl ContinuousColors {
     ) -> Result<Self, Error> {
         let domain = ColorDomain::exact(domain.0, domain.1)?;
         let pair = domain.as_pair();
+        let norm = selection.get_normalization().clone();
+        norm.validate_domain(pair)?;
+        let extremes = selection.get_extremes();
+        let alpha_range = selection.get_alpha_range();
+        let (space, hue_direction, gamut, cyclic) = selection.gradient_options();
         let semantic = selection.stops()?;
         let Some(center) = selection.get_center() else {
-            return Self::resolve(pair, semantic);
+            return Ok(Self {
+                domain,
+                gradient: SequentialGradient::with_options(
+                    semantic.iter().copied(),
+                    space,
+                    hue_direction,
+                    gamut,
+                    cyclic,
+                )?,
+                neutral: None,
+                normalization: norm,
+                extremes,
+                alpha_range,
+            });
         };
         if center < pair.0 || center > pair.1 {
             return Err(Error::Data(
@@ -287,7 +324,11 @@ impl ContinuousColors {
         } else {
             let at_low = center.to_bits() == pair.0.to_bits();
             let at_high = center.to_bits() == pair.1.to_bits();
-            let c = normalized_fraction(pair, center)?;
+            let c = if norm.is_linear() {
+                normalized_fraction(pair, center)?
+            } else {
+                norm.normalize_unclamped(pair, center)?.clamp(0.0, 1.0)
+            };
             if !(at_low || at_high || c > 0.0 && c < 1.0) {
                 return Err(Error::Data(
                     "diverging center has no representable gradient stop".into(),
@@ -316,9 +357,14 @@ impl ContinuousColors {
                 stops.push(ColorStop::new(offset, stop.color())?);
             }
         }
-        let mut selected = Self::resolve(pair, &stops)?;
-        selected.neutral = Some((center, neutral));
-        Ok(selected)
+        Ok(Self {
+            domain,
+            gradient: SequentialGradient::with_options(stops, space, hue_direction, gamut, false)?,
+            neutral: Some((center, neutral)),
+            normalization: norm,
+            extremes,
+            alpha_range,
+        })
     }
 
     pub(crate) fn stops(&self) -> &[ColorStop] {
@@ -329,44 +375,96 @@ impl ContinuousColors {
         self.domain.as_pair()
     }
 
+    pub(crate) fn validate_input(&self, value: f64) -> Result<(), Error> {
+        self.normalization.validate_input(value)
+    }
+
+    pub(crate) fn missing_color(&self) -> Option<Color> {
+        self.extremes.missing
+    }
+
+    pub(crate) fn invert_or_linear(&self, t: f64) -> Result<f64, Error> {
+        let (lo, hi) = self.domain();
+        match &self.normalization {
+            Normalization::Binned { .. } => Ok(lo + (hi - lo) * t),
+            other => other.inverse((lo, hi), t),
+        }
+    }
+
+    fn apply_alpha(&self, rgb: OpaqueColor, fraction: f64) -> Result<Color, Error> {
+        let Some((a0, a1)) = self.alpha_range else {
+            return Ok(rgb.into());
+        };
+        let a = (a0 + (a1 - a0) * fraction.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        Color::from(rgb).alpha(a)
+    }
+
+    /// Evaluate the complete RGBA color for an optional scalar observation,
+    /// validating normalization math domain and applying `under` / `over` / `missing` overrides.
+    pub(crate) fn color_rgba(&self, value: Option<f64>) -> Result<Color, Error> {
+        match self.normalization.normalize(self.domain(), value)? {
+            NormalizedSample::Missing => Ok(self.extremes.missing.unwrap_or(Color::TRANSPARENT)),
+            NormalizedSample::Under => {
+                if let Some(c) = self.extremes.under {
+                    Ok(c)
+                } else {
+                    self.apply_alpha(self.gradient.at(0.0)?, 0.0)
+                }
+            }
+            NormalizedSample::Over => {
+                if let Some(c) = self.extremes.over {
+                    Ok(c)
+                } else {
+                    self.apply_alpha(self.gradient.at(1.0)?, 1.0)
+                }
+            }
+            NormalizedSample::Fraction(fraction) => {
+                if let (Some(v), Some((center, neutral))) = (value, self.neutral) {
+                    if v.to_bits() == center.to_bits() || (v == 0.0 && center == 0.0) {
+                        return self.apply_alpha(neutral, fraction);
+                    }
+                }
+                let rgb = self.gradient.at(fraction)?;
+                self.apply_alpha(rgb, fraction)
+            }
+        }
+    }
+
     pub(crate) fn color(&self, value: f64) -> Result<OpaqueColor, Error> {
-        if let Some((center, neutral)) = self.neutral {
-            if value.to_bits() == center.to_bits() || (value == 0.0 && center == 0.0) {
-                return Ok(neutral);
-            }
-        }
-        let fraction = normalized_fraction(self.domain(), value)?;
-        for pair in self.stops().windows(2) {
-            if fraction <= pair[1].offset() {
-                let local = (fraction - pair[0].offset()) / (pair[1].offset() - pair[0].offset());
-                let rgb = super::color::interpolate(
-                    pair[0].color().as_rgb(),
-                    pair[1].color().as_rgb(),
-                    local.clamp(0.0, 1.0),
-                )?;
-                return Ok(OpaqueColor::rgb(rgb.0, rgb.1, rgb.2));
-            }
-        }
-        Err(Error::Render(
-            "resolved continuous stops omit the color value".into(),
-        ))
+        let c = self.color_rgba(Some(value))?;
+        Ok(OpaqueColor::rgb(c.red(), c.green(), c.blue()))
     }
 
     /// Freeze a backend-interpolated gradient that contains every representable
     /// observed mark color as an exact stop, under the backend's six-decimal
     /// offset spelling. Distinct colors at one spelled position must refuse.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles constant, binned discrete steps, dense nonlinear sampling, and 6-decimal collision rejection"
+    )]
     pub(crate) fn guide_stops(&self, observed: &[f64]) -> Result<Vec<GradientStop>, Error> {
         use crate::render::coordinates::{CanonicalCoordinate, CoordinatePrecision};
 
         let domain = self.domain();
         let constant = domain.0.total_cmp(&domain.1).is_eq();
         let midpoint = constant.then(|| self.color(domain.0)).transpose()?;
+        let dense_samples: usize = if !constant
+            && (self.gradient.space() != ColorSpace::Oklab || !self.normalization.is_linear())
+            && !matches!(self.normalization, Normalization::Binned { .. })
+        {
+            32
+        } else {
+            0
+        };
         let capacity = if constant {
             2
+        } else if let Normalization::Binned { boundaries, .. } = &self.normalization {
+            (boundaries.len() - 1) * 2
         } else {
             self.stops()
                 .len()
                 .checked_add(observed.len())
+                .and_then(|n| n.checked_add(dense_samples + 1))
                 .ok_or_else(|| Error::Render("continuous guide stop count overflowed".into()))?
         };
         let mut candidates = Vec::new();
@@ -386,13 +484,51 @@ impl ContinuousColors {
         if let Some(color) = midpoint {
             push(GradientStop::new(0.0, color.as_rgb()))?;
             push(GradientStop::new(1.0, color.as_rgb()))?;
+        } else if let Normalization::Binned { boundaries, .. } = &self.normalization {
+            // Discrete block stops along normalized bin extents without smooth ramps across jumps.
+            let n_bins = boundaries.len() - 1;
+            let lo = boundaries[0];
+            let span = (boundaries[n_bins] - lo).max(f64::MIN_POSITIVE);
+            let mut stepped = Vec::with_capacity(n_bins * 2);
+            for b in 0..n_bins {
+                #[expect(clippy::cast_precision_loss, reason = "discrete bin index")]
+                let frac = if n_bins == 1 {
+                    0.5
+                } else {
+                    b as f64 / (n_bins - 1) as f64
+                };
+                let rgb = self.gradient.at(frac)?.as_rgb();
+                let o0 = ((boundaries[b] - lo) / span).clamp(0.0, 1.0);
+                let o1 = ((boundaries[b + 1] - lo) / span).clamp(0.0, 1.0);
+                stepped.push(GradientStop::new(o0, rgb));
+                stepped.push(GradientStop::new(o1, rgb));
+            }
+            return Ok(stepped);
         } else {
             for stop in self.stops() {
                 push(stop.backend_stop())?;
             }
+            if dense_samples > 0 {
+                for i in 1..dense_samples {
+                    #[expect(clippy::cast_precision_loss, reason = "small fixed stop count")]
+                    let t = i as f64 / dense_samples as f64;
+                    let rgb = self.gradient.at(t)?.as_rgb();
+                    push(GradientStop::new(t, rgb))?;
+                }
+            }
             for &value in observed {
-                let offset = normalized_fraction(domain, value)?;
-                push(GradientStop::new(offset, self.color(value)?.as_rgb()))?;
+                match self.normalization.normalize(domain, Some(value))? {
+                    NormalizedSample::Fraction(offset) => {
+                        let color = self.color(value)?;
+                        push(GradientStop::new(offset, color.as_rgb()))?;
+                    }
+                    NormalizedSample::Under
+                    | NormalizedSample::Over
+                    | NormalizedSample::Missing => {
+                        // Out-of-domain under/over values keep their own explicit extreme color
+                        // without colliding with the in-domain [0, 1] endpoint stop.
+                    }
+                }
             }
         }
         crate::data::source::sort_source_by(&mut candidates, |left, right| left.0.cmp(&right.0))?;

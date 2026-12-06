@@ -16,7 +16,9 @@ use crate::elements::path::{
 };
 use crate::layers::GuideRangeEffect;
 use crate::layout::{Anchor, InkExtent, Rect};
-use crate::scales::{ColorChannel, ContinuousColorScale, SizeScale, WidthScale};
+use crate::scales::{
+    ColorChannel, ComponentColorScale, ContinuousColorScale, SizeScale, WidthScale,
+};
 use crate::style::{
     ArrowStyle, BlendMode, FillRule, Isolation, LineCap, Paint, PathEffect, PointShape, Stroke,
     StyleOverride,
@@ -166,6 +168,23 @@ pub enum PixelData {
         /// Resampling filter.
         sampling: ImageSampling,
     },
+    /// Ordered `[height, width]` row-major scientific component grids mapped through [`ComponentColorScale`] (`22a`).
+    Components {
+        /// Grid column count (`>= 1`).
+        width: usize,
+        /// Grid row count (`>= 1`).
+        height: usize,
+        /// Ordered component grids (`components.len() == scale.arity()`), each `height * width` values.
+        components: Vec<Vec<Option<f64>>>,
+        /// Bivariate lookup table or multivariate scale combination.
+        scale: ComponentColorScale,
+        /// Optional explicit extent `(x_min, x_max, y_min, y_max)`; default half-integer cell edges.
+        extent: Option<(f64, f64, f64, f64)>,
+        /// Row-0 origin (`Upper` default).
+        origin: ImageOrigin,
+        /// Resampling filter.
+        sampling: ImageSampling,
+    },
 }
 
 impl PixelData {
@@ -239,6 +258,69 @@ impl PixelData {
         })
     }
 
+    /// Construct a multi-component scientific pixel grid from `(height, width, row_major_values)` tuples (`22a`).
+    ///
+    /// Rejects mismatched or transposed component shapes (e.g. `[2, 3]` vs `[3, 2]`),
+    /// reporting the component role index and both 2D shapes.
+    pub fn components(
+        grids: impl IntoIterator<Item = (usize, usize, Vec<Option<f64>>)>,
+        scale: ComponentColorScale,
+    ) -> Result<Self> {
+        let items: Vec<(usize, usize, Vec<Option<f64>>)> = grids.into_iter().collect();
+        if items.len() != scale.arity() {
+            return Err(Error::Data(
+                format!(
+                    "PixelData::components expected {} grids matching scale arity; got {}",
+                    scale.arity(),
+                    items.len()
+                )
+                .into(),
+            ));
+        }
+        let (height, width, _) = items[0];
+        if height == 0 || width == 0 {
+            return Err(Error::Data(
+                format!(
+                    "PixelData::components grid dimensions must be positive; got [{height}, {width}]"
+                )
+                .into(),
+            ));
+        }
+        let expected = height
+            .checked_mul(width)
+            .ok_or_else(|| Error::Data("component pixel grid size overflow".into()))?;
+        let mut components = Vec::with_capacity(items.len());
+        for (idx, (h, w, vals)) in items.into_iter().enumerate() {
+            if h != height || w != width {
+                return Err(Error::Data(
+                    format!(
+                        "PixelData::components shape mismatch at component {idx}: got [{h}, {w}], expected [{height}, {width}] (transposed or mismatched grids are rejected)"
+                    )
+                    .into(),
+                ));
+            }
+            if vals.len() != expected {
+                return Err(Error::Data(
+                    format!(
+                        "PixelData::components component {idx} expected {expected} ([{height}, {width}]) values; got {}",
+                        vals.len()
+                    )
+                    .into(),
+                ));
+            }
+            components.push(vals);
+        }
+        Ok(Self::Components {
+            width,
+            height,
+            components,
+            scale,
+            extent: None,
+            origin: ImageOrigin::Upper,
+            sampling: ImageSampling::Nearest,
+        })
+    }
+
     /// Set explicit physical extent `(x_min, x_max, y_min, y_max)`.
     pub fn extent(mut self, x_min: f64, x_max: f64, y_min: f64, y_max: f64) -> Result<Self> {
         if ![x_min, x_max, y_min, y_max].iter().all(|v| v.is_finite())
@@ -253,7 +335,9 @@ impl PixelData {
             ));
         }
         match &mut self {
-            Self::Scalar { extent, .. } | Self::Rgba8 { extent, .. } => {
+            Self::Scalar { extent, .. }
+            | Self::Rgba8 { extent, .. }
+            | Self::Components { extent, .. } => {
                 *extent = Some((x_min, x_max, y_min, y_max));
             }
         }
@@ -264,7 +348,9 @@ impl PixelData {
     #[must_use]
     pub const fn origin(mut self, origin: ImageOrigin) -> Self {
         match &mut self {
-            Self::Scalar { origin: o, .. } | Self::Rgba8 { origin: o, .. } => *o = origin,
+            Self::Scalar { origin: o, .. }
+            | Self::Rgba8 { origin: o, .. }
+            | Self::Components { origin: o, .. } => *o = origin,
         }
         self
     }
@@ -273,12 +359,14 @@ impl PixelData {
     #[must_use]
     pub const fn sampling(mut self, sampling: ImageSampling) -> Self {
         match &mut self {
-            Self::Scalar { sampling: s, .. } | Self::Rgba8 { sampling: s, .. } => *s = sampling,
+            Self::Scalar { sampling: s, .. }
+            | Self::Rgba8 { sampling: s, .. }
+            | Self::Components { sampling: s, .. } => *s = sampling,
         }
         self
     }
 
-    /// Set scalar color scale (rejects `Rgba8` since direct RGBA never trains/uses a scalar scale).
+    /// Set scalar color scale (rejects `Rgba8` and `Components`).
     pub fn color_scale(mut self, scale: ContinuousColorScale) -> Result<Self> {
         match &mut self {
             Self::Scalar { color_scale, .. } => {
@@ -289,31 +377,39 @@ impl PixelData {
                 "RGBA8 PixelData uses literal colors and does not accept a scalar color scale"
                     .into(),
             )),
+            Self::Components { .. } => Err(Error::Data(
+                "component PixelData owns a ComponentColorScale and does not accept a scalar color scale"
+                    .into(),
+            )),
         }
     }
 
-    /// Set scalar interpolation stage (`Rgba` or `Values`; rejects `Rgba8`).
+    /// Set scalar interpolation stage (`Rgba` or `Values`; rejects `Rgba8` and `Components`).
     pub fn interpolation_stage(mut self, stage: InterpolationStage) -> Result<Self> {
         match &mut self {
             Self::Scalar { stage: s, .. } => {
                 *s = stage;
                 Ok(self)
             }
-            Self::Rgba8 { .. } => Err(Error::Data(
+            Self::Rgba8 { .. } | Self::Components { .. } => Err(Error::Data(
                 "interpolation_stage applies only to scalar PixelData".into(),
             )),
         }
     }
 
-    /// Set missing-value display color on scalar grids.
+    /// Set missing-value display color on scalar grids (or `ComponentColorScale::missing` on component grids).
     pub fn missing_color(mut self, color: Color) -> Result<Self> {
         match &mut self {
             Self::Scalar { missing_color, .. } => {
                 *missing_color = color;
                 Ok(self)
             }
+            Self::Components { scale, .. } => {
+                *scale = scale.clone().missing(Some(color));
+                Ok(self)
+            }
             Self::Rgba8 { .. } => Err(Error::Data(
-                "missing_color applies only to scalar PixelData".into(),
+                "missing_color applies only to scalar or component PixelData".into(),
             )),
         }
     }
@@ -322,9 +418,9 @@ impl PixelData {
     #[must_use]
     pub const fn dimensions(&self) -> (usize, usize) {
         match *self {
-            Self::Scalar { width, height, .. } | Self::Rgba8 { width, height, .. } => {
-                (width, height)
-            }
+            Self::Scalar { width, height, .. }
+            | Self::Rgba8 { width, height, .. }
+            | Self::Components { width, height, .. } => (width, height),
         }
     }
 
@@ -338,6 +434,9 @@ impl PixelData {
                 extent: Some(e), ..
             }
             | Self::Rgba8 {
+                extent: Some(e), ..
+            }
+            | Self::Components {
                 extent: Some(e), ..
             } => e,
             _ => {
@@ -358,7 +457,9 @@ impl PixelData {
     #[must_use]
     pub const fn image_rendering(&self) -> ImageRendering {
         let s = match *self {
-            Self::Scalar { sampling, .. } | Self::Rgba8 { sampling, .. } => sampling,
+            Self::Scalar { sampling, .. }
+            | Self::Rgba8 { sampling, .. }
+            | Self::Components { sampling, .. } => sampling,
         };
         match s {
             ImageSampling::Nearest => ImageRendering::CrispEdges,
@@ -406,15 +507,23 @@ impl PixelData {
                 missing_color,
                 ..
             } => {
+                let selection = if let Some(sel) = color_scale.as_ref() {
+                    sel.resolved_in(theme.color_scales())?
+                } else {
+                    crate::theme::ContinuousColorScale::sequential(
+                        Some(theme.color_scales().get_sequential().clone()),
+                        None,
+                    )?
+                };
+                for &v in values.iter().flatten() {
+                    if v.is_finite() {
+                        selection.get_normalization().validate_input(v)?;
+                    }
+                }
                 let (lo, hi) = scalar_domain(values, color_scale.as_ref());
-                let span = (hi - lo).abs();
-                let map_val = |v: f64| -> [u8; 4] {
-                    let t = if span <= 1e-18 {
-                        0.5
-                    } else {
-                        ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
-                    };
-                    let color = sample_continuous_color(color_scale.as_ref(), theme, t);
+                let resolved_scale =
+                    crate::theme::ContinuousColors::selected((lo, hi), &selection)?;
+                let color_to_bytes = |color: Color| -> [u8; 4] {
                     #[expect(
                         clippy::cast_possible_truncation,
                         clippy::cast_sign_loss,
@@ -423,19 +532,7 @@ impl PixelData {
                     let a = (color.get_alpha() * 255.0).round().clamp(0.0, 255.0) as u8;
                     [color.red(), color.green(), color.blue(), a]
                 };
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "alpha in [0, 1]"
-                )]
-                let miss = [
-                    missing_color.red(),
-                    missing_color.green(),
-                    missing_color.blue(),
-                    (missing_color.get_alpha() * 255.0)
-                        .round()
-                        .clamp(0.0, 255.0) as u8,
-                ];
+                let miss = color_to_bytes(resolved_scale.missing_color().unwrap_or(*missing_color));
                 // When filtering values *before* colormapping (`stage == Values` + `Bilinear`),
                 // upsample scalar field cleanly so the color scale evaluates interpolated scalars
                 // rather than blending already-colormapped RGB texels.
@@ -460,7 +557,9 @@ impl PixelData {
                         for col in 0..*width {
                             let idx = src_row * width + col;
                             let px = match values[idx] {
-                                Some(v) if v.is_finite() => map_val(v),
+                                Some(v) if v.is_finite() => {
+                                    color_to_bytes(resolved_scale.color_rgba(Some(v))?)
+                                }
                                 _ => miss,
                             };
                             let d = (row * width + col) * 4;
@@ -476,7 +575,7 @@ impl PixelData {
                             let fx = ((col as f64 + 0.5) / factor as f64) - 0.5;
                             let px = match bilinear_scalar(*width, *height, values, *origin, fx, fy)
                             {
-                                Some(v) => map_val(v),
+                                Some(v) => color_to_bytes(resolved_scale.color_rgba(Some(v))?),
                                 None => miss,
                             };
                             let d = (row * ow + col) * 4;
@@ -485,6 +584,42 @@ impl PixelData {
                     }
                 }
                 (ow, oh, out)
+            }
+            Self::Components {
+                width,
+                height,
+                components,
+                scale,
+                origin,
+                ..
+            } => {
+                let slices: Vec<&[Option<f64>]> = components.iter().map(Vec::as_slice).collect();
+                let domains = scale.train_domains(&slices)?;
+                let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
+                let mut out = vec![0_u8; width * height * 4];
+                let mut tuple = vec![None; components.len()];
+                for row in 0..*height {
+                    let src_row = match origin {
+                        ImageOrigin::Upper => row,
+                        ImageOrigin::Lower => height - 1 - row,
+                    };
+                    for col in 0..*width {
+                        let idx = src_row * width + col;
+                        for (k, grid) in components.iter().enumerate() {
+                            tuple[k] = grid[idx];
+                        }
+                        let c = resolved.color(&tuple)?;
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "float alpha in [0, 1] quantized once at RGBA8 device boundary"
+                        )]
+                        let a = (c.get_alpha() * 255.0).round().clamp(0.0, 255.0) as u8;
+                        let d = (row * width + col) * 4;
+                        out[d..d + 4].copy_from_slice(&[c.red(), c.green(), c.blue(), a]);
+                    }
+                }
+                (*width, *height, out)
             }
         };
         let mut png_bytes = Vec::new();
@@ -506,6 +641,10 @@ impl PixelData {
         ImageAsset::from_png_bytes(&png_bytes)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "canonical bit-level equality across Scalar, Rgba8, and Components pixel grids"
+    )]
     fn content_eq(&self, other: &Self) -> bool {
         match (self, other) {
             (
@@ -599,6 +738,54 @@ impl PixelData {
                     && o1 == o2
                     && sm1 == sm2
             }
+            (
+                Self::Components {
+                    width: w1,
+                    height: h1,
+                    components: c1,
+                    scale: s1,
+                    extent: e1,
+                    origin: o1,
+                    sampling: sm1,
+                },
+                Self::Components {
+                    width: w2,
+                    height: h2,
+                    components: c2,
+                    scale: s2,
+                    extent: e2,
+                    origin: o2,
+                    sampling: sm2,
+                },
+            ) => {
+                w1 == w2
+                    && h1 == h2
+                    && s1 == s2
+                    && c1.len() == c2.len()
+                    && c1.iter().zip(c2.iter()).all(|(a, b)| {
+                        a.len() == b.len()
+                            && a.iter()
+                                .zip(b.iter())
+                                .all(|(x, y)| x.map(canon_bits) == y.map(canon_bits))
+                    })
+                    && e1.map(|t| {
+                        [
+                            canon_bits(t.0),
+                            canon_bits(t.1),
+                            canon_bits(t.2),
+                            canon_bits(t.3),
+                        ]
+                    }) == e2.map(|t| {
+                        [
+                            canon_bits(t.0),
+                            canon_bits(t.1),
+                            canon_bits(t.2),
+                            canon_bits(t.3),
+                        ]
+                    })
+                    && o1 == o2
+                    && sm1 == sm2
+            }
             _ => false,
         }
     }
@@ -621,33 +808,6 @@ fn scalar_domain(values: &[Option<f64>], scale: Option<&ContinuousColorScale>) -
     } else {
         (0.0, 1.0)
     }
-}
-
-fn sample_continuous_color(
-    scale: Option<&ContinuousColorScale>,
-    theme: &crate::theme::ResolvedTheme,
-    t: f64,
-) -> Color {
-    let t = t.clamp(0.0, 1.0);
-    let default_scale = crate::theme::ContinuousColorScale::sequential(
-        Some(theme.color_scales().get_sequential().clone()),
-        None,
-    )
-    .ok();
-    if let Some(sel) = scale.or(default_scale.as_ref()) {
-        if let Ok(colors) = crate::theme::ContinuousColors::selected((0.0, 1.0), sel) {
-            if let Ok(rgb) = colors.color(t) {
-                return rgb.into();
-            }
-        }
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "clamped byte"
-    )]
-    let b = (t * 255.0).round() as u8;
-    Color::rgb(b, b, b)
 }
 
 #[expect(

@@ -212,6 +212,66 @@ impl InputRoots {
         scalar.category(role)
     }
 
+    /// Resolve a numeric column strictly against `self.source` when passed a string column name,
+    /// or snapshot an explicit numeric sequence/Series/ndarray/`NumericValues`.
+    pub(crate) fn resolve_numeric_strict(
+        &self,
+        value: &Bound<'_, PyAny>,
+        fallback_name: &str,
+        role: &'static str,
+    ) -> PyResult<NumericValues> {
+        let py = value.py();
+        let (target, col_label) = if let Ok(col_name) = value.extract::<&str>() {
+            let Some(src) = self.source.as_ref() else {
+                return Err(crate::data_error(format!(
+                    "{role}: column name {col_name:?} cannot be resolved because the plot has no bound data table"
+                )));
+            };
+            let col = src.bind(py).get_item(col_name).map_err(|_| {
+                crate::data_error(format!(
+                    "{role}: column {col_name:?} was not found in the plot's bound data table"
+                ))
+            })?;
+            (col, col_name.to_owned())
+        } else {
+            (value.clone(), fallback_name.to_owned())
+        };
+        if let Ok(nv) = target.extract::<PyRef<'_, crate::values::data::PyNumericValues>>() {
+            return Ok(nv.native.clone());
+        }
+        if target.is_instance_of::<PyList>() || target.is_instance_of::<PyTuple>() {
+            let vals = entries(&target, role)?
+                .into_iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    if entry.is_none() {
+                        return Ok(None);
+                    }
+                    if entry.is_instance_of::<PyBool>()
+                        || !(entry.is_instance_of::<PyInt>() || entry.is_instance_of::<PyFloat>())
+                    {
+                        return Err(PyTypeError::new_err(format!(
+                            "{role}[{index}] must be int, float, or None; bool is not numeric"
+                        )));
+                    }
+                    entry.extract::<f64>().map(Some)
+                })
+                .collect::<PyResult<Vec<_>>>()?;
+            return Ok(NumericValues::nullable(col_label, vals));
+        }
+        let mut staged = self.stage(py)?;
+        let mut aliases = Vec::new();
+        let scalar = columns::Scalar::prepare(
+            None,
+            &target,
+            array::Role::Numeric,
+            role,
+            &mut staged,
+            &mut aliases,
+        )?;
+        scalar.numeric(role)
+    }
+
     fn capture_source(&mut self) -> DataSourceRef {
         self.source_ref
             .get_or_insert_with(DataSourceRef::capture)

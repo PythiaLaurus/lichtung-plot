@@ -108,7 +108,7 @@ fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) {
     }
 }
 
-fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) {
+fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) -> Result<()> {
     let payload = &description.payload;
     authored(
         fields,
@@ -162,6 +162,11 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) {
         fields.insert("categorical_color_scale", value.encode());
     }
     if let Some(value) = &payload.continuous_color_scale {
+        if !value.is_portable() {
+            return Err(crate::Error::Data(
+                "continuous_color_scale.normalization uses a non-portable callback function and cannot be exported to a style recipe".into(),
+            ));
+        }
         fields.insert("continuous_color_scale", value.encode());
     }
     if let Some(value) = &description.significance_mark_style {
@@ -179,6 +184,7 @@ fn capture_basic(description: &PlotDescription, fields: &mut InlineTable) {
     if let Some(color) = description.beeswarm_fixed_color() {
         fields.insert("fixed_color", color.encode());
     }
+    Ok(())
 }
 
 fn alpha_capability(target: AlphaTarget) -> Capability {
@@ -505,7 +511,7 @@ impl PlotDescription {
             fields.insert("theme", theme.encode());
         }
         capture_prose(self, &mut fields);
-        capture_basic(self, &mut fields);
+        capture_basic(self, &mut fields)?;
         numbers::capture(self, &mut fields)?;
         layers::capture(self, &mut fields);
         capture_alpha(self.kind(), &self.payload.alpha, &mut fields)?;

@@ -2800,49 +2800,74 @@ owner_api! {
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "supports fixed, numeric, categories, literal colors, or multi-component ColorChannel"
+    )]
+    #[pyo3(signature = (fixed=None, numeric=None, categories=None, colors=None, components=None, scale=None, unit=None, units=None, name="Color"))]
     fn point_color(
         slf: &Bound<'_, Self>,
         fixed: Option<PyRef<'_, PyColor>>,
         numeric: Option<&Bound<'_, PyAny>>,
         categories: Option<&Bound<'_, PyAny>>,
         colors: Option<Vec<PyRef<'_, PyColor>>>,
+        components: Option<&Bound<'_, PyAny>>,
+        scale: Option<PyRef<'_, crate::values::color_scales::PyComponentColorScale>>,
         unit: Option<String>,
+        units: Option<Vec<Option<String>>>,
         name: &str,
     ) -> PyResult<()> {
         let count = usize::from(fixed.is_some())
             + usize::from(numeric.is_some())
             + usize::from(categories.is_some())
-            + usize::from(colors.is_some());
+            + usize::from(colors.is_some())
+            + usize::from(components.is_some());
         if count != 1 {
             return Err(PyTypeError::new_err(
-                "point_color requires exactly one of fixed color, numeric=, categories=, or colors=",
+                "point_color requires exactly one of fixed color, numeric=, categories=, colors=, or components=",
             ));
         }
         let channel = if let Some(c) = fixed {
             core::scales::ColorChannel::fixed(c.native)
         } else if let Some(cols) = colors {
             core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect())
+        } else if let Some(comps) = components {
+            let Some(sc) = scale else {
+                return Err(PyTypeError::new_err(
+                    "point_color(components=...) requires scale=ComponentColorScale",
+                ));
+            };
+            if comps.is_instance_of::<pyo3::types::PyString>() {
+                return Err(PyTypeError::new_err(
+                    "point_color components must be a tuple/sequence of column names or numeric vectors, not str",
+                ));
+            }
+            let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+            let mut cols = Vec::new();
+            for (idx, item) in comps.try_iter()?.enumerate() {
+                let item = item?;
+                let fallback = format!("component_{idx}");
+                cols.push(input_roots.resolve_numeric_strict(&item, &fallback, "point_color")?);
+            }
+            let mut ch = core::scales::ColorChannel::components(cols, sc.native.clone())
+                .map_err(crate::native_error)?;
+            if let Some(u) = units {
+                ch = ch.component_units(u).map_err(crate::native_error)?;
+            }
+            ch
         } else if let Some(num) = numeric {
-            let raw = callbacks::sequence_with_messages::<Option<f64>>(
-                num,
-                "point_color numeric values must not be str",
-                "point_color numeric values must be a sequence of floats",
-            )?;
-            let mut ch = core::scales::ColorChannel::numeric(core::NumericValues::nullable(name, raw));
+            let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+            let nv = input_roots.resolve_numeric_strict(num, name, "point_color")?;
+            let mut ch = core::scales::ColorChannel::numeric(nv);
             if let Some(u) = unit {
                 ch = ch.unit(u);
             }
             ch
         } else {
             let cats = categories.expect("categories present");
-            let raw = callbacks::sequence_with_messages::<Option<String>>(
-                cats,
-                "point_color categories must not be str",
-                "point_color categories must be a sequence of str",
-            )?;
-            core::scales::ColorChannel::categorical(
-                core::CategoryValues::nullable(name, raw).map_err(crate::native_error)?,
-            )
+            let input_roots = slf.try_borrow()?.inputs.clone_ref(slf.py());
+            let cv = input_roots.resolve_category_strict(cats, "point_color")?;
+            core::scales::ColorChannel::categorical(cv)
         };
         Self::update(slf, |native| match native {
             NativePlot::Scatter(config) => {

@@ -215,6 +215,67 @@ impl PyColor {
         })
     }
 
+    #[staticmethod]
+    fn named(spec: &str) -> PyResult<Self> {
+        Ok(Self {
+            native: core::Color::named(spec).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (space, components, *, alpha = 1.0, gamut = "reduce_chroma"))]
+    fn from_components(
+        space: &str,
+        components: [f64; 3],
+        #[pyo3(from_py_with = crate::input::alpha_number)] alpha: f64,
+        gamut: &str,
+    ) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let gp = core::scales::GamutPolicy::parse(gamut).map_err(native_error)?;
+        Ok(Self {
+            native: core::Color::from_components(sp, components, alpha, gp)
+                .map_err(native_error)?,
+        })
+    }
+
+    fn components(&self, space: &str) -> PyResult<(f64, f64, f64)> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let [a, b, c] = self.native.components(sp).map_err(native_error)?;
+        Ok((a, b, c))
+    }
+
+    #[pyo3(signature = (other, t, *, space = "oklab", hue_direction = "shorter", gamut = "reduce_chroma"))]
+    fn mix(
+        &self,
+        other: &PyColor,
+        t: f64,
+        space: &str,
+        hue_direction: &str,
+        gamut: &str,
+    ) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let hd = core::scales::HueDirection::parse(hue_direction).map_err(native_error)?;
+        let gp = core::scales::GamutPolicy::parse(gamut).map_err(native_error)?;
+        Ok(Self {
+            native: self
+                .native
+                .mix_with(other.native, t, sp, hd, gp)
+                .map_err(native_error)?,
+        })
+    }
+
+    fn desaturate(&self, proportion: f64) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.desaturate(proportion).map_err(native_error)?,
+        })
+    }
+
+    fn saturate(&self, factor: f64) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.saturate(factor).map_err(native_error)?,
+        })
+    }
+
     #[getter]
     fn red(&self) -> u8 {
         self.native.red()
@@ -299,6 +360,62 @@ impl PyOpaqueColor {
     fn hex(value: &str) -> PyResult<Self> {
         Ok(Self {
             native: core::style::OpaqueColor::hex(value).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    fn named(spec: &str) -> PyResult<Self> {
+        Ok(Self {
+            native: core::style::OpaqueColor::named(spec).map_err(native_error)?,
+        })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (space, components, *, gamut = "reduce_chroma"))]
+    fn from_components(space: &str, components: [f64; 3], gamut: &str) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let gp = core::scales::GamutPolicy::parse(gamut).map_err(native_error)?;
+        Ok(Self {
+            native: core::style::OpaqueColor::from_components(sp, components, gp)
+                .map_err(native_error)?,
+        })
+    }
+
+    fn components(&self, space: &str) -> PyResult<(f64, f64, f64)> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let [a, b, c] = self.native.components(sp).map_err(native_error)?;
+        Ok((a, b, c))
+    }
+
+    #[pyo3(signature = (other, t, *, space = "oklab", hue_direction = "shorter", gamut = "reduce_chroma"))]
+    fn mix(
+        &self,
+        other: &PyOpaqueColor,
+        t: f64,
+        space: &str,
+        hue_direction: &str,
+        gamut: &str,
+    ) -> PyResult<Self> {
+        let sp = core::scales::ColorSpace::parse(space).map_err(native_error)?;
+        let hd = core::scales::HueDirection::parse(hue_direction).map_err(native_error)?;
+        let gp = core::scales::GamutPolicy::parse(gamut).map_err(native_error)?;
+        Ok(Self {
+            native: self
+                .native
+                .mix_with(other.native, t, sp, hd, gp)
+                .map_err(native_error)?,
+        })
+    }
+
+    fn desaturate(&self, proportion: f64) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.desaturate(proportion).map_err(native_error)?,
+        })
+    }
+
+    fn saturate(&self, factor: f64) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.saturate(factor).map_err(native_error)?,
         })
     }
 

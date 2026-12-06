@@ -4,7 +4,13 @@ from __future__ import annotations as _annotations
 
 from dataclasses import dataclass as _dataclass
 from enum import Enum as _Enum
-from typing import TYPE_CHECKING as _TYPE_CHECKING, Literal as _Literal, cast as _cast, TypeVar as _TypeVar
+from typing import (
+    TYPE_CHECKING as _TYPE_CHECKING,
+    Literal as _Literal,
+    TypeAlias as _TypeAlias,
+    TypeVar as _TypeVar,
+    cast as _cast,
+)
 
 from .data import _UNSET, Bounds as _Bounds, KeyColumns as _KeyColumns, RawKey as _RawKey
 from ._native import _AlphaEncoding, AlphaMapping, AlphaValues
@@ -14,15 +20,36 @@ from ._native import (
     CategoricalColorScale,
     ColorChannel,
     ColorDomain,
+    ColorExtremes,
     ColorStop,
+    ComponentColorScale,
     ContinuousColorScale,
     DivergingGradient,
+    Normalization,
     QualitativePalette,
     ScaleRef,
     SequentialGradient,
     SizeScale,
     WidthScale,
 )
+
+ColorSpaceValue: _TypeAlias = _Literal[
+    "srgb",
+    "srgb_linear",
+    "hsl",
+    "hsv",
+    "hsluv",
+    "oklab",
+    "oklch",
+    "cielab",
+    "cielch",
+    "display_p3",
+]
+HueDirectionValue: _TypeAlias = _Literal["shorter", "longer", "increasing", "decreasing"]
+GamutPolicyValue: _TypeAlias = _Literal["reduce_chroma", "clip_rgb", "error"]
+TableSamplingValue: _TypeAlias = _Literal["cells", "bilinear"]
+TableShapeValue: _TypeAlias = _Literal["square", "circle"]
+ColorCombinationValue: _TypeAlias = _Literal["srgb_add", "srgb_sub"]
 
 
 class ScaleChannel(_Enum):
@@ -155,14 +182,23 @@ __all__ = [
     "CategoricalColorMap",
     "CategoricalColorScale",
     "ColorChannel",
+    "ColorCombinationValue",
     "ColorDomain",
+    "ColorExtremes",
+    "ColorSpaceValue",
     "ColorStop",
+    "ComponentColorScale",
     "ContinuousColorScale",
     "DivergingGradient",
+    "GamutPolicyValue",
+    "HueDirectionValue",
+    "Normalization",
     "QualitativePalette",
     "ScaleChannel",
     "ScaleRef",
     "SequentialGradient",
     "SizeScale",
+    "TableSamplingValue",
+    "TableShapeValue",
     "WidthScale",
 ]
