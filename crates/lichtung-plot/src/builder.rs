@@ -465,7 +465,7 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
 pub(crate) mod data_access;
 mod description;
 pub(crate) mod recipe;
-pub(crate) use description::PlotDescription;
+pub(crate) use description::{AddedLayerEntry, PlotDescription};
 
 #[derive(Clone, Default)]
 struct CategoryOrders {
@@ -937,7 +937,8 @@ impl<K: crate::kind::ExactFamily> Plot<K> {
     /// Convert this exact-family plot into a [`crate::Drawing`] while retaining its
     /// actual primary scientific layer and all configuration (`01`).
     #[must_use]
-    pub fn into_drawing(self) -> Plot<crate::kind::Drawing> {
+    pub fn into_drawing(mut self) -> Plot<crate::kind::Drawing> {
+        self.description.payload_mut().drawing_editable = true;
         Plot {
             description: self.description,
             marker: PhantomData,

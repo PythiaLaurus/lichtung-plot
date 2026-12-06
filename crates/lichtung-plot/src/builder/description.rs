@@ -18,17 +18,17 @@ pub(crate) struct AddedLayerEntry {
 #[derive(Clone)]
 pub(crate) struct PlotDescription {
     pub(crate) identity: crate::data::InstanceId,
-    pub(super) kind: PlotKind,
+    pub(crate) kind: PlotKind,
     pub(super) root_size: crate::layout::RootRequest,
     pub(super) title: crate::Text,
     pub(super) subtitle: crate::Text,
-    pub(super) significance_mark_style: Option<crate::elements::SignificanceMarkStyle>,
+    pub(crate) significance_mark_style: Option<crate::elements::SignificanceMarkStyle>,
     pub(super) legend_composition: crate::guides::LegendComposition,
-    pub(super) raw_overlay: RawOverlay,
-    pub(super) regression_band: RegressionBand,
+    pub(crate) raw_overlay: RawOverlay,
+    pub(crate) regression_band: RegressionBand,
     pub(super) line_path_style: LinePathStyle,
-    pub(super) interaction_connectors: Option<bool>,
-    pub(super) payload: Arc<SharedPayload>,
+    pub(crate) interaction_connectors: Option<bool>,
+    pub(crate) payload: Arc<SharedPayload>,
 }
 
 #[derive(Clone)]
@@ -36,20 +36,20 @@ pub(crate) struct PlotDescription {
     clippy::struct_excessive_bools,
     reason = "independent authored chart switches"
 )]
-pub(super) struct SharedPayload {
-    pub(super) input: Arc<PlotInput>,
+pub(crate) struct SharedPayload {
+    pub(crate) input: Arc<PlotInput>,
     pub(super) binding_revisions:
         std::collections::HashMap<crate::data::DataRole, crate::data::InstanceId>,
-    pub(super) domain_revisions:
+    pub(crate) domain_revisions:
         std::collections::HashMap<crate::data::DomainSlot, crate::data::InstanceId>,
-    pub(super) alpha: crate::alpha::AlphaInputs,
+    pub(crate) alpha: crate::alpha::AlphaInputs,
     pub(super) alpha_label_formats: [Option<Arc<NumericFormat>>; 3],
     pub(super) matrix_tick_formats:
         std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
-    pub(super) source_rows: Option<SourceRows>,
-    pub(super) series: Option<CategoryValues>,
-    pub(super) hue: Option<CategoryValues>,
-    pub(super) group: Option<CategoryValues>,
+    pub(crate) source_rows: Option<SourceRows>,
+    pub(crate) series: Option<CategoryValues>,
+    pub(crate) hue: Option<CategoryValues>,
+    pub(crate) group: Option<CategoryValues>,
     pub(super) caption: crate::Text,
     pub(super) x_label: crate::Text,
     pub(super) y_label: crate::Text,
@@ -58,43 +58,43 @@ pub(super) struct SharedPayload {
     pub(super) text_layouts: crate::text::roles::TextRoles,
     pub(super) theme: Option<Arc<Theme>>,
     pub(super) default_theme: Option<Arc<Theme>>,
-    pub(super) significance: Vec<crate::significance::SignificanceAnnotation>,
+    pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
     pub(super) bar_spacing: BarSpacing,
     pub(super) histogram_bins: HistogramBins,
     pub(super) histogram_stat: Option<HistogramStat>,
-    pub(super) histogram_composite: Arc<HistogramComposite>,
-    pub(super) qq_line: QqLine,
-    pub(super) point_outline_visible: bool,
+    pub(crate) histogram_composite: Arc<HistogramComposite>,
+    pub(crate) qq_line: QqLine,
+    pub(crate) point_outline_visible: bool,
     pub(super) legend_policy: LegendPolicy,
     pub(super) color_label: crate::Text,
     pub(super) raincloud_hue_label: crate::Text,
     pub(super) color_label_format: Option<Arc<NumericFormat>>,
     pub(super) continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
     pub(super) heatmap_layout: HeatmapLayout,
-    pub(super) heatmap_annotations: bool,
+    pub(crate) heatmap_annotations: bool,
     pub(super) cell_value_format: Option<Arc<NumericFormat>>,
-    pub(super) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
+    pub(crate) heatmap_null_row_annotations: Vec<HeatmapNullRowAnnotation>,
     pub(super) highlight_cells: Option<BooleanValues>,
-    pub(super) estimate_labels: bool,
+    pub(crate) estimate_labels: bool,
     pub(super) estimate_label_format: Option<Arc<NumericFormat>>,
     pub(super) category_orders: CategoryOrders,
     pub(super) color_by_sign: bool,
-    pub(super) zero_line: bool,
-    pub(super) line_band: Option<Bounds>,
-    pub(super) estimate_status: Option<crate::data::EstimateStatusBinding>,
-    pub(super) markers_visible: bool,
-    pub(super) coefficient_reference_line: Option<f64>,
+    pub(crate) zero_line: bool,
+    pub(crate) line_band: Option<Bounds>,
+    pub(crate) estimate_status: Option<crate::data::EstimateStatusBinding>,
+    pub(crate) markers_visible: bool,
+    pub(crate) coefficient_reference_line: Option<f64>,
     pub(super) aspect: crate::coordinates::Aspect,
     pub(super) secondary_axes: Vec<crate::coordinates::SecondaryAxis>,
     pub(super) coordinates: crate::coordinates::Coordinates,
     pub(super) coordinate_grids: Vec<crate::coordinates::CoordinateGrid>,
     pub(super) floating_axes: Vec<crate::coordinates::FloatingAxis>,
-    pub(super) point_size: Option<(crate::NumericValues, crate::scales::SizeScale)>,
+    pub(crate) point_size: Option<(crate::NumericValues, crate::scales::SizeScale)>,
     pub(super) point_size_legend: bool,
     pub(super) point_size_label: crate::Text,
     pub(super) point_size_label_format: Option<Arc<NumericFormat>>,
-    pub(super) point_color: Option<crate::scales::ColorChannel>,
-    pub(super) line_width: Option<(crate::NumericValues, crate::scales::WidthScale)>,
+    pub(crate) point_color: Option<crate::scales::ColorChannel>,
+    pub(crate) line_width: Option<(crate::NumericValues, crate::scales::WidthScale)>,
     pub(super) line_width_legend: bool,
     pub(super) line_width_label: crate::Text,
     pub(super) line_width_label_format: Option<Arc<NumericFormat>>,
@@ -106,18 +106,29 @@ pub(super) struct SharedPayload {
     pub(super) facet: Option<FacetSpec>,
     pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
-    pub(super) waterfall_labels: Option<WaterfallLabels>,
+    pub(crate) waterfall_labels: Option<WaterfallLabels>,
     pub(super) total_format: Option<Arc<NumericFormat>>,
     pub(super) guides: Vec<GuideSpec>,
-    pub(super) point_layers: Vec<PointLayer>,
-    pub(super) bar_point_layers: Vec<BarPointLayer>,
+    pub(crate) point_layers: Vec<PointLayer>,
+    pub(crate) point_layer_slots: Vec<usize>,
+    pub(crate) bar_point_layers: Vec<BarPointLayer>,
+    pub(crate) bar_point_layer_slots: Vec<usize>,
     pub(super) panel_text_annotations: Vec<PlotTextAnnotation>,
-    pub(super) added_layers: Vec<AddedLayerEntry>,
-    pub(super) next_added_slot: usize,
+    pub(crate) added_layers: Vec<AddedLayerEntry>,
+    pub(crate) next_added_slot: usize,
+    pub(crate) primary_present: bool,
+    pub(crate) primary_visible: bool,
+    pub(crate) drawing_editable: bool,
+    pub(crate) primary_child_ids: crate::elements::model::PrimaryChildIds,
+    pub(crate) layer_draw_order: Vec<crate::elements::LayerSlot>,
+    pub(crate) element_overrides: std::collections::HashMap<
+        crate::elements::model::OverrideKey,
+        crate::elements::model::LocalEditRecord,
+    >,
     pub(super) drawing_axes: Vec<crate::coordinates::AxisRef>,
-    pub(super) point_shape_override: Option<crate::style::PointShape>,
-    pub(super) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
-    pub(super) primary_path_effects: Vec<crate::style::PathEffect>,
+    pub(crate) point_shape_override: Option<crate::style::PointShape>,
+    pub(crate) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
+    pub(crate) primary_path_effects: Vec<crate::style::PathEffect>,
 }
 
 impl PlotDescription {
@@ -125,6 +136,10 @@ impl PlotDescription {
         self.legend_composition
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "initializes every independent PlotDescription field to its explicit default"
+    )]
     pub(super) fn new(input: PlotInput, kind: PlotKind) -> Self {
         Self {
             identity: crate::data::InstanceId::new(),
@@ -207,10 +222,22 @@ impl PlotDescription {
                 total_format: None,
                 guides: Vec::new(),
                 point_layers: Vec::new(),
+                point_layer_slots: Vec::new(),
                 bar_point_layers: Vec::new(),
+                bar_point_layer_slots: Vec::new(),
                 panel_text_annotations: Vec::new(),
                 added_layers: Vec::new(),
                 next_added_slot: 0,
+                primary_present: kind != PlotKind::Drawing,
+                primary_visible: true,
+                drawing_editable: kind == PlotKind::Drawing,
+                primary_child_ids: crate::elements::model::PrimaryChildIds::seed_for_kind(kind),
+                layer_draw_order: if kind == PlotKind::Drawing {
+                    Vec::new()
+                } else {
+                    vec![crate::elements::LayerSlot::Primary]
+                },
+                element_overrides: std::collections::HashMap::new(),
                 drawing_axes: Vec::new(),
                 point_shape_override: None,
                 point_outline_stroke: crate::style::StyleOverride::Inherited,
@@ -219,7 +246,7 @@ impl PlotDescription {
         }
     }
 
-    pub(super) fn payload_mut(&mut self) -> &mut SharedPayload {
+    pub(crate) fn payload_mut(&mut self) -> &mut SharedPayload {
         Arc::make_mut(&mut self.payload)
     }
 
@@ -254,7 +281,68 @@ impl PlotDescription {
             .checked_add(1)
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
         payload.added_layers.push(AddedLayerEntry { slot, layer });
+        payload
+            .layer_draw_order
+            .push(crate::elements::LayerSlot::Added(slot));
         Ok(slot)
+    }
+
+    pub(crate) fn push_point_layer(&mut self, layer: PointLayer) {
+        let payload = self.payload_mut();
+        let slot = payload.next_added_slot;
+        payload.next_added_slot = slot.saturating_add(1);
+        payload.point_layers.push(layer);
+        payload.point_layer_slots.push(slot);
+        payload
+            .layer_draw_order
+            .push(crate::elements::LayerSlot::Added(slot));
+    }
+
+    pub(crate) fn push_bar_point_layer(&mut self, layer: BarPointLayer) {
+        let payload = self.payload_mut();
+        let slot = payload.next_added_slot;
+        payload.next_added_slot = slot.saturating_add(1);
+        payload.bar_point_layers.push(layer);
+        payload.bar_point_layer_slots.push(slot);
+        payload
+            .layer_draw_order
+            .push(crate::elements::LayerSlot::Added(slot));
+    }
+
+    pub(crate) fn primary_present_spec(&self) -> bool {
+        self.payload.primary_present
+    }
+
+    pub(crate) fn primary_visible_spec(&self) -> bool {
+        self.payload.primary_visible
+    }
+
+    pub(crate) fn layer_draw_order_spec(&self) -> &[crate::elements::LayerSlot] {
+        &self.payload.layer_draw_order
+    }
+
+    pub(crate) fn primary_child_ids_spec(&self) -> &crate::elements::model::PrimaryChildIds {
+        &self.payload.primary_child_ids
+    }
+
+    pub(crate) fn prune_source_row_overrides(&mut self, rows: &SourceRows) {
+        let valid: std::collections::HashSet<usize> = rows.as_slice().iter().copied().collect();
+        let primary_root = self.identity.clone();
+        let payload = self.payload_mut();
+        let primary_children: std::collections::HashSet<crate::data::InstanceId> =
+            payload.primary_child_ids.all_ids().collect();
+        payload.element_overrides.retain(|key, _| {
+            let is_primary_target =
+                key.instance == primary_root || primary_children.contains(&key.instance);
+            if !is_primary_target {
+                return true;
+            }
+            match &key.selection {
+                Some(crate::elements::ElementSelection::RowId(id)) => valid.contains(id),
+                Some(crate::elements::ElementSelection::RowSlot(_)) => false,
+                _ => true,
+            }
+        });
     }
 
     pub(crate) fn drawing_axes_spec(&self) -> &[crate::coordinates::AxisRef] {

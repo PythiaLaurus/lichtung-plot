@@ -426,6 +426,31 @@ impl Path2D {
         Self::default()
     }
 
+    /// Parse a canonical SVG `d` string emitted by the renderer back into a [`Path2D`] for exact picking.
+    #[must_use]
+    pub(crate) fn from_svg_d(d: &str, fill_rule: FillRule) -> Option<Self> {
+        let bez = kurbo::BezPath::from_svg(d).ok()?;
+        let mut commands = Vec::with_capacity(bez.elements().len());
+        for el in bez.elements() {
+            match *el {
+                kurbo::PathEl::MoveTo(p) => commands.push(PathCommand::MoveTo(p.x, p.y)),
+                kurbo::PathEl::LineTo(p) => commands.push(PathCommand::LineTo(p.x, p.y)),
+                kurbo::PathEl::QuadTo(c, p) => {
+                    commands.push(PathCommand::QuadTo(c.x, c.y, p.x, p.y));
+                }
+                kurbo::PathEl::CurveTo(c1, c2, p) => {
+                    commands.push(PathCommand::CubicTo(c1.x, c1.y, c2.x, c2.y, p.x, p.y));
+                }
+                kurbo::PathEl::ClosePath => commands.push(PathCommand::Close),
+            }
+        }
+        Some(Self {
+            commands,
+            fill_rule,
+            reference_area: None,
+        })
+    }
+
     /// Construct a polyline or closed polygon contour from finite `(x, y)` points.
     pub fn from_points(points: impl IntoIterator<Item = (f64, f64)>, closed: bool) -> Result<Self> {
         let mut path = Self::new();

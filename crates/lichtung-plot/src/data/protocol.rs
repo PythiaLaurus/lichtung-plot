@@ -16,6 +16,10 @@ use crate::{
 
 /// Select a fixed role, an explicitly named input, or an actual bound reference.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "DataSelector is a short-lived lookup selector passed into data readback methods"
+)]
 pub enum DataSelector {
     /// A fixed native role.
     Role(DataRole),

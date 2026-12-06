@@ -874,21 +874,33 @@ impl PlotRenderResult {
         source: &crate::builder::PlotDescription,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<DecorationMode, Error> {
-        self.marks
+        let annotations = self
+            .annotations
             .as_ref()
-            .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?
-            .draw(owner, source, backend)?;
+            .ok_or_else(|| Error::Render("selected annotation payload is missing".into()))?;
+        if let Some(authored) = &annotations.authored {
+            if !authored.before_primary.is_empty() {
+                crate::render::backend::with_paint(
+                    backend,
+                    owner,
+                    crate::layout::PaintRole::Annotation,
+                    None,
+                    |backend| authored.draw_before(backend),
+                )?;
+            }
+        }
+        if source.primary_present_spec() && source.primary_visible_spec() {
+            self.marks
+                .as_ref()
+                .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?
+                .draw(owner, source, backend)?;
+        }
         crate::render::backend::with_paint(
             backend,
             owner,
             crate::layout::PaintRole::Annotation,
             None,
-            |backend| {
-                self.annotations
-                    .as_ref()
-                    .ok_or_else(|| Error::Render("selected annotation payload is missing".into()))?
-                    .draw(backend)
-            },
+            |backend| annotations.draw_after(backend),
         )?;
         Ok(self.decoration_mode)
     }

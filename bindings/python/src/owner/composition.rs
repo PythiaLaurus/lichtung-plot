@@ -66,10 +66,11 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
         let (native, roots) = owner.try_borrow()?.snapshot(py)?;
-        let context=ErrorContext::new().with_panel(PanelPath::root()).with_element(
-            all_families!(call_configs,native.as_ref(),config => config.native.element_ref(lichtung_plot::elements::LayerSlot::Primary))
-                .map_err(crate::native_error)?
-        );
+        let mut context = ErrorContext::new().with_panel(PanelPath::root());
+        if let Ok(primary) = all_families!(call_configs,native.as_ref(),config => config.native.element_ref(lichtung_plot::elements::LayerSlot::Primary))
+        {
+            context = context.with_element(primary);
+        }
         let source = all_families!(call_configs,native.as_ref(),config => CompositionSource::from(&config.native));
         return Ok(Captured {
             input: Input::Native(source),

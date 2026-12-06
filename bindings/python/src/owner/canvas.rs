@@ -571,15 +571,24 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| Ok(canvas.theme(native)))
     }
 
-    #[pyo3(signature=(*, slot=None, panel=None))]
+    #[pyo3(signature=(*, slot=None, panel=None, parent=None, name=None, role=None, axis=None, side=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete ElementQuery keyword filters"
+    )]
     fn elements<'py>(
         &self,
         py: Python<'py>,
         slot: Option<&Bound<'_, PyAny>>,
         panel: Option<&values::data::access::PyPanelPath>,
+        parent: Option<&values::data::access::PyElementRef>,
+        name: Option<String>,
+        role: Option<&Bound<'_, PyAny>>,
+        axis: Option<&values::numeric::coords::PyAxisRef>,
+        side: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Bound<'py, PyTuple>> {
-        use values::data::access::{query, PyElementRef};
-        let query = query(slot, panel)?;
+        use values::{data::access::PyElementRef, object_model::extended_query};
+        let query = extended_query(slot, panel, parent, name, role, axis, side)?;
         let native = native_snapshot(self.native.as_ref())?;
         let references = native.elements(query).map_err(crate::native_error)?;
         PyTuple::new(
@@ -588,30 +597,122 @@ impl PyCanvasOwner {
         )
     }
 
-    #[pyo3(signature=(target=None, /, *, panel=None))]
+    #[pyo3(signature=(target=None, /, *, panel=None, parent=None, name=None, role=None, axis=None, side=None))]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete ElementQuery keyword filters"
+    )]
     fn element_ref(
         &self,
         target: Option<&Bound<'_, PyAny>>,
         panel: Option<&values::data::access::PyPanelPath>,
+        parent: Option<&values::data::access::PyElementRef>,
+        name: Option<String>,
+        role: Option<&Bound<'_, PyAny>>,
+        axis: Option<&values::numeric::coords::PyAxisRef>,
+        side: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<values::data::access::PyElementRef> {
-        use values::data::access::{query, PyElementRef};
-        let query = query(target, panel)?;
+        use values::{data::access::PyElementRef, object_model::extended_query};
+        let query = extended_query(target, panel, parent, name, role, axis, side)?;
         let native = native_snapshot(self.native.as_ref())?;
         Ok(PyElementRef {
             native: native.element_ref(query).map_err(crate::native_error)?,
         })
     }
 
-    fn read_element(
+    fn element_info(
         &self,
         reference: &values::data::access::PyElementRef,
-    ) -> PyResult<values::data::access::PyLayer> {
+    ) -> PyResult<values::object_model::PyElementInfo> {
         let native = native_snapshot(self.native.as_ref())?;
-        values::data::access::PyLayer::snapshot(
-            native
-                .read_element(&reference.native)
+        Ok(values::object_model::PyElementInfo {
+            native: native
+                .element_info(&reference.native)
                 .map_err(crate::native_error)?,
-        )
+        })
+    }
+
+    fn element_properties(
+        &self,
+        reference: &values::data::access::PyElementRef,
+    ) -> PyResult<values::object_model::PyElementProperties> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(values::object_model::PyElementProperties {
+            native: native
+                .element_properties(&reference.native)
+                .map_err(crate::native_error)?,
+        })
+    }
+
+    fn read_element(
+        &self,
+        py: Python<'_>,
+        reference: &values::data::access::PyElementRef,
+    ) -> PyResult<Py<PyAny>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let snap = native
+            .read_element(&reference.native)
+            .map_err(crate::native_error)?;
+        values::object_model::snapshot_to_py(py, snap)
+    }
+
+    fn edit_elements_dict(
+        slf: &Bound<'_, Self>,
+        targets: &Bound<'_, PyAny>,
+        edits: &Bound<'_, pyo3::types::PyDict>,
+    ) -> PyResult<()> {
+        let refs = values::object_model::extract_target_refs(targets)?;
+        let edit_list = values::object_model::extract_edits_dict(edits)?;
+        Self::update(slf, |native| native.edit_elements(refs, edit_list))
+    }
+
+    fn replace_element(
+        slf: &Bound<'_, Self>,
+        reference: &values::data::access::PyElementRef,
+        replacement: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let target = reference.native.clone();
+        let (snap, roots) = values::object_model::extract_replacement_snapshot(py, replacement)?;
+        Self::update(slf, |native| native.replace_element(&target, snap))?;
+        if !roots.is_empty() {
+            let mut owner = slf.try_borrow_mut()?;
+            owner.roots.push(PanelRoots {
+                anchor: (usize::MAX, usize::MAX),
+                roots,
+            });
+        }
+        Ok(())
+    }
+
+    #[pyo3(signature=(targets, *, before=None, after=None, to=None))]
+    fn move_elements(
+        slf: &Bound<'_, Self>,
+        targets: &Bound<'_, PyAny>,
+        before: Option<&Bound<'_, PyAny>>,
+        after: Option<&Bound<'_, PyAny>>,
+        to: Option<&str>,
+    ) -> PyResult<()> {
+        let refs = values::object_model::extract_target_refs(targets)?;
+        let order = values::object_model::extract_layer_order(before, after, to)?;
+        Self::update(slf, |native| native.move_elements(refs, order))
+    }
+
+    fn remove_elements(slf: &Bound<'_, Self>, targets: &Bound<'_, PyAny>) -> PyResult<()> {
+        let refs = values::object_model::extract_target_refs(targets)?;
+        Self::update(slf, |native| native.remove_elements(refs))
+    }
+
+    #[pyo3(signature=(*, cancel=None))]
+    fn render_for_picking(
+        slf: &Bound<'_, Self>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<values::object_model::PyPickFrame> {
+        let frame =
+            Self::with_snapshot(slf, operation::options(cancel), move |native, options| {
+                native.render_for_picking_with_operation(options)
+            })?;
+        Ok(values::object_model::PyPickFrame { native: frame })
     }
 
     #[pyo3(signature=(*, target=None, panel=None, role=None))]

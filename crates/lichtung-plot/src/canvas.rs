@@ -1190,6 +1190,39 @@ impl Canvas {
         })
     }
 
+    /// Freeze the composed canvas together with its exact same-frame semantic picking index (`02`).
+    pub fn render_for_picking(&self) -> Result<crate::elements::PickFrame, Error> {
+        self.render_for_picking_with_operation(&crate::operation::OperationOptions::default())
+    }
+
+    /// Freeze with semantic picking using explicit operation options (`02`).
+    pub fn render_for_picking_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> Result<crate::elements::PickFrame, Error> {
+        crate::operation::run(options, || {
+            crate::orchestrator::render_scene_for_picking(RootSource::Canvas(self))
+        })
+    }
+
+    pub(crate) fn panel_ref_context(
+        &self,
+        row: usize,
+        column: usize,
+    ) -> Option<(
+        crate::data::InstanceId,
+        crate::data::InstanceId,
+        crate::layout::PanelPath,
+    )> {
+        let index = row.checked_mul(self.columns)?.checked_add(column)?;
+        let placement = self.placements.plot_identity(index)?;
+        Some((
+            self.identity.clone(),
+            placement.clone(),
+            crate::layout::PanelPath::root().panel(row, column),
+        ))
+    }
+
     pub(crate) fn freeze(&self) -> Result<Output, Error> {
         #[cfg(test)]
         CANVAS_SCENE_RENDER_CALLS.with(|calls| calls.set(calls.get() + 1));

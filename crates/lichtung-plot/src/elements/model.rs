@@ -1,0 +1,2570 @@
+//! Scientific object-model roles, member keys, atomic edit values, metadata, and local property readback (`02`).
+
+use std::collections::HashMap;
+
+use crate::{
+    alpha::AlphaEncoding,
+    coordinates::{AxisRef, DataClip, Transform2D},
+    data::{DataRoleInfo, GroupDimensionRef, GroupKey, InstanceId, RawKey},
+    elements::{ElementRef, LayerSlot, SignificanceMarkStyle},
+    layout::{Anchor, PanelPath},
+    scales::{ColorChannel, SizeScale, WidthScale},
+    spec::TextWeight,
+    style::{
+        ArrowStyle, BlendMode, FillRule, Isolation, LineCap, LineJoin, LinePattern, Paint,
+        PathEffect, PointShape, Stroke, StyleOverride,
+    },
+    text::{FontStack, TextLayout},
+    theme::TextTheme,
+    Color, Error, Result, Text,
+};
+
+/// Active `0.4.0` semantic roles of declared layers, groups, and scientific mark elements (`02`).
+///
+/// Only roles actually produced by the 25 published families and `0.4.0` native
+/// `Drawing`/`Element` declarations are included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ElementRole {
+    /// Scientific layer container (primary or added slot).
+    Layer,
+    /// Explicit ordered composite group (`Element::group`).
+    Group,
+    /// Point marker declaration.
+    Point,
+    /// Connected line/curve series declaration.
+    Line,
+    /// Two-endpoint segment declaration.
+    Segment,
+    /// General vector path declaration (including `27bk` arcs and `27cb` curves).
+    Path,
+    /// Axis-aligned rectangle declaration.
+    Rectangle,
+    /// Filled polygon or multi-polygon declaration.
+    Polygon,
+    /// Explicit author text declaration.
+    Text,
+    /// Local image asset or scientific pixel grid declaration.
+    Image,
+    /// Preparation-time custom builder declaration (`Element::custom`).
+    Custom,
+    /// Continuous confidence/interval ribbon or band.
+    Band,
+    /// Histogram bin rectangle/bar.
+    Bin,
+    /// Continuous density / KDE curve.
+    DensityCurve,
+    /// Filled density / KDE area.
+    DensityFill,
+    /// Observation rug tick marks.
+    Rug,
+    /// Boxplot interquartile box body.
+    BoxBody,
+    /// Boxplot whisker stem.
+    Whisker,
+    /// Boxplot whisker cap tick.
+    WhiskerCap,
+    /// Boxplot or violin median mark.
+    Median,
+    /// Boxplot outlier marker.
+    Outlier,
+    /// Violin or raincloud kernel body.
+    ViolinBody,
+    /// Raw observation overlay points on distributions or estimates.
+    RawPoint,
+    /// Bar / stacked bar / waterfall bar rectangle.
+    Bar,
+    /// Uncertainty error bar arm.
+    ErrorBar,
+    /// Uncertainty error bar cap.
+    ErrorCap,
+    /// Infinite or segment reference guide line.
+    ReferenceLine,
+    /// Shaded reference band guide.
+    ReferenceBand,
+    /// Series/stage connector line (dumbbell, interaction, waterfall).
+    Connector,
+    /// Dumbbell endpoint marker.
+    Endpoint,
+    /// Regression fitted line.
+    FitLine,
+    /// Value / estimate / terminal data label.
+    DataLabel,
+    /// Estimate availability status label.
+    StatusLabel,
+    /// Missing-value cell mark on a heatmap.
+    MissingMark,
+    /// Missing-row annotation on a heatmap.
+    MissingRow,
+    /// Attached or pairwise significance annotation.
+    Significance,
+    /// Heatmap cell rectangle.
+    Cell,
+}
+
+impl ElementRole {
+    /// Canonical lowercase snake_case spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Layer => "layer",
+            Self::Group => "group",
+            Self::Point => "point",
+            Self::Line => "line",
+            Self::Segment => "segment",
+            Self::Path => "path",
+            Self::Rectangle => "rectangle",
+            Self::Polygon => "polygon",
+            Self::Text => "text",
+            Self::Image => "image",
+            Self::Custom => "custom",
+            Self::Band => "band",
+            Self::Bin => "bin",
+            Self::DensityCurve => "density_curve",
+            Self::DensityFill => "density_fill",
+            Self::Rug => "rug",
+            Self::BoxBody => "box_body",
+            Self::Whisker => "whisker",
+            Self::WhiskerCap => "whisker_cap",
+            Self::Median => "median",
+            Self::Outlier => "outlier",
+            Self::ViolinBody => "violin_body",
+            Self::RawPoint => "raw_point",
+            Self::Bar => "bar",
+            Self::ErrorBar => "error_bar",
+            Self::ErrorCap => "error_cap",
+            Self::ReferenceLine => "reference_line",
+            Self::ReferenceBand => "reference_band",
+            Self::Connector => "connector",
+            Self::Endpoint => "endpoint",
+            Self::FitLine => "fit_line",
+            Self::DataLabel => "data_label",
+            Self::StatusLabel => "status_label",
+            Self::MissingMark => "missing_mark",
+            Self::MissingRow => "missing_row",
+            Self::Significance => "significance",
+            Self::Cell => "cell",
+        }
+    }
+
+    /// Parse canonical snake_case name.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "layer" => Self::Layer,
+            "group" => Self::Group,
+            "point" => Self::Point,
+            "line" => Self::Line,
+            "segment" => Self::Segment,
+            "path" => Self::Path,
+            "rectangle" => Self::Rectangle,
+            "polygon" => Self::Polygon,
+            "text" => Self::Text,
+            "image" => Self::Image,
+            "custom" => Self::Custom,
+            "band" => Self::Band,
+            "bin" => Self::Bin,
+            "density_curve" => Self::DensityCurve,
+            "density_fill" => Self::DensityFill,
+            "rug" => Self::Rug,
+            "box_body" => Self::BoxBody,
+            "whisker" => Self::Whisker,
+            "whisker_cap" => Self::WhiskerCap,
+            "median" => Self::Median,
+            "outlier" => Self::Outlier,
+            "violin_body" => Self::ViolinBody,
+            "raw_point" => Self::RawPoint,
+            "bar" => Self::Bar,
+            "error_bar" => Self::ErrorBar,
+            "error_cap" => Self::ErrorCap,
+            "reference_line" => Self::ReferenceLine,
+            "reference_band" => Self::ReferenceBand,
+            "connector" => Self::Connector,
+            "endpoint" => Self::Endpoint,
+            "fit_line" => Self::FitLine,
+            "data_label" => Self::DataLabel,
+            "status_label" => Self::StatusLabel,
+            "missing_mark" => Self::MissingMark,
+            "missing_row" => Self::MissingRow,
+            "significance" => Self::Significance,
+            "cell" => Self::Cell,
+            _ => return None,
+        })
+    }
+}
+
+/// Scientific side qualifier for distinct endpoints/bounds (`02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ElementSide {
+    /// Scientific lower side (e.g. lower whisker/bound).
+    Lower,
+    /// Scientific upper side (e.g. upper whisker/bound).
+    Upper,
+    /// Scientific left endpoint (e.g. dumbbell start).
+    Left,
+    /// Scientific right endpoint (e.g. dumbbell end).
+    Right,
+}
+
+impl ElementSide {
+    /// Canonical lowercase spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lower => "lower",
+            Self::Upper => "upper",
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+
+    /// Parse canonical lowercase spelling.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "lower" => Self::Lower,
+            "upper" => Self::Upper,
+            "left" => Self::Left,
+            "right" => Self::Right,
+            _ => return None,
+        })
+    }
+}
+
+/// Owning attachment domain of a declaration root (`02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ElementAttachment {
+    /// Attached as a scientific layer inside a plot or drawing.
+    Scientific,
+    /// Attached as an explicit layout component.
+    Component,
+    /// Placed directly as panel content inside a canvas.
+    Panel,
+}
+
+impl ElementAttachment {
+    /// Canonical lowercase spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Scientific => "scientific",
+            Self::Component => "component",
+            Self::Panel => "panel",
+        }
+    }
+}
+
+/// Coarse geometry kind reported by declarations and `PickFrame` records (`02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GeometryKind {
+    /// Point marker geometry.
+    Point,
+    /// Polyline geometry.
+    Line,
+    /// Single segment geometry.
+    Segment,
+    /// General curve/arc/compound path geometry.
+    Path,
+    /// Rectangle geometry.
+    Rectangle,
+    /// Filled polygon geometry (possibly with holes).
+    Polygon,
+    /// Text glyph geometry.
+    Text,
+    /// Raster or embedded image geometry.
+    Image,
+}
+
+impl GeometryKind {
+    /// Canonical lowercase spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Point => "point",
+            Self::Line => "line",
+            Self::Segment => "segment",
+            Self::Path => "path",
+            Self::Rectangle => "rectangle",
+            Self::Polygon => "polygon",
+            Self::Text => "text",
+            Self::Image => "image",
+        }
+    }
+}
+
+/// Active `0.4.0` scientific member key categories (`02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MemberKind {
+    /// Matrix or heatmap cell `(row_key, column_key)`.
+    Cell,
+    /// Aggregated statistical group unit.
+    Aggregate,
+    /// One-dimensional histogram bin `(lower, upper)`.
+    Bin,
+    /// Explicit interval or band `(lower, upper)`.
+    Interval,
+    /// Explicit ranked logical index tuple.
+    Index,
+    /// Ordered adjacent endpoint pair `(start_key, end_key)`.
+    Segment,
+    /// Named or keyed path unit.
+    Path,
+    /// Waterfall stage key.
+    Stage,
+    /// Numeric quantile or guide level key.
+    Level,
+}
+
+impl MemberKind {
+    /// Canonical lowercase snake_case spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cell => "cell",
+            Self::Aggregate => "aggregate",
+            Self::Bin => "bin",
+            Self::Interval => "interval",
+            Self::Index => "index",
+            Self::Segment => "segment",
+            Self::Path => "path",
+            Self::Stage => "stage",
+            Self::Level => "level",
+        }
+    }
+}
+
+/// Typed payload stored inside a [`MemberKey`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MemberKeyValue {
+    /// Heatmap/matrix cell `(row, column)`.
+    Cell(RawKey, RawKey),
+    /// Statistical aggregate group key.
+    Aggregate(GroupKey),
+    /// Histogram bin `(lower, upper)`.
+    Bin(RawKey, RawKey),
+    /// Explicit interval `(lower, upper)`.
+    Interval(RawKey, RawKey),
+    /// Explicit logical index tuple.
+    Index(Vec<usize>),
+    /// Ordered endpoint pair `(start, end)`.
+    Segment(RawKey, RawKey),
+    /// Keyed path.
+    Path(RawKey),
+    /// Waterfall stage.
+    Stage(RawKey),
+    /// Level / reference value.
+    Level(RawKey),
+}
+
+/// Strongly typed scientific member key (`02`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MemberKey {
+    value: MemberKeyValue,
+    group: Option<GroupKey>,
+}
+
+impl MemberKey {
+    /// Cell key `(row_key, column_key)`.
+    pub fn cell(row_key: impl Into<RawKey>, column_key: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Cell(row_key.into(), column_key.into()),
+            group: None,
+        })
+    }
+
+    /// Aggregate summary unit key.
+    pub fn aggregate(group_key: impl Into<GroupKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Aggregate(group_key.into()),
+            group: None,
+        })
+    }
+
+    /// One-dimensional bin key `(lower, upper)`.
+    pub fn bin(lower: impl Into<RawKey>, upper: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Bin(lower.into(), upper.into()),
+            group: None,
+        })
+    }
+
+    /// Explicit interval key `(lower, upper)`.
+    pub fn interval(lower: impl Into<RawKey>, upper: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Interval(lower.into(), upper.into()),
+            group: None,
+        })
+    }
+
+    /// Explicit non-empty logical index key.
+    pub fn index(indices: impl IntoIterator<Item = usize>) -> Result<Self> {
+        let list: Vec<usize> = indices.into_iter().collect();
+        if list.is_empty() {
+            return Err(Error::Data(
+                "MemberKey::index requires at least one axis index".into(),
+            ));
+        }
+        Ok(Self {
+            value: MemberKeyValue::Index(list),
+            group: None,
+        })
+    }
+
+    /// Ordered segment key `(start_key, end_key)`.
+    pub fn segment(start_key: impl Into<RawKey>, end_key: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Segment(start_key.into(), end_key.into()),
+            group: None,
+        })
+    }
+
+    /// Path unit key.
+    pub fn path(key: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Path(key.into()),
+            group: None,
+        })
+    }
+
+    /// Waterfall stage key.
+    pub fn stage(key: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Stage(key.into()),
+            group: None,
+        })
+    }
+
+    /// Level key.
+    pub fn level(key: impl Into<RawKey>) -> Result<Self> {
+        Ok(Self {
+            value: MemberKeyValue::Level(key.into()),
+            group: None,
+        })
+    }
+
+    /// Attach an explicit owning group key qualifier.
+    #[must_use]
+    pub fn group(mut self, group_key: impl Into<GroupKey>) -> Self {
+        self.group = Some(group_key.into());
+        self
+    }
+
+    /// Category of this member key.
+    #[must_use]
+    pub const fn kind(&self) -> MemberKind {
+        match self.value {
+            MemberKeyValue::Cell(_, _) => MemberKind::Cell,
+            MemberKeyValue::Aggregate(_) => MemberKind::Aggregate,
+            MemberKeyValue::Bin(_, _) => MemberKind::Bin,
+            MemberKeyValue::Interval(_, _) => MemberKind::Interval,
+            MemberKeyValue::Index(_) => MemberKind::Index,
+            MemberKeyValue::Segment(_, _) => MemberKind::Segment,
+            MemberKeyValue::Path(_) => MemberKind::Path,
+            MemberKeyValue::Stage(_) => MemberKind::Stage,
+            MemberKeyValue::Level(_) => MemberKind::Level,
+        }
+    }
+
+    /// Optional owning group key qualifier.
+    #[must_use]
+    pub const fn group_key(&self) -> Option<&GroupKey> {
+        self.group.as_ref()
+    }
+
+    /// Borrow the typed key payload.
+    #[must_use]
+    pub const fn value(&self) -> &MemberKeyValue {
+        &self.value
+    }
+}
+
+/// Optional sub-declaration member restriction carried on an [`ElementRef`] (`02`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ElementSelection {
+    /// Stable original `SourceRows` record identity.
+    RowId(usize),
+    /// Zero-based positional row slot (checked against the binding revision captured on the ref).
+    RowSlot(usize),
+    /// Original scientific group key.
+    Group(GroupKey),
+    /// Typed scientific member key.
+    Member(MemberKey),
+}
+
+/// Sibling anchor used by [`LayerOrder::Before`] and [`LayerOrder::After`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LayerAnchor {
+    /// Anchor identified by an explicit sibling [`ElementRef`].
+    Ref(ElementRef),
+    /// Root layer anchor identified by its [`LayerSlot`].
+    Slot(LayerSlot),
+}
+
+impl From<ElementRef> for LayerAnchor {
+    fn from(reference: ElementRef) -> Self {
+        Self::Ref(reference)
+    }
+}
+
+impl From<&ElementRef> for LayerAnchor {
+    fn from(reference: &ElementRef) -> Self {
+        Self::Ref(reference.clone())
+    }
+}
+
+impl From<LayerSlot> for LayerAnchor {
+    fn from(slot: LayerSlot) -> Self {
+        Self::Slot(slot)
+    }
+}
+
+/// Relative draw-order target for `move_elements` and `Overlay::order` (`02` / `B04`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LayerOrder {
+    /// Place at the top (end) of the sibling draw order.
+    #[default]
+    Above,
+    /// Place at the bottom (start) of the sibling draw order.
+    Below,
+    /// Place immediately behind (before) the anchored sibling.
+    Before(LayerAnchor),
+    /// Place immediately in front of (after) the anchored sibling.
+    After(LayerAnchor),
+}
+
+impl LayerOrder {
+    /// Place immediately before `anchor` (drawn behind it).
+    #[must_use]
+    pub fn before(anchor: impl Into<LayerAnchor>) -> Self {
+        Self::Before(anchor.into())
+    }
+
+    /// Place immediately after `anchor` (drawn on top of it).
+    #[must_use]
+    pub fn after(anchor: impl Into<LayerAnchor>) -> Self {
+        Self::After(anchor.into())
+    }
+}
+
+/// Complete read-only enum of the 53 editable keywords (`DF16_ELEMENT_EDITS.md` §2.3).
+///
+/// Exact variant ordering is normative for [`ElementInfo::editable_fields`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ElementEditField {
+    /// Point fill color or mapped `ColorChannel`.
+    PointColor,
+    /// Point size (radius in px or mapped size channel).
+    PointSize,
+    /// Point marker shape (`circle`, `triangle_up`, or custom `Path2D`).
+    PointShape,
+    /// Independent point opacity encoding (`AlphaEncoding`).
+    PointAlpha,
+    /// Full independent point outline `Stroke` (`Inherited` / `Disabled` / `Set`).
+    PointOutline,
+    /// Complete line/path `Stroke` (`Inherited` / `Disabled` / `Set`).
+    Stroke,
+    /// Line stroke color or mapped `ColorChannel`.
+    LineColor,
+    /// Line stroke width in CSS px or mapped width channel.
+    LineWidth,
+    /// Line dash pattern (`LinePattern`).
+    LinePattern,
+    /// Independent line opacity encoding.
+    LineAlpha,
+    /// Complete fill `Paint` (`Inherited` / `Disabled` / `Set`).
+    Fill,
+    /// Solid fill color or mapped `ColorChannel`.
+    FillColor,
+    /// Hatch fill pattern `Paint`.
+    FillPattern,
+    /// Independent fill opacity encoding.
+    FillAlpha,
+    /// Complete independent area/bar edge `Stroke`.
+    Outline,
+    /// Independent edge stroke color.
+    EdgeColor,
+    /// Independent edge stroke width in CSS px.
+    EdgeWidth,
+    /// Independent edge opacity encoding.
+    EdgeAlpha,
+    /// Text fill color.
+    TextColor,
+    /// Independent text opacity encoding.
+    TextAlpha,
+    /// Text font size in CSS px.
+    FontSize,
+    /// Fixed clockwise screen text rotation in degrees.
+    Rotation,
+    /// Hatch spacing in CSS px.
+    HatchSpacing,
+    /// Pure display visibility gate (preserves data, domain, and stats).
+    Visible,
+    /// Stroke end cap style.
+    LineCap,
+    /// Stroke corner join style.
+    LineJoin,
+    /// Stroke miter limit ratio (`>= 1`).
+    MiterLimit,
+    /// Closed-path interior fill rule (`nonzero` or `evenodd`).
+    FillRule,
+    /// Pass-major multi-pass `PathEffect` list (`03a`).
+    PathEffects,
+    /// Isolated group/element compositing opacity in `[0, 1]`.
+    Opacity,
+    /// W3C blend mode (`03`).
+    Blend,
+    /// Group isolation policy (`auto` or `isolate`).
+    Isolation,
+    /// Complete `TextTheme` style block.
+    TextStyle,
+    /// Ordered font-family stack.
+    Family,
+    /// Font weight (`normal`, `semibold`, `bold`).
+    Weight,
+    /// Text line-height multiplier.
+    LineHeight,
+    /// Complete `TextLayout` policy.
+    TextLayout,
+    /// Legacy `PointLayer` / `BarPointLayer` fixed RGBA color.
+    PointLayerColor,
+    /// Legacy `PointLayer` / `BarPointLayer` fixed radius in CSS px.
+    PointLayerRadius,
+    /// Legacy `PointLayer` fixed alpha coefficient.
+    PointLayerAlpha,
+    /// Significance annotation typography style.
+    SignificanceMarkStyle,
+    /// Bar entity width.
+    BarWidth,
+    /// Box/violin body width.
+    BodyWidth,
+    /// Open-path/segment/curve arrowhead style.
+    Arrow,
+    /// Bracket normal depth in CSS px.
+    BracketDepthPx,
+    /// Bracket normal offset in CSS px.
+    BracketOffsetPx,
+    /// Explicit authored `Text` content.
+    Text,
+    /// Text alignment/placement anchor.
+    TextAnchor,
+    /// Text pixel offset `(dx, dy)`.
+    TextOffset,
+    /// Complete `Transform2D` coordinate mapping.
+    Transform,
+    /// Anchored element placement anchor.
+    PlacementAnchor,
+    /// Anchored element placement offset `(dx, dy)` in CSS px.
+    PlacementOffset,
+    /// Visual clipping region (`DataClip`).
+    Clip,
+}
+
+impl ElementEditField {
+    /// All 53 fields in normative `DF16_ELEMENT_EDITS.md` §2.3 order.
+    pub(crate) const ALL: [Self; 53] = [
+        Self::PointColor,
+        Self::PointSize,
+        Self::PointShape,
+        Self::PointAlpha,
+        Self::PointOutline,
+        Self::Stroke,
+        Self::LineColor,
+        Self::LineWidth,
+        Self::LinePattern,
+        Self::LineAlpha,
+        Self::Fill,
+        Self::FillColor,
+        Self::FillPattern,
+        Self::FillAlpha,
+        Self::Outline,
+        Self::EdgeColor,
+        Self::EdgeWidth,
+        Self::EdgeAlpha,
+        Self::TextColor,
+        Self::TextAlpha,
+        Self::FontSize,
+        Self::Rotation,
+        Self::HatchSpacing,
+        Self::Visible,
+        Self::LineCap,
+        Self::LineJoin,
+        Self::MiterLimit,
+        Self::FillRule,
+        Self::PathEffects,
+        Self::Opacity,
+        Self::Blend,
+        Self::Isolation,
+        Self::TextStyle,
+        Self::Family,
+        Self::Weight,
+        Self::LineHeight,
+        Self::TextLayout,
+        Self::PointLayerColor,
+        Self::PointLayerRadius,
+        Self::PointLayerAlpha,
+        Self::SignificanceMarkStyle,
+        Self::BarWidth,
+        Self::BodyWidth,
+        Self::Arrow,
+        Self::BracketDepthPx,
+        Self::BracketOffsetPx,
+        Self::Text,
+        Self::TextAnchor,
+        Self::TextOffset,
+        Self::Transform,
+        Self::PlacementAnchor,
+        Self::PlacementOffset,
+        Self::Clip,
+    ];
+
+    /// Canonical lowercase snake_case spelling matching Python keyword names.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PointColor => "point_color",
+            Self::PointSize => "point_size",
+            Self::PointShape => "point_shape",
+            Self::PointAlpha => "point_alpha",
+            Self::PointOutline => "point_outline",
+            Self::Stroke => "stroke",
+            Self::LineColor => "line_color",
+            Self::LineWidth => "line_width",
+            Self::LinePattern => "line_pattern",
+            Self::LineAlpha => "line_alpha",
+            Self::Fill => "fill",
+            Self::FillColor => "fill_color",
+            Self::FillPattern => "fill_pattern",
+            Self::FillAlpha => "fill_alpha",
+            Self::Outline => "outline",
+            Self::EdgeColor => "edge_color",
+            Self::EdgeWidth => "edge_width",
+            Self::EdgeAlpha => "edge_alpha",
+            Self::TextColor => "text_color",
+            Self::TextAlpha => "text_alpha",
+            Self::FontSize => "font_size",
+            Self::Rotation => "rotation",
+            Self::HatchSpacing => "hatch_spacing",
+            Self::Visible => "visible",
+            Self::LineCap => "line_cap",
+            Self::LineJoin => "line_join",
+            Self::MiterLimit => "miter_limit",
+            Self::FillRule => "fill_rule",
+            Self::PathEffects => "path_effects",
+            Self::Opacity => "opacity",
+            Self::Blend => "blend",
+            Self::Isolation => "isolation",
+            Self::TextStyle => "text_style",
+            Self::Family => "family",
+            Self::Weight => "weight",
+            Self::LineHeight => "line_height",
+            Self::TextLayout => "text_layout",
+            Self::PointLayerColor => "point_layer_color",
+            Self::PointLayerRadius => "point_layer_radius",
+            Self::PointLayerAlpha => "point_layer_alpha",
+            Self::SignificanceMarkStyle => "significance_mark_style",
+            Self::BarWidth => "bar_width",
+            Self::BodyWidth => "body_width",
+            Self::Arrow => "arrow",
+            Self::BracketDepthPx => "bracket_depth_px",
+            Self::BracketOffsetPx => "bracket_offset_px",
+            Self::Text => "text",
+            Self::TextAnchor => "text_anchor",
+            Self::TextOffset => "text_offset",
+            Self::Transform => "transform",
+            Self::PlacementAnchor => "placement_anchor",
+            Self::PlacementOffset => "placement_offset",
+            Self::Clip => "clip",
+        }
+    }
+
+    /// Sort rank in normative §2.3 order.
+    pub(crate) fn rank(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|&f| f == self)
+            .expect("all ElementEditField variants listed")
+    }
+
+    /// Whether two distinct edit fields conflict when submitted in the same atomic batch.
+    pub(crate) const fn conflicts_with(self, other: Self) -> bool {
+        use ElementEditField::{
+            EdgeColor, EdgeWidth, Family, Fill, FillColor, FillPattern, FontSize, HatchSpacing,
+            LineCap, LineColor, LineHeight, LineJoin, LinePattern, LineWidth, MiterLimit, Outline,
+            Stroke, TextColor, TextStyle, Weight,
+        };
+        let pair = (self, other);
+        matches!(
+            pair,
+            (
+                Stroke,
+                LineColor | LineWidth | LinePattern | LineCap | LineJoin | MiterLimit
+            ) | (
+                LineColor | LineWidth | LinePattern | LineCap | LineJoin | MiterLimit,
+                Stroke
+            ) | (Outline, EdgeColor | EdgeWidth)
+                | (EdgeColor | EdgeWidth, Outline)
+                | (Fill, FillColor | FillPattern | HatchSpacing)
+                | (FillColor | FillPattern | HatchSpacing, Fill)
+                | (FillColor, FillPattern)
+                | (FillPattern, FillColor)
+                | (
+                    TextStyle,
+                    TextColor | FontSize | Family | Weight | LineHeight
+                )
+                | (
+                    TextColor | FontSize | Family | Weight | LineHeight,
+                    TextStyle
+                )
+        )
+    }
+}
+
+/// Typed value payload for an [`ElementEdit`].
+#[derive(Debug, Clone)]
+pub(crate) enum ElementEditValue {
+    Clear,
+    ColorChannel(ColorChannel),
+    Color(Color),
+    Float(f64),
+    SizeMapped(crate::NumericValues, SizeScale),
+    WidthMapped(crate::NumericValues, WidthScale),
+    U32(u32),
+    Bool(bool),
+    PointShape(PointShape),
+    LinePattern(LinePattern),
+    Alpha(AlphaEncoding),
+    StrokeOverride(StyleOverride<Stroke>),
+    PaintOverride(StyleOverride<Paint>),
+    Paint(Paint),
+    LineCap(LineCap),
+    LineJoin(LineJoin),
+    FillRule(FillRule),
+    PathEffects(Vec<PathEffect>),
+    Blend(BlendMode),
+    Isolation(Isolation),
+    TextStyle(TextTheme),
+    Family(FontStack),
+    Weight(TextWeight),
+    TextLayout(TextLayout),
+    SignificanceMarkStyle(SignificanceMarkStyle),
+    Arrow(ArrowStyle),
+    Text(Text),
+    Anchor(Anchor),
+    Offset((f64, f64)),
+    Transform(Transform2D),
+    Clip(DataClip),
+}
+
+/// One typed atomic property edit accepted by `Plot::edit_elements` (`02`).
+///
+/// Implements [`IntoIterator`] yielding itself so callers can pass either a single
+/// `ElementEdit` or a sequence `[ElementEdit::..., ...]`.
+#[derive(Debug, Clone)]
+pub struct ElementEdit {
+    pub(crate) field: ElementEditField,
+    pub(crate) value: ElementEditValue,
+}
+
+impl IntoIterator for ElementEdit {
+    type Item = Self;
+    type IntoIter = std::iter::Once<Self>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        std::iter::once(self)
+    }
+}
+
+fn check_positive(v: f64, label: &str) -> Result<f64> {
+    if !v.is_finite() || v <= 0.0 {
+        return Err(Error::Data(
+            format!("{label} must be positive and finite; got {v}").into(),
+        ));
+    }
+    Ok(v)
+}
+
+fn check_non_negative(v: f64, label: &str) -> Result<f64> {
+    if !v.is_finite() || v < 0.0 {
+        return Err(Error::Data(
+            format!("{label} must be non-negative and finite; got {v}").into(),
+        ));
+    }
+    Ok(v)
+}
+
+fn check_finite_offset(off: (f64, f64), label: &str) -> Result<(f64, f64)> {
+    if !off.0.is_finite() || !off.1.is_finite() {
+        return Err(Error::Data(format!("{label} must be finite").into()));
+    }
+    Ok(off)
+}
+
+impl ElementEdit {
+    /// Inspect which [`ElementEditField`] this edit targets.
+    #[must_use]
+    pub const fn field(&self) -> ElementEditField {
+        self.field
+    }
+
+    /// Clear any local directive for `field`, restoring inheritance from parent/theme.
+    #[must_use]
+    pub const fn clear(field: ElementEditField) -> Self {
+        Self {
+            field,
+            value: ElementEditValue::Clear,
+        }
+    }
+
+    /// Set or clear `point_color` using a [`ColorChannel`] (`None` clears).
+    #[must_use]
+    pub fn point_color(value: impl Into<Option<ColorChannel>>) -> Self {
+        match value.into() {
+            Some(ch) => Self {
+                field: ElementEditField::PointColor,
+                value: ElementEditValue::ColorChannel(ch),
+            },
+            None => Self::clear(ElementEditField::PointColor),
+        }
+    }
+
+    /// Set fixed RGBA `point_color`.
+    #[must_use]
+    pub fn point_color_fixed(color: Color) -> Self {
+        Self::point_color(ColorChannel::fixed(color))
+    }
+
+    /// Set fixed positive `point_size` (CSS px radius).
+    pub fn point_size(radius_px: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::PointSize,
+            value: ElementEditValue::Float(check_positive(radius_px, "point_size")?),
+        })
+    }
+
+    /// Set mapped `point_size` channel.
+    #[must_use]
+    pub fn point_size_mapped(values: crate::NumericValues, scale: SizeScale) -> Self {
+        Self {
+            field: ElementEditField::PointSize,
+            value: ElementEditValue::SizeMapped(values, scale),
+        }
+    }
+
+    /// Set or clear `point_shape`.
+    #[must_use]
+    pub fn point_shape(shape: Option<PointShape>) -> Self {
+        match shape {
+            Some(s) => Self {
+                field: ElementEditField::PointShape,
+                value: ElementEditValue::PointShape(s),
+            },
+            None => Self::clear(ElementEditField::PointShape),
+        }
+    }
+
+    /// Set or clear `point_alpha`.
+    #[must_use]
+    pub fn point_alpha(alpha: Option<AlphaEncoding>) -> Self {
+        match alpha {
+            Some(a) => Self {
+                field: ElementEditField::PointAlpha,
+                value: ElementEditValue::Alpha(a),
+            },
+            None => Self::clear(ElementEditField::PointAlpha),
+        }
+    }
+
+    /// Set, disable (`StyleOverride::Disabled`), or clear (`StyleOverride::Inherited`) `point_outline`.
+    #[must_use]
+    pub fn point_outline(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        Self {
+            field: ElementEditField::PointOutline,
+            value: ElementEditValue::StrokeOverride(stroke.into()),
+        }
+    }
+
+    /// Set, disable, or clear complete `stroke`.
+    #[must_use]
+    pub fn stroke(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        Self {
+            field: ElementEditField::Stroke,
+            value: ElementEditValue::StrokeOverride(stroke.into()),
+        }
+    }
+
+    /// Set or clear `line_color`.
+    #[must_use]
+    pub fn line_color(color: Option<ColorChannel>) -> Self {
+        match color {
+            Some(c) => Self {
+                field: ElementEditField::LineColor,
+                value: ElementEditValue::ColorChannel(c),
+            },
+            None => Self::clear(ElementEditField::LineColor),
+        }
+    }
+
+    /// Set fixed non-negative `line_width` in CSS px.
+    pub fn line_width(width_px: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::LineWidth,
+            value: ElementEditValue::Float(check_non_negative(width_px, "line_width")?),
+        })
+    }
+
+    /// Set mapped `line_width` channel.
+    #[must_use]
+    pub fn line_width_mapped(values: crate::NumericValues, scale: WidthScale) -> Self {
+        Self {
+            field: ElementEditField::LineWidth,
+            value: ElementEditValue::WidthMapped(values, scale),
+        }
+    }
+
+    /// Set or clear `line_pattern`.
+    #[must_use]
+    pub fn line_pattern(pattern: Option<LinePattern>) -> Self {
+        match pattern {
+            Some(p) => Self {
+                field: ElementEditField::LinePattern,
+                value: ElementEditValue::LinePattern(p),
+            },
+            None => Self::clear(ElementEditField::LinePattern),
+        }
+    }
+
+    /// Set or clear `line_alpha`.
+    #[must_use]
+    pub fn line_alpha(alpha: Option<AlphaEncoding>) -> Self {
+        match alpha {
+            Some(a) => Self {
+                field: ElementEditField::LineAlpha,
+                value: ElementEditValue::Alpha(a),
+            },
+            None => Self::clear(ElementEditField::LineAlpha),
+        }
+    }
+
+    /// Set, disable, or clear complete `fill`.
+    #[must_use]
+    pub fn fill(paint: impl Into<StyleOverride<Paint>>) -> Self {
+        Self {
+            field: ElementEditField::Fill,
+            value: ElementEditValue::PaintOverride(paint.into()),
+        }
+    }
+
+    /// Set or clear `fill_color`.
+    #[must_use]
+    pub fn fill_color(color: Option<ColorChannel>) -> Self {
+        match color {
+            Some(c) => Self {
+                field: ElementEditField::FillColor,
+                value: ElementEditValue::ColorChannel(c),
+            },
+            None => Self::clear(ElementEditField::FillColor),
+        }
+    }
+
+    /// Set or clear hatch/tile `fill_pattern`.
+    #[must_use]
+    pub fn fill_pattern(pattern: Option<Paint>) -> Self {
+        match pattern {
+            Some(p) => Self {
+                field: ElementEditField::FillPattern,
+                value: ElementEditValue::Paint(p),
+            },
+            None => Self::clear(ElementEditField::FillPattern),
+        }
+    }
+
+    /// Set or clear `fill_alpha`.
+    #[must_use]
+    pub fn fill_alpha(alpha: Option<AlphaEncoding>) -> Self {
+        match alpha {
+            Some(a) => Self {
+                field: ElementEditField::FillAlpha,
+                value: ElementEditValue::Alpha(a),
+            },
+            None => Self::clear(ElementEditField::FillAlpha),
+        }
+    }
+
+    /// Set, disable, or clear complete `outline`.
+    #[must_use]
+    pub fn outline(stroke: impl Into<StyleOverride<Stroke>>) -> Self {
+        Self {
+            field: ElementEditField::Outline,
+            value: ElementEditValue::StrokeOverride(stroke.into()),
+        }
+    }
+
+    /// Set or clear `edge_color`.
+    #[must_use]
+    pub fn edge_color(color: Option<ColorChannel>) -> Self {
+        match color {
+            Some(c) => Self {
+                field: ElementEditField::EdgeColor,
+                value: ElementEditValue::ColorChannel(c),
+            },
+            None => Self::clear(ElementEditField::EdgeColor),
+        }
+    }
+
+    /// Set fixed non-negative `edge_width` in CSS px.
+    pub fn edge_width(width_px: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::EdgeWidth,
+            value: ElementEditValue::Float(check_non_negative(width_px, "edge_width")?),
+        })
+    }
+
+    /// Set or clear `edge_alpha`.
+    #[must_use]
+    pub fn edge_alpha(alpha: Option<AlphaEncoding>) -> Self {
+        match alpha {
+            Some(a) => Self {
+                field: ElementEditField::EdgeAlpha,
+                value: ElementEditValue::Alpha(a),
+            },
+            None => Self::clear(ElementEditField::EdgeAlpha),
+        }
+    }
+
+    /// Set or clear `text_color`.
+    #[must_use]
+    pub fn text_color(color: Option<ColorChannel>) -> Self {
+        match color {
+            Some(c) => Self {
+                field: ElementEditField::TextColor,
+                value: ElementEditValue::ColorChannel(c),
+            },
+            None => Self::clear(ElementEditField::TextColor),
+        }
+    }
+
+    /// Set or clear `text_alpha`.
+    #[must_use]
+    pub fn text_alpha(alpha: Option<AlphaEncoding>) -> Self {
+        match alpha {
+            Some(a) => Self {
+                field: ElementEditField::TextAlpha,
+                value: ElementEditValue::Alpha(a),
+            },
+            None => Self::clear(ElementEditField::TextAlpha),
+        }
+    }
+
+    /// Set positive `font_size` in CSS px.
+    pub fn font_size(size_px: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::FontSize,
+            value: ElementEditValue::Float(check_positive(size_px, "font_size")?),
+        })
+    }
+
+    /// Set finite `rotation` in degrees.
+    pub fn rotation(degrees: f64) -> Result<Self> {
+        if !degrees.is_finite() {
+            return Err(Error::Data("rotation must be finite".into()));
+        }
+        Ok(Self {
+            field: ElementEditField::Rotation,
+            value: ElementEditValue::Float(degrees),
+        })
+    }
+
+    /// Set positive `hatch_spacing` in CSS px.
+    pub fn hatch_spacing(spacing_px: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::HatchSpacing,
+            value: ElementEditValue::Float(check_positive(spacing_px, "hatch_spacing")?),
+        })
+    }
+
+    /// Set pure display `visible` gate.
+    #[must_use]
+    pub const fn visible(visible: bool) -> Self {
+        Self {
+            field: ElementEditField::Visible,
+            value: ElementEditValue::Bool(visible),
+        }
+    }
+
+    /// Set `line_cap`.
+    #[must_use]
+    pub const fn line_cap(cap: LineCap) -> Self {
+        Self {
+            field: ElementEditField::LineCap,
+            value: ElementEditValue::LineCap(cap),
+        }
+    }
+
+    /// Set `line_join`.
+    #[must_use]
+    pub const fn line_join(join: LineJoin) -> Self {
+        Self {
+            field: ElementEditField::LineJoin,
+            value: ElementEditValue::LineJoin(join),
+        }
+    }
+
+    /// Set `miter_limit` (`>= 1.0`).
+    pub fn miter_limit(limit: f64) -> Result<Self> {
+        if !limit.is_finite() || limit < 1.0 {
+            return Err(Error::Data(
+                format!("miter_limit must be finite and >= 1; got {limit}").into(),
+            ));
+        }
+        Ok(Self {
+            field: ElementEditField::MiterLimit,
+            value: ElementEditValue::Float(limit),
+        })
+    }
+
+    /// Set `fill_rule`.
+    #[must_use]
+    pub const fn fill_rule(rule: FillRule) -> Self {
+        Self {
+            field: ElementEditField::FillRule,
+            value: ElementEditValue::FillRule(rule),
+        }
+    }
+
+    /// Set `path_effects` (empty clears to inherited).
+    #[must_use]
+    pub fn path_effects(effects: impl IntoIterator<Item = PathEffect>) -> Self {
+        let list: Vec<PathEffect> = effects.into_iter().collect();
+        if list.is_empty() {
+            Self::clear(ElementEditField::PathEffects)
+        } else {
+            Self {
+                field: ElementEditField::PathEffects,
+                value: ElementEditValue::PathEffects(list),
+            }
+        }
+    }
+
+    /// Set isolated compositing `opacity` in `[0, 1]`.
+    pub fn opacity(opacity: f64) -> Result<Self> {
+        if !opacity.is_finite() || !(0.0..=1.0).contains(&opacity) {
+            return Err(Error::Data(
+                format!("opacity must be finite within [0, 1]; got {opacity}").into(),
+            ));
+        }
+        Ok(Self {
+            field: ElementEditField::Opacity,
+            value: ElementEditValue::Float(opacity),
+        })
+    }
+
+    /// Set W3C `blend` mode.
+    #[must_use]
+    pub const fn blend(mode: BlendMode) -> Self {
+        Self {
+            field: ElementEditField::Blend,
+            value: ElementEditValue::Blend(mode),
+        }
+    }
+
+    /// Set group `isolation`.
+    #[must_use]
+    pub const fn isolation(isolation: Isolation) -> Self {
+        Self {
+            field: ElementEditField::Isolation,
+            value: ElementEditValue::Isolation(isolation),
+        }
+    }
+
+    /// Set complete `text_style`.
+    #[must_use]
+    pub fn text_style(style: TextTheme) -> Self {
+        Self {
+            field: ElementEditField::TextStyle,
+            value: ElementEditValue::TextStyle(style),
+        }
+    }
+
+    /// Set font `family` stack.
+    #[must_use]
+    pub fn family(stack: FontStack) -> Self {
+        Self {
+            field: ElementEditField::Family,
+            value: ElementEditValue::Family(stack),
+        }
+    }
+
+    /// Set text `weight`.
+    #[must_use]
+    pub const fn weight(weight: TextWeight) -> Self {
+        Self {
+            field: ElementEditField::Weight,
+            value: ElementEditValue::Weight(weight),
+        }
+    }
+
+    /// Set positive `line_height`.
+    pub fn line_height(height: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::LineHeight,
+            value: ElementEditValue::Float(check_positive(height, "line_height")?),
+        })
+    }
+
+    /// Set complete `text_layout`.
+    #[must_use]
+    pub fn text_layout(layout: TextLayout) -> Self {
+        Self {
+            field: ElementEditField::TextLayout,
+            value: ElementEditValue::TextLayout(layout),
+        }
+    }
+
+    /// Set legacy `point_layer_color`.
+    #[must_use]
+    pub const fn point_layer_color(color: Color) -> Self {
+        Self {
+            field: ElementEditField::PointLayerColor,
+            value: ElementEditValue::Color(color),
+        }
+    }
+
+    /// Set legacy `point_layer_radius` (positive px).
+    pub fn point_layer_radius(radius: u32) -> Result<Self> {
+        if radius == 0 {
+            return Err(Error::Data("point_layer_radius must be positive".into()));
+        }
+        Ok(Self {
+            field: ElementEditField::PointLayerRadius,
+            value: ElementEditValue::U32(radius),
+        })
+    }
+
+    /// Set legacy `point_layer_alpha` in `[0, 1]`.
+    pub fn point_layer_alpha(alpha: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::PointLayerAlpha,
+            value: ElementEditValue::Float(crate::alpha::validated_alpha(alpha)?),
+        })
+    }
+
+    /// Set `significance_mark_style`.
+    #[must_use]
+    pub fn significance_mark_style(style: SignificanceMarkStyle) -> Self {
+        Self {
+            field: ElementEditField::SignificanceMarkStyle,
+            value: ElementEditValue::SignificanceMarkStyle(style),
+        }
+    }
+
+    /// Set positive `bar_width`.
+    pub fn bar_width(width: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::BarWidth,
+            value: ElementEditValue::Float(check_positive(width, "bar_width")?),
+        })
+    }
+
+    /// Set positive `body_width`.
+    pub fn body_width(width: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::BodyWidth,
+            value: ElementEditValue::Float(check_positive(width, "body_width")?),
+        })
+    }
+
+    /// Set `arrow` style.
+    #[must_use]
+    pub const fn arrow(arrow: ArrowStyle) -> Self {
+        Self {
+            field: ElementEditField::Arrow,
+            value: ElementEditValue::Arrow(arrow),
+        }
+    }
+
+    /// Set `bracket_depth_px`.
+    pub fn bracket_depth_px(depth: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::BracketDepthPx,
+            value: ElementEditValue::Float(check_positive(depth, "bracket_depth_px")?),
+        })
+    }
+
+    /// Set `bracket_offset_px`.
+    pub fn bracket_offset_px(offset: f64) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::BracketOffsetPx,
+            value: ElementEditValue::Float(check_non_negative(offset, "bracket_offset_px")?),
+        })
+    }
+
+    /// Set authored `text`.
+    #[must_use]
+    pub fn text(text: impl Into<Text>) -> Self {
+        Self {
+            field: ElementEditField::Text,
+            value: ElementEditValue::Text(text.into()),
+        }
+    }
+
+    /// Set `text_anchor`.
+    #[must_use]
+    pub const fn text_anchor(anchor: Anchor) -> Self {
+        Self {
+            field: ElementEditField::TextAnchor,
+            value: ElementEditValue::Anchor(anchor),
+        }
+    }
+
+    /// Set `text_offset` in CSS px.
+    pub fn text_offset(offset: (f64, f64)) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::TextOffset,
+            value: ElementEditValue::Offset(check_finite_offset(offset, "text_offset")?),
+        })
+    }
+
+    /// Set complete `transform`.
+    #[must_use]
+    pub fn transform(transform: Transform2D) -> Self {
+        Self {
+            field: ElementEditField::Transform,
+            value: ElementEditValue::Transform(transform),
+        }
+    }
+
+    /// Set `placement_anchor`.
+    #[must_use]
+    pub const fn placement_anchor(anchor: Anchor) -> Self {
+        Self {
+            field: ElementEditField::PlacementAnchor,
+            value: ElementEditValue::Anchor(anchor),
+        }
+    }
+
+    /// Set `placement_offset` in CSS px.
+    pub fn placement_offset(offset: (f64, f64)) -> Result<Self> {
+        Ok(Self {
+            field: ElementEditField::PlacementOffset,
+            value: ElementEditValue::Offset(check_finite_offset(offset, "placement_offset")?),
+        })
+    }
+
+    /// Set visual `clip`.
+    #[must_use]
+    pub fn clip(clip: DataClip) -> Self {
+        Self {
+            field: ElementEditField::Clip,
+            value: ElementEditValue::Clip(clip),
+        }
+    }
+}
+
+/// Key addressing a local role, member, or facet-occurrence override on `PlotDescription`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct OverrideKey {
+    pub(crate) instance: InstanceId,
+    pub(crate) occurrence: Option<PanelPath>,
+    pub(crate) selection: Option<ElementSelection>,
+}
+
+/// Local sparse property record stored for one declaration or member override.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocalEditRecord {
+    pub(crate) point_color: Option<ColorChannel>,
+    pub(crate) point_size: Option<f64>,
+    pub(crate) point_size_mapped: Option<(crate::NumericValues, SizeScale)>,
+    pub(crate) point_shape: Option<PointShape>,
+    pub(crate) point_alpha: Option<AlphaEncoding>,
+    pub(crate) point_outline: StyleOverride<Stroke>,
+    pub(crate) stroke: StyleOverride<Stroke>,
+    pub(crate) line_color: Option<ColorChannel>,
+    pub(crate) line_width: Option<f64>,
+    pub(crate) line_width_mapped: Option<(crate::NumericValues, WidthScale)>,
+    pub(crate) line_pattern: Option<LinePattern>,
+    pub(crate) line_alpha: Option<AlphaEncoding>,
+    pub(crate) fill: StyleOverride<Paint>,
+    pub(crate) fill_color: Option<ColorChannel>,
+    pub(crate) fill_pattern: Option<Paint>,
+    pub(crate) fill_alpha: Option<AlphaEncoding>,
+    pub(crate) outline: StyleOverride<Stroke>,
+    pub(crate) edge_color: Option<ColorChannel>,
+    pub(crate) edge_width: Option<f64>,
+    pub(crate) edge_alpha: Option<AlphaEncoding>,
+    pub(crate) text_color: Option<ColorChannel>,
+    pub(crate) text_alpha: Option<AlphaEncoding>,
+    pub(crate) font_size: Option<f64>,
+    pub(crate) rotation: Option<f64>,
+    pub(crate) hatch_spacing: Option<f64>,
+    pub(crate) visible: Option<bool>,
+    pub(crate) line_cap: Option<LineCap>,
+    pub(crate) line_join: Option<LineJoin>,
+    pub(crate) miter_limit: Option<f64>,
+    pub(crate) fill_rule: Option<FillRule>,
+    pub(crate) path_effects: Option<Vec<PathEffect>>,
+    pub(crate) opacity: Option<f64>,
+    pub(crate) blend: Option<BlendMode>,
+    pub(crate) isolation: Option<Isolation>,
+    pub(crate) text_style: Option<TextTheme>,
+    pub(crate) family: Option<FontStack>,
+    pub(crate) weight: Option<TextWeight>,
+    pub(crate) line_height: Option<f64>,
+    pub(crate) text_layout: Option<TextLayout>,
+    pub(crate) point_layer_color: Option<Color>,
+    pub(crate) point_layer_radius: Option<u32>,
+    pub(crate) point_layer_alpha: Option<f64>,
+    pub(crate) significance_mark_style: Option<SignificanceMarkStyle>,
+    pub(crate) bar_width: Option<f64>,
+    pub(crate) body_width: Option<f64>,
+    pub(crate) arrow: Option<ArrowStyle>,
+    pub(crate) bracket_depth_px: Option<f64>,
+    pub(crate) bracket_offset_px: Option<f64>,
+    pub(crate) text: Option<Text>,
+    pub(crate) text_anchor: Option<Anchor>,
+    pub(crate) text_offset: Option<(f64, f64)>,
+    pub(crate) transform: Option<Transform2D>,
+    pub(crate) placement_anchor: Option<Anchor>,
+    pub(crate) placement_offset: Option<(f64, f64)>,
+    pub(crate) clip: Option<DataClip>,
+}
+
+impl LocalEditRecord {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches all 53 ElementEditField local directives with exact clear/replace rules"
+    )]
+    pub(crate) fn apply(&mut self, edit: &ElementEdit) {
+        use ElementEditField as F;
+        use ElementEditValue as V;
+        match (edit.field, &edit.value) {
+            (F::PointColor, V::Clear) => self.point_color = None,
+            (F::PointColor, V::ColorChannel(c)) => self.point_color = Some(c.clone()),
+            (F::PointSize, V::Clear) => {
+                self.point_size = None;
+                self.point_size_mapped = None;
+            }
+            (F::PointSize, V::Float(v)) => {
+                self.point_size = Some(*v);
+                self.point_size_mapped = None;
+            }
+            (F::PointSize, V::SizeMapped(vals, sc)) => {
+                self.point_size = None;
+                self.point_size_mapped = Some((vals.clone(), sc.clone()));
+            }
+            (F::PointShape, V::Clear) => self.point_shape = None,
+            (F::PointShape, V::PointShape(s)) => self.point_shape = Some(s.clone()),
+            (F::PointAlpha, V::Clear) => self.point_alpha = None,
+            (F::PointAlpha, V::Alpha(a)) => {
+                self.point_alpha = if a.is_theme() { None } else { Some(a.clone()) };
+            }
+            (F::PointOutline, V::Clear) => self.point_outline = StyleOverride::Inherited,
+            (F::PointOutline, V::StrokeOverride(s)) => self.point_outline = s.clone(),
+            (F::Stroke, V::Clear) => {
+                self.stroke = StyleOverride::Inherited;
+                self.clear_stroke_subfields();
+            }
+            (F::Stroke, V::StrokeOverride(s)) => {
+                self.stroke = s.clone();
+                self.clear_stroke_subfields();
+            }
+            (F::LineColor, V::Clear) => self.line_color = None,
+            (F::LineColor, V::ColorChannel(c)) => self.line_color = Some(c.clone()),
+            (F::LineWidth, V::Clear) => {
+                self.line_width = None;
+                self.line_width_mapped = None;
+            }
+            (F::LineWidth, V::Float(v)) => {
+                self.line_width = Some(*v);
+                self.line_width_mapped = None;
+            }
+            (F::LineWidth, V::WidthMapped(vals, sc)) => {
+                self.line_width = None;
+                self.line_width_mapped = Some((vals.clone(), sc.clone()));
+            }
+            (F::LinePattern, V::Clear) => self.line_pattern = None,
+            (F::LinePattern, V::LinePattern(p)) => self.line_pattern = Some(p.clone()),
+            (F::LineAlpha, V::Clear) => self.line_alpha = None,
+            (F::LineAlpha, V::Alpha(a)) => {
+                self.line_alpha = if a.is_theme() { None } else { Some(a.clone()) };
+            }
+            (F::Fill, V::Clear) => {
+                self.fill = StyleOverride::Inherited;
+                self.fill_color = None;
+                self.fill_pattern = None;
+                self.hatch_spacing = None;
+            }
+            (F::Fill, V::PaintOverride(p)) => {
+                self.fill = p.clone();
+                self.fill_color = None;
+                self.fill_pattern = None;
+                self.hatch_spacing = None;
+            }
+            (F::FillColor, V::Clear) => self.fill_color = None,
+            (F::FillColor, V::ColorChannel(c)) => {
+                self.fill_color = Some(c.clone());
+                self.fill_pattern = None;
+                self.hatch_spacing = None;
+            }
+            (F::FillPattern, V::Clear) => {
+                self.fill_pattern = None;
+                self.hatch_spacing = None;
+            }
+            (F::FillPattern, V::Paint(p)) => {
+                self.fill_pattern = Some(p.clone());
+                self.fill_color = None;
+                self.hatch_spacing = None;
+            }
+            (F::FillAlpha, V::Clear) => self.fill_alpha = None,
+            (F::FillAlpha, V::Alpha(a)) => {
+                self.fill_alpha = if a.is_theme() { None } else { Some(a.clone()) };
+            }
+            (F::Outline, V::Clear) => {
+                self.outline = StyleOverride::Inherited;
+                self.edge_color = None;
+                self.edge_width = None;
+            }
+            (F::Outline, V::StrokeOverride(s)) => {
+                self.outline = s.clone();
+                self.edge_color = None;
+                self.edge_width = None;
+            }
+            (F::EdgeColor, V::Clear) => self.edge_color = None,
+            (F::EdgeColor, V::ColorChannel(c)) => self.edge_color = Some(c.clone()),
+            (F::EdgeWidth, V::Clear) => self.edge_width = None,
+            (F::EdgeWidth, V::Float(v)) => self.edge_width = Some(*v),
+            (F::EdgeAlpha, V::Clear) => self.edge_alpha = None,
+            (F::EdgeAlpha, V::Alpha(a)) => {
+                self.edge_alpha = if a.is_theme() { None } else { Some(a.clone()) };
+            }
+            (F::TextColor, V::Clear) => self.text_color = None,
+            (F::TextColor, V::ColorChannel(c)) => self.text_color = Some(c.clone()),
+            (F::TextAlpha, V::Clear) => self.text_alpha = None,
+            (F::TextAlpha, V::Alpha(a)) => {
+                self.text_alpha = if a.is_theme() { None } else { Some(a.clone()) };
+            }
+            (F::FontSize, V::Clear) => self.font_size = None,
+            (F::FontSize, V::Float(v)) => self.font_size = Some(*v),
+            (F::Rotation, V::Clear) => self.rotation = None,
+            (F::Rotation, V::Float(v)) => self.rotation = Some(*v),
+            (F::HatchSpacing, V::Clear) => self.hatch_spacing = None,
+            (F::HatchSpacing, V::Float(v)) => self.hatch_spacing = Some(*v),
+            (F::Visible, V::Clear) => self.visible = None,
+            (F::Visible, V::Bool(v)) => self.visible = Some(*v),
+            (F::LineCap, V::Clear) => self.line_cap = None,
+            (F::LineCap, V::LineCap(c)) => self.line_cap = Some(*c),
+            (F::LineJoin, V::Clear) => self.line_join = None,
+            (F::LineJoin, V::LineJoin(j)) => self.line_join = Some(*j),
+            (F::MiterLimit, V::Clear) => self.miter_limit = None,
+            (F::MiterLimit, V::Float(v)) => self.miter_limit = Some(*v),
+            (F::FillRule, V::Clear) => self.fill_rule = None,
+            (F::FillRule, V::FillRule(r)) => self.fill_rule = Some(*r),
+            (F::PathEffects, V::Clear) => self.path_effects = None,
+            (F::PathEffects, V::PathEffects(list)) => {
+                self.path_effects = (!list.is_empty()).then(|| list.clone());
+            }
+            (F::Opacity, V::Clear) => self.opacity = None,
+            (F::Opacity, V::Float(v)) => self.opacity = Some(*v),
+            (F::Blend, V::Clear) => self.blend = None,
+            (F::Blend, V::Blend(b)) => self.blend = Some(*b),
+            (F::Isolation, V::Clear) => self.isolation = None,
+            (F::Isolation, V::Isolation(i)) => self.isolation = Some(*i),
+            (F::TextStyle, V::Clear) => {
+                self.text_style = None;
+                self.text_color = None;
+                self.font_size = None;
+                self.family = None;
+                self.weight = None;
+                self.line_height = None;
+            }
+            (F::TextStyle, V::TextStyle(s)) => {
+                self.text_style = Some(s.clone());
+                self.text_color = None;
+                self.font_size = None;
+                self.family = None;
+                self.weight = None;
+                self.line_height = None;
+            }
+            (F::Family, V::Clear) => self.family = None,
+            (F::Family, V::Family(f)) => self.family = Some(f.clone()),
+            (F::Weight, V::Clear) => self.weight = None,
+            (F::Weight, V::Weight(w)) => self.weight = Some(*w),
+            (F::LineHeight, V::Clear) => self.line_height = None,
+            (F::LineHeight, V::Float(v)) => self.line_height = Some(*v),
+            (F::TextLayout, V::Clear) => self.text_layout = None,
+            (F::TextLayout, V::TextLayout(l)) => self.text_layout = Some(l.clone()),
+            (F::PointLayerColor, V::Clear) => self.point_layer_color = None,
+            (F::PointLayerColor, V::Color(c)) => self.point_layer_color = Some(*c),
+            (F::PointLayerRadius, V::Clear) => self.point_layer_radius = None,
+            (F::PointLayerRadius, V::U32(r)) => self.point_layer_radius = Some(*r),
+            (F::PointLayerAlpha, V::Clear) => self.point_layer_alpha = None,
+            (F::PointLayerAlpha, V::Float(a)) => self.point_layer_alpha = Some(*a),
+            (F::SignificanceMarkStyle, V::Clear) => self.significance_mark_style = None,
+            (F::SignificanceMarkStyle, V::SignificanceMarkStyle(s)) => {
+                self.significance_mark_style = Some(*s);
+            }
+            (F::BarWidth, V::Clear) => self.bar_width = None,
+            (F::BarWidth, V::Float(v)) => self.bar_width = Some(*v),
+            (F::BodyWidth, V::Clear) => self.body_width = None,
+            (F::BodyWidth, V::Float(v)) => self.body_width = Some(*v),
+            (F::Arrow, V::Clear) => self.arrow = None,
+            (F::Arrow, V::Arrow(a)) => self.arrow = Some(*a),
+            (F::BracketDepthPx, V::Clear) => self.bracket_depth_px = None,
+            (F::BracketDepthPx, V::Float(v)) => self.bracket_depth_px = Some(*v),
+            (F::BracketOffsetPx, V::Clear) => self.bracket_offset_px = None,
+            (F::BracketOffsetPx, V::Float(v)) => self.bracket_offset_px = Some(*v),
+            (F::Text, V::Clear) => self.text = None,
+            (F::Text, V::Text(t)) => self.text = Some(t.clone()),
+            (F::TextAnchor, V::Clear) => self.text_anchor = None,
+            (F::TextAnchor, V::Anchor(a)) => self.text_anchor = Some(*a),
+            (F::TextOffset, V::Clear) => self.text_offset = None,
+            (F::TextOffset, V::Offset(o)) => self.text_offset = Some(*o),
+            (F::Transform, V::Clear) => self.transform = None,
+            (F::Transform, V::Transform(t)) => self.transform = Some(t.clone()),
+            (F::PlacementAnchor, V::Clear) => self.placement_anchor = None,
+            (F::PlacementAnchor, V::Anchor(a)) => self.placement_anchor = Some(*a),
+            (F::PlacementOffset, V::Clear) => self.placement_offset = None,
+            (F::PlacementOffset, V::Offset(o)) => self.placement_offset = Some(*o),
+            (F::Clip, V::Clear) => self.clip = None,
+            (F::Clip, V::Clip(c)) => self.clip = Some(c.clone()),
+            _ => {}
+        }
+    }
+
+    fn clear_stroke_subfields(&mut self) {
+        self.line_color = None;
+        self.line_width = None;
+        self.line_width_mapped = None;
+        self.line_pattern = None;
+        self.line_cap = None;
+        self.line_join = None;
+        self.miter_limit = None;
+    }
+
+    /// Overlay another sparse record onto `self` (more-specific override wins).
+    pub(crate) fn merge_from(&mut self, other: &Self) {
+        if other.point_color.is_some() {
+            self.point_color.clone_from(&other.point_color);
+        }
+        if other.point_size.is_some() {
+            self.point_size = other.point_size;
+        }
+        if other.point_shape.is_some() {
+            self.point_shape.clone_from(&other.point_shape);
+        }
+        if other.point_alpha.is_some() {
+            self.point_alpha.clone_from(&other.point_alpha);
+        }
+        if !matches!(other.point_outline, StyleOverride::Inherited) {
+            self.point_outline.clone_from(&other.point_outline);
+        }
+        if !matches!(other.stroke, StyleOverride::Inherited) {
+            self.stroke.clone_from(&other.stroke);
+        }
+        if other.line_color.is_some() {
+            self.line_color.clone_from(&other.line_color);
+        }
+        if other.line_width.is_some() {
+            self.line_width = other.line_width;
+        }
+        if other.line_pattern.is_some() {
+            self.line_pattern.clone_from(&other.line_pattern);
+        }
+        if other.line_alpha.is_some() {
+            self.line_alpha.clone_from(&other.line_alpha);
+        }
+        if !matches!(other.fill, StyleOverride::Inherited) {
+            self.fill.clone_from(&other.fill);
+        }
+        if other.fill_color.is_some() {
+            self.fill_color.clone_from(&other.fill_color);
+        }
+        if other.fill_pattern.is_some() {
+            self.fill_pattern.clone_from(&other.fill_pattern);
+        }
+        if other.fill_alpha.is_some() {
+            self.fill_alpha.clone_from(&other.fill_alpha);
+        }
+        if !matches!(other.outline, StyleOverride::Inherited) {
+            self.outline.clone_from(&other.outline);
+        }
+        if other.edge_color.is_some() {
+            self.edge_color.clone_from(&other.edge_color);
+        }
+        if other.edge_width.is_some() {
+            self.edge_width = other.edge_width;
+        }
+        if other.edge_alpha.is_some() {
+            self.edge_alpha.clone_from(&other.edge_alpha);
+        }
+        if other.visible.is_some() {
+            self.visible = other.visible;
+        }
+        if other.path_effects.is_some() {
+            self.path_effects.clone_from(&other.path_effects);
+        }
+        if other.opacity.is_some() {
+            self.opacity = other.opacity;
+        }
+        if other.blend.is_some() {
+            self.blend = other.blend;
+        }
+        if other.isolation.is_some() {
+            self.isolation = other.isolation;
+        }
+        if other.arrow.is_some() {
+            self.arrow = other.arrow;
+        }
+    }
+}
+
+/// Stable pre-fork birth identities for primary scientific child declarations.
+#[derive(Debug, Clone)]
+pub(crate) struct PrimaryChildIds {
+    ids: HashMap<(ElementRole, Option<ElementSide>, usize), InstanceId>,
+}
+
+impl Default for PrimaryChildIds {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PrimaryChildIds {
+    pub(crate) fn new() -> Self {
+        Self {
+            ids: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn ensure_role(
+        &mut self,
+        role: ElementRole,
+        side: Option<ElementSide>,
+        ordinal: usize,
+    ) -> InstanceId {
+        self.ids
+            .entry((role, side, ordinal))
+            .or_insert_with(InstanceId::new)
+            .clone()
+    }
+
+    pub(crate) fn get(
+        &self,
+        role: ElementRole,
+        side: Option<ElementSide>,
+        ordinal: usize,
+    ) -> Option<&InstanceId> {
+        self.ids.get(&(role, side, ordinal))
+    }
+
+    pub(crate) fn all_ids(&self) -> impl Iterator<Item = InstanceId> + '_ {
+        self.ids.values().cloned()
+    }
+
+    pub(crate) fn seed_for_kind(kind: crate::spec::PlotKind) -> Self {
+        let mut table = Self::new();
+        for &(role, side, ordinal) in primary_role_slots_for_kind(kind) {
+            table.ensure_role(role, side, ordinal);
+        }
+        table
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "maps every active 0.4.0 PlotKind to its seeded declaration child role slots"
+)]
+pub(crate) fn primary_role_slots_for_kind(
+    kind: crate::spec::PlotKind,
+) -> &'static [(ElementRole, Option<ElementSide>, usize)] {
+    use crate::spec::PlotKind as K;
+    use ElementRole as R;
+    use ElementSide as S;
+    match kind {
+        K::Scatter | K::Beeswarm => &[(R::Point, None, 0)],
+        K::Histogram => &[
+            (R::Bin, None, 0),
+            (R::DensityCurve, None, 0),
+            (R::DensityFill, None, 0),
+            (R::Rug, None, 0),
+        ],
+        K::Density => &[
+            (R::DensityCurve, None, 0),
+            (R::DensityFill, None, 0),
+            (R::Rug, None, 0),
+        ],
+        K::Qq => &[(R::Point, None, 0), (R::ReferenceLine, None, 0)],
+        K::PointInterval => &[
+            (R::Point, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorCap, None, 0),
+            (R::ReferenceLine, None, 0),
+            (R::StatusLabel, None, 0),
+        ],
+        K::Line | K::LinePath => &[(R::Line, None, 0), (R::Point, None, 0), (R::Band, None, 0)],
+        K::Trajectory => &[(R::Line, None, 0), (R::Point, None, 0)],
+        K::Interaction => &[
+            (R::Connector, None, 0),
+            (R::Point, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorCap, None, 0),
+        ],
+        K::Coefficient | K::Forest => &[
+            (R::Point, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorCap, None, 0),
+            (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
+            (R::StatusLabel, None, 0),
+        ],
+        K::Dumbbell => &[
+            (R::Connector, None, 0),
+            (R::Endpoint, Some(S::Left), 0),
+            (R::Endpoint, Some(S::Right), 0),
+        ],
+        K::Heatmap => &[
+            (R::Cell, None, 0),
+            (R::DataLabel, None, 0),
+            (R::MissingMark, None, 0),
+            (R::MissingRow, None, 0),
+        ],
+        K::Bar | K::HorizontalBar => &[
+            (R::Bar, None, 0),
+            (R::ErrorBar, None, 0),
+            (R::ErrorCap, None, 0),
+            (R::ReferenceLine, None, 0),
+        ],
+        K::StackedBar | K::StackedHorizontalBar => {
+            &[(R::Bar, None, 0), (R::ReferenceLine, None, 0)]
+        }
+        K::Boxplot => &[
+            (R::BoxBody, None, 0),
+            (R::Whisker, None, 0),
+            (R::WhiskerCap, None, 0),
+            (R::Median, None, 0),
+            (R::Outlier, None, 0),
+            (R::RawPoint, None, 0),
+        ],
+        K::Violin | K::Raincloud => &[
+            (R::ViolinBody, None, 0),
+            (R::BoxBody, None, 0),
+            (R::Median, None, 0),
+            (R::RawPoint, None, 0),
+        ],
+        K::Regression => &[
+            (R::Point, None, 0),
+            (R::FitLine, None, 0),
+            (R::Band, None, 0),
+        ],
+        K::Marginal => &[
+            (R::Point, None, 0),
+            (R::DensityFill, None, 0),
+            (R::Bin, None, 0),
+        ],
+        K::Matrix => &[(R::Point, None, 0), (R::DensityFill, None, 0)],
+        K::Waterfall => &[
+            (R::Bar, None, 0),
+            (R::Connector, None, 0),
+            (R::ReferenceLine, None, 0),
+            (R::DataLabel, None, 0),
+        ],
+        K::Drawing => &[],
+    }
+}
+
+/// Read-only owned declaration metadata snapshot returned by `element_info` (`02`).
+#[derive(Debug, Clone)]
+pub struct ElementInfo {
+    pub(crate) reference: ElementRef,
+    pub(crate) parent: Option<ElementRef>,
+    pub(crate) role: ElementRole,
+    pub(crate) name: Option<String>,
+    pub(crate) layer_slot: Option<LayerSlot>,
+    pub(crate) order: usize,
+    pub(crate) attachment: ElementAttachment,
+    pub(crate) panel: PanelPath,
+    pub(crate) occurrence: Option<PanelPath>,
+    pub(crate) geometry_kinds: Vec<GeometryKind>,
+    pub(crate) axis: Option<AxisRef>,
+    pub(crate) side: Option<ElementSide>,
+    pub(crate) visible: bool,
+    pub(crate) selection: Option<ElementSelection>,
+    pub(crate) group_keys: Vec<GroupKey>,
+    pub(crate) group_dimensions: Vec<GroupDimensionRef>,
+    pub(crate) member_kinds: Vec<MemberKind>,
+    pub(crate) editable_fields: Vec<ElementEditField>,
+    pub(crate) data_roles: Vec<DataRoleInfo>,
+}
+
+impl ElementInfo {
+    /// Actual queried reference.
+    #[must_use]
+    pub const fn reference(&self) -> &ElementRef {
+        &self.reference
+    }
+
+    /// Declaring parent reference (`None` for layer roots).
+    #[must_use]
+    pub const fn parent(&self) -> Option<&ElementRef> {
+        self.parent.as_ref()
+    }
+
+    /// Active semantic role of this declaration.
+    #[must_use]
+    pub const fn role(&self) -> ElementRole {
+        self.role
+    }
+
+    /// Author-assigned local name, if any.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Owning scientific layer slot, if this declaration belongs to a scientific root.
+    #[must_use]
+    pub const fn layer_slot(&self) -> Option<LayerSlot> {
+        self.layer_slot
+    }
+
+    /// Current zero-based sibling order inside its immediate parent domain (not an identity key).
+    #[must_use]
+    pub const fn order(&self) -> usize {
+        self.order
+    }
+
+    /// Owning attachment domain.
+    #[must_use]
+    pub const fn attachment(&self) -> ElementAttachment {
+        self.attachment
+    }
+
+    /// Canonical owning declaration panel path.
+    #[must_use]
+    pub const fn panel(&self) -> &PanelPath {
+        &self.panel
+    }
+
+    /// Local panel occurrence restriction when narrowed to one shared facet panel.
+    #[must_use]
+    pub const fn occurrence(&self) -> Option<&PanelPath> {
+        self.occurrence.as_ref()
+    }
+
+    /// Statically known geometry kinds for this declaration.
+    #[must_use]
+    pub fn geometry_kinds(&self) -> &[GeometryKind] {
+        &self.geometry_kinds
+    }
+
+    /// Axis qualifier when this component belongs to one specific coordinate axis.
+    #[must_use]
+    pub const fn axis(&self) -> Option<&AxisRef> {
+        self.axis.as_ref()
+    }
+
+    /// Scientific side qualifier, if any (e.g. dumbbell left/right endpoint).
+    #[must_use]
+    pub const fn side(&self) -> Option<ElementSide> {
+        self.side
+    }
+
+    /// Configured display visibility flag (does not guarantee painted ink).
+    #[must_use]
+    pub const fn visible(&self) -> bool {
+        self.visible
+    }
+
+    /// Member/row/group selection restriction carried on [`Self::reference`], if any.
+    #[must_use]
+    pub const fn selection(&self) -> Option<&ElementSelection> {
+        self.selection.as_ref()
+    }
+
+    /// Configuration-known scientific group keys in first-seen order.
+    #[must_use]
+    pub fn group_keys(&self) -> &[GroupKey] {
+        &self.group_keys
+    }
+
+    /// Group dimensions matching the ordering of [`Self::group_keys`].
+    #[must_use]
+    pub fn group_dimensions(&self) -> &[GroupDimensionRef] {
+        &self.group_dimensions
+    }
+
+    /// Scientific member key kinds admitted by this declaration.
+    #[must_use]
+    pub fn member_kinds(&self) -> &[MemberKind] {
+        &self.member_kinds
+    }
+
+    /// Editable keywords admitted at this exact reference in normative §2.3 order.
+    #[must_use]
+    pub fn editable_fields(&self) -> &[ElementEditField] {
+        &self.editable_fields
+    }
+
+    /// Actually bound original input role descriptors for this declaration.
+    #[must_use]
+    pub fn data_roles(&self) -> &[DataRoleInfo] {
+        &self.data_roles
+    }
+}
+
+/// Read-only owned snapshot of local property directives at one declaration or member (`02`).
+#[derive(Debug, Clone)]
+pub struct ElementProperties {
+    pub(crate) label: String,
+    pub(crate) supported: Vec<ElementEditField>,
+    pub(crate) ambiguous: HashMap<ElementEditField, Vec<ElementRole>>,
+    pub(crate) record: LocalEditRecord,
+}
+
+impl ElementProperties {
+    pub(crate) fn check(&self, field: ElementEditField) -> Result<()> {
+        if let Some(roles) = self.ambiguous.get(&field) {
+            let names: Vec<_> = roles.iter().map(|r| r.as_str()).collect();
+            return Err(Error::Data(
+                format!(
+                    "property '{}' is ambiguous on {} across distinct child owners [{}]; select a specific child element",
+                    field.as_str(),
+                    self.label,
+                    names.join(", ")
+                )
+                .into(),
+            ));
+        }
+        if !self.supported.contains(&field) {
+            return Err(Error::Data(
+                format!(
+                    "property '{}' is not applicable to {}",
+                    field.as_str(),
+                    self.label
+                )
+                .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Supported fields on this snapshot in normative §2.3 order.
+    #[must_use]
+    pub fn supported_fields(&self) -> &[ElementEditField] {
+        &self.supported
+    }
+
+    /// Local `point_color` directive.
+    pub fn point_color(&self) -> Result<Option<ColorChannel>> {
+        self.check(ElementEditField::PointColor)?;
+        Ok(self.record.point_color.clone())
+    }
+
+    /// Local fixed `point_size` directive (CSS px radius).
+    pub fn point_size(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::PointSize)?;
+        Ok(self.record.point_size)
+    }
+
+    /// Local mapped `point_size` channel, if present.
+    pub fn point_size_mapped(&self) -> Result<Option<(crate::NumericValues, SizeScale)>> {
+        self.check(ElementEditField::PointSize)?;
+        Ok(self.record.point_size_mapped.clone())
+    }
+
+    /// Local `point_shape` directive.
+    pub fn point_shape(&self) -> Result<Option<PointShape>> {
+        self.check(ElementEditField::PointShape)?;
+        Ok(self.record.point_shape.clone())
+    }
+
+    /// Local `point_alpha` directive.
+    pub fn point_alpha(&self) -> Result<Option<AlphaEncoding>> {
+        self.check(ElementEditField::PointAlpha)?;
+        Ok(self.record.point_alpha.clone())
+    }
+
+    /// Local complete `point_outline` directive (`Inherited` / `Disabled` / `Set`).
+    pub fn point_outline(&self) -> Result<StyleOverride<Stroke>> {
+        self.check(ElementEditField::PointOutline)?;
+        Ok(self.record.point_outline.clone())
+    }
+
+    /// Local complete `stroke` directive (`Inherited` / `Disabled` / `Set`).
+    pub fn stroke(&self) -> Result<StyleOverride<Stroke>> {
+        self.check(ElementEditField::Stroke)?;
+        Ok(self.record.stroke.clone())
+    }
+
+    /// Local `line_color` directive (projects solid color from local complete `stroke` if unset).
+    pub fn line_color(&self) -> Result<Option<ColorChannel>> {
+        self.check(ElementEditField::LineColor)?;
+        if let Some(c) = &self.record.line_color {
+            return Ok(Some(c.clone()));
+        }
+        if let StyleOverride::Set(st) = &self.record.stroke {
+            if let Some(c) = st.get_paint().as_solid() {
+                return Ok(Some(ColorChannel::fixed(c)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Local fixed `line_width` directive (projects from local complete `stroke` if unset).
+    pub fn line_width(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::LineWidth)?;
+        if let Some(w) = self.record.line_width {
+            return Ok(Some(w));
+        }
+        if let StyleOverride::Set(st) = &self.record.stroke {
+            return Ok(Some(st.get_width()));
+        }
+        Ok(None)
+    }
+
+    /// Local mapped `line_width` channel, if present.
+    pub fn line_width_mapped(&self) -> Result<Option<(crate::NumericValues, WidthScale)>> {
+        self.check(ElementEditField::LineWidth)?;
+        Ok(self.record.line_width_mapped.clone())
+    }
+
+    /// Local `line_pattern` directive (projects from local complete `stroke` if unset).
+    pub fn line_pattern(&self) -> Result<Option<LinePattern>> {
+        self.check(ElementEditField::LinePattern)?;
+        if let Some(p) = &self.record.line_pattern {
+            return Ok(Some(p.clone()));
+        }
+        if let StyleOverride::Set(st) = &self.record.stroke {
+            return Ok(Some(st.get_pattern().clone()));
+        }
+        Ok(None)
+    }
+
+    /// Local `line_alpha` directive.
+    pub fn line_alpha(&self) -> Result<Option<AlphaEncoding>> {
+        self.check(ElementEditField::LineAlpha)?;
+        Ok(self.record.line_alpha.clone())
+    }
+
+    /// Local complete `fill` directive (`Inherited` / `Disabled` / `Set`).
+    pub fn fill(&self) -> Result<StyleOverride<Paint>> {
+        self.check(ElementEditField::Fill)?;
+        Ok(self.record.fill.clone())
+    }
+
+    /// Local `fill_color` directive (projects solid color from local complete `fill` if unset).
+    pub fn fill_color(&self) -> Result<Option<ColorChannel>> {
+        self.check(ElementEditField::FillColor)?;
+        if let Some(c) = &self.record.fill_color {
+            return Ok(Some(c.clone()));
+        }
+        if let StyleOverride::Set(p) = &self.record.fill {
+            if let Some(c) = p.as_solid() {
+                return Ok(Some(ColorChannel::fixed(c)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Local `fill_pattern` directive (projects hatch/tile from local complete `fill` if unset).
+    pub fn fill_pattern(&self) -> Result<Option<Paint>> {
+        self.check(ElementEditField::FillPattern)?;
+        if let Some(p) = &self.record.fill_pattern {
+            return Ok(Some(p.clone()));
+        }
+        if let StyleOverride::Set(p) = &self.record.fill {
+            if matches!(p, Paint::Hatch(_) | Paint::Tile(_)) {
+                return Ok(Some(p.clone()));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Local `fill_alpha` directive.
+    pub fn fill_alpha(&self) -> Result<Option<AlphaEncoding>> {
+        self.check(ElementEditField::FillAlpha)?;
+        Ok(self.record.fill_alpha.clone())
+    }
+
+    /// Local complete `outline` directive (`Inherited` / `Disabled` / `Set`).
+    pub fn outline(&self) -> Result<StyleOverride<Stroke>> {
+        self.check(ElementEditField::Outline)?;
+        Ok(self.record.outline.clone())
+    }
+
+    /// Local `edge_color` directive.
+    pub fn edge_color(&self) -> Result<Option<ColorChannel>> {
+        self.check(ElementEditField::EdgeColor)?;
+        if let Some(c) = &self.record.edge_color {
+            return Ok(Some(c.clone()));
+        }
+        if let StyleOverride::Set(st) = &self.record.outline {
+            if let Some(c) = st.get_paint().as_solid() {
+                return Ok(Some(ColorChannel::fixed(c)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Local `edge_width` directive.
+    pub fn edge_width(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::EdgeWidth)?;
+        if let Some(w) = self.record.edge_width {
+            return Ok(Some(w));
+        }
+        if let StyleOverride::Set(st) = &self.record.outline {
+            return Ok(Some(st.get_width()));
+        }
+        Ok(None)
+    }
+
+    /// Local `edge_alpha` directive.
+    pub fn edge_alpha(&self) -> Result<Option<AlphaEncoding>> {
+        self.check(ElementEditField::EdgeAlpha)?;
+        Ok(self.record.edge_alpha.clone())
+    }
+
+    /// Local `text_color` directive.
+    pub fn text_color(&self) -> Result<Option<ColorChannel>> {
+        self.check(ElementEditField::TextColor)?;
+        Ok(self.record.text_color.clone())
+    }
+
+    /// Local `text_alpha` directive.
+    pub fn text_alpha(&self) -> Result<Option<AlphaEncoding>> {
+        self.check(ElementEditField::TextAlpha)?;
+        Ok(self.record.text_alpha.clone())
+    }
+
+    /// Local `font_size` directive.
+    pub fn font_size(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::FontSize)?;
+        Ok(self.record.font_size)
+    }
+
+    /// Local `rotation` directive in degrees.
+    pub fn rotation(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::Rotation)?;
+        Ok(self.record.rotation)
+    }
+
+    /// Local `hatch_spacing` directive in CSS px.
+    pub fn hatch_spacing(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::HatchSpacing)?;
+        if let Some(s) = self.record.hatch_spacing {
+            return Ok(Some(s));
+        }
+        if let StyleOverride::Set(Paint::Hatch(h)) = &self.record.fill {
+            return Ok(Some(h.spacing));
+        }
+        Ok(None)
+    }
+
+    /// Local `visible` directive (`None` when inherited).
+    pub fn visible(&self) -> Result<Option<bool>> {
+        self.check(ElementEditField::Visible)?;
+        Ok(self.record.visible)
+    }
+
+    /// Local `line_cap` directive.
+    pub fn line_cap(&self) -> Result<Option<LineCap>> {
+        self.check(ElementEditField::LineCap)?;
+        if let Some(c) = self.record.line_cap {
+            return Ok(Some(c));
+        }
+        if let StyleOverride::Set(st) = &self.record.stroke {
+            return Ok(Some(st.get_cap()));
+        }
+        Ok(None)
+    }
+
+    /// Local `line_join` directive.
+    pub fn line_join(&self) -> Result<Option<LineJoin>> {
+        self.check(ElementEditField::LineJoin)?;
+        if let Some(j) = self.record.line_join {
+            return Ok(Some(j));
+        }
+        if let StyleOverride::Set(st) = &self.record.stroke {
+            return Ok(Some(st.get_join()));
+        }
+        Ok(None)
+    }
+
+    /// Local `miter_limit` directive.
+    pub fn miter_limit(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::MiterLimit)?;
+        if let Some(m) = self.record.miter_limit {
+            return Ok(Some(m));
+        }
+        if let StyleOverride::Set(st) = &self.record.stroke {
+            return Ok(Some(st.get_miter_limit()));
+        }
+        Ok(None)
+    }
+
+    /// Local `fill_rule` directive.
+    pub fn fill_rule(&self) -> Result<Option<FillRule>> {
+        self.check(ElementEditField::FillRule)?;
+        Ok(self.record.fill_rule)
+    }
+
+    /// Local non-empty `path_effects` directive (`None` when cleared/inherited).
+    pub fn path_effects(&self) -> Result<Option<Vec<PathEffect>>> {
+        self.check(ElementEditField::PathEffects)?;
+        Ok(self
+            .record
+            .path_effects
+            .as_ref()
+            .filter(|v| !v.is_empty())
+            .cloned())
+    }
+
+    /// Local isolated compositing `opacity` directive.
+    pub fn opacity(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::Opacity)?;
+        Ok(self.record.opacity)
+    }
+
+    /// Local W3C `blend` directive.
+    pub fn blend(&self) -> Result<Option<BlendMode>> {
+        self.check(ElementEditField::Blend)?;
+        Ok(self.record.blend)
+    }
+
+    /// Local group `isolation` directive.
+    pub fn isolation(&self) -> Result<Option<Isolation>> {
+        self.check(ElementEditField::Isolation)?;
+        Ok(self.record.isolation)
+    }
+
+    /// Local complete `text_style` directive.
+    pub fn text_style(&self) -> Result<Option<TextTheme>> {
+        self.check(ElementEditField::TextStyle)?;
+        Ok(self.record.text_style.clone())
+    }
+
+    /// Local font `family` stack directive.
+    pub fn family(&self) -> Result<Option<FontStack>> {
+        self.check(ElementEditField::Family)?;
+        Ok(self.record.family.clone())
+    }
+
+    /// Local text `weight` directive.
+    pub fn weight(&self) -> Result<Option<TextWeight>> {
+        self.check(ElementEditField::Weight)?;
+        Ok(self.record.weight)
+    }
+
+    /// Local `line_height` directive.
+    pub fn line_height(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::LineHeight)?;
+        Ok(self.record.line_height)
+    }
+
+    /// Local complete `text_layout` directive.
+    pub fn text_layout(&self) -> Result<Option<TextLayout>> {
+        self.check(ElementEditField::TextLayout)?;
+        Ok(self.record.text_layout.clone())
+    }
+
+    /// Local legacy `point_layer_color` directive.
+    pub fn point_layer_color(&self) -> Result<Option<Color>> {
+        self.check(ElementEditField::PointLayerColor)?;
+        Ok(self.record.point_layer_color)
+    }
+
+    /// Local legacy `point_layer_radius` directive.
+    pub fn point_layer_radius(&self) -> Result<Option<u32>> {
+        self.check(ElementEditField::PointLayerRadius)?;
+        Ok(self.record.point_layer_radius)
+    }
+
+    /// Local legacy `point_layer_alpha` directive.
+    pub fn point_layer_alpha(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::PointLayerAlpha)?;
+        Ok(self.record.point_layer_alpha)
+    }
+
+    /// Local `significance_mark_style` directive.
+    pub fn significance_mark_style(&self) -> Result<Option<SignificanceMarkStyle>> {
+        self.check(ElementEditField::SignificanceMarkStyle)?;
+        Ok(self.record.significance_mark_style)
+    }
+
+    /// Local `bar_width` directive.
+    pub fn bar_width(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::BarWidth)?;
+        Ok(self.record.bar_width)
+    }
+
+    /// Local `body_width` directive.
+    pub fn body_width(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::BodyWidth)?;
+        Ok(self.record.body_width)
+    }
+
+    /// Local `arrow` directive.
+    pub fn arrow(&self) -> Result<Option<ArrowStyle>> {
+        self.check(ElementEditField::Arrow)?;
+        Ok(self.record.arrow)
+    }
+
+    /// Local `bracket_depth_px` directive.
+    pub fn bracket_depth_px(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::BracketDepthPx)?;
+        Ok(self.record.bracket_depth_px)
+    }
+
+    /// Local `bracket_offset_px` directive.
+    pub fn bracket_offset_px(&self) -> Result<Option<f64>> {
+        self.check(ElementEditField::BracketOffsetPx)?;
+        Ok(self.record.bracket_offset_px)
+    }
+
+    /// Local authored `text` directive.
+    pub fn text(&self) -> Result<Option<Text>> {
+        self.check(ElementEditField::Text)?;
+        Ok(self.record.text.clone())
+    }
+
+    /// Local `text_anchor` directive.
+    pub fn text_anchor(&self) -> Result<Option<Anchor>> {
+        self.check(ElementEditField::TextAnchor)?;
+        Ok(self.record.text_anchor)
+    }
+
+    /// Local `text_offset` directive.
+    pub fn text_offset(&self) -> Result<Option<(f64, f64)>> {
+        self.check(ElementEditField::TextOffset)?;
+        Ok(self.record.text_offset)
+    }
+
+    /// Local complete `transform` directive.
+    pub fn transform(&self) -> Result<Option<Transform2D>> {
+        self.check(ElementEditField::Transform)?;
+        Ok(self.record.transform.clone())
+    }
+
+    /// Local `placement_anchor` directive.
+    pub fn placement_anchor(&self) -> Result<Option<Anchor>> {
+        self.check(ElementEditField::PlacementAnchor)?;
+        Ok(self.record.placement_anchor)
+    }
+
+    /// Local `placement_offset` directive.
+    pub fn placement_offset(&self) -> Result<Option<(f64, f64)>> {
+        self.check(ElementEditField::PlacementOffset)?;
+        Ok(self.record.placement_offset)
+    }
+
+    /// Local visual `clip` directive.
+    pub fn clip(&self) -> Result<Option<DataClip>> {
+        self.check(ElementEditField::Clip)?;
+        Ok(self.record.clip.clone())
+    }
+}

@@ -30,7 +30,8 @@ pub(crate) use artifacts::write_atomic;
 pub(crate) use backend::{capture_calls, validate_text_replay_plan, TextReplayPlan};
 pub(crate) use facets::text_census_labels as facet_text_census_labels;
 pub(crate) use lifecycle::{
-    capture_selected, layout_report, plan_scene, render_scene, render_scene_with_results,
+    capture_selected, layout_report, plan_scene, render_scene, render_scene_for_picking,
+    render_scene_with_results,
 };
 
 #[cfg(test)]
@@ -243,6 +244,28 @@ fn finish_selected_interior(
     )?
     .map(crate::data::source::source_arc)
     .transpose()?;
+    let panel_path = context.registered.scope.panel_path();
+    let ref_ctx = context
+        .canvas
+        .zip(context.registered.scope.numeric_owner.canvas)
+        .and_then(|(canvas, (r, c))| canvas.panel_ref_context(r, c))
+        .unwrap_or_else(|| {
+            (
+                source.identity.clone(),
+                source.identity.clone(),
+                crate::layout::PanelPath::root(),
+            )
+        });
+    if let Some(pick_arc) = &context.operation.pick_collector {
+        if let Ok(mut guard) = pick_arc.lock() {
+            guard.ensure_panel_projection(
+                &panel_path,
+                result.layout.projection.clone(),
+                root_h,
+                source.layer_draw_order_spec().to_vec(),
+            );
+        }
+    }
     let authored = elements_draw::AuthoredElementsSnapshot::measure(
         source,
         &result.layout.projection,
@@ -258,6 +281,7 @@ fn finish_selected_interior(
             .as_ref()
             .and_then(|cell| cell.get_single()),
         Some(context.operation),
+        Some((&ref_ctx.0, &ref_ctx.1, &ref_ctx.2, &panel_path)),
         &mut geometry,
     )?
     .map(crate::data::source::source_arc)

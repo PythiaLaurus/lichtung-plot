@@ -454,6 +454,15 @@ impl ColorChannel {
     pub const fn is_numeric(&self) -> bool {
         matches!(self, Self::Numeric { .. })
     }
+
+    /// Return the fixed RGBA color if this is [`Self::Fixed`].
+    #[must_use]
+    pub const fn fixed_color(&self) -> Option<Color> {
+        match self {
+            Self::Fixed(c) => Some(*c),
+            _ => None,
+        }
+    }
 }
 
 /// Compute 3–4 readable representative legend values spanning `(lo, hi)`.

@@ -3,27 +3,87 @@
 use super::RawKey;
 use std::sync::Arc;
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum GroupKeyRepr {
+    Single(RawKey),
+    Tuple(Arc<[RawKey]>),
+}
+
 /// An ordered key for an actual scientific group.
 ///
-/// A tuple used as a single original key remains distinct from a combination
-/// of multiple original group dimensions.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct GroupKey(Arc<[RawKey]>);
+/// A tuple used as a single original key (`GroupKey::single`) remains distinct
+/// from a combination of multiple original group dimensions (`GroupKey::tuple`).
+#[derive(Debug, Clone)]
+pub struct GroupKey(GroupKeyRepr);
+
+impl PartialEq for GroupKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.keys() == other.keys()
+    }
+}
+
+impl Eq for GroupKey {}
+
+impl std::hash::Hash for GroupKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.keys().hash(state);
+    }
+}
 
 impl GroupKey {
-    /// One complete original key.
+    /// One complete original key (even when that single original key is itself a tuple).
     pub fn single(key: impl Into<RawKey>) -> Self {
-        Self(Arc::from([key.into()]))
+        Self(GroupKeyRepr::Single(key.into()))
     }
 
     /// Ordered keys of the actual group dimensions.
     pub fn tuple(keys: impl IntoIterator<Item = RawKey>) -> Self {
-        Self(keys.into_iter().collect())
+        Self(GroupKeyRepr::Tuple(keys.into_iter().collect()))
+    }
+
+    /// Return the single original key when constructed via [`Self::single`].
+    #[must_use]
+    pub const fn get_single(&self) -> Option<&RawKey> {
+        match &self.0 {
+            GroupKeyRepr::Single(key) => Some(key),
+            GroupKeyRepr::Tuple(_) => None,
+        }
+    }
+
+    /// Return the ordered dimension keys when constructed via [`Self::tuple`].
+    #[must_use]
+    pub fn get_tuple(&self) -> Option<&[RawKey]> {
+        match &self.0 {
+            GroupKeyRepr::Single(_) => None,
+            GroupKeyRepr::Tuple(keys) => Some(keys),
+        }
     }
 
     /// Original key components, in their dimension order.
+    #[must_use]
     pub fn keys(&self) -> &[RawKey] {
-        &self.0
+        match &self.0 {
+            GroupKeyRepr::Single(key) => std::slice::from_ref(key),
+            GroupKeyRepr::Tuple(keys) => keys,
+        }
+    }
+}
+
+impl From<RawKey> for GroupKey {
+    fn from(key: RawKey) -> Self {
+        Self::single(key)
+    }
+}
+
+impl From<&str> for GroupKey {
+    fn from(key: &str) -> Self {
+        Self::single(key)
+    }
+}
+
+impl From<String> for GroupKey {
+    fn from(key: String) -> Self {
+        Self::single(key)
     }
 }
 
@@ -185,7 +245,7 @@ impl GroupKeys {
             ));
         }
         let keys = super::source::collect_source((0..length).map(|row| {
-            let fields = super::source::collect_source(columns.iter().map(|column| {
+            let mut fields = super::source::collect_source(columns.iter().map(|column| {
                 match column {
                     AxisValues::Numeric(values) => values.get(row).flatten().map(RawKey::Float),
                     AxisValues::Category(values) => values.get(row).flatten().map(RawKey::from),
@@ -206,7 +266,11 @@ impl GroupKeys {
                     )
                 })
             }))?;
-            Ok(GroupKey::tuple(fields))
+            if fields.len() == 1 {
+                Ok(GroupKey::single(fields.pop().expect("single key")))
+            } else {
+                Ok(GroupKey::tuple(fields))
+            }
         }))?;
         Ok(Self {
             dimensions: dimensions.into(),

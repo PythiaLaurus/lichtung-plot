@@ -51,6 +51,21 @@ impl<K: crate::kind::Marker> Plot<K> {
         })
     }
 
+    /// Prepare and freeze one scene together with its exact same-frame semantic picking index (`02`).
+    pub fn render_for_picking(&self) -> Result<crate::elements::PickFrame, Error> {
+        self.render_for_picking_with_operation(&OperationOptions::default())
+    }
+
+    /// Prepare and freeze one scene with semantic picking using explicit operation options (`02`).
+    pub fn render_for_picking_with_operation(
+        &self,
+        options: &OperationOptions,
+    ) -> Result<crate::elements::PickFrame, Error> {
+        operation::run(options, || {
+            super::render_scene_for_picking(super::root::RootSource::Plot(self.description()))
+        })
+    }
+
     pub(crate) fn freeze(&self) -> Result<Output, Error> {
         Ok(Output::new(super::render_scene(
             super::root::RootSource::Plot(self.description()),

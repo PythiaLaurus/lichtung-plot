@@ -154,7 +154,10 @@ fn shared_ranges_resolve_names_and_coordinates_to_the_same_actual_panels() {
             )
             .is_err());
         assert!(named.range_group(AxisRef::X, [(detail, 0)]).is_err());
-        assert!(canvas.range_group(AxisRef::Y, ["overview"]).is_err());
+        assert!(canvas.clone().range_group(AxisRef::Y, ["overview"]).is_ok());
+        assert!(canvas
+            .range_group(AxisRef::Floating("aux".into()), ["overview"])
+            .is_err());
     }
     let declared_first = Canvas::grid(2, 1)
         .unwrap()

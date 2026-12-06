@@ -301,6 +301,13 @@ impl Projection {
         self.category_counts
     }
 
+    /// Project a data coordinate `(x, y)` returning `None` if outside the valid scale/break domain.
+    #[must_use]
+    pub(crate) fn project_checked(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let (px, py) = self.project(x, y);
+        (px.is_finite() && py.is_finite()).then_some((px, py))
+    }
+
     /// Project a single data point to pixel coordinates.
     ///
     /// Returns `(px, py)` in math-style canvas space: data `y_max` maps

@@ -11,14 +11,23 @@ pub use crate::significance::{
 };
 pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
 
+pub(crate) mod model;
+pub(crate) mod ops;
 pub(crate) mod path;
+pub(crate) mod picking;
 mod reference;
 pub(crate) mod scene;
 
+pub use model::{
+    ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementProperties, ElementRole,
+    ElementSelection, ElementSide, GeometryKind, LayerAnchor, LayerOrder, MemberKey,
+    MemberKeyValue, MemberKind,
+};
 pub use path::{
     AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, MultiPolygon, Path2D, PathCommand,
     Polygon,
 };
+pub use picking::{FrameId, Hit, PickFrame, PickedElement, PickedPart};
 pub(crate) use reference::LayerDeclaration;
 pub use reference::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerSlot};
 pub(crate) use scene::AuthoredLayer;

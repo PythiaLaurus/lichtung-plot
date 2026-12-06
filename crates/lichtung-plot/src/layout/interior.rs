@@ -707,7 +707,7 @@ pub(crate) struct SelectedAnnotationPlan {
 }
 
 impl SelectedAnnotationPlan {
-    pub(crate) fn draw(
+    pub(crate) fn draw_after(
         &self,
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
@@ -716,7 +716,7 @@ impl SelectedAnnotationPlan {
             extras.draw(backend)?;
         }
         if let Some(authored) = &self.authored {
-            authored.draw(backend)?;
+            authored.draw_after(backend)?;
         }
         if let Some(explanation) = &self.explanation {
             explanation.draw(backend)?;

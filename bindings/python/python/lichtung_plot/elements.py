@@ -1,4 +1,4 @@
-"""Plot annotation and element policies."""
+"""Plot annotation, vector geometry, scientific object model, and picking policies."""
 
 from enum import Enum as _Enum
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
@@ -6,23 +6,186 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 from ._native import (
     CurveShape,
     CustomElementContext,
+    ElementInfo,
+    ElementProperties,
     ElementRef,
+    ElementSelection,
+    FrameId,
     Geometry2D,
+    Hit,
+    MemberKey,
     MultiPolygon,
     Path2D,
+    PickFrame,
+    PickedElement,
+    PickedPart,
     PixelData,
     Polygon,
-    SignificanceMarkStyle,
-    SignificanceTarget,
     SignificanceAnnotation,
     SignificanceBinding,
-    SignificanceTargetInput,
-    SignificanceMarkInput,
     SignificanceFacetInput,
+    SignificanceMarkInput,
+    SignificanceMarkStyle,
+    SignificanceTarget,
+    SignificanceTargetInput,
 )
+
 
 class LayerSlot(_Enum):
     PRIMARY = "primary"
+
+
+class ElementRole(_Enum):
+    """Active 0.4.0 semantic roles of declared layers, groups, and marks."""
+
+    LAYER = "layer"
+    GROUP = "group"
+    POINT = "point"
+    LINE = "line"
+    SEGMENT = "segment"
+    PATH = "path"
+    RECTANGLE = "rectangle"
+    POLYGON = "polygon"
+    TEXT = "text"
+    IMAGE = "image"
+    CUSTOM = "custom"
+    BAND = "band"
+    BIN = "bin"
+    DENSITY_CURVE = "density_curve"
+    DENSITY_FILL = "density_fill"
+    RUG = "rug"
+    BOX_BODY = "box_body"
+    WHISKER = "whisker"
+    WHISKER_CAP = "whisker_cap"
+    MEDIAN = "median"
+    OUTLIER = "outlier"
+    VIOLIN_BODY = "violin_body"
+    RAW_POINT = "raw_point"
+    BAR = "bar"
+    ERROR_BAR = "error_bar"
+    ERROR_CAP = "error_cap"
+    REFERENCE_LINE = "reference_line"
+    REFERENCE_BAND = "reference_band"
+    CONNECTOR = "connector"
+    ENDPOINT = "endpoint"
+    FIT_LINE = "fit_line"
+    DATA_LABEL = "data_label"
+    STATUS_LABEL = "status_label"
+    MISSING_MARK = "missing_mark"
+    MISSING_ROW = "missing_row"
+    SIGNIFICANCE = "significance"
+    CELL = "cell"
+
+
+class ElementSide(_Enum):
+    """Scientific side qualifier for distinct endpoints or bounds."""
+
+    LOWER = "lower"
+    UPPER = "upper"
+    LEFT = "left"
+    RIGHT = "right"
+
+
+class ElementAttachment(_Enum):
+    """Owning attachment domain of a declaration root."""
+
+    SCIENTIFIC = "scientific"
+    COMPONENT = "component"
+    PANEL = "panel"
+
+
+class GeometryKind(_Enum):
+    """Coarse geometry kind reported by declarations and PickFrame records."""
+
+    POINT = "point"
+    LINE = "line"
+    SEGMENT = "segment"
+    PATH = "path"
+    RECTANGLE = "rectangle"
+    POLYGON = "polygon"
+    TEXT = "text"
+    IMAGE = "image"
+
+
+class ElementSelectionKind(_Enum):
+    """Discriminator for sub-declaration member selections on ElementRef."""
+
+    ROW_ID = "row_id"
+    ROW_SLOT = "row_slot"
+    GROUP = "group"
+    MEMBER = "member"
+
+
+class MemberKind(_Enum):
+    """Active 0.4.0 scientific member key categories."""
+
+    CELL = "cell"
+    AGGREGATE = "aggregate"
+    BIN = "bin"
+    INTERVAL = "interval"
+    INDEX = "index"
+    SEGMENT = "segment"
+    PATH = "path"
+    STAGE = "stage"
+    LEVEL = "level"
+
+
+class ElementEditField(_Enum):
+    """Complete 53 editable keywords accepted by edit_elements in normative order."""
+
+    POINT_COLOR = "point_color"
+    POINT_SIZE = "point_size"
+    POINT_SHAPE = "point_shape"
+    POINT_ALPHA = "point_alpha"
+    POINT_OUTLINE = "point_outline"
+    STROKE = "stroke"
+    LINE_COLOR = "line_color"
+    LINE_WIDTH = "line_width"
+    LINE_PATTERN = "line_pattern"
+    LINE_ALPHA = "line_alpha"
+    FILL = "fill"
+    FILL_COLOR = "fill_color"
+    FILL_PATTERN = "fill_pattern"
+    FILL_ALPHA = "fill_alpha"
+    OUTLINE = "outline"
+    EDGE_COLOR = "edge_color"
+    EDGE_WIDTH = "edge_width"
+    EDGE_ALPHA = "edge_alpha"
+    TEXT_COLOR = "text_color"
+    TEXT_ALPHA = "text_alpha"
+    FONT_SIZE = "font_size"
+    ROTATION = "rotation"
+    HATCH_SPACING = "hatch_spacing"
+    VISIBLE = "visible"
+    LINE_CAP = "line_cap"
+    LINE_JOIN = "line_join"
+    MITER_LIMIT = "miter_limit"
+    FILL_RULE = "fill_rule"
+    PATH_EFFECTS = "path_effects"
+    OPACITY = "opacity"
+    BLEND = "blend"
+    ISOLATION = "isolation"
+    TEXT_STYLE = "text_style"
+    FAMILY = "family"
+    WEIGHT = "weight"
+    LINE_HEIGHT = "line_height"
+    TEXT_LAYOUT = "text_layout"
+    POINT_LAYER_COLOR = "point_layer_color"
+    POINT_LAYER_RADIUS = "point_layer_radius"
+    POINT_LAYER_ALPHA = "point_layer_alpha"
+    SIGNIFICANCE_MARK_STYLE = "significance_mark_style"
+    BAR_WIDTH = "bar_width"
+    BODY_WIDTH = "body_width"
+    ARROW = "arrow"
+    BRACKET_DEPTH_PX = "bracket_depth_px"
+    BRACKET_OFFSET_PX = "bracket_offset_px"
+    TEXT = "text"
+    TEXT_ANCHOR = "text_anchor"
+    TEXT_OFFSET = "text_offset"
+    TRANSFORM = "transform"
+    PLACEMENT_ANCHOR = "placement_anchor"
+    PLACEMENT_OFFSET = "placement_offset"
+    CLIP = "clip"
 
 
 AngleUnitValue: _TypeAlias = _Literal["degree", "radian"]
@@ -30,6 +193,7 @@ ImageOriginValue: _TypeAlias = _Literal["upper", "lower"]
 ImageSamplingValue: _TypeAlias = _Literal["nearest", "bilinear"]
 InterpolationStageValue: _TypeAlias = _Literal["rgba", "values"]
 CustomScopeValue: _TypeAlias = _Literal["row", "group"]
+LayerMoveTarget: _TypeAlias = _Literal["above", "below"]
 SignificanceMark: _TypeAlias = float | _Literal["ns", "*", "**", "***", "****"]
 
 __all__ = [
@@ -37,22 +201,39 @@ __all__ = [
     "CurveShape",
     "CustomElementContext",
     "CustomScopeValue",
+    "ElementAttachment",
+    "ElementEditField",
+    "ElementInfo",
+    "ElementProperties",
+    "ElementRef",
+    "ElementRole",
+    "ElementSelection",
+    "ElementSelectionKind",
+    "ElementSide",
+    "FrameId",
     "Geometry2D",
+    "GeometryKind",
+    "Hit",
     "ImageOriginValue",
     "ImageSamplingValue",
     "InterpolationStageValue",
+    "LayerMoveTarget",
+    "LayerSlot",
+    "MemberKey",
+    "MemberKind",
     "MultiPolygon",
     "Path2D",
+    "PickFrame",
+    "PickedElement",
+    "PickedPart",
     "PixelData",
     "Polygon",
-    "SignificanceMark",
-    "SignificanceTarget",
     "SignificanceAnnotation",
     "SignificanceBinding",
-    "SignificanceTargetInput",
-    "SignificanceMarkInput",
     "SignificanceFacetInput",
-    "LayerSlot",
-    "ElementRef",
+    "SignificanceMark",
+    "SignificanceMarkInput",
     "SignificanceMarkStyle",
+    "SignificanceTarget",
+    "SignificanceTargetInput",
 ]

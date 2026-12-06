@@ -509,10 +509,10 @@ pub struct PointLayer {
     pub(crate) x: NumericValues,
     pub(crate) y: NumericValues,
     pub(crate) labels: Option<CategoryValues>,
-    legend_label: crate::Text,
-    color: Option<Color>,
-    radius: Option<u32>,
-    alpha: Option<f64>,
+    pub(crate) legend_label: crate::Text,
+    pub(crate) color: Option<Color>,
+    pub(crate) radius: Option<u32>,
+    pub(crate) alpha: Option<f64>,
 }
 
 /// A complete strict point layer positioned at prepared ordinary-bar centers.
@@ -536,8 +536,8 @@ pub struct BarPointLayer {
     category: CategoryValues,
     series: Option<CategoryValues>,
     value: NumericValues,
-    color: Option<Color>,
-    radius: Option<u32>,
+    pub(crate) color: Option<Color>,
+    pub(crate) radius: Option<u32>,
 }
 
 impl BarPointLayer {

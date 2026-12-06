@@ -330,6 +330,11 @@ impl PreparedScatter {
         Ok(order)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "projects grouped scatter marks with per-row local overrides and optional picking records"
+    )]
     fn project(
         &self,
         chart: &PlotDescription,
@@ -337,7 +342,16 @@ impl PreparedScatter {
         projection: &crate::layout::Projection,
         theme: &crate::text::TextRequestContext<'_, '_>,
         data: crate::data::PlotData<'_, '_>,
-    ) -> Result<ScatterPayload, Error> {
+        has_overrides: bool,
+        capture_records: bool,
+        facet_panel: Option<&crate::layout::PanelPath>,
+    ) -> Result<
+        (
+            ScatterPayload,
+            Vec<crate::orchestrator::elements_draw::ScatterPointRecord>,
+        ),
+        Error,
+    > {
         #[cfg(test)]
         STAGES.with(|stages| {
             let mut counts = stages.get();
@@ -421,6 +435,8 @@ impl PreparedScatter {
             .any(|group| group.label.is_none())
             .then(|| AccentColors::resolve(theme.marks.get_accents(), 1))
             .transpose()?;
+        let mut point_records = Vec::new();
+        let track_records = has_overrides || capture_records;
         for group_index in order {
             let group = &self.groups[group_index];
             let color = if let Some(label) = &group.label {
@@ -452,7 +468,30 @@ impl PreparedScatter {
                 if !x.is_finite() || !y.is_finite() {
                     continue;
                 }
+                let row_id = chart
+                    .payload
+                    .source_rows
+                    .as_ref()
+                    .and_then(|sr| sr.get(point.row));
+                let row_override = if has_overrides {
+                    let gk = crate::elements::ops::primary_row_group_key(chart, point.row);
+                    crate::elements::ops::resolve_primary_observation_override(
+                        chart,
+                        crate::elements::ElementRole::Point,
+                        None,
+                        point.row,
+                        row_id,
+                        gk.as_ref(),
+                        facet_panel,
+                    )
+                } else {
+                    crate::elements::model::LocalEditRecord::default()
+                };
+                if row_override.visible == Some(false) {
+                    continue;
+                }
                 let mut pt_style = base_style.clone();
+                let mut radius_f = f64::from(pt_style.radius);
                 if let Some((vals, scale, dom)) = size_channel {
                     let Some(Some(sv)) = vals.get(point.row) else {
                         continue;
@@ -460,7 +499,8 @@ impl PreparedScatter {
                     if !sv.is_finite() {
                         continue;
                     }
-                    pt_style.radius = scale.map(sv, dom).round().max(1.0) as u32;
+                    radius_f = scale.map(sv, dom);
+                    pt_style.radius = radius_f.round().max(1.0) as u32;
                 }
                 if let Some(ch) = color_channel {
                     match ch {
@@ -506,15 +546,79 @@ impl PreparedScatter {
                         }
                     }
                 }
-                push_point(&mut groups, Point2D::new(x, y), point.alpha.point(pt_style))?;
+                let mut resolved_style = point.alpha.point(pt_style);
+                if let Some(col) = row_override
+                    .point_color
+                    .as_ref()
+                    .and_then(crate::scales::ColorChannel::fixed_color)
+                {
+                    resolved_style.color = col;
+                }
+                if let Some(r_ov) = row_override.point_size {
+                    radius_f = r_ov;
+                    resolved_style.radius = r_ov.round().max(1.0) as u32;
+                }
+                if let Some(a) = row_override
+                    .point_alpha
+                    .as_ref()
+                    .and_then(crate::alpha::AlphaEncoding::get_fixed)
+                {
+                    resolved_style.color = resolved_style.color.with_alpha(a);
+                }
+                if let Some(op) = row_override.opacity {
+                    let a = (resolved_style.color.get_alpha() * op).clamp(0.0, 1.0);
+                    resolved_style.color = resolved_style.color.with_alpha(a);
+                }
+                if track_records {
+                    let shape = row_override
+                        .point_shape
+                        .clone()
+                        .or_else(|| chart.point_shape_override_spec().cloned())
+                        .unwrap_or_else(|| resolved_style.shape.clone());
+                    let outline_override = if matches!(
+                        row_override.point_outline,
+                        crate::style::StyleOverride::Inherited
+                    ) {
+                        chart.point_outline_stroke_spec().clone()
+                    } else {
+                        row_override.point_outline.clone()
+                    };
+                    let effects = row_override
+                        .path_effects
+                        .clone()
+                        .unwrap_or_else(|| chart.primary_path_effects_spec().to_vec());
+                    let default_outline = resolved_style.outline.as_ref().and_then(|o| {
+                        o.width_for_radius(resolved_style.radius)
+                            .ok()
+                            .map(|w| (o.color, w.value()))
+                    });
+                    point_records.push(crate::orchestrator::elements_draw::ScatterPointRecord {
+                        row_slot: point.row,
+                        row_id,
+                        data_x: point.x,
+                        data_y: point.y,
+                        px: x,
+                        py: y,
+                        radius: radius_f,
+                        color: resolved_style.color,
+                        shape,
+                        default_outline,
+                        outline_override,
+                        effects,
+                    });
+                }
+                push_point(&mut groups, Point2D::new(x, y), resolved_style)?;
             }
         }
-        Ok(ScatterPayload {
-            clip: projection.panel_box(),
-            groups,
-            vector_override: None,
-            domain_expansions: [None; 2],
-        })
+        Ok((
+            ScatterPayload {
+                clip: projection.panel_box(),
+                groups,
+                vector_override: None,
+                domain_expansions: [None; 2],
+            },
+            point_records,
+        ))
     }
 }
 
@@ -567,7 +671,28 @@ pub(crate) fn measure_marks(
     })?;
     theme.text.prepared_font_environment()?;
     let data = context.data()?;
-    let mut payload = prepared.project(
+    let shape_ov = chart.point_shape_override_spec();
+    let outline_ov = chart.point_outline_stroke_spec();
+    let effects_ov = chart.primary_path_effects_spec();
+    let has_overrides = crate::elements::ops::has_primary_child_overrides(
+        chart,
+        crate::elements::ElementRole::Point,
+        None,
+    );
+    let need_vector = shape_ov.is_some()
+        || !matches!(outline_ov, crate::style::StyleOverride::Inherited)
+        || !effects_ov.is_empty()
+        || has_overrides;
+    let capturing_picks = context.operation.pick_collector.is_some();
+    let panel_path = context.registered.scope.panel_path();
+    let facet_panel = context
+        .registered
+        .scope
+        .numeric_owner
+        .original_facet
+        .is_some()
+        .then_some(&panel_path);
+    let (mut payload, point_records) = prepared.project(
         chart,
         context
             .registered
@@ -577,31 +702,82 @@ pub(crate) fn measure_marks(
         &layout.projection,
         theme,
         data,
+        has_overrides,
+        need_vector || capturing_picks,
+        facet_panel,
     )?;
-    let shape_ov = chart.point_shape_override_spec();
-    let outline_ov = chart.point_outline_stroke_spec();
-    let effects_ov = chart.primary_path_effects_spec();
-    if shape_ov.is_some()
-        || !matches!(outline_ov, crate::style::StyleOverride::Inherited)
-        || !effects_ov.is_empty()
-    {
+    if need_vector || capturing_picks {
         let (root_w, root_h) = context
             .assignment
             .local
             .dimensions
             .canvas_size()
             .layout_dimensions()?;
-        payload.vector_override = Some(
-            crate::orchestrator::elements_draw::build_scatter_vector_paths(
-                &payload.groups,
+        let primary_drawn = chart.primary_present_spec() && chart.primary_visible_spec();
+        let pt_decl_ref = if capturing_picks && primary_drawn {
+            let (root_id, placement_id, decl_panel) = context
+                .canvas
+                .zip(context.registered.scope.numeric_owner.canvas)
+                .and_then(|(canvas, (r, c))| canvas.panel_ref_context(r, c))
+                .unwrap_or_else(|| {
+                    (
+                        chart.identity.clone(),
+                        chart.identity.clone(),
+                        crate::layout::PanelPath::root(),
+                    )
+                });
+            let obs_rev = chart
+                .payload
+                .domain_revisions
+                .get(&crate::data::DomainSlot::Observations)
+                .cloned()
+                .unwrap_or_else(|| placement_id.clone());
+            chart
+                .primary_child_ids_spec()
+                .get(crate::elements::ElementRole::Point, None, 0)
+                .map(|pt_id| {
+                    crate::elements::ElementRef::child(
+                        &root_id,
+                        &placement_id,
+                        &placement_id,
+                        pt_id,
+                        crate::elements::LayerSlot::Primary,
+                        crate::elements::ElementRole::Point,
+                        None,
+                        &panel_path,
+                        &decl_panel,
+                        Some(obs_rev),
+                    )
+                })
+        } else {
+            None
+        };
+        let (vec_paths, picks) =
+            crate::orchestrator::elements_draw::build_scatter_records_and_picks(
+                &point_records,
                 (root_w, root_h),
                 &layout.projection,
+                payload.clip,
                 &context.registered.appearance,
-                shape_ov,
-                outline_ov,
-                effects_ov,
-            )?,
-        );
+                need_vector,
+                pt_decl_ref.as_ref().map(|r| (r, &panel_path)),
+            )?;
+        payload.vector_override = vec_paths;
+        if let Some(pick_arc) = &context.operation.pick_collector {
+            if let Ok(mut guard) = pick_arc.lock() {
+                guard.reset_panel_primary(
+                    &panel_path,
+                    layout.projection.clone(),
+                    root_h,
+                    chart.layer_draw_order_spec().to_vec(),
+                );
+                if primary_drawn {
+                    for (el, shapes) in picks {
+                        guard.push_primary(&panel_path, el, shapes);
+                    }
+                }
+            }
+        }
     }
     let point_style = chart.point_style(
         theme,

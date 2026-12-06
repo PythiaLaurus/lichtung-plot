@@ -1,30 +1,25 @@
-//! Owning, opaque identity of an actual declaration or binding instance.
+//! Owning, opaque global monotonic birth identity of a declaration or binding instance.
 
 use std::{
     fmt,
-    hash::{Hash, Hasher},
-    sync::Arc,
+    sync::atomic::{AtomicU64, Ordering},
 };
 
-#[derive(Clone)]
-pub(crate) struct InstanceId(Arc<()>);
+static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+/// Opaque global monotonic declaration birth identity (`02`).
+///
+/// Unlike pointer addresses, identities are never reused after drop, are
+/// inherited across `Clone` (pre-fork identity), and always yield fresh values
+/// for post-fork additions, re-insertions, and structural replacements.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct InstanceId(u64);
 
 impl InstanceId {
     pub(crate) fn new() -> Self {
-        Self(Arc::new(()))
-    }
-}
-
-impl PartialEq for InstanceId {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-impl Eq for InstanceId {}
-
-impl Hash for InstanceId {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.0).hash(state);
+        let id = NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
+        assert!(id != 0, "global declaration birth identity overflow");
+        Self(id)
     }
 }
 

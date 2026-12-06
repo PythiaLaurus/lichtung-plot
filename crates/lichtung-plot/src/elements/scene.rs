@@ -916,6 +916,24 @@ pub enum ElementKind {
     },
 }
 
+/// Closed read-only data & property environment captured when reading a child declaration via `read_element` (`02`).
+#[derive(Clone)]
+pub(crate) struct ClosedElementEnv {
+    pub(crate) data_values: Vec<crate::data::DataValue>,
+    pub(crate) properties: crate::elements::ElementProperties,
+    pub(crate) authored_layer: Option<AuthoredLayer>,
+    pub(crate) role_override: Option<crate::elements::ElementRole>,
+}
+
+impl std::fmt::Debug for ClosedElementEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClosedElementEnv")
+            .field("roles", &self.data_values.len())
+            .field("role_override", &self.role_override)
+            .finish_non_exhaustive()
+    }
+}
+
 /// An authorable, immutable-when-shared native vector element (`01` / `03` / `03a` / `04`).
 #[derive(Debug, Clone)]
 pub struct Element {
@@ -941,6 +959,7 @@ pub struct Element {
     pub(crate) arrow: Option<ArrowStyle>,
     pub(crate) viewport: Option<Rect>,
     pub(crate) range_effect: Option<GuideRangeEffect>,
+    pub(crate) closed_env: Option<Arc<ClosedElementEnv>>,
 }
 
 impl Element {
@@ -968,6 +987,7 @@ impl Element {
             arrow: None,
             viewport: None,
             range_effect: None,
+            closed_env: None,
         }
     }
 
@@ -1659,6 +1679,126 @@ impl Element {
     #[must_use]
     pub const fn get_arrow(&self) -> Option<ArrowStyle> {
         self.arrow
+    }
+
+    /// Semantic [`crate::elements::ElementRole`] of this element.
+    #[must_use]
+    pub fn role(&self) -> crate::elements::ElementRole {
+        use crate::elements::ElementRole as R;
+        if let Some(role) = self.closed_env.as_ref().and_then(|e| e.role_override) {
+            return role;
+        }
+        match &self.kind {
+            ElementKind::Point { .. } | ElementKind::Markers { .. } => R::Point,
+            ElementKind::Line { .. } => R::Line,
+            ElementKind::Segment { .. } => R::Segment,
+            ElementKind::Path { .. } | ElementKind::Arc { .. } | ElementKind::Curve { .. } => {
+                R::Path
+            }
+            ElementKind::Rect { .. } => R::Rectangle,
+            ElementKind::Polygon { .. } => R::Polygon,
+            ElementKind::Ribbon { .. } => R::Band,
+            ElementKind::Text { .. } => R::Text,
+            ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => R::Image,
+            ElementKind::Group { .. } => R::Group,
+            ElementKind::Custom { .. } => R::Custom,
+        }
+    }
+
+    /// Inspect ordered direct children when this is a composite `Element::group`.
+    #[must_use]
+    pub fn get_elements(&self) -> Option<&[Self]> {
+        match &self.kind {
+            ElementKind::Group { children } => Some(children),
+            _ => None,
+        }
+    }
+
+    /// Inspect the local prototype symbol when this is `Element::markers`.
+    #[must_use]
+    pub fn get_symbol(&self) -> Option<&Self> {
+        match &self.kind {
+            ElementKind::Markers { symbol, .. } => Some(symbol),
+            _ => None,
+        }
+    }
+
+    /// Inspect the vector [`Path2D`] when this is `Element::path`.
+    #[must_use]
+    pub const fn get_path(&self) -> Option<&Path2D> {
+        match &self.kind {
+            ElementKind::Path { path } => Some(path),
+            _ => None,
+        }
+    }
+
+    /// Return an updated copy with a new vector [`Path2D`] (valid on `Element::path`).
+    pub fn with_path(mut self, path: Path2D) -> Result<Self> {
+        match &mut self.kind {
+            ElementKind::Path { path: slot } => {
+                *slot = path;
+                Ok(self)
+            }
+            _ => Err(Error::Data(
+                "with_path() is only valid on Element::path declarations".into(),
+            )),
+        }
+    }
+
+    /// Inspect local property directives of this element snapshot (`02`).
+    #[must_use]
+    pub fn properties(&self) -> crate::elements::ElementProperties {
+        if let Some(env) = &self.closed_env {
+            return env.properties.clone();
+        }
+        crate::elements::ops::element_own_properties(self, None)
+    }
+
+    /// Discover actual original input roles carried by this element snapshot (`02`).
+    #[must_use]
+    pub fn data_roles(&self) -> Vec<crate::data::DataRoleInfo> {
+        self.closed_env
+            .as_ref()
+            .map(|e| e.data_values.iter().map(|v| v.info().clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Read the actual original value of a bound role captured with this element snapshot (`02`).
+    pub fn values(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> Result<crate::data::DataValue> {
+        let vals = self
+            .closed_env
+            .as_ref()
+            .map_or(&[][..], |e| e.data_values.as_slice());
+        crate::data::select_value(vals, selector.into())
+    }
+
+    /// Read an actual unique numeric vector captured with this element snapshot.
+    pub fn numeric(&self, selector: impl Into<crate::data::DataSelector>) -> Result<NumericValues> {
+        self.values(selector)?.numeric()
+    }
+
+    /// Read an actual unique categorical string vector captured with this element snapshot.
+    pub fn category(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> Result<CategoryValues> {
+        self.values(selector)?.category()
+    }
+
+    /// Read an actual Boolean vector captured with this element snapshot.
+    pub fn boolean(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> Result<crate::BooleanValues> {
+        self.values(selector)?.boolean()
+    }
+
+    /// Read an actual coordinate vector captured with this element snapshot.
+    pub fn axis(&self, selector: impl Into<crate::data::DataSelector>) -> Result<AxisValues> {
+        self.values(selector)?.axis()
     }
 
     /// True if this element or any descendant contains a non-portable [`ElementKind::Custom`] hook.

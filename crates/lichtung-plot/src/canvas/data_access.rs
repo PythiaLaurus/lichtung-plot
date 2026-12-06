@@ -2,9 +2,12 @@
 
 use super::Canvas;
 use crate::{
-    builder::data_access::{check_element_reference, unique_element},
+    builder::data_access::unique_element,
     data::{DataRoleInfo, DataSelector, DataValue},
-    elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot},
+    elements::{
+        ElementEdit, ElementInfo, ElementProperties, ElementQuery, ElementRef, ElementSnapshot,
+        LayerOrder, LayerSlot,
+    },
     layout::PanelPath,
     Error, Result,
 };
@@ -27,49 +30,74 @@ impl Canvas {
         Ok(index)
     }
 
-    fn placed_layers(
+    fn canonical_panel_paths(&self, index: usize, panel: &PanelPath) -> (PanelPath, PanelPath) {
+        let declaring = PanelPath::root().panel(index / self.columns, index % self.columns);
+        let mut steps = declaring.steps().to_vec();
+        steps.extend_from_slice(&panel.steps()[1..]);
+        (declaring, PanelPath::from_steps(&steps))
+    }
+
+    fn query_placed(
         &self,
         index: usize,
         panel: &PanelPath,
-        slot: Option<LayerSlot>,
-    ) -> Vec<ElementRef> {
+        query: &ElementQuery,
+    ) -> Result<Vec<ElementRef>> {
         let plot = self.placements.plot(index).expect("actual plot owner");
         let identity = self
             .placements
             .plot_identity(index)
             .expect("actual plot placement identity");
-        let declaring = PanelPath::root().panel(index / self.columns, index % self.columns);
-        // Name and coordinate selectors resolve to the same declaration address.
-        // The placement identity survives naming, so old references remain valid.
-        let mut steps = declaring.steps().to_vec();
-        steps.extend_from_slice(&panel.steps()[1..]);
-        let canonical = PanelPath::from_steps(&steps);
-        plot.layer_refs(&self.identity, identity, &declaring, &canonical, slot)
+        let (declaring, canonical) = self.canonical_panel_paths(index, panel);
+        crate::elements::ops::query_elements(
+            plot,
+            &self.identity,
+            identity,
+            &declaring,
+            &canonical,
+            query,
+        )
     }
 
-    /// Discover real scientific layers in the canvas or in an actual panel.
+    /// Discover real scientific declarations in the canvas, in an actual panel, or under a parent (`02`).
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "stable public builder query signature accepts ElementQuery by value"
+    )]
     pub fn elements(&self, query: ElementQuery) -> Result<Vec<ElementRef>> {
-        if let Some(panel) = query.panel {
+        if query.panel.is_some() && query.parent.is_some() {
+            return Err(Error::Data(
+                "ElementQuery cannot specify both panel and parent".into(),
+            ));
+        }
+        if let Some(parent) = &query.parent {
+            let index = self.panel_index(parent.panel())?;
+            return self.query_placed(index, parent.panel(), &query);
+        }
+        if let Some(panel) = &query.panel {
             if panel.is_root() {
                 return Ok(vec![]);
             }
-            let index = self.panel_index(&panel)?;
-            return Ok(self.placed_layers(index, &panel, query.slot));
+            let index = self.panel_index(panel)?;
+            return self.query_placed(index, panel, &query);
         }
         let mut references = Vec::new();
         for index in 0..self.placements.len() {
             if self.placements.plot(index).is_some() {
                 let panel = PanelPath::root().panel(index / self.columns, index % self.columns);
-                references.extend(self.placed_layers(index, &panel, query.slot));
+                references.extend(self.query_placed(index, &panel, &query)?);
             }
         }
         Ok(references)
     }
 
-    /// Select one actual layer in the canvas.
+    /// Select one actual declaration in the canvas (`02`).
     pub fn element_ref(&self, query: impl Into<ElementQuery>) -> Result<ElementRef> {
         let query = query.into();
-        if query.panel.is_none() && self.placements.plots().flatten().count() > 1 {
+        if query.panel.is_none()
+            && query.parent.is_none()
+            && self.placements.plots().flatten().count() > 1
+        {
             return Err(Error::Data(
                 "multiple independent plots; select an actual panel".into(),
             ));
@@ -77,21 +105,185 @@ impl Canvas {
         unique_element(self.elements(query)?)
     }
 
-    /// Read the owning declaration at its actual placed address.
-    pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
-        let index = self.panel_index(reference.panel()).ok();
-        let current = index.and_then(|index| {
-            self.placed_layers(index, reference.panel(), Some(reference.layer_slot()))
-                .into_iter()
-                .next()
-        });
-        check_element_reference(reference, current)?;
-        let index = index.expect("current placed layer");
-        Ok(self
+    /// Read metadata for one live declaration or member-selected reference in the canvas (`02`).
+    pub fn element_info(&self, reference: &ElementRef) -> Result<ElementInfo> {
+        let index = self.panel_index(reference.panel())?;
+        let plot = self.placements.plot(index).expect("actual placed plot");
+        let identity = self
             .placements
-            .plot(index)
-            .expect("actual placed plot")
-            .layer_snapshot(reference))
+            .plot_identity(index)
+            .expect("actual plot identity");
+        let (declaring, _) = self.canonical_panel_paths(index, reference.panel());
+        crate::elements::ops::element_info(plot, &self.identity, identity, &declaring, reference)
+    }
+
+    /// Read local property directives for one live declaration or member in the canvas (`02`).
+    pub fn element_properties(&self, reference: &ElementRef) -> Result<ElementProperties> {
+        let index = self.panel_index(reference.panel())?;
+        let plot = self.placements.plot(index).expect("actual placed plot");
+        let identity = self
+            .placements
+            .plot_identity(index)
+            .expect("actual plot identity");
+        let (declaring, _) = self.canonical_panel_paths(index, reference.panel());
+        crate::elements::ops::element_properties(
+            plot,
+            &self.identity,
+            identity,
+            &declaring,
+            reference,
+        )
+    }
+
+    /// Read the owning declaration at its actual placed address (`02`).
+    pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
+        let index = self.panel_index(reference.panel())?;
+        let plot = self.placements.plot(index).expect("actual placed plot");
+        let identity = self
+            .placements
+            .plot_identity(index)
+            .expect("actual plot identity");
+        let (declaring, _) = self.canonical_panel_paths(index, reference.panel());
+        crate::elements::ops::read_element(plot, &self.identity, identity, &declaring, reference)
+    }
+
+    /// Atomically apply typed edits to one or more references across placed panels (`02`).
+    pub fn edit_elements(
+        mut self,
+        references: impl IntoIterator<Item = ElementRef>,
+        edits: impl IntoIterator<Item = ElementEdit>,
+    ) -> Result<Self> {
+        let refs: Vec<ElementRef> = references.into_iter().collect();
+        let edit_list: Vec<ElementEdit> = edits.into_iter().collect();
+        let mut staged = self.clone();
+        if refs.is_empty() {
+            // Still validate edit conflicts against empty batch.
+            if let Some(idx) =
+                (0..staged.placements.len()).find(|&i| staged.placements.plot(i).is_some())
+            {
+                let id = staged.placements.plot_identity(idx).expect("id").clone();
+                let declaring = PanelPath::root().panel(idx / staged.columns, idx % staged.columns);
+                let plot = std::sync::Arc::make_mut(&mut staged.placements)
+                    .plot_mut(idx)
+                    .expect("plot");
+                crate::elements::ops::edit_elements(
+                    plot,
+                    &staged.identity,
+                    &id,
+                    &declaring,
+                    &[],
+                    &edit_list,
+                )?;
+            }
+            return Ok(self);
+        }
+        let mut by_panel: std::collections::BTreeMap<usize, Vec<ElementRef>> =
+            std::collections::BTreeMap::new();
+        for r in refs {
+            let idx = staged.panel_index(r.panel())?;
+            by_panel.entry(idx).or_default().push(r);
+        }
+        let root_id = staged.identity.clone();
+        let cols = staged.columns;
+        for (idx, group) in by_panel {
+            let id = staged.placements.plot_identity(idx).expect("id").clone();
+            let declaring = PanelPath::root().panel(idx / cols, idx % cols);
+            let plot = std::sync::Arc::make_mut(&mut staged.placements)
+                .plot_mut(idx)
+                .expect("plot");
+            crate::elements::ops::edit_elements(
+                plot, &root_id, &id, &declaring, &group, &edit_list,
+            )?;
+        }
+        self = staged;
+        Ok(self)
+    }
+
+    /// Atomically replace one placed declaration root or child element (`02`).
+    pub fn replace_element(
+        mut self,
+        reference: &ElementRef,
+        replacement: impl Into<ElementSnapshot>,
+    ) -> Result<Self> {
+        let idx = self.panel_index(reference.panel())?;
+        let id = self.placements.plot_identity(idx).expect("id").clone();
+        let declaring = PanelPath::root().panel(idx / self.columns, idx % self.columns);
+        let root_id = self.identity.clone();
+        let plot = std::sync::Arc::make_mut(&mut self.placements)
+            .plot_mut(idx)
+            .expect("plot");
+        let _ = crate::elements::ops::replace_element(
+            plot,
+            &root_id,
+            &id,
+            &declaring,
+            reference,
+            replacement.into(),
+        )?;
+        Ok(self)
+    }
+
+    /// Atomically reorder sibling declarations within one placed panel (`02`).
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "ergonomic public builder signature accepts LayerOrder by value"
+    )]
+    pub fn move_elements(
+        mut self,
+        references: impl IntoIterator<Item = ElementRef>,
+        order: LayerOrder,
+    ) -> Result<Self> {
+        let refs: Vec<ElementRef> = references.into_iter().collect();
+        let Some(first) = refs.first() else {
+            return Ok(self);
+        };
+        let idx = self.panel_index(first.panel())?;
+        for r in &refs[1..] {
+            if self.panel_index(r.panel())? != idx {
+                return Err(Error::Data(
+                    "move_elements() requires all targets to be siblings inside the same panel"
+                        .into(),
+                ));
+            }
+        }
+        let id = self.placements.plot_identity(idx).expect("id").clone();
+        let declaring = PanelPath::root().panel(idx / self.columns, idx % self.columns);
+        let root_id = self.identity.clone();
+        let plot = std::sync::Arc::make_mut(&mut self.placements)
+            .plot_mut(idx)
+            .expect("plot");
+        crate::elements::ops::move_elements(plot, &root_id, &id, &declaring, &refs, &order)?;
+        Ok(self)
+    }
+
+    /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    pub fn remove_elements(
+        mut self,
+        references: impl IntoIterator<Item = ElementRef>,
+    ) -> Result<Self> {
+        let refs: Vec<ElementRef> = references.into_iter().collect();
+        if refs.is_empty() {
+            return Ok(self);
+        }
+        let mut staged = self.clone();
+        let mut by_panel: std::collections::BTreeMap<usize, Vec<ElementRef>> =
+            std::collections::BTreeMap::new();
+        for r in refs {
+            let idx = staged.panel_index(r.panel())?;
+            by_panel.entry(idx).or_default().push(r);
+        }
+        let root_id = staged.identity.clone();
+        let cols = staged.columns;
+        for (idx, group) in by_panel {
+            let id = staged.placements.plot_identity(idx).expect("id").clone();
+            let declaring = PanelPath::root().panel(idx / cols, idx % cols);
+            let plot = std::sync::Arc::make_mut(&mut staged.placements)
+                .plot_mut(idx)
+                .expect("plot");
+            crate::elements::ops::remove_elements(plot, &root_id, &id, &declaring, &group)?;
+        }
+        self = staged;
+        Ok(self)
     }
 
     /// Discover all original input roles of the actual independent placements.

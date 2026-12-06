@@ -2,7 +2,9 @@
 
 use crate::{
     builder::PlotDescription,
-    data::{self, DataRoleInfo, DataSelector, DataValue, InstanceId},
+    coordinates::AxisRef,
+    data::{self, DataRoleInfo, DataSelector, DataValue, GroupKey, InstanceId},
+    elements::{ElementProperties, ElementRole, ElementSelection, ElementSide, MemberKey},
     layout::PanelPath,
     Result,
 };
@@ -17,15 +19,52 @@ pub enum LayerSlot {
     Added(usize),
 }
 
-/// An opaque reference to one actual declaration in its owning panel.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// An opaque reference to one actual declaration (or member selection) in its owning panel.
+#[derive(Debug, Clone)]
 pub struct ElementRef {
     root: InstanceId,
     placement: InstanceId,
+    parent: Option<InstanceId>,
     instance: InstanceId,
     slot: LayerSlot,
+    role: ElementRole,
+    side: Option<ElementSide>,
     panel: PanelPath,
     declaring_panel: PanelPath,
+    selection: Option<Box<ElementSelection>>,
+    domain_revision: Option<InstanceId>,
+}
+
+impl PartialEq for ElementRef {
+    fn eq(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.placement == other.placement
+            && self.parent == other.parent
+            && self.instance == other.instance
+            && self.slot == other.slot
+            && self.role == other.role
+            && self.side == other.side
+            && self.panel == other.panel
+            && self.declaring_panel == other.declaring_panel
+            && self.selection == other.selection
+    }
+}
+
+impl Eq for ElementRef {}
+
+impl std::hash::Hash for ElementRef {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.root.hash(state);
+        self.placement.hash(state);
+        self.parent.hash(state);
+        self.instance.hash(state);
+        self.slot.hash(state);
+        self.role.hash(state);
+        self.side.hash(state);
+        self.panel.hash(state);
+        self.declaring_panel.hash(state);
+        self.selection.hash(state);
+    }
 }
 
 impl ElementRef {
@@ -40,15 +79,88 @@ impl ElementRef {
         Self {
             root: root.clone(),
             placement: placement.clone(),
+            parent: None,
             instance: instance.clone(),
             slot,
+            role: ElementRole::Layer,
+            side: None,
             panel: panel.clone(),
             declaring_panel: declaring_panel.clone(),
+            selection: None,
+            domain_revision: None,
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "constructs an immutable birth-identity child ElementRef in one step"
+    )]
+    pub(crate) fn child(
+        root: &InstanceId,
+        placement: &InstanceId,
+        parent: &InstanceId,
+        instance: &InstanceId,
+        slot: LayerSlot,
+        role: ElementRole,
+        side: Option<ElementSide>,
+        panel: &PanelPath,
+        declaring_panel: &PanelPath,
+        domain_revision: Option<InstanceId>,
+    ) -> Self {
+        Self {
+            root: root.clone(),
+            placement: placement.clone(),
+            parent: Some(parent.clone()),
+            instance: instance.clone(),
+            slot,
+            role,
+            side,
+            panel: panel.clone(),
+            declaring_panel: declaring_panel.clone(),
+            selection: None,
+            domain_revision,
+        }
+    }
+
+    pub(crate) fn with_domain_revision(mut self, rev: Option<InstanceId>) -> Self {
+        self.domain_revision = rev;
+        self
+    }
+
+    pub(crate) fn root_id(&self) -> &InstanceId {
+        &self.root
+    }
+
+    pub(crate) fn placement_id(&self) -> &InstanceId {
+        &self.placement
+    }
+
+    pub(crate) fn parent_id(&self) -> Option<&InstanceId> {
+        self.parent.as_ref()
     }
 
     pub(crate) fn instance(&self) -> &InstanceId {
         &self.instance
+    }
+
+    pub(crate) fn declaring_panel(&self) -> &PanelPath {
+        &self.declaring_panel
+    }
+
+    pub(crate) fn domain_revision(&self) -> Option<&InstanceId> {
+        self.domain_revision.as_ref()
+    }
+
+    /// True if this ref shares the same owning declaration identity (ignoring selection, panel occurrence, and domain revision).
+    pub(crate) fn same_declaration(&self, other: &Self) -> bool {
+        self.root == other.root
+            && self.placement == other.placement
+            && self.parent == other.parent
+            && self.instance == other.instance
+            && self.slot == other.slot
+            && self.role == other.role
+            && self.side == other.side
+            && self.declaring_panel == other.declaring_panel
     }
 
     /// Actual owning layer slot.
@@ -56,16 +168,75 @@ impl ElementRef {
         self.slot
     }
 
+    /// Declared semantic role of this reference.
+    #[must_use]
+    pub const fn role(&self) -> ElementRole {
+        self.role
+    }
+
+    /// Scientific side qualifier, if any.
+    #[must_use]
+    pub const fn side(&self) -> Option<ElementSide> {
+        self.side
+    }
+
     /// The selected actual panel.
     pub const fn panel(&self) -> &PanelPath {
         &self.panel
     }
 
-    /// The underlying declaration without a local panel restriction.
+    /// Sub-declaration member selection attached to this reference, if any (`02`).
+    #[must_use]
+    pub fn selection(&self) -> Option<&ElementSelection> {
+        self.selection.as_deref()
+    }
+
+    /// True when narrowed to one local panel occurrence of a shared declaration.
+    #[must_use]
+    pub fn is_occurrence_restricted(&self) -> bool {
+        self.panel != self.declaring_panel
+    }
+
+    /// Narrow this reference to one stable original `SourceRows` identity (`02`).
+    #[must_use]
+    pub fn row_id(&self, id: usize) -> Self {
+        let mut next = self.clone();
+        next.selection = Some(Box::new(ElementSelection::RowId(id)));
+        next
+    }
+
+    /// Narrow this reference to one zero-based positional observation slot (`02`).
+    ///
+    /// Bound to the observation-domain revision captured when this reference was queried.
+    #[must_use]
+    pub fn row_slot(&self, slot: usize) -> Self {
+        let mut next = self.clone();
+        next.selection = Some(Box::new(ElementSelection::RowSlot(slot)));
+        next
+    }
+
+    /// Narrow this reference to one original scientific group key (`02`).
+    #[must_use]
+    pub fn group(&self, key: impl Into<GroupKey>) -> Self {
+        let mut next = self.clone();
+        next.selection = Some(Box::new(ElementSelection::Group(key.into())));
+        next
+    }
+
+    /// Narrow this reference to one typed scientific member key (`02`).
+    #[must_use]
+    pub fn member(&self, key: MemberKey) -> Self {
+        let mut next = self.clone();
+        next.selection = Some(Box::new(ElementSelection::Member(key)));
+        next
+    }
+
+    /// The underlying declaration without local panel occurrence or member selection restriction.
     #[must_use]
     pub fn declaration(&self) -> Self {
         let mut reference = self.clone();
         reference.panel.clone_from(&reference.declaring_panel);
+        reference.selection = None;
         reference
     }
 }
@@ -404,6 +575,12 @@ impl Layer {
         }
     }
 
+    /// Inspect the local property directives of this owning layer snapshot (`02`).
+    #[must_use]
+    pub fn properties(&self) -> ElementProperties {
+        super::ops::layer_properties(self)
+    }
+
     pub(crate) fn data_values(&self) -> Vec<DataValue> {
         let owner = self.reference.declaration();
         match &self.declaration {
@@ -414,7 +591,7 @@ impl Layer {
             LayerDeclaration::BarPoints(layer) => {
                 crate::builder::data_access::bar_point_layer_data(layer, &owner)
             }
-            LayerDeclaration::Authored(_) => Vec::new(),
+            LayerDeclaration::Authored(layer) => super::ops::authored_layer_data(layer, &owner),
         }
     }
 
@@ -517,12 +694,38 @@ impl ElementSnapshot {
     pub(crate) fn into_authored_layer(self) -> Result<super::AuthoredLayer> {
         match self {
             Self::Layer(layer) => layer.into_authored(),
-            Self::Element(el) => {
+            Self::Element(mut el) => {
+                let closed = el.closed_env.take();
                 let name = el.name.clone();
-                let mut layer = super::AuthoredLayer::new(vec![el]);
-                layer.name = name;
+                let mut layer = if let Some(env) = closed {
+                    if let Some(mut base) = env.authored_layer.clone() {
+                        base.elements = vec![el];
+                        base.name = name;
+                        base
+                    } else {
+                        let mut l = super::AuthoredLayer::new(vec![el]);
+                        l.name = name;
+                        l
+                    }
+                } else {
+                    let mut l = super::AuthoredLayer::new(vec![el]);
+                    l.name = name;
+                    l
+                };
+                if layer.name.is_none() {
+                    layer.name = None;
+                }
                 Ok(layer)
             }
+        }
+    }
+
+    /// Inspect local property directives of this layer or element snapshot (`02`).
+    #[must_use]
+    pub fn properties(&self) -> ElementProperties {
+        match self {
+            Self::Layer(layer) => layer.properties(),
+            Self::Element(el) => el.properties(),
         }
     }
 
@@ -530,7 +733,7 @@ impl ElementSnapshot {
     pub fn data_roles(&self) -> Vec<DataRoleInfo> {
         match self {
             Self::Layer(layer) => layer.data_roles(),
-            Self::Element(_) => Vec::new(),
+            Self::Element(el) => el.data_roles(),
         }
     }
 
@@ -538,7 +741,7 @@ impl ElementSnapshot {
     pub fn values(&self, selector: impl Into<DataSelector>) -> Result<DataValue> {
         match self {
             Self::Layer(layer) => layer.values(selector),
-            Self::Element(_) => data::select_value(&[], selector.into()),
+            Self::Element(el) => el.values(selector),
         }
     }
 
@@ -563,23 +766,44 @@ impl ElementSnapshot {
     }
 }
 
-/// Select actual scientific layer declarations in a panel.
+/// Select actual scientific declarations in a panel or under a parent declaration (`02`).
 #[derive(Debug, Clone, Default)]
 pub struct ElementQuery {
     pub(crate) panel: Option<PanelPath>,
+    pub(crate) parent: Option<ElementRef>,
     pub(crate) slot: Option<LayerSlot>,
+    pub(crate) name: Option<String>,
+    pub(crate) role: Option<ElementRole>,
+    pub(crate) axis: Option<AxisRef>,
+    pub(crate) side: Option<ElementSide>,
 }
 
 impl ElementQuery {
-    /// Query the actual scientific roots.
+    /// Query the actual scientific layer roots.
     pub fn root() -> Self {
         Self::default()
     }
 
-    /// Limit the query to one actual panel.
+    /// Query direct children of an existing parent declaration (`02`).
+    #[must_use]
+    pub fn children(parent: &ElementRef) -> Self {
+        Self {
+            parent: Some(parent.clone()),
+            ..Self::default()
+        }
+    }
+
+    /// Limit the query to one actual panel (mutually exclusive with `parent`).
     #[must_use]
     pub fn panel(mut self, panel: PanelPath) -> Self {
         self.panel = Some(panel);
+        self
+    }
+
+    /// Limit the query to direct children of `parent` (mutually exclusive with `panel`).
+    #[must_use]
+    pub fn parent(mut self, parent: ElementRef) -> Self {
+        self.parent = Some(parent);
         self
     }
 
@@ -589,10 +813,51 @@ impl ElementQuery {
         self.slot = Some(slot);
         self
     }
+
+    /// Filter by exact authored local sibling name (`02`).
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Filter by active semantic [`ElementRole`] (`02`).
+    #[must_use]
+    pub const fn role(mut self, role: ElementRole) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// Filter by coordinate axis qualifier (`02`).
+    #[must_use]
+    pub fn axis(mut self, axis: AxisRef) -> Self {
+        self.axis = Some(axis);
+        self
+    }
+
+    /// Filter by scientific side qualifier (`02`).
+    #[must_use]
+    pub const fn side(mut self, side: ElementSide) -> Self {
+        self.side = Some(side);
+        self
+    }
 }
+
 impl From<LayerSlot> for ElementQuery {
     fn from(slot: LayerSlot) -> Self {
         Self::root().slot(slot)
+    }
+}
+
+impl From<&str> for ElementQuery {
+    fn from(name: &str) -> Self {
+        Self::root().name(name)
+    }
+}
+
+impl From<String> for ElementQuery {
+    fn from(name: String) -> Self {
+        Self::root().name(name)
     }
 }
 

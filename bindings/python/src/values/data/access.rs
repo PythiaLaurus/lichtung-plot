@@ -7,7 +7,7 @@ use lichtung_plot::{
         MemberAddress, NamedNumericValues, SourceMember, SourceMembers, SourceMembersEntry,
         VariableValues,
     },
-    elements::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerSlot},
+    elements::{ElementRef, ElementSnapshot, Layer, LayerSlot},
     layout::{FacetCell, MarginalRegion, PanelPath, PanelSlot},
 };
 use pyo3::{
@@ -285,6 +285,25 @@ impl PyGroupKey {
                 .collect::<PyResult<Vec<_>>>()?,
         )
     }
+
+    fn get_single(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match self.native.get_single() {
+            Some(k) => key_object(py, k),
+            None => Ok(py.None()),
+        }
+    }
+
+    fn get_tuple<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        match self.native.get_tuple() {
+            Some(keys) => Ok(Some(PyTuple::new(
+                py,
+                keys.iter()
+                    .map(|k| key_object(py, k))
+                    .collect::<PyResult<Vec<_>>>()?,
+            )?)),
+            None => Ok(None),
+        }
+    }
 }
 
 pub(in crate::values) fn member_address(
@@ -509,6 +528,10 @@ pub(crate) fn parse_facet_cell(key: &Bound<'_, PyAny>) -> PyResult<FacetCell> {
     Ok(cell)
 }
 
+pub(crate) fn layer_slot_from_py(value: &Bound<'_, PyAny>) -> PyResult<LayerSlot> {
+    layer_slot(value)
+}
+
 fn layer_slot(value: &Bound<'_, PyAny>) -> PyResult<LayerSlot> {
     if value.is_instance_of::<PyInt>() {
         Ok(LayerSlot::Added(nonnegative_index(value)?))
@@ -518,20 +541,6 @@ fn layer_slot(value: &Bound<'_, PyAny>) -> PyResult<LayerSlot> {
             _ => Err(PyTypeError::new_err("unsupported layer slot")),
         }
     }
-}
-
-pub(crate) fn query(
-    slot: Option<&Bound<'_, PyAny>>,
-    panel: Option<&PyPanelPath>,
-) -> PyResult<ElementQuery> {
-    let mut query = ElementQuery::root();
-    if let Some(slot) = slot {
-        query = query.slot(layer_slot(slot)?);
-    }
-    if let Some(panel) = panel {
-        query = query.panel(panel.native.clone());
-    }
-    Ok(query)
 }
 
 pub(crate) fn layer_slot_object(py: Python<'_>, slot: LayerSlot) -> PyResult<Py<PyAny>> {
@@ -552,6 +561,42 @@ impl PyElementRef {
     fn panel(&self) -> PyPanelPath {
         PyPanelPath {
             native: self.native.panel().clone(),
+        }
+    }
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::values::object_model::role_enum_object(py, self.native.role())
+    }
+    #[getter]
+    fn side(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        crate::values::object_model::side_enum_object(py, self.native.side())
+    }
+    #[getter]
+    fn selection(&self) -> Option<crate::values::object_model::PyElementSelection> {
+        self.native
+            .selection()
+            .cloned()
+            .map(|native| crate::values::object_model::PyElementSelection { native })
+    }
+    fn row_id(&self, id: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.row_id(nonnegative_index(id)?),
+        })
+    }
+    fn row_slot(&self, slot: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self {
+            native: self.native.row_slot(nonnegative_index(slot)?),
+        })
+    }
+    fn group(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let gk = crate::values::object_model::extract_group_key(key)?;
+        Ok(Self {
+            native: self.native.group(gk),
+        })
+    }
+    fn member(&self, key: &crate::values::object_model::PyMemberKey) -> Self {
+        Self {
+            native: self.native.member(key.native.clone()),
         }
     }
     fn declaration(&self) -> Self {
@@ -616,6 +661,13 @@ impl PyLayer {
             native.clone(),
             crate::callbacks::clone_roots(py, &self.roots)?,
         ))
+    }
+
+    pub(crate) fn from_native(native: Layer) -> Self {
+        Self {
+            native: Some(native),
+            roots: Vec::new(),
+        }
     }
 
     pub(crate) fn snapshot(snapshot: ElementSnapshot) -> PyResult<Self> {
@@ -899,6 +951,26 @@ impl PyLayer {
             .ok_or_else(Self::cleared)?
             .get_name()
             .map(str::to_owned))
+    }
+
+    fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let native = self.native.as_ref().ok_or_else(Self::cleared)?;
+        match native.get_elements() {
+            Some(els) => Ok(Some(PyTuple::new(
+                py,
+                els.iter()
+                    .cloned()
+                    .map(crate::values::elements::PyElement::plain),
+            )?)),
+            None => Ok(None),
+        }
+    }
+
+    fn properties(&self) -> PyResult<crate::values::object_model::PyElementProperties> {
+        let native = self.native.as_ref().ok_or_else(Self::cleared)?;
+        Ok(crate::values::object_model::PyElementProperties {
+            native: native.properties(),
+        })
     }
 
     #[getter]

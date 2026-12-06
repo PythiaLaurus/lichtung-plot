@@ -999,4 +999,81 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot = self.plot.primary_path_effects(effects);
         self
     }
+
+    /// Convert this adapted plot into a mutable-structure [`crate::Drawing`] preserving its primary layer.
+    #[must_use]
+    pub fn into_drawing(self) -> crate::Drawing
+    where
+        K: kind::ExactFamily,
+    {
+        self.plot.into_drawing()
+    }
+
+    /// Inspect metadata for one live declaration or member-selected reference (`02`).
+    pub fn element_info(
+        &self,
+        reference: &crate::elements::ElementRef,
+    ) -> crate::Result<crate::elements::ElementInfo> {
+        self.plot.element_info(reference)
+    }
+
+    /// Inspect immutable local property directives for one live declaration or member (`02`).
+    pub fn element_properties(
+        &self,
+        reference: &crate::elements::ElementRef,
+    ) -> crate::Result<crate::elements::ElementProperties> {
+        self.plot.element_properties(reference)
+    }
+
+    /// Atomically apply typed property edits to one or more references (`02`).
+    pub fn edit_elements(
+        mut self,
+        references: impl IntoIterator<Item = crate::elements::ElementRef>,
+        edits: impl IntoIterator<Item = crate::elements::ElementEdit>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.edit_elements(references, edits)?;
+        Ok(self)
+    }
+
+    /// Atomically replace one declaration root or child element (`02`).
+    pub fn replace_element(
+        mut self,
+        reference: &crate::elements::ElementRef,
+        replacement: impl Into<crate::elements::ElementSnapshot>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.replace_element(reference, replacement)?;
+        Ok(self)
+    }
+
+    /// Atomically reorder sibling declarations under the same immediate parent (`02`).
+    pub fn move_elements(
+        mut self,
+        references: impl IntoIterator<Item = crate::elements::ElementRef>,
+        order: crate::elements::LayerOrder,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.move_elements(references, order)?;
+        Ok(self)
+    }
+
+    /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    pub fn remove_elements(
+        mut self,
+        references: impl IntoIterator<Item = crate::elements::ElementRef>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.remove_elements(references)?;
+        Ok(self)
+    }
+
+    /// Prepare and freeze one scene with exact same-frame semantic picking (`02`).
+    pub fn render_for_picking(&self) -> crate::Result<crate::elements::PickFrame> {
+        self.plot.render_for_picking()
+    }
+
+    /// Prepare and freeze one scene with semantic picking using explicit operation options (`02`).
+    pub fn render_for_picking_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::elements::PickFrame> {
+        self.plot.render_for_picking_with_operation(options)
+    }
 }

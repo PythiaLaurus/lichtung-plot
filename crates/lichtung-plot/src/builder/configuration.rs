@@ -165,6 +165,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     where
         K: crate::kind::SourceRows,
     {
+        self.description.prune_source_row_overrides(&source_rows);
         self.description.payload_mut().source_rows = Some(source_rows);
         self.description.renew_domain(DomainSlot::Observations);
         self
@@ -1658,7 +1659,7 @@ impl Plot<crate::kind::Bar> {
     #[must_use]
     pub fn point_layer(mut self, mut layer: BarPointLayer) -> Self {
         layer.identity = crate::data::InstanceId::new();
-        self.description.payload_mut().bar_point_layers.push(layer);
+        self.description.push_bar_point_layer(layer);
         self
     }
 }
@@ -1675,7 +1676,7 @@ impl Plot<crate::kind::HorizontalBar> {
     #[must_use]
     pub fn point_layer(mut self, mut layer: BarPointLayer) -> Self {
         layer.identity = crate::data::InstanceId::new();
-        self.description.payload_mut().bar_point_layers.push(layer);
+        self.description.push_bar_point_layer(layer);
         self
     }
 }
@@ -1798,7 +1799,7 @@ impl Plot<crate::kind::Line> {
     #[must_use]
     pub fn point_layer(mut self, mut layer: PointLayer) -> Self {
         layer.identity = crate::data::InstanceId::new();
-        self.description.payload_mut().point_layers.push(layer);
+        self.description.push_point_layer(layer);
         self
     }
 

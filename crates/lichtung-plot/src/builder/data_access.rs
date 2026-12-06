@@ -8,7 +8,7 @@ use crate::{
         DataPayload, DataRole, DataRoleInfo, DataSelector, DataValue, DomainSlot, InstanceId,
         KeyValues, RawKey, BAR_UNITS,
     },
-    elements::{ElementQuery, ElementRef, ElementSnapshot, Layer, LayerDeclaration, LayerSlot},
+    elements::{ElementQuery, ElementRef, ElementSnapshot, LayerSlot},
     errors::{Diagnostic, DiagnosticKind, DiagnosticReference, ErrorContext, OperationPhase},
     input::PlotInput,
     layout::{PanelPath, PanelStep},
@@ -118,26 +118,6 @@ impl PlotDescription {
         roles.primary();
         roles.values
     }
-
-    pub(crate) fn layer_snapshot(&self, reference: &ElementRef) -> ElementSnapshot {
-        let declaration = match reference.layer_slot() {
-            LayerSlot::Primary => LayerDeclaration::Primary(self.clone()),
-            LayerSlot::Added(index) => {
-                if let Some(layer) = self.payload.point_layers.get(index) {
-                    LayerDeclaration::Points(layer.clone())
-                } else {
-                    LayerDeclaration::BarPoints(
-                        self.payload.bar_point_layers[index - self.payload.point_layers.len()]
-                            .clone(),
-                    )
-                }
-            }
-        };
-        ElementSnapshot::Layer(Layer {
-            declaration,
-            reference: reference.clone(),
-        })
-    }
 }
 
 pub(crate) fn point_layer_data(
@@ -162,6 +142,35 @@ pub(crate) fn bar_point_layer_data(
     roles.numeric(Role::Value, layer.values());
     if let Some(series) = layer.series_values() {
         roles.category(Role::Series, series);
+    }
+    roles.values
+}
+
+pub(crate) fn authored_layer_data(
+    layer: &crate::elements::AuthoredLayer,
+    owner: &ElementRef,
+) -> Vec<DataValue> {
+    let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
+    if let Some(x) = &layer.x {
+        roles.axis(Role::X, x);
+    }
+    if let Some(y) = &layer.y {
+        roles.axis(Role::Y, y);
+    }
+    if let Some(h) = &layer.hue {
+        roles.category(Role::Hue, h);
+    }
+    if let Some(g) = &layer.group {
+        roles.category(Role::Group, g);
+    }
+    if let Some(l) = &layer.lower {
+        roles.numeric(Role::Lower, l);
+    }
+    if let Some(u) = &layer.upper {
+        roles.numeric(Role::Upper, u);
+    }
+    if let Some(t) = &layer.text {
+        roles.category(Role::Labels, t);
     }
     roles.values
 }
@@ -820,61 +829,142 @@ pub(crate) fn unique_element(mut references: Vec<ElementRef>) -> Result<ElementR
     Ok(references.pop().expect("one element"))
 }
 
-pub(crate) fn check_element_reference(
-    reference: &ElementRef,
-    current: Option<ElementRef>,
-) -> Result<()> {
-    if current.as_ref() == Some(reference) {
-        return Ok(());
-    }
-    Err(Error::Data(
-        Diagnostic::new(
-            DiagnosticKind::StaleReference {
-                reference: Box::new(DiagnosticReference::Element(reference.clone())),
-                current: current.map(|reference| Box::new(DiagnosticReference::Element(reference))),
-            },
-            "element reference is foreign or no longer bound",
-        )
-        .with_context(
-            ErrorContext::new()
-                .with_operation(OperationPhase::Check)
-                .with_element(reference.clone()),
-        ),
-    ))
-}
-
 impl<K: crate::kind::Marker> Plot<K> {
-    /// Discover actual scientific layer declarations without rendering.
+    /// Discover actual scientific declarations (roots or direct children) without rendering (`02`).
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "stable public builder query signature accepts ElementQuery by value"
+    )]
     pub fn elements(&self, query: ElementQuery) -> Result<Vec<ElementRef>> {
+        if query.panel.is_some() && query.parent.is_some() {
+            return Err(Error::Data(
+                "ElementQuery cannot specify both panel and parent".into(),
+            ));
+        }
         let root = PanelPath::root();
-        let panel = query.panel.unwrap_or_default();
+        let panel = query.panel.clone().unwrap_or_default();
         self.description.check_panel(panel.steps())?;
-        Ok(self.description.layer_refs(
+        crate::elements::ops::query_elements(
+            &self.description,
             &self.description.identity,
             &self.description.identity,
             &root,
             &panel,
-            query.slot,
-        ))
+            &query,
+        )
     }
 
-    /// Select one actual scientific layer declaration.
+    /// Select one actual scientific declaration (`02`).
     pub fn element_ref(&self, query: impl Into<ElementQuery>) -> Result<ElementRef> {
         unique_element(self.elements(query.into())?)
     }
 
-    /// Read one actual owning layer at its original address.
+    /// Read metadata for one live declaration or member-selected reference (`02`).
+    pub fn element_info(&self, reference: &ElementRef) -> Result<crate::elements::ElementInfo> {
+        let root = PanelPath::root();
+        crate::elements::ops::element_info(
+            &self.description,
+            &self.description.identity,
+            &self.description.identity,
+            &root,
+            reference,
+        )
+    }
+
+    /// Read an immutable snapshot of local property directives at one declaration or member (`02`).
+    pub fn element_properties(
+        &self,
+        reference: &ElementRef,
+    ) -> Result<crate::elements::ElementProperties> {
+        let root = PanelPath::root();
+        crate::elements::ops::element_properties(
+            &self.description,
+            &self.description.identity,
+            &self.description.identity,
+            &root,
+            reference,
+        )
+    }
+
+    /// Read one actual owning layer or element snapshot at its declaration address (`02`).
     pub fn read_element(&self, reference: &ElementRef) -> Result<ElementSnapshot> {
-        let expected = self
-            .elements(
-                ElementQuery::root()
-                    .slot(reference.layer_slot())
-                    .panel(reference.panel().clone()),
-            )
-            .ok()
-            .and_then(|references| references.into_iter().next());
-        check_element_reference(reference, expected)?;
-        Ok(self.description.layer_snapshot(reference))
+        let root = PanelPath::root();
+        crate::elements::ops::read_element(
+            &self.description,
+            &self.description.identity,
+            &self.description.identity,
+            &root,
+            reference,
+        )
+    }
+
+    /// Atomically apply one or more typed property edits to one or more references (`02`).
+    pub fn edit_elements(
+        mut self,
+        references: impl IntoIterator<Item = ElementRef>,
+        edits: impl IntoIterator<Item = crate::elements::ElementEdit>,
+    ) -> Result<Self> {
+        let refs: Vec<ElementRef> = references.into_iter().collect();
+        let edit_list: Vec<crate::elements::ElementEdit> = edits.into_iter().collect();
+        let root = PanelPath::root();
+        let id = self.description.identity.clone();
+        crate::elements::ops::edit_elements(
+            &mut self.description,
+            &id,
+            &id,
+            &root,
+            &refs,
+            &edit_list,
+        )?;
+        Ok(self)
+    }
+
+    /// Atomically replace one declaration root or child element, invalidating its old reference (`02`).
+    pub fn replace_element(
+        mut self,
+        reference: &ElementRef,
+        replacement: impl Into<ElementSnapshot>,
+    ) -> Result<Self> {
+        let root = PanelPath::root();
+        let id = self.description.identity.clone();
+        let _ = crate::elements::ops::replace_element(
+            &mut self.description,
+            &id,
+            &id,
+            &root,
+            reference,
+            replacement.into(),
+        )?;
+        Ok(self)
+    }
+
+    /// Atomically reorder sibling declarations under the same immediate parent (`02`).
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "ergonomic public builder signature accepts LayerOrder by value"
+    )]
+    pub fn move_elements(
+        mut self,
+        references: impl IntoIterator<Item = ElementRef>,
+        order: crate::elements::LayerOrder,
+    ) -> Result<Self> {
+        let refs: Vec<ElementRef> = references.into_iter().collect();
+        let root = PanelPath::root();
+        let id = self.description.identity.clone();
+        crate::elements::ops::move_elements(&mut self.description, &id, &id, &root, &refs, &order)?;
+        Ok(self)
+    }
+
+    /// Atomically remove one or more declaration-level layers or child elements (`02`).
+    pub fn remove_elements(
+        mut self,
+        references: impl IntoIterator<Item = ElementRef>,
+    ) -> Result<Self> {
+        let refs: Vec<ElementRef> = references.into_iter().collect();
+        let root = PanelPath::root();
+        let id = self.description.identity.clone();
+        crate::elements::ops::remove_elements(&mut self.description, &id, &id, &root, &refs)?;
+        Ok(self)
     }
 
     /// Discover all actually bound original inputs across the plot's layers.

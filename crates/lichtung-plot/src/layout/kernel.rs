@@ -792,16 +792,18 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     ) -> Result<MeasuredLayout<Plan>, Error>,
     finalize: impl FnOnce(&Prepared, RootSize, Plan, &mut FinalStage<'_>) -> Result<FinalPlan, Error>,
 ) -> Result<FrozenRoot<FinalPlan>, Error> {
-    plan_root_with_results(request, false, prepare, measure, finalize)
+    plan_root_with_options(request, false, false, prepare, measure, finalize)
+        .map(|(frozen, _)| frozen)
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "the complete root prepare, feedback, seal and freeze lifecycle stays ordered"
 )]
-pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
+pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
     request: RootRequest,
     capture_results: bool,
+    capture_picking: bool,
     prepare: impl FnOnce(&mut PreparedStage<'_>) -> Result<Prepared, Error>,
     mut measure: impl FnMut(
         &Prepared,
@@ -809,12 +811,19 @@ pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
         &mut FeedbackRound,
     ) -> Result<MeasuredLayout<Plan>, Error>,
     finalize: impl FnOnce(&Prepared, RootSize, Plan, &mut FinalStage<'_>) -> Result<FinalPlan, Error>,
-) -> Result<FrozenRoot<FinalPlan>, Error> {
+) -> Result<
+    (
+        FrozenRoot<FinalPlan>,
+        Option<crate::elements::picking::PickCollector>,
+    ),
+    Error,
+> {
     use crate::{errors::OperationPhase, operation};
     request.validate()?;
     operation::phase(OperationPhase::Prepare)?;
     let mut assigned = request;
-    let mut resources = crate::font::canonical::OperationContext::with_results(capture_results);
+    let mut resources =
+        crate::font::canonical::OperationContext::with_options(capture_results, capture_picking);
     let mut reservations = ReservationDriver::new();
     let mut prepared_stage = PreparedStage {
         resources: &mut resources,
@@ -920,6 +929,14 @@ pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
     operation::checkpoint()?;
     drop(prepared);
     drop(history);
+    let collector =
+        resources
+            .pick_collector
+            .take()
+            .and_then(|arc| match std::sync::Arc::try_unwrap(arc) {
+                Ok(m) => m.into_inner().ok(),
+                Err(shared) => shared.lock().ok().map(|mut g| std::mem::take(&mut *g)),
+            });
     drop(resources);
     allocation.push(RootAllocation {
         request,
@@ -930,7 +947,7 @@ pub(crate) fn plan_root_with_results<Plan, FinalPlan, Prepared>(
         .into_boxed_slice()
         .try_into()
         .unwrap_or_else(|_| unreachable!("one frozen root allocation"));
-    Ok(FrozenRoot { allocation })
+    Ok((FrozenRoot { allocation }, collector))
 }
 
 #[cfg(test)]

@@ -2600,6 +2600,118 @@ impl PyElement {
         Ok(native.has_custom_callback())
     }
 
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let (native, _) = self.snapshot(py)?;
+        super::object_model::role_enum_object(py, native.role())
+    }
+
+    fn get_elements<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
+        let (native, _) = self.snapshot(py)?;
+        match native.get_elements() {
+            Some(children) => Ok(Some(PyTuple::new(
+                py,
+                children.iter().cloned().map(Self::plain),
+            )?)),
+            None => Ok(None),
+        }
+    }
+
+    fn get_symbol(&self, py: Python<'_>) -> PyResult<Option<Self>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_symbol().cloned().map(Self::plain))
+    }
+
+    fn get_path(&self, py: Python<'_>) -> PyResult<Option<PyPath2D>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_path().cloned().map(|native| PyPath2D { native }))
+    }
+
+    fn with_path(&self, py: Python<'_>, path: &PyPath2D) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let updated = native
+            .with_path(path.native.clone())
+            .map_err(native_error)?;
+        Ok(Self::from_parts(updated, roots))
+    }
+
+    fn properties(&self, py: Python<'_>) -> PyResult<super::object_model::PyElementProperties> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(super::object_model::PyElementProperties {
+            native: native.properties(),
+        })
+    }
+
+    #[pyo3(signature=(*, role=None))]
+    fn data_roles<'py>(
+        &self,
+        py: Python<'py>,
+        role: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Bound<'py, PyTuple>> {
+        let (native, _) = self.snapshot(py)?;
+        super::data::access::roles_tuple(py, native.data_roles(), role)
+    }
+
+    fn values(
+        &self,
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<super::data::access::PyDataValue> {
+        let (native, _) = self.snapshot(py)?;
+        let sel = super::data::access::selector(value)?;
+        Ok(super::data::access::PyDataValue {
+            native: native.values(sel).map_err(native_error)?,
+        })
+    }
+
+    fn numeric(
+        &self,
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<super::data::PyNumericValues> {
+        let (native, _) = self.snapshot(py)?;
+        let sel = super::data::access::selector(value)?;
+        Ok(super::data::PyNumericValues {
+            native: native.numeric(sel).map_err(native_error)?,
+        })
+    }
+
+    fn category(
+        &self,
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<super::data::PyCategoryValues> {
+        let (native, _) = self.snapshot(py)?;
+        let sel = super::data::access::selector(value)?;
+        Ok(super::data::PyCategoryValues {
+            native: native.category(sel).map_err(native_error)?,
+        })
+    }
+
+    fn boolean(
+        &self,
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<super::data::PyBooleanValues> {
+        let (native, _) = self.snapshot(py)?;
+        let sel = super::data::access::selector(value)?;
+        Ok(super::data::PyBooleanValues {
+            native: native.boolean(sel).map_err(native_error)?,
+        })
+    }
+
+    fn axis(
+        &self,
+        py: Python<'_>,
+        value: &Bound<'_, PyAny>,
+    ) -> PyResult<super::data::access::PyAxisValues> {
+        let (native, _) = self.snapshot(py)?;
+        let sel = super::data::access::selector(value)?;
+        Ok(super::data::access::PyAxisValues {
+            native: native.axis(sel).map_err(native_error)?,
+        })
+    }
+
     #[allow(
         clippy::needless_pass_by_value,
         reason = "PyO3 GC traversal requires an owned PyVisit argument"

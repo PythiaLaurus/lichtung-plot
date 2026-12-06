@@ -1380,6 +1380,7 @@ pub(crate) struct OperationContext {
     pub(crate) tick_positions: Arc<Mutex<crate::spec::ticks::function::PositionTable>>,
     pub(crate) custom_elements:
         Arc<Mutex<std::collections::HashMap<CustomElementCacheKey, Vec<crate::Element>>>>,
+    pub(crate) pick_collector: Option<Arc<Mutex<crate::elements::picking::PickCollector>>>,
 }
 
 #[derive(Debug, Default)]
@@ -1445,6 +1446,10 @@ impl OperationContext {
     }
 
     pub(crate) fn with_results(captures_results: bool) -> Self {
+        Self::with_options(captures_results, false)
+    }
+
+    pub(crate) fn with_options(captures_results: bool, capture_picking: bool) -> Self {
         Self {
             captures_results,
             identity: Arc::new(()),
@@ -1453,6 +1458,8 @@ impl OperationContext {
             numeric_presentations: Arc::default(),
             tick_positions: Arc::default(),
             custom_elements: Arc::default(),
+            pick_collector: capture_picking
+                .then(|| Arc::new(Mutex::new(crate::elements::picking::PickCollector::new()))),
         }
     }
 }
