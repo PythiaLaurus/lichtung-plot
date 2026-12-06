@@ -427,14 +427,7 @@ impl PlotInput {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Regression { x, .. } | Self::Marginal { x, .. } => x.len(),
-            Self::Histogram { input } => input.samples_input().map_or_else(
-                || {
-                    input
-                        .get_geometry()
-                        .map_or(0, |g| g.get_bins().bin_lower().len())
-                },
-                NumericValues::len,
-            ),
+            Self::Histogram { input } => input.samples_input().map_or(0, NumericValues::len),
             Self::Density { values } | Self::Qq { values } => values.len(),
             Self::PointInterval { estimate, .. }
             | Self::Interaction { estimate, .. }
@@ -453,10 +446,9 @@ impl PlotInput {
             | Self::Boxplot { category: x, .. }
             | Self::Violin { category: x, .. }
             | Self::Beeswarm { category: x, .. } => x.len(),
-            Self::Raincloud { input } => input.samples_input().map_or_else(
-                || input.geometry_input().map_or(0, |g| g.data.point_y.len()),
-                |(category, _)| category.len(),
-            ),
+            Self::Raincloud { input } => input
+                .samples_input()
+                .map_or(0, |(category, _)| category.len()),
             Self::Matrix { variables } => variables
                 .get_at(0)
                 .map_or(0, |variable| variable.values.len()),
