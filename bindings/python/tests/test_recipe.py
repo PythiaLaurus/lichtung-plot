@@ -981,3 +981,85 @@ def test_reused_recipe_definitions_keep_selected_native_inputs_and_independent_r
     assert values(rebuilt, "copy") == [8., 9.]
     assert values(canvas, "after") == [8., 9.]
     assert "use" in written.read_text()
+
+def test_recipe_run_uses_only_native_layout_inputs_and_returns_the_same_frozen_image(tmp_path):
+    import json
+    import lichtung_plot as lp
+    from lichtung_plot.composition import ImageAsset
+    from lichtung_plot.layout import LayoutReport, RectRef
+
+    path = tmp_path / "actions.toml"
+    path.write_text(
+        'recipe_version="0.3.0"\n[bindings.obs]\npath="missing.csv"\n'
+        '[bindings.badge]\npath="${UNDEFINED_LICHTUNG_RUN}/missing.svg"\n'
+        '[bindings.extra]\npath="missing.csv"\n'
+        '[canvas]\nrows=1\ncolumns=2\nsize={width=1000,height=600}\n'
+        'panels=[{row=0,column=0,name="data",plot={kind="line",input={xy={binding="obs",x="x",y="y"}}}},'
+        '{row=0,column=1,reserve={min_width=200,min_height=100}}]\n'
+        '[base]\nnative=true\n'
+        '[[placements]]\nasset={binding="badge"}\nat=[4,6]\n'
+        '[[placements]]\nslot=[0,1]\nplot={kind="line",input={xy={binding="extra",x="x",y={key={}}}}}\n'
+        '[output]\naction="image"\nimage="figure.svg"\n'
+        '[output.image_options]\npreserve_text=true\n'
+    )
+    recipe = Recipe.read(path)
+    data = {"x": [0., 1., 2.], "y": [2., 3., 4.]}
+    report_path = tmp_path / "layout.json"
+    report = recipe.run(bindings={"obs": data}, action="layout", output=report_path)
+    assert isinstance(report, LayoutReport)
+    assert report.viewport.width == 1000.
+    assert json.loads(report_path.read_text()) == json.loads(report.to_json())
+    assert json.loads(report.to_json())["grid_cells"][1]["state"] == "reserved"
+    assert report.rect(RectRef.plot_area("data")).width > 0
+    assert not (tmp_path / "figure.svg").exists()
+
+    badge = ImageAsset.from_svg_bytes(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>"
+    )
+    supplied = {"obs": data, "extra": data, "badge": badge}
+    with pytest.raises(DataError, match="original key"):
+        recipe.run(bindings=supplied)
+    recipe.set_selector("placements[1].plot.input.xy.y", "y")
+    output = recipe.run(bindings=supplied, output=tmp_path / "other.png")
+    assert isinstance(output, lp.Output)
+    assert (tmp_path / "other.png.svg").read_bytes() == output.encode("svg", preserve_text=True)
+    assert not (tmp_path / "other.png").exists()
+    assert not (tmp_path / "figure.svg").exists()
+    assert path.read_text().count('key={}') == 1
+
+
+def test_recipe_output_setter_restores_typed_region_and_encoder_without_changing_the_scene(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.layout import Rect
+    from lichtung_plot.output import ExportRegion
+
+    plot = lp.line(x=[1., 2., 3.], y=[2., 4., 3.]).size(600, 400)
+    recipe = plot.get_recipe()
+    data = {"x": [1., 2., 3.], "y": [2., 4., 3.]}
+    with pytest.raises(DataError, match="explicit action"):
+        recipe.run(bindings=data, output=tmp_path / "unknown.svg")
+    region = ExportRegion.rect(Rect(10, 20, 40, 20)).pad(
+        Insets(left=Length.px(2), right=Length.px(3), top=Length.px(1), bottom=Length.px(4))
+    )
+    path = tmp_path / "crop"
+    assert recipe.set_output(action="image", output=path, device="png", region=region,
+                             scale=2, transparent=True) is recipe
+    destination = tmp_path / "recipe.toml"
+    recipe.write(destination)
+    restored = Recipe.read(destination)
+    output = restored.run(bindings=data)
+    assert (output.width, output.height) == (600., 400.)
+    assert (tmp_path / "crop.png").read_bytes() == output.encode(
+        "png", region=region, scale=2, transparent=True
+    )
+    before = (tmp_path / "crop.png").read_bytes()
+    with pytest.raises(DataError):
+        restored.set_output(action="image", output=path, device="svg", scale=2)
+    restored.run(bindings=data)
+    assert (tmp_path / "crop.png").read_bytes() == before
+    restored.set_output(action="layout")
+    assert restored.run(bindings=data).viewport.width == 600.
+    token = CancelToken()
+    token.cancel()
+    with pytest.raises(CancelledError):
+        restored.run(bindings=data, cancel=token)

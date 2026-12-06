@@ -17,6 +17,7 @@ mod position;
 pub use place::{Anchor, BoxTarget, PlacePoint, RectAxisPosition};
 mod recipe;
 mod report;
+mod report_json;
 pub use facet_binding::FacetBinding;
 pub use position::PositionComponent;
 mod root_geometry;

@@ -28,6 +28,14 @@ pub(crate) fn plan_scene(
     plan_scene_captured(source, false).map(|(frozen, _)| frozen)
 }
 
+pub(crate) fn layout_report(source: RootSource<'_>) -> crate::Result<crate::layout::LayoutReport> {
+    Ok(plan_scene(source)?
+        .plan()
+        .layout_report
+        .clone()
+        .expect("native accepted layout"))
+}
+
 fn plan_scene_captured(
     source: RootSource<'_>,
     capture_results: bool,

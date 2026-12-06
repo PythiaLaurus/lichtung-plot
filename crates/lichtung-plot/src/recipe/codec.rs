@@ -272,3 +272,19 @@ pub(crate) fn array_items(item: &Item) -> Result<impl ExactSizeIterator<Item = &
         .ok_or_else(|| invalid("expected an ordered array of declarations"))?;
     Ok((0..count).map(move |index| item.get(index).expect("actual array entry")))
 }
+
+/// The lossless JSON projection of an encoded portable declaration value.
+pub(crate) fn json_value(value: Value) -> serde_json::Value {
+    match value {
+        Value::String(value) => serde_json::Value::from(value.value().clone()),
+        Value::Integer(value) => serde_json::Value::from(*value.value()),
+        Value::Float(value) => serde_json::Value::from(*value.value()),
+        Value::Boolean(value) => serde_json::Value::from(*value.value()),
+        Value::Datetime(value) => serde_json::Value::from(value.value().to_string()),
+        Value::Array(values) => values.into_iter().map(json_value).collect(),
+        Value::InlineTable(values) => values
+            .into_iter()
+            .map(|(key, value)| (key, json_value(value)))
+            .collect(),
+    }
+}

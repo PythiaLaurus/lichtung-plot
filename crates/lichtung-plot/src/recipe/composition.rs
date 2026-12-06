@@ -26,6 +26,32 @@ pub enum RecipeDocument {
 }
 
 impl Recipe {
+    pub(super) fn layout_source(&self, bindings: &Bindings<'_>) -> Result<CompositionSource> {
+        let registry = Registry::read(self.document.get("bindings"))?;
+        let document = self.expanded_document(&registry)?;
+        let fields = document.as_table();
+        let mut requirements = Vec::new();
+        let base = BaseBlueprint::read(
+            fields,
+            native_root(fields),
+            registry.default.as_deref(),
+            &mut requirements,
+        )?;
+        if let Some(BaseBlueprint::Content(source)) = base {
+            if !source.permits_native_layout() {
+                return Err(invalid("layout action requires an editable native base"));
+            }
+            let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+            resolver.reserve_tokens(&requirements)?;
+            return source.build(&mut resolver);
+        }
+        let figure = FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?
+            .ok_or_else(|| invalid("layout action requires an editable native base"))?;
+        let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+        resolver.reserve_tokens(&requirements)?;
+        CompositionSource::try_from(&figure.build(&mut resolver)?)
+    }
+
     /// Restore the independent document using its declared default sources.
     pub fn build_document(&self) -> Result<RecipeDocument> {
         self.build_document_with(&Bindings::new())

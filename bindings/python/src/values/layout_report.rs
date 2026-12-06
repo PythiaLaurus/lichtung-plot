@@ -392,6 +392,9 @@ impl PyBoundaryRef {
 
 #[pymethods]
 impl PyLayoutReport {
+    fn to_json(&self) -> PyResult<String> {
+        self.native.to_json().map_err(crate::native_error)
+    }
     #[getter]
     fn viewport(&self) -> PyRect {
         PyRect {

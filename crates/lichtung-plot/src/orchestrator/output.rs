@@ -20,13 +20,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         options: &OperationOptions,
     ) -> Result<crate::layout::LayoutReport, Error> {
         operation::run(options, || {
-            Ok(
-                super::plan_scene(super::root::RootSource::Plot(self.description()))?
-                    .plan()
-                    .layout_report
-                    .clone()
-                    .expect("native accepted layout"),
-            )
+            super::layout_report(super::root::RootSource::Plot(self.description()))
         })
     }
     /// Prepare and freeze one complete scene without creating an output file.

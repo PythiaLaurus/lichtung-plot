@@ -15,6 +15,7 @@ mod keys;
 pub(crate) mod plot_input;
 mod readers;
 pub(crate) mod resolve;
+mod run;
 mod source;
 pub(crate) mod style;
 mod text;
@@ -29,6 +30,7 @@ pub use bindings::{
 pub use composition::RecipeDocument;
 pub use declaration::{BindingRequirement, BindingValueType};
 pub use figure::RecipeFigure;
+pub use run::{OutputDeclaration, RunAction, RunOptions, RunResult};
 pub use source::{BindingSource, BindingSourceInput};
 pub use style::StyleSource;
 

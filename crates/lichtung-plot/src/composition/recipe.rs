@@ -86,6 +86,14 @@ pub(crate) enum SupplyContent {
 }
 
 impl SupplyContent {
+    pub(crate) fn permits_native_layout(&self) -> bool {
+        match self {
+            Self::Plot(_) | Self::Canvas(_) | Self::Text(_) => true,
+            Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
+            Self::Asset(_) => false,
+        }
+    }
+
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<CompositionSource> {
         match self {
             Self::Plot(plot) => Ok(CompositionSource(
@@ -204,6 +212,19 @@ pub(crate) fn capture_content(
 }
 
 impl CompositionSource {
+    pub(crate) fn recipe_layout_report(&self) -> Result<crate::layout::LayoutReport> {
+        use crate::orchestrator::root::RootSource;
+        match &self.0 {
+            Source::Plot(plot) => crate::orchestrator::layout_report(RootSource::Plot(plot)),
+            Source::Canvas(canvas) => canvas.layout_report_inner(),
+            Source::Text(text) => crate::Canvas::grid(1, 1)?
+                .default_theme(None)
+                .panel(0, 0, text.clone())?
+                .layout_report_inner(),
+            Source::Fixed(_) => Err(invalid("layout action requires an editable native base")),
+        }
+    }
+
     pub(crate) fn validate_recipe_content(&self) -> Result<()> {
         let mut context = Capture::new();
         let (root, value) = match &self.0 {

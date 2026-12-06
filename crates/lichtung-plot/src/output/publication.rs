@@ -18,7 +18,7 @@ use super::{
     PngOptions, PngSizing,
 };
 
-trait Source {
+pub(crate) trait Source {
     fn frozen(&self) -> Result<Output>;
     fn png_default(&self) -> PngSizing {
         PngOptions::default().sizing
@@ -80,15 +80,17 @@ fn save(
     format: &Format,
     options: &OperationOptions,
 ) -> Result<Output> {
-    operation::run(options, || {
-        format.validate()?;
-        let output = source.frozen()?;
-        let bytes = encode(&output, format, source.png_default())?;
-        operation::checkpoint()?;
-        let path = operation::external(|| complete_suffix(path.as_ref(), format.suffix()))?;
-        crate::orchestrator::write_atomic(&path, &bytes)?;
-        Ok(output)
-    })
+    operation::run(options, || save_inner(source, path.as_ref(), format))
+}
+
+pub(crate) fn save_inner(source: &impl Source, path: &Path, format: &Format) -> Result<Output> {
+    format.validate()?;
+    let output = source.frozen()?;
+    let bytes = encode(&output, format, source.png_default())?;
+    operation::checkpoint()?;
+    let path = operation::external(|| complete_suffix(path, format.suffix()))?;
+    crate::orchestrator::write_atomic(&path, &bytes)?;
+    Ok(output)
 }
 
 /// A host write failed after it might have had an external side effect.

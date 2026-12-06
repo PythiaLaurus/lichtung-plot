@@ -196,6 +196,14 @@ impl<'py> Kwargs<'_, 'py> {
     }
 }
 
+pub(crate) fn declared_format(name: &str, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Format> {
+    let kwargs = Kwargs(kwargs);
+    if kwargs.get("cancel")?.is_some() {
+        return Err(PyTypeError::new_err("cancel is not a declaration option"));
+    }
+    kwargs.format(name)
+}
+
 struct PyWriter(Py<PyAny>);
 
 impl PyWriter {

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use lichtung_plot::{
     data::{BindingSelector, BindingSlice, ExactInteger, RawKey},
     recipe::{
-        BindingInfo, BindingRequirement, BindingSource, Bindings, Recipe, RecipeFigure,
-        RecipeWarning,
+        BindingInfo, BindingRequirement, BindingSource, Bindings, OutputDeclaration, Recipe,
+        RecipeFigure, RecipeWarning, RunAction, RunOptions, RunResult,
     },
 };
 use pyo3::{
@@ -273,6 +273,94 @@ impl PyRecipe {
             .theme()
             .map(|native| PyTheme { native })
             .map_err(crate::native_error)
+    }
+
+    #[pyo3(signature=(*,bindings=None,action=None,output=None,cancel=None))]
+    fn run(
+        slf: &Bound<'_, Self>,
+        bindings: Option<&Bound<'_, PyAny>>,
+        action: Option<&str>,
+        output: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<Py<PyAny>> {
+        let action = action
+            .map(str::parse::<RunAction>)
+            .transpose()
+            .map_err(crate::native_error)?;
+        let output = output
+            .map(pyo3::types::PyAnyMethods::extract::<PathBuf>)
+            .transpose()?;
+        let result = evaluate(
+            slf,
+            bindings,
+            operation::options(cancel),
+            move |recipe, bindings, operation| {
+                let mut options = RunOptions::default().bindings(bindings);
+                if let Some(action) = action {
+                    options = options.action(action);
+                }
+                if let Some(output) = output {
+                    options = options.output(output);
+                }
+                recipe.run_with_operation(options, operation)
+            },
+        )?;
+        match result {
+            RunResult::Image(native) => {
+                Ok(Py::new(slf.py(), crate::output::PyOutput::new(native))?.into_any())
+            }
+            RunResult::Layout(native) => Ok(Py::new(
+                slf.py(),
+                crate::values::layout_report::PyLayoutReport { native },
+            )?
+            .into_any()),
+            _ => Err(crate::data_error("unsupported recipe execution result")),
+        }
+    }
+
+    #[pyo3(signature=(*,action,output=None,device=None,**kwargs))]
+    fn set_output<'py>(
+        slf: &Bound<'py, Self>,
+        action: &str,
+        output: Option<&Bound<'_, PyAny>>,
+        device: Option<&str>,
+        kwargs: Option<&Bound<'_, PyDict>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let action = action.parse::<RunAction>().map_err(crate::native_error)?;
+        let path = output
+            .map(pyo3::types::PyAnyMethods::extract::<PathBuf>)
+            .transpose()?;
+        let declaration = match action {
+            RunAction::Image => {
+                let path = path.ok_or_else(|| {
+                    crate::data_error("image action requires an output destination")
+                })?;
+                let inferred;
+                let device = if let Some(device) = device {
+                    device
+                } else {
+                    inferred = lichtung_plot::output::Format::from_path(&path)
+                        .map_err(crate::native_error)?;
+                    inferred.suffix().trim_start_matches('.')
+                };
+                let format = crate::owner::publication::declared_format(device, kwargs)?;
+                OutputDeclaration::image(path, format)
+            }
+            RunAction::Layout => {
+                if device.is_some() || kwargs.is_some_and(|kwargs| !kwargs.is_empty()) {
+                    return Err(PyTypeError::new_err(
+                        "layout does not accept image device options",
+                    ));
+                }
+                OutputDeclaration::layout(path)
+            }
+            _ => return Err(crate::data_error("unsupported recipe execution action")),
+        };
+        slf.try_borrow_mut()?
+            .native
+            .set_output(declaration)
+            .map_err(crate::native_error)?;
+        Ok(slf.clone())
     }
 
     #[pyo3(signature=(*,owner=None,cancel=None))]

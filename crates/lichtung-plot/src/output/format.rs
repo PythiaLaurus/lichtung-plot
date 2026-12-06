@@ -3,6 +3,7 @@
 use super::{ExportRegion, PixelOptions, PngCompression, PngOptions, PngSizing};
 use crate::style::OpaqueColor;
 use crate::{Error, Result};
+mod recipe;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Encoding {
@@ -25,6 +26,18 @@ pub struct Format {
 }
 
 impl Format {
+    /// Infer a currently supported single-image encoder from a filename's
+    /// conventional suffix, independently of the actual output destination.
+    pub fn from_path(path: impl AsRef<std::path::Path>) -> Result<Self> {
+        let extension = path.as_ref().extension().and_then(std::ffi::OsStr::to_str);
+        match extension {
+            Some(extension) if extension.eq_ignore_ascii_case("svg") => Ok(Self::svg()),
+            Some(extension) if extension.eq_ignore_ascii_case("png") => Ok(Self::png()),
+            _ => Err(Error::Data(
+                "image output requires an explicit device or an SVG/PNG filename".into(),
+            )),
+        }
+    }
     /// Outlined SVG by default.
     pub const fn svg() -> Self {
         Self {

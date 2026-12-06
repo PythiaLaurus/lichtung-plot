@@ -936,3 +936,42 @@ original source keys or authored display text. Writing retains reusable
 declarations and their local path bases. Each ordinary use constructs
 its own native owner, while an intentionally shared binding is resolved
 once within one operation.
+
+### Document Execution and Publication
+
+`Recipe.run` executes the explicitly selected `image` or `layout`
+action (`output.action` or a call-local override). Image execution
+publishes through the ordinary single-image terminal and returns the
+complete frozen `Output` created by that execution. For a composition,
+the receiver's native or fixed-base PNG sizing default applies when
+sampling has been omitted. The image's publication region does not
+replace the underlying frozen scene.
+
+Layout execution returns the actual native base's `LayoutReport`.
+It includes editing-time grid content and borrowed slots; it does not
+adopt bindings, assets, or actual paint-boundary locations used only by
+final composition steps. A fixed base cannot supply a new editable
+native report. A chosen `output.layout` file receives indented JSON
+containing the actual viewport, layout nodes, allocated cells, ink
+extents, clips, ordered paint batches, and closed boundaries. The
+semantic references have the corresponding Recipe structure.
+
+`output.image` and `output.layout` specify independent destinations.
+`output.image_options` specifies the device and the native publication
+options; a declared SVG/PNG suffix selects the device if it has not
+been explicitly selected. An output override does not rewrite the
+document or change the declared encoder. Local declared paths keep
+their base directory when the recipe is written elsewhere.
+`set_output` sets the requested action's declaration while preserving
+the other one's settings. API output paths passed at execution time
+are relative to the caller.
+
+Region declarations use `region="tight"`, a four-field CSS rectangle,
+a semantic rectangle reference, or a structured region with
+`kind="full"`, `"rect"` (and `target`), or `"tight"`. Tight regions may
+include `include`, `exclude`, `within` and explicit `pixel_coverage`
+sampling. `pad` may be specified within a structured region or beside
+it in `image_options`, but not both. A single padding number is in
+CSS pixels; `pad="layout"` requests the actual accepted root padding.
+All declared device and region fields receive the native structural
+validation before any data is opened.

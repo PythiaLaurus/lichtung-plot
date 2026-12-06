@@ -261,7 +261,7 @@ impl Recipe {
         Ok(document)
     }
 
-    fn install(&mut self, document: DocumentMut) -> Result<()> {
+    pub(super) fn install(&mut self, document: DocumentMut) -> Result<()> {
         let (bindings, warnings) = Self::inventory(&document)?;
         self.document = document;
         self.bindings = bindings;
@@ -285,6 +285,7 @@ impl Recipe {
                 "base",
                 "placements",
                 "composition",
+                "output",
             ],
         )?;
         let version = fields
@@ -304,6 +305,7 @@ impl Recipe {
                 "recipe cannot contain both a Plot and a Canvas root",
             ));
         }
+        super::run::validate_output(fields.get("output"))?;
         let registry = Registry::read(fields.get("bindings"))?;
         let expanded = definitions::expand(document, &registry)?;
         let mut requirements = expanded.requirements;
@@ -571,6 +573,9 @@ fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
 }
 
 fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()> {
+    if let Some(output) = document.get_mut("output") {
+        super::run::rebase_output(output, base)?;
+    }
     if let Some(library) = document
         .get_mut("definitions")
         .and_then(Item::as_table_like_mut)

@@ -8,6 +8,7 @@ use crate::{
 };
 
 use super::PngSizing;
+mod recipe;
 
 /// An absolute rectangle in the current output, or a rectangle selected from
 /// the actual original native layout and translated once into the output.
@@ -135,7 +136,28 @@ impl ExportRegion {
         self.padding.is_some()
     }
 
+    pub(super) fn validate(&self) -> Result<()> {
+        if !matches!(self.selection, Selection::Tight)
+            && (!self.include.is_empty()
+                || !self.exclude.is_empty()
+                || self.within.is_some()
+                || self.coverage.is_some())
+        {
+            return Err(Error::Data(
+                "include, exclude, within and pixel coverage require a tight region".into(),
+            ));
+        }
+        if let Some(Padding::Fixed(insets)) = &self.padding {
+            absolute_insets(insets)?;
+        }
+        if let Some(sizing) = self.coverage {
+            crate::render::svg_backend::validate_png_sizing(sizing)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolve(&self, scene: &RenderedScene) -> Result<RegionPlan> {
+        self.validate()?;
         let viewport = scene.viewport()?;
         let selected = match &self.selection {
             Selection::Full => viewport,
@@ -145,16 +167,6 @@ impl ExportRegion {
         if selected.width() <= 0. || selected.height() <= 0. {
             return Err(Error::Data(
                 "publication region must have positive dimensions".into(),
-            ));
-        }
-        if !matches!(self.selection, Selection::Tight)
-            && (!self.include.is_empty()
-                || !self.exclude.is_empty()
-                || self.within.is_some()
-                || self.coverage.is_some())
-        {
-            return Err(Error::Data(
-                "include, exclude, within and pixel coverage require a tight region".into(),
             ));
         }
         let padding = match &self.padding {

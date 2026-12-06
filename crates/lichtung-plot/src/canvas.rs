@@ -1014,17 +1014,19 @@ impl Canvas {
         &self,
         options: &crate::operation::OperationOptions,
     ) -> Result<crate::layout::LayoutReport, Error> {
-        crate::operation::run(options, || {
-            if !self.slot_placements.is_empty() {
-                return Ok(self.freeze()?.layout_report()?.clone());
-            }
-            Ok(self
-                .preflight_plan()?
-                .plan()
-                .layout_report
-                .clone()
-                .expect("native accepted layout"))
-        })
+        crate::operation::run(options, || self.layout_report_inner())
+    }
+
+    pub(crate) fn layout_report_inner(&self) -> Result<crate::layout::LayoutReport, Error> {
+        if !self.slot_placements.is_empty() {
+            return Ok(self.freeze()?.layout_report()?.clone());
+        }
+        Ok(self
+            .preflight_plan()?
+            .plan()
+            .layout_report
+            .clone()
+            .expect("native accepted layout"))
     }
 
     /// Prepare and freeze one complete composed scene without creating a file.
