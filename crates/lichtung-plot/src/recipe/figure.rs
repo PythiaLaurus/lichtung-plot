@@ -10,6 +10,7 @@ use crate::{
 
 macro_rules! families {
     ($($family:ident => $name:literal),+ $(,)?) => {
+        pub(crate) const FAMILIES: &[(PlotKind,&str)] = &[$((PlotKind::$family,$name),)+];
         /// A rebuilt, editable native figure retains its exact family.
         #[derive(Clone)]
         #[non_exhaustive]

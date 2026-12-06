@@ -7,15 +7,84 @@ use crate::{
     Result, Theme,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     address::Address,
     capture::Capture,
-    codec::{invalid, table, Codec},
+    codec::{invalid, Codec},
     definitions, keys,
     resolve::{Registry, Resolver},
     section, source, BindingArguments, BindingInfo, BindingSource, BindingSourceInput, Bindings,
     PlotRecipeScope, Recipe, RecipeFigure, RecipeWarning, RECIPE_VERSION,
 };
+
+const ROOT_FIELDS: &[grammar::Field] = &[
+    grammar::custom("recipe_version", true, |_| grammar::literal(RECIPE_VERSION)),
+    grammar::optional::<Theme>("theme"),
+    grammar::custom("plot", false, |ctx| {
+        grammar::one_of([
+            crate::builder::recipe::schema(ctx),
+            crate::builder::recipe::style::schema(ctx, true),
+        ])
+    }),
+    grammar::custom("canvas", false, |ctx| {
+        grammar::one_of([
+            crate::canvas::recipe::schema(ctx),
+            crate::canvas::style::schema(ctx, true),
+        ])
+    }),
+    grammar::custom("bindings", false, binding_schema),
+    grammar::custom(
+        "definitions",
+        false,
+        |ctx| serde_json::json!({"type":"object","propertyNames":{"minLength":1},"additionalProperties":crate::composition::recipe::definition_schema(ctx)}),
+    ),
+    grammar::custom("base", false, crate::composition::recipe::base_schema),
+    grammar::custom("placements", false, |ctx| {
+        grammar::array(crate::composition::recipe::placement_schema(ctx))
+    }),
+    grammar::custom(
+        "composition",
+        false,
+        crate::composition::recipe::plan_schema,
+    ),
+    grammar::custom("output", false, super::run::schema),
+];
+
+fn binding_schema(ctx: &mut Schema) -> serde_json::Value {
+    let named = grammar::one_of([grammar::object([], &[]), ctx.reference::<BindingSource>()]);
+    grammar::one_of([
+        source::file_source_schema(ctx),
+        serde_json::json!({"type":"object","propertyNames":{"minLength":1},"additionalProperties":named}),
+    ])
+}
+
+pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    let root = grammar::record(ctx, ROOT_FIELDS);
+    grammar::with(
+        root,
+        serde_json::json!({
+            "allOf":[
+                {"oneOf":[
+                    {"required":["plot"]},
+                    {"required":["canvas"]},
+                    {"allOf":[
+                        {"not":{"anyOf":[{"required":["plot"]},{"required":["canvas"]}]}},
+                        {"anyOf":[{"required":["theme"]},{"required":["base"]},{"required":["placements"]}]}
+                    ]}
+                ]},
+                {"dependentRequired":{"composition":["base"]}},
+                {"if":{"required":["composition"],"properties":{"composition":{"required":["steps"]}}},"then":{"not":{"required":["placements"]}}},
+                {"if":{"required":["base"],"properties":{"base":{"required":["native"],"properties":{"native":{"const":true}}}}},
+                 "then":{"anyOf":[
+                    {"required":["plot"],"properties":{"plot":{"properties":{"scope":{"not":{"const":"style"}}}}}},
+                    {"required":["canvas"],"properties":{"canvas":{"properties":{"scope":{"not":{"const":"style"}}}}}}
+                 ]}}
+            ]
+        }),
+    )
+}
 
 impl Recipe {
     /// Ordered logical sources and their actual input requirements.
@@ -273,21 +342,7 @@ impl Recipe {
         document: &DocumentMut,
     ) -> Result<(Vec<BindingInfo>, Vec<RecipeWarning>)> {
         let root = document.as_item();
-        let fields = table(
-            root,
-            &[
-                "recipe_version",
-                "theme",
-                "plot",
-                "canvas",
-                "bindings",
-                "definitions",
-                "base",
-                "placements",
-                "composition",
-                "output",
-            ],
-        )?;
+        let fields = grammar::record_fields(root, ROOT_FIELDS)?;
         let version = fields
             .get("recipe_version")
             .and_then(Item::as_str)

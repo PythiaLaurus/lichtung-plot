@@ -10,6 +10,8 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     paint::{BoundaryRef, PaintBatchRef, PaintRole},
     place::{Anchor, BoxTarget, PlacePoint, PointTarget, RectAxisPosition, RectTarget},
@@ -52,6 +54,10 @@ fn portable_key(item: &Item) -> Result<RawKey> {
 }
 
 impl Codec for LayerSlot {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([grammar::literal("primary"), ctx.reference::<usize>()])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::Primary => "primary".into(),
@@ -68,7 +74,51 @@ impl Codec for LayerSlot {
     }
 }
 
+const PATH_FACET_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("row"),
+    grammar::mandatory::<RawKey>("column"),
+];
+
+const PATH_MATRIX_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("x"),
+    grammar::mandatory::<RawKey>("y"),
+];
+
+const PATH_SEGMENTS: &[grammar::Field] = &[
+    grammar::custom("panel", false, |ctx| {
+        grammar::any_of([
+            ctx.reference::<String>(),
+            grammar::pair(ctx.reference::<usize>()),
+        ])
+    }),
+    grammar::custom("facet", false, |ctx| {
+        grammar::any_of([
+            ctx.reference::<RawKey>(),
+            grammar::record(ctx, PATH_FACET_FIELDS),
+        ])
+    }),
+    grammar::custom("matrix", false, |ctx| {
+        grammar::record(ctx, PATH_MATRIX_FIELDS)
+    }),
+    grammar::optional::<MarginalRegion>("marginal"),
+];
+
 impl Codec for PanelPath {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let segments = grammar::with(
+            grammar::record(ctx, PATH_SEGMENTS),
+            grammar::exclusive(&["panel", "facet", "matrix", "marginal"]),
+        );
+        grammar::any_of([
+            ctx.reference::<String>(),
+            grammar::pair(grammar::with(
+                ctx.reference::<usize>(),
+                grammar::primitive("integer"),
+            )),
+            grammar::array(segments),
+        ])
+    }
+
     fn encode(&self) -> Value {
         if let [PanelStep::Named(name)] = self.steps() {
             return name.encode();
@@ -119,7 +169,7 @@ impl Codec for PanelPath {
         }
         let mut path = Self::root();
         for item in array_items(item)? {
-            let fields = table(item, &["panel", "facet", "matrix", "marginal"])?;
+            let fields = grammar::record_fields(item, PATH_SEGMENTS)?;
             if fields.len() != 1 {
                 return Err(invalid(
                     "panel path segment requires exactly one typed selector",
@@ -137,7 +187,7 @@ impl Codec for PanelPath {
                 }
                 "facet" => {
                     let cell = if value.get("row").is_some() || value.get("column").is_some() {
-                        let fields = table(value, &["row", "column"])?;
+                        let fields = grammar::record_fields(value, PATH_FACET_FIELDS)?;
                         let row = fields
                             .get("row")
                             .ok_or_else(|| invalid("missing facet row"))?;
@@ -151,7 +201,7 @@ impl Codec for PanelPath {
                     path.facet(cell)
                 }
                 "matrix" => {
-                    let fields = table(value, &["x", "y"])?;
+                    let fields = grammar::record_fields(value, PATH_MATRIX_FIELDS)?;
                     path.matrix(
                         portable_key(
                             fields
@@ -173,7 +223,18 @@ impl Codec for PanelPath {
     }
 }
 
+const RECT_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("left"),
+    grammar::mandatory::<f64>("top"),
+    grammar::mandatory::<f64>("width"),
+    grammar::mandatory::<f64>("height"),
+];
+
 impl Codec for Rect {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, RECT_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         for (name, value) in [
@@ -188,7 +249,7 @@ impl Codec for Rect {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["left", "top", "width", "height"])?;
+        let fields = grammar::record_fields(item, RECT_FIELDS)?;
         Self::new(
             field(fields, "left", None)?,
             field(fields, "top", None)?,
@@ -198,7 +259,45 @@ impl Codec for Rect {
     }
 }
 
+const RECT_SLOT: &[grammar::Field] = &[
+    grammar::custom("role", true, |_| grammar::literal("slot")),
+    grammar::mandatory::<usize>("row"),
+    grammar::mandatory::<usize>("column"),
+];
+
+pub(crate) fn slot_reference_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("SlotReference", |ctx| grammar::record(ctx, RECT_SLOT))
+}
+
+const RECT_VIEWPORT: &[grammar::Field] = &[grammar::custom("role", true, |_| {
+    grammar::literal("viewport")
+})];
+
+const RECT_PANEL: &[grammar::Field] = &[
+    grammar::custom("role", true, |_| grammar::choices(&["panel", "plot_area"])),
+    grammar::optional::<PanelPath>("owner"),
+];
+
+const RECT_DECORATION: &[grammar::Field] = &[
+    grammar::custom(
+        "role",
+        true,
+        |ctx| serde_json::json!({"allOf":[ctx.reference::<LayoutRole>(),{"not":{"enum":["viewport","panel","plot_area"]}}]}),
+    ),
+    grammar::optional::<PanelPath>("owner"),
+    grammar::optional::<usize>("index"),
+];
+
 impl Codec for RectRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            slot_reference_schema(ctx),
+            grammar::record(ctx, RECT_VIEWPORT),
+            grammar::record(ctx, RECT_PANEL),
+            grammar::record(ctx, RECT_DECORATION),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let role = match &self.0 {
@@ -230,7 +329,7 @@ impl Codec for RectRef {
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = table(item, &["role", "row", "column", "owner", "index"])?;
         if field::<String>(fields, "role", None)? == "slot" {
-            table(item, &["role", "row", "column"])?;
+            grammar::record_fields(item, RECT_SLOT)?;
             return Ok(Self::slot(
                 field(fields, "row", None)?,
                 field(fields, "column", None)?,
@@ -240,11 +339,11 @@ impl Codec for RectRef {
         let owner = field(fields, "owner", Some(PanelPath::root()))?;
         Ok(match role {
             LayoutRole::Viewport => {
-                table(item, &["role"])?;
+                grammar::record_fields(item, RECT_VIEWPORT)?;
                 Self::viewport()
             }
             LayoutRole::Panel | LayoutRole::PlotArea => {
-                table(item, &["role", "owner"])?;
+                grammar::record_fields(item, RECT_PANEL)?;
                 if role == LayoutRole::Panel {
                     Self::panel(owner)
                 } else {
@@ -252,14 +351,35 @@ impl Codec for RectRef {
                 }
             }
             role => {
-                table(item, &["role", "owner", "index"])?;
+                grammar::record_fields(item, RECT_DECORATION)?;
                 Self::decoration(&owner, role, field(fields, "index", Some(0))?)
             }
         })
     }
 }
 
+const ANCHOR_LOCAL: &[grammar::Field] = &[grammar::custom("local", true, |ctx| {
+    grammar::pair(ctx.reference::<f64>())
+})];
+
 impl Codec for Anchor {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&[
+                "top_left",
+                "top",
+                "top_right",
+                "left",
+                "center",
+                "right",
+                "bottom_left",
+                "bottom",
+                "bottom_right",
+            ]),
+            grammar::record(ctx, ANCHOR_LOCAL),
+        ])
+    }
+
     fn encode(&self) -> Value {
         Value::from(match self {
             Self::TopLeft => "top_left",
@@ -279,7 +399,7 @@ impl Codec for Anchor {
         if let Some(value) = item.as_str() {
             return value.parse();
         }
-        let fields = table(item, &["local"])?;
+        let fields = grammar::record_fields(item, ANCHOR_LOCAL)?;
         let [x, y]: [f64; 2] = field::<Vec<f64>>(fields, "local", None)?
             .try_into()
             .map_err(|_| invalid("local anchor requires two coordinates"))?;
@@ -287,7 +407,17 @@ impl Codec for Anchor {
     }
 }
 
+const RECT_AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<RectRef>("rect"),
+    grammar::mandatory::<AxisRef>("axis"),
+    grammar::mandatory::<f64>("fraction"),
+];
+
 impl Codec for RectAxisPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, RECT_AXIS_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("rect", self.reference.encode());
@@ -297,7 +427,7 @@ impl Codec for RectAxisPosition {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["rect", "axis", "fraction"])?;
+        let fields = grammar::record_fields(item, RECT_AXIS_FIELDS)?;
         let rect: RectRef = field(fields, "rect", None)?;
         let fraction = field(fields, "fraction", None)?;
         match field(fields, "axis", None)? {
@@ -307,7 +437,33 @@ impl Codec for RectAxisPosition {
     }
 }
 
+const POINT_XY: &[grammar::Field] = &[
+    grammar::custom("xy", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+];
+
+const POINT_ON: &[grammar::Field] = &[
+    grammar::mandatory::<RectRef>("on"),
+    grammar::optional::<Anchor>("anchor"),
+    grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+];
+
+const POINT_AXES: &[grammar::Field] = &[
+    grammar::mandatory::<RectAxisPosition>("x"),
+    grammar::mandatory::<RectAxisPosition>("y"),
+    grammar::custom("offset", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+];
+
 impl Codec for PlacePoint {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::pair(ctx.reference::<f64>()),
+            grammar::record(ctx, POINT_XY),
+            grammar::record(ctx, POINT_ON),
+            grammar::record(ctx, POINT_AXES),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match &self.target {
@@ -337,17 +493,17 @@ impl Codec for PlacePoint {
         }
         let fields = table(item, &["xy", "on", "anchor", "x", "y", "offset"])?;
         let point = if let Some(xy) = fields.get("xy") {
-            table(item, &["xy", "offset"])?;
+            grammar::record_fields(item, POINT_XY)?;
             let [x, y] = exact_pair(xy)?;
             Self::xy(x, y)?
         } else if let Some(reference) = fields.get("on") {
-            table(item, &["on", "anchor", "offset"])?;
+            grammar::record_fields(item, POINT_ON)?;
             Self::on(
                 RectRef::decode(reference, None)?,
                 field(fields, "anchor", Some(Anchor::TopLeft))?,
             )
         } else {
-            table(item, &["x", "y", "offset"])?;
+            grammar::record_fields(item, POINT_AXES)?;
             Self::axes(field(fields, "x", None)?, field(fields, "y", None)?)?
         };
         if let Some(offset) = fields.get("offset") {
@@ -359,7 +515,36 @@ impl Codec for PlacePoint {
     }
 }
 
+const BOX_CORNERS: &[grammar::Field] = &[
+    grammar::mandatory::<PlacePoint>("top_left"),
+    grammar::mandatory::<PlacePoint>("bottom_right"),
+];
+
+fn box_shape(ctx: &mut Schema) -> serde_json::Value {
+    grammar::one_of([
+        ctx.reference::<Rect>(),
+        ctx.reference::<RectRef>(),
+        grammar::record(ctx, BOX_CORNERS),
+        serde_json::json!({"type":"array","items":ctx.reference::<f64>(),"minItems":4,"maxItems":4}),
+    ])
+}
+const INSET_BOX: &[grammar::Field] = &[
+    grammar::custom("box", true, box_shape),
+    grammar::custom("inset", false, crate::recipe::theme::absolute_insets_schema),
+];
+
+pub(crate) fn slot_box_schema(ctx: &mut Schema) -> serde_json::Value {
+    let mut inset = grammar::record(ctx, INSET_BOX);
+    let slot = slot_reference_schema(ctx);
+    grammar::declare_property(&mut inset, "box", slot.clone());
+    grammar::one_of([slot, inset])
+}
+
 impl Codec for BoxTarget {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([box_shape(ctx), grammar::record(ctx, INSET_BOX)])
+    }
+
     fn encode(&self) -> Value {
         let value = match &self.target {
             RectTarget::Absolute(rect) => rect.encode(),
@@ -382,7 +567,7 @@ impl Codec for BoxTarget {
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let (target, inset) = if item.get("box").is_some() {
-            let fields = table(item, &["box", "inset"])?;
+            let fields = grammar::record_fields(item, INSET_BOX)?;
             (
                 fields.get("box").expect("actual target"),
                 field::<Insets>(fields, "inset", Some(Insets::zero()))?,
@@ -400,10 +585,15 @@ impl Codec for BoxTarget {
                 return Err(invalid("placement box insets require CSS pixels"));
             }
         }
-        let target = if target.get("role").is_some() {
+        let target = if target.is_array() {
+            let [left, top, width, height]: [f64; 4] = Vec::<f64>::decode(target, None)?
+                .try_into()
+                .map_err(|_| invalid("placement box requires left, top, width and height"))?;
+            Self::from(Rect::new(left, top, width, height)?)
+        } else if target.get("role").is_some() {
             Self::from(RectRef::decode(target, None)?)
         } else if target.get("top_left").is_some() || target.get("bottom_right").is_some() {
-            let fields = table(target, &["top_left", "bottom_right"])?;
+            let fields = grammar::record_fields(target, BOX_CORNERS)?;
             Self::corners(
                 field(fields, "top_left", None)?,
                 field(fields, "bottom_right", None)?,
@@ -415,7 +605,17 @@ impl Codec for BoxTarget {
     }
 }
 
+const BATCH_REF_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<PanelPath>("owner"),
+    grammar::mandatory::<PaintRole>("role"),
+    grammar::optional::<Option<LayerSlot>>("layer"),
+];
+
 impl Codec for PaintBatchRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, BATCH_REF_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("owner", self.owner().encode());
@@ -427,7 +627,7 @@ impl Codec for PaintBatchRef {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["owner", "role", "layer"])?;
+        let fields = grammar::record_fields(item, BATCH_REF_FIELDS)?;
         Ok(Self::new(
             &field(fields, "owner", Some(PanelPath::root()))?,
             field(fields, "role", None)?,
@@ -436,7 +636,17 @@ impl Codec for PaintBatchRef {
     }
 }
 
+const BOUNDARY_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<PanelPath>("owner"),
+    grammar::optional::<Option<PaintBatchRef>>("behind"),
+    grammar::optional::<Option<PaintBatchRef>>("ahead"),
+];
+
 impl Codec for BoundaryRef {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, BOUNDARY_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("owner", self.owner().encode());
@@ -450,7 +660,7 @@ impl Codec for BoundaryRef {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["owner", "behind", "ahead"])?;
+        let fields = grammar::record_fields(item, BOUNDARY_FIELDS)?;
         Ok(Self {
             owner: field(fields, "owner", Some(PanelPath::root()))?,
             behind: field(fields, "behind", Some(None))?,

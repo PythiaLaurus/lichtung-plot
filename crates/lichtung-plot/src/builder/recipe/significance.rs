@@ -21,7 +21,16 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 impl Codec for SignificanceMark {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<f64>(),
+            grammar::choices(&["ns", "*", "**", "***", "****"]),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::PValue(value) => value.encode(),
@@ -46,6 +55,197 @@ impl Codec for SignificanceMark {
     }
 }
 
+const TARGET_VALUE: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("category"),
+    grammar::optional::<RawKey>("series"),
+];
+
+const FACET_LEVEL_KEY: &[grammar::Field] = &[grammar::mandatory::<RawKey>("key")];
+
+const FACET_GRID: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("row"),
+    grammar::mandatory::<RawKey>("column"),
+];
+
+const FACET_LEVEL: &[grammar::Field] = &[grammar::custom("level", true, |ctx| {
+    grammar::record(ctx, FACET_LEVEL_KEY)
+})];
+
+const TARGET_FIELDS: &[grammar::Field] = &[
+    grammar::role("category", false),
+    grammar::role("series", false),
+    grammar::custom("fixed", false, target_schema),
+    grammar::role("values", false),
+];
+
+const MARK_MAP: &[grammar::Field] = &[
+    grammar::mandatory::<String>("key"),
+    grammar::mandatory::<SignificanceMark>("mark"),
+];
+
+const MARK_FIELDS: &[grammar::Field] = &[
+    grammar::role("p_values", false),
+    grammar::role("categories", false),
+    grammar::custom("mapping", false, |ctx| {
+        grammar::array(grammar::record(ctx, MARK_MAP))
+    }),
+    grammar::optional::<SignificanceMark>("fixed"),
+    grammar::role("values", false),
+];
+
+const FACET_FIELDS: &[grammar::Field] = &[
+    grammar::custom("fixed", false, facet_schema),
+    grammar::role("values", false),
+    grammar::role("wrap", false),
+    grammar::role("row", false),
+    grammar::role("column", false),
+];
+
+const FACET_OVERRIDE: &[grammar::Field] = &[
+    grammar::mandatory::<usize>("index"),
+    grammar::custom("facet", true, facet_schema),
+];
+
+const MANUAL_ATTACHED: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("attached")),
+    grammar::custom("target", true, target_schema),
+    grammar::mandatory::<SignificanceMark>("mark"),
+    grammar::custom("facet", false, facet_schema),
+];
+
+const MANUAL_PAIRWISE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("pairwise")),
+    grammar::custom("left", true, target_schema),
+    grammar::custom("right", true, target_schema),
+    grammar::mandatory::<SignificanceMark>("mark"),
+    grammar::custom("facet", false, facet_schema),
+];
+
+const BATCH_ATTACHED: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("attached_batch")),
+    grammar::custom("target", true, target_input_schema),
+    grammar::optional::<String>("binding"),
+    grammar::custom("marks", true, marks_schema),
+    grammar::custom("facets", false, facets_schema),
+    grammar::optional::<Option<Vec<usize>>>("rows"),
+    grammar::custom("facet_overrides", false, |ctx| {
+        grammar::array(grammar::record(ctx, FACET_OVERRIDE))
+    }),
+];
+
+const BATCH_PAIRWISE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("pairwise_batch")),
+    grammar::custom("left", true, target_input_schema),
+    grammar::custom("right", true, target_input_schema),
+    grammar::optional::<String>("binding"),
+    grammar::custom("marks", true, marks_schema),
+    grammar::custom("facets", false, facets_schema),
+    grammar::optional::<Option<Vec<usize>>>("rows"),
+    grammar::custom("facet_overrides", false, |ctx| {
+        grammar::array(grammar::record(ctx, FACET_OVERRIDE))
+    }),
+];
+
+const BATCH_REF: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("batch_ref")),
+    grammar::mandatory::<usize>("batch"),
+    grammar::optional::<Option<Vec<usize>>>("rows"),
+    grammar::custom("facet_overrides", false, |ctx| {
+        grammar::array(grammar::record(ctx, FACET_OVERRIDE))
+    }),
+];
+
+fn target_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, TARGET_VALUE)
+}
+
+pub(crate) fn facet_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::any_of([
+        ctx.reference::<RawKey>(),
+        grammar::record(ctx, FACET_LEVEL),
+        grammar::record(ctx, FACET_GRID),
+    ])
+}
+
+fn source_variants(
+    ctx: &mut Schema,
+    fields: &[grammar::Field],
+    variants: &[(&[&str], &[&str])],
+) -> serde_json::Value {
+    grammar::one_of(variants.iter().map(|(allowed, required)| {
+        let selected = fields
+            .iter()
+            .copied()
+            .filter(|field| allowed.contains(&field.name))
+            .collect::<Vec<_>>();
+        let shape = if allowed.contains(&"fixed") {
+            grammar::record(ctx, &selected)
+        } else {
+            grammar::group(ctx, &selected)
+        };
+        grammar::with(shape, grammar::required(required))
+    }))
+}
+
+fn target_input_schema(ctx: &mut Schema) -> serde_json::Value {
+    source_variants(
+        ctx,
+        TARGET_FIELDS,
+        &[
+            (&["fixed"], &["fixed"]),
+            (&["values"], &["values"]),
+            (&["category", "series"], &["category"]),
+        ],
+    )
+}
+fn marks_schema(ctx: &mut Schema) -> serde_json::Value {
+    source_variants(
+        ctx,
+        MARK_FIELDS,
+        &[
+            (&["fixed"], &["fixed"]),
+            (&["values"], &["values"]),
+            (&["p_values"], &["p_values"]),
+            (&["categories", "mapping"], &["categories", "mapping"]),
+        ],
+    )
+}
+fn facets_schema(ctx: &mut Schema) -> serde_json::Value {
+    source_variants(
+        ctx,
+        FACET_FIELDS,
+        &[
+            (&["fixed"], &["fixed"]),
+            (&["values"], &["values"]),
+            (&["wrap"], &["wrap"]),
+            (&["row", "column"], &["row", "column"]),
+        ],
+    )
+}
+pub(super) fn schema(ctx: &mut Schema, kind: crate::spec::PlotKind) -> serde_json::Value {
+    let name = match (
+        kind.admits_attached_significance(),
+        kind.admits_pairwise_significance(),
+    ) {
+        (true, true) => "Significance",
+        (true, false) => "AttachedSignificance",
+        (false, true) => "PairwiseSignificance",
+        (false, false) => "SignificanceReferences",
+    };
+    ctx.named(name, |ctx| {
+        let mut variants = Vec::new();
+        if kind.admits_attached_significance() {
+            variants.push(grammar::record(ctx, MANUAL_ATTACHED));
+            variants.push(grammar::record(ctx, BATCH_ATTACHED));
+        }
+        if kind.admits_pairwise_significance() {
+            variants.push(grammar::record(ctx, MANUAL_PAIRWISE));
+            variants.push(grammar::record(ctx, BATCH_PAIRWISE));
+        }
+        variants.push(grammar::record(ctx, BATCH_REF));
+        grammar::array(grammar::one_of(variants))
+    })
+}
 fn target_value(target: &SignificanceTarget) -> Result<Value> {
     let mut fields = InlineTable::new();
     fields.insert("category", portable_key(target.get_category())?);
@@ -55,7 +255,7 @@ fn target_value(target: &SignificanceTarget) -> Result<Value> {
     Ok(fields.into())
 }
 fn read_target_value(item: &Item) -> Result<SignificanceTarget> {
-    let fields = table(item, &["category", "series"])?;
+    let fields = grammar::record_fields(item, TARGET_VALUE)?;
     let category = field::<RawKey>(fields, "category", None)?;
     portable_key(&category)?;
     if let Some(series) = fields.get("series") {
@@ -94,12 +294,12 @@ pub(crate) fn read_facet_value(item: &Item) -> Result<FacetCell> {
     };
     if let Some(fields) = item.as_table_like() {
         if let Some(level) = fields.get("level") {
-            table(item, &["level"])?;
-            let fields = table(level, &["key"])?;
+            grammar::record_fields(item, FACET_LEVEL)?;
+            let fields = grammar::record_fields(level, FACET_LEVEL_KEY)?;
             return Ok(FacetCell::single(key(required(fields, "key")?)?));
         }
         if fields.contains_key("row") || fields.contains_key("column") {
-            table(item, &["row", "column"])?;
+            grammar::record_fields(item, FACET_GRID)?;
             return Ok(FacetCell::grid(
                 key(required(fields, "row")?)?,
                 key(required(fields, "column")?)?,
@@ -126,7 +326,7 @@ fn read_target(
 ) -> Result<Supply<Adopted<SignificanceTargetInput>>> {
     let mut group = Group::new(
         item,
-        &["category", "series", "fixed", "values"],
+        &grammar::names(TARGET_FIELDS),
         path,
         domain,
         fallback,
@@ -220,7 +420,7 @@ fn read_marks(
 ) -> Result<Supply<Adopted<SignificanceMarkInput>>> {
     let mut group = Group::new(
         item,
-        &["p_values", "categories", "mapping", "fixed", "values"],
+        &grammar::names(MARK_FIELDS),
         path,
         domain,
         fallback,
@@ -251,7 +451,7 @@ fn read_marks(
     let values = group.required("categories", BindingValueType::Category)?;
     let mapping = array_items(required(group.fields, "mapping")?)?
         .map(|item| {
-            let fields = table(item, &["key", "mark"])?;
+            let fields = grammar::record_fields(item, MARK_MAP)?;
             Ok((
                 field::<String>(fields, "key", None)?,
                 field::<SignificanceMark>(fields, "mark", None)?,
@@ -325,7 +525,7 @@ fn read_facets(
 ) -> Result<Supply<Adopted<SignificanceFacetInput>>> {
     let mut group = Group::new(
         item,
-        &["fixed", "values", "wrap", "row", "column"],
+        &grammar::names(FACET_FIELDS),
         path,
         domain,
         fallback,
@@ -444,9 +644,9 @@ fn manual_value(annotation: &SignificanceAnnotation) -> Result<Value> {
 
 fn read_manual(item: &Item, kind: &str) -> Result<SignificanceAnnotation> {
     let fields = if kind == "attached" {
-        table(item, &["kind", "target", "mark", "facet"])?
+        grammar::record_fields(item, MANUAL_ATTACHED)?
     } else {
-        table(item, &["kind", "left", "right", "mark", "facet"])?
+        grammar::record_fields(item, MANUAL_PAIRWISE)?
     };
     let mark = field(fields, "mark", None)?;
     let facet = fields.get("facet").map(read_facet_value).transpose()?;
@@ -553,7 +753,7 @@ fn read_overrides(
     if let Some(items) = fields.get("facet_overrides") {
         let mut seen = std::collections::HashSet::new();
         for item in array_items(items)? {
-            let fields = table(item, &["index", "facet"])?;
+            let fields = grammar::record_fields(item, FACET_OVERRIDE)?;
             let index = field(fields, "index", None)?;
             if !seen.insert(index) {
                 return Err(invalid("duplicate significance facet override"));
@@ -567,10 +767,6 @@ fn read_overrides(
     Ok(overrides)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "actual attached and pairwise result operands share one ordered batch and restoration step"
-)]
 fn read_batch(
     item: &Item,
     kind: &str,
@@ -580,32 +776,9 @@ fn read_batch(
 ) -> Result<Supply<Vec<SignificanceAnnotation>>> {
     let attached = kind == "attached_batch";
     let fields = if attached {
-        table(
-            item,
-            &[
-                "kind",
-                "binding",
-                "target",
-                "marks",
-                "facets",
-                "rows",
-                "facet_overrides",
-            ],
-        )?
+        grammar::record_fields(item, BATCH_ATTACHED)?
     } else {
-        table(
-            item,
-            &[
-                "kind",
-                "binding",
-                "left",
-                "right",
-                "marks",
-                "facets",
-                "rows",
-                "facet_overrides",
-            ],
-        )?
+        grammar::record_fields(item, BATCH_PAIRWISE)?
     };
     let binding = fields
         .get("binding")
@@ -881,7 +1054,7 @@ pub(super) fn read(
                 });
             }
             "batch_ref" => {
-                table(item, &["kind", "batch", "rows", "facet_overrides"])?;
+                grammar::record_fields(item, BATCH_REF)?;
                 let index = field(fields, "batch", None)?;
                 if !matches!(records.get(index), Some(Record::Batch { .. })) {
                     return Err(invalid(

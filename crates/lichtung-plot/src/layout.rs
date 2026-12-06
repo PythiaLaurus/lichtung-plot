@@ -15,7 +15,7 @@ mod path;
 mod place;
 mod position;
 pub use place::{Anchor, BoxTarget, PlacePoint, RectAxisPosition};
-mod recipe;
+pub(crate) mod recipe;
 mod report;
 mod report_json;
 pub use facet_binding::FacetBinding;

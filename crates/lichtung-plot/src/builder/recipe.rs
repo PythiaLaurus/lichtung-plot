@@ -6,7 +6,7 @@ use crate::{
     layout::{AuthoredAxisSpec, RawWindow, RootRequest, RootSize, SizeUnit},
     recipe::{
         capture::Capture,
-        codec::{choice, field, invalid, table, Codec},
+        codec::{choice, field, invalid, Codec},
         collection::CategoryRequest,
         declaration::{BindingRequirement, BindingValueType, Group},
         figure::plot_kind,
@@ -21,6 +21,8 @@ use crate::{
     },
     NumericFormat, Result, Text, Theme,
 };
+
+use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{Plot, PlotDescription};
 
@@ -51,6 +53,13 @@ choice!(LegendPosition {
 });
 
 impl Codec for LegendPolicy {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["automatic", "hidden"]),
+            ctx.reference::<LegendPosition>(),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::Automatic => Value::from("automatic"),
@@ -68,6 +77,14 @@ impl Codec for LegendPolicy {
 }
 
 impl Codec for CategoryOrder {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::literal("observed"),
+            ctx.reference::<Vec<String>>(),
+            ctx.reference::<ValueSort>(),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::Observed => Value::from("observed"),
@@ -86,7 +103,22 @@ impl Codec for CategoryOrder {
     }
 }
 
+const BINS_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<usize>("count"),
+    grammar::optional::<f64>("width"),
+];
+
 impl Codec for HistogramBins {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("auto"),
+            grammar::with(
+                grammar::record(ctx, BINS_FIELDS),
+                grammar::exclusive(&["count", "width"]),
+            ),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match self {
@@ -102,7 +134,7 @@ impl Codec for HistogramBins {
         if item.as_str() == Some("auto") {
             return Ok(Self::Auto);
         }
-        let fields = table(item, &["count", "width"])?;
+        let fields = grammar::record_fields(item, BINS_FIELDS)?;
         if fields.len() != 1 {
             return Err(invalid("bins require one count or width"));
         }
@@ -118,7 +150,21 @@ impl Codec for HistogramBins {
     }
 }
 
+const HEATMAP_LAYOUT_FIELDS: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&["lower_triangle", "upper_triangle"])
+    }),
+    grammar::optional::<bool>("diagonal"),
+];
+
 impl Codec for HeatmapLayout {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("cartesian"),
+            grammar::record(ctx, HEATMAP_LAYOUT_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let (kind, diagonal) = match *self {
             Self::Cartesian => return Value::from("cartesian"),
@@ -134,7 +180,7 @@ impl Codec for HeatmapLayout {
         if item.as_str() == Some("cartesian") {
             return Ok(Self::Cartesian);
         }
-        let fields = table(item, &["kind", "diagonal"])?;
+        let fields = grammar::record_fields(item, HEATMAP_LAYOUT_FIELDS)?;
         let diagonal = field(fields, "diagonal", Some(true))?;
         match field::<String>(fields, "kind", None)?.as_str() {
             "lower_triangle" => Ok(Self::LowerTriangle { diagonal }),
@@ -144,7 +190,34 @@ impl Codec for HeatmapLayout {
     }
 }
 
+const ROOT_SIZE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<f64>>("width"),
+    grammar::optional::<Option<f64>>("height"),
+    grammar::optional::<Option<u32>>("max_width"),
+    grammar::optional::<Option<SizeUnit>>("unit"),
+];
+
 impl Codec for RootRequest {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        {
+            let shape = grammar::record(ctx, ROOT_SIZE_FIELDS);
+            let fields = ["width", "height", "max_width", "unit"];
+            let modes = [
+                &["width"][..],
+                &["height"],
+                &["width", "height"],
+                &["width", "height", "unit"],
+                &["max_width"],
+            ];
+            let allowed = grammar::one_of(
+                modes
+                    .into_iter()
+                    .map(|mode| grammar::exact_values(&fields, mode)),
+            );
+            grammar::one_of([grammar::literal("natural"), grammar::with(shape, allowed)])
+        }
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match *self {
@@ -176,7 +249,7 @@ impl Codec for RootRequest {
         if item.as_str() == Some("natural") {
             return Ok(Self::Natural);
         }
-        let fields = table(item, &["width", "height", "max_width", "unit"])?;
+        let fields = grammar::record_fields(item, ROOT_SIZE_FIELDS)?;
         let width: Option<f64> = field(fields, "width", Some(None))?;
         let height: Option<f64> = field(fields, "height", Some(None))?;
         let maximum: Option<u32> = field(fields, "max_width", Some(None))?;
@@ -209,71 +282,80 @@ fn authored<T: Codec + PartialEq>(fields: &mut InlineTable, name: &str, value: &
     }
 }
 
-const CONFIG_FIELDS: &[&str] = &[
-    "scope",
-    "kind",
-    "input",
-    "binding",
-    "theme",
-    "default_theme",
-    "size",
-    "title",
-    "subtitle",
-    "caption",
-    "x_label",
-    "y_label",
-    "color_label",
-    "raincloud_hue_label",
-    "source_rows",
-    "hue",
-    "series",
-    "group",
-    "highlight_cells",
-    "bar_spacing",
-    "histogram_bins",
-    "histogram_stat",
-    "qq_line",
-    "raw_overlay",
-    "regression_band",
-    "line_path_style",
-    "interaction_connectors",
-    "point_outline_visible",
-    "legend",
-    "legend_composition",
-    "heatmap_layout",
-    "category_order",
-    "x_order",
-    "y_order",
-    "color_by_sign",
-    "zero_line",
-    "markers_visible",
-    "coefficient_reference_line",
-    "axis_scale",
-    "labels",
-    "band",
-    "axes",
-    "text_layouts",
-    "panel_text_annotations",
-    "heatmap_null_row_annotations",
-    "waterfall_labels",
-    "color_label_format",
-    "estimate_labels",
-    "total_format",
-    "heatmap_annotations",
-    "categorical_color_scale",
-    "continuous_color_scale",
-    "significance_mark_style",
-    "interaction_styles",
-    "guides",
-    "facet",
-    "histogram_composite",
-    "point_layers",
-    "bar_point_layers",
-    "estimate_status",
-    "point_alpha",
-    "line_alpha",
-    "fill_alpha",
-    "significance",
+const CONFIG_FIELDS: &[grammar::Field] = &[
+    grammar::custom("scope", false, |_| grammar::literal("full")),
+    grammar::custom("kind", true, |_| {
+        grammar::choices(
+            &crate::recipe::figure::FAMILIES
+                .iter()
+                .map(|(_, name)| *name)
+                .collect::<Vec<_>>(),
+        )
+    }),
+    grammar::custom("input", true, |_| grammar::primitive("object")),
+    grammar::optional::<String>("binding"),
+    grammar::optional::<Theme>("theme"),
+    grammar::optional::<Theme>("default_theme"),
+    grammar::optional::<RootRequest>("size"),
+    grammar::optional::<Text>("title"),
+    grammar::optional::<Text>("subtitle"),
+    grammar::optional::<Text>("caption"),
+    grammar::optional::<Text>("x_label"),
+    grammar::optional::<Text>("y_label"),
+    grammar::optional::<Text>("color_label"),
+    grammar::optional::<Text>("raincloud_hue_label"),
+    grammar::role("source_rows", false),
+    grammar::custom("hue", false, CategoryRequest::schema),
+    grammar::custom("series", false, CategoryRequest::schema),
+    grammar::custom("group", false, CategoryRequest::schema),
+    grammar::role("highlight_cells", false),
+    grammar::optional::<BarSpacing>("bar_spacing"),
+    grammar::optional::<HistogramBins>("histogram_bins"),
+    grammar::optional::<Option<HistogramStat>>("histogram_stat"),
+    grammar::optional::<QqLine>("qq_line"),
+    grammar::optional::<RawOverlay>("raw_overlay"),
+    grammar::optional::<RegressionBand>("regression_band"),
+    grammar::optional::<LinePathStyle>("line_path_style"),
+    grammar::optional::<bool>("interaction_connectors"),
+    grammar::optional::<bool>("point_outline_visible"),
+    grammar::optional::<LegendPolicy>("legend"),
+    grammar::optional::<LegendComposition>("legend_composition"),
+    grammar::optional::<HeatmapLayout>("heatmap_layout"),
+    grammar::optional::<CategoryOrder>("category_order"),
+    grammar::optional::<CategoryOrder>("x_order"),
+    grammar::optional::<CategoryOrder>("y_order"),
+    grammar::optional::<bool>("color_by_sign"),
+    grammar::optional::<bool>("zero_line"),
+    grammar::optional::<bool>("markers_visible"),
+    grammar::optional::<Option<f64>>("coefficient_reference_line"),
+    grammar::optional::<AxisScale>("axis_scale"),
+    grammar::custom("labels", false, labels_schema),
+    grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
+    grammar::custom("axes", false, axes_schema),
+    grammar::optional::<crate::text::roles::TextRoles>("text_layouts"),
+    grammar::optional::<Vec<crate::spec::PlotTextAnnotation>>("panel_text_annotations"),
+    grammar::optional::<Vec<crate::spec::HeatmapNullRowAnnotation>>("heatmap_null_row_annotations"),
+    grammar::optional::<Option<crate::spec::WaterfallLabels>>("waterfall_labels"),
+    grammar::custom("color_label_format", false, NumericFormat::schema),
+    grammar::custom("estimate_labels", false, NumericFormat::schema),
+    grammar::custom("total_format", false, NumericFormat::schema),
+    grammar::custom("heatmap_annotations", false, |ctx| {
+        grammar::any_of([grammar::literal("hidden"), NumericFormat::schema(ctx)])
+    }),
+    grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
+    grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
+    grammar::optional::<Option<crate::elements::SignificanceMarkStyle>>("significance_mark_style"),
+    grammar::optional::<Option<Vec<crate::plots::InteractionStyle>>>("interaction_styles"),
+    grammar::optional::<Vec<crate::elements::GuideSpec>>("guides"),
+    grammar::custom("facet", false, extras::facet_schema),
+    grammar::custom("histogram_composite", false, extras::histogram_schema),
+    grammar::custom("point_layers", false, extras::point_layers_schema),
+    grammar::custom("bar_point_layers", false, extras::bar_points_schema),
+    grammar::custom("estimate_status", false, extras::status_schema),
+    grammar::custom("point_alpha", false, opacity::schema),
+    grammar::custom("line_alpha", false, opacity::schema),
+    grammar::custom("fill_alpha", false, opacity::schema),
+    grammar::custom("significance", false, |_| grammar::primitive("array")),
 ];
 
 type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
@@ -297,7 +379,7 @@ impl Blueprint {
     ) -> Result<Self> {
         let group = Group::new(
             item,
-            CONFIG_FIELDS,
+            &grammar::names(CONFIG_FIELDS),
             path,
             format!("{path}.rows"),
             fallback,
@@ -317,7 +399,14 @@ impl Blueprint {
         let rectangular = mode.is_some();
         let domain = format!("{path}.{}", if rectangular { "cells" } else { "rows" });
         let input = plot_input::read(root, kind, path, binding.as_deref(), requirements)?;
-        let group = Group::new(item, CONFIG_FIELDS, path, &domain, fallback, requirements)?;
+        let group = Group::new(
+            item,
+            &grammar::names(CONFIG_FIELDS),
+            path,
+            &domain,
+            fallback,
+            requirements,
+        )?;
         let mut group = if rectangular {
             group
                 .rectangular(path)
@@ -426,7 +515,7 @@ impl Blueprint {
         let band = if let Some(band) = fields.get("band") {
             let group = Group::new(
                 band,
-                &["lower", "upper"],
+                &grammar::names(BAND_FIELDS),
                 format!("{path}.band"),
                 &domain,
                 fallback,
@@ -576,6 +665,162 @@ impl Blueprint {
     }
 }
 
+const BAND_FIELDS: &[grammar::Field] =
+    &[grammar::role("lower", true), grammar::role("upper", true)];
+
+const LABEL_KEY_ALIAS: &[grammar::Field] = &[
+    grammar::mandatory::<crate::data::RawKey>("key"),
+    grammar::mandatory::<String>("source_label"),
+    grammar::mandatory::<String>("label"),
+];
+
+const LABEL_POSITION_ALIAS: &[grammar::Field] = &[
+    grammar::custom("axis", true, |_| grammar::choices(&["x", "y"])),
+    grammar::mandatory::<usize>("position"),
+    grammar::mandatory::<String>("label"),
+];
+
+const LABEL_FIELDS: &[grammar::Field] = &[
+    grammar::custom("mode", false, |_| grammar::choices(&["humanized", "raw"])),
+    grammar::custom("aliases", false, |ctx| {
+        grammar::dictionary(ctx.reference::<String>())
+    }),
+    grammar::custom("key_aliases", false, |ctx| {
+        grammar::array(grammar::record(ctx, LABEL_KEY_ALIAS))
+    }),
+    grammar::custom("positions", false, |ctx| {
+        grammar::array(grammar::record(ctx, LABEL_POSITION_ALIAS))
+    }),
+    grammar::role("row_labels", false),
+    grammar::optional::<Vec<String>>("x_labels"),
+    grammar::optional::<Vec<String>>("y_labels"),
+];
+
+const EXACT_TICK_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("position"),
+    grammar::mandatory::<String>("label"),
+];
+
+const AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::custom("window", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("ticks", false, |ctx| {
+        grammar::array(grammar::record(ctx, EXACT_TICK_FIELDS))
+    }),
+    grammar::custom(
+        "generation",
+        false,
+        crate::coordinates::TickGeneration::schema,
+    ),
+    grammar::custom("format", false, NumericFormat::schema),
+    grammar::optional::<crate::coordinates::CategoryLabelSelection>("category_labels"),
+];
+
+const AXES_FIELDS: &[grammar::Field] = &[
+    grammar::custom("x", false, |ctx| grammar::record(ctx, AXIS_FIELDS)),
+    grammar::custom("y", false, |ctx| grammar::record(ctx, AXIS_FIELDS)),
+];
+
+pub(crate) fn labels_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Labels", |ctx| {
+        grammar::with(
+            grammar::group(ctx, LABEL_FIELDS),
+            grammar::at_most_one(&["row_labels", "y_labels"]),
+        )
+    })
+}
+
+fn axes_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, AXES_FIELDS)
+}
+
+fn admitted_axes_schema(ctx: &mut Schema, kind: PlotKind) -> serde_json::Value {
+    grammar::object(
+        ["x", "y"].into_iter().enumerate().map(|(index, name)| {
+            let fields = AXIS_FIELDS
+                .iter()
+                .copied()
+                .filter(|field| admission::axis_permits(kind, index, field.name))
+                .collect::<Vec<_>>();
+            (name, grammar::record(ctx, &fields))
+        }),
+        &[],
+    )
+}
+
+pub(super) fn text_layouts_schema(ctx: &mut Schema, kind: PlotKind) -> serde_json::Value {
+    let shape = ctx.reference::<crate::text::roles::TextRoles>();
+    let forbidden = admission::forbidden_text_fields(kind);
+    if forbidden.is_empty() {
+        return shape;
+    }
+    grammar::with(
+        shape,
+        serde_json::json!({"not":{"anyOf":forbidden.iter().map(|field|grammar::required(&[field])).collect::<Vec<_>>()}}),
+    )
+}
+
+const GRID_LABEL_FIELDS: &[&str] = &["positions", "row_labels", "x_labels", "y_labels"];
+
+pub(crate) fn non_grid_labels_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("NonGridLabels", |ctx| {
+        let fields = LABEL_FIELDS
+            .iter()
+            .copied()
+            .filter(|field| !GRID_LABEL_FIELDS.contains(&field.name))
+            .collect::<Vec<_>>();
+        grammar::group(ctx, &fields)
+    })
+}
+
+pub(super) fn native_properties(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, CONFIG_FIELDS)
+}
+
+fn family_schema(ctx: &mut Schema, kind: PlotKind, name: &str) -> serde_json::Value {
+    let forbidden = CONFIG_FIELDS
+        .iter()
+        .filter(|field| !admission::permits(kind, field.name))
+        .map(|field| field.name)
+        .collect::<Vec<_>>();
+    let mut properties = serde_json::json!({
+        "kind":grammar::literal(name),
+        "input":plot_input::schema(ctx,kind),
+        "axes":admitted_axes_schema(ctx,kind),
+        "text_layouts":text_layouts_schema(ctx,kind),
+    });
+    if admission::permits(kind, "significance") {
+        properties["significance"] = significance::schema(ctx, kind);
+    }
+    let mut shape = grammar::with(
+        serde_json::json!({"properties":properties}),
+        grammar::forbidden(&forbidden),
+    );
+    if kind == PlotKind::Heatmap {
+        shape = grammar::with(
+            shape,
+            serde_json::json!({
+                "if":{"properties":{"input":{"not":{"required":["grid"]}}}},
+                "then":{"properties":{"labels":non_grid_labels_schema(ctx)}}
+            }),
+        );
+    } else {
+        shape["properties"]["labels"] = non_grid_labels_schema(ctx);
+    }
+    shape
+}
+
+pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Plot", |ctx| {
+        let base = native_properties(ctx);
+        let families = grammar::one_of(
+            crate::recipe::figure::FAMILIES
+                .iter()
+                .map(|(kind, name)| family_schema(ctx, *kind, name)),
+        );
+        grammar::with(base, families)
+    })
+}
+
 pub(crate) fn read_labels(
     item: &Item,
     path: &str,
@@ -585,26 +830,14 @@ pub(crate) fn read_labels(
 ) -> Result<(crate::formatting::Labels, Option<BindingRequirement>)> {
     let group = Group::new(
         item,
-        &[
-            "mode",
-            "aliases",
-            "key_aliases",
-            "positions",
-            "row_labels",
-            "x_labels",
-            "y_labels",
-        ],
+        &grammar::names(LABEL_FIELDS),
         format!("{path}.labels"),
         format!("{path}.rows"),
         fallback,
         requirements,
     )?;
     let fields = group.fields;
-    if !grid
-        && ["positions", "row_labels", "x_labels", "y_labels"]
-            .iter()
-            .any(|key| fields.contains_key(key))
-    {
+    if !grid && GRID_LABEL_FIELDS.iter().any(|key| fields.contains_key(key)) {
         return Err(invalid("grid labels require a rectangular Heatmap input"));
     }
     let mode: String = field(fields, "mode", Some("humanized".to_owned()))?;
@@ -624,7 +857,7 @@ pub(crate) fn read_labels(
     if let Some(values) = fields.get("key_aliases") {
         let mut seen = std::collections::HashSet::new();
         for item in crate::recipe::codec::array_items(values)? {
-            let fields = table(item, &["key", "source_label", "label"])?;
+            let fields = grammar::record_fields(item, LABEL_KEY_ALIAS)?;
             let key: crate::data::RawKey = field(fields, "key", None)?;
             crate::recipe::capture::portable_key(&key)?;
             let name: String = field(fields, "source_label", None)?;
@@ -648,7 +881,7 @@ pub(crate) fn read_labels(
     if let Some(values) = fields.get("positions") {
         let mut seen = std::collections::HashSet::new();
         for item in crate::recipe::codec::array_items(values)? {
-            let fields = table(item, &["axis", "position", "label"])?;
+            let fields = grammar::record_fields(item, LABEL_POSITION_ALIAS)?;
             let axis = match field::<String>(fields, "axis", None)?.as_str() {
                 "x" => 1,
                 "y" => 0,
@@ -752,16 +985,13 @@ fn read_format(fields: &dyn toml_edit::TableLike, name: &str) -> Result<Option<N
 }
 
 fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
-    let fields = table(item, &["x", "y"])?;
+    let fields = grammar::record_fields(item, AXES_FIELDS)?;
     let mut axes = [AuthoredAxisSpec::default(), AuthoredAxisSpec::default()];
     for (axis, key) in axes.iter_mut().zip(["x", "y"]) {
         let Some(item) = fields.get(key) else {
             continue;
         };
-        let fields = table(
-            item,
-            &["window", "ticks", "generation", "format", "category_labels"],
-        )?;
+        let fields = grammar::record_fields(item, AXIS_FIELDS)?;
         if let Some(window) = fields.get("window") {
             let values = Vec::<f64>::decode(window, None)?;
             let [lower, upper] = values.as_slice() else {
@@ -776,7 +1006,7 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             let mut values = Vec::new();
             for tick in ticks {
                 let item = Item::Value(tick.clone());
-                let fields = table(&item, &["position", "label"])?;
+                let fields = grammar::record_fields(&item, EXACT_TICK_FIELDS)?;
                 values.push(crate::coordinates::AxisTick::new(
                     field(fields, "position", None)?,
                     field::<String>(fields, "label", None)?,

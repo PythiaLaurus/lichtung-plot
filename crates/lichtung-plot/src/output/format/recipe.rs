@@ -3,21 +3,38 @@
 use toml_edit::{InlineTable, Item, TableLike, Value};
 
 use crate::{
-    recipe::codec::{choice, field, invalid, table, Codec},
+    recipe::codec::{choice, field, invalid, Codec},
     Result,
 };
+
+use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{Encoding, Format, PngCompression, PngSizing};
 
 choice!(Encoding {Svg=>"svg",Png=>"png"});
 choice!(PngCompression {None=>"none",Fast=>"fast",Balanced=>"balanced",High=>"high"});
 
-const SIZING_FIELDS: &[&str] = &["sizing", "dpi", "scale", "width", "height"];
+const SIZING_FIELDS: &[grammar::Field] = &[
+    grammar::custom("sizing", false, |_| grammar::literal("source")),
+    grammar::optional::<f64>("dpi"),
+    grammar::optional::<f64>("scale"),
+    grammar::optional::<u32>("width"),
+    grammar::optional::<u32>("height"),
+];
+const FORMAT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Encoding>("device"),
+    grammar::optional::<bool>("preserve_text"),
+    grammar::optional::<Option<PngCompression>>("compression"),
+    grammar::optional::<crate::output::ExportRegion>("region"),
+    grammar::custom("pad", false, crate::output::region::pad_schema),
+    grammar::optional::<bool>("transparent"),
+    grammar::optional::<Option<crate::style::OpaqueColor>>("matte"),
+];
 
 fn sizing(fields: &dyn TableLike) -> Result<Option<PngSizing>> {
     let mut choices = SIZING_FIELDS
         .iter()
-        .filter_map(|name| fields.get(name).map(|item| (*name, item)));
+        .filter_map(|name| fields.get(name.name).map(|item| (name.name, item)));
     let Some((name, item)) = choices.next() else {
         return Ok(None);
     };
@@ -40,6 +57,18 @@ fn sizing(fields: &dyn TableLike) -> Result<Option<PngSizing>> {
 }
 
 impl Codec for PngSizing {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, SIZING_FIELDS),
+            grammar::exclusive(
+                &SIZING_FIELDS
+                    .iter()
+                    .map(|field| field.name)
+                    .collect::<Vec<_>>(),
+            ),
+        )
+    }
+
     fn encode(&self) -> Value {
         let (key, value) = match *self {
             Self::Source => ("sizing", "source".into()),
@@ -54,12 +83,32 @@ impl Codec for PngSizing {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        sizing(table(item, SIZING_FIELDS)?)?
+        sizing(grammar::record_fields(item, SIZING_FIELDS)?)?
             .ok_or_else(|| invalid("explicit PNG sampling is required"))
     }
 }
 
 impl Codec for Format {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let mut fields = SIZING_FIELDS.to_vec();
+        fields.extend_from_slice(FORMAT_FIELDS);
+        let names = SIZING_FIELDS
+            .iter()
+            .map(|field| field.name)
+            .collect::<Vec<_>>();
+        let shape = grammar::with(grammar::record(ctx, &fields), grammar::at_most_one(&names));
+        let png=names.iter().map(|name|grammar::required(&[name])).chain(std::iter::once(serde_json::json!({"required":["compression"],"properties":{"compression":{"not":{"const":false}}}}))).collect::<Vec<_>>();
+        let constraints = serde_json::json!({
+            "allOf":[
+                {"if":{"required":["device"],"properties":{"device":{"const":"svg"}}},"then":{"not":{"anyOf":png}}},
+                {"if":{"required":["device"],"properties":{"device":{"const":"png"}}},"then":{"not":{"required":["preserve_text"]}}},
+                {"not":{"allOf":[{"required":["preserve_text"]},{"anyOf":png}]}},
+                {"not":{"required":["pad","region"],"properties":{"region":{"type":"object","required":["pad"]}}}},
+            ]
+        });
+        grammar::with(shape, constraints)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("device", self.encoding.encode());
@@ -91,16 +140,8 @@ impl Codec for Format {
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
         let mut allowed = SIZING_FIELDS.to_vec();
-        allowed.extend([
-            "device",
-            "preserve_text",
-            "compression",
-            "region",
-            "pad",
-            "transparent",
-            "matte",
-        ]);
-        let fields = table(item, &allowed)?;
+        allowed.extend_from_slice(FORMAT_FIELDS);
+        let fields = grammar::record_fields(item, &allowed)?;
         let sampling = sizing(fields)?;
         let compression = field(fields, "compression", Some(None))?;
         let preserve_text = fields

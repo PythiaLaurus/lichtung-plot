@@ -28,6 +28,20 @@ test-doc:
 docs:
     RUSTDOCFLAGS="-D warnings" cargo doc --locked --offline --workspace --no-deps
 
+# Regenerate the published schema from the native declaration tables.
+recipe-schema:
+    cargo run --locked --offline -q -p lichtung-plot --example recipe_schema > target/recipe-schema.json
+    mv target/recipe-schema.json specs/recipe-0.3.0.schema.json
+
+# Check that the published grammar is precisely the native projection.
+recipe-schema-check:
+    cargo run --locked --offline -q -p lichtung-plot --example recipe_schema > target/recipe-schema.json
+    cmp target/recipe-schema.json specs/recipe-0.3.0.schema.json
+
+# Validate the same structural fixtures with the installed native reader.
+recipe-schema-fixtures:
+    "{{python}}" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.3.0.schema.json
+
 # Verify renderer/adapter packages, excluding the workspace-local Book command.
 package:
     cargo package --locked --offline -p lichtung-plot -p lichtung-plot-ndarray -p lichtung-plot-polars --allow-dirty
@@ -77,4 +91,4 @@ book:
     cargo run --locked --offline -p lichtung-plot-book -- build
 
 # Run Rust/source workspace verification; installed-wheel checks are separate.
-verify: fmt-check lint test test-doc docs book-check package
+verify: fmt-check lint test test-doc docs book-check recipe-schema-check package

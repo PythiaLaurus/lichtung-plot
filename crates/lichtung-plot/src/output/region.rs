@@ -9,6 +9,7 @@ use crate::{
 
 use super::PngSizing;
 mod recipe;
+pub(super) use recipe::pad_schema;
 
 /// An absolute rectangle in the current output, or a rectangle selected from
 /// the actual original native layout and translated once into the output.

@@ -27,6 +27,8 @@ use crate::{
     Result, Text,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{ConfigurePlot, PlotDescription};
 
 use BindingValueType::{Category, Numeric};
@@ -36,6 +38,10 @@ record!(SignificanceMarkStyle {font_size=>get_font_size[copy],weight=>get_weight
 choice!(FacetScales {Fixed=>"fixed",FreeX=>"free_x",FreeY=>"free_y",Free=>"free"});
 
 impl Codec for CategoricalColorMap {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::dictionary(ctx.reference::<crate::style::OpaqueColor>())
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         for (key, color) in self.entries() {
@@ -55,7 +61,19 @@ impl Codec for CategoricalColorMap {
         )
     }
 }
+const CAT_SCALE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<crate::scales::QualitativePalette>("palette"),
+    grammar::optional::<CategoricalColorMap>("map"),
+];
+
 impl Codec for CategoricalColorScale {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, CAT_SCALE_FIELDS),
+            grammar::exclusive(&["palette", "map"]),
+        )
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         if let Some(palette) = self.palette() {
@@ -66,7 +84,7 @@ impl Codec for CategoricalColorScale {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["palette", "map"])?;
+        let fields = grammar::record_fields(item, CAT_SCALE_FIELDS)?;
         if fields.len() != 1 {
             return Err(invalid("categorical scale requires a palette or a map"));
         }
@@ -78,6 +96,10 @@ impl Codec for CategoricalColorScale {
     }
 }
 impl Codec for ColorDomain {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::pair(ctx.reference::<f64>())
+    }
+
     fn encode(&self) -> Value {
         vec![self.minimum(), self.maximum()].encode()
     }
@@ -89,7 +111,27 @@ impl Codec for ColorDomain {
         Self::exact(*minimum, *maximum)
     }
 }
+const CONTINUOUS_SEQUENTIAL: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("sequential")),
+    grammar::optional::<Option<crate::scales::SequentialGradient>>("gradient"),
+    grammar::optional::<Option<ColorDomain>>("domain"),
+];
+
+const CONTINUOUS_DIVERGING: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("diverging")),
+    grammar::mandatory::<f64>("center"),
+    grammar::optional::<Option<crate::scales::DivergingGradient>>("gradient"),
+    grammar::optional::<Option<ColorDomain>>("domain"),
+];
+
 impl Codec for ContinuousColorScale {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, CONTINUOUS_SEQUENTIAL),
+            grammar::record(ctx, CONTINUOUS_DIVERGING),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match self.kind() {
@@ -120,19 +162,32 @@ impl Codec for ContinuousColorScale {
         let domain = field(fields, "domain", Some(None))?;
         match field::<String>(fields, "kind", None)?.as_str() {
             "sequential" => {
-                table(item, &["kind", "gradient", "domain"])?;
+                grammar::record_fields(item, CONTINUOUS_SEQUENTIAL)?;
                 Self::sequential(field(fields, "gradient", Some(None))?, domain)
             }
-            "diverging" => Self::diverging(
-                field(fields, "center", None)?,
-                field(fields, "gradient", Some(None))?,
-                domain,
-            ),
+            "diverging" => {
+                grammar::record_fields(item, CONTINUOUS_DIVERGING)?;
+                Self::diverging(
+                    field(fields, "center", None)?,
+                    field(fields, "gradient", Some(None))?,
+                    domain,
+                )
+            }
             _ => Err(invalid("unknown continuous color scale")),
         }
     }
 }
+const INTERACTION_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("group"),
+    grammar::optional::<crate::style::PointShape>("point_shape"),
+    grammar::optional::<crate::style::LinePattern>("line_pattern"),
+];
+
 impl Codec for InteractionStyle {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, INTERACTION_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("group", Value::from(self.group()));
@@ -141,7 +196,7 @@ impl Codec for InteractionStyle {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["group", "point_shape", "line_pattern"])?;
+        let fields = grammar::record_fields(item, INTERACTION_FIELDS)?;
         Self::new(field::<String>(fields, "group", None)?)?
             .point_shape(field(
                 fields,
@@ -163,7 +218,28 @@ fn point_pair(item: &Item) -> Result<(f64, f64)> {
     };
     Ok((*x, *y))
 }
+const GUIDE_SEGMENT: &[grammar::Field] = &[
+    grammar::custom("start", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("end", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+];
+
+const GUIDE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<f64>("horizontal"),
+    grammar::optional::<f64>("vertical"),
+    grammar::custom("segment", false, |ctx| grammar::record(ctx, GUIDE_SEGMENT)),
+    grammar::optional::<crate::Color>("color"),
+    grammar::optional::<f64>("width"),
+    grammar::optional::<crate::style::LinePattern>("pattern"),
+];
+
 impl Codec for GuideSpec {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, GUIDE_FIELDS),
+            grammar::exclusive(&["horizontal", "vertical", "segment"]),
+        )
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match *self.geometry() {
@@ -188,17 +264,7 @@ impl Codec for GuideSpec {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(
-            item,
-            &[
-                "horizontal",
-                "vertical",
-                "segment",
-                "color",
-                "width",
-                "pattern",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, GUIDE_FIELDS)?;
         let geometry = ["horizontal", "vertical", "segment"]
             .into_iter()
             .filter(|name| fields.contains_key(name))
@@ -210,9 +276,9 @@ impl Codec for GuideSpec {
             "horizontal" => Self::horizontal(field(fields, "horizontal", None)?),
             "vertical" => Self::vertical(field(fields, "vertical", None)?),
             "segment" => {
-                let segment = table(
+                let segment = grammar::record_fields(
                     fields.get("segment").expect("validated geometry"),
-                    &["start", "end"],
+                    GUIDE_SEGMENT,
                 )?;
                 let (x, y) = point_pair(
                     segment
@@ -241,6 +307,101 @@ impl Codec for GuideSpec {
     }
 }
 
+const FACET_FIELDS: &[grammar::Field] = &[
+    grammar::custom("row", false, CategoryRequest::schema),
+    grammar::custom("column", false, CategoryRequest::schema),
+    grammar::custom("wrap", false, CategoryRequest::schema),
+    grammar::optional::<Option<usize>>("columns"),
+    grammar::optional::<FacetScales>("scales"),
+];
+
+const HIST_COMPOSITE_FIELDS: &[grammar::Field] =
+    &[grammar::role("x", true), grammar::role("y", true)];
+
+const POINT_LAYER_FIELDS: &[grammar::Field] = &[
+    grammar::role("x", true),
+    grammar::role("y", true),
+    grammar::role("labels", false),
+    grammar::optional::<Option<crate::Color>>("color"),
+    grammar::optional::<Option<u32>>("radius"),
+    grammar::optional::<Option<f64>>("alpha"),
+    grammar::optional::<Option<Text>>("legend_label"),
+    grammar::optional::<Option<crate::text::TextLayout>>("label_text_layout"),
+];
+
+const BAR_POINT_FIELDS: &[grammar::Field] = &[
+    grammar::role("category", true),
+    grammar::role("value", true),
+    grammar::role("series", false),
+    grammar::optional::<Option<crate::Color>>("color"),
+    grammar::optional::<Option<u32>>("radius"),
+];
+
+const STATUS_MAP: &[grammar::Field] = &[
+    grammar::mandatory::<String>("key"),
+    grammar::mandatory::<EstimateStatus>("status"),
+];
+
+const STATUS_FIELDS: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&["direct", "boolean", "category"])
+    }),
+    grammar::role("values", true),
+    grammar::custom("mapping", false, |ctx| {
+        grammar::array(grammar::record(ctx, STATUS_MAP))
+    }),
+];
+
+pub(super) fn facet_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("FacetDeclaration", |ctx| {
+        let shape = grammar::group(ctx, FACET_FIELDS);
+        let names = ["row", "column", "wrap", "columns"];
+        grammar::with(
+            shape,
+            grammar::one_of(
+                [
+                    &["row"][..],
+                    &["column"],
+                    &["row", "column"],
+                    &["wrap", "columns"],
+                ]
+                .into_iter()
+                .map(|mode| grammar::exact_values(&names, mode)),
+            ),
+        )
+    })
+}
+pub(super) fn histogram_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("HistogramComposite", |ctx| {
+        grammar::any_of([
+            grammar::choices(&["histogram_only", "internal"]),
+            grammar::group(ctx, HIST_COMPOSITE_FIELDS),
+        ])
+    })
+}
+pub(super) fn point_layers_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("PointLayerDeclarations", |ctx| {
+        grammar::array(grammar::group(ctx, POINT_LAYER_FIELDS))
+    })
+}
+pub(super) fn bar_points_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("BarPointLayerDeclarations", |ctx| {
+        grammar::array(grammar::group(ctx, BAR_POINT_FIELDS))
+    })
+}
+pub(super) fn status_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("EstimateStatusDeclaration", |ctx| {
+        grammar::with(
+            grammar::group(ctx, STATUS_FIELDS),
+            serde_json::json!({
+                "if":{"properties":{"kind":{"const":"category"}}},
+                "then":{"required":["mapping"]},
+                "else":{"not":{"required":["mapping"]}}
+            }),
+        )
+    })
+}
+
 pub(super) type Supply<T> = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<T>>;
 
 fn read_facet(
@@ -252,7 +413,7 @@ fn read_facet(
 ) -> Result<Supply<FacetSpec>> {
     let group = Group::new(
         item,
-        &["row", "column", "wrap", "columns", "scales"],
+        &grammar::names(FACET_FIELDS),
         format!("{path}.facet"),
         format!("{path}.{}", if mode.is_some() { "cells" } else { "rows" }),
         fallback,
@@ -326,7 +487,7 @@ fn read_histogram_composite(
     }
     let mut group = Group::new(
         item,
-        &["x", "y"],
+        &grammar::names(HIST_COMPOSITE_FIELDS),
         path,
         format!("{path}.rows"),
         fallback,
@@ -369,16 +530,7 @@ fn read_point_layer(
 ) -> Result<Supply<PointLayer>> {
     let mut group = Group::new(
         item,
-        &[
-            "x",
-            "y",
-            "labels",
-            "color",
-            "radius",
-            "alpha",
-            "legend_label",
-            "label_text_layout",
-        ],
+        &grammar::names(POINT_LAYER_FIELDS),
         path,
         format!("{path}.rows"),
         fallback,
@@ -463,7 +615,7 @@ fn read_bar_point_layer(
 ) -> Result<Supply<BarPointLayer>> {
     let mut group = Group::new(
         item,
-        &["category", "value", "series", "color", "radius"],
+        &grammar::names(BAR_POINT_FIELDS),
         path,
         format!("{path}.rows"),
         fallback,
@@ -534,7 +686,7 @@ fn read_status(
 ) -> Result<Supply<EstimateStatusBinding>> {
     let mut group = Group::new(
         item,
-        &["kind", "values", "mapping"],
+        &grammar::names(STATUS_FIELDS),
         format!("{path}.estimate_status"),
         format!("{path}.rows"),
         fallback,
@@ -564,7 +716,7 @@ fn read_status(
                 .ok_or_else(|| invalid("status category mapping is required"))?;
             let mapping = array_items(mapping)?
                 .map(|item| {
-                    let fields = table(item, &["key", "status"])?;
+                    let fields = grammar::record_fields(item, STATUS_MAP)?;
                     Ok((
                         field::<String>(fields, "key", None)?,
                         field::<EstimateStatus>(fields, "status", None)?,

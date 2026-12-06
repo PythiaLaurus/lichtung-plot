@@ -11,6 +11,8 @@ use crate::{
     NumericFormat, Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{PlotDescription, StyleEdit};
 
 fn capture_format(
@@ -89,6 +91,20 @@ fn read_format(fields: &dyn TableLike, key: &str) -> Result<Option<NumericFormat
         .map_err(|error| error.with_prefix(key))
 }
 
+const STYLE_AXIS_FIELDS: &[grammar::Field] = &[
+    grammar::custom("generation", false, TickGeneration::schema),
+    grammar::custom("format", false, NumericFormat::style_schema),
+];
+pub(super) fn schema(ctx: &mut Schema, kind: crate::spec::PlotKind) -> serde_json::Value {
+    grammar::object(
+        [("x", Capability::NumericX), ("y", Capability::NumericY)]
+            .into_iter()
+            .filter(|(_, cap)| cap.admits(kind))
+            .map(|(name, _)| (name, grammar::record(ctx, STYLE_AXIS_FIELDS))),
+        &[],
+    )
+}
+
 #[derive(Default)]
 struct AxisStyle {
     present: bool,
@@ -104,7 +120,7 @@ fn read_axes(item: Option<&Item>) -> Result<[AxisStyle; 2]> {
             let Some(item) = fields.get(key) else {
                 continue;
             };
-            let fields = table(item, &["generation", "format"])?;
+            let fields = grammar::record_fields(item, STYLE_AXIS_FIELDS)?;
             axis.present = true;
             axis.format = read_format(fields, "format")?;
             if let Some(item) = fields.get("generation") {

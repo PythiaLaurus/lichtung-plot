@@ -18,6 +18,8 @@ use crate::{
     NumericFormat, Result, Text, Theme,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     authored,
     opacity::{AlphaStyle, TARGETS},
@@ -218,11 +220,16 @@ fn read_prose(fields: &dyn TableLike) -> Result<StyleEdit> {
     }))
 }
 
+const ENDPOINT_STYLE_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<crate::Color>("left_color"),
+    grammar::mandatory::<crate::Color>("right_color"),
+];
+
 fn input_paint(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
     let endpoints = fields
         .get("endpoints")
         .map(|item| {
-            let fields = table(item, &["left_color", "right_color"])?;
+            let fields = grammar::record_fields(item, ENDPOINT_STYLE_FIELDS)?;
             Ok::<_, crate::Error>((
                 field::<crate::Color>(fields, "left_color", None)?,
                 field::<crate::Color>(fields, "right_color", None)?,
@@ -343,6 +350,76 @@ fn read_basic(fields: &dyn TableLike, kind: PlotKind) -> Result<StyleEdit> {
         payload.interaction_styles = interaction;
         Ok(())
     }))
+}
+
+pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
+    let owner = if root {
+        "PlotStyleRoot"
+    } else {
+        "PlotStyleChild"
+    };
+    ctx.named(owner, |ctx| {
+        let native = super::native_properties(ctx);
+        let properties = FIELDS
+            .iter()
+            .map(|&field| {
+                let shape = match field {
+                    "scope" => grammar::literal("style"),
+                    "title"
+                    | "subtitle"
+                    | "caption"
+                    | "x_label"
+                    | "y_label"
+                    | "color_label"
+                    | "raincloud_hue_label" => crate::recipe::style::text_schema(ctx),
+                    "color_label_format" | "estimate_labels" | "total_format" => {
+                        NumericFormat::style_schema(ctx)
+                    }
+                    "heatmap_annotations" => grammar::any_of([
+                        grammar::literal("hidden"),
+                        NumericFormat::style_schema(ctx),
+                    ]),
+                    "point_alpha" | "line_alpha" | "fill_alpha" => {
+                        super::opacity::style_schema(ctx)
+                    }
+                    "endpoints" => grammar::record(ctx, ENDPOINT_STYLE_FIELDS),
+                    "fixed_color" => ctx.reference::<Option<crate::Color>>(),
+                    "axes" => grammar::primitive("object"),
+                    field => layers::schema(ctx, field)
+                        .unwrap_or_else(|| native["properties"][field].clone()),
+                };
+                assert!(!shape.is_null(), "missing style schema field {field}");
+                (field, shape)
+            })
+            .collect::<Vec<_>>();
+        let required = if root {
+            &["scope", "kind", "theme"][..]
+        } else {
+            &["scope", "kind"]
+        };
+        let base = grammar::object(properties, required);
+        let families =
+            grammar::one_of(crate::recipe::figure::FAMILIES.iter().map(|(kind, name)| {
+                let forbidden = FIELDS
+                    .iter()
+                    .copied()
+                    .filter(|field| {
+                        !super::admission::permits(*kind, field)
+                            || (*field == "endpoints" && *kind != PlotKind::Dumbbell)
+                            || (*field == "fixed_color" && *kind != PlotKind::Beeswarm)
+                    })
+                    .collect::<Vec<_>>();
+                grammar::with(
+                    serde_json::json!({"properties":{
+                        "kind":grammar::literal(*name),
+                        "axes":numbers::schema(ctx,*kind),
+                        "text_layouts":super::text_layouts_schema(ctx,*kind),
+                    }}),
+                    grammar::forbidden(&forbidden),
+                )
+            }));
+        grammar::with(base, families)
+    })
 }
 
 impl PlotStyle {

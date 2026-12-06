@@ -1,0 +1,290 @@
+"""Validate the published Draft 2020-12 projection against the installed native reader.
+
+Development-only dependencies: jsonschema and Python 3.11+ (tomllib).
+The fixtures distinguish structural rejection from native reference/data checks.
+"""
+
+import json
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+from jsonschema import Draft202012Validator
+
+import lichtung_plot as lp
+from lichtung_plot.recipe import Recipe
+
+
+VERSION = 'recipe_version = "0.3.0"\n'
+LINE = '''
+[plot]
+kind = "line"
+input.xy = {binding="data", x="day", y="rain"}
+'''
+NAMED = '[bindings.data]\npath = "measurements.csv"\n'
+
+
+def cases():
+    """(name, declaration, schema accepts, read accepts, check succeeds)."""
+    return [
+        ("theme-preset", '[theme]\npreset="nature"\n[theme.axes]\ngrid=false\n', True, True, True),
+        ("theme-override", '[theme.typography.root.title]\nfont_size=19.5\n', True, True, True),
+        ("short-source", '''
+[bindings]
+path = "measurements.csv"
+schema = {id="u64"}
+null_values = ["NA"]
+key_map = {rain={key="rain_mm"}}
+[plot]
+kind = "line"
+input.xy = {x="day", y="rain"}
+[output]
+action = "image"
+image = "figure.svg"
+''', True, True, True),
+        ("named-source-literal-keys", '''
+[bindings]
+path = {path="measurements.csv"}
+schema = {binding="path"}
+null_values = {}
+key_map = {}
+[plot]
+kind = "line"
+input.xy = {binding="schema", x="day", y="rain_mm"}
+''', True, True, True),
+        ("mixed-source", '[bindings]\npath="measurements.csv"\nother={}\n' + LINE, False, False, False),
+        ("source-cycle", '[bindings.data]\nbinding="other"\n[bindings.other]\nbinding="data"\n' + LINE,
+         True, False, False),
+        ("unknown-binding", LINE, True, False, False),
+        ("reader-declarations", '''
+[bindings]
+csv = {path="a.csv", format="csv", encoding="UTF-8", has_header=true}
+tsv = {path="a.tsv", delimiter="\\t"}
+json = {path="a.json"}
+npy = {path="a.npy"}
+npz = {path="a.npz"}
+parquet = {path="a.parquet"}
+[theme]
+preset="science"
+''', True, True, True),
+        ("pending-key", '''
+[bindings.data]
+[plot]
+kind="line"
+input.xy = {binding="data", x={key={}}, y={key=["station", {integer="9007199254740993"}]}}
+''', True, True, False),
+        ("selector-conflict", NAMED + LINE.replace('x="day"', 'x={key="day",index=0}'), False, False, False),
+        ("vector-collection-conflict", NAMED + LINE.replace('x="day"', 'x={all=true}'), False, False, False),
+        ("collection-discovery", '''
+[bindings.data]
+path="measurements.csv"
+[plot]
+kind="line"
+input.indexed={binding="data",y={numeric_only=true}}
+''', True, True, True),
+        ("multiple-input-modes", NAMED + LINE + 'input.indexed={binding="data",y={all=true}}\n',
+         False, False, False),
+        ("family-input-conflict", NAMED + LINE.replace('kind = "line"', 'kind = "heatmap"'), False, False, False),
+        ("family-axis-conflict", '''
+[bindings.data]
+[plot]
+kind="heatmap"
+input.cells={binding="data",x="x",y="y",fill="z"}
+axes.x.window=[0,1]
+''', False, False, False),
+        ("unsupported-family-field", NAMED + LINE + 'histogram_bins={count=3}\n', False, False, False),
+        ("reducer-bootstrap-default", '''
+[bindings.data]
+path="measurements.csv"
+[plot]
+kind="bar"
+input.samples={binding="data",category="site",value="rain_mm",error_bar={kind="confidence_interval",resamples=10}}
+''', True, True, True),
+        ("reducer-conflict", '''
+[bindings.data]
+[plot]
+kind="bar"
+input.samples={binding="data",category="site",value="rain_mm",error_bar={kind="confidence_interval",algorithm="student_t",resamples=10}}
+''', False, False, False),
+        ("style", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\naxes.x.format={precision={fractional=3}}\n',
+         True, True, True),
+        ("style-missing-theme", '[plot]\nscope="style"\nkind="line"\n', False, False, False),
+        ("style-scientific-window", '[plot]\nscope="style"\nkind="line"\ntheme={}\naxes.x.window=[0,1]\n',
+         False, False, False),
+        ("style-local-incomplete-theme", '[plot]\nscope="style"\nkind="line"\ntheme={}\ntitle={style={font_size=14}}\n',
+         False, False, False),
+        ("layout", '''
+[canvas]
+scope="layout"
+rows=1
+columns=2
+theme={preset="nature"}
+default_theme=false
+[[canvas.panels]]
+row=0
+column=0
+name="overview"
+[[canvas.panels]]
+row=0
+column=1
+reserve={min_width=80,min_height=60}
+''', True, True, True),
+        ("layout-with-content", '''
+[canvas]
+scope="layout"
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+text={title="Title",body="Body"}
+''', False, False, False),
+        ("full-vacant", '''
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+vacant=true
+''', True, True, True),
+        ("full-missing-content", '''
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+name="overview"
+''', False, False, False),
+        ("borrowed-slot", '''
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+reserve={min_width=80,min_height=60}
+[[canvas.panels]]
+asset="asset.svg"
+box={box={role="slot",row=0,column=0},inset={px=2}}
+''', True, True, True),
+        ("free-canvas-placement", '''
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+asset="asset.svg"
+box=[0,0,80,60]
+''', False, False, False),
+        ("composition", '''
+[base]
+asset="asset.svg"
+[[placements]]
+asset="asset.svg"
+box=[0,0,40,30]
+fit="cover"
+position="25% -3px"
+[output]
+action="image"
+image="out.png"
+image_options={device="png",scale=1,region={kind="tight",pad=2}}
+''', True, True, True),
+        ("chained-native", NAMED + LINE.replace('y="rain"', 'y="rain_mm"') + '''
+[base]
+native=true
+[[composition.steps]]
+expand_canvas=true
+placements=[{asset="asset.svg",at=[20,30],anchor="center"}]
+[[composition.steps]]
+placements=[]
+''', True, True, True),
+        ("point-box-conflict", '[base]\nasset="asset.svg"\n[[placements]]\nasset="asset.svg"\nat=[0,0]\nbox=[0,0,40,30]\n',
+         False, False, False),
+        ("inapplicable-placement-option", '[base]\nasset="asset.svg"\n[[placements]]\nasset="asset.svg"\nat=[0,0]\nfit="cover"\n',
+         False, False, False),
+        ("typed-content", '''
+[bindings.native]
+[base]
+native={binding="native",scope=false,verbatim_label=false,value_name=false}
+''', True, True, False),
+        ("definitions", '''
+[bindings.data]
+path="measurements.csv"
+[bindings.next]
+binding="data"
+[definitions.trend.plot]
+kind="line"
+input.xy={binding="data",x="day",y="rain_mm"}
+[definitions.second]
+use="trend"
+binding_map={data="next"}
+[canvas]
+rows=1
+columns=1
+[[canvas.panels]]
+row=0
+column=0
+use="second"
+''', True, True, True),
+        ("definition-cycle", '[theme]\n[definitions.a]\nuse="b"\n[definitions.b]\nuse="a"\n',
+         True, False, False),
+        ("definition-source-conflict", '[theme]\n[definitions.a]\nuse="b"\nasset="asset.svg"\n',
+         False, False, False),
+        ("device-conflict", NAMED + LINE + '[output.image_options]\ndevice="svg"\nscale=2\n',
+         False, False, False),
+        ("sampling-conflict", NAMED + LINE + '[output.image_options]\ndevice="png"\nwidth=100\nheight=100\n',
+         False, False, False),
+        ("padding-conflict", NAMED + LINE + '[output.image_options]\nregion={kind="tight",pad=2}\npad=4\n',
+         False, False, False),
+        ("relative-publication-padding", NAMED + LINE + '[output.image_options]\nregion="tight"\npad={em=1}\n',
+         False, False, False),
+        ("bare-publication-rectangle", NAMED + LINE + '[output.image_options]\nregion=[0,0,20,20]\n',
+         False, False, False),
+        ("unknown-root-field", '[theme]\n[future]\n', False, False, False),
+        ("competing-roots", NAMED + LINE + '[canvas]\nrows=1\ncolumns=1\n', False, False, False),
+    ]
+
+
+def succeeds(action):
+    try:
+        action()
+    except (lp.DataError, lp.RenderError, OSError):
+        return False
+    return True
+
+
+def verify(schema_path: Path):
+    published = schema_path.read_text(encoding="utf-8")
+    assert Recipe.schema() + "\n" == published
+    schema = json.loads(published)
+    Draft202012Validator.check_schema(schema)
+    validator = Draft202012Validator(schema)
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "measurements.csv").write_text(
+            "day,rain_mm,id,site\n1,3,9007199254740993,A\n2,4,9007199254740994,A\n",
+            encoding="utf-8",
+        )
+        (root / "asset.svg").write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">'
+            '<rect width="80" height="60" fill="red"/></svg>',
+            encoding="utf-8",
+        )
+        fixtures = cases()
+        for name, body, structural, readable, checkable in fixtures:
+            text = VERSION + body
+            path = root / f"{name}.toml"
+            path.write_text(text, encoding="utf-8")
+            value = tomllib.loads(text)
+            actual = validator.is_valid(value)
+            assert actual == structural, (name, actual, structural)
+            assert succeeds(lambda: Recipe.read(path)) == readable, name
+            assert succeeds(lambda: Recipe.read(path).check()) == checkable, name
+        print(f"{len(fixtures)} shared native and JSON Schema fixtures passed")
+
+
+if __name__ == "__main__":
+    verify(Path(sys.argv[1]))

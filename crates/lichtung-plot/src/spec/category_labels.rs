@@ -124,7 +124,20 @@ impl CategoryLabelSelection {
     }
 }
 
+const LABEL_SELECTION_FIELDS: &[crate::recipe::schema::Field] = &[
+    crate::recipe::schema::mandatory::<usize>("stride"),
+    crate::recipe::schema::optional::<usize>("offset"),
+    crate::recipe::schema::optional::<LabelEndpoints>("endpoints"),
+];
+
 impl crate::recipe::codec::Codec for CategoryLabelSelection {
+    fn schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+        use crate::recipe::schema as grammar;
+        grammar::one_of([
+            grammar::literal("all"),
+            grammar::record(ctx, LABEL_SELECTION_FIELDS),
+        ])
+    }
     fn encode(&self) -> toml_edit::Value {
         let mut fields = toml_edit::InlineTable::new();
         fields.insert("stride", self.stride.encode());
@@ -133,11 +146,11 @@ impl crate::recipe::codec::Codec for CategoryLabelSelection {
         fields.into()
     }
     fn decode(item: &toml_edit::Item, _: Option<Self>) -> Result<Self> {
-        use crate::recipe::codec::{field, table};
+        use crate::recipe::codec::field;
         if item.as_str() == Some("all") {
             return Ok(Self::all());
         }
-        let fields = table(item, &["stride", "offset", "endpoints"])?;
+        let fields = crate::recipe::schema::record_fields(item, LABEL_SELECTION_FIELDS)?;
         Ok(Self::every(field(fields, "stride", None)?)?
             .offset(field(fields, "offset", Some(0))?)?
             .endpoints(field(fields, "endpoints", Some(LabelEndpoints::None))?))

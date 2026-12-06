@@ -17,10 +17,76 @@ use crate::{
     Result, Text, Theme,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     placement::Payload, Canvas, CanvasHeader, CanvasLegendPolicy, LegendComposition, PanelPath,
     TextPanel,
 };
+
+const TEXT_PANEL_STYLE: &[grammar::Field] = &[
+    grammar::custom("title", false, crate::recipe::style::text_schema),
+    grammar::custom("body", false, crate::recipe::style::text_schema),
+];
+
+const PANEL_STYLE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<String>>("name"),
+    grammar::optional::<usize>("row"),
+    grammar::optional::<usize>("column"),
+    grammar::custom("plot", false, |ctx| {
+        crate::builder::recipe::style::schema(ctx, false)
+    }),
+    grammar::custom("text", false, text_panel_schema),
+    grammar::custom("asset", false, crate::composition::style::fixed_schema),
+    grammar::custom("frozen", false, crate::composition::style::fixed_schema),
+];
+
+const STYLE_HEADER: &[grammar::Field] = &[
+    grammar::mandatory::<usize>("start"),
+    grammar::optional::<usize>("span"),
+    grammar::custom("text", false, crate::recipe::style::text_schema),
+];
+
+pub(crate) fn text_panel_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, TEXT_PANEL_STYLE)
+}
+fn panel_style_schema(ctx: &mut Schema) -> serde_json::Value {
+    let shape = grammar::with(
+        grammar::record(ctx, PANEL_STYLE_FIELDS),
+        grammar::exclusive(&["plot", "text", "asset", "frozen"]),
+    );
+    let names = ["name", "row", "column"];
+    grammar::with(
+        shape,
+        grammar::one_of(
+            [
+                &["name"][..],
+                &["name", "row", "column"],
+                &["row", "column"],
+            ]
+            .into_iter()
+            .map(|fields| grammar::exact_values(&names, fields)),
+        ),
+    )
+}
+
+pub(crate) fn schema(ctx: &mut Schema, root: bool) -> serde_json::Value {
+    ctx.named(
+        if root {
+            "CanvasStyleRoot"
+        } else {
+            "CanvasStyleChild"
+        },
+        |ctx| {
+            let shape = grammar::record(ctx, FIELDS);
+            if root {
+                grammar::with(shape, grammar::required(&["theme"]))
+            } else {
+                shape
+            }
+        },
+    )
+}
 
 pub(crate) struct TextPanelStyle {
     title: Text,
@@ -28,7 +94,7 @@ pub(crate) struct TextPanelStyle {
 }
 impl TextPanelStyle {
     pub(crate) fn read(item: &Item) -> Result<Self> {
-        let fields = table(item, &["title", "body"])?;
+        let fields = grammar::record_fields(item, TEXT_PANEL_STYLE)?;
         Ok(Self {
             title: text_field(fields, "title")?,
             body: text_field(fields, "body")?,
@@ -61,10 +127,7 @@ struct PanelStyle {
 
 impl PanelStyle {
     fn read(item: &Item, path: &str) -> Result<Self> {
-        let fields = table(
-            item,
-            &["name", "row", "column", "plot", "text", "asset", "frozen"],
-        )?;
+        let fields = grammar::record_fields(item, PANEL_STYLE_FIELDS)?;
         let name: Option<String> = field(fields, "name", Some(None))?;
         let address = if let Some(name) = name {
             if name.is_empty() || fields.contains_key("row") != fields.contains_key("column") {
@@ -135,7 +198,7 @@ fn read_headers(fields: &dyn TableLike, name: &str) -> Result<Vec<HeaderStyle>> 
     let mut seen = HashSet::new();
     array_items(item)?
         .map(|item| {
-            let fields = table(item, &["start", "span", "text"])?;
+            let fields = grammar::record_fields(item, STYLE_HEADER)?;
             let start: usize = field(fields, "start", None)?;
             let span: usize = field(fields, "span", Some(1))?;
             if span == 0
@@ -219,27 +282,41 @@ fn read_config(fields: &dyn TableLike) -> Result<CanvasStyleEdit> {
     }))
 }
 
-const FIELDS: &[&str] = &[
-    "scope",
-    "theme",
-    "title",
-    "subtitle",
-    "caption",
-    "legend_policy",
-    "legend_composition",
-    "panel_title_alignment",
-    "panel_subtitle_alignment",
-    "guide_text_layouts",
-    "row_headers",
-    "column_headers",
-    "row_titles",
-    "panels",
-    "slot_placements",
+const FIELDS: &[grammar::Field] = &[
+    grammar::custom("scope", true, |_| grammar::literal("style")),
+    grammar::optional::<Theme>("theme"),
+    grammar::custom("title", false, crate::recipe::style::text_schema),
+    grammar::custom("subtitle", false, crate::recipe::style::text_schema),
+    grammar::custom("caption", false, crate::recipe::style::text_schema),
+    grammar::optional::<CanvasLegendPolicy>("legend_policy"),
+    grammar::optional::<LegendComposition>("legend_composition"),
+    grammar::optional::<Option<TextAlignment>>("panel_title_alignment"),
+    grammar::optional::<Option<TextAlignment>>("panel_subtitle_alignment"),
+    grammar::custom(
+        "guide_text_layouts",
+        false,
+        super::recipe::guide_layouts_schema,
+    ),
+    grammar::custom("row_headers", false, |ctx| {
+        grammar::array(grammar::record(ctx, STYLE_HEADER))
+    }),
+    grammar::custom("column_headers", false, |ctx| {
+        grammar::array(grammar::record(ctx, STYLE_HEADER))
+    }),
+    grammar::custom("row_titles", false, |ctx| {
+        grammar::array(grammar::record(ctx, STYLE_HEADER))
+    }),
+    grammar::custom("panels", false, |ctx| {
+        grammar::array(panel_style_schema(ctx))
+    }),
+    grammar::custom("slot_placements", false, |ctx| {
+        grammar::array(crate::composition::style::schema(ctx))
+    }),
 ];
 
 impl CanvasStyle {
     pub(crate) fn read(item: &Item, path: &str, root: bool) -> Result<Self> {
-        let fields = table(item, FIELDS)?;
+        let fields = grammar::record_fields(item, FIELDS)?;
         if !is_style(item) {
             return Err(invalid(format!("{path}: expected Canvas style scope")));
         }

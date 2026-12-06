@@ -11,6 +11,45 @@ use crate::{
 
 use super::{placement::Source, FixedPanel, ImageRendering, ObjectFit, ObjectPosition, Placement};
 
+use crate::recipe::schema::{self as grammar, Schema};
+
+const APPEARANCE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<ObjectFit>("fit"),
+    grammar::optional::<ObjectPosition>("position"),
+    grammar::optional::<ImageRendering>("image_rendering"),
+];
+
+pub(crate) fn fixed_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, APPEARANCE_FIELDS)
+}
+
+const PLACEMENT_STYLE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<ObjectFit>>("fit"),
+    grammar::optional::<Option<ObjectPosition>>("position"),
+    grammar::optional::<Option<ImageRendering>>("image_rendering"),
+];
+pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("PlacementStyle",|ctx|{
+        let mut fields=CONTENT.iter().map(|&name|{
+            let shape=match name{
+                "plot"=>crate::builder::recipe::style::schema(ctx,false),
+                "canvas"=>crate::canvas::style::schema(ctx,false),
+                "text"=>crate::canvas::style::text_panel_schema(ctx),
+                "asset"|"frozen"=>grammar::object([], &[]),
+                _=>unreachable!("current style content"),
+            };
+            (name,shape)
+        }).collect::<Vec<_>>();
+        let appearance=grammar::record(ctx,PLACEMENT_STYLE_FIELDS);
+        fields.extend(PLACEMENT_STYLE_FIELDS.iter().map(|field|(field.name,appearance["properties"][field.name].clone())));
+        let shape=grammar::with(grammar::object(fields,&[]),grammar::exclusive(CONTENT));
+        grammar::with(shape,serde_json::json!({
+            "if":{"required":["image_rendering"],"properties":{"image_rendering":{"not":{"const":false}}}},
+            "then":{"required":["asset"]}
+        }))
+    })
+}
+
 pub(crate) const CONTENT: &[&str] = &["plot", "canvas", "text", "asset", "frozen"];
 
 pub(crate) struct FixedAppearance {
@@ -21,7 +60,7 @@ pub(crate) struct FixedAppearance {
 }
 impl FixedAppearance {
     pub(crate) fn read(item: &Item, frozen: bool) -> Result<Self> {
-        let fields = table(item, &["fit", "position", "image_rendering"])?;
+        let fields = grammar::record_fields(item, APPEARANCE_FIELDS)?;
         Ok(Self {
             frozen,
             fit: field(fields, "fit", Some(ObjectFit::Contain))?,
@@ -129,7 +168,7 @@ pub(crate) struct PlacementStyle {
 impl PlacementStyle {
     pub(crate) fn read(item: &Item, path: &str) -> Result<Self> {
         let mut allowed = CONTENT.to_vec();
-        allowed.extend(["fit", "position", "image_rendering"]);
+        allowed.extend(grammar::names(PLACEMENT_STYLE_FIELDS));
         let fields = table(item, &allowed)?;
         let source = SourceAppearance::read(fields, path)?;
         let rendering = field(fields, "image_rendering", Some(None))?;

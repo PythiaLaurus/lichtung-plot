@@ -56,7 +56,7 @@ jobs:
           PY
       - name: Verify source and all three Rust archives
         run: |
-          just fmt-check lint book-check test-font
+          just fmt-check lint book-check test-font recipe-schema-check
           LICHTUNG_CARGO_ABOUT="$RUNNER_TEMP/tools/cargo-about" just python-notices
           CARGO_TARGET_DIR="$RUNNER_TEMP/cargo-package" just package
       - name: Produce and inspect the single shared sdist
@@ -311,10 +311,11 @@ jobs:
           uv venv --offline --python 3.13.11 "$RUNNER_TEMP/acceptance"
           executable="$RUNNER_TEMP/acceptance/bin/python"
           uv pip install --offline --no-index --no-deps --python "$executable" "${wheels[0]}"
-          uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1 numpy==2.2.6 pandas==3.1.1 polars==1.41.2 polars-runtime-32==1.41.2 mypy==1.20.2
+          uv pip install --only-binary=:all: --python "$executable" pytest==9.1.1 numpy==2.2.6 pandas==3.1.1 polars==1.41.2 polars-runtime-32==1.41.2 mypy==1.20.2 jsonschema==4.25.1
           export LICHTUNG_PYTHON="$executable"
           "$executable" -I -B -m pytest -q --import-mode=importlib -p no:cacheprovider bindings/python/tests --junitxml="$OUTPUT/runtime-3.13.xml"
           "$executable" -I -B bindings/python/tests/check_typing.py
+          "$executable" -I -B bindings/python/tests/check_recipe_schema.py specs/recipe-0.3.0.schema.json
           "$executable" -I -B bindings/python/examples/four_inputs.py "$OUTPUT/examples"
           "$executable" -I -B bindings/python/examples/complete_appearance.py "$OUTPUT/examples"
           uv pip freeze --python "$executable" > "$OUTPUT/environment-3.13.txt"

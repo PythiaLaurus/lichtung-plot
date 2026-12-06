@@ -253,6 +253,11 @@ impl StyleArgument {
 
 #[pymethods]
 impl PyRecipe {
+    /// The machine-readable schema of the current native declaration grammar.
+    #[staticmethod]
+    fn schema() -> String {
+        Recipe::schema()
+    }
     /// Read a real local TOML declaration file.
     #[staticmethod]
     #[pyo3(signature=(path,*,cancel=None))]

@@ -16,6 +16,8 @@ use crate::{
     Result, Text,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::codec::{
     choice, default_field, encode_field, field, invalid, record, retained, table, Codec,
 };
@@ -32,7 +34,17 @@ choice!(TextOverlap {RequireNonOverlap=>"require_non_overlap",Allow=>"allow"});
 choice!(LabelEndpoints {None=>"none",First=>"first",Last=>"last",Both=>"both"});
 choice!(DataAreaCorner {TopLeft=>"top_left",TopRight=>"top_right",BottomLeft=>"bottom_left",BottomRight=>"bottom_right"});
 
+const TEXT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<String>("source"),
+    grammar::optional::<crate::theme::TextTheme>("style"),
+    grammar::optional::<TextLayout>("layout"),
+];
+
 impl Codec for Text {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([ctx.reference::<String>(), grammar::record(ctx, TEXT_FIELDS)])
+    }
+
     fn encode(&self) -> Value {
         if self.is_provided() && self.get_style().is_none() && self.get_layout().is_none() {
             return Value::from(self.as_str());
@@ -54,7 +66,7 @@ impl Codec for Text {
         if let Some(source) = item.as_str() {
             return Ok(Self::new(source));
         }
-        let fields = table(item, &["source", "style", "layout"])?;
+        let fields = grammar::record_fields(item, TEXT_FIELDS)?;
         let mut value = fields
             .get("source")
             .map(|item| String::decode(item, None).map(Self::new))
@@ -71,8 +83,11 @@ impl Codec for Text {
 }
 
 macro_rules! layout_codec {
-    ($($name:ident => $getter:ident),+ $(,)?) => {
+    ($($name:ident => $getter:ident : $type:ty),+ $(,)?) => {
         impl Codec for TextLayout {
+            fn schema(ctx:&mut Schema)->serde_json::Value {
+                grammar::object([$( (stringify!($name),ctx.reference::<$type>()), )+],&[])
+            }
             fn encode(&self) -> Value {
                 let mut fields = InlineTable::new();
                 $(if let Some(value) = self.$getter() {
@@ -94,13 +109,23 @@ macro_rules! layout_codec {
 }
 
 layout_codec! {
-    alignment=>get_alignment,fit=>get_fit,fit_priority=>get_fit_priority,
-    direction=>get_direction,orientation=>get_orientation,rotation_mode=>get_rotation_mode,
-    anchor=>get_anchor,offset=>get_offset,bounds=>get_bounds,wrapping=>get_wrapping,
-    overflow=>get_overflow,overlap=>get_overlap,visibility=>get_visibility,
+    alignment=>get_alignment:crate::text::TextAlignment,fit=>get_fit:TextFit,fit_priority=>get_fit_priority:TextFitPriority,
+    direction=>get_direction:TextDirection,orientation=>get_orientation:TextOrientation,rotation_mode=>get_rotation_mode:TextRotationMode,
+    anchor=>get_anchor:TextAnchor,offset=>get_offset:TextOffset,bounds=>get_bounds:TextBounds,wrapping=>get_wrapping:TextWrapping,
+    overflow=>get_overflow:TextOverflow,overlap=>get_overlap:TextOverlap,visibility=>get_visibility:TextVisibility,
 }
 
+const FIT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<f64>>("min"),
+    grammar::optional::<Option<f64>>("max"),
+    grammar::optional::<TextFitGrouping>("grouping"),
+];
+
 impl Codec for TextFit {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, FIT_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         if let Some(minimum) = self.get_minimum() {
@@ -114,7 +139,7 @@ impl Codec for TextFit {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["min", "max", "grouping"])?;
+        let fields = grammar::record_fields(item, FIT_FIELDS)?;
         let value = match (
             field(fields, "min", Some(None))?,
             field(fields, "max", Some(None))?,
@@ -133,6 +158,10 @@ impl Codec for TextFit {
 }
 
 impl Codec for TextRotation {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.reference::<f64>()
+    }
+
     fn encode(&self) -> Value {
         self.get_degrees().encode()
     }
@@ -141,7 +170,22 @@ impl Codec for TextRotation {
     }
 }
 
+const ORIENTATION_DATA: &[grammar::Field] = &[
+    grammar::mandatory::<DataPosition>("from"),
+    grammar::mandatory::<DataPosition>("to"),
+];
+
+const ORIENTATION_ANGLES: &[grammar::Field] = &[grammar::mandatory::<Vec<TextRotation>>("angles")];
+
 impl Codec for TextOrientation {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<TextRotation>(),
+            grammar::record(ctx, ORIENTATION_DATA),
+            grammar::record(ctx, ORIENTATION_ANGLES),
+        ])
+    }
+
     fn encode(&self) -> Value {
         if let Some(rotation) = self.get_fixed_rotation() {
             return rotation.encode();
@@ -161,9 +205,10 @@ impl Codec for TextOrientation {
         }
         let fields = table(item, &["from", "to", "angles"])?;
         if fields.contains_key("angles") {
-            table(item, &["angles"])?;
+            grammar::record_fields(item, ORIENTATION_ANGLES)?;
             field(fields, "angles", None).map(Self::automatic_ticks)
         } else {
+            grammar::record_fields(item, ORIENTATION_DATA)?;
             Ok(Self::data_direction(
                 field(fields, "from", None)?,
                 field(fields, "to", None)?,
@@ -172,7 +217,20 @@ impl Codec for TextOrientation {
     }
 }
 
+const DATA_COORDINATE_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("category"),
+    grammar::mandatory::<String>("series"),
+];
+
 impl Codec for DataCoordinate {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<String>(),
+            ctx.reference::<f64>(),
+            grammar::record(ctx, DATA_COORDINATE_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match &self.0 {
             DataValue::Numeric(value) => value.get().encode(),
@@ -192,7 +250,7 @@ impl Codec for DataCoordinate {
         if item.as_integer().is_some() || item.as_float().is_some() {
             return Self::numeric(f64::decode(item, None)?);
         }
-        let fields = table(item, &["category", "series"])?;
+        let fields = grammar::record_fields(item, DATA_COORDINATE_FIELDS)?;
         Ok(Self::category_series(
             field::<String>(fields, "category", None)?,
             field::<String>(fields, "series", None)?,
@@ -200,7 +258,16 @@ impl Codec for DataCoordinate {
     }
 }
 
+const DATA_POSITION_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<DataCoordinate>("x"),
+    grammar::mandatory::<DataCoordinate>("y"),
+];
+
 impl Codec for DataPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, DATA_POSITION_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("x", self.get_x().encode());
@@ -208,7 +275,7 @@ impl Codec for DataPosition {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["x", "y"])?;
+        let fields = grammar::record_fields(item, DATA_POSITION_FIELDS)?;
         Ok(Self::new(
             field(fields, "x", None)?,
             field(fields, "y", None)?,
@@ -216,7 +283,20 @@ impl Codec for DataPosition {
     }
 }
 
+const TEXT_COORD_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<DataCoordinate>("data"),
+    grammar::optional::<f64>("panel_fraction"),
+    grammar::optional::<f64>("figure_fraction"),
+];
+
 impl Codec for TextCoordinate {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, TEXT_COORD_FIELDS),
+            grammar::exclusive(&["data", "panel_fraction", "figure_fraction"]),
+        )
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match &self.0 {
@@ -227,7 +307,7 @@ impl Codec for TextCoordinate {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["data", "panel_fraction", "figure_fraction"])?;
+        let fields = grammar::record_fields(item, TEXT_COORD_FIELDS)?;
         if fields.len() != 1 {
             return Err(invalid("text coordinate requires one reference frame"));
         }
@@ -241,7 +321,19 @@ impl Codec for TextCoordinate {
     }
 }
 
+const TEXT_POS_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<TextCoordinate>("x"),
+    grammar::mandatory::<TextCoordinate>("y"),
+];
+
 impl Codec for TextPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<DataAreaCorner>(),
+            grammar::record(ctx, TEXT_POS_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match &self.0 {
             Position::Corner(value) => value.encode(),
@@ -257,7 +349,7 @@ impl Codec for TextPosition {
         if item.as_str().is_some() {
             return DataAreaCorner::decode(item, None).map(Self::corner);
         }
-        let fields = table(item, &["x", "y"])?;
+        let fields = grammar::record_fields(item, TEXT_POS_FIELDS)?;
         Ok(Self::new(
             field(fields, "x", None)?,
             field(fields, "y", None)?,
@@ -265,7 +357,21 @@ impl Codec for TextPosition {
     }
 }
 
+const TEXT_ANCHOR_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("horizontal"),
+    grammar::custom("vertical", true, |ctx| {
+        grammar::any_of([
+            ctx.reference::<f64>(),
+            grammar::choices(&["first_baseline", "center_baseline"]),
+        ])
+    }),
+];
+
 impl Codec for TextAnchor {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, TEXT_ANCHOR_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("horizontal", self.get_horizontal().encode());
@@ -283,7 +389,7 @@ impl Codec for TextAnchor {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["horizontal", "vertical"])?;
+        let fields = grammar::record_fields(item, TEXT_ANCHOR_FIELDS)?;
         let horizontal = field(fields, "horizontal", None)?;
         let vertical = fields
             .get("vertical")
@@ -299,7 +405,18 @@ impl Codec for TextAnchor {
 record!(TextOffset {dx=>get_dx[copy],dy=>get_dy[copy],frame=>get_frame[copy]});
 record!(TextBounds {max_width=>get_max_width[optional_copy],max_height=>get_max_height[optional_copy],max_lines=>get_max_lines[optional_copy]});
 
+const ELLIPSIS_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<TextElision>("position"),
+    grammar::optional::<String>("marker"),
+    grammar::optional::<Option<usize>>("max_lines"),
+    grammar::optional::<bool>("distinct"),
+];
+
 impl Codec for TextEllipsis {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, ELLIPSIS_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("position", self.get_position().encode());
@@ -311,7 +428,7 @@ impl Codec for TextEllipsis {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["position", "marker", "max_lines", "distinct"])?;
+        let fields = grammar::record_fields(item, ELLIPSIS_FIELDS)?;
         let mut value = Self::new(field(fields, "position", None)?);
         let marker = field::<String>(fields, "marker", Some(value.get_marker().to_owned()))?;
         let max_lines = field(fields, "max_lines", Some(value.get_max_lines()))?;
@@ -323,7 +440,16 @@ impl Codec for TextEllipsis {
     }
 }
 
+const OVERFLOW_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<TextFailure>("failure"),
+    grammar::optional::<TextEllipsis>("ellipsis"),
+];
+
 impl Codec for TextOverflow {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, OVERFLOW_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("failure", self.get_failure().encode());
@@ -333,7 +459,7 @@ impl Codec for TextOverflow {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["failure", "ellipsis"])?;
+        let fields = grammar::record_fields(item, OVERFLOW_FIELDS)?;
         let failure = field(fields, "failure", Some(TextFailure::Error))?;
         if let Some(ellipsis) = fields.get("ellipsis") {
             return Ok(Self::ellipsis(
@@ -350,7 +476,35 @@ impl Codec for TextOverflow {
     }
 }
 
+const VISIBILITY_ALL: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::choices(&["all", "hidden"])),
+    grammar::optional::<Option<f64>>("boundary_tolerance"),
+];
+
+const VISIBILITY_EVERY: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("every")),
+    grammar::mandatory::<usize>("stride"),
+    grammar::optional::<usize>("offset"),
+    grammar::optional::<LabelEndpoints>("endpoints"),
+    grammar::optional::<Option<f64>>("boundary_tolerance"),
+];
+
+const VISIBILITY_SELECT: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::choices(&["greedy", "parity"])),
+    grammar::optional::<LabelEndpoints>("endpoints"),
+    grammar::optional::<f64>("separation"),
+    grammar::optional::<Option<f64>>("boundary_tolerance"),
+];
+
 impl Codec for TextVisibility {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, VISIBILITY_ALL),
+            grammar::record(ctx, VISIBILITY_EVERY),
+            grammar::record(ctx, VISIBILITY_SELECT),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let kind = if self.is_hidden() {
@@ -392,18 +546,12 @@ impl Codec for TextVisibility {
         )?;
         let kind = field::<String>(fields, "kind", None)?;
         let allowed = match kind.as_str() {
-            "all" | "hidden" => &["kind", "boundary_tolerance"][..],
-            "every" => &[
-                "kind",
-                "stride",
-                "offset",
-                "endpoints",
-                "boundary_tolerance",
-            ],
-            "greedy" | "parity" => &["kind", "endpoints", "separation", "boundary_tolerance"],
+            "all" | "hidden" => VISIBILITY_ALL,
+            "every" => VISIBILITY_EVERY,
+            "greedy" | "parity" => VISIBILITY_SELECT,
             _ => return Err(invalid("unknown text visibility program")),
         };
-        table(item, allowed)?;
+        grammar::record_fields(item, allowed)?;
         let endpoints = field(fields, "endpoints", Some(LabelEndpoints::None))?;
         let mut value = match kind.as_str() {
             "all" => Self::all(),
@@ -427,6 +575,9 @@ impl Codec for TextVisibility {
 macro_rules! role_layouts {
     ($($name:ident=>$field:ident $( [$index:expr] )?),+ $(,)?)=>{
         impl Codec for TextRoles{
+            fn schema(ctx:&mut Schema)->serde_json::Value {
+                grammar::object([$( (stringify!($name),ctx.reference::<Option<TextLayout>>()), )+],&[])
+            }
             fn encode(&self)->Value {
                 let mut fields=InlineTable::new();
                 $(if let Some(value)=&self.$field $([$index])?{
@@ -450,7 +601,16 @@ role_layouts! {
     estimate=>estimate,total=>total,significance=>significance,
 }
 
+const ANNOTATION_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<TextPosition>("position"),
+    grammar::mandatory::<Text>("text"),
+];
+
 impl Codec for crate::spec::PlotTextAnnotation {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, ANNOTATION_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("position", self.position().encode());
@@ -458,7 +618,7 @@ impl Codec for crate::spec::PlotTextAnnotation {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["position", "text"])?;
+        let fields = grammar::record_fields(item, ANNOTATION_FIELDS)?;
         Self::at(
             field(fields, "position", None)?,
             field::<Text>(fields, "text", None)?,
@@ -466,7 +626,16 @@ impl Codec for crate::spec::PlotTextAnnotation {
     }
 }
 
+const NULL_ROW_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("row"),
+    grammar::mandatory::<Text>("text"),
+];
+
 impl Codec for crate::spec::HeatmapNullRowAnnotation {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, NULL_ROW_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("row", Value::from(self.row_label()));
@@ -474,7 +643,7 @@ impl Codec for crate::spec::HeatmapNullRowAnnotation {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["row", "text"])?;
+        let fields = grammar::record_fields(item, NULL_ROW_FIELDS)?;
         Self::new(
             field::<String>(fields, "row", None)?,
             field::<Text>(fields, "text", None)?,
@@ -482,7 +651,16 @@ impl Codec for crate::spec::HeatmapNullRowAnnotation {
     }
 }
 
+const WATERFALL_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<Text>("base"),
+    grammar::mandatory::<Text>("terminal"),
+];
+
 impl Codec for crate::spec::WaterfallLabels {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, WATERFALL_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let [base, terminal] = self.contents();
         let mut fields = InlineTable::new();
@@ -491,7 +669,7 @@ impl Codec for crate::spec::WaterfallLabels {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["base", "terminal"])?;
+        let fields = grammar::record_fields(item, WATERFALL_FIELDS)?;
         Self::new(
             field::<Text>(fields, "base", None)?,
             field::<Text>(fields, "terminal", None)?,

@@ -11,8 +11,10 @@ use crate::{
     Output, Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
-    codec::{choice, invalid, table, Codec},
+    codec::{choice, invalid, Codec},
     source, Bindings, Recipe,
 };
 
@@ -133,12 +135,30 @@ fn path_field(fields: &dyn TableLike, name: &str) -> Result<Option<PathBuf>> {
         .transpose()
 }
 
+const OUTPUT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<RunAction>("action"),
+    grammar::custom(
+        "image",
+        false,
+        |_| serde_json::json!({"type":"string","minLength":1}),
+    ),
+    grammar::custom(
+        "layout",
+        false,
+        |_| serde_json::json!({"type":"string","minLength":1}),
+    ),
+    grammar::optional::<Format>("image_options"),
+];
+pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, OUTPUT_FIELDS)
+}
+
 impl<'a> Settings<'a> {
     fn read(item: Option<&'a Item>) -> Result<Self> {
         let Some(item) = item else {
             return Ok(Self::default());
         };
-        let fields = table(item, &["action", "image", "layout", "image_options"])?;
+        let fields = grammar::record_fields(item, OUTPUT_FIELDS)?;
         let settings = Self {
             action: fields
                 .get("action")

@@ -12,11 +12,13 @@ use crate::{
     BooleanValues, CategoryValues, NumericValues, Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     bindings::{BindingObject, Bindings, Selection},
-    codec::{field, invalid, table, Codec},
+    codec::{field, invalid, Codec},
     collection::{repeat_indices, Rectangle},
-    keys::{selector_pending, selector_record, SELECTOR_FIELDS},
+    keys::{selector_pending, selector_record, selector_shape, SELECTOR_FIELDS},
     readers,
     source::{item_value, BindingSource, Source},
 };
@@ -40,7 +42,60 @@ pub(crate) struct DataReference {
     pub(crate) scope: Option<ValueScope>,
 }
 
+const DATA_REFERENCE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<String>("binding"),
+    grammar::optional::<Option<String>>("value_name"),
+    grammar::optional::<bool>("verbatim_label"),
+    grammar::optional::<Option<ValueScope>>("scope"),
+];
+
 impl DataReference {
+    pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("DataReference", |ctx| {
+            grammar::any_of([
+                ctx.reference::<String>(),
+                selector_shape(ctx, DATA_REFERENCE_FIELDS, SELECTOR_FIELDS),
+            ])
+        })
+    }
+    pub(crate) fn vector_schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("VectorReference", |ctx| Self::unscoped_schema(ctx, false))
+    }
+    pub(crate) fn collection_schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("CollectionReference", |ctx| {
+            Self::unscoped_schema(ctx, true)
+        })
+    }
+    fn unscoped_schema(ctx: &mut Schema, collection: bool) -> serde_json::Value {
+        let fields: Vec<_> = SELECTOR_FIELDS
+            .iter()
+            .copied()
+            .filter(|field| collection || matches!(field.name, "key" | "index"))
+            .collect();
+        let mut record = selector_shape(ctx, DATA_REFERENCE_FIELDS, &fields);
+        grammar::declare_property(&mut record, "scope", grammar::literal(false));
+        grammar::any_of([ctx.reference::<String>(), record])
+    }
+    pub(crate) fn content_schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("ContentReference", |ctx| {
+            let fields: Vec<_> = SELECTOR_FIELDS
+                .iter()
+                .filter(|field| matches!(field.name, "key" | "index"))
+                .copied()
+                .collect();
+            let mut owner = DATA_REFERENCE_FIELDS[..1].to_vec();
+            owner.extend([
+                grammar::custom("value_name", false, |_| grammar::literal(false)),
+                grammar::custom("verbatim_label", false, |_| grammar::literal(false)),
+                grammar::custom("scope", false, |_| grammar::literal(false)),
+            ]);
+            grammar::any_of([
+                ctx.reference::<String>(),
+                selector_shape(ctx, &owner, &fields),
+            ])
+        })
+    }
+
     pub(crate) fn read(item: &Item, fallback: Option<&str>) -> Result<Self> {
         if let Some(key) = item.as_str() {
             return Ok(Self {
@@ -54,13 +109,13 @@ impl DataReference {
             });
         }
         let mut allowed = SELECTOR_FIELDS.to_vec();
-        allowed.extend(["binding", "value_name", "verbatim_label", "scope"]);
-        let fields = table(item, &allowed)?;
+        allowed.extend_from_slice(DATA_REFERENCE_FIELDS);
+        let fields = grammar::record_fields(item, &allowed)?;
         let binding = field(fields, "binding", fallback.map(str::to_owned))?;
         let value_name = field(fields, "value_name", Some(None))?;
         let mut selector = InlineTable::new();
         for (name, value) in fields.iter() {
-            if SELECTOR_FIELDS.contains(&name) {
+            if SELECTOR_FIELDS.iter().any(|field| field.name == name) {
                 selector.insert(name, item_value(value)?);
             }
         }

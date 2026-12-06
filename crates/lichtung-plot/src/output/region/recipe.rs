@@ -4,13 +4,25 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     layout::{Insets, Length, PaintBatchRef, Rect, RectRef},
-    recipe::codec::{field, invalid, table, Codec},
+    recipe::codec::{field, invalid, Codec},
     Result,
 };
+
+use crate::recipe::schema::{self as grammar, Schema};
 
 use super::{absolute_insets, ExportRegion, Padding, RegionTarget, Selection};
 
 impl Codec for RegionTarget {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::with(
+                ctx.reference::<Rect>(),
+                serde_json::json!({"properties":{"width":{"exclusiveMinimum":0},"height":{"exclusiveMinimum":0}}}),
+            ),
+            ctx.reference::<RectRef>(),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::Rect(rect) => rect.encode(),
@@ -31,7 +43,19 @@ impl Codec for RegionTarget {
     }
 }
 
+pub(in crate::output) fn pad_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.reference::<Padding>()
+}
+
 impl Codec for Padding {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::literal("layout"),
+            serde_json::json!({"type":"number","minimum":0}),
+            crate::recipe::theme::absolute_insets_schema(ctx),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::Fixed(insets) => insets.encode(),
@@ -63,7 +87,42 @@ impl ExportRegion {
     }
 }
 
+const REGION_FIELDS: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&["full", "rect", "tight"])
+    }),
+    grammar::optional::<RegionTarget>("target"),
+    grammar::optional::<Padding>("pad"),
+    grammar::optional::<Vec<RectRef>>("include"),
+    grammar::optional::<Vec<PaintBatchRef>>("exclude"),
+    grammar::optional::<Option<RegionTarget>>("within"),
+    grammar::optional::<Option<crate::output::PngSizing>>("pixel_coverage"),
+];
 impl Codec for ExportRegion {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let structured = grammar::with(
+            grammar::record(ctx, REGION_FIELDS),
+            serde_json::json!({
+                "allOf":[
+                    {"if":{"properties":{"kind":{"const":"rect"}}},"then":{"required":["target"]},"else":{"not":{"required":["target"]}}},
+                    {"if":{"properties":{"kind":{"not":{"const":"tight"}}}},"then":{
+                        "properties":{
+                            "include":{"maxItems":0},
+                            "exclude":{"maxItems":0},
+                            "within":{"const":false},
+                            "pixel_coverage":{"const":false}
+                        }
+                    }}
+                ]
+            }),
+        );
+        grammar::one_of([
+            grammar::choices(&["full", "tight"]),
+            ctx.reference::<RegionTarget>(),
+            structured,
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         if let Some(padding) = &self.padding {
@@ -111,18 +170,7 @@ impl Codec for ExportRegion {
         if item.get("kind").is_none() {
             return RegionTarget::decode(item, None).map(Self::rect);
         }
-        let fields = table(
-            item,
-            &[
-                "kind",
-                "target",
-                "pad",
-                "include",
-                "exclude",
-                "within",
-                "pixel_coverage",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, REGION_FIELDS)?;
         let mut region = match field::<String>(fields, "kind", None)?.as_str() {
             "full" if !fields.contains_key("target") => Self::full(),
             "tight" if !fields.contains_key("target") => Self::tight(),

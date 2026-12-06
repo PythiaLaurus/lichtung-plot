@@ -13,9 +13,11 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
-    codec::{field, invalid, table, Codec},
-    keys::{selector_record, SELECTOR_FIELDS},
+    codec::{field, invalid, Codec},
+    keys::{selector_record, selector_shape, single_selector_schema, SELECTOR_FIELDS},
 };
 
 /// Default provider of one recipe binding.
@@ -367,13 +369,52 @@ fn decode_key_map(item: Option<&Item>) -> Result<Vec<(RawKey, BindingSelector)>>
         .iter()
         .map(|entry| {
             let entry = Item::Value(entry.clone());
-            let fields = table(&entry, &["key", "source"])?;
+            let fields = grammar::record_fields(&entry, KEY_MAP_ENTRY_FIELDS)?;
             Ok((field(fields, "key", None)?, field(fields, "source", None)?))
         })
         .collect()
 }
 
+const BINDING_REFERENCE_FIELDS: &[grammar::Field] = &[grammar::mandatory::<String>("binding")];
+const KEY_MAP_ENTRY_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("key"),
+    grammar::custom("source", true, single_selector_schema),
+];
+const FILE_SOURCE_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("path"),
+    grammar::optional::<Option<String>>("format"),
+    grammar::optional::<Option<String>>("delimiter"),
+    grammar::optional::<Option<String>>("encoding"),
+    grammar::optional::<bool>("has_header"),
+    grammar::custom("schema", false, |ctx| {
+        grammar::dictionary(ctx.reference::<String>())
+    }),
+    grammar::custom("null_values", false, |ctx| {
+        grammar::any_of([
+            ctx.reference::<Vec<String>>(),
+            grammar::dictionary(ctx.reference::<Vec<String>>()),
+        ])
+    }),
+    grammar::custom("key_map", false, |ctx| {
+        grammar::any_of([
+            grammar::dictionary(single_selector_schema(ctx)),
+            grammar::array(grammar::record(ctx, KEY_MAP_ENTRY_FIELDS)),
+        ])
+    }),
+];
+
+pub(super) fn file_source_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::record(ctx, FILE_SOURCE_FIELDS)
+}
+
 impl Codec for BindingSource {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            file_source_schema(ctx),
+            selector_shape(ctx, BINDING_REFERENCE_FIELDS, SELECTOR_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match &self.source {
             Source::Reference { name, selector } => {
@@ -435,8 +476,8 @@ impl Codec for BindingSource {
             .ok_or_else(|| invalid("binding declaration must be a table"))?;
         let source = if fields.contains_key("binding") {
             let mut allowed = SELECTOR_FIELDS.to_vec();
-            allowed.push("binding");
-            let fields = table(item, &allowed)?;
+            allowed.extend_from_slice(BINDING_REFERENCE_FIELDS);
+            let fields = grammar::record_fields(item, &allowed)?;
             let mut selector = InlineTable::new();
             for (name, value) in fields.iter() {
                 if name != "binding" {
@@ -448,19 +489,7 @@ impl Codec for BindingSource {
                 selector: BindingSelector::decode(&Item::Value(selector.into()), None)?,
             }
         } else {
-            let fields = table(
-                item,
-                &[
-                    "path",
-                    "format",
-                    "delimiter",
-                    "encoding",
-                    "has_header",
-                    "schema",
-                    "null_values",
-                    "key_map",
-                ],
-            )?;
+            let fields = grammar::record_fields(item, FILE_SOURCE_FIELDS)?;
             let null_values = match fields.get("null_values") {
                 None => NullValues::None,
                 Some(value) if value.is_array() => {

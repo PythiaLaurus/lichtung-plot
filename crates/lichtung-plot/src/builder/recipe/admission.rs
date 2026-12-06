@@ -26,8 +26,15 @@ fn require_fields(
 // TOML reaches the native description without going through generic marker
 // bounds. Admit the same owner-level fields before resolving any data.
 pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str) -> Result<()> {
+    for (admitted, names) in permissions(kind) {
+        require_fields(fields, kind, path, admitted, names)?;
+    }
+    validate_axis_and_text_owners(fields, kind, path)
+}
+
+fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
     use Capability as Cap;
-    for (capability, names) in [
+    let mut permissions = [
         (Cap::SourceRows, &["source_rows"][..]),
         (Cap::Hue, &["hue"]),
         (Cap::Group, &["group"]),
@@ -74,10 +81,11 @@ pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str
         (Cap::FillAlpha, &["fill_alpha"]),
         (Cap::RawOverlay, &["raw_overlay"]),
         (Cap::Facet, &["facet"]),
-    ] {
-        require_fields(fields, kind, path, capability.admits(kind), names)?;
-    }
-    for (admitted, names) in [
+    ]
+    .into_iter()
+    .map(|(capability, names)| (capability.admits(kind), names))
+    .collect::<Vec<_>>();
+    permissions.extend([
         (
             matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar),
             &["bar_spacing", "bar_point_layers"][..],
@@ -100,59 +108,79 @@ pub(super) fn validate_family(fields: &dyn TableLike, kind: PlotKind, path: &str
             kind == PlotKind::Waterfall,
             &["waterfall_labels", "total_format"],
         ),
-    ] {
-        require_fields(fields, kind, path, admitted, names)?;
-    }
-    validate_axis_and_text_owners(fields, kind, path)
+    ]);
+    permissions
+}
+pub(super) fn permits(kind: PlotKind, name: &str) -> bool {
+    permissions(kind)
+        .into_iter()
+        .all(|(allowed, fields)| allowed || !fields.contains(&name))
+}
+
+fn axis_permissions(kind: PlotKind, index: usize) -> [(bool, &'static [&'static str]); 2] {
+    use Capability as Cap;
+    let numeric = [Cap::NumericX, Cap::NumericY][index].admits(kind);
+    let categorical = [Cap::CategoricalX, Cap::CategoricalY][index].admits(kind);
+    [
+        (numeric, &["window", "ticks", "generation", "format"]),
+        (categorical, &["category_labels"]),
+    ]
+}
+
+pub(super) fn axis_permits(kind: PlotKind, index: usize, name: &str) -> bool {
+    axis_permissions(kind, index)
+        .iter()
+        .all(|(allowed, fields)| *allowed || !fields.contains(&name))
+}
+
+fn text_permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
+    use Capability as Cap;
+    let mut permissions = [
+        (Cap::XAxisText, &["x_tick"][..]),
+        (Cap::YAxisText, &["y_tick"]),
+        (Cap::Facet, &["facet_row", "facet_column"]),
+        (Cap::Legend, &["guide_title", "guide_entry", "guide_number"]),
+        (Cap::HeatmapOptions, &["value", "null_row"]),
+        (Cap::EstimateDetailText, &["estimate"]),
+        (Cap::SignificanceStyle, &["significance"]),
+    ]
+    .into_iter()
+    .map(|(cap, fields)| (cap.admits(kind), fields))
+    .collect::<Vec<_>>();
+    permissions.extend([
+        (
+            kind == PlotKind::Matrix,
+            &["matrix_row", "matrix_column"][..],
+        ),
+        (kind == PlotKind::Waterfall, &["total"]),
+    ]);
+    permissions
+}
+
+pub(super) fn forbidden_text_fields(kind: PlotKind) -> Vec<&'static str> {
+    text_permissions(kind)
+        .into_iter()
+        .filter(|(allowed, _)| !*allowed)
+        .flat_map(|(_, fields)| fields.iter().copied())
+        .collect()
 }
 
 fn validate_axis_and_text_owners(fields: &dyn TableLike, kind: PlotKind, path: &str) -> Result<()> {
-    use Capability as Cap;
     if let Some(axes) = fields.get("axes").and_then(Item::as_table_like) {
-        for (name, numeric, categorical) in [
-            ("x", Cap::NumericX, Cap::CategoricalX),
-            ("y", Cap::NumericY, Cap::CategoricalY),
-        ] {
+        for (index, name) in ["x", "y"].into_iter().enumerate() {
             if let Some(axis) = axes.get(name).and_then(Item::as_table_like) {
                 let path = format!("{path}.axes.{name}");
-                require_fields(
-                    axis,
-                    kind,
-                    &path,
-                    numeric.admits(kind),
-                    &["window", "ticks", "generation", "format"],
-                )?;
-                require_fields(
-                    axis,
-                    kind,
-                    &path,
-                    categorical.admits(kind),
-                    &["category_labels"],
-                )?;
+                for (allowed, fields) in axis_permissions(kind, index) {
+                    require_fields(axis, kind, &path, allowed, fields)?;
+                }
             }
         }
     }
     if let Some(roles) = fields.get("text_layouts").and_then(Item::as_table_like) {
         let path = format!("{path}.text_layouts");
-        for (cap, names) in [
-            (Cap::XAxisText, &["x_tick"][..]),
-            (Cap::YAxisText, &["y_tick"]),
-            (Cap::Facet, &["facet_row", "facet_column"]),
-            (Cap::Legend, &["guide_title", "guide_entry", "guide_number"]),
-            (Cap::HeatmapOptions, &["value", "null_row"]),
-            (Cap::EstimateDetailText, &["estimate"]),
-            (Cap::SignificanceStyle, &["significance"]),
-        ] {
-            require_fields(roles, kind, &path, cap.admits(kind), names)?;
+        for (allowed, fields) in text_permissions(kind) {
+            require_fields(roles, kind, &path, allowed, fields)?;
         }
-        require_fields(
-            roles,
-            kind,
-            &path,
-            kind == PlotKind::Matrix,
-            &["matrix_row", "matrix_column"],
-        )?;
-        require_fields(roles, kind, &path, kind == PlotKind::Waterfall, &["total"])?;
     }
     Ok(())
 }

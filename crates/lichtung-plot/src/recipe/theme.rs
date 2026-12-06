@@ -28,6 +28,8 @@ use crate::{
     Color, Result, Theme,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::codec::{
     array, choice, default_field, encode_field, field, invalid, record, retained, table, Codec,
 };
@@ -37,6 +39,10 @@ fn rgb(red: u8, green: u8, blue: u8) -> String {
 }
 
 impl Codec for OpaqueColor {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        serde_json::json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}$"})
+    }
+
     fn encode(&self) -> Value {
         rgb(self.red(), self.green(), self.blue()).encode()
     }
@@ -49,7 +55,19 @@ impl Codec for OpaqueColor {
     }
 }
 
+const COLOR_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<OpaqueColor>("rgb"),
+    grammar::mandatory::<f64>("alpha"),
+];
+
 impl Codec for Color {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            serde_json::json!({"type":"string","pattern":"^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"}),
+            grammar::record(ctx, COLOR_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let color = rgb(self.red(), self.green(), self.blue());
         if self.get_alpha().to_bits() == 1.0_f64.to_bits() {
@@ -66,7 +84,7 @@ impl Codec for Color {
         if let Some(color) = item.as_str() {
             return Self::hex(color);
         }
-        let fields = table(item, &["rgb", "alpha"])?;
+        let fields = grammar::record_fields(item, COLOR_FIELDS)?;
         let opaque: OpaqueColor = field(fields, "rgb", None)?;
         Self::from(opaque).alpha(field(fields, "alpha", None)?)
     }
@@ -94,7 +112,25 @@ fn nonnegative_integer(item: &Item) -> Result<BigUint> {
         .map_err(|_| invalid("invalid exact ratio integer"))
 }
 
+fn ratio_integer_schema(_: &mut Schema) -> serde_json::Value {
+    grammar::any_of([
+        serde_json::json!({"type":"integer","minimum":0}),
+        serde_json::json!({"type":"string","pattern":"^[0-9]+$"}),
+    ])
+}
+const RATIO_FIELDS: &[grammar::Field] = &[
+    grammar::custom("numerator", true, ratio_integer_schema),
+    grammar::custom("denominator", true, ratio_integer_schema),
+];
+
 impl Codec for RelativeSpacing {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            serde_json::json!({"type":"number","minimum":0}),
+            grammar::record(ctx, RATIO_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let approximate = self.as_f64();
         if Self::new(approximate).is_ok_and(|value| &value == self) {
@@ -111,7 +147,7 @@ impl Codec for RelativeSpacing {
         if item.as_table_like().is_none() {
             return Self::new(f64::decode(item, None)?);
         }
-        let fields = table(item, &["numerator", "denominator"])?;
+        let fields = grammar::record_fields(item, RATIO_FIELDS)?;
         let term = |name: &str| {
             let value = fields
                 .get(name)
@@ -122,7 +158,20 @@ impl Codec for RelativeSpacing {
     }
 }
 
+const LENGTH_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<RelativeSpacing>("em"),
+    grammar::optional::<RelativeSpacing>("px"),
+    grammar::optional::<RelativeSpacing>("short_side"),
+];
+
 impl Codec for Length {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, LENGTH_FIELDS),
+            grammar::exclusive(&["em", "px", "short_side"]),
+        )
+    }
+
     fn encode(&self) -> Value {
         let name = match self.unit() {
             LengthUnit::Em => "em",
@@ -135,7 +184,7 @@ impl Codec for Length {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["em", "px", "short_side"])?;
+        let fields = grammar::record_fields(item, LENGTH_FIELDS)?;
         if fields.len() != 1 {
             return Err(invalid(
                 "length requires exactly one of em, px or short_side",
@@ -151,7 +200,52 @@ impl Codec for Length {
     }
 }
 
+const INSET_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Length>("left"),
+    grammar::optional::<Length>("right"),
+    grammar::optional::<Length>("top"),
+    grammar::optional::<Length>("bottom"),
+];
+
+fn absolute_length_schema(ctx: &mut Schema) -> serde_json::Value {
+    let zero = grammar::any_of([
+        grammar::literal(0),
+        grammar::with(
+            grammar::record(ctx, RATIO_FIELDS),
+            serde_json::json!({
+                "properties":{"numerator":{"anyOf":[{"const":0},{"type":"string","pattern":"^0+$"}]}}
+            }),
+        ),
+    ]);
+    let mut length = grammar::record(ctx, LENGTH_FIELDS);
+    grammar::declare_property(&mut length, "em", zero.clone());
+    grammar::declare_property(&mut length, "short_side", zero);
+    grammar::with(length, grammar::exclusive(&grammar::names(LENGTH_FIELDS)))
+}
+
+pub(crate) fn absolute_insets_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("AbsoluteInsets", |ctx| {
+        let length = ctx.named("AbsoluteLength", absolute_length_schema);
+        grammar::one_of([
+            length.clone(),
+            grammar::object(
+                INSET_FIELDS
+                    .iter()
+                    .map(|field| (field.name, length.clone())),
+                &[],
+            ),
+        ])
+    })
+}
+
 impl Codec for Insets {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            ctx.reference::<Length>(),
+            grammar::record(ctx, INSET_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         for (name, length) in [
@@ -173,7 +267,7 @@ impl Codec for Insets {
         }) {
             return Length::decode(item, None).map(Self::all);
         }
-        let fields = table(item, &["left", "right", "top", "bottom"])?;
+        let fields = grammar::record_fields(item, INSET_FIELDS)?;
         let base = base.unwrap_or_else(Self::zero);
         Ok(Self::zero()
             .left(field(fields, "left", Some(base.get_left().clone()))?)
@@ -183,7 +277,16 @@ impl Codec for Insets {
     }
 }
 
+const GAP_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Length>("row"),
+    grammar::optional::<Length>("column"),
+];
+
 impl Codec for GridGap {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([ctx.reference::<Length>(), grammar::record(ctx, GAP_FIELDS)])
+    }
+
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         value.insert("row", self.get_row().encode());
@@ -199,7 +302,7 @@ impl Codec for GridGap {
         }) {
             return Length::decode(item, None).map(Self::all);
         }
-        let fields = table(item, &["row", "column"])?;
+        let fields = grammar::record_fields(item, GAP_FIELDS)?;
         let base = base.unwrap_or_else(Self::zero);
         Ok(Self::zero()
             .row(field(fields, "row", Some(base.get_row().clone()))?)
@@ -208,6 +311,10 @@ impl Codec for GridGap {
 }
 
 impl Codec for FontStack {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([ctx.reference::<String>(), ctx.reference::<Vec<String>>()])
+    }
+
     fn encode(&self) -> Value {
         let selections: Vec<_> = self.families().iter().map(FontFamily::selection).collect();
         selections.encode()
@@ -259,7 +366,41 @@ record!(TypographyTheme {
 });
 record!(SurfaceTheme {canvas_root=>get_canvas_root[copy],plot_panel=>get_plot_panel[copy]});
 
+const OUTLINE_FIXED: &[grammar::Field] = &[
+    grammar::custom("kind", false, |_| grammar::literal("fixed")),
+    grammar::optional::<SolidStrokeTheme>("stroke"),
+];
+const OUTLINE_MAPPED: &[grammar::Field] = &[
+    grammar::custom("kind", false, |_| grammar::literal("mapped")),
+    grammar::optional::<f64>("width"),
+    grammar::optional::<f64>("alpha"),
+];
 impl Codec for DataOutlineTheme {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::with(
+                grammar::record(ctx, OUTLINE_FIXED),
+                grammar::required(&["kind", "stroke"]),
+            ),
+            grammar::with(
+                grammar::record(ctx, OUTLINE_MAPPED),
+                grammar::required(&["kind", "width", "alpha"]),
+            ),
+        ])
+    }
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::object(
+                [
+                    ("kind", grammar::literal("fixed")),
+                    ("stroke", SolidStrokeTheme::schema_with_default(ctx)),
+                ],
+                &[],
+            ),
+            grammar::record(ctx, OUTLINE_MAPPED),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         if let Some(outline) = self.fixed_stroke() {
@@ -295,7 +436,7 @@ impl Codec for DataOutlineTheme {
         };
         match kind.as_str() {
             "fixed" => {
-                let fields = table(item, &["kind", "stroke"])?;
+                let fields = grammar::record_fields(item, OUTLINE_FIXED)?;
                 Ok(Self::fixed(field(
                     fields,
                     "stroke",
@@ -303,7 +444,7 @@ impl Codec for DataOutlineTheme {
                 )?))
             }
             "mapped" => {
-                let fields = table(item, &["kind", "width", "alpha"])?;
+                let fields = grammar::record_fields(item, OUTLINE_MAPPED)?;
                 Self::mapped(
                     field(fields, "width", base.as_ref().and_then(Self::mapped_width))?,
                     field(fields, "alpha", base.as_ref().and_then(Self::mapped_alpha))?,
@@ -316,7 +457,22 @@ impl Codec for DataOutlineTheme {
 
 choice!(PaletteCapacity {Fixed=>"fixed",Extendable=>"extendable"});
 
+const PALETTE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<PaletteCapacity>("capacity"),
+    grammar::optional::<Vec<OpaqueColor>>("colors"),
+];
+
 impl Codec for QualitativePalette {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, PALETTE_FIELDS),
+            grammar::required(&grammar::names(PALETTE_FIELDS)),
+        )
+    }
+    fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, PALETTE_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         value.insert("capacity", self.capacity().encode());
@@ -325,7 +481,7 @@ impl Codec for QualitativePalette {
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["capacity", "colors"])?;
+        let fields = grammar::record_fields(item, PALETTE_FIELDS)?;
         let policy: PaletteCapacity = field(fields, "capacity", base.as_ref().map(Self::capacity))?;
         let colors: Vec<OpaqueColor> = field(
             fields,
@@ -340,6 +496,10 @@ impl Codec for QualitativePalette {
 }
 
 impl Codec for AccentPalette {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.reference::<Vec<OpaqueColor>>()
+    }
+
     fn encode(&self) -> Value {
         array(self.seeds())
     }
@@ -351,9 +511,20 @@ impl Codec for AccentPalette {
 
 record!(ColorStop {offset=>offset[copy],color=>color[copy]});
 
+const GRADIENT_FIELDS: &[grammar::Field] = &[grammar::optional::<Vec<ColorStop>>("stops")];
+
 macro_rules! gradient {
     ($type:ty) => {
         impl Codec for $type {
+            fn schema(ctx: &mut Schema) -> serde_json::Value {
+                grammar::with(
+                    grammar::record(ctx, GRADIENT_FIELDS),
+                    grammar::required(&["stops"]),
+                )
+            }
+            fn schema_with_default(ctx: &mut Schema) -> serde_json::Value {
+                grammar::record(ctx, GRADIENT_FIELDS)
+            }
             fn encode(&self) -> Value {
                 let mut value = InlineTable::new();
                 value.insert("stops", array(self.stops()));
@@ -361,7 +532,7 @@ macro_rules! gradient {
             }
 
             fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-                let fields = table(item, &["stops"])?;
+                let fields = grammar::record_fields(item, GRADIENT_FIELDS)?;
                 let stops: Vec<ColorStop> = field(
                     fields,
                     "stops",
@@ -737,7 +908,25 @@ fn same_theme(left: &Theme, right: &Theme) -> bool {
             })
 }
 
+const THEME_FIELDS: &[grammar::Field] = &[
+    grammar::custom("preset", false, |_| {
+        grammar::choices(&PRESETS.iter().map(|(name, _)| *name).collect::<Vec<_>>())
+    }),
+    grammar::custom("surfaces", false, SurfaceTheme::schema_with_default),
+    grammar::custom("typography", false, TypographyTheme::schema_with_default),
+    grammar::custom("axes", false, AxisTheme::schema_with_default),
+    grammar::custom("legend", false, LegendTheme::schema_with_default),
+    grammar::custom("composition", false, CompositionTheme::schema_with_default),
+    grammar::custom("marks", false, MarkTheme::schema_with_default),
+    grammar::custom("annotations", false, AnnotationTheme::schema_with_default),
+    grammar::custom("color_scales", false, ColorScales::schema_with_default),
+];
+
 impl Codec for Theme {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, THEME_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         if let Some((name, _)) = PRESETS
@@ -760,20 +949,7 @@ impl Codec for Theme {
     }
 
     fn decode(item: &Item, base: Option<Self>) -> Result<Self> {
-        let fields = table(
-            item,
-            &[
-                "preset",
-                "surfaces",
-                "typography",
-                "axes",
-                "legend",
-                "composition",
-                "marks",
-                "annotations",
-                "color_scales",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, THEME_FIELDS)?;
         let initial = if let Some(preset) = fields.get("preset") {
             let name = String::decode(preset, None)?;
             let (_, constructor) = PRESETS

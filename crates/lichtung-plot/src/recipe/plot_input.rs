@@ -15,6 +15,8 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     capture::{group_record, Capture},
     codec::{choice, field, invalid, table, Codec},
@@ -23,7 +25,9 @@ use super::{
 };
 
 mod collection;
+mod modes;
 pub(crate) use collection::{mode as collection_mode, CollectionMode};
+pub(crate) use modes::schema;
 
 pub(crate) type BuildInput = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<PlotInput>>;
 
@@ -77,18 +81,20 @@ pub(crate) fn read(
         return Err(invalid("exactly one plot input mode is required"));
     }
     let (mode, item) = input.iter().next().expect("one mode");
+    let declaration = modes::select(kind, mode)?;
+    let allowed = grammar::names(declaration.fields);
     let prefix = format!("{path}.input.{mode}");
     let domain = format!("{path}.rows");
     macro_rules! group {
-        ($allowed:expr) => {
-            Group::new(item, $allowed, &prefix, &domain, fallback, requirements)
+        () => {
+            Group::new(item, &allowed, &prefix, &domain, fallback, requirements)
         };
     }
 
     macro_rules! simple {
         ($variant:ident,$($name:ident : $type:ident => $read:ident),+ $(,)?)=>{
             {
-                let mut group=group!(&[$(stringify!($name)),+])?;
+                let mut group=group!()?;
                 $(let $name=group.required(stringify!($name),$type)?;)+
                 Ok(Box::new(move |resolver|Ok(PlotInput::$variant {$($name:$name.$read(resolver)?,)+})))
             }
@@ -103,7 +109,7 @@ pub(crate) fn read(
                 "wide" | "columns"
             )
     ) {
-        return collection::read(item, kind, mode, path, fallback, requirements);
+        return collection::read(item, kind, mode, path, fallback, requirements, &allowed);
     }
     match (kind, mode) {
         (PlotKind::Scatter, "xy") => simple!(Scatter,x:Numeric=>numeric,y:Numeric=>numeric),
@@ -127,7 +133,7 @@ pub(crate) fn read(
             simple!(StackedHorizontalBar,category:Category=>category,value:Numeric=>numeric,series:Category=>category)
         }
         (PlotKind::Line | PlotKind::Trajectory, "xy") => {
-            let mut group = group!(&["x", "y", "x_type", "group"])?;
+            let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
             let categorical = match x_type.as_str() {
                 "numeric" => false,
@@ -163,7 +169,7 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::LinePath, "xy") => {
-            let mut group = group!(&["x", "y", "group"])?;
+            let mut group = group!()?;
             let x = group.required("x", Numeric)?;
             let y = group.required("y", Numeric)?;
             let group = group.optional("group", Category)?;
@@ -190,14 +196,7 @@ pub(crate) fn read(
                 PlotKind::Interaction => "condition",
                 _ => "term",
             };
-            let mut allowed = vec![label, "estimate", "lower", "upper"];
-            if kind == PlotKind::Interaction {
-                allowed.push("group");
-            }
-            if kind == PlotKind::Forest {
-                allowed.push("reference");
-            }
-            let mut group = group!(&allowed)?;
+            let mut group = group!()?;
             let category = group.required(label, Category)?;
             let estimate = group.required("estimate", Numeric)?;
             let bounds = optional_bounds(&mut group)?;
@@ -255,15 +254,7 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Dumbbell, "endpoints") => {
-            let mut group = group!(&[
-                "category",
-                "left",
-                "right",
-                "left_label",
-                "left_color",
-                "right_label",
-                "right_color"
-            ])?;
+            let mut group = group!()?;
             let category = group.required("category", Category)?;
             let left = group.required("left", Numeric)?;
             let right = group.required("right", Numeric)?;
@@ -284,13 +275,7 @@ pub(crate) fn read(
         }
         (PlotKind::Bar | PlotKind::HorizontalBar, "samples" | "estimates") => {
             let samples = mode == "samples";
-            let mut allowed = vec!["category", "value"];
-            if samples {
-                allowed.extend(["error_bar", "units"]);
-            } else {
-                allowed.extend(["lower", "upper"]);
-            }
-            let mut group = group!(&allowed)?;
+            let mut group = group!()?;
             let category = group.required("category", Category)?;
             let value = group.required("value", Numeric)?;
             let bounds = optional_bounds(&mut group)?;
@@ -334,7 +319,7 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Histogram, "samples") => {
-            let mut group = group!(&["values"])?;
+            let mut group = group!()?;
             let values = group.required("values", Numeric)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Histogram {
@@ -346,7 +331,7 @@ pub(crate) fn read(
             read_histogram_geometry(item, &prefix, fallback, requirements)
         }
         (PlotKind::Raincloud, "samples") => {
-            let mut group = group!(&["category", "values"])?;
+            let mut group = group!()?;
             let category = group.required("category", Category)?;
             let values = group.required("values", Numeric)?;
             Ok(Box::new(move |resolver| {
@@ -362,7 +347,7 @@ pub(crate) fn read(
             read_raincloud_geometry(item, &prefix, fallback, requirements)
         }
         (PlotKind::Matrix, "columns") => {
-            let mut group = group!(&["variables"])?;
+            let mut group = group!()?;
             let variables = group.required("variables", NumericVariables)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Matrix {
@@ -373,7 +358,7 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Beeswarm, "samples") => {
-            let mut group = group!(&["category", "value", "color", "fixed_color"])?;
+            let mut group = group!()?;
             let category = group.required("category", Category)?;
             let value = group.required("value", Numeric)?;
             let color = group.optional("color", Numeric)?;
@@ -394,7 +379,7 @@ pub(crate) fn read(
             }))
         }
         (PlotKind::Waterfall, "deltas") => {
-            let mut group = group!(&["labels", "deltas", "base"])?;
+            let mut group = group!()?;
             let labels = group.required("labels", Category)?;
             let deltas = group.required("deltas", Numeric)?;
             let base = field(group.fields, "base", Some(0.0))?;
@@ -413,7 +398,47 @@ pub(crate) fn read(
     }
 }
 
+const ERROR_HIDDEN: &[grammar::Field] = &[grammar::custom("kind", true, |_| {
+    grammar::literal("hidden")
+})];
+
+const ERROR_SCALE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&["standard_deviation", "standard_error"])
+    }),
+    grammar::optional::<f64>("scale"),
+];
+
+const ERROR_PERCENTILE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("percentile_interval")),
+    grammar::optional::<f64>("level"),
+];
+
+const ERROR_STUDENT: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("confidence_interval")),
+    grammar::optional::<f64>("level"),
+    grammar::custom("algorithm", true, |_| grammar::literal("student_t")),
+];
+
+const ERROR_BOOTSTRAP: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("confidence_interval")),
+    grammar::optional::<f64>("level"),
+    grammar::custom("algorithm", false, |_| grammar::literal("bootstrap")),
+    grammar::optional::<crate::data::ExactInteger>("resamples"),
+    grammar::optional::<crate::data::ExactInteger>("seed"),
+];
+
 impl Codec for ErrorBar {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::record(ctx, ERROR_HIDDEN),
+            grammar::record(ctx, ERROR_SCALE),
+            grammar::record(ctx, ERROR_PERCENTILE),
+            grammar::record(ctx, ERROR_STUDENT),
+            grammar::record(ctx, ERROR_BOOTSTRAP),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let kind = match self.kind() {
@@ -460,23 +485,23 @@ impl Codec for ErrorBar {
         let kind: String = field(fields, "kind", None)?;
         Ok(match kind.as_str() {
             "hidden" => {
-                table(item, &["kind"])?;
+                grammar::record_fields(item, ERROR_HIDDEN)?;
                 Self::hidden()
             }
             "standard_deviation" => {
-                table(item, &["kind", "scale"])?;
+                grammar::record_fields(item, ERROR_SCALE)?;
                 Self::standard_deviation()
                     .scale(field(fields, "scale", Some(1.0))?)?
                     .into()
             }
             "standard_error" => {
-                table(item, &["kind", "scale"])?;
+                grammar::record_fields(item, ERROR_SCALE)?;
                 Self::standard_error()
                     .scale(field(fields, "scale", Some(1.0))?)?
                     .into()
             }
             "percentile_interval" => {
-                table(item, &["kind", "level"])?;
+                grammar::record_fields(item, ERROR_PERCENTILE)?;
                 Self::percentile_interval()
                     .level(field(fields, "level", Some(0.95))?)?
                     .into()
@@ -487,10 +512,11 @@ impl Codec for ErrorBar {
                 let algorithm: String = field(fields, "algorithm", Some("bootstrap".to_owned()))?;
                 match algorithm.as_str() {
                     "student_t" => {
-                        table(item, &["kind", "level", "algorithm"])?;
+                        grammar::record_fields(item, ERROR_STUDENT)?;
                         spec.student_t().into()
                     }
                     "bootstrap" => {
+                        grammar::record_fields(item, ERROR_BOOTSTRAP)?;
                         let resamples: crate::data::ExactInteger =
                             field(fields, "resamples", Some(1000_u32.into()))?;
                         let seed: crate::data::ExactInteger =
@@ -524,13 +550,10 @@ fn read_histogram_geometry(
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<BuildInput> {
-    let fields = table(
-        item,
-        &["bins", "kde", "rug", "value_dimension", "height_dimension"],
-    )?;
+    let fields = grammar::record_fields(item, modes::HISTOGRAM_GEOMETRY)?;
     let mut bins = Group::new(
         required(fields, "bins")?,
-        &["lower", "upper", "height", "stat"],
+        &grammar::names(modes::HISTOGRAM_BINS),
         format!("{path}.bins"),
         format!("{path}.bins.rows"),
         fallback,
@@ -543,7 +566,7 @@ fn read_histogram_geometry(
     let kde = if let Some(kde) = fields.get("kde") {
         let mut group = Group::new(
             kde,
-            &["x", "density"],
+            &grammar::names(modes::HISTOGRAM_KDE),
             format!("{path}.kde"),
             format!("{path}.kde.rows"),
             fallback,
@@ -559,7 +582,7 @@ fn read_histogram_geometry(
     let rug = if let Some(rug) = fields.get("rug") {
         let mut group = Group::new(
             rug,
-            &["x", "baseline", "top"],
+            &grammar::names(modes::HISTOGRAM_RUG),
             format!("{path}.rug"),
             format!("{path}.rug.rows"),
             fallback,
@@ -610,23 +633,13 @@ fn read_raincloud_geometry(
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<BuildInput> {
-    let fields = table(
-        item,
-        &[
-            "summary",
-            "density",
-            "points",
-            "category_dimension",
-            "value_dimension",
-            "hue_dimension",
-        ],
-    )?;
+    let fields = grammar::record_fields(item, modes::RAINCLOUD_GEOMETRY)?;
     let category_dimension: String = field(fields, "category_dimension", None)?;
     let value_dimension: String = field(fields, "value_dimension", None)?;
     let hue_dimension: Option<String> = field(fields, "hue_dimension", Some(None))?;
     let mut summary = Group::new(
         required(fields, "summary")?,
-        &["category", "hue", "q1", "median", "q3"],
+        &grammar::names(modes::RAINCLOUD_SUMMARY),
         format!("{path}.summary"),
         format!("{path}.summary.rows"),
         fallback,
@@ -639,7 +652,7 @@ fn read_raincloud_geometry(
     let summary_hue = summary.optional("hue", Category)?;
     let mut density = Group::new(
         required(fields, "density")?,
-        &["category", "hue", "y", "normalized_width"],
+        &grammar::names(modes::RAINCLOUD_DENSITY),
         format!("{path}.density"),
         format!("{path}.density.rows"),
         fallback,
@@ -651,7 +664,7 @@ fn read_raincloud_geometry(
     let density_hue = density.optional("hue", Category)?;
     let mut points = Group::new(
         required(fields, "points")?,
-        &["category", "hue", "y", "normalized_strip"],
+        &grammar::names(modes::RAINCLOUD_POINTS),
         format!("{path}.points"),
         format!("{path}.points.rows"),
         fallback,

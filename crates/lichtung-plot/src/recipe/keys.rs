@@ -12,7 +12,9 @@ use crate::{
     Result,
 };
 
-use super::codec::{choice, field, invalid, table, Codec};
+use crate::recipe::schema::{self as grammar, Schema};
+
+use super::codec::{choice, field, invalid, Codec};
 
 pub(super) fn integer(value: &ExactInteger) -> BigInt {
     BigInt::from_bytes_be(
@@ -33,7 +35,21 @@ pub(super) fn decode_integer(text: &str) -> Result<ExactInteger> {
     ExactInteger::from_parts(sign == Sign::Minus, &bytes)
 }
 
+fn decimal_integer_schema(_: &mut Schema) -> serde_json::Value {
+    serde_json::json!({"type":"string","pattern":"^[+-]?[0-9][0-9_]*$"})
+}
+
+const INTEGER_FIELDS: &[grammar::Field] =
+    &[grammar::custom("integer", true, decimal_integer_schema)];
+
 impl Codec for ExactInteger {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            serde_json::json!({"type":"integer","minimum":i64::MIN,"maximum":i64::MAX}),
+            grammar::record(ctx, INTEGER_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         if let Some(value) = self.to_i128().and_then(|value| i64::try_from(value).ok()) {
             Value::from(value)
@@ -46,7 +62,7 @@ impl Codec for ExactInteger {
         if let Some(value) = item.as_integer() {
             return Ok(value.into());
         }
-        let fields = table(item, &["integer"])?;
+        let fields = grammar::record_fields(item, INTEGER_FIELDS)?;
         decode_integer(&field::<String>(fields, "integer", None)?)
     }
 }
@@ -123,8 +139,18 @@ fn instant(value: &Timestamp) -> Option<Value> {
     Some(record.into())
 }
 
+const ZONE_FIELDS: &[grammar::Field] = &[grammar::mandatory::<i32>("offset_seconds")];
+const INSTANT_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("timestamp"),
+    grammar::custom("timezone", false, |ctx| {
+        grammar::any_of([ctx.reference::<String>(), grammar::record(ctx, ZONE_FIELDS)])
+    }),
+    grammar::optional::<Option<i32>>("offset_seconds"),
+    grammar::optional::<Option<u32>>("fold"),
+];
+
 fn decode_instant(item: &Item) -> Result<RawKey> {
-    let fields = table(item, &["timestamp", "timezone", "offset_seconds", "fold"])?;
+    let fields = grammar::record_fields(item, INSTANT_FIELDS)?;
     let text: String = field(fields, "timestamp", None)?;
     let parsed = DateTime::parse_from_rfc3339(&text)
         .map_err(|error| invalid(format!("invalid exact timestamp: {error}")))?;
@@ -133,7 +159,7 @@ fn decode_instant(item: &Item) -> Result<RawKey> {
         None => None,
         Some(value) if value.is_str() => Some(TimeZone::Iana(String::decode(value, None)?)),
         Some(value) => {
-            let fields = table(value, &["offset_seconds"])?;
+            let fields = grammar::record_fields(value, ZONE_FIELDS)?;
             Some(TimeZone::FixedOffset(field(
                 fields,
                 "offset_seconds",
@@ -163,7 +189,42 @@ fn decode_instant(item: &Item) -> Result<RawKey> {
 
 choice!(IntervalClosed {Left=>"left",Right=>"right",Both=>"both",Neither=>"neither"});
 
+const INTERVAL_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("left"),
+    grammar::mandatory::<RawKey>("right"),
+    grammar::mandatory::<IntervalClosed>("closed"),
+];
+const RAW_TAG_FIELDS: &[grammar::Field] = &[
+    grammar::custom("integer", false, decimal_integer_schema),
+    grammar::optional::<String>("date"),
+    grammar::optional::<String>("duration_ns"),
+    grammar::optional::<String>("local_timestamp"),
+    grammar::custom("interval", false, |ctx| {
+        grammar::record(ctx, INTERVAL_FIELDS)
+    }),
+];
+
 impl Codec for RawKey {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        let tags = grammar::with(
+            grammar::record(ctx, RAW_TAG_FIELDS),
+            grammar::at_most_one(
+                &RAW_TAG_FIELDS
+                    .iter()
+                    .map(|field| field.name)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        grammar::any_of([
+            ctx.reference::<String>(),
+            ctx.reference::<bool>(),
+            ctx.reference::<f64>(),
+            grammar::array(ctx.reference::<RawKey>()),
+            tags,
+            grammar::record(ctx, INSTANT_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::String(value) => value.encode(),
@@ -223,16 +284,7 @@ impl Codec for RawKey {
         if fields.contains_key("timestamp") {
             return decode_instant(item);
         }
-        let fields = table(
-            item,
-            &[
-                "integer",
-                "date",
-                "duration_ns",
-                "local_timestamp",
-                "interval",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, RAW_TAG_FIELDS)?;
         if fields.len() != 1 {
             return Err(invalid("raw key requires exactly one type tag"));
         }
@@ -259,7 +311,7 @@ impl Codec for RawKey {
                 native_local(time).map(Self::LocalTimestamp)
             }
             "interval" => {
-                let fields = table(value, &["left", "right", "closed"])?;
+                let fields = grammar::record_fields(value, INTERVAL_FIELDS)?;
                 let left: RawKey = field(fields, "left", None)?;
                 let right: RawKey = field(fields, "right", None)?;
                 if unresolved(&left) || unresolved(&right) {
@@ -284,7 +336,17 @@ pub(super) fn unresolved(key: &RawKey) -> bool {
     }
 }
 
+const SLICE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<ExactInteger>>("start"),
+    grammar::optional::<Option<ExactInteger>>("stop"),
+    grammar::optional::<ExactInteger>("step"),
+];
+
 impl Codec for BindingSlice {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, SLICE_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut value = InlineTable::new();
         if let Some(start) = self.start() {
@@ -298,7 +360,7 @@ impl Codec for BindingSlice {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["start", "stop", "step"])?;
+        let fields = grammar::record_fields(item, SLICE_FIELDS)?;
         Self::new(
             field(fields, "start", Some(None))?,
             field(fields, "stop", Some(None))?,
@@ -307,8 +369,52 @@ impl Codec for BindingSlice {
     }
 }
 
-pub(super) const SELECTOR_FIELDS: &[&str] =
-    &["key", "keys", "index", "indices", "all", "numeric_only"];
+pub(super) const SELECTOR_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<RawKey>("key"),
+    grammar::custom(
+        "keys",
+        false,
+        |ctx| serde_json::json!({"type":"array","minItems":1,"items":ctx.reference::<RawKey>()}),
+    ),
+    grammar::optional::<isize>("index"),
+    grammar::custom("indices", false, |ctx| {
+        grammar::any_of([
+            serde_json::json!({"type":"array","minItems":1,"uniqueItems":true,"items":ctx.reference::<isize>()}),
+            ctx.reference::<BindingSlice>(),
+        ])
+    }),
+    grammar::custom("all", false, |_| grammar::literal(true)),
+    grammar::custom("numeric_only", false, |_| grammar::literal(true)),
+];
+
+pub(super) fn selector_shape(
+    ctx: &mut Schema,
+    extra: &[grammar::Field],
+    selections: &[grammar::Field],
+) -> serde_json::Value {
+    let mut fields = selections.to_vec();
+    fields.extend_from_slice(extra);
+    grammar::with(
+        grammar::record(ctx, &fields),
+        grammar::at_most_one(
+            &selections
+                .iter()
+                .map(|field| field.name)
+                .collect::<Vec<_>>(),
+        ),
+    )
+}
+
+pub(super) fn single_selector_schema(ctx: &mut Schema) -> serde_json::Value {
+    let fields: Vec<_> = SELECTOR_FIELDS
+        .iter()
+        .filter(|field| matches!(field.name, "key" | "index"))
+        .copied()
+        .collect();
+    let names: Vec<_> = fields.iter().map(|field| field.name).collect();
+    let record = grammar::with(grammar::record(ctx, &fields), grammar::exclusive(&names));
+    grammar::any_of([ctx.reference::<String>(), record])
+}
 
 pub(super) fn selector_record(selector: &BindingSelector) -> InlineTable {
     let mut fields = InlineTable::new();
@@ -335,6 +441,13 @@ pub(super) fn selector_pending(selector: &BindingSelector) -> bool {
 }
 
 impl Codec for BindingSelector {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            ctx.reference::<String>(),
+            selector_shape(ctx, &[], SELECTOR_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         selector_record(self).into()
     }
@@ -343,7 +456,7 @@ impl Codec for BindingSelector {
         if let Some(key) = item.as_str() {
             return Ok(Self::Key(key.into()));
         }
-        let fields = table(item, SELECTOR_FIELDS)?;
+        let fields = grammar::record_fields(item, SELECTOR_FIELDS)?;
         if fields.len() > 1 {
             return Err(invalid("selectors are mutually exclusive"));
         }

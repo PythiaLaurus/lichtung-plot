@@ -15,20 +15,152 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     fixed::FixedSource, placement::Source, CompositionSource, FixedPanel, ImageRendering,
     ObjectFit, ObjectPosition, PanelImage,
 };
 mod plan;
-pub(crate) use plan::{build_plan, BaseBlueprint, StepBlueprint};
+pub(crate) use plan::{build_plan, schema as plan_schema, BaseBlueprint, StepBlueprint};
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &["plot", "text", "asset", "frozen", "native", "canvas"];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
+pub(crate) fn content_properties(
+    ctx: &mut Schema,
+    allow_canvas: bool,
+) -> Vec<(&'static str, serde_json::Value)> {
+    let mut properties = CONTENT_FIELDS
+        .iter()
+        .filter(|&&name| allow_canvas || name != "canvas")
+        .map(|&name| {
+            let value = match name {
+                "plot" => crate::builder::recipe::schema(ctx),
+                "canvas" => crate::canvas::recipe::schema(ctx),
+                "text" => ctx.reference::<crate::layout::TextPanel>(),
+                "asset" => grammar::any_of([
+                    ctx.reference::<String>(),
+                    crate::recipe::resolve::DataReference::content_schema(ctx),
+                ]),
+                "frozen" | "native" => crate::recipe::resolve::DataReference::content_schema(ctx),
+                _ => unreachable!("current content field"),
+            };
+            (name, value)
+        })
+        .collect::<Vec<_>>();
+    properties.push(("use", ctx.reference::<String>()));
+    properties.push((
+        "binding_map",
+        grammar::dictionary(ctx.reference::<String>()),
+    ));
+    properties
+}
+
+pub(crate) fn content_names(allow_canvas: bool) -> Vec<&'static str> {
+    CONTENT_FIELDS
+        .iter()
+        .copied()
+        .filter(|&name| allow_canvas || name != "canvas")
+        .chain(std::iter::once("use"))
+        .collect()
+}
+
+pub(crate) fn content_rules(shape: serde_json::Value, allow_canvas: bool) -> serde_json::Value {
+    let shape = grammar::with(shape, grammar::exclusive(&content_names(allow_canvas)));
+    grammar::with(
+        shape,
+        serde_json::json!({
+            "dependentRequired":{"binding_map":["use"]},
+            "not":{"required":["use","binding"]}
+        }),
+    )
+}
+
+pub(crate) fn definition_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Definition", |ctx| {
+        content_rules(grammar::object(content_properties(ctx, true), &[]), true)
+    })
+}
+
+pub(crate) fn base_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("CompositionBase", |ctx| {
+        let mut properties = content_properties(ctx, true);
+        let native = properties
+            .iter_mut()
+            .find(|(name, _)| *name == "native")
+            .expect("native source");
+        native.1 = grammar::any_of([grammar::literal(true), native.1.clone()]);
+        content_rules(grammar::object(properties, &[]), true)
+    })
+}
+
+pub(crate) fn fixed_properties(
+    ctx: &mut Schema,
+    panel: bool,
+) -> Vec<(&'static str, serde_json::Value)> {
+    FIXED_FIELDS
+        .iter()
+        .map(|&name| {
+            let value = match name {
+                "width" | "height" => ctx.reference::<Option<f64>>(),
+                "fit" if panel => ctx.reference::<ObjectFit>(),
+                "fit" => ctx.reference::<Option<ObjectFit>>(),
+                "position" if panel => ctx.reference::<ObjectPosition>(),
+                "position" => ctx.reference::<Option<ObjectPosition>>(),
+                "image_rendering" if panel => ctx.reference::<ImageRendering>(),
+                "image_rendering" => ctx.reference::<Option<ImageRendering>>(),
+                _ => unreachable!("current fixed-frame field"),
+            };
+            (name, value)
+        })
+        .collect()
+}
+
+const PLACEMENT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<crate::layout::PlacePoint>("at"),
+    grammar::optional::<crate::layout::BoxTarget>("box"),
+    grammar::custom("slot", false, |ctx| {
+        grammar::any_of([
+            grammar::pair(ctx.reference::<usize>()),
+            crate::layout::recipe::slot_reference_schema(ctx),
+        ])
+    }),
+    grammar::optional::<Option<crate::layout::Anchor>>("anchor"),
+    grammar::optional::<Option<crate::layout::BoundaryRef>>("boundary"),
+    grammar::optional::<String>("binding"),
+];
+
+pub(crate) fn placement_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Placement",|ctx|{
+        let mut properties=content_properties(ctx,true);
+        properties.extend(fixed_properties(ctx,false));
+        let positions=grammar::record(ctx,PLACEMENT_FIELDS);
+        let positions=positions["properties"].as_object().expect("placement fields");
+        properties.extend(PLACEMENT_FIELDS.iter().map(|field|(field.name,positions[field.name].clone())));
+        let shape=content_rules(grammar::object(properties,&[]),true);
+        let shape=grammar::with(shape,grammar::exclusive(&["at","box","slot"]));
+        grammar::with(shape,serde_json::json!({"allOf":[
+            {"if":{"required":["at"]},"then":{"properties":{"fit":{"const":false},"position":{"const":false}}}},
+            {"if":{"anyOf":[{"required":["box"]},{"required":["slot"]}]},"then":{"properties":{"anchor":{"const":false},"width":{"const":false},"height":{"const":false}}}},
+            {"if":{"required":["image_rendering"],"properties":{"image_rendering":{"not":{"const":false}}}},"then":{"anyOf":[{"required":["asset"]},{"required":["use"]}]}}
+        ]}))
+    })
+}
+
 choice!(ObjectFit {Contain=>"contain",Cover=>"cover",Fill=>"fill",None=>"none",ScaleDown=>"scale-down"});
 choice!(ImageRendering {Auto=>"auto",CrispEdges=>"crisp-edges"});
 
+const POSITION_COMPONENT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<f64>("fraction"),
+    grammar::optional::<f64>("offset"),
+];
+
 impl Codec for crate::layout::PositionComponent {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, POSITION_COMPONENT_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let (fraction, offset) = self.components();
         let mut fields = InlineTable::new();
@@ -38,7 +170,7 @@ impl Codec for crate::layout::PositionComponent {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["fraction", "offset"])?;
+        let fields = grammar::record_fields(item, POSITION_COMPONENT_FIELDS)?;
         Self::new(
             field(fields, "fraction", Some(0.0))?,
             field(fields, "offset", Some(0.0))?,
@@ -46,7 +178,24 @@ impl Codec for crate::layout::PositionComponent {
     }
 }
 
+const OBJECT_POSITION_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<crate::layout::PositionComponent>("x"),
+    grammar::mandatory::<crate::layout::PositionComponent>("y"),
+];
+
 impl Codec for ObjectPosition {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        // The same native position reader also accepts percentages, CSS
+        // pixel values and whitespace/underscore-separated keywords.
+        // It checks which coordinate accepts each component.
+        let component = r"(?:left|right|top|bottom|center|0|[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?(?:%|px))";
+        let pattern = format!(r"^[\s_\u0085]*{component}(?:[\s_\u0085]+{component})?[\s_\u0085]*$");
+        grammar::any_of([
+            serde_json::json!({"type":"string","pattern":pattern}),
+            grammar::record(ctx, OBJECT_POSITION_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("x", self.x.encode());
@@ -56,20 +205,9 @@ impl Codec for ObjectPosition {
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         if let Some(position) = item.as_str() {
-            return Ok(match position {
-                "center" => Self::center(),
-                "left" => Self::left(),
-                "right" => Self::right(),
-                "top" => Self::top(),
-                "bottom" => Self::bottom(),
-                "top left" | "left top" => Self::top_left(),
-                "top right" | "right top" => Self::top_right(),
-                "bottom left" | "left bottom" => Self::bottom_left(),
-                "bottom right" | "right bottom" => Self::bottom_right(),
-                _ => return Err(invalid("unknown object position")),
-            });
+            return position.parse();
         }
-        let fields = table(item, &["x", "y"])?;
+        let fields = grammar::record_fields(item, OBJECT_POSITION_FIELDS)?;
         Ok(Self::new(
             field(fields, "x", None)?,
             field(fields, "y", None)?,
@@ -393,11 +531,15 @@ pub(crate) fn read_placement(
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
 ) -> Result<SupplyPlacement> {
-    let mut allowed = vec!["at", "box", "slot", "anchor", "boundary", "binding"];
+    let mut allowed = grammar::names(PLACEMENT_FIELDS);
     allowed.extend(CONTENT_FIELDS);
     allowed.extend(FIXED_FIELDS);
     let fields = table(item, &allowed)?;
-    let fallback = fields.get("binding").and_then(Item::as_str).or(fallback);
+    let binding = fields
+        .get("binding")
+        .map(|binding| String::decode(binding, None))
+        .transpose()?;
+    let fallback = binding.as_deref().or(fallback);
     let target = match (fields.get("at"), fields.get("box"), fields.get("slot")) {
         (Some(at), None, None) => Target::At(PlacePoint::decode(at, None)?),
         (None, Some(target), None) => Target::Box(BoxTarget::decode(target, None)?),

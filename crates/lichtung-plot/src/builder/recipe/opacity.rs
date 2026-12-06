@@ -16,6 +16,7 @@ use crate::{
 };
 
 use super::extras::Supply;
+use crate::recipe::schema::{self as grammar, Schema};
 
 pub(super) const TARGETS: [(&str, AlphaTarget); 3] = [
     ("point_alpha", AlphaTarget::Point),
@@ -29,7 +30,54 @@ fn pair(fields: &dyn toml_edit::TableLike, name: &str) -> Result<[f64; 2]> {
         .map_err(|_| invalid(format!("{name} requires two endpoints")))
 }
 
+const ALPHA_EVALUATED: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("coordinate"),
+    grammar::mandatory::<f64>("alpha"),
+];
+
+const ALPHA_CAT_ENTRY: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("key"),
+    grammar::mandatory::<f64>("alpha"),
+];
+
+const ALPHA_LINEAR: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::choices(&["linear", "log10"])),
+    grammar::custom("domain", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("range", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+];
+
+const ALPHA_THRESHOLD: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("threshold")),
+    grammar::mandatory::<Vec<f64>>("boundaries"),
+    grammar::mandatory::<Vec<f64>>("alphas"),
+];
+
+const ALPHA_CONTINUOUS: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("continuous")),
+    grammar::custom("domain", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("evaluated", true, |ctx| {
+        grammar::array(grammar::record(ctx, ALPHA_EVALUATED))
+    }),
+];
+
+const ALPHA_CATEGORY: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("categorical")),
+    grammar::custom("entries", true, |ctx| {
+        grammar::array(grammar::record(ctx, ALPHA_CAT_ENTRY))
+    }),
+];
+
 impl Codec for AlphaMapping {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("direct"),
+            grammar::record(ctx, ALPHA_LINEAR),
+            grammar::record(ctx, ALPHA_THRESHOLD),
+            grammar::record(ctx, ALPHA_CONTINUOUS),
+            grammar::record(ctx, ALPHA_CATEGORY),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         let kind = match self {
@@ -97,7 +145,7 @@ impl Codec for AlphaMapping {
         )?;
         match field::<String>(fields, "kind", None)?.as_str() {
             "linear" | "log10" => {
-                table(item, &["kind", "domain", "range"])?;
+                grammar::record_fields(item, ALPHA_LINEAR)?;
                 let domain = pair(fields, "domain")?;
                 let range = pair(fields, "range")?;
                 if fields.get("kind").and_then(Item::as_str) == Some("linear") {
@@ -107,21 +155,21 @@ impl Codec for AlphaMapping {
                 }
             }
             "threshold" => {
-                table(item, &["kind", "boundaries", "alphas"])?;
+                grammar::record_fields(item, ALPHA_THRESHOLD)?;
                 Ok(Self::Threshold {
                     boundaries: field(fields, "boundaries", None)?,
                     alphas: field(fields, "alphas", None)?,
                 })
             }
             "continuous" => {
-                table(item, &["kind", "domain", "evaluated"])?;
+                grammar::record_fields(item, ALPHA_CONTINUOUS)?;
                 let evaluated = array_items(
                     fields
                         .get("evaluated")
                         .ok_or_else(|| invalid("missing evaluated alpha declarations"))?,
                 )?
                 .map(|item| {
-                    let row = table(item, &["coordinate", "alpha"])?;
+                    let row = grammar::record_fields(item, ALPHA_EVALUATED)?;
                     Ok((field(row, "coordinate", None)?, field(row, "alpha", None)?))
                 })
                 .collect::<Result<_>>()?;
@@ -131,14 +179,14 @@ impl Codec for AlphaMapping {
                 })
             }
             "categorical" => {
-                table(item, &["kind", "entries"])?;
+                grammar::record_fields(item, ALPHA_CATEGORY)?;
                 let entries = array_items(
                     fields
                         .get("entries")
                         .ok_or_else(|| invalid("missing categorical alpha map"))?,
                 )?
                 .map(|item| {
-                    let row = table(item, &["key", "alpha"])?;
+                    let row = grammar::record_fields(item, ALPHA_CAT_ENTRY)?;
                     Ok((field(row, "key", None)?, field(row, "alpha", None)?))
                 })
                 .collect::<Result<_>>()?;
@@ -211,6 +259,72 @@ fn numeric_mapping(source: crate::NumericValues, mapping: AlphaMapping) -> Resul
     }
 }
 
+const ALPHA_KEY_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<RawKey>("field"),
+    grammar::role("values", true),
+];
+
+const ALPHA_ROLE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<String>("binding"),
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&["observations", "single", "keyed", "bins"])
+    }),
+    grammar::custom("values", true, |ctx| {
+        grammar::any_of([
+            crate::recipe::collection::CategoryRequest::schema(ctx),
+            grammar::object([("generated", grammar::literal("rows"))], &["generated"]),
+        ])
+    }),
+    grammar::optional::<AlphaMapping>("mapping"),
+    grammar::role("lower", false),
+    grammar::role("upper", false),
+    grammar::custom("keys", false, |ctx| {
+        grammar::array(grammar::group(ctx, ALPHA_KEY_FIELDS))
+    }),
+];
+
+const ALPHA_STYLE_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<MappedKind>("kind"),
+    grammar::optional::<Vec<RawKey>>("fields"),
+    grammar::optional::<AlphaMapping>("mapping"),
+];
+
+pub(super) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("AlphaDeclaration",|ctx|{
+    let shape = grammar::record(ctx, ALPHA_ROLE_FIELDS);
+    let shape = grammar::with(
+        shape,
+        serde_json::json!({"allOf":[
+            {"if":{"properties":{"kind":{"enum":["observations","single"]}}},"then":{"not":{"anyOf":[{"required":["keys"]},{"required":["lower"]},{"required":["upper"]}]}}},
+            {"if":{"properties":{"kind":{"const":"keyed"}}},"then":{"required":["keys"],"properties":{"keys":{"minItems":1}},"not":{"anyOf":[{"required":["lower"]},{"required":["upper"]}]}}},
+            {"if":{"properties":{"kind":{"const":"bins"}}},"then":{"required":["lower","upper"]}}
+        ]}),
+    );
+    grammar::one_of([
+        grammar::literal("theme"),
+        serde_json::json!({"type":"number","minimum":0,"maximum":1}),
+        shape,
+    ])
+    })
+}
+
+pub(super) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("AlphaStyle",|ctx|{
+    let shape = grammar::with(
+        grammar::record(ctx, ALPHA_STYLE_FIELDS),
+        serde_json::json!({"allOf":[
+            {"if":{"properties":{"kind":{"const":"keyed"}}},"then":{"required":["fields"],"properties":{"fields":{"minItems":1}}}},
+            {"if":{"properties":{"kind":{"enum":["observations","single"]}}},"then":{"properties":{"fields":{"maxItems":0}}}}
+        ]}),
+    );
+    grammar::one_of([
+        grammar::literal("theme"),
+        serde_json::json!({"type":"number","minimum":0,"maximum":1}),
+        shape,
+    ])
+    })
+}
+
 fn read_keys(
     item: Option<&Item>,
     path: &str,
@@ -226,7 +340,7 @@ fn read_keys(
         .map(|(index, item)| {
             let mut group = Group::new(
                 item,
-                &["field", "values"],
+                &grammar::names(ALPHA_KEY_FIELDS),
                 format!("{path}.keys[{index}]"),
                 domain,
                 fallback,
@@ -269,12 +383,7 @@ pub(super) fn read(
         let value = AlphaEncoding::fixed(f64::decode(item, None)?)?;
         return Ok(Box::new(move |_| Ok(value)));
     }
-    let fields = table(
-        item,
-        &[
-            "binding", "kind", "values", "mapping", "lower", "upper", "keys",
-        ],
-    )?;
+    let fields = grammar::record_fields(item, ALPHA_ROLE_FIELDS)?;
     let kind = field::<String>(fields, "kind", None)?;
     let independent = format!("{path}.rows");
     let (domain, default, allowed) = match kind.as_str() {
@@ -522,7 +631,7 @@ impl AlphaStyle {
                 item, None,
             )?)?));
         }
-        let fields = table(item, &["kind", "fields", "mapping"])?;
+        let fields = grammar::record_fields(item, ALPHA_STYLE_FIELDS)?;
         let kind = field(fields, "kind", None)?;
         let keys: Vec<RawKey> = field(fields, "fields", Some(Vec::new()))?;
         let mapping: AlphaMapping = field(fields, "mapping", Some(AlphaMapping::Undeclared))?;

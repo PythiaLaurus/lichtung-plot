@@ -5,14 +5,60 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{
     elements::{BarPointLayer, GuideGeometry, GuideSpec, PointLayer},
     recipe::{
-        codec::{array_items, field, invalid, table, Codec},
+        codec::{array_items, field, invalid, Codec},
         style::{capture_text, read_text, text_field},
     },
     spec::{HeatmapNullRowAnnotation, PlotTextAnnotation, WaterfallLabels},
     Color, Result, Text,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{PlotDescription, StyleEdit};
+
+const STYLE_GUIDE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| {
+        grammar::choices(&["horizontal", "vertical", "segment"])
+    }),
+    grammar::optional::<Option<Color>>("color"),
+    grammar::optional::<Option<f32>>("width"),
+    grammar::optional::<Option<crate::style::LinePattern>>("pattern"),
+];
+
+const STYLE_POINT: &[grammar::Field] = &[
+    grammar::optional::<Option<Color>>("color"),
+    grammar::optional::<Option<u32>>("radius"),
+    grammar::optional::<Option<f64>>("alpha"),
+    grammar::custom("legend_label", false, crate::recipe::style::text_schema),
+    grammar::optional::<Option<crate::text::TextLayout>>("label_text_layout"),
+];
+
+const STYLE_BAR_POINT: &[grammar::Field] = &[
+    grammar::optional::<Option<Color>>("color"),
+    grammar::optional::<Option<u32>>("radius"),
+];
+
+const STYLE_NULL_ROW: &[grammar::Field] = &[
+    grammar::mandatory::<String>("row"),
+    grammar::custom("text", false, crate::recipe::style::text_schema),
+];
+
+const STYLE_WATERFALL: &[grammar::Field] = &[
+    grammar::custom("base", false, crate::recipe::style::text_schema),
+    grammar::custom("terminal", false, crate::recipe::style::text_schema),
+];
+
+pub(super) fn schema(ctx: &mut Schema, name: &str) -> Option<serde_json::Value> {
+    Some(match name {
+        "guides" => grammar::array(grammar::record(ctx, STYLE_GUIDE)),
+        "point_layers" => grammar::array(grammar::record(ctx, STYLE_POINT)),
+        "bar_point_layers" => grammar::array(grammar::record(ctx, STYLE_BAR_POINT)),
+        "panel_text_annotations" => grammar::array(crate::recipe::style::text_schema(ctx)),
+        "heatmap_null_row_annotations" => grammar::array(grammar::record(ctx, STYLE_NULL_ROW)),
+        "waterfall_labels" => grammar::record(ctx, STYLE_WATERFALL),
+        _ => return None,
+    })
+}
 
 fn ordered<T>(
     fields: &dyn TableLike,
@@ -52,7 +98,7 @@ struct GuideAppearance {
 }
 impl GuideAppearance {
     fn read(item: &Item) -> Result<Self> {
-        let fields = table(item, &["kind", "color", "width", "pattern"])?;
+        let fields = grammar::record_fields(item, STYLE_GUIDE)?;
         let kind: String = field(fields, "kind", None)?;
         if !matches!(kind.as_str(), "horizontal" | "vertical" | "segment") {
             return Err(invalid("unknown guide style role"));
@@ -102,16 +148,7 @@ struct PointAppearance {
 }
 impl PointAppearance {
     fn read(item: &Item) -> Result<Self> {
-        let fields = table(
-            item,
-            &[
-                "color",
-                "radius",
-                "alpha",
-                "legend_label",
-                "label_text_layout",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, STYLE_POINT)?;
         let radius = field(fields, "radius", Some(None))?;
         if let Some(radius) = radius {
             crate::layers::validate_point_radius("point-layer", radius)?;
@@ -171,7 +208,7 @@ struct BarPointAppearance {
 }
 impl BarPointAppearance {
     fn read(item: &Item) -> Result<Self> {
-        let fields = table(item, &["color", "radius"])?;
+        let fields = grammar::record_fields(item, STYLE_BAR_POINT)?;
         let radius = field(fields, "radius", Some(None))?;
         if let Some(radius) = radius {
             crate::layers::validate_point_radius("bar-point-layer", radius)?;
@@ -218,7 +255,7 @@ fn capture_null_row(annotation: &HeatmapNullRowAnnotation) -> Value {
 
 fn read_null_rows(fields: &dyn TableLike) -> Result<Vec<(String, Text)>> {
     let values = ordered(fields, "heatmap_null_row_annotations", |item| {
-        let fields = table(item, &["row", "text"])?;
+        let fields = grammar::record_fields(item, STYLE_NULL_ROW)?;
         Ok((
             field::<String>(fields, "row", None)?,
             text_field(fields, "text")?,
@@ -307,7 +344,7 @@ pub(super) fn read(fields: &dyn TableLike) -> Result<StyleEdit> {
     let annotations = ordered(fields, "panel_text_annotations", read_text)?;
     let null_rows = read_null_rows(fields)?;
     let waterfall = if let Some(item) = fields.get("waterfall_labels") {
-        let fields = table(item, &["base", "terminal"])?;
+        let fields = grammar::record_fields(item, STYLE_WATERFALL)?;
         [text_field(fields, "base")?, text_field(fields, "terminal")?]
     } else {
         [Text::UNSET, Text::UNSET]

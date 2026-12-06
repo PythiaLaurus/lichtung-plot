@@ -51,11 +51,12 @@ pub(super) fn read(
     path: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
+    allowed: &[&str],
 ) -> Result<BuildInput> {
     if kind == PlotKind::Heatmap {
         let mut group = Group::new(
             item,
-            &["fill"],
+            allowed,
             format!("{path}.input.grid"),
             format!("{path}.cells"),
             fallback,
@@ -77,15 +78,10 @@ pub(super) fn read(
     } else {
         "value"
     };
-    let primary_role = if xy { "x" } else { "category" };
     let has_first = mode == "wide";
-    let mut allowed = vec![values_role, "column_identity"];
-    if has_first {
-        allowed.push(primary_role);
-    }
     let mut group = Group::new(
         item,
-        &allowed,
+        allowed,
         format!("{path}.input.{mode}"),
         format!("{path}.cells"),
         fallback,

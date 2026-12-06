@@ -20,6 +20,8 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     placement, Arc, AxisRef, Canvas, CanvasCategoryLabels, CanvasHeader, CanvasLegendPolicy,
     LegendComposition, PanelPath, ReservedSlot, TextPanel, Theme,
@@ -28,7 +30,16 @@ use super::{
 choice!(CanvasCategoryLabels {EveryPlot=>"every_plot",FirstColumnPerRow=>"first_column_per_row"});
 choice!(CanvasLegendPolicy {PerPlot=>"per_plot",Shared=>"shared",Hidden=>"hidden"});
 
+const TEXT_PANEL_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<crate::Text>("title"),
+    grammar::mandatory::<crate::Text>("body"),
+];
+
 impl Codec for TextPanel {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, TEXT_PANEL_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("title", self.title.encode());
@@ -37,7 +48,7 @@ impl Codec for TextPanel {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["title", "body"])?;
+        let fields = grammar::record_fields(item, TEXT_PANEL_FIELDS)?;
         Self::new(
             field::<crate::Text>(fields, "title", None)?,
             field::<crate::Text>(fields, "body", None)?,
@@ -45,7 +56,17 @@ impl Codec for TextPanel {
     }
 }
 
+const HEADER_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<usize>("start"),
+    grammar::optional::<usize>("span"),
+    grammar::mandatory::<crate::Text>("text"),
+];
+
 impl Codec for CanvasHeader {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, HEADER_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("start", self.start.encode());
@@ -55,7 +76,7 @@ impl Codec for CanvasHeader {
     }
 
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["start", "span", "text"])?;
+        let fields = grammar::record_fields(item, HEADER_FIELDS)?;
         Ok(Self {
             start: field(fields, "start", None)?,
             span: field(fields, "span", Some(1))?,
@@ -79,7 +100,7 @@ pub(crate) struct Blueprint {
 
 fn read_range_groups(item: &Item, canvas: &mut Canvas) -> Result<()> {
     for item in array_items(item)? {
-        let fields = table(item, &["axis", "mode", "panels"])?;
+        let fields = grammar::record_fields(item, RANGE_GROUP_FIELDS)?;
         if field::<String>(fields, "axis", Some("x".to_owned()))? != "x"
             || field::<String>(fields, "mode", Some("domain".to_owned()))? != "domain"
         {
@@ -93,29 +114,149 @@ fn read_range_groups(item: &Item, canvas: &mut Canvas) -> Result<()> {
     Ok(())
 }
 
-const FIELDS: &[&str] = &[
-    "scope",
-    "rows",
-    "columns",
-    "size",
-    "theme",
-    "default_theme",
+const FIELDS: &[grammar::Field] = &[
+    grammar::custom("scope", false, |_| grammar::choices(&["full", "layout"])),
+    grammar::mandatory::<usize>("rows"),
+    grammar::mandatory::<usize>("columns"),
+    grammar::optional::<crate::layout::RootRequest>("size"),
+    grammar::optional::<Option<Theme>>("theme"),
+    grammar::optional::<Option<Theme>>("default_theme"),
+    grammar::optional::<crate::Text>("title"),
+    grammar::optional::<crate::Text>("subtitle"),
+    grammar::optional::<crate::Text>("caption"),
+    grammar::optional::<CanvasLegendPolicy>("legend_policy"),
+    grammar::optional::<LegendComposition>("legend_composition"),
+    grammar::custom(
+        "labels",
+        false,
+        crate::builder::recipe::non_grid_labels_schema,
+    ),
+    grammar::optional::<CanvasCategoryLabels>("category_labels"),
+    grammar::optional::<Option<crate::text::TextAlignment>>("panel_title_alignment"),
+    grammar::optional::<Option<crate::text::TextAlignment>>("panel_subtitle_alignment"),
+    grammar::custom("guide_text_layouts", false, guide_layouts_schema),
+    grammar::optional::<Vec<CanvasHeader>>("row_headers"),
+    grammar::optional::<Vec<CanvasHeader>>("column_headers"),
+    grammar::optional::<Vec<CanvasHeader>>("row_titles"),
+    grammar::custom("range_groups", false, |ctx| {
+        grammar::array(grammar::record(ctx, RANGE_GROUP_FIELDS))
+    }),
+    grammar::custom("panels", false, |_| grammar::primitive("array")),
+];
+
+const RESERVE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<f64>("min_width"),
+    grammar::optional::<f64>("min_height"),
+];
+
+const PANEL_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<String>>("name"),
+    grammar::mandatory::<usize>("row"),
+    grammar::mandatory::<usize>("column"),
+    grammar::optional::<usize>("row_span"),
+    grammar::optional::<usize>("column_span"),
+    grammar::custom("reserve", false, |ctx| grammar::record(ctx, RESERVE_FIELDS)),
+    grammar::optional::<bool>("vacant"),
+];
+
+const RANGE_GROUP_FIELDS: &[grammar::Field] = &[
+    grammar::custom("axis", false, |_| grammar::literal("x")),
+    grammar::custom("mode", false, |_| grammar::literal("domain")),
+    grammar::mandatory::<Vec<PanelPath>>("panels"),
+];
+
+const GUIDE_LAYOUT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<Option<crate::text::TextLayout>>("title"),
+    grammar::optional::<Option<crate::text::TextLayout>>("entry"),
+    grammar::optional::<Option<crate::text::TextLayout>>("number"),
+];
+
+pub(crate) fn guide_layouts_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("GuideTextLayouts", |ctx| {
+        grammar::record(ctx, GUIDE_LAYOUT_FIELDS)
+    })
+}
+
+const LAYOUT_REMOVED: &[&str] = &[
     "title",
     "subtitle",
     "caption",
-    "legend_policy",
-    "legend_composition",
     "labels",
-    "category_labels",
-    "panel_title_alignment",
-    "panel_subtitle_alignment",
-    "guide_text_layouts",
     "row_headers",
     "column_headers",
     "row_titles",
-    "range_groups",
-    "panels",
 ];
+
+fn panel_schema(ctx: &mut Schema, layout: bool) -> serde_json::Value {
+    use crate::composition::recipe::{
+        content_names, content_properties, fixed_properties, placement_schema, FIXED_FIELDS,
+    };
+    let geometry = grammar::record(ctx, PANEL_FIELDS);
+    let reserved =
+        serde_json::json!({"required":["reserve","vacant"],"properties":{"vacant":{"const":true}}});
+    if layout {
+        return grammar::with(geometry, serde_json::json!({"not":reserved}));
+    }
+    let mut properties = PANEL_FIELDS
+        .iter()
+        .map(|field| (field.name, geometry["properties"][field.name].clone()))
+        .collect::<Vec<_>>();
+    properties.extend(content_properties(ctx, false));
+    properties.extend(fixed_properties(ctx, true));
+    let names = content_names(false);
+    let empty = serde_json::json!({"not":{"anyOf":names.iter().chain(FIXED_FIELDS).chain(std::iter::once(&"binding_map")).map(|name|grammar::required(&[name])).collect::<Vec<_>>() }});
+    let filled = serde_json::json!({"allOf":[
+        grammar::exclusive(&names),
+        {"not":{"required":["reserve"]}},
+        {"properties":{"vacant":{"const":false}}},
+        {"dependentRequired":{"binding_map":["use"]}},
+        {"if":{"anyOf":FIXED_FIELDS.iter().map(|name|grammar::required(&[name])).collect::<Vec<_>>()},
+         "then":{"anyOf":[{"required":["asset"]},{"required":["frozen"]},{"required":["use"]}]}}
+    ]});
+    let vacant = serde_json::json!({"required":["vacant"],"properties":{"vacant":{"const":true}},"not":{"required":["reserve"]}});
+    let solid = grammar::with(
+        grammar::object(properties, &["row", "column"]),
+        grammar::one_of([
+            filled,
+            serde_json::json!({"allOf":[empty.clone(),{"required":["reserve"],"properties":{"vacant":{"const":false}}}]}),
+            serde_json::json!({"allOf":[empty,vacant]}),
+        ]),
+    );
+    let floating = serde_json::json!({"allOf":[placement_schema(ctx),{
+        "oneOf":[{"required":["slot"]},{"required":["box"],"properties":{"box":crate::layout::recipe::slot_box_schema(ctx)}}],
+        "not":{"required":["at"]},
+        "properties":{"boundary":{"const":false}}
+    }]});
+    grammar::one_of([solid, floating])
+}
+
+pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("Canvas", |ctx| {
+        grammar::one_of([false, true].into_iter().map(|layout| {
+            let fields = FIELDS
+                .iter()
+                .copied()
+                .filter(|field| !layout || !LAYOUT_REMOVED.contains(&field.name))
+                .collect::<Vec<_>>();
+            let mut shape = grammar::record(ctx, &fields);
+            grammar::declare_property(
+                &mut shape,
+                "scope",
+                grammar::literal(if layout { "layout" } else { "full" }),
+            );
+            grammar::declare_property(
+                &mut shape,
+                "panels",
+                grammar::array(panel_schema(ctx, layout)),
+            );
+            if layout {
+                grammar::with(shape, grammar::required(&["scope"]))
+            } else {
+                shape
+            }
+        }))
+    })
+}
 
 impl Blueprint {
     pub(crate) fn read(
@@ -124,7 +265,7 @@ impl Blueprint {
         fallback: Option<&str>,
         requirements: &mut Vec<BindingRequirement>,
     ) -> Result<Self> {
-        let fields = table(item, FIELDS)?;
+        let fields = grammar::record_fields(item, FIELDS)?;
         let layout = match field::<String>(fields, "scope", Some("full".to_owned()))?.as_str() {
             "full" => false,
             "layout" => true,
@@ -261,19 +402,7 @@ fn read_configuration(
         "category_labels",
         Some(CanvasCategoryLabels::EveryPlot),
     )?;
-    if layout
-        && [
-            "title",
-            "subtitle",
-            "caption",
-            "labels",
-            "row_headers",
-            "column_headers",
-            "row_titles",
-        ]
-        .iter()
-        .any(|key| fields.contains_key(key))
-    {
+    if layout && LAYOUT_REMOVED.iter().any(|key| fields.contains_key(key)) {
         return Err(invalid(
             "layout scope does not retain prose or authored data labels",
         ));
@@ -289,7 +418,7 @@ fn read_configuration(
         );
     }
     if let Some(item) = fields.get("guide_text_layouts") {
-        let fields = table(item, &["title", "entry", "number"])?;
+        let fields = grammar::record_fields(item, GUIDE_LAYOUT_FIELDS)?;
         for (slot, role) in canvas
             .guide_text_layouts
             .iter_mut()
@@ -325,15 +454,7 @@ fn read_panel(
     requirements: &mut Vec<BindingRequirement>,
     layout: bool,
 ) -> Result<Option<PanelBuild>> {
-    let mut allowed = vec![
-        "name",
-        "row",
-        "column",
-        "row_span",
-        "column_span",
-        "reserve",
-        "vacant",
-    ];
+    let mut allowed = grammar::names(PANEL_FIELDS);
     allowed.extend(CONTENT_FIELDS);
     allowed.extend(FIXED_FIELDS);
     let fields = table(item, &allowed)?;
@@ -355,7 +476,7 @@ fn read_panel(
         footprint.column
     );
     let reservation = if let Some(item) = reserve {
-        let fields = table(item, &["min_width", "min_height"])?;
+        let fields = grammar::record_fields(item, RESERVE_FIELDS)?;
         let width = field(fields, "min_width", Some(0.))?;
         let height = field(fields, "min_height", Some(0.))?;
         ReservedSlot::at_least(width, height)?;

@@ -24,6 +24,7 @@ use crate::{
 };
 
 use super::{NumericFormat, NumericPrecision};
+use crate::recipe::schema::{self as grammar, Schema};
 
 choice!(NumericRadix {Decimal=>"decimal",Binary=>"binary",Octal=>"octal",HexLower=>"hex_lower",HexUpper=>"hex_upper"});
 choice!(NumericRounding {NearestEven=>"nearest_even",NearestAway=>"nearest_away",NearestTowardZero=>"nearest_toward_zero",TowardZero=>"toward_zero",AwayFromZero=>"away_from_zero",Floor=>"floor",Ceiling=>"ceiling"});
@@ -37,7 +38,44 @@ choice!(NumericGroupRepeat {Cycle=>"cycle",Last=>"last",Stop=>"stop"});
 choice!(NumericPromotion {KeepThreshold=>"keep_threshold",PromoteOnRounding=>"promote_on_rounding"});
 choice!(NumericUnitPlacement {PerLabel=>"per_label",Shared=>"shared"});
 
+const FORMAT_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<NumericNotation>("notation"),
+    grammar::optional::<NumericPrecision>("precision"),
+    grammar::optional::<i16>("decimal_scale"),
+    grammar::optional::<Option<String>>("prefix"),
+    grammar::optional::<Option<String>>("suffix"),
+    grammar::optional::<NegativeZero>("negative_zero"),
+    grammar::optional::<TrailingZeros>("trailing_zeros"),
+    grammar::optional::<NumericRounding>("rounding"),
+    grammar::optional::<f64>("multiplier"),
+    grammar::optional::<NumericRate>("rate"),
+    grammar::optional::<NumericLocale>("locale"),
+    grammar::optional::<bool>("grouping"),
+    grammar::optional::<NumericSign>("sign"),
+    grammar::optional::<NumericSymbol>("symbol"),
+    grammar::optional::<Option<NumericField>>("field"),
+    grammar::optional::<NumericPrefixes>("prefixes"),
+    grammar::optional::<Option<NumericUnit>>("unit"),
+    grammar::optional::<NumericExplanation>("explanation"),
+];
+
 impl NumericFormat {
+    pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("NumericFormat", |ctx| grammar::record(ctx, FORMAT_FIELDS))
+    }
+
+    pub(crate) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("NumericFormatStyle", |ctx| {
+            let mut shape = grammar::record(ctx, FORMAT_FIELDS);
+            grammar::declare_property(
+                &mut shape,
+                "explanation",
+                crate::recipe::style::text_schema(ctx),
+            );
+            shape
+        })
+    }
+
     pub(crate) fn style_recipe_value(&self, retain_unit_reference: bool) -> Result<Value> {
         let mut style = self.clone();
         let units = Arc::make_mut(&mut style.units);
@@ -122,29 +160,7 @@ impl NumericFormat {
     }
 
     pub(crate) fn from_recipe_value(item: &Item) -> Result<Self> {
-        let fields = table(
-            item,
-            &[
-                "notation",
-                "precision",
-                "decimal_scale",
-                "prefix",
-                "suffix",
-                "negative_zero",
-                "trailing_zeros",
-                "rounding",
-                "multiplier",
-                "rate",
-                "locale",
-                "grouping",
-                "sign",
-                "symbol",
-                "field",
-                "prefixes",
-                "unit",
-                "explanation",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, FORMAT_FIELDS)?;
         let default = Self::default();
         let multiplier: f64 = field(fields, "multiplier", Some(1.0))?;
         // Restore the complete sibling set at once. For example, switching
@@ -183,7 +199,16 @@ impl NumericFormat {
     }
 }
 
+const NOTATION_INTEGER: &[grammar::Field] = &[grammar::mandatory::<NumericRadix>("integer")];
+
 impl Codec for NumericNotation {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["decimal", "scientific", "engineering", "general"]),
+            grammar::record(ctx, NOTATION_INTEGER),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let kind = match self {
             Self::Decimal => "decimal",
@@ -206,12 +231,40 @@ impl Codec for NumericNotation {
             Some("engineering") => Ok(Self::Engineering),
             Some("general") => Ok(Self::General),
             Some(_) => Err(invalid("unknown numeric notation")),
-            None => field(table(item, &["integer"])?, "integer", None).map(Self::Integer),
+            None => field(
+                grammar::record_fields(item, NOTATION_INTEGER)?,
+                "integer",
+                None,
+            )
+            .map(Self::Integer),
         }
     }
 }
 
+const PRECISION_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<u8>("fractional"),
+    grammar::optional::<u8>("significant"),
+    grammar::custom("adaptive_fractional", false, |ctx| {
+        grammar::pair(ctx.reference::<u8>())
+    }),
+    grammar::custom("adaptive_significant", false, |ctx| {
+        grammar::pair(ctx.reference::<u8>())
+    }),
+];
+
 impl Codec for NumericPrecision {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::with(
+            grammar::record(ctx, PRECISION_FIELDS),
+            grammar::exclusive(&[
+                "fractional",
+                "significant",
+                "adaptive_fractional",
+                "adaptive_significant",
+            ]),
+        )
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match *self {
@@ -227,15 +280,7 @@ impl Codec for NumericPrecision {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(
-            item,
-            &[
-                "fractional",
-                "significant",
-                "adaptive_fractional",
-                "adaptive_significant",
-            ],
-        )?;
+        let fields = grammar::record_fields(item, PRECISION_FIELDS)?;
         if fields.len() != 1 {
             return Err(invalid("numeric precision requires one policy"));
         }
@@ -267,7 +312,17 @@ impl Codec for NumericPrecision {
     }
 }
 
+const NUMERIC_FIELD_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<usize>("width"),
+    grammar::optional::<String>("fill"),
+    grammar::optional::<NumericAlignment>("alignment"),
+];
+
 impl Codec for NumericField {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, NUMERIC_FIELD_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("width", self.width.encode());
@@ -276,7 +331,7 @@ impl Codec for NumericField {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["width", "fill", "alignment"])?;
+        let fields = grammar::record_fields(item, NUMERIC_FIELD_FIELDS)?;
         let fill = field::<String>(fields, "fill", Some(" ".to_owned()))?;
         let mut chars = fill.chars();
         let scalar = chars
@@ -291,7 +346,17 @@ impl Codec for NumericField {
     }
 }
 
+const GROUPING_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("separator"),
+    grammar::mandatory::<Vec<usize>>("sizes"),
+    grammar::optional::<NumericGroupRepeat>("repeat"),
+];
+
 impl Codec for NumericGrouping {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, GROUPING_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("separator", Value::from(self.separator()));
@@ -300,7 +365,7 @@ impl Codec for NumericGrouping {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["separator", "sizes", "repeat"])?;
+        let fields = grammar::record_fields(item, GROUPING_FIELDS)?;
         Self::new(
             field::<String>(fields, "separator", None)?,
             field(fields, "sizes", None)?,
@@ -309,7 +374,18 @@ impl Codec for NumericGrouping {
     }
 }
 
+const SYMBOL_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("positive"),
+    grammar::mandatory::<String>("negative"),
+    grammar::mandatory::<String>("percent"),
+    grammar::mandatory::<String>("per_mille"),
+];
+
 impl Codec for NumericSymbols {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, SYMBOL_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("positive", Value::from(self.positive()));
@@ -319,7 +395,7 @@ impl Codec for NumericSymbols {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["positive", "negative", "percent", "per_mille"])?;
+        let fields = grammar::record_fields(item, SYMBOL_FIELDS)?;
         Self::new(
             field::<String>(fields, "positive", None)?,
             field::<String>(fields, "negative", None)?,
@@ -329,7 +405,16 @@ impl Codec for NumericSymbols {
     }
 }
 
+const CURRENCY_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("prefix"),
+    grammar::mandatory::<String>("suffix"),
+];
+
 impl Codec for NumericCurrency {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, CURRENCY_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("prefix", Value::from(self.prefix()));
@@ -337,7 +422,7 @@ impl Codec for NumericCurrency {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["prefix", "suffix"])?;
+        let fields = grammar::record_fields(item, CURRENCY_FIELDS)?;
         Self::new(
             field::<String>(fields, "prefix", None)?,
             field::<String>(fields, "suffix", None)?,
@@ -345,7 +430,30 @@ impl Codec for NumericCurrency {
     }
 }
 
+const LOCALE_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<String>("decimal"),
+    grammar::custom(
+        "digits",
+        false,
+        |ctx| serde_json::json!({"type":"array","minItems":10,"maxItems":10,"uniqueItems":true,"items":ctx.reference::<String>()}),
+    ),
+    grammar::optional::<Option<NumericGrouping>>("grouping"),
+    grammar::optional::<NumericSymbols>("symbols"),
+    grammar::optional::<NumericCurrency>("currency"),
+];
+
 impl Codec for NumericLocale {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        {
+            let mut names = NumericLocale::named_ids().to_vec();
+            names.push("invariant");
+            grammar::any_of([
+                grammar::choices(&names),
+                grammar::record(ctx, LOCALE_FIELDS),
+            ])
+        }
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("decimal", Value::from(self.decimal()));
@@ -363,10 +471,7 @@ impl Codec for NumericLocale {
                 Self::named(name)
             };
         }
-        let fields = table(
-            item,
-            &["decimal", "digits", "grouping", "symbols", "currency"],
-        )?;
+        let fields = grammar::record_fields(item, LOCALE_FIELDS)?;
         let base = Self::invariant();
         let digits: Vec<String> = field(fields, "digits", Some(base.digits().to_vec()))?;
         Self::custom(
@@ -382,6 +487,10 @@ impl Codec for NumericLocale {
 }
 
 impl Codec for SiPrefix {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.reference::<i8>()
+    }
+
     fn encode(&self) -> Value {
         self.exponent().encode()
     }
@@ -391,6 +500,13 @@ impl Codec for SiPrefix {
 }
 
 impl<T: Codec> Codec for NumericSelection<T> {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["per_value", "whole_set"]),
+            grammar::object([("fixed", ctx.reference::<T>())], &["fixed"]),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::PerValue => Value::from("per_value"),
@@ -411,7 +527,18 @@ impl<T: Codec> Codec for NumericSelection<T> {
     }
 }
 
+const COMPACT_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<f64>("threshold"),
+    grammar::mandatory::<f64>("divisor"),
+    grammar::optional::<String>("prefix"),
+    grammar::optional::<String>("suffix"),
+];
+
 impl Codec for NumericCompactRule {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, COMPACT_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("threshold", self.threshold().encode());
@@ -421,7 +548,7 @@ impl Codec for NumericCompactRule {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["threshold", "divisor", "prefix", "suffix"])?;
+        let fields = grammar::record_fields(item, COMPACT_FIELDS)?;
         Self::new(
             field(fields, "threshold", None)?,
             field(fields, "divisor", None)?,
@@ -431,7 +558,17 @@ impl Codec for NumericCompactRule {
     }
 }
 
+const FACTOR_FIELDS: &[grammar::Field] = &[grammar::mandatory::<String>("power_of_ten")];
+
 impl Codec for NumericFactor {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::literal("automatic_decimal"),
+            ctx.reference::<f64>(),
+            grammar::record(ctx, FACTOR_FIELDS),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::AutomaticDecimal => Value::from("automatic_decimal"),
@@ -450,11 +587,43 @@ impl Codec for NumericFactor {
         if item.as_integer().is_some() || item.as_float().is_some() {
             return f64::decode(item, None).map(Self::Value);
         }
-        field(table(item, &["power_of_ten"])?, "power_of_ten", None).map(Self::PowerOfTen)
+        field(
+            grammar::record_fields(item, FACTOR_FIELDS)?,
+            "power_of_ten",
+            None,
+        )
+        .map(Self::PowerOfTen)
     }
 }
 
+const PREFIX_SI: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("si")),
+    grammar::mandatory::<NumericSelection<SiPrefix>>("selection"),
+    grammar::optional::<NumericPromotion>("promotion"),
+];
+
+const PREFIX_COMPACT: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("compact")),
+    grammar::mandatory::<Vec<NumericCompactRule>>("rules"),
+    grammar::mandatory::<NumericSelection<usize>>("selection"),
+    grammar::optional::<NumericPromotion>("promotion"),
+];
+
+const PREFIX_FACTOR: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("factor")),
+    grammar::mandatory::<NumericFactor>("factor"),
+];
+
 impl Codec for NumericPrefixes {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("none"),
+            grammar::record(ctx, PREFIX_SI),
+            grammar::record(ctx, PREFIX_COMPACT),
+            grammar::record(ctx, PREFIX_FACTOR),
+        ])
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         match self.0.as_ref() {
@@ -484,14 +653,14 @@ impl Codec for NumericPrefixes {
         let fields = table(item, &["kind", "selection", "promotion", "rules", "factor"])?;
         match field::<String>(fields, "kind", None)?.as_str() {
             "si" => {
-                table(item, &["kind", "selection", "promotion"])?;
+                grammar::record_fields(item, PREFIX_SI)?;
                 Self::si(
                     field(fields, "selection", None)?,
                     field(fields, "promotion", Some(NumericPromotion::KeepThreshold))?,
                 )
             }
             "compact" => {
-                table(item, &["kind", "rules", "selection", "promotion"])?;
+                grammar::record_fields(item, PREFIX_COMPACT)?;
                 Self::compact(
                     field(fields, "rules", None)?,
                     field(fields, "selection", None)?,
@@ -499,7 +668,7 @@ impl Codec for NumericPrefixes {
                 )
             }
             "factor" => {
-                table(item, &["kind", "factor"])?;
+                grammar::record_fields(item, PREFIX_FACTOR)?;
                 Self::factor(field(fields, "factor", None)?)
             }
             _ => Err(invalid("unknown numeric prefix policy")),
@@ -507,7 +676,17 @@ impl Codec for NumericPrefixes {
     }
 }
 
+const UNIT_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<String>("text"),
+    grammar::optional::<NumericUnitPlacement>("placement"),
+    grammar::optional::<String>("separator"),
+];
+
 impl Codec for NumericUnit {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, UNIT_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("text", Value::from(self.text()));
@@ -516,7 +695,7 @@ impl Codec for NumericUnit {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["text", "placement", "separator"])?;
+        let fields = grammar::record_fields(item, UNIT_FIELDS)?;
         let value = Self::new(
             field::<String>(fields, "text", None)?,
             field(fields, "placement", Some(NumericUnitPlacement::PerLabel))?,

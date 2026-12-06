@@ -10,6 +10,8 @@ use crate::{
     BooleanValues, CategoryValues, NumericValues, Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     bindings::{BindingObject, KeyProjection, Selection},
     codec::{field, invalid, table, Codec},
@@ -296,7 +298,19 @@ impl GeneratedColumns {
     }
 }
 
+const GENERATED_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<String>("value_name"),
+    grammar::custom("identity", false, |_| {
+        grammar::choices(&["field", "position"])
+    }),
+    grammar::optional::<bool>("verbatim_label"),
+];
+
 impl Codec for GeneratedColumns {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::record(ctx, GENERATED_FIELDS)
+    }
+
     fn encode(&self) -> Value {
         let mut fields = InlineTable::new();
         fields.insert("value_name", self.field.encode());
@@ -309,7 +323,7 @@ impl Codec for GeneratedColumns {
         fields.into()
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        let fields = table(item, &["value_name", "identity", "verbatim_label"])?;
+        let fields = grammar::record_fields(item, GENERATED_FIELDS)?;
         let name = field(fields, "value_name", Some("Variable".to_owned()))?;
         let local_positions =
             match field::<String>(fields, "identity", Some("field".to_owned()))?.as_str() {
@@ -333,6 +347,15 @@ pub(crate) enum CategoryRequest {
 }
 
 impl CategoryRequest {
+    pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("CategoryReference", |ctx| {
+            grammar::any_of([
+                crate::recipe::resolve::DataReference::schema(ctx),
+                grammar::object([("generated", grammar::literal("columns"))], &["generated"]),
+            ])
+        })
+    }
+
     pub(crate) fn optional(group: &mut Group<'_, '_>, key: &str) -> Result<Option<Self>> {
         let Some(item) = group.fields.get(key) else {
             return Ok(None);

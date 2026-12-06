@@ -8,6 +8,10 @@ use crate::{Error, Result};
 pub(crate) trait Codec: Sized {
     fn encode(&self) -> Value;
     fn decode(item: &Item, base: Option<Self>) -> Result<Self>;
+    fn schema(ctx: &mut super::schema::Schema) -> serde_json::Value;
+    fn schema_with_default(ctx: &mut super::schema::Schema) -> serde_json::Value {
+        ctx.reference::<Self>()
+    }
 }
 
 pub(crate) fn invalid(message: impl Into<String>) -> Error {
@@ -15,11 +19,15 @@ pub(crate) fn invalid(message: impl Into<String>) -> Error {
 }
 
 pub(crate) fn table<'a>(item: &'a Item, fields: &[&str]) -> Result<&'a dyn TableLike> {
+    table_checked(item, |name| fields.contains(&name))
+}
+
+pub(crate) fn table_checked(item: &Item, admits: impl Fn(&str) -> bool) -> Result<&dyn TableLike> {
     let table = item
         .as_table_like()
         .ok_or_else(|| invalid("expected a TOML table"))?;
     for (name, _) in table.iter() {
-        if !fields.contains(&name) {
+        if !admits(name) {
             return Err(invalid(format!("unknown declaration field {name:?}")));
         }
     }
@@ -35,6 +43,9 @@ pub(crate) fn field<T: Codec>(table: &dyn TableLike, name: &str, base: Option<T>
 }
 
 impl Codec for String {
+    fn schema(_: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::primitive("string")
+    }
     fn encode(&self) -> Value {
         Value::from(self.clone())
     }
@@ -47,6 +58,9 @@ impl Codec for String {
 }
 
 impl Codec for bool {
+    fn schema(_: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::primitive("boolean")
+    }
     fn encode(&self) -> Value {
         Value::from(*self)
     }
@@ -57,6 +71,9 @@ impl Codec for bool {
 }
 
 impl Codec for u32 {
+    fn schema(_: &mut super::schema::Schema) -> serde_json::Value {
+        serde_json::json!({"type":"integer","minimum":0,"maximum":u32::MAX})
+    }
     fn encode(&self) -> Value {
         Value::from(i64::from(*self))
     }
@@ -71,6 +88,7 @@ impl Codec for u32 {
 macro_rules! signed_integer {
     ($($type:ty),+) => {$(
         impl Codec for $type {
+            fn schema(_: &mut super::schema::Schema) -> serde_json::Value { serde_json::json!({"type":"integer","minimum":<$type>::MIN,"maximum":<$type>::MAX}) }
             fn encode(&self) -> Value {
                 Value::from(i64::try_from(*self).expect("native signed integer representation"))
             }
@@ -86,6 +104,12 @@ macro_rules! signed_integer {
 signed_integer!(i8, i16, i32, isize, u8);
 
 impl Codec for usize {
+    fn schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::with(
+            ctx.reference::<crate::data::ExactInteger>(),
+            serde_json::json!({"if":{"type":"integer"},"then":{"minimum":0}}),
+        )
+    }
     fn encode(&self) -> Value {
         crate::data::ExactInteger::from(*self).encode()
     }
@@ -98,6 +122,9 @@ impl Codec for usize {
 }
 
 impl Codec for f64 {
+    fn schema(_: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::primitive("number")
+    }
     fn encode(&self) -> Value {
         Value::from(*self)
     }
@@ -122,6 +149,9 @@ impl Codec for f64 {
 }
 
 impl Codec for f32 {
+    fn schema(_: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::primitive("number")
+    }
     fn encode(&self) -> Value {
         f64::from(*self).encode()
     }
@@ -140,6 +170,12 @@ impl Codec for f32 {
 }
 
 impl<T: Codec> Codec for Option<T> {
+    fn schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::any_of([super::schema::literal(false), ctx.reference::<T>()])
+    }
+    fn schema_with_default(ctx: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::any_of([super::schema::literal(false), T::schema_with_default(ctx)])
+    }
     fn encode(&self) -> Value {
         self.as_ref()
             .map_or_else(|| Value::from(false), Codec::encode)
@@ -155,6 +191,9 @@ impl<T: Codec> Codec for Option<T> {
 }
 
 impl<T: Codec> Codec for Vec<T> {
+    fn schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
+        super::schema::array(ctx.reference::<T>())
+    }
     fn encode(&self) -> Value {
         Value::Array(self.iter().map(Codec::encode).collect())
     }
@@ -227,6 +266,20 @@ macro_rules! encode_field {
 macro_rules! record {
     ($type:ty { $($key:ident => $getter:ident [$mode:ident]),+ $(,)? }) => {
         impl Codec for $type {
+            fn schema(ctx:&mut $crate::recipe::schema::Schema) -> serde_json::Value {
+                let required=[$((stringify!($key),$crate::recipe::codec::record_required!($mode)),)+]
+                    .into_iter().filter_map(|(key,required)|required.then_some(key)).collect::<Vec<_>>();
+                $crate::recipe::schema::object([$((
+                    stringify!($key), $crate::recipe::codec::schema_getter!(ctx,Self::$getter,$mode),
+                ),)+],&required)
+            }
+            fn schema_with_default(ctx:&mut $crate::recipe::schema::Schema) -> serde_json::Value {
+                ctx.named(&format!("Inherited<{}>",std::any::type_name::<Self>()),|ctx|{
+                    $crate::recipe::schema::object([$((
+                        stringify!($key),$crate::recipe::codec::inherited_getter!(ctx,Self::$getter,$mode),
+                    ),)+],&[])
+                })
+            }
             fn encode(&self) -> Value {
                 let mut record=InlineTable::new();
                 $(record.insert(stringify!($key), encode_field!(self,$getter,$mode));)+
@@ -244,6 +297,9 @@ macro_rules! record {
 macro_rules! choice {
     ($type:ty { $($variant:ident => $name:literal),+ $(,)? }) => {
         impl Codec for $type {
+            fn schema(_: &mut $crate::recipe::schema::Schema) -> serde_json::Value {
+                $crate::recipe::schema::choices(&[$($name),+])
+            }
             fn encode(&self)->Value {
                 Value::from(match self {$(Self::$variant=>$name,)+})
             }
@@ -258,7 +314,45 @@ macro_rules! choice {
     };
 }
 
-pub(crate) use {choice, default_field, encode_field, record, retained};
+macro_rules! schema_getter {
+    ($ctx:expr,$getter:path,borrow) => {
+        $crate::recipe::schema::borrowed($ctx, $getter)
+    };
+    ($ctx:expr,$getter:path,optional) => {
+        $crate::recipe::schema::optional_borrowed($ctx, $getter)
+    };
+    ($ctx:expr,$getter:path,$mode:ident) => {
+        $crate::recipe::schema::getter($ctx, $getter)
+    };
+}
+
+macro_rules! record_required {
+    (optional) => {
+        false
+    };
+    (optional_copy) => {
+        false
+    };
+    ($mode:ident) => {
+        true
+    };
+}
+
+macro_rules! inherited_getter {
+    ($ctx:expr,$getter:path,borrow) => {
+        $crate::recipe::schema::inherited_borrowed($ctx, $getter)
+    };
+    ($ctx:expr,$getter:path,optional) => {
+        $crate::recipe::schema::inherited_optional($ctx, $getter)
+    };
+    ($ctx:expr,$getter:path,$mode:ident) => {
+        $crate::recipe::schema::inherited_getter($ctx, $getter)
+    };
+}
+pub(crate) use {
+    choice, default_field, encode_field, inherited_getter, record, record_required, retained,
+    schema_getter,
+};
 
 pub(crate) fn array<T: Codec>(values: &[T]) -> Value {
     Value::Array(values.iter().map(Codec::encode).collect::<Array>())

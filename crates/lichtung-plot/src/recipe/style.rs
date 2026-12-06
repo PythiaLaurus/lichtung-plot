@@ -7,7 +7,7 @@ use toml_edit::{InlineTable, Item, TableLike, Value};
 use crate::{operation::OperationOptions, Result, Text, Theme};
 
 use super::{
-    codec::{field, invalid, table, Codec},
+    codec::{field, invalid, Codec},
     Recipe,
 };
 
@@ -69,8 +69,18 @@ pub(crate) fn capture_text(text: &Text) -> Value {
     text.appearance_only().encode()
 }
 
+const STYLE_TEXT_FIELDS: &[super::schema::Field] = &[
+    super::schema::optional::<crate::theme::TextTheme>("style"),
+    super::schema::optional::<crate::text::TextLayout>("layout"),
+];
+pub(crate) fn text_schema(ctx: &mut super::schema::Schema) -> serde_json::Value {
+    ctx.named("TextStyle", |ctx| {
+        super::schema::record(ctx, STYLE_TEXT_FIELDS)
+    })
+}
+
 pub(crate) fn read_text(item: &Item) -> Result<Text> {
-    table(item, &["style", "layout"])?;
+    super::schema::record_fields(item, STYLE_TEXT_FIELDS)?;
     Text::decode(item, None)
 }
 

@@ -16,6 +16,8 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{
     capture_content, read_content, read_placement, SupplyContent, SupplyPlacement, CONTENT_FIELDS,
 };
@@ -67,6 +69,28 @@ impl BaseBlueprint {
     }
 }
 
+const STEP_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<bool>("expand_canvas"),
+    grammar::custom("placements", true, |ctx| {
+        grammar::array(super::placement_schema(ctx))
+    }),
+];
+const COMPOSITION_FIELDS: &[grammar::Field] = &[
+    grammar::optional::<bool>("expand_canvas"),
+    grammar::custom(
+        "steps",
+        false,
+        |ctx| serde_json::json!({"type":"array","minItems":1,"items":grammar::record(ctx,STEP_FIELDS)}),
+    ),
+];
+
+pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::with(
+        grammar::record(ctx, COMPOSITION_FIELDS),
+        grammar::at_most_one(&["expand_canvas", "steps"]),
+    )
+}
+
 pub(crate) struct StepBlueprint {
     items: Vec<SupplyPlacement>,
     options: ComposeOptions,
@@ -100,7 +124,7 @@ impl StepBlueprint {
     ) -> Result<Vec<Self>> {
         let configuration = fields
             .get("composition")
-            .map(|item| table(item, &["expand_canvas", "steps"]))
+            .map(|item| grammar::record_fields(item, COMPOSITION_FIELDS))
             .transpose()?;
         let placements = fields.get("placements");
         let step_list = configuration.and_then(|fields| fields.get("steps"));
@@ -120,7 +144,7 @@ impl StepBlueprint {
             let steps = array_items(list)?
                 .enumerate()
                 .map(|(index, item)| {
-                    let fields = table(item, &["expand_canvas", "placements"])?;
+                    let fields = grammar::record_fields(item, STEP_FIELDS)?;
                     let items = fields.get("placements").ok_or_else(|| {
                         invalid("composition step requires an ordered placement list")
                     })?;

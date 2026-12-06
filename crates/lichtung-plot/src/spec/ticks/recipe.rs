@@ -7,12 +7,21 @@ use crate::{
     Result,
 };
 
+use crate::recipe::schema::{self as grammar, Schema};
+
 use super::{IntervalBinding, Primary, TickGeneration, TickRequirement, TickSingleton, TickSpace};
 
 choice!(TickSpace {Data=>"data",Scale=>"scale"});
 choice!(TickRequirement {Fixed=>"fixed",Preferred=>"preferred"});
 
 impl Codec for TickSingleton {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::any_of([
+            grammar::choices(&["lower", "midpoint", "upper"]),
+            ctx.reference::<f64>(),
+        ])
+    }
+
     fn encode(&self) -> Value {
         match self {
             Self::Lower => Value::from("lower"),
@@ -31,7 +40,64 @@ impl Codec for TickSingleton {
     }
 }
 
+const TICK_AUTOMATIC: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("automatic")),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+const TICK_ADDITIVE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("additive")),
+    grammar::mandatory::<f64>("step"),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+const TICK_LOG10_DECADES: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("log10_decades")),
+    grammar::mandatory::<u32>("decades"),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+const TICK_INTERVAL: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("interval")),
+    grammar::mandatory::<f64>("step"),
+    grammar::optional::<f64>("origin"),
+    grammar::mandatory::<TickSpace>("space"),
+    grammar::optional::<TickRequirement>("requirement"),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+const TICK_TARGET: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("target")),
+    grammar::mandatory::<usize>("count"),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+const TICK_EXACT_COUNT: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("exact_count")),
+    grammar::mandatory::<usize>("count"),
+    grammar::mandatory::<TickSpace>("space"),
+    grammar::optional::<TickSingleton>("singleton"),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+const TICK_MULTIPLICATIVE: &[grammar::Field] = &[
+    grammar::custom("kind", true, |_| grammar::literal("multiplicative")),
+    grammar::mandatory::<f64>("anchor"),
+    grammar::mandatory::<f64>("ratio"),
+    grammar::optional::<TickRequirement>("requirement"),
+    grammar::optional::<Option<usize>>("maximum"),
+];
+
 impl TickGeneration {
+    pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
+        ctx.named("TickGeneration", |ctx| {
+            grammar::one_of([
+                grammar::literal("automatic"),
+                grammar::record(ctx, TICK_AUTOMATIC),
+                grammar::record(ctx, TICK_ADDITIVE),
+                grammar::record(ctx, TICK_LOG10_DECADES),
+                grammar::record(ctx, TICK_INTERVAL),
+                grammar::record(ctx, TICK_TARGET),
+                grammar::record(ctx, TICK_EXACT_COUNT),
+                grammar::record(ctx, TICK_MULTIPLICATIVE),
+            ])
+        })
+    }
+
     pub(crate) fn recipe_value(&self) -> Result<Value> {
         let mut fields = InlineTable::new();
         let kind = match &self.primary {
@@ -128,22 +194,19 @@ impl TickGeneration {
         )?;
         let value = match field::<String>(fields, "kind", None)?.as_str() {
             "automatic" => {
-                table(item, &["kind", "maximum"])?;
+                grammar::record_fields(item, TICK_AUTOMATIC)?;
                 Self::automatic()
             }
             "additive" => {
-                table(item, &["kind", "step", "maximum"])?;
+                grammar::record_fields(item, TICK_ADDITIVE)?;
                 Self::additive(field(fields, "step", None)?)?
             }
             "log10_decades" => {
-                table(item, &["kind", "decades", "maximum"])?;
+                grammar::record_fields(item, TICK_LOG10_DECADES)?;
                 Self::log10_decades(field(fields, "decades", None)?)?
             }
             "interval" => {
-                table(
-                    item,
-                    &["kind", "step", "origin", "space", "requirement", "maximum"],
-                )?;
+                grammar::record_fields(item, TICK_INTERVAL)?;
                 Self::interval(
                     field(fields, "step", None)?,
                     field(fields, "origin", Some(0.0))?,
@@ -152,16 +215,16 @@ impl TickGeneration {
                 )?
             }
             "target" => {
-                table(item, &["kind", "count", "maximum"])?;
+                grammar::record_fields(item, TICK_TARGET)?;
                 Self::target(field(fields, "count", None)?)?
             }
             "exact_count" => {
-                table(item, &["kind", "count", "space", "singleton", "maximum"])?;
+                grammar::record_fields(item, TICK_EXACT_COUNT)?;
                 Self::exact_count(field(fields, "count", None)?, field(fields, "space", None)?)
                     .singleton(field(fields, "singleton", Some(TickSingleton::Lower))?)?
             }
             "multiplicative" => {
-                table(item, &["kind", "anchor", "ratio", "requirement", "maximum"])?;
+                grammar::record_fields(item, TICK_MULTIPLICATIVE)?;
                 Self::multiplicative(
                     field(fields, "anchor", None)?,
                     field(fields, "ratio", None)?,

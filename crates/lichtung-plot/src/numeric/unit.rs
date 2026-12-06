@@ -138,6 +138,9 @@ impl NumericExplanation {
 }
 
 impl crate::recipe::codec::Codec for NumericExplanation {
+    fn schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+        ctx.reference::<Text>()
+    }
     fn encode(&self) -> toml_edit::Value {
         self.0.encode()
     }
