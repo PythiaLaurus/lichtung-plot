@@ -21,7 +21,26 @@ use super::{
 
 impl Codec for AxisRef {
     fn schema(_: &mut Schema) -> serde_json::Value {
-        grammar::choices(&["x", "y"])
+        grammar::any_of([
+            grammar::choices(&["x", "y"]),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["side"],
+                "properties": {
+                    "side": { "type": "string", "enum": ["bottom", "left", "top", "right"] },
+                    "index": { "type": "integer", "minimum": 0 }
+                }
+            }),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["floating"],
+                "properties": {
+                    "floating": { "type": "string", "minLength": 1 }
+                }
+            }),
+        ])
     }
     fn encode(&self) -> Value {
         match self {
@@ -41,11 +60,44 @@ impl Codec for AxisRef {
         }
     }
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
-        match item.as_str() {
-            Some("x") => Ok(Self::X),
-            Some("y") => Ok(Self::Y),
-            _ => Err(invalid("expected axis 'x' or 'y'")),
+        if let Some(s) = item.as_str() {
+            return match s {
+                "x" => Ok(Self::X),
+                "y" => Ok(Self::Y),
+                _ => Err(invalid("expected axis 'x' or 'y'")),
+            };
         }
+        let tbl = item
+            .as_table_like()
+            .ok_or_else(|| invalid("expected axis 'x', 'y', { side, index }, or { floating }"))?;
+        if tbl.contains_key("floating") {
+            let fields = table(item, &["floating"])?;
+            let name: String = field(fields, "floating", None)?;
+            if name.is_empty() {
+                return Err(invalid("floating axis name must be nonempty"));
+            }
+            return Ok(Self::Floating(name));
+        }
+        if tbl.contains_key("side") {
+            let fields = table(item, &["side", "index"])?;
+            let side_str: String = field(fields, "side", None)?;
+            let side = match side_str.as_str() {
+                "bottom" => crate::coordinates::AxisSide::Bottom,
+                "left" => crate::coordinates::AxisSide::Left,
+                "top" => crate::coordinates::AxisSide::Top,
+                "right" => crate::coordinates::AxisSide::Right,
+                other => {
+                    return Err(invalid(format!(
+                        "unknown secondary axis side {other:?}; expected bottom, left, top, or right"
+                    )));
+                }
+            };
+            let index: usize = field(fields, "index", Some(0))?;
+            return Ok(Self::Secondary { side, index });
+        }
+        Err(invalid(
+            "expected axis 'x', 'y', { side, index }, or { floating }",
+        ))
     }
 }
 choice!(MarginalRegion {Joint=>"joint",Top=>"top",Right=>"right"});

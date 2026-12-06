@@ -1136,9 +1136,48 @@
       "type": "array"
     },
     "AxisRef": {
-      "enum": [
-        "x",
-        "y"
+      "anyOf": [
+        {
+          "enum": [
+            "x",
+            "y"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "index": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "side": {
+              "enum": [
+                "bottom",
+                "left",
+                "top",
+                "right"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "side"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "floating": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "floating"
+          ],
+          "type": "object"
+        }
       ]
     },
     "BarPointLayerDeclarations": {
