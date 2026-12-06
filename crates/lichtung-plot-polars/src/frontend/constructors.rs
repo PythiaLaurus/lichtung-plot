@@ -57,9 +57,9 @@ macro_rules! records {
         }
     };
 }
-records!(Regression, new, from_data, coordinates,
+records!(Regression, new, from_data, bind_xy_coords,
     (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric), (), Plot::regression(x, y));
-records!(Marginal, new, from_data, coordinates,
+records!(Marginal, new, from_data, bind_xy_coords,
     (x: NumericInput => bind_numeric, y: NumericInput => bind_numeric), (), Plot::marginal(x, y));
 records!(Histogram, new, from_data, samples_input,
     (samples: NumericInput => bind_numeric), (), Plot::histogram(HistogramInput::samples(samples)));
@@ -71,7 +71,7 @@ records!(PointInterval, new, from_data, estimates_input,
     (category: CategoryInput => bind_category, estimate: NumericInput => bind_numeric,
         lower: NumericInput => bind_numeric, upper: NumericInput => bind_numeric), (),
     Plot::point_interval(category, estimate, Bounds::new(lower, upper)));
-records!(Trajectory, new, from_data, coordinates,
+records!(Trajectory, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));
 records!(Trajectory, new_numeric_x, from_data_numeric_x, numeric_coordinates,
@@ -80,7 +80,7 @@ records!(Trajectory, new_numeric_x, from_data_numeric_x, numeric_coordinates,
 records!(Trajectory, new_categorical_x, from_data_categorical_x, category_coordinates,
     (x: CategoryInput => bind_category, y: NumericInput => bind_numeric, group: CategoryInput => bind_category), (),
     Plot::trajectory(x, y, group));
-records!(LinePath, new, from_data, coordinates,
+records!(LinePath, new, from_data, bind_xy_coords,
     (x: AxisInput => bind_axis, y: AxisInput => bind_axis), (),
     Plot::line_path(x, y));
 records!(LinePath, grouped, grouped_from_data, grouped_coordinates,

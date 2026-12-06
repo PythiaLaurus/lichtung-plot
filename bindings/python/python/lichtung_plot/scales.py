@@ -3,6 +3,7 @@
 from __future__ import annotations as _annotations
 
 from dataclasses import dataclass as _dataclass
+from enum import Enum as _Enum
 from typing import TYPE_CHECKING as _TYPE_CHECKING, Literal as _Literal, cast as _cast, TypeVar as _TypeVar
 
 from .data import _UNSET, Bounds as _Bounds, KeyColumns as _KeyColumns, RawKey as _RawKey
@@ -16,8 +17,29 @@ from ._native import (
     ContinuousColorScale,
     DivergingGradient,
     QualitativePalette,
+    ScaleRef,
     SequentialGradient,
+    SizeScale,
+    WidthScale,
 )
+
+
+class ScaleChannel(_Enum):
+    """Active aesthetic mapping channels for ``ScaleRef`` and ``scale_group``."""
+
+    COLOR = "color"
+    POINT_COLOR = "point_color"
+    LINE_COLOR = "line_color"
+    FILL_COLOR = "fill_color"
+    EDGE_COLOR = "edge_color"
+    TEXT_COLOR = "text_color"
+    SIZE = "size"
+    POINT_SIZE = "point_size"
+    WIDTH = "width"
+    LINE_WIDTH = "line_width"
+    POINT_ALPHA = "point_alpha"
+    LINE_ALPHA = "line_alpha"
+    FILL_ALPHA = "fill_alpha"
 
 if _TYPE_CHECKING:
     from ._owners import (
@@ -136,5 +158,9 @@ __all__ = [
     "ContinuousColorScale",
     "DivergingGradient",
     "QualitativePalette",
+    "ScaleChannel",
+    "ScaleRef",
     "SequentialGradient",
+    "SizeScale",
+    "WidthScale",
 ]

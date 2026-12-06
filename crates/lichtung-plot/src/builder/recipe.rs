@@ -329,6 +329,14 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("markers_visible"),
     grammar::optional::<Option<f64>>("coefficient_reference_line"),
     grammar::custom("aspect", false, |_| crate::coordinates::Aspect::schema()),
+    grammar::custom("secondary_axes", false, |ctx| {
+        grammar::array(crate::coordinates::SecondaryAxis::schema(ctx))
+    }),
+    grammar::custom(
+        "coordinates",
+        false,
+        crate::coordinates::Coordinates::schema,
+    ),
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
     grammar::custom("axes", false, axes_schema),
@@ -504,6 +512,32 @@ impl Blueprint {
             .map(crate::coordinates::Aspect::from_recipe_item)
             .transpose()?
             .unwrap_or(crate::coordinates::Aspect::Auto);
+        let secondary_axes = if let Some(item) = fields.get("secondary_axes") {
+            let mut list = Vec::new();
+            if let Some(arr) = item.as_array() {
+                for entry in arr {
+                    list.push(crate::coordinates::SecondaryAxis::from_recipe_item(
+                        &Item::Value(entry.clone()),
+                    )?);
+                }
+            } else if let Some(aot) = item.as_array_of_tables() {
+                for tbl in aot {
+                    list.push(crate::coordinates::SecondaryAxis::from_recipe_item(
+                        &Item::Table(tbl.clone()),
+                    )?);
+                }
+            } else {
+                return Err(invalid("secondary_axes must be an array of axis tables"));
+            }
+            list
+        } else {
+            Vec::new()
+        };
+        let coordinates = fields
+            .get("coordinates")
+            .map(crate::coordinates::Coordinates::from_recipe_item)
+            .transpose()?
+            .unwrap_or_else(crate::coordinates::Coordinates::cartesian);
         let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
             read_labels(
                 item,
@@ -644,6 +678,8 @@ impl Blueprint {
                 payload.cell_value_format = cell_value_format;
                 payload.alpha_label_formats = alpha_label_formats;
                 payload.axes = axes;
+                payload.secondary_axes = secondary_axes;
+                payload.coordinates = coordinates;
                 payload.line_band = band
                     .map(|(lower, upper)| {
                         Ok::<_, crate::Error>(crate::spec::Bounds::new(
@@ -1503,6 +1539,25 @@ impl PlotDescription {
         }
         if payload.aspect != crate::coordinates::Aspect::Auto {
             fields.insert("aspect", payload.aspect.recipe_value());
+        }
+        if !payload.secondary_axes.is_empty() {
+            let mut arr = toml_edit::Array::new();
+            for (idx, sec) in payload.secondary_axes.iter().enumerate() {
+                arr.push(
+                    sec.recipe_value()
+                        .map_err(|err| err.with_prefix(&format!("secondary_axes[{idx}]")))?,
+                );
+            }
+            fields.insert("secondary_axes", Value::from(arr));
+        }
+        if !payload.coordinates.is_cartesian() {
+            fields.insert(
+                "coordinates",
+                payload
+                    .coordinates
+                    .recipe_value()
+                    .map_err(|err| err.with_prefix("coordinates"))?,
+            );
         }
         if payload.labels != crate::formatting::Labels::default() {
             fields.insert("labels", encode_labels(&payload.labels, context, path)?);

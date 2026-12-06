@@ -184,10 +184,11 @@ def test_range_group_rejects_incompatible_members_at_preflight() -> None:
         page = base.copy().panel(0, 1, incompatible)
         with pytest.raises(DataError, match=reason):
             page.range_group("x", ["reference", (0, 1)]).preflight()
-    with pytest.raises(DataError, match="horizontal axis"):
-        base.range_group("y", ["reference"])
-    with pytest.raises(ValueError, match="share domains"):
-        base.range_group("x", ["reference"], mode="ticks")
+    # y-axis range groups and mode='ticks' are active in 0.4.0; invalid modes/axes still fail.
+    base.copy().panel(0, 1, plot.copy()).range_group("y", ["reference", (0, 1)]).preflight()
+    base.copy().panel(0, 1, plot.copy()).range_group("x", ["reference", (0, 1)], mode="ticks").preflight()
+    with pytest.raises(ValueError, match="mode"):
+        base.range_group("x", ["reference"], mode="invalid")
     with pytest.raises(DataError, match="unconfigured panel"):
         base.copy().reserve(0, 1, min_width=10, min_height=10).range_group(
             "x", [(0, 0), (0, 1)]

@@ -499,8 +499,8 @@ impl<'a> TimeTickContext<'a> {
 
     /// Target coordinate axis.
     #[must_use]
-    pub const fn axis(&self) -> AxisRef {
-        self.axis
+    pub fn axis(&self) -> AxisRef {
+        self.axis.clone()
     }
 
     /// Native panel ownership context.
@@ -1223,9 +1223,11 @@ impl PreparedTemporalAxis {
         policy: Option<&TimeTicks>,
         max_ticks_hint: usize,
     ) -> Result<Vec<crate::layout::AxisTick>> {
-        let axis_name = match axis_ref {
+        let axis_name = match &axis_ref {
             AxisRef::X => "x-axis",
             AxisRef::Y => "y-axis",
+            AxisRef::Secondary { .. } => "secondary-axis",
+            AxisRef::Floating(_) => "floating-axis",
         };
         let (lo, hi) = self.effective_bounds(assigned_extent);
         let zone = self.effective_zone(policy);

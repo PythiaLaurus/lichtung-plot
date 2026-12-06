@@ -309,6 +309,106 @@ pub(crate) fn scale_functions(
     Ok((native, roots))
 }
 
+pub(crate) fn unit_transform_functions(
+    py: Python<'_>,
+    forward: &Bound<'_, PyAny>,
+    inverse: &Bound<'_, PyAny>,
+) -> PyResult<(core::coordinates::UnitTransform, CallbackRoots)> {
+    let (fwd_target, mut roots) = gc::holder(py, forward)?;
+    let (inv_target, inv_roots) = gc::holder(py, inverse)?;
+    roots
+        .try_reserve(inv_roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    roots.extend(inv_roots);
+    let native = core::coordinates::UnitTransform::function(
+        move |value| {
+            invoke(
+                &fwd_target,
+                CallbackKind::Scale,
+                CallbackSite::scale("secondary forward"),
+                |_py, callable| {
+                    let result = callable.call1((value,))?;
+                    crate::input::numeric_argument::<f64>(&result)
+                },
+            )
+        },
+        move |value| {
+            invoke(
+                &inv_target,
+                CallbackKind::Scale,
+                CallbackSite::scale("secondary inverse"),
+                |_py, callable| {
+                    let result = callable.call1((value,))?;
+                    crate::input::numeric_argument::<f64>(&result)
+                },
+            )
+        },
+    );
+    Ok((native, roots))
+}
+
+pub(crate) fn curvilinear_functions(
+    py: Python<'_>,
+    domain: core::coordinates::Domain2D,
+    forward: &Bound<'_, PyAny>,
+    inverse: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(core::coordinates::Coordinates, CallbackRoots)> {
+    let (fwd_target, mut roots) = gc::holder(py, forward)?;
+    let fwd = move |[u, v]: [f64; 2]| {
+        invoke(
+            &fwd_target,
+            CallbackKind::Coordinate,
+            CallbackSite::coordinate("forward"),
+            |_py, callable| {
+                let res = callable.call1((u, v))?;
+                let (x, y): (f64, f64) = res.extract()?;
+                Ok([x, y])
+            },
+        )
+    };
+    let coords = if let Some(inv_obj) = inverse {
+        let (inv_target, inv_roots) = gc::holder(py, inv_obj)?;
+        roots
+            .try_reserve(inv_roots.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        roots.extend(inv_roots);
+        core::coordinates::Coordinates::curvilinear(domain, fwd, move |[x, y]: [f64; 2]| {
+            invoke(
+                &inv_target,
+                CallbackKind::Coordinate,
+                CallbackSite::coordinate("inverse"),
+                |_py, callable| {
+                    let res = callable.call1((x, y))?;
+                    if res.is_none() {
+                        return Ok(core::coordinates::Inverse2D::None);
+                    }
+                    if let Ok(inv) =
+                        res.extract::<PyRef<'_, crate::values::numeric::coords::PyInverse2D>>()
+                    {
+                        return Ok(inv.native.clone());
+                    }
+                    if let Ok((u, v)) = res.extract::<(f64, f64)>() {
+                        return Ok(core::coordinates::Inverse2D::Unique([u, v]));
+                    }
+                    if let Ok(pts) = res.extract::<Vec<(f64, f64)>>() {
+                        return Ok(core::coordinates::Inverse2D::many(
+                            pts.into_iter().map(|(u, v)| [u, v]).collect(),
+                        ));
+                    }
+                    Err(PyTypeError::new_err(
+                        "coordinate inverse must return Inverse2D, (u, v), list[(u, v)], or None",
+                    ))
+                },
+            )
+        })
+        .map_err(crate::native_error)?
+    } else {
+        core::coordinates::Coordinates::curvilinear_forward_only(domain, fwd)
+            .map_err(crate::native_error)?
+    };
+    Ok((coords, roots))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
     context::register(module)

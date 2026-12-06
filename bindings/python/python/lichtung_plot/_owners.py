@@ -28,9 +28,10 @@ from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
 from .style import OpaqueColor
-from .scales import Alpha, AlphaValues
+from .scales import Alpha, AlphaValues, ScaleChannel
 from ._native import (
     AxisInterval,
+    AxisRef,
     AxisScale,
     CategoricalColorScale,
     Color,
@@ -38,6 +39,8 @@ from ._native import (
     ColumnsSelector,
     ConfidenceInterval,
     ContinuousColorScale,
+    Coordinates,
+    Inverse2D,
     HistogramGeometry,
     BoxSummary,
     RaincloudGeometry,
@@ -54,7 +57,10 @@ from ._native import (
     NumericFormat,
     Output,
     PercentileInterval,
+    ScaleRef,
+    SecondaryAxis,
     SignificanceMarkStyle,
+    SizeScale,
     StandardDeviation,
     StandardError,
     Text,
@@ -64,6 +70,7 @@ from ._native import (
     Theme,
     TickGeneration,
     TimeTicks,
+    WidthScale,
 )
 
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
@@ -281,35 +288,76 @@ class Plot(_Handle):
     @overload
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: _FixedNumericTarget,
-        variable: None = None,
+        variable: None = None, owner: None = None,
     ) -> _P: ...
 
     @overload
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: Literal["matrix_tick"],
-        variable: RawKey,
+        variable: RawKey, owner: None = None,
+    ) -> _P: ...
+
+    @overload
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *,
+        target: Literal["secondary_tick", "secondary_minor_tick"],
+        owner: AxisRef, variable: None = None,
+    ) -> _P: ...
+
+    @overload
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *,
+        target: Literal["floating_tick", "floating_minor_tick"],
+        owner: str | AxisRef, variable: None = None,
+    ) -> _P: ...
+
+    @overload
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *,
+        target: Literal["color_label"],
+        owner: ScaleRef, variable: None = None,
     ) -> _P: ...
 
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: NumericTarget,
-        variable: RawKey | None = None,
+        variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | None = None,
     ) -> _P:
         """Replace one actual numeric presentation policy; None restores its default."""
-        self._owner.numeric_format(format, target=target, variable=variable)
+        self._owner.numeric_format(format, target=target, variable=variable, owner=owner)
         return self
 
     @overload
     def get_numeric_format(self, *, target: _FixedNumericTarget,
-                           variable: None = None) -> NumericFormat | None: ...
+                           variable: None = None, owner: None = None) -> NumericFormat | None: ...
 
     @overload
     def get_numeric_format(self, *, target: Literal["matrix_tick"],
-                           variable: RawKey) -> NumericFormat | None: ...
+                           variable: RawKey, owner: None = None) -> NumericFormat | None: ...
 
-    def get_numeric_format(self, *, target: NumericTarget,
-                           variable: RawKey | None = None) -> NumericFormat | None:
+    @overload
+    def get_numeric_format(
+        self, *, target: Literal["secondary_tick", "secondary_minor_tick"],
+        owner: AxisRef, variable: None = None,
+    ) -> NumericFormat | None: ...
+
+    @overload
+    def get_numeric_format(
+        self, *, target: Literal["floating_tick", "floating_minor_tick"],
+        owner: str | AxisRef, variable: None = None,
+    ) -> NumericFormat | None: ...
+
+    @overload
+    def get_numeric_format(
+        self, *, target: Literal["color_label"],
+        owner: ScaleRef, variable: None = None,
+    ) -> NumericFormat | None: ...
+
+    def get_numeric_format(
+        self, *, target: NumericTarget,
+        variable: RawKey | None = None, owner: AxisRef | ScaleRef | str | None = None,
+    ) -> NumericFormat | None:
         """Read the actual authored override without preparing the plot."""
-        return self._owner.get_numeric_format(target=target, variable=variable)
+        return self._owner.get_numeric_format(target=target, variable=variable, owner=owner)
 
     def elements(self, *, slot: LayerSlot | int | None = None, panel: PanelPath | None = None) -> tuple[_native.ElementRef, ...]:
         return self._owner.elements(slot=slot, panel=panel)
@@ -417,6 +465,83 @@ class Plot(_Handle):
     def aspect(self: _P, aspect: Literal["auto", "equal"] | float) -> _P:
         self._owner.aspect(aspect)
         return self
+
+    def secondary_axis(self: _P, axis: SecondaryAxis) -> _P:
+        self._owner.secondary_axis(axis)
+        return self
+
+    def get_secondary_axis(self, axis: AxisRef) -> SecondaryAxis | None:
+        return self._owner.get_secondary_axis(axis)
+
+    def secondary_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
+        self._owner.numeric_format(format, target="secondary_tick", owner=axis)
+        return self
+
+    def secondary_minor_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
+        self._owner.numeric_format(format, target="secondary_minor_tick", owner=axis)
+        return self
+
+    def coordinates(self: _P, coords: Coordinates) -> _P:
+        self._owner.coordinates(coords)
+        return self
+
+    def get_coordinates(self) -> Coordinates:
+        return self._owner.get_coordinates()
+
+    def coordinate_grid(
+        self: _P,
+        coords: Coordinates,
+        *,
+        name: str | None = None,
+        frame: Literal["panel", "domain"] | None = None,
+        u_count: int = 5,
+        v_count: int = 5,
+        color: Color | None = None,
+        width: float | None = None,
+        visible: bool = True,
+    ) -> _P:
+        self._owner.coordinate_grid(coords, name, frame, u_count, v_count, color, width, visible)
+        return self
+
+    def floating_axis(
+        self: _P,
+        *,
+        fixed: Literal["x", "y"],
+        at: float,
+        name: str | None = None,
+        grid: str | None = None,
+        extent: tuple[float, float] | None = None,
+        label: str | None = None,
+        format: NumericFormat | None = None,
+        visible: bool = True,
+    ) -> _P:
+        self._owner.floating_axis(fixed, at, name, grid, extent, label, format, visible)
+        return self
+
+    def floating_tick_format(self: _P, name: str | AxisRef, format: NumericFormat | None) -> _P:
+        self._owner.numeric_format(format, target="floating_tick", owner=name)
+        return self
+
+    def floating_minor_tick_format(
+        self: _P, name: str | AxisRef, format: NumericFormat | None,
+    ) -> _P:
+        self._owner.numeric_format(format, target="floating_minor_tick", owner=name)
+        return self
+
+    def unproject_coordinates(self, x: float, y: float) -> Inverse2D:
+        return self._owner.unproject_coordinates(x, y)
+
+    def scale_group(
+        self: _P,
+        members: Sequence[ScaleRef],
+        *,
+        mode: Literal["full", "domain"] = "full",
+    ) -> _P:
+        self._owner.scale_group(list(members), mode)
+        return self
+
+    def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
+        return self._owner.get_scale(reference)
 
     @overload
     def size(
@@ -1591,11 +1716,53 @@ class _PairwiseSignificance(_Handle):
 
 class Scatter(
     _NumericX, _NumericY, _Hue, _Facet, _Guides, _Annotations, _Outline,
-    _CategoricalScale, _PointAlpha, Plot,
+    _CategoricalScale, _ContinuousColor, _PointAlpha, Plot,
 ):
     """Numeric Scatter with exact native capabilities."""
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def point_size(
+        self,
+        values: Sequence[float | None],
+        scale: SizeScale | None = None,
+        *,
+        name: str = "Size",
+    ) -> Scatter:
+        self._owner.point_size(values, scale, name)
+        return self
+
+    def point_size_legend(self, visible: bool) -> Scatter:
+        self._owner.point_size_legend(visible)
+        return self
+
+    def point_size_label(self, label: str) -> Scatter:
+        self._owner.point_size_label(label)
+        return self
+
+    def point_size_label_format(self, format: NumericFormat | None) -> Scatter:
+        self._owner.numeric_format(format, target="point_size_label")
+        return self
+
+    def point_color(
+        self,
+        fixed: Color | None = None,
+        *,
+        numeric: Sequence[float | None] | None = None,
+        categories: Sequence[str | None] | None = None,
+        colors: Sequence[Color] | None = None,
+        unit: str | None = None,
+        name: str = "Color",
+    ) -> Scatter:
+        self._owner.point_color(
+            fixed,
+            numeric,
+            categories,
+            list(colors) if colors is not None else None,
+            unit,
+            name,
+        )
+        return self
 
 
 class Histogram(
@@ -1703,6 +1870,28 @@ class Line(
         upper: _NumericInput | _NumericRectangle,
     ) -> Line:
         self._owner.line_band(lower, upper)
+        return self
+
+    def line_width(
+        self,
+        values: Sequence[float | None],
+        scale: WidthScale | None = None,
+        *,
+        name: str = "Width",
+    ) -> Line:
+        self._owner.line_width(values, scale, name)
+        return self
+
+    def line_width_legend(self, visible: bool) -> Line:
+        self._owner.line_width_legend(visible)
+        return self
+
+    def line_width_label(self, label: str) -> Line:
+        self._owner.line_width_label(label)
+        return self
+
+    def line_width_label_format(self, format: NumericFormat | None) -> Line:
+        self._owner.numeric_format(format, target="line_width_label")
         return self
 
     @overload
@@ -2104,6 +2293,15 @@ def scatter(
 ) -> Scatter: ...
 
 
+@overload
+def scatter(
+    *,
+    points: Sequence[object],
+    unpack: Callable[[Any], tuple[float, float]],
+    hue: _CategoryInput | None = None,
+) -> Scatter: ...
+
+
 def scatter(
     data: _DataSource | None = None,
     *,
@@ -2111,11 +2309,25 @@ def scatter(
     y: _NumericInput | _NumericRectangle = cast(
         "_NumericInput | _NumericRectangle", _UNSET
     ),
+    points: Sequence[object] | None = None,
+    unpack: Callable[[Any], tuple[float, float]] | None = None,
     hue: _CategoryInput | None = None,
     by_row_position: bool = False,
     numeric_only: bool = False,
 ) -> Scatter:
-    """Bind direct values or source columns; native code validates the call form."""
+    """Bind direct values, source columns, or unpacked domain point objects."""
+    if points is not None or unpack is not None:
+        if points is None or unpack is None or data is not None or x is not _UNSET or y is not _UNSET:
+            raise TypeError("scatter(points=..., unpack=...) cannot be combined with data/x/y")
+        pairs = [unpack(item) for item in points]
+        xs = [float(p[0]) for p in pairs]
+        ys = [float(p[1]) for p in pairs]
+        return Scatter._from_owner(
+            _native._PlotOwner.scatter(
+                None, x=xs, y=ys, hue=hue,
+                by_row_position=False, numeric_only=False, unset=_UNSET,
+            )
+        )
     return Scatter._from_owner(
         _native._PlotOwner.scatter(
             data,
@@ -3004,13 +3216,47 @@ class Canvas:
 
     def range_group(
         self,
-        axis: Literal["x"],
+        axis: Literal["x", "y"] | AxisRef,
         panels: Sequence[tuple[int, int] | str | PanelPath],
         *,
-        mode: Literal["domain"] = "domain",
+        mode: Literal["domain", "ticks"] = "domain",
     ) -> Canvas:
-        """Share the automatic horizontal domain of the selected grid anchors."""
+        """Share the automatic axis domain (or domain and ticks) across direct grid anchors."""
         self._owner.range_group(axis, panels, mode=mode)
+        return self
+
+    @overload
+    def scale_group(
+        self,
+        channel: ScaleChannel,
+        panels: Sequence[tuple[int, int] | str | PanelPath],
+    ) -> Canvas: ...
+
+    @overload
+    def scale_group(
+        self,
+        channel: Sequence[ScaleRef],
+        panels: None = None,
+        *,
+        mode: Literal["full", "domain"] = "full",
+    ) -> Canvas: ...
+
+    def scale_group(
+        self,
+        channel: ScaleChannel | Sequence[ScaleRef],
+        panels: Sequence[tuple[int, int] | str | PanelPath] | None = None,
+        *,
+        mode: Literal["full", "domain"] = "full",
+    ) -> Canvas:
+        """Share full scales or only numeric training domains across panels or explicit ScaleRefs."""
+        if isinstance(channel, ScaleChannel):
+            if panels is None:
+                raise TypeError("scale_group(ScaleChannel, panels) requires a sequence of panels")
+            self._owner.scale_group_channel(channel, list(panels))
+        else:
+            if panels is not None:
+                raise TypeError("scale_group(members, mode=...) does not accept a second panels argument")
+            self._owner.scale_group_refs(list(channel), mode=mode)
         return self
 
     def clear_title_style(self) -> Canvas:

@@ -19,8 +19,8 @@ pub struct TickContext<'a> {
 }
 impl<'a> TickContext<'a> {
     /// Horizontal or vertical scientific coordinate.
-    pub const fn axis(&self) -> AxisRef {
-        self.axis
+    pub fn axis(&self) -> AxisRef {
+        self.axis.clone()
     }
     /// Final resolved scientific domain and provenance.
     pub fn domain(&self) -> NumericDomain<'a> {
@@ -132,7 +132,7 @@ impl PositionTable {
             .ok_or_else(|| crate::Error::Render("position source lacks its function".into()))?;
         let result = function
             .call(&TickContext {
-                axis: view.axis,
+                axis: view.axis.clone(),
                 domain: &view.domain,
                 owner: &view.owner,
                 span: f64::from_bits(view.span),

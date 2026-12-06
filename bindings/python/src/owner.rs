@@ -66,7 +66,12 @@ enum CallbackSlot {
     YMinorFormat,
     XScale,
     YScale,
+    PointSizeFormat,
+    LineWidthFormat,
+    Coordinates,
     MatrixFormat(RawKey),
+    DynamicFormat(lichtung_plot::formatting::NumericTarget),
+    AppendExtra,
 }
 
 impl CallbackSlot {
@@ -87,15 +92,22 @@ impl CallbackSlot {
             Self::YMinorFormat => 12,
             Self::XScale => 13,
             Self::YScale => 14,
-            Self::MatrixFormat(_) => unreachable!("matrix formats use raw variable keys"),
+            Self::PointSizeFormat => 15,
+            Self::LineWidthFormat => 16,
+            Self::Coordinates => 17,
+            Self::MatrixFormat(_) | Self::DynamicFormat(_) | Self::AppendExtra => {
+                unreachable!("dynamic callback slots do not use fixed indices")
+            }
         }
     }
 }
 
 #[derive(Default)]
 struct PlotRoots {
-    slots: [CallbackRoots; 15],
+    slots: [CallbackRoots; 18],
     matrix: HashMap<RawKey, CallbackRoots>,
+    dynamic: HashMap<lichtung_plot::formatting::NumericTarget, CallbackRoots>,
+    extra: CallbackRoots,
 }
 
 impl PlotRoots {
@@ -112,11 +124,23 @@ impl PlotRoots {
         for (key, roots) in &self.matrix {
             target.matrix.insert(key.clone(), clone_roots(py, roots)?);
         }
+        target
+            .dynamic
+            .try_reserve(self.dynamic.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (key, roots) in &self.dynamic {
+            target.dynamic.insert(key.clone(), clone_roots(py, roots)?);
+        }
+        target.extra = clone_roots(py, &self.extra)?;
         Ok(())
     }
 
     fn all(&self) -> impl Iterator<Item = &CallbackRoots> {
-        self.slots.iter().chain(self.matrix.values())
+        self.slots
+            .iter()
+            .chain(self.matrix.values())
+            .chain(self.dynamic.values())
+            .chain(std::iter::once(&self.extra))
     }
 
     fn pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
@@ -133,12 +157,27 @@ impl PlotRoots {
     }
 
     fn prepare_slot(&mut self, slot: &CallbackSlot, incoming: &CallbackRoots) -> PyResult<()> {
-        if let CallbackSlot::MatrixFormat(key) = slot {
-            if !incoming.is_empty() && !self.matrix.contains_key(key) {
+        match slot {
+            CallbackSlot::MatrixFormat(key)
+                if !incoming.is_empty() && !self.matrix.contains_key(key) =>
+            {
                 self.matrix
                     .try_reserve(1)
                     .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
             }
+            CallbackSlot::DynamicFormat(key)
+                if !incoming.is_empty() && !self.dynamic.contains_key(key) =>
+            {
+                self.dynamic
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
+            CallbackSlot::AppendExtra if !incoming.is_empty() => {
+                self.extra
+                    .try_reserve(incoming.len())
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -146,6 +185,8 @@ impl PlotRoots {
     fn for_slot(&self, slot: &CallbackSlot) -> &[Py<crate::callbacks::CallbackHolder>] {
         match slot {
             CallbackSlot::MatrixFormat(key) => self.matrix.get(key).map_or(&[], Vec::as_slice),
+            CallbackSlot::DynamicFormat(key) => self.dynamic.get(key).map_or(&[], Vec::as_slice),
+            CallbackSlot::AppendExtra => self.extra.as_slice(),
             fixed => &self.slots[fixed.index()],
         }
     }
@@ -157,6 +198,16 @@ impl PlotRoots {
             }
             CallbackSlot::MatrixFormat(key) => {
                 self.matrix.insert(key, incoming).unwrap_or_default()
+            }
+            CallbackSlot::DynamicFormat(key) if incoming.is_empty() => {
+                self.dynamic.remove(&key).unwrap_or_default()
+            }
+            CallbackSlot::DynamicFormat(key) => {
+                self.dynamic.insert(key, incoming).unwrap_or_default()
+            }
+            CallbackSlot::AppendExtra => {
+                self.extra.extend(incoming);
+                Vec::new()
             }
             fixed => std::mem::replace(&mut self.slots[fixed.index()], incoming),
         }

@@ -1018,7 +1018,32 @@ fn project(
                     theme.marks.get_points().get_radii().get_trajectory()
                 },
             );
-            for pair in group.points.windows(2) {
+            let line_width_spec = chart.line_width_spec().map(|(vals, scale)| {
+                let dom = chart
+                    .shared_channel_domain(crate::scales::ScaleChannel::LineWidth)
+                    .or_else(|| scale.get_domain())
+                    .or_else(|| {
+                        crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
+                    })
+                    .unwrap_or((0.0, 1.0));
+                (vals, scale, dom)
+            });
+            let custom_coords = layout.projection.has_custom_coordinates();
+            for (seg_idx, pair) in group.points.windows(2).enumerate() {
+                let mut seg_style = line.clone();
+                if let Some((vals, scale, dom)) = line_width_spec {
+                    if let Some(Some(wv)) = vals.get(seg_idx) {
+                        if wv.is_finite() {
+                            #[expect(
+                                clippy::cast_possible_truncation,
+                                reason = "CSS pixel stroke width"
+                            )]
+                            {
+                                seg_style.width = scale.map(wv, dom) as f32;
+                            }
+                        }
+                    }
+                }
                 let pieces = crate::coordinates::scale::split_segment_by_breaks(
                     (pair[0].x, pair[0].y),
                     (pair[1].x, pair[1].y),
@@ -1026,14 +1051,35 @@ fn project(
                     layout.projection.y_breaks(),
                 );
                 for seg in pieces {
-                    let p0 = project(seg[0].0, seg[0].1);
-                    let p1 = project(seg[1].0, seg[1].1);
-                    if p0.x.is_finite() && p0.y.is_finite() && p1.x.is_finite() && p1.y.is_finite()
-                    {
-                        crate::data::source::reserve_source(&mut payload.marks, 1)?;
-                        payload
-                            .marks
-                            .push(LineMark::Line(vec![p0, p1], line.clone()));
+                    if custom_coords {
+                        let mut curve = Vec::with_capacity(17);
+                        for k in 0..=16_usize {
+                            #[expect(clippy::cast_precision_loss, reason = "16 fixed curve steps")]
+                            let t = k as f64 / 16.0;
+                            let ux = seg[0].0 + t * (seg[1].0 - seg[0].0);
+                            let vy = seg[0].1 + t * (seg[1].1 - seg[0].1);
+                            let pt = project(ux, vy);
+                            if pt.x.is_finite() && pt.y.is_finite() {
+                                curve.push(pt);
+                            }
+                        }
+                        if curve.len() >= 2 {
+                            crate::data::source::reserve_source(&mut payload.marks, 1)?;
+                            payload.marks.push(LineMark::Line(curve, seg_style.clone()));
+                        }
+                    } else {
+                        let p0 = project(seg[0].0, seg[0].1);
+                        let p1 = project(seg[1].0, seg[1].1);
+                        if p0.x.is_finite()
+                            && p0.y.is_finite()
+                            && p1.x.is_finite()
+                            && p1.y.is_finite()
+                        {
+                            crate::data::source::reserve_source(&mut payload.marks, 1)?;
+                            payload
+                                .marks
+                                .push(LineMark::Line(vec![p0, p1], seg_style.clone()));
+                        }
                     }
                 }
             }

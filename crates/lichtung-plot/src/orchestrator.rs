@@ -9,6 +9,7 @@ use crate::Error;
 mod artifacts;
 pub(crate) mod assignment;
 mod backend;
+pub(crate) mod coordinates_extras;
 mod facets;
 pub(crate) use facets::{prepare_discrete_guide, prepare_facet_scopes};
 pub(crate) mod layers;
@@ -132,17 +133,22 @@ pub(crate) fn measure_probe(
             source.x_axis_spec().scale.clone()
         };
         let y_scale = source.y_axis_spec().scale.clone();
-        frame.projection = crate::layout::Projection::new(x, y, entry.body.as_tuple())
-            .with_axis_transforms(
-                x_scale,
-                y_scale,
-                source.x_axis_spec().reversed,
-                source.y_axis_spec().reversed,
-                source.x_axis_spec().breaks.clone(),
-                source.y_axis_spec().breaks.clone(),
-                source.aspect_spec(),
-            )
-            .unwrap_or_else(|_| crate::layout::Projection::new(x, y, entry.body.as_tuple()));
+        frame.projection = crate::layout::Projection::new(
+            x,
+            y,
+            coordinates_extras::inset_panel_box(entry.body.as_tuple(), source),
+        )
+        .with_axis_transforms(
+            x_scale,
+            y_scale,
+            source.x_axis_spec().reversed,
+            source.y_axis_spec().reversed,
+            source.x_axis_spec().breaks.clone(),
+            source.y_axis_spec().breaks.clone(),
+            source.aspect_spec(),
+        )
+        .and_then(|proj| proj.with_coordinates(source.coordinates_spec()))
+        .unwrap_or_else(|_| crate::layout::Projection::new(x, y, entry.body.as_tuple()));
     }
     let appearance = factory.registered.appearance.clone();
     let request = crate::text::TextRequestContext::new(&appearance, factory.text);
@@ -177,6 +183,10 @@ fn measure_plot_with_request(
 /// Finish the original selected-interior tail after the scientific producer.
 /// The caller supplies its already selected request and explanation, never a
 /// second measurement or a reconstructed context.
+#[expect(
+    clippy::too_many_lines,
+    reason = "freezes panel significance, guides, coordinate extras, and text annotations together"
+)]
 fn finish_selected_interior(
     context: &PlotMeasureContext<'_, '_>,
     mut result: PlotRenderResult,
@@ -214,6 +224,24 @@ fn finish_selected_interior(
             .original_facet
             .as_ref(),
     )?;
+    let (root_w, root_h) = context
+        .assignment
+        .local
+        .dimensions
+        .canvas_size()
+        .layout_dimensions()?;
+    let extras = coordinates_extras::CoordinateExtrasSnapshot::measure(
+        source,
+        &result.layout.projection,
+        crate::layout::PixelRect::new(0.0, root_w, 0.0, root_h),
+        &context.registered.appearance,
+        request,
+        context.fit_scope,
+        context.registered.axis_numeric_binding(context.operation)?,
+        &mut geometry,
+    )?
+    .map(crate::data::source::source_arc)
+    .transpose()?;
     validate_frozen_axes_and_guides(Some(context.registered), &mut result)?;
     result.panel_text = crate::decorations::panel_text::measure_plans(
         context.registered,
@@ -270,6 +298,7 @@ fn finish_selected_interior(
     result.annotations = Some(crate::data::source::source_arc(
         crate::layout::interior::SelectedAnnotationPlan {
             guides,
+            extras,
             panel_layer,
             panel_clip,
             text,

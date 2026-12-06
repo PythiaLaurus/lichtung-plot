@@ -689,6 +689,8 @@ impl SelectedMarkPlan {
 #[derive(Debug)]
 pub(crate) struct SelectedAnnotationPlan {
     pub(crate) guides: crate::orchestrator::layers::GuideSnapshot,
+    pub(crate) extras:
+        Option<std::sync::Arc<crate::orchestrator::coordinates_extras::CoordinateExtrasSnapshot>>,
     pub(crate) panel_layer: Option<String>,
     pub(crate) panel_clip: crate::layout::PixelRect,
     pub(crate) text: Vec<crate::render::backend::PlacedText>,
@@ -702,6 +704,9 @@ impl SelectedAnnotationPlan {
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
         self.guides.draw(backend)?;
+        if let Some(extras) = &self.extras {
+            extras.draw(backend)?;
+        }
         if let Some(explanation) = &self.explanation {
             explanation.draw(backend)?;
         }

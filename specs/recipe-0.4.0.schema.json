@@ -8774,7 +8774,6 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
-                        "color_label",
                         "raincloud_hue_label",
                         "series",
                         "group",
@@ -8798,7 +8797,6 @@
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -8807,7 +8805,6 @@
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
                         "histogram_composite",
@@ -24765,6 +24762,272 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "coordinates": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "frame": {
+                  "enum": [
+                    "panel",
+                    "domain"
+                  ],
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "cartesian"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "domain": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "kind": {
+                          "const": "rect"
+                        },
+                        "u": {
+                          "items": {
+                            "$ref": "#/$defs/f64"
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        },
+                        "v": {
+                          "items": {
+                            "$ref": "#/$defs/f64"
+                          },
+                          "maxItems": 2,
+                          "minItems": 2,
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "u",
+                        "v"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "holes": {
+                          "items": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/$defs/f64"
+                              },
+                              "maxItems": 2,
+                              "minItems": 2,
+                              "type": "array"
+                            },
+                            "type": "array"
+                          },
+                          "type": "array"
+                        },
+                        "kind": {
+                          "const": "polygon"
+                        },
+                        "outer": {
+                          "items": {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "outer"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "frame": {
+                  "enum": [
+                    "panel",
+                    "domain"
+                  ],
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "affine"
+                },
+                "matrix": {
+                  "items": false,
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "projected_window": {
+                  "items": false,
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "translation": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "matrix"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "frame": {
+                  "enum": [
+                    "panel",
+                    "domain"
+                  ],
+                  "type": "string"
+                },
+                "kind": {
+                  "const": "triangulated"
+                },
+                "projected_window": {
+                  "items": false,
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ],
+                  "type": "array"
+                },
+                "triangles": {
+                  "items": {
+                    "items": false,
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "prefixItems": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      }
+                    ],
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "u": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                "v": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                "x": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                },
+                "y": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "kind",
+                "u",
+                "v",
+                "triangles",
+                "x",
+                "y"
+              ],
+              "type": "object"
+            }
+          ]
+        },
         "default_theme": {
           "$ref": "#/$defs/Theme"
         },
@@ -24924,6 +25187,215 @@
         "scope": {
           "const": "full"
         },
+        "secondary_axes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "breaks": {
+                "items": {
+                  "items": {
+                    "$ref": "#/$defs/f64"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              "format": {
+                "$ref": "#/$defs/NumericFormat"
+              },
+              "generation": {
+                "$ref": "#/$defs/TickGeneration"
+              },
+              "kind": {
+                "enum": [
+                  "converted",
+                  "independent"
+                ],
+                "type": "string"
+              },
+              "label": {
+                "$ref": "#/$defs/String"
+              },
+              "minor_format": {
+                "$ref": "#/$defs/NumericFormat"
+              },
+              "minor_ticks": {
+                "additionalProperties": false,
+                "properties": {
+                  "count": {
+                    "maximum": 20,
+                    "minimum": 2,
+                    "type": "integer"
+                  },
+                  "kind": {
+                    "enum": [
+                      "none",
+                      "automatic",
+                      "subdivisions",
+                      "log_subdivisions",
+                      "positions"
+                    ],
+                    "type": "string"
+                  },
+                  "positions": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  },
+                  "show_labels": {
+                    "type": "boolean"
+                  }
+                },
+                "type": "object"
+              },
+              "result_unit": {
+                "$ref": "#/$defs/String"
+              },
+              "reversed": {
+                "$ref": "#/$defs/bool"
+              },
+              "scale": {
+                "oneOf": [
+                  {
+                    "enum": [
+                      "linear",
+                      "log10",
+                      "logit"
+                    ],
+                    "type": "string"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "base": {
+                        "exclusiveMinimum": 0.0,
+                        "type": "number"
+                      },
+                      "kind": {
+                        "const": "log"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "base"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "base": {
+                        "exclusiveMinimum": 0.0,
+                        "type": "number"
+                      },
+                      "kind": {
+                        "const": "symlog"
+                      },
+                      "linscale": {
+                        "exclusiveMinimum": 0.0,
+                        "type": "number"
+                      },
+                      "linthresh": {
+                        "exclusiveMinimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "linthresh"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "asinh"
+                      },
+                      "linear_width": {
+                        "exclusiveMinimum": 0.0,
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "linear_width"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "side": {
+                "enum": [
+                  "bottom",
+                  "left",
+                  "top",
+                  "right"
+                ],
+                "type": "string"
+              },
+              "transform": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "affine"
+                      },
+                      "offset": {
+                        "type": "number"
+                      },
+                      "scale": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "scale"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "constant": {
+                        "type": "number"
+                      },
+                      "kind": {
+                        "const": "reciprocal"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "constant"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "visible": {
+                "$ref": "#/$defs/bool"
+              },
+              "window": {
+                "items": {
+                  "$ref": "#/$defs/f64"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              }
+            },
+            "required": [
+              "side",
+              "kind"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "series": {
           "$ref": "#/$defs/CategoryReference"
         },
@@ -24990,7 +25462,6 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
-                        "color_label",
                         "raincloud_hue_label",
                         "raw_overlay",
                         "line_path_style",
@@ -24999,7 +25470,6 @@
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -25008,7 +25478,6 @@
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
                         "point_layers",
@@ -28144,7 +28613,6 @@
                   "propertyNames": {
                     "not": {
                       "enum": [
-                        "color_label",
                         "raincloud_hue_label",
                         "raw_overlay",
                         "line_path_style",
@@ -28153,7 +28621,6 @@
                         "markers_visible",
                         "color_by_sign",
                         "zero_line",
-                        "color_label_format",
                         "estimate_labels",
                         "estimate_label_format",
                         "total_format",
@@ -28162,7 +28629,6 @@
                         "line_alpha_label_format",
                         "fill_alpha_label_format",
                         "matrix_tick_formats",
-                        "continuous_color_scale",
                         "significance_mark_style",
                         "interaction_styles",
                         "point_layers",

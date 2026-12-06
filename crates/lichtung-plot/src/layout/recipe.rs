@@ -19,7 +19,35 @@ use super::{
     FacetCell, Insets, MarginalRegion, PanelPath, PanelStep,
 };
 
-choice!(AxisRef {X=>"x",Y=>"y"});
+impl Codec for AxisRef {
+    fn schema(_: &mut Schema) -> serde_json::Value {
+        grammar::choices(&["x", "y"])
+    }
+    fn encode(&self) -> Value {
+        match self {
+            Self::X => Value::from("x"),
+            Self::Y => Value::from("y"),
+            Self::Secondary { side, index } => {
+                let mut tbl = InlineTable::new();
+                tbl.insert("side", Value::from(side.as_str()));
+                tbl.insert("index", Value::from(i64::try_from(*index).unwrap_or(0)));
+                Value::from(tbl)
+            }
+            Self::Floating(name) => {
+                let mut tbl = InlineTable::new();
+                tbl.insert("floating", Value::from(name.as_str()));
+                Value::from(tbl)
+            }
+        }
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        match item.as_str() {
+            Some("x") => Ok(Self::X),
+            Some("y") => Ok(Self::Y),
+            _ => Err(invalid("expected axis 'x' or 'y'")),
+        }
+    }
+}
 choice!(MarginalRegion {Joint=>"joint",Top=>"top",Right=>"right"});
 choice!(LayoutRole {
     Viewport=>"viewport",Grid=>"grid",Panel=>"panel",PlotArea=>"plot_area",TextPanel=>"text_panel",
@@ -433,6 +461,9 @@ impl Codec for RectAxisPosition {
         match field(fields, "axis", None)? {
             AxisRef::X => rect.x(fraction),
             AxisRef::Y => rect.y(fraction),
+            other => Err(invalid(format!(
+                "rect axis position supports only 'x' or 'y'; got {other:?}"
+            ))),
         }
     }
 }

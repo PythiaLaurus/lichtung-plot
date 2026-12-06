@@ -31,9 +31,15 @@ use crate::values::{
 fn numeric_target(
     name: &str,
     variable: Option<&Bound<'_, PyAny>>,
+    owner: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<(core::formatting::NumericTarget, CallbackSlot)> {
     use core::formatting::NumericTarget as Target;
     if name == "matrix_tick" {
+        if owner.is_some() {
+            return Err(PyValueError::new_err(
+                "target='matrix_tick' uses variable=, not owner=",
+            ));
+        }
         let variable = variable.ok_or_else(|| {
             PyValueError::new_err("target='matrix_tick' requires an original variable key")
         })?;
@@ -48,12 +54,72 @@ fn numeric_target(
             "numeric format target {name:?} does not accept variable"
         )));
     }
+    match name {
+        "secondary_tick" | "secondary_minor_tick" => {
+            let owner_obj = owner.ok_or_else(|| {
+                PyValueError::new_err(format!("target={name:?} requires owner=AxisRef"))
+            })?;
+            let axis_ref = crate::values::numeric::coords::extract_axis_ref(owner_obj)?;
+            let target = if name == "secondary_tick" {
+                Target::secondary_tick(axis_ref)
+            } else {
+                Target::secondary_minor_tick(axis_ref)
+            };
+            return Ok((target.clone(), CallbackSlot::DynamicFormat(target)));
+        }
+        "floating_tick" | "floating_minor_tick" => {
+            let owner_obj = owner.ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "target={name:?} requires owner=<name str | AxisRef.floating(name)>"
+                ))
+            })?;
+            let fname = if let Ok(s) = owner_obj.extract::<String>() {
+                s
+            } else if let Ok(ar) =
+                owner_obj.extract::<PyRef<'_, crate::values::numeric::coords::PyAxisRef>>()
+            {
+                match &ar.native {
+                    core::coordinates::AxisRef::Floating(s) => s.clone(),
+                    _ => {
+                        return Err(PyValueError::new_err(
+                            "floating target owner AxisRef must be AxisRef.floating(name)",
+                        ));
+                    }
+                }
+            } else {
+                return Err(PyTypeError::new_err(
+                    "floating target owner must be a str name or AxisRef.floating(name)",
+                ));
+            };
+            let target = if name == "floating_tick" {
+                Target::floating_tick(fname)
+            } else {
+                Target::floating_minor_tick(fname)
+            };
+            return Ok((target.clone(), CallbackSlot::DynamicFormat(target)));
+        }
+        "color_label" if owner.is_some() => {
+            let sref = owner
+                .expect("owner present")
+                .extract::<PyRef<'_, crate::values::numeric::coords::PyScaleRef>>()?;
+            let target = Target::color_label_for(sref.native.clone());
+            return Ok((target.clone(), CallbackSlot::DynamicFormat(target)));
+        }
+        _ => {}
+    }
+    if owner.is_some() {
+        return Err(PyValueError::new_err(format!(
+            "numeric format target {name:?} does not accept owner"
+        )));
+    }
     Ok(match name {
         "x_tick" => (Target::X_TICK, CallbackSlot::XFormat),
         "y_tick" => (Target::Y_TICK, CallbackSlot::YFormat),
         "x_minor_tick" => (Target::X_MINOR_TICK, CallbackSlot::XMinorFormat),
         "y_minor_tick" => (Target::Y_MINOR_TICK, CallbackSlot::YMinorFormat),
         "color_label" => (Target::COLOR_LABEL, CallbackSlot::ColorFormat),
+        "point_size_label" => (Target::POINT_SIZE_LABEL, CallbackSlot::PointSizeFormat),
+        "line_width_label" => (Target::LINE_WIDTH_LABEL, CallbackSlot::LineWidthFormat),
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
         "total" => (Target::TOTAL, CallbackSlot::TotalFormat),
@@ -1209,14 +1275,15 @@ owner_api! {
     }
     }
     manual {
-    #[pyo3(signature = (format, *, target, variable=None))]
+    #[pyo3(signature = (format, *, target, variable=None, owner=None))]
     fn numeric_format(
         slf: &Bound<'_, Self>,
         format: Option<PyRef<'_, PyNumericFormat>>,
         target: &str,
         variable: Option<&Bound<'_, PyAny>>,
+        owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let (target, slot) = numeric_target(target, variable)?;
+        let (target, slot) = numeric_target(target, variable, owner)?;
         let (format, roots) = match format {
             Some(format) => {
                 let (native, roots) = format.snapshot(slf.py())?;
@@ -1234,14 +1301,15 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (*, target, variable=None))]
+    #[pyo3(signature = (*, target, variable=None, owner=None))]
     fn get_numeric_format(
         &self,
         py: Python<'_>,
         target: &str,
         variable: Option<&Bound<'_, PyAny>>,
+        owner: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Option<PyNumericFormat>> {
-        let (target, slot) = numeric_target(target, variable)?;
+        let (target, slot) = numeric_target(target, variable, owner)?;
         let native = native_snapshot(self.native.as_ref())?;
         let format = all_families!(call_configs, native.as_ref(), config =>
             config.native.get_numeric_format(target)).map_err(crate::native_error)?;
@@ -2055,6 +2123,306 @@ owner_api! {
         let aspect = extract_aspect(aspect)?;
         Self::update(slf, |native| {
             map_capability!(All, native, plot => plot.aspect(aspect))
+        })
+    }
+
+    fn secondary_axis(
+        slf: &Bound<'_, Self>,
+        axis: &crate::values::numeric::coords::PySecondaryAxis,
+    ) -> PyResult<()> {
+        let (sec, roots) = axis.snapshot(slf.py())?;
+        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = config.native.secondary_axis(sec).map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    fn get_secondary_axis(
+        &self,
+        py: Python<'_>,
+        axis: &Bound<'_, PyAny>,
+    ) -> PyResult<Option<crate::values::numeric::coords::PySecondaryAxis>> {
+        let axis_ref = crate::values::numeric::coords::extract_axis_ref(axis)?;
+        let native = native_snapshot(self.native.as_ref())?;
+        let found = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_secondary_axis(&axis_ref).cloned());
+        found
+            .map(|sec| {
+                Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
+                    sec,
+                    callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::AppendExtra))?,
+                ))
+            })
+            .transpose()
+    }
+
+    fn coordinates(
+        slf: &Bound<'_, Self>,
+        coords: &crate::values::numeric::coords::PyCoordinates,
+    ) -> PyResult<()> {
+        let (native_coords, roots) = coords.snapshot(slf.py())?;
+        Self::update_callback(slf, CallbackSlot::Coordinates, roots, |native| {
+            map_capability!(All, native, plot => plot.coordinates(native_coords))
+        })
+    }
+
+    fn get_coordinates(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<crate::values::numeric::coords::PyCoordinates> {
+        let native = native_snapshot(self.native.as_ref())?;
+        let coords = all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_coordinates().clone());
+        Ok(crate::values::numeric::coords::PyCoordinates::from_parts(
+            coords,
+            callbacks::clone_roots(py, self.roots.for_slot(&CallbackSlot::Coordinates))?,
+        ))
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "overlay coordinate grid parameters")]
+    fn coordinate_grid(
+        slf: &Bound<'_, Self>,
+        coordinates: &crate::values::numeric::coords::PyCoordinates,
+        name: Option<String>,
+        frame: Option<&str>,
+        u_count: usize,
+        v_count: usize,
+        color: Option<PyRef<'_, PyColor>>,
+        width: Option<f32>,
+        visible: bool,
+    ) -> PyResult<()> {
+        let (grid, roots) = crate::values::numeric::coords::build_coordinate_grid(
+            slf.py(),
+            coordinates,
+            name,
+            frame,
+            u_count,
+            v_count,
+            color,
+            width,
+            visible,
+        )?;
+        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = config.native.coordinate_grid(grid).map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "floating axis parameters")]
+    fn floating_axis(
+        slf: &Bound<'_, Self>,
+        fixed: &str,
+        at: f64,
+        name: Option<String>,
+        grid: Option<String>,
+        extent: Option<(f64, f64)>,
+        label: Option<String>,
+        format: Option<&PyNumericFormat>,
+        visible: bool,
+    ) -> PyResult<()> {
+        let (axis, roots) = crate::values::numeric::coords::build_floating_axis(
+            slf.py(),
+            fixed,
+            at,
+            name,
+            grid,
+            extent,
+            label,
+            format,
+            visible,
+        )?;
+        Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = config.native.floating_axis(axis).map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    fn unproject_coordinates(
+        slf: &Bound<'_, Self>,
+        x: f64,
+        y: f64,
+    ) -> PyResult<crate::values::numeric::coords::PyInverse2D> {
+        let (native, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let result = callbacks::with_operation(
+            slf.py(),
+            pins,
+            None,
+            OperationOptions::default(),
+            move |_| {
+                all_families!(call_configs, native.as_ref(), config =>
+                    config.native.unproject_coordinates([x, y]))
+            },
+        )?;
+        Ok(crate::values::numeric::coords::PyInverse2D { native: result })
+    }
+
+    fn scale_group(
+        slf: &Bound<'_, Self>,
+        members: Vec<PyRef<'_, crate::values::numeric::coords::PyScaleRef>>,
+        mode: &str,
+    ) -> PyResult<()> {
+        let share = core::scales::ScaleShare::parse(mode).map_err(|_| {
+            PyValueError::new_err(format!("scale_group mode must be 'full' or 'domain'; got {mode:?}"))
+        })?;
+        let refs: Vec<_> = members.iter().map(|m| m.native.clone()).collect();
+        drop(members);
+        Self::update(slf, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = config
+                    .native
+                    .scale_group_with(share, refs)
+                    .map_err(crate::native_error)?;
+                config
+            }))
+        })
+    }
+
+    fn get_scale(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<(f64, f64)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.get_scale(&reference.native)))
+    }
+
+    fn point_size(
+        slf: &Bound<'_, Self>,
+        values: &Bound<'_, PyAny>,
+        scale: Option<&crate::values::numeric::coords::PySizeScale>,
+        name: &str,
+    ) -> PyResult<()> {
+        let raw = callbacks::sequence_with_messages::<Option<f64>>(
+            values,
+            "point_size values must not be str",
+            "point_size values must be a sequence of floats",
+        )?;
+        let nv = core::NumericValues::nullable(name, raw);
+        let sc = scale.map_or_else(core::scales::SizeScale::default, |s| s.native.clone());
+        Self::update(slf, |native| match native {
+            NativePlot::Scatter(config) => {
+                Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size(nv, sc))))
+            }
+            _ => Err(PyTypeError::new_err("point_size is only supported on Scatter")),
+        })
+    }
+
+    fn point_size_legend(slf: &Bound<'_, Self>, visible: bool) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::Scatter(config) => {
+                Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size_legend(visible))))
+            }
+            _ => Err(PyTypeError::new_err("point_size_legend is only supported on Scatter")),
+        })
+    }
+
+    fn point_size_label(slf: &Bound<'_, Self>, label: String) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::Scatter(config) => {
+                Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_size_label(label))))
+            }
+            _ => Err(PyTypeError::new_err("point_size_label is only supported on Scatter")),
+        })
+    }
+
+    fn point_color(
+        slf: &Bound<'_, Self>,
+        fixed: Option<PyRef<'_, PyColor>>,
+        numeric: Option<&Bound<'_, PyAny>>,
+        categories: Option<&Bound<'_, PyAny>>,
+        colors: Option<Vec<PyRef<'_, PyColor>>>,
+        unit: Option<String>,
+        name: &str,
+    ) -> PyResult<()> {
+        let count = usize::from(fixed.is_some())
+            + usize::from(numeric.is_some())
+            + usize::from(categories.is_some())
+            + usize::from(colors.is_some());
+        if count != 1 {
+            return Err(PyTypeError::new_err(
+                "point_color requires exactly one of fixed color, numeric=, categories=, or colors=",
+            ));
+        }
+        let channel = if let Some(c) = fixed {
+            core::scales::ColorChannel::fixed(c.native)
+        } else if let Some(cols) = colors {
+            core::scales::ColorChannel::literal(cols.iter().map(|c| c.native).collect())
+        } else if let Some(num) = numeric {
+            let raw = callbacks::sequence_with_messages::<Option<f64>>(
+                num,
+                "point_color numeric values must not be str",
+                "point_color numeric values must be a sequence of floats",
+            )?;
+            let mut ch = core::scales::ColorChannel::numeric(core::NumericValues::nullable(name, raw));
+            if let Some(u) = unit {
+                ch = ch.unit(u);
+            }
+            ch
+        } else {
+            let cats = categories.expect("categories present");
+            let raw = callbacks::sequence_with_messages::<Option<String>>(
+                cats,
+                "point_color categories must not be str",
+                "point_color categories must be a sequence of str",
+            )?;
+            core::scales::ColorChannel::categorical(
+                core::CategoryValues::nullable(name, raw).map_err(crate::native_error)?,
+            )
+        };
+        Self::update(slf, |native| match native {
+            NativePlot::Scatter(config) => {
+                Ok(NativePlot::Scatter(config.map_native(|plot| plot.point_color(channel))))
+            }
+            _ => Err(PyTypeError::new_err("point_color is only supported on Scatter")),
+        })
+    }
+
+    fn line_width(
+        slf: &Bound<'_, Self>,
+        values: &Bound<'_, PyAny>,
+        scale: Option<&crate::values::numeric::coords::PyWidthScale>,
+        name: &str,
+    ) -> PyResult<()> {
+        let raw = callbacks::sequence_with_messages::<Option<f64>>(
+            values,
+            "line_width values must not be str",
+            "line_width values must be a sequence of floats",
+        )?;
+        let nv = core::NumericValues::nullable(name, raw);
+        let sc = scale.map_or_else(core::scales::WidthScale::default, |s| s.native.clone());
+        Self::update(slf, |native| match native {
+            NativePlot::Line(config) => {
+                Ok(NativePlot::Line(config.map_native(|plot| plot.line_width(nv, sc))))
+            }
+            _ => Err(PyTypeError::new_err("line_width is only supported on Line")),
+        })
+    }
+
+    fn line_width_legend(slf: &Bound<'_, Self>, visible: bool) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::Line(config) => {
+                Ok(NativePlot::Line(config.map_native(|plot| plot.line_width_legend(visible))))
+            }
+            _ => Err(PyTypeError::new_err("line_width_legend is only supported on Line")),
+        })
+    }
+
+    fn line_width_label(slf: &Bound<'_, Self>, label: String) -> PyResult<()> {
+        Self::update(slf, |native| match native {
+            NativePlot::Line(config) => {
+                Ok(NativePlot::Line(config.map_native(|plot| plot.line_width_label(label))))
+            }
+            _ => Err(PyTypeError::new_err("line_width_label is only supported on Line")),
         })
     }
 

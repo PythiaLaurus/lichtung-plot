@@ -318,7 +318,8 @@ impl<'v> AxisRequest<'v> {
     ) -> Result<ContextInfo> {
         let role = match self.axis {
             AxisRef::X => NumericRole::XAxis,
-            AxisRef::Y => NumericRole::YAxis,
+            AxisRef::Secondary { side, .. } if side.is_horizontal() => NumericRole::XAxis,
+            AxisRef::Y | AxisRef::Secondary { .. } | AxisRef::Floating(_) => NumericRole::YAxis,
         };
         let mut info = self
             .binding
@@ -331,10 +332,10 @@ impl<'v> AxisRequest<'v> {
                 ));
             }
             for (value, &index) in info.values.iter_mut().zip(indices) {
-                let Identity::Tick(axis, _) = value.identity else {
+                let Identity::Tick(ref axis, _) = value.identity else {
                     return Err(Error::Render("indexed axis identity missing".into()));
                 };
-                value.identity = Identity::Tick(axis, index);
+                value.identity = Identity::Tick(axis.clone(), index);
             }
         }
         info.generation = Some(self.generation.clone());
@@ -349,7 +350,7 @@ impl<'v> AxisRequest<'v> {
         Ok(crate::spec::ticks::function::View {
             owner: self.binding.owner.try_copy()?,
             domain: self.domain.clone(),
-            axis: self.axis,
+            axis: self.axis.clone(),
             span: parallel_span.to_bits(),
         })
     }
@@ -390,7 +391,7 @@ pub(crate) fn empty_fixed_source(
 /// Format nonlinear major or minor axis tick values through the full `NumericFormat` engine.
 pub(crate) fn format_minor_axis_ticks(
     binding: NumericBinding<'_>,
-    axis: AxisRef,
+    axis: &AxisRef,
     range: (f64, f64),
     scale: &crate::coordinates::AxisScale,
     format: &super::format::NumericFormat,
@@ -406,7 +407,12 @@ pub(crate) fn format_minor_axis_ticks(
     )?;
     let role = match axis {
         AxisRef::X => crate::formatting::NumericRole::XAxis,
-        AxisRef::Y => crate::formatting::NumericRole::YAxis,
+        AxisRef::Secondary { side, .. } if side.is_horizontal() => {
+            crate::formatting::NumericRole::XAxis
+        }
+        AxisRef::Y | AxisRef::Secondary { .. } | AxisRef::Floating(_) => {
+            crate::formatting::NumericRole::YAxis
+        }
     };
     let domain = DomainInfo {
         limits: (range.0.to_bits(), range.1.to_bits()),

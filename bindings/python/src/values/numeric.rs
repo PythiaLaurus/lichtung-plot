@@ -9,6 +9,7 @@ use super::{is_omitted, omitted, text_intent, PyText};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 
+pub(crate) mod coords;
 mod format;
 mod labels;
 mod locale;
@@ -159,6 +160,7 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyTickGeneration>()?;
     module.add_class::<PyTickPositions>()?;
     module.add_class::<PyNumericLabels>()?;
+    coords::register(module)?;
     scale::register(module)?;
     time::register(module)
 }

@@ -168,7 +168,7 @@ impl Identity {
     fn view(&self) -> NumericIdentity<'_> {
         match self {
             Self::Tick(axis, index) => NumericIdentity::Tick {
-                axis: *axis,
+                axis: axis.clone(),
                 source_index: *index,
             },
             Self::GuideTick(index) => NumericIdentity::GuideTick {

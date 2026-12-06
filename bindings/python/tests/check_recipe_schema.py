@@ -390,6 +390,18 @@ use="second"
          NAMED + LINE
          + '[[plot.guides]]\nhorizontal = 3.0\nfacet = "A"\ntarget = "all"\n',
          True, False, False),
+        ("secondary-axes-and-triangulated-coords",
+         NAMED + '\n[plot]\nkind = "scatter"\ninput.xy = {binding="data", x="day", y="rain_mm"}\n'
+         + '[[plot.secondary_axes]]\nside = "top"\nkind = "converted"\n'
+         + 'transform = { kind = "affine", scale = 2.0, offset = 1.0 }\nlabel = "Top"\n'
+         + '[[plot.secondary_axes]]\nside = "right"\nkind = "independent"\nwindow = [0.0, 100.0]\n'
+         + '[plot.coordinates]\nkind = "triangulated"\nu = [0.0, 4.0, 4.0, 0.0]\nv = [0.0, 0.0, 6.0, 6.0]\n'
+         + 'triangles = [[0, 1, 2], [0, 2, 3]]\nx = [0.0, 4.0, 4.0, 0.0]\ny = [0.0, 4.0, 10.0, 6.0]\n',
+         True, True, True),
+        ("invalid-secondary-axis-side",
+         NAMED + LINE
+         + '[[plot.secondary_axes]]\nside = "center"\nkind = "independent"\n',
+         False, False, False),
     ]
 
 

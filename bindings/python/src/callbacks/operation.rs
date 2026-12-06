@@ -31,6 +31,7 @@ pub(super) enum CallbackKind {
     Tick,
     TimeTick,
     Scale,
+    Coordinate,
 }
 
 pub(super) struct CallbackSite(String);
@@ -69,6 +70,10 @@ impl CallbackSite {
 
     pub(super) fn scale(direction: &'static str) -> Self {
         Self(format!("custom axis scale {direction}"))
+    }
+
+    pub(super) fn coordinate(direction: &'static str) -> Self {
+        Self(format!("custom coordinate {direction}"))
     }
 }
 

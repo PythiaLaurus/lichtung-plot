@@ -92,7 +92,7 @@ macro_rules! map_capability {
             HorizontalBar, StackedHorizontalBar, Beeswarm, Waterfall], $plot => $body)
     };
     (ContinuousColor, $native:expr, $plot:ident => $body:expr) => {
-        map_kinds!($native, [Heatmap, Beeswarm], $plot => $body)
+        map_kinds!($native, [Heatmap, Beeswarm, Scatter], $plot => $body)
     };
     (Facet, $native:expr, $plot:ident => $body:expr) => {
         map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,

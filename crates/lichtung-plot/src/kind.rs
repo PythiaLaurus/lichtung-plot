@@ -117,8 +117,8 @@ capabilities! {
     Series, "Plot markers that expose one optional positioned categorical series; precomputed raincloud geometry rejects it during preflight." => [
         Bar, HorizontalBar, Boxplot, Violin, Raincloud,
     ];
-    ContinuousColor, "Plots that configure a constructor-owned continuous color channel." => [
-        Heatmap, Beeswarm,
+    ContinuousColor, "Plots that configure a continuous color channel." => [
+        Heatmap, Beeswarm, Scatter,
     ];
     NumericX, "Plots that can expose a numeric horizontal axis." => [
         Scatter, Histogram, Density, Qq, PointInterval, Line, Trajectory, LinePath, Coefficient, Forest, Dumbbell,

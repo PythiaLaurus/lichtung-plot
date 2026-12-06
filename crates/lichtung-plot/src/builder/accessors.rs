@@ -925,7 +925,36 @@ impl PlotDescription {
             Target::YTick => &payload.axes[1].format,
             Target::XMinorTick => &payload.axes[0].minor_ticks.format,
             Target::YMinorTick => &payload.axes[1].minor_ticks.format,
+            Target::SecondaryTick(axis_ref) => {
+                return self
+                    .get_secondary_axis_spec(axis_ref)
+                    .and_then(|sec| sec.get_options().format.as_deref());
+            }
+            Target::SecondaryMinorTick(axis_ref) => {
+                return self
+                    .get_secondary_axis_spec(axis_ref)
+                    .and_then(|sec| sec.get_options().minor_ticks.format.as_deref());
+            }
+            Target::FloatingTick(name) => {
+                return payload
+                    .floating_axes
+                    .iter()
+                    .find(|f| f.name.as_deref() == Some(name.as_str()))
+                    .and_then(|f| f.options.format.as_deref());
+            }
+            Target::FloatingMinorTick(name) => {
+                return payload
+                    .floating_axes
+                    .iter()
+                    .find(|f| f.name.as_deref() == Some(name.as_str()))
+                    .and_then(|f| f.options.minor_ticks.format.as_deref());
+            }
             Target::ColorLabel => &payload.color_label_format,
+            Target::ColorLabelFor(scale_ref) => {
+                return payload.scale_color_formats.get(scale_ref).map(Arc::as_ref);
+            }
+            Target::PointSizeLabel => &payload.point_size_label_format,
+            Target::LineWidthLabel => &payload.line_width_label_format,
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
@@ -954,8 +983,39 @@ impl PlotDescription {
                     && self.automatic_axis_category_values(kind, false).is_none()
                     && self.temporal_axis_kind(false).is_none()
             }
+            Target::SecondaryTick(axis_ref) | Target::SecondaryMinorTick(axis_ref) => {
+                self.get_secondary_axis_spec(axis_ref).is_some()
+            }
+            Target::FloatingTick(name) | Target::FloatingMinorTick(name) => self
+                .payload
+                .floating_axes
+                .iter()
+                .any(|f| f.name.as_deref() == Some(name.as_str())),
             Target::ColorLabel => {
-                Capability::ContinuousColor.admits(kind) && self.color_col().is_some()
+                Capability::ContinuousColor.admits(kind)
+                    && (self.color_col().is_some()
+                        || self
+                            .payload
+                            .point_color
+                            .as_ref()
+                            .is_some_and(crate::scales::ColorChannel::is_numeric))
+            }
+            Target::ColorLabelFor(_) => {
+                self.color_col().is_some()
+                    || self
+                        .payload
+                        .point_color
+                        .as_ref()
+                        .is_some_and(crate::scales::ColorChannel::is_numeric)
+            }
+            Target::PointSizeLabel => {
+                kind == PlotKind::Scatter && self.payload.point_size.is_some()
+            }
+            Target::LineWidthLabel => {
+                matches!(
+                    kind,
+                    PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+                ) && self.payload.line_width.is_some()
             }
             Target::CellValue => Capability::HeatmapOptions.admits(kind),
             Target::EstimateLabel => Capability::CoefficientOptions.admits(kind),
@@ -1154,6 +1214,157 @@ impl PlotDescription {
 
     pub(crate) fn aspect_spec(&self) -> crate::coordinates::Aspect {
         self.payload.aspect
+    }
+
+    pub(crate) fn secondary_axes_spec(&self) -> &[crate::coordinates::SecondaryAxis] {
+        &self.payload.secondary_axes
+    }
+
+    pub(crate) fn secondary_axis_slot(
+        &self,
+        axis_ref: &crate::coordinates::AxisRef,
+    ) -> Option<usize> {
+        let crate::coordinates::AxisRef::Secondary { side, index } = *axis_ref else {
+            return None;
+        };
+        let mut seen = 0_usize;
+        for (pos, sec) in self.payload.secondary_axes.iter().enumerate() {
+            if sec.side() == side {
+                if seen == index {
+                    return Some(pos);
+                }
+                seen += 1;
+            }
+        }
+        None
+    }
+
+    pub(crate) fn get_secondary_axis_spec(
+        &self,
+        axis_ref: &crate::coordinates::AxisRef,
+    ) -> Option<&crate::coordinates::SecondaryAxis> {
+        let pos = self.secondary_axis_slot(axis_ref)?;
+        self.payload.secondary_axes.get(pos)
+    }
+
+    pub(crate) fn coordinates_spec(&self) -> &crate::coordinates::Coordinates {
+        &self.payload.coordinates
+    }
+
+    pub(crate) fn coordinate_grids_spec(&self) -> &[crate::coordinates::CoordinateGrid] {
+        &self.payload.coordinate_grids
+    }
+
+    pub(crate) fn floating_axes_spec(&self) -> &[crate::coordinates::FloatingAxis] {
+        &self.payload.floating_axes
+    }
+
+    pub(crate) fn point_size_spec(
+        &self,
+    ) -> Option<&(crate::NumericValues, crate::scales::SizeScale)> {
+        self.payload.point_size.as_ref()
+    }
+
+    pub(crate) fn point_size_legend_spec(&self) -> bool {
+        self.payload.point_size_legend
+    }
+
+    pub(crate) fn point_size_label_spec(&self) -> &crate::Text {
+        &self.payload.point_size_label
+    }
+
+    pub(crate) fn point_size_label_format_spec(&self) -> Option<&NumericFormat> {
+        self.payload.point_size_label_format.as_deref()
+    }
+
+    pub(crate) fn point_color_spec(&self) -> Option<&crate::scales::ColorChannel> {
+        self.payload.point_color.as_ref()
+    }
+
+    pub(crate) fn line_width_spec(
+        &self,
+    ) -> Option<&(crate::NumericValues, crate::scales::WidthScale)> {
+        self.payload.line_width.as_ref()
+    }
+
+    pub(crate) fn line_width_legend_spec(&self) -> bool {
+        self.payload.line_width_legend
+    }
+
+    pub(crate) fn line_width_label_spec(&self) -> &crate::Text {
+        &self.payload.line_width_label
+    }
+
+    pub(crate) fn line_width_label_format_spec(&self) -> Option<&NumericFormat> {
+        self.payload.line_width_label_format.as_deref()
+    }
+
+    pub(crate) fn scale_groups_spec(&self) -> &[crate::scales::ScaleGroup] {
+        &self.payload.scale_groups
+    }
+
+    pub(crate) fn shared_channel_domain(
+        &self,
+        channel: crate::scales::ScaleChannel,
+    ) -> Option<(f64, f64)> {
+        self.payload.shared_channel_domains.get(&channel).copied()
+    }
+
+    pub(crate) fn set_shared_channel_domain(
+        &mut self,
+        channel: crate::scales::ScaleChannel,
+        domain: (f64, f64),
+    ) {
+        self.payload_mut()
+            .shared_channel_domains
+            .insert(channel, domain);
+    }
+
+    pub(crate) fn channel_numeric_domain(
+        &self,
+        channel: crate::scales::ScaleChannel,
+    ) -> Option<((f64, f64), bool)> {
+        use crate::scales::{ColorChannel, ScaleChannel};
+        match channel {
+            ScaleChannel::PointSize | ScaleChannel::Size => {
+                let (vals, scale) = self.point_size_spec()?;
+                if let Some(explicit) = scale.get_domain() {
+                    Some((explicit, true))
+                } else {
+                    crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
+                        .map(|d| (d, false))
+                }
+            }
+            ScaleChannel::LineWidth | ScaleChannel::Width => {
+                let (vals, scale) = self.line_width_spec()?;
+                if let Some(explicit) = scale.get_domain() {
+                    Some((explicit, true))
+                } else {
+                    crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
+                        .map(|d| (d, false))
+                }
+            }
+            ScaleChannel::PointColor | ScaleChannel::Color | ScaleChannel::FillColor => {
+                if let Some(ColorChannel::Numeric { values, .. }) = self.point_color_spec() {
+                    if let Some(dom) = self
+                        .continuous_color_scale_spec()
+                        .and_then(crate::scales::ContinuousColorScale::get_domain)
+                    {
+                        return Some((dom.as_pair(), true));
+                    }
+                    return crate::orchestrator::coordinates_extras::finite_numeric_domain(values)
+                        .map(|d| (d, false));
+                }
+                if let Some(dom) = self
+                    .continuous_color_scale_spec()
+                    .and_then(crate::scales::ContinuousColorScale::get_domain)
+                {
+                    return Some((dom.as_pair(), true));
+                }
+                None
+            }
+            _ => None,
+        }
     }
 
     pub(crate) const fn interaction_connectors_spec(&self) -> Option<bool> {

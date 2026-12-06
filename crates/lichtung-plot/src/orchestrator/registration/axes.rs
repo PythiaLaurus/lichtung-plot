@@ -521,7 +521,7 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             let labels = if let Some(fmt) = authored.format.as_deref() {
                 crate::numeric::source::format_minor_axis_ticks(
                     binding,
-                    axis_ref,
+                    &axis_ref,
                     range,
                     &proj_scale,
                     fmt,

@@ -62,7 +62,56 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::YTick => &mut payload.axes[1].format,
             Target::XMinorTick => &mut payload.axes[0].minor_ticks.format,
             Target::YMinorTick => &mut payload.axes[1].minor_ticks.format,
+            Target::SecondaryTick(axis_ref) => {
+                if let Some(pos) = self.description.secondary_axis_slot(&axis_ref) {
+                    self.description.payload_mut().secondary_axes[pos]
+                        .options_mut()
+                        .format = format.map(std::sync::Arc::new);
+                }
+                return self;
+            }
+            Target::SecondaryMinorTick(axis_ref) => {
+                if let Some(pos) = self.description.secondary_axis_slot(&axis_ref) {
+                    self.description.payload_mut().secondary_axes[pos]
+                        .options_mut()
+                        .minor_ticks
+                        .format = format.map(std::sync::Arc::new);
+                }
+                return self;
+            }
+            Target::FloatingTick(name) => {
+                if let Some(floating) = payload
+                    .floating_axes
+                    .iter_mut()
+                    .find(|f| f.name.as_deref() == Some(name.as_str()))
+                {
+                    floating.options.format = format.map(std::sync::Arc::new);
+                }
+                return self;
+            }
+            Target::FloatingMinorTick(name) => {
+                if let Some(floating) = payload
+                    .floating_axes
+                    .iter_mut()
+                    .find(|f| f.name.as_deref() == Some(name.as_str()))
+                {
+                    floating.options.minor_ticks.format = format.map(std::sync::Arc::new);
+                }
+                return self;
+            }
             Target::ColorLabel => &mut payload.color_label_format,
+            Target::ColorLabelFor(scale_ref) => {
+                if let Some(format) = format {
+                    payload
+                        .scale_color_formats
+                        .insert(scale_ref, std::sync::Arc::new(format));
+                } else {
+                    payload.scale_color_formats.remove(&scale_ref);
+                }
+                return self;
+            }
+            Target::PointSizeLabel => &mut payload.point_size_label_format,
+            Target::LineWidthLabel => &mut payload.line_width_label_format,
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
@@ -175,7 +224,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Shared Canvas guides require identical complete effective formats before fonts.
     /// ```compile_fail
     /// use lichtung_plot::{kind, NumericFormat, Plot};
-    /// fn unsupported(plot: Plot<kind::Scatter>, format: NumericFormat) {
+    /// fn unsupported(plot: Plot<kind::Waterfall>, format: NumericFormat) {
     ///     let _ = plot.color_label_format(format);
     /// }
     /// ```
@@ -1210,6 +1259,390 @@ impl<K: crate::kind::Marker> Plot<K> {
         let spec = crate::elements::GuideSpec::y_band(lower, upper)?;
         self.description.payload_mut().guides.push(spec);
         Ok(self)
+    }
+
+    /// Append a converted or independent secondary axis to any panel edge (`Top`, `Right`, `Bottom`, `Left`).
+    pub fn secondary_axis(
+        mut self,
+        axis: crate::coordinates::SecondaryAxis,
+    ) -> crate::Result<Self> {
+        axis.validate()?;
+        self.description.payload_mut().secondary_axes.push(axis);
+        Ok(self)
+    }
+
+    /// Inspect an authored secondary axis by its stable [`crate::coordinates::AxisRef`].
+    #[must_use]
+    pub fn get_secondary_axis(
+        &self,
+        reference: &crate::coordinates::AxisRef,
+    ) -> Option<&crate::coordinates::SecondaryAxis> {
+        self.description.get_secondary_axis_spec(reference)
+    }
+
+    /// List all declared secondary axes paired with their stable `AxisRef::secondary(side, index)`.
+    #[must_use]
+    pub fn secondary_axes(
+        &self,
+    ) -> Vec<(
+        crate::coordinates::AxisRef,
+        &crate::coordinates::SecondaryAxis,
+    )> {
+        let mut counts = [0_usize; 4];
+        self.description
+            .secondary_axes_spec()
+            .iter()
+            .map(|sec| {
+                let slot = match sec.side() {
+                    crate::coordinates::AxisSide::Bottom => 0,
+                    crate::coordinates::AxisSide::Left => 1,
+                    crate::coordinates::AxisSide::Top => 2,
+                    crate::coordinates::AxisSide::Right => 3,
+                };
+                let idx = counts[slot];
+                counts[slot] += 1;
+                (crate::coordinates::AxisRef::secondary(sec.side(), idx), sec)
+            })
+            .collect()
+    }
+
+    /// Set or clear the major tick numeric formatter of an existing secondary axis.
+    pub fn secondary_tick_format(
+        self,
+        axis: crate::coordinates::AxisRef,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        let target = NumericTarget::secondary_tick(axis);
+        self.description.validate_numeric_target(&target)?;
+        Ok(self.with_numeric_format(target, format.into()))
+    }
+
+    /// Set or clear the minor tick numeric formatter of an existing secondary axis.
+    pub fn secondary_minor_tick_format(
+        self,
+        axis: crate::coordinates::AxisRef,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        let target = NumericTarget::secondary_minor_tick(axis);
+        self.description.validate_numeric_target(&target)?;
+        Ok(self.with_numeric_format(target, format.into()))
+    }
+
+    /// Replace this panel's joint 2D coordinate projection without touching bound observations.
+    #[must_use]
+    pub fn coordinates(mut self, coordinates: crate::coordinates::Coordinates) -> Self {
+        self.description.payload_mut().coordinates = coordinates;
+        self
+    }
+
+    /// Borrow this panel's joint 2D coordinate projection.
+    #[must_use]
+    pub fn get_coordinates(&self) -> &crate::coordinates::Coordinates {
+        self.description.coordinates_spec()
+    }
+
+    /// Overlay a readable coordinate grid whose output lies in the host scientific plane.
+    pub fn coordinate_grid(
+        mut self,
+        grid: crate::coordinates::CoordinateGrid,
+    ) -> crate::Result<Self> {
+        if let Some(name) = &grid.name {
+            if self
+                .description
+                .coordinate_grids_spec()
+                .iter()
+                .any(|g| g.name.as_deref() == Some(name.as_str()))
+            {
+                return Err(crate::Error::Data(
+                    format!("duplicate coordinate grid name {name:?}").into(),
+                ));
+            }
+        }
+        self.description.payload_mut().coordinate_grids.push(grid);
+        Ok(self)
+    }
+
+    /// Borrow overlaid coordinate grids.
+    #[must_use]
+    pub fn get_coordinate_grids(&self) -> &[crate::coordinates::CoordinateGrid] {
+        self.description.coordinate_grids_spec()
+    }
+
+    /// Attach a floating curved axis along a constant `u` or `v` isoline.
+    pub fn floating_axis(mut self, axis: crate::coordinates::FloatingAxis) -> crate::Result<Self> {
+        if let Some(name) = &axis.name {
+            if self
+                .description
+                .floating_axes_spec()
+                .iter()
+                .any(|f| f.name.as_deref() == Some(name.as_str()))
+            {
+                return Err(crate::Error::Data(
+                    format!("duplicate floating axis name {name:?}").into(),
+                ));
+            }
+        }
+        if let Some(grid) = &axis.grid {
+            if !self
+                .description
+                .coordinate_grids_spec()
+                .iter()
+                .any(|g| g.name.as_deref() == Some(grid.as_str()))
+            {
+                return Err(crate::Error::Data(
+                    format!("floating axis references unknown grid {grid:?}").into(),
+                ));
+            }
+        }
+        self.description.payload_mut().floating_axes.push(axis);
+        Ok(self)
+    }
+
+    /// Borrow declared floating axes.
+    #[must_use]
+    pub fn get_floating_axes(&self) -> &[crate::coordinates::FloatingAxis] {
+        self.description.floating_axes_spec()
+    }
+
+    /// Set or clear the major tick formatter for a named floating axis.
+    pub fn floating_tick_format(
+        self,
+        name: impl Into<String>,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        let target = NumericTarget::floating_tick(name);
+        self.description.validate_numeric_target(&target)?;
+        Ok(self.with_numeric_format(target, format.into()))
+    }
+
+    /// Set or clear the minor tick formatter for a named floating axis.
+    pub fn floating_minor_tick_format(
+        self,
+        name: impl Into<String>,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        let target = NumericTarget::floating_minor_tick(name);
+        self.description.validate_numeric_target(&target)?;
+        Ok(self.with_numeric_format(target, format.into()))
+    }
+
+    /// Declare an intra-plot scale sharing group across layers or channels (DF16 topic 08).
+    pub fn scale_group_with(
+        mut self,
+        share: crate::scales::ScaleShare,
+        members: impl IntoIterator<Item = crate::scales::ScaleRef>,
+    ) -> crate::Result<Self> {
+        let list: Vec<_> = members.into_iter().collect();
+        if list.len() < 2 {
+            return Err(crate::Error::Data(
+                "scale_group requires at least two ScaleRef members".into(),
+            ));
+        }
+        for (i, a) in list.iter().enumerate() {
+            for b in &list[i + 1..] {
+                if a == b {
+                    return Err(crate::Error::Data(
+                        format!("scale_group repeats member {a:?}").into(),
+                    ));
+                }
+                if share == crate::scales::ScaleShare::Full && !a.channel().same_family(b.channel())
+                {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "full scale_group cannot merge incompatible channel families {:?} and {:?}; use ScaleShare::Domain",
+                            a.channel(),
+                            b.channel()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        // Train shared numeric domain immediately when available on primary layer.
+        let mut domain: Option<(f64, f64)> = None;
+        let mut explicit_dom: Option<(f64, f64)> = None;
+        for m in &list {
+            if let Some((d, is_explicit)) = self.description.channel_numeric_domain(m.channel()) {
+                if is_explicit {
+                    if let Some(prev) = explicit_dom {
+                        if prev.0.to_bits() != d.0.to_bits() || prev.1.to_bits() != d.1.to_bits() {
+                            return Err(crate::Error::Data(
+                                "scale_group members declare conflicting explicit domains".into(),
+                            ));
+                        }
+                    }
+                    explicit_dom = Some(d);
+                }
+                domain = Some(domain.map_or(d, |acc| (acc.0.min(d.0), acc.1.max(d.1))));
+            }
+        }
+        if let Some(resolved) = explicit_dom.or(domain) {
+            for m in &list {
+                self.description
+                    .set_shared_channel_domain(m.channel(), resolved);
+            }
+        }
+        self.description
+            .payload_mut()
+            .scale_groups
+            .push(crate::scales::ScaleGroup {
+                share,
+                members: list,
+            });
+        Ok(self)
+    }
+
+    /// Borrow declared scale sharing groups on this plot.
+    #[must_use]
+    pub fn scale_groups(&self) -> &[crate::scales::ScaleGroup] {
+        self.description.scale_groups_spec()
+    }
+
+    /// Query the trained or authored numeric domain for an addressed scale, if active.
+    #[must_use]
+    pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
+        self.description
+            .shared_channel_domain(reference.channel())
+            .or_else(|| {
+                self.description
+                    .channel_numeric_domain(reference.channel())
+                    .map(|(d, _)| d)
+            })
+    }
+
+    /// Evaluate inverse coordinate projection directly against this plot's configured [`crate::coordinates::Coordinates`].
+    pub fn unproject_coordinates(
+        &self,
+        plane_xy: [f64; 2],
+    ) -> crate::Result<crate::coordinates::Inverse2D> {
+        let coords = self.description.coordinates_spec();
+        let x_scale = &self.description.x_axis_spec().scale;
+        let y_scale = &self.description.y_axis_spec().scale;
+        let x_breaks = &self.description.x_axis_spec().breaks;
+        let y_breaks = &self.description.y_axis_spec().breaks;
+        let raw = coords.inverse(plane_xy)?;
+        let map_cand = |[su, sv]: [f64; 2]| -> Option<[f64; 2]> {
+            let u = x_scale.inverse(su).ok()?;
+            let v = y_scale.inverse(sv).ok()?;
+            if x_breaks.iter().any(|b| b.contains_open(u))
+                || y_breaks.iter().any(|b| b.contains_open(v))
+            {
+                return None;
+            }
+            Some([u, v])
+        };
+        Ok(match raw {
+            crate::coordinates::Inverse2D::Unique(p) => map_cand(p).map_or(
+                crate::coordinates::Inverse2D::None,
+                crate::coordinates::Inverse2D::Unique,
+            ),
+            crate::coordinates::Inverse2D::Multiple(pts) => {
+                crate::coordinates::Inverse2D::many(pts.into_iter().filter_map(map_cand).collect())
+            }
+            other => other,
+        })
+    }
+}
+
+impl Plot<crate::kind::Scatter> {
+    /// Construct a scatter plot by unpacking arbitrary domain point objects into owned numeric columns.
+    pub fn scatter_points<T, F>(
+        points: impl IntoIterator<Item = T>,
+        mut unpack: F,
+    ) -> crate::Result<Self>
+    where
+        F: FnMut(T) -> crate::Result<(f64, f64)>,
+    {
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for item in points {
+            let (x, y) = unpack(item)?;
+            xs.push(x);
+            ys.push(y);
+        }
+        Ok(crate::Plot::scatter(
+            crate::NumericValues::new("x", xs),
+            crate::NumericValues::new("y", ys),
+        ))
+    }
+
+    /// Encode point marker sizes using numeric observation values and a [`crate::scales::SizeScale`].
+    #[must_use]
+    pub fn point_size(
+        mut self,
+        values: crate::NumericValues,
+        scale: crate::scales::SizeScale,
+    ) -> Self {
+        self.description.payload_mut().point_size = Some((values, scale));
+        self
+    }
+
+    /// Toggle whether the proportional point-size legend guide is rendered.
+    #[must_use]
+    pub fn point_size_legend(mut self, visible: bool) -> Self {
+        self.description.payload_mut().point_size_legend = visible;
+        self
+    }
+
+    /// Set the title of the point-size legend guide.
+    #[must_use]
+    pub fn point_size_label(mut self, label: impl Into<crate::Text>) -> Self {
+        self.description
+            .payload_mut()
+            .point_size_label
+            .replace_from(label.into())
+            .expect("public Text always has a source");
+        self
+    }
+
+    /// Set or clear the numeric formatter for point-size guide representative values.
+    #[must_use]
+    pub fn point_size_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::POINT_SIZE_LABEL, format.into())
+    }
+
+    /// Encode scatter point colors (`Fixed`, per-row `Literal`, `Numeric`, or `Categorical`).
+    #[must_use]
+    pub fn point_color(mut self, channel: crate::scales::ColorChannel) -> Self {
+        self.description.payload_mut().point_color = Some(channel);
+        self
+    }
+}
+
+impl Plot<crate::kind::Line> {
+    /// Encode line stroke width from numeric observation values and a [`crate::scales::WidthScale`].
+    #[must_use]
+    pub fn line_width(
+        mut self,
+        values: crate::NumericValues,
+        scale: crate::scales::WidthScale,
+    ) -> Self {
+        self.description.payload_mut().line_width = Some((values, scale));
+        self
+    }
+
+    /// Toggle whether the line-width legend guide is displayed.
+    #[must_use]
+    pub fn line_width_legend(mut self, visible: bool) -> Self {
+        self.description.payload_mut().line_width_legend = visible;
+        self
+    }
+
+    /// Set the title of the line-width legend guide.
+    #[must_use]
+    pub fn line_width_label(mut self, label: impl Into<crate::Text>) -> Self {
+        self.description
+            .payload_mut()
+            .line_width_label
+            .replace_from(label.into())
+            .expect("public Text always has a source");
+        self
+    }
+
+    /// Set or clear the numeric formatter for line-width guide representative values.
+    #[must_use]
+    pub fn line_width_label_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::LINE_WIDTH_LABEL, format.into())
     }
 }
 

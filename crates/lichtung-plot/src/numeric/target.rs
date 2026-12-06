@@ -1,7 +1,9 @@
 //! Addresses of actual, independently configurable numeric consumers.
 
 use crate::alpha::AlphaTarget;
+use crate::coordinates::AxisRef;
 use crate::data::RawKey;
+use crate::scales::ScaleRef;
 
 /// Select one numeric presentation policy on a configured plot.
 ///
@@ -16,7 +18,14 @@ pub(crate) enum Target {
     YTick,
     XMinorTick,
     YMinorTick,
+    SecondaryTick(AxisRef),
+    SecondaryMinorTick(AxisRef),
+    FloatingTick(String),
+    FloatingMinorTick(String),
     ColorLabel,
+    ColorLabelFor(ScaleRef),
+    PointSizeLabel,
+    LineWidthLabel,
     CellValue,
     EstimateLabel,
     Total,
@@ -33,8 +42,12 @@ impl NumericTarget {
     pub const X_MINOR_TICK: Self = Self(Target::XMinorTick);
     /// Generated numeric vertical minor ticks.
     pub const Y_MINOR_TICK: Self = Self(Target::YMinorTick);
-    /// The constructor-owned continuous color guide.
+    /// The primary continuous color guide.
     pub const COLOR_LABEL: Self = Self(Target::ColorLabel);
+    /// Point-size guide representative numeric values.
+    pub const POINT_SIZE_LABEL: Self = Self(Target::PointSizeLabel);
+    /// Line-width guide representative numeric values.
+    pub const LINE_WIDTH_LABEL: Self = Self(Target::LineWidthLabel);
     /// Heatmap cell value annotations.
     pub const CELL_VALUE: Self = Self(Target::CellValue);
     /// Point-only Coefficient estimate labels.
@@ -47,6 +60,36 @@ impl NumericTarget {
     pub const LINE_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Line));
     /// Original numeric values of the fill-opacity guide.
     pub const FILL_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Fill));
+
+    /// Generated major ticks of an addressed secondary axis (`AxisRef::secondary(side, index)`).
+    #[must_use]
+    pub const fn secondary_tick(axis: AxisRef) -> Self {
+        Self(Target::SecondaryTick(axis))
+    }
+
+    /// Generated minor ticks of an addressed secondary axis (`AxisRef::secondary(side, index)`).
+    #[must_use]
+    pub const fn secondary_minor_tick(axis: AxisRef) -> Self {
+        Self(Target::SecondaryMinorTick(axis))
+    }
+
+    /// Generated major ticks of a named floating axis.
+    #[must_use]
+    pub fn floating_tick(name: impl Into<String>) -> Self {
+        Self(Target::FloatingTick(name.into()))
+    }
+
+    /// Generated minor ticks of a named floating axis.
+    #[must_use]
+    pub fn floating_minor_tick(name: impl Into<String>) -> Self {
+        Self(Target::FloatingMinorTick(name.into()))
+    }
+
+    /// Numeric color guide values for a specific scale (or multi-component scale axis).
+    #[must_use]
+    pub const fn color_label_for(owner: ScaleRef) -> Self {
+        Self(Target::ColorLabelFor(owner))
+    }
 
     /// Generated horizontal and vertical ticks belonging to one original
     /// Matrix variable. Display labels and declaration positions are not keys.

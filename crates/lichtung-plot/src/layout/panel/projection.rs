@@ -28,7 +28,7 @@ impl Projection {
 
     pub(crate) fn with_transforms_from(mut self, other: &Self) -> Self {
         if let Some(t) = &other.transforms {
-            if let Ok(updated) = self.clone().with_axis_transforms(
+            if let Ok(mut updated) = self.clone().with_axis_transforms(
                 t.x_scale.clone(),
                 t.y_scale.clone(),
                 t.x_reversed,
@@ -37,6 +37,11 @@ impl Projection {
                 t.y_breaks.clone(),
                 t.aspect,
             ) {
+                if let Some(coords) = &t.coordinates {
+                    if let Ok(with_c) = updated.clone().with_coordinates(coords) {
+                        updated = with_c;
+                    }
+                }
                 return updated;
             }
             self.transforms = Some(std::sync::Arc::clone(t));
@@ -92,8 +97,117 @@ impl Projection {
             x_break_map,
             y_break_map,
             aspect,
+            coordinates: None,
+            coord_projected_ranges: None,
         }));
         Ok(self)
+    }
+
+    /// Attach a joint 2D coordinate projection applied after 1D axis scales.
+    pub(crate) fn with_coordinates(
+        mut self,
+        coords: &crate::coordinates::Coordinates,
+    ) -> Result<Self, crate::Error> {
+        if coords.is_cartesian() {
+            return Ok(self);
+        }
+        let mut t = if let Some(existing) = self.transforms.as_deref() {
+            existing.clone()
+        } else {
+            super::ProjectionTransforms {
+                x_scale: crate::coordinates::AxisScale::Linear,
+                y_scale: crate::coordinates::AxisScale::Linear,
+                x_scaled_range: self.x_range,
+                y_scaled_range: self.y_range,
+                x_reversed: false,
+                y_reversed: false,
+                x_breaks: Vec::new(),
+                y_breaks: Vec::new(),
+                x_break_map: None,
+                y_break_map: None,
+                aspect: crate::coordinates::Aspect::Auto,
+                coordinates: None,
+                coord_projected_ranges: None,
+            }
+        };
+        let proj_bounds = coords.projected_bounds((t.x_scaled_range, t.y_scaled_range))?;
+        self.pixel_box = t.aspect.apply_to_box(
+            self.pixel_box,
+            proj_bounds.0 .1 - proj_bounds.0 .0,
+            proj_bounds.1 .1 - proj_bounds.1 .0,
+        );
+        t.coordinates = Some(std::sync::Arc::new(coords.clone()));
+        t.coord_projected_ranges = Some(proj_bounds);
+        self.transforms = Some(std::sync::Arc::new(t));
+        Ok(self)
+    }
+
+    /// Whether a non-Cartesian joint 2D coordinate system is attached.
+    #[must_use]
+    pub(crate) fn has_custom_coordinates(&self) -> bool {
+        self.transforms
+            .as_ref()
+            .is_some_and(|t| t.coordinates.is_some())
+    }
+
+    /// Invert a math-style canvas pixel position `(px, py)` through joint 2D coordinates
+    /// and 1D scales, rejecting candidates inside open break intervals (DF16 topic 07).
+    #[allow(
+        dead_code,
+        reason = "shared 2D coordinate inverse consumed by Plot/PickFrame unproject"
+    )]
+    pub(crate) fn unproject_2d(
+        &self,
+        px: f64,
+        py: f64,
+    ) -> Result<crate::coordinates::Inverse2D, crate::Error> {
+        use crate::coordinates::Inverse2D;
+        if !px.is_finite() || !py.is_finite() {
+            return Ok(Inverse2D::None);
+        }
+        let (x0, x1, y0, y1) = self.pixel_box;
+        let width = x1 - x0;
+        let height = y1 - y0;
+        if width <= 0.0 || height <= 0.0 {
+            return Ok(Inverse2D::None);
+        }
+        let Some(tr) = &self.transforms else {
+            return Ok(self
+                .unproject(px, py)
+                .map_or(Inverse2D::None, |(x, y)| Inverse2D::Unique([x, y])));
+        };
+        let (Some(coords), Some((prx, pry))) = (&tr.coordinates, tr.coord_projected_ranges) else {
+            return Ok(self
+                .unproject(px, py)
+                .map_or(Inverse2D::None, |(x, y)| Inverse2D::Unique([x, y])));
+        };
+        let mut fx = (px - x0) / width;
+        let mut fy = (py - y0) / height;
+        if tr.x_reversed {
+            fx = 1.0 - fx;
+        }
+        if tr.y_reversed {
+            fy = 1.0 - fy;
+        }
+        let plane = [prx.0 + fx * (prx.1 - prx.0), pry.0 + fy * (pry.1 - pry.0)];
+        let raw = coords.inverse(plane)?;
+        let invert_candidate = |[su, sv]: [f64; 2]| -> Option<[f64; 2]> {
+            let src_u = tr.x_scale.inverse(su).ok()?;
+            let src_v = tr.y_scale.inverse(sv).ok()?;
+            if tr.x_breaks.iter().any(|b| b.contains_open(src_u))
+                || tr.y_breaks.iter().any(|b| b.contains_open(src_v))
+            {
+                return None;
+            }
+            Some([src_u, src_v])
+        };
+        Ok(match raw {
+            Inverse2D::Unique(p) => invert_candidate(p).map_or(Inverse2D::None, Inverse2D::Unique),
+            Inverse2D::Multiple(pts) => {
+                Inverse2D::many(pts.into_iter().filter_map(invert_candidate).collect())
+            }
+            other => other,
+        })
     }
 
     pub(crate) fn x_scale(&self) -> crate::coordinates::AxisScale {
@@ -140,13 +254,6 @@ impl Projection {
 
     /// Invert a math-style canvas pixel position `(px, py)` back into raw scientific `(x, y)`.
     /// Returns `None` if outside the panel box, inside an open axis break gap, or outside the inverse domain.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "shared projection inverse consumed by custom coordinates and hit-test picking"
-        )
-    )]
     #[must_use]
     pub fn unproject(&self, px: f64, py: f64) -> Option<(f64, f64)> {
         if !px.is_finite() || !py.is_finite() {
@@ -207,6 +314,35 @@ impl Projection {
         let (y_min, y_max) = self.y_range;
         let (x0, x1, y0, y1) = self.pixel_box;
         if let Some(t) = &self.transforms {
+            if let (Some(coords), Some((prx, pry))) = (&t.coordinates, t.coord_projected_ranges) {
+                if !x.is_finite()
+                    || !y.is_finite()
+                    || t.x_breaks.iter().any(|b| b.contains_open(x))
+                    || t.y_breaks.iter().any(|b| b.contains_open(y))
+                {
+                    return (f64::NAN, f64::NAN);
+                }
+                let (Ok(sx), Ok(sy)) = (t.x_scale.forward(x), t.y_scale.forward(y)) else {
+                    return (f64::NAN, f64::NAN);
+                };
+                let Ok([cx, cy]) = coords.forward([sx, sy]) else {
+                    return (f64::NAN, f64::NAN);
+                };
+                let span_x = prx.1 - prx.0;
+                let span_y = pry.1 - pry.0;
+                if span_x <= 0.0 || span_y <= 0.0 {
+                    return (f64::NAN, f64::NAN);
+                }
+                let mut fx = (cx - prx.0) / span_x;
+                let mut fy = (cy - pry.0) / span_y;
+                if t.x_reversed {
+                    fx = 1.0 - fx;
+                }
+                if t.y_reversed {
+                    fy = 1.0 - fy;
+                }
+                return (x0 + fx * (x1 - x0), y0 + fy * (y1 - y0));
+            }
             let px = project_transformed_axis(
                 x,
                 &t.x_scale,

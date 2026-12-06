@@ -47,6 +47,7 @@ struct ScatterGroup {
 
 #[derive(Debug)]
 struct ScatterPoint {
+    row: usize,
     x: f64,
     y: f64,
     alpha: ObservationAlpha,
@@ -197,6 +198,7 @@ impl PreparedScatter {
 
                 for &(row, x, y) in rows.iter().filter(|(row, _, _)| hues[*row] == label) {
                     points.push(ScatterPoint {
+                        row,
                         x,
                         y,
                         alpha: ObservationAlpha::resolve(data, &alpha, row)?,
@@ -213,6 +215,7 @@ impl PreparedScatter {
                 label: None,
                 points: crate::data::source::collect_source(rows.iter().map(|&(row, x, y)| {
                     Ok(ScatterPoint {
+                        row,
                         x,
                         y,
                         alpha: ObservationAlpha::resolve(data, &alpha, row)?,
@@ -345,6 +348,72 @@ impl PreparedScatter {
         let order = self.group_order(binding)?;
         let map = self.resolved_colors(binding, theme, data.source_resources())?;
 
+        let size_channel = chart.point_size_spec().map(|(vals, scale)| {
+            let dom = chart
+                .shared_channel_domain(crate::scales::ScaleChannel::PointSize)
+                .or_else(|| scale.get_domain())
+                .or_else(|| crate::orchestrator::coordinates_extras::finite_numeric_domain(vals))
+                .unwrap_or((0.0, 1.0));
+            (vals, scale, dom)
+        });
+        let color_channel = chart.point_color_spec();
+        let row_count = chart
+            .x_col()
+            .and_then(|c| chart.data_column(c))
+            .map_or(0, crate::data::DataColumn::len);
+        if let Some((vals, _, _)) = size_channel {
+            if vals.len() != row_count {
+                return Err(Error::Data(
+                    format!(
+                        "scatter point_size length {} does not match observation row count {row_count}",
+                        vals.len()
+                    )
+                    .into(),
+                ));
+            }
+        }
+        if let Some(ch) = color_channel {
+            match ch {
+                crate::scales::ColorChannel::Literal(cols) if cols.len() != row_count => {
+                    return Err(Error::Data(
+                        format!(
+                            "scatter literal point_color length {} does not match row count {row_count}",
+                            cols.len()
+                        )
+                        .into(),
+                    ));
+                }
+                crate::scales::ColorChannel::Numeric { values, .. }
+                    if values.len() != row_count =>
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "scatter numeric point_color length {} does not match row count {row_count}",
+                            values.len()
+                        )
+                        .into(),
+                    ));
+                }
+                crate::scales::ColorChannel::Categorical(cats) if cats.len() != row_count => {
+                    return Err(Error::Data(
+                        format!(
+                            "scatter categorical point_color length {} does not match row count {row_count}",
+                            cats.len()
+                        )
+                        .into(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+        let color_numeric_dom = match color_channel {
+            Some(crate::scales::ColorChannel::Numeric { values, .. }) => Some(
+                crate::orchestrator::coordinates_extras::resolve_scatter_color_domain(
+                    chart, values,
+                ),
+            ),
+            _ => None,
+        };
         let accent = self
             .groups
             .iter()
@@ -361,7 +430,7 @@ impl PreparedScatter {
                     .ok_or_else(|| Error::Render("Scatter accent owner is missing".into()))?
                     .color(0)?
             };
-            let style = chart.point_style(
+            let base_style = chart.point_style(
                 theme,
                 color,
                 theme.marks.get_points().get_radii().get_scatter(),
@@ -382,11 +451,61 @@ impl PreparedScatter {
                 if !x.is_finite() || !y.is_finite() {
                     continue;
                 }
-                push_point(
-                    &mut groups,
-                    Point2D::new(x, y),
-                    point.alpha.point(style.clone()),
-                )?;
+                let mut pt_style = base_style.clone();
+                if let Some((vals, scale, dom)) = size_channel {
+                    let Some(Some(sv)) = vals.get(point.row) else {
+                        continue;
+                    };
+                    if !sv.is_finite() {
+                        continue;
+                    }
+                    pt_style.radius = scale.map(sv, dom).round().max(1.0) as u32;
+                }
+                if let Some(ch) = color_channel {
+                    match ch {
+                        crate::scales::ColorChannel::Fixed(c) => {
+                            pt_style.color = *c;
+                        }
+                        crate::scales::ColorChannel::Literal(cols) => {
+                            if let Some(c) = cols.get(point.row) {
+                                pt_style.color = *c;
+                            }
+                        }
+                        crate::scales::ColorChannel::Numeric { values, .. } => {
+                            let Some(Some(cv)) = values.get(point.row) else {
+                                continue;
+                            };
+                            if !cv.is_finite() {
+                                continue;
+                            }
+                            let dom = color_numeric_dom.unwrap_or((0.0, 1.0));
+                            let span = dom.1 - dom.0;
+                            let t = if span <= 0.0 {
+                                0.5
+                            } else {
+                                (cv - dom.0) / span
+                            };
+                            pt_style.color =
+                                crate::orchestrator::coordinates_extras::sample_scatter_color(
+                                    chart, theme, t,
+                                );
+                        }
+                        crate::scales::ColorChannel::Categorical(cats) => {
+                            if let Some(Some(label)) = cats.get(point.row) {
+                                let hash = label.bytes().fold(0_usize, |a, b| {
+                                    a.wrapping_mul(31).wrapping_add(usize::from(b))
+                                });
+                                if let Ok(acc) = AccentColors::resolve(theme.marks.get_accents(), 8)
+                                {
+                                    if let Ok((r, g, b)) = acc.color(hash % 8) {
+                                        pt_style.color = crate::Color::rgb(r, g, b);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                push_point(&mut groups, Point2D::new(x, y), point.alpha.point(pt_style))?;
             }
         }
         Ok(ScatterPayload {

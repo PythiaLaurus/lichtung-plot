@@ -109,6 +109,12 @@ impl RectAxisPosition {
         Ok(match self.axis {
             AxisRef::X => bounds.left() + bounds.width() * self.fraction,
             AxisRef::Y => bounds.top() + bounds.height() * self.fraction,
+            AxisRef::Secondary { side, .. } if side.is_horizontal() => {
+                bounds.left() + bounds.width() * self.fraction
+            }
+            AxisRef::Secondary { .. } | AxisRef::Floating(_) => {
+                bounds.top() + bounds.height() * self.fraction
+            }
         })
     }
 }

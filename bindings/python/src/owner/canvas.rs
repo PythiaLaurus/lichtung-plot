@@ -5,8 +5,8 @@ use std::sync::Arc;
 use crate::operation::{self, PyCancelToken};
 use lichtung_plot::operation::OperationOptions;
 use lichtung_plot::{
-    coordinates::AxisRef,
     layout::{PanelContent, ReservedSlot},
+    scales::{RangeShare, ScaleShare},
     Canvas, Text,
 };
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
@@ -749,25 +749,51 @@ impl PyCanvasOwner {
     #[pyo3(signature = (axis, panels, *, mode="domain"))]
     fn range_group(
         slf: &Bound<'_, Self>,
-        axis: &str,
+        axis: &Bound<'_, PyAny>,
         panels: Vec<Bound<'_, PyAny>>,
         mode: &str,
     ) -> PyResult<()> {
-        let axis = match axis {
-            "x" => AxisRef::X,
-            "y" => AxisRef::Y,
-            _ => return Err(PyValueError::new_err("axis must be 'x' or 'y'")),
-        };
-        if mode != "domain" {
-            return Err(PyValueError::new_err(
-                "Canvas range groups currently share domains",
-            ));
-        }
+        let axis = crate::values::numeric::coords::extract_axis_ref(axis)?;
+        let share = RangeShare::parse(mode).map_err(|_| {
+            PyValueError::new_err(format!(
+                "range_group mode must be 'domain' or 'ticks'; got {mode:?}"
+            ))
+        })?;
         let panels = panels
             .into_iter()
             .map(|panel| values::data::access::panel_selector(&panel))
             .collect::<PyResult<Vec<_>>>()?;
-        Self::update(slf, |canvas| canvas.range_group(axis, panels))
+        Self::update(slf, |canvas| canvas.range_group_with(axis, share, panels))
+    }
+
+    #[pyo3(signature = (channel, panels))]
+    fn scale_group_channel(
+        slf: &Bound<'_, Self>,
+        channel: &Bound<'_, PyAny>,
+        panels: Vec<Bound<'_, PyAny>>,
+    ) -> PyResult<()> {
+        let ch = crate::values::numeric::coords::extract_scale_channel(channel)?;
+        let panels = panels
+            .into_iter()
+            .map(|panel| values::data::access::panel_selector(&panel))
+            .collect::<PyResult<Vec<_>>>()?;
+        Self::update(slf, |canvas| canvas.scale_group(ch, panels))
+    }
+
+    #[pyo3(signature = (members, *, mode="full"))]
+    fn scale_group_refs(
+        slf: &Bound<'_, Self>,
+        members: Vec<PyRef<'_, crate::values::numeric::coords::PyScaleRef>>,
+        mode: &str,
+    ) -> PyResult<()> {
+        let share = ScaleShare::parse(mode).map_err(|_| {
+            PyValueError::new_err(format!(
+                "scale_group mode must be 'full' or 'domain'; got {mode:?}"
+            ))
+        })?;
+        let refs: Vec<_> = members.iter().map(|m| m.native.clone()).collect();
+        drop(members);
+        Self::update(slf, |canvas| canvas.scale_group_with(share, refs))
     }
 
     fn clear_title_style(slf: &Bound<'_, Self>) -> PyResult<()> {

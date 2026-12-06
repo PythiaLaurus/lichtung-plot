@@ -1,0 +1,883 @@
+//! Secondary axes, joint 2D coordinates, floating axes, and multi-scale sharing values.
+
+use lichtung_plot as core;
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::{PyString, PyTuple};
+use pyo3::{PyTraverseError, PyVisit};
+
+use super::scale::extract_axis_scale;
+use super::{cleared, PyAxisInterval, PyMinorTicks, PyNumericFormat};
+use crate::callbacks::{self, CallbackRoots};
+use crate::native_error;
+use crate::values::PyColor;
+
+/// Reference to a primary, secondary, or named floating coordinate axis.
+#[pyclass(name = "AxisRef", module = "lichtung_plot.coordinates", frozen)]
+pub(crate) struct PyAxisRef {
+    pub(crate) native: core::coordinates::AxisRef,
+}
+
+#[pymethods]
+impl PyAxisRef {
+    #[staticmethod]
+    fn x() -> Self {
+        Self {
+            native: core::coordinates::AxisRef::X,
+        }
+    }
+
+    #[staticmethod]
+    fn y() -> Self {
+        Self {
+            native: core::coordinates::AxisRef::Y,
+        }
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (side, index=0))]
+    fn secondary(side: &str, index: usize) -> PyResult<Self> {
+        let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
+        Ok(Self {
+            native: core::coordinates::AxisRef::secondary(side, index),
+        })
+    }
+
+    #[staticmethod]
+    fn floating(name: String) -> Self {
+        Self {
+            native: core::coordinates::AxisRef::floating(name),
+        }
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.native {
+            core::coordinates::AxisRef::X => "x",
+            core::coordinates::AxisRef::Y => "y",
+            core::coordinates::AxisRef::Secondary { .. } => "secondary",
+            core::coordinates::AxisRef::Floating(_) => "floating",
+            _ => "other",
+        }
+    }
+
+    #[getter]
+    fn side(&self) -> Option<&'static str> {
+        match self.native {
+            core::coordinates::AxisRef::Secondary { side, .. } => Some(side.as_str()),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn index(&self) -> Option<usize> {
+        match self.native {
+            core::coordinates::AxisRef::Secondary { index, .. } => Some(index),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn name(&self) -> Option<String> {
+        match &self.native {
+            core::coordinates::AxisRef::Floating(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.native.hash(&mut h);
+        h.finish()
+    }
+
+    fn __repr__(&self) -> String {
+        match &self.native {
+            core::coordinates::AxisRef::X => "AxisRef.x()".to_owned(),
+            core::coordinates::AxisRef::Y => "AxisRef.y()".to_owned(),
+            core::coordinates::AxisRef::Secondary { side, index } => {
+                format!("AxisRef.secondary({:?}, {index})", side.as_str())
+            }
+            core::coordinates::AxisRef::Floating(name) => format!("AxisRef.floating({name:?})"),
+            _ => "AxisRef(...)".to_owned(),
+        }
+    }
+}
+
+pub(crate) fn extract_axis_ref(value: &Bound<'_, PyAny>) -> PyResult<core::coordinates::AxisRef> {
+    if value.is_instance_of::<PyString>() {
+        return match value.extract::<&str>()? {
+            "x" => Ok(core::coordinates::AxisRef::X),
+            "y" => Ok(core::coordinates::AxisRef::Y),
+            other => Err(PyValueError::new_err(format!(
+                "axis string must be 'x' or 'y' (use AxisRef for secondary/floating); got {other:?}"
+            ))),
+        };
+    }
+    if let Ok(r) = value.extract::<PyRef<'_, PyAxisRef>>() {
+        return Ok(r.native.clone());
+    }
+    Err(PyTypeError::new_err(
+        "axis must be 'x', 'y', or an AxisRef instance",
+    ))
+}
+
+/// Manual numeric transform for converted secondary axes.
+#[pyclass(name = "UnitTransform", module = "lichtung_plot.coordinates", weakref)]
+pub(crate) struct PyUnitTransform {
+    native: Option<core::coordinates::UnitTransform>,
+    roots: CallbackRoots,
+}
+
+impl PyUnitTransform {
+    fn plain(native: core::coordinates::UnitTransform) -> Self {
+        Self {
+            native: Some(native),
+            roots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(core::coordinates::UnitTransform, CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(cleared)?;
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((native.clone(), callbacks::clone_roots(py, &self.roots)?))
+    }
+}
+
+#[pymethods]
+impl PyUnitTransform {
+    #[staticmethod]
+    #[pyo3(signature = (scale, offset=0.0))]
+    fn affine(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] scale: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] offset: f64,
+    ) -> PyResult<Self> {
+        core::coordinates::UnitTransform::affine(scale, offset)
+            .map(Self::plain)
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn reciprocal(
+        #[pyo3(from_py_with = crate::input::numeric_argument)] constant: f64,
+    ) -> PyResult<Self> {
+        core::coordinates::UnitTransform::reciprocal(constant)
+            .map(Self::plain)
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    fn function(
+        py: Python<'_>,
+        forward: &Bound<'_, PyAny>,
+        inverse: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let (native, roots) = callbacks::unit_transform_functions(py, forward, inverse)?;
+        Ok(Self {
+            native: Some(native),
+            roots,
+        })
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.native = None;
+        self.roots.clear();
+    }
+}
+
+/// Secondary axis declaration (`converted` or `independent`).
+#[pyclass(name = "SecondaryAxis", module = "lichtung_plot.coordinates", weakref)]
+pub(crate) struct PySecondaryAxis {
+    native: Option<core::coordinates::SecondaryAxis>,
+    roots: CallbackRoots,
+}
+
+impl PySecondaryAxis {
+    pub(crate) fn from_parts(
+        native: core::coordinates::SecondaryAxis,
+        roots: CallbackRoots,
+    ) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(core::coordinates::SecondaryAxis, CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(cleared)?;
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((native.clone(), callbacks::clone_roots(py, &self.roots)?))
+    }
+}
+
+#[pymethods]
+impl PySecondaryAxis {
+    #[staticmethod]
+    #[pyo3(signature = (side, transform, *, label=None, result_unit=None, visible=true))]
+    fn converted(
+        py: Python<'_>,
+        side: &str,
+        transform: &PyUnitTransform,
+        label: Option<String>,
+        result_unit: Option<String>,
+        visible: bool,
+    ) -> PyResult<Self> {
+        let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
+        let (tr, roots) = transform.snapshot(py)?;
+        let mut axis =
+            core::coordinates::SecondaryAxis::converted(side, tr).map_err(native_error)?;
+        if let Some(lbl) = label {
+            axis = axis.label(lbl);
+        }
+        if let Some(unit) = result_unit {
+            axis = axis.result_unit(unit);
+        }
+        axis = axis.visible(visible);
+        Ok(Self::from_parts(axis, roots))
+    }
+
+    #[staticmethod]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete independent secondary axis options"
+    )]
+    #[pyo3(signature = (side, *, limits=None, scale=None, reversed=false, label=None, result_unit=None, visible=true))]
+    fn independent(
+        py: Python<'_>,
+        side: &str,
+        limits: Option<(f64, f64)>,
+        scale: Option<&Bound<'_, PyAny>>,
+        reversed: bool,
+        label: Option<String>,
+        result_unit: Option<String>,
+        visible: bool,
+    ) -> PyResult<Self> {
+        let side = core::coordinates::AxisSide::parse(side).map_err(native_error)?;
+        let mut axis = core::coordinates::SecondaryAxis::independent(side);
+        let mut roots = Vec::new();
+        if let Some(scale_obj) = scale {
+            let (sc, sc_roots) = extract_axis_scale(py, scale_obj)?;
+            axis = axis.scale(sc).map_err(native_error)?;
+            roots.extend(sc_roots);
+        }
+        if let Some((lo, hi)) = limits {
+            axis = axis.limits(lo, hi).map_err(native_error)?;
+        }
+        if reversed {
+            axis = axis.reversed(true).map_err(native_error)?;
+        }
+        if let Some(lbl) = label {
+            axis = axis.label(lbl);
+        }
+        if let Some(unit) = result_unit {
+            axis = axis.result_unit(unit);
+        }
+        axis = axis.visible(visible);
+        Ok(Self::from_parts(axis, roots))
+    }
+
+    fn format(&self, py: Python<'_>, format: Option<&PyNumericFormat>) -> PyResult<Self> {
+        let (native, mut roots) = self.snapshot(py)?;
+        let updated = match format {
+            Some(fmt) => {
+                let (fnative, froots) = fmt.snapshot(py)?;
+                roots.extend(froots);
+                native.format(Some(fnative))
+            }
+            None => native.format(None),
+        };
+        Ok(Self::from_parts(updated, roots))
+    }
+
+    fn minor_ticks(&self, py: Python<'_>, minor: &PyMinorTicks) -> PyResult<Self> {
+        let (native, mut roots) = self.snapshot(py)?;
+        let (mnative, mroots) = minor.snapshot(py)?;
+        roots.extend(mroots);
+        Ok(Self::from_parts(native.minor_ticks(mnative), roots))
+    }
+
+    fn breaks(&self, py: Python<'_>, breaks: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let (native, roots) = self.snapshot(py)?;
+        let items = callbacks::sequence_with_messages::<Py<PyAxisInterval>>(
+            breaks,
+            "axis breaks must not be str",
+            "axis breaks must be an indexable sequence of AxisInterval",
+        )?;
+        let list: Vec<_> = items.iter().map(|i| i.get().native).collect();
+        let updated = native.breaks(list).map_err(native_error)?;
+        Ok(Self::from_parts(updated, roots))
+    }
+
+    #[getter]
+    fn side(&self, py: Python<'_>) -> PyResult<&'static str> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.side().as_str())
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(if native.is_converted() {
+            "converted"
+        } else {
+            "independent"
+        })
+    }
+
+    #[getter]
+    fn result_unit(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_options().result_unit.clone())
+    }
+
+    #[getter]
+    fn visible(&self, py: Python<'_>) -> PyResult<bool> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_options().visible)
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.native = None;
+        self.roots.clear();
+    }
+}
+
+/// 2D source domain (`rect`, `polygon`, `branches`).
+#[pyclass(name = "Domain2D", module = "lichtung_plot.coordinates", frozen)]
+pub(crate) struct PyDomain2D {
+    pub(crate) native: core::coordinates::Domain2D,
+}
+
+#[pymethods]
+impl PyDomain2D {
+    #[staticmethod]
+    fn rect(u: (f64, f64), v: (f64, f64)) -> PyResult<Self> {
+        core::coordinates::Domain2D::rect(u, v)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (outer, holes=None))]
+    fn polygon(outer: Vec<[f64; 2]>, holes: Option<Vec<Vec<[f64; 2]>>>) -> PyResult<Self> {
+        core::coordinates::Domain2D::polygon(outer, holes.unwrap_or_default())
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    #[staticmethod]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 sequence extraction produces owned Vec"
+    )]
+    fn branches(branches: Vec<PyRef<'_, Self>>) -> PyResult<Self> {
+        let parts = branches.iter().map(|b| b.native.clone()).collect();
+        core::coordinates::Domain2D::branches(parts)
+            .map(|native| Self { native })
+            .map_err(native_error)
+    }
+
+    fn contains(&self, u: f64, v: f64) -> bool {
+        self.native.contains([u, v])
+    }
+
+    #[getter]
+    fn bounds(&self) -> ((f64, f64), (f64, f64)) {
+        self.native.bounds()
+    }
+}
+
+/// Five-outcome 2D inverse projection result (`unique`, `multiple`, `continuous`, `none`, `unsupported`).
+#[pyclass(name = "Inverse2D", module = "lichtung_plot.coordinates", frozen)]
+pub(crate) struct PyInverse2D {
+    pub(crate) native: core::coordinates::Inverse2D,
+}
+
+#[pymethods]
+impl PyInverse2D {
+    #[staticmethod]
+    fn unique(u: f64, v: f64) -> Self {
+        Self {
+            native: core::coordinates::Inverse2D::Unique([u, v]),
+        }
+    }
+
+    #[staticmethod]
+    fn multiple(points: Vec<[f64; 2]>) -> Self {
+        Self {
+            native: core::coordinates::Inverse2D::many(points),
+        }
+    }
+
+    #[staticmethod]
+    fn continuous() -> Self {
+        Self {
+            native: core::coordinates::Inverse2D::Continuous,
+        }
+    }
+
+    #[staticmethod]
+    fn none() -> Self {
+        Self {
+            native: core::coordinates::Inverse2D::None,
+        }
+    }
+
+    #[staticmethod]
+    fn unsupported() -> Self {
+        Self {
+            native: core::coordinates::Inverse2D::Unsupported,
+        }
+    }
+
+    #[getter]
+    fn kind(&self) -> &'static str {
+        match self.native {
+            core::coordinates::Inverse2D::Unique(_) => "unique",
+            core::coordinates::Inverse2D::Multiple(_) => "multiple",
+            core::coordinates::Inverse2D::Continuous => "continuous",
+            core::coordinates::Inverse2D::None => "none",
+            core::coordinates::Inverse2D::Unsupported => "unsupported",
+        }
+    }
+
+    #[getter]
+    fn point(&self) -> Option<(f64, f64)> {
+        match self.native {
+            core::coordinates::Inverse2D::Unique([u, v]) => Some((u, v)),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn points<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let pts: Vec<(f64, f64)> = self
+            .native
+            .points()
+            .into_iter()
+            .map(|[u, v]| (u, v))
+            .collect();
+        PyTuple::new(py, pts)
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+}
+
+/// Joint 2D coordinate projection with GC-visible callback roots.
+#[pyclass(name = "Coordinates", module = "lichtung_plot.coordinates", weakref)]
+pub(crate) struct PyCoordinates {
+    native: Option<core::coordinates::Coordinates>,
+    roots: CallbackRoots,
+}
+
+impl PyCoordinates {
+    pub(crate) fn from_parts(native: core::coordinates::Coordinates, roots: CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
+    pub(crate) fn snapshot(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(core::coordinates::Coordinates, CallbackRoots)> {
+        let native = self.native.as_ref().ok_or_else(cleared)?;
+        callbacks::ensure_live(py, &self.roots)?;
+        Ok((native.clone(), callbacks::clone_roots(py, &self.roots)?))
+    }
+}
+
+#[pymethods]
+impl PyCoordinates {
+    #[staticmethod]
+    fn cartesian() -> Self {
+        Self::from_parts(core::coordinates::Coordinates::cartesian(), Vec::new())
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (matrix, translation=(0.0, 0.0), *, domain=None, frame="panel"))]
+    fn affine(
+        matrix: [[f64; 2]; 2],
+        translation: (f64, f64),
+        domain: Option<PyRef<'_, PyDomain2D>>,
+        frame: &str,
+    ) -> PyResult<Self> {
+        let frame = core::coordinates::CoordinateFrame::parse(frame).map_err(native_error)?;
+        let dom = domain.map(|d| d.native.clone());
+        let coords =
+            core::coordinates::Coordinates::affine(matrix, [translation.0, translation.1], dom)
+                .map_err(native_error)?
+                .frame(frame);
+        Ok(Self::from_parts(coords, Vec::new()))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, domain, forward, inverse=None, frame="panel"))]
+    fn curvilinear(
+        py: Python<'_>,
+        domain: &PyDomain2D,
+        forward: &Bound<'_, PyAny>,
+        inverse: Option<&Bound<'_, PyAny>>,
+        frame: &str,
+    ) -> PyResult<Self> {
+        let frame = core::coordinates::CoordinateFrame::parse(frame).map_err(native_error)?;
+        let (coords, roots) =
+            callbacks::curvilinear_functions(py, domain.native.clone(), forward, inverse)?;
+        Ok(Self::from_parts(coords.frame(frame), roots))
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (*, u, v, triangles, x, y, frame="panel"))]
+    fn triangulated(
+        u: Vec<f64>,
+        v: Vec<f64>,
+        triangles: Vec<[usize; 3]>,
+        x: Vec<f64>,
+        y: Vec<f64>,
+        frame: &str,
+    ) -> PyResult<Self> {
+        let frame = core::coordinates::CoordinateFrame::parse(frame).map_err(native_error)?;
+        let coords = core::coordinates::Coordinates::triangulated(u, v, triangles, x, y)
+            .map_err(native_error)?
+            .frame(frame);
+        Ok(Self::from_parts(coords, Vec::new()))
+    }
+
+    fn forward(&self, py: Python<'_>, u: f64, v: f64) -> PyResult<(f64, f64)> {
+        let (native, pins) = self.snapshot(py)?;
+        let [x, y] = callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| native.forward([u, v]),
+        )?;
+        Ok((x, y))
+    }
+
+    fn inverse(&self, py: Python<'_>, x: f64, y: f64) -> PyResult<PyInverse2D> {
+        let (native, pins) = self.snapshot(py)?;
+        let res = callbacks::with_operation(
+            py,
+            pins,
+            None,
+            core::operation::OperationOptions::default(),
+            move |_| native.inverse([x, y]),
+        )?;
+        Ok(PyInverse2D { native: res })
+    }
+
+    #[getter]
+    fn kind(&self, py: Python<'_>) -> PyResult<&'static str> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.kind_name())
+    }
+
+    #[getter]
+    fn frame(&self, py: Python<'_>) -> PyResult<&'static str> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_frame().as_str())
+    }
+
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "PyO3 GC traversal requires an owned PyVisit argument"
+    )]
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        for root in &self.roots {
+            visit.call(root)?;
+        }
+        Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.native = None;
+        self.roots.clear();
+    }
+}
+
+/// Stable scale declaration address (`ScaleRef.at(panel, layer=..., channel=...)`).
+#[pyclass(name = "ScaleRef", module = "lichtung_plot.scales", frozen)]
+pub(crate) struct PyScaleRef {
+    pub(crate) native: core::scales::ScaleRef,
+}
+
+pub(crate) fn extract_scale_channel(
+    value: &Bound<'_, PyAny>,
+) -> PyResult<core::scales::ScaleChannel> {
+    let raw = if value.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "scale channel must be a ScaleChannel enum member, not str",
+        ));
+    } else if value.hasattr("value")? {
+        value.getattr("value")?.extract::<String>()?
+    } else {
+        return Err(PyTypeError::new_err(
+            "scale channel must be a ScaleChannel enum member",
+        ));
+    };
+    core::scales::ScaleChannel::parse(&raw).map_err(native_error)
+}
+
+#[pymethods]
+impl PyScaleRef {
+    #[staticmethod]
+    #[pyo3(signature = (panel, *, channel, layer=None))]
+    fn at(
+        panel: &Bound<'_, PyAny>,
+        channel: &Bound<'_, PyAny>,
+        layer: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let panel_path = crate::values::data::access::panel_selector(panel)?;
+        let slot = match layer {
+            None => core::elements::LayerSlot::Primary,
+            Some(obj) => {
+                if let Ok(idx) = obj.extract::<usize>() {
+                    core::elements::LayerSlot::Added(idx)
+                } else if obj.hasattr("value")?
+                    && obj
+                        .getattr("value")?
+                        .extract::<String>()
+                        .is_ok_and(|s| s == "primary")
+                {
+                    core::elements::LayerSlot::Primary
+                } else {
+                    return Err(PyTypeError::new_err(
+                        "layer must be None, LayerSlot.PRIMARY, or a non-negative integer index",
+                    ));
+                }
+            }
+        };
+        let ch = extract_scale_channel(channel)?;
+        Ok(Self {
+            native: core::scales::ScaleRef::at(panel_path, slot, ch),
+        })
+    }
+
+    fn component(&self, index: usize) -> Self {
+        Self {
+            native: self.native.clone().component(index),
+        }
+    }
+
+    #[getter]
+    fn channel_name(&self) -> &'static str {
+        self.native.channel().as_str()
+    }
+
+    #[getter]
+    fn component_index(&self) -> Option<usize> {
+        self.native.component_index()
+    }
+
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        other
+            .extract::<PyRef<'_, Self>>()
+            .is_ok_and(|rhs| self.native == rhs.native)
+    }
+
+    fn __hash__(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.native.hash(&mut h);
+        h.finish()
+    }
+}
+
+/// Point marker size scale (`area` or `radius`).
+#[pyclass(name = "SizeScale", module = "lichtung_plot.scales", frozen)]
+pub(crate) struct PySizeScale {
+    pub(crate) native: core::scales::SizeScale,
+}
+
+#[pymethods]
+impl PySizeScale {
+    #[staticmethod]
+    #[pyo3(signature = (min_radius, max_radius, *, domain=None))]
+    fn area(min_radius: f64, max_radius: f64, domain: Option<(f64, f64)>) -> PyResult<Self> {
+        let mut s = core::scales::SizeScale::area(min_radius, max_radius).map_err(native_error)?;
+        if let Some((lo, hi)) = domain {
+            s = s.domain(lo, hi).map_err(native_error)?;
+        }
+        Ok(Self { native: s })
+    }
+
+    #[staticmethod]
+    #[pyo3(signature = (min_radius, max_radius, *, domain=None))]
+    fn radius(min_radius: f64, max_radius: f64, domain: Option<(f64, f64)>) -> PyResult<Self> {
+        let mut s =
+            core::scales::SizeScale::radius(min_radius, max_radius).map_err(native_error)?;
+        if let Some((lo, hi)) = domain {
+            s = s.domain(lo, hi).map_err(native_error)?;
+        }
+        Ok(Self { native: s })
+    }
+
+    #[getter]
+    fn mode(&self) -> &'static str {
+        match self.native.mode() {
+            core::scales::SizeMode::Area => "area",
+            core::scales::SizeMode::Radius => "radius",
+        }
+    }
+
+    #[getter]
+    fn radius_range(&self) -> (f64, f64) {
+        self.native.radius_range()
+    }
+}
+
+/// Line stroke width scale (`linear`).
+#[pyclass(name = "WidthScale", module = "lichtung_plot.scales", frozen)]
+pub(crate) struct PyWidthScale {
+    pub(crate) native: core::scales::WidthScale,
+}
+
+#[pymethods]
+impl PyWidthScale {
+    #[staticmethod]
+    #[pyo3(signature = (min_width, max_width, *, domain=None))]
+    fn linear(min_width: f64, max_width: f64, domain: Option<(f64, f64)>) -> PyResult<Self> {
+        let mut s = core::scales::WidthScale::linear(min_width, max_width).map_err(native_error)?;
+        if let Some((lo, hi)) = domain {
+            s = s.domain(lo, hi).map_err(native_error)?;
+        }
+        Ok(Self { native: s })
+    }
+
+    #[getter]
+    fn width_range(&self) -> (f64, f64) {
+        self.native.width_range()
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "complete coordinate grid overlay options"
+)]
+pub(crate) fn build_coordinate_grid(
+    py: Python<'_>,
+    coordinates: &PyCoordinates,
+    name: Option<String>,
+    frame: Option<&str>,
+    u_count: usize,
+    v_count: usize,
+    color: Option<PyRef<'_, PyColor>>,
+    width: Option<f32>,
+    visible: bool,
+) -> PyResult<(core::coordinates::CoordinateGrid, CallbackRoots)> {
+    let (coords, roots) = coordinates.snapshot(py)?;
+    let mut grid = core::coordinates::CoordinateGrid::new(coords)
+        .lines(u_count, v_count)
+        .visible(visible);
+    if let Some(n) = name {
+        grid = grid.name(n);
+    }
+    if let Some(f) = frame {
+        grid = grid.frame(core::coordinates::CoordinateFrame::parse(f).map_err(native_error)?);
+    }
+    if let Some(c) = color {
+        grid = grid.color(c.native);
+    }
+    if let Some(w) = width {
+        grid = grid.width(w).map_err(native_error)?;
+    }
+    Ok((grid, roots))
+}
+
+#[allow(clippy::too_many_arguments, reason = "complete floating axis options")]
+pub(crate) fn build_floating_axis(
+    py: Python<'_>,
+    fixed: &str,
+    at: f64,
+    name: Option<String>,
+    grid: Option<String>,
+    extent: Option<(f64, f64)>,
+    label: Option<String>,
+    format: Option<&PyNumericFormat>,
+    visible: bool,
+) -> PyResult<(core::coordinates::FloatingAxis, CallbackRoots)> {
+    let axis_ref = match fixed {
+        "x" => core::coordinates::AxisRef::X,
+        "y" => core::coordinates::AxisRef::Y,
+        other => {
+            return Err(PyValueError::new_err(format!(
+                "floating axis `fixed` must be 'x' or 'y'; got {other:?}"
+            )));
+        }
+    };
+    let mut axis = core::coordinates::FloatingAxis::at(axis_ref, at)
+        .map_err(native_error)?
+        .visible(visible);
+    if let Some(n) = name {
+        axis = axis.name(n);
+    }
+    if let Some(g) = grid {
+        axis = axis.grid(g);
+    }
+    if let Some((lo, hi)) = extent {
+        axis = axis.extent(lo, hi).map_err(native_error)?;
+    }
+    if let Some(lbl) = label {
+        axis = axis.label(lbl);
+    }
+    let mut roots = Vec::new();
+    if let Some(fmt) = format {
+        let (fnative, froots) = fmt.snapshot(py)?;
+        axis = axis.format(Some(fnative));
+        roots = froots;
+    }
+    Ok((axis, roots))
+}
+
+pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<PyAxisRef>()?;
+    module.add_class::<PyUnitTransform>()?;
+    module.add_class::<PySecondaryAxis>()?;
+    module.add_class::<PyDomain2D>()?;
+    module.add_class::<PyInverse2D>()?;
+    module.add_class::<PyCoordinates>()?;
+    module.add_class::<PyScaleRef>()?;
+    module.add_class::<PySizeScale>()?;
+    module.add_class::<PyWidthScale>()
+}

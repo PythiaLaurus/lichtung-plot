@@ -24,10 +24,16 @@ impl From<NumericValues> for ColorSource {
     }
 }
 
+pub(crate) mod channels;
+
 pub use crate::alpha::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
 pub use crate::spec::CategoricalColorMap;
 pub use crate::theme::scale_values::{
     AccentPalette, CategoricalColorScale, ColorDomain, ColorStop, ContinuousColorScale,
     ContinuousScaleKind, DivergingGradient, PaletteCapacity, QualitativePalette,
     SequentialGradient,
+};
+pub use channels::{
+    ColorChannel, RangeShare, ScaleChannel, ScaleGroup, ScaleRef, ScaleShare, SizeMode, SizeScale,
+    WidthScale,
 };

@@ -113,7 +113,7 @@ pub(super) enum OwnedReply {
     Locale(core::formatting::NumericLocale),
 }
 
-fn axis(value: core::coordinates::AxisRef) -> core::Result<&'static str> {
+fn axis(value: &core::coordinates::AxisRef) -> core::Result<&'static str> {
     Ok(match value {
         core::coordinates::AxisRef::X => "x",
         core::coordinates::AxisRef::Y => "y",
@@ -221,7 +221,7 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
             source_index,
         } => {
             owned.kind = "tick";
-            owned.axis = Some(axis(*coordinate)?);
+            owned.axis = Some(axis(coordinate)?);
             owned.source_index = Some(*source_index);
         }
         core::formatting::NumericIdentity::GuideTick { source_index } => {
@@ -342,7 +342,7 @@ pub(super) fn read_tick(
     request: Request,
 ) -> core::Result<OwnedReply> {
     match request {
-        Request::TickAxis => Ok(OwnedReply::Name(axis(context.axis())?)),
+        Request::TickAxis => Ok(OwnedReply::Name(axis(&context.axis())?)),
         Request::TickSpan => Ok(OwnedReply::Number(context.span())),
         Request::Owner(OwnerSource::Tick) => Ok(OwnedReply::Owner(owner(&context.owner())?)),
         Request::Domain(DomainSource::Tick) => {

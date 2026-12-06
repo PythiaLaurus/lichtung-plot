@@ -391,7 +391,9 @@ impl InteriorRoute {
             source.x_axis_spec().scale.clone()
         };
         let y_scale = source.y_axis_spec().scale.clone();
-        let projection = Projection::new(x_range?, y_range?, panel.as_tuple())
+        let inset_box =
+            crate::orchestrator::coordinates_extras::inset_panel_box(panel.as_tuple(), source);
+        let projection = Projection::new(x_range?, y_range?, inset_box)
             .with_categories(
                 [inputs.categories(0), inputs.categories(1)]
                     .map(|categories| categories.map(|categories| categories.raw.len())),
@@ -404,7 +406,8 @@ impl InteriorRoute {
                 source.x_axis_spec().breaks.clone(),
                 source.y_axis_spec().breaks.clone(),
                 source.aspect_spec(),
-            )?;
+            )?
+            .with_coordinates(source.coordinates_spec())?;
 
         let mut keys = [None, None];
         let domains = [inputs.categories(0), inputs.categories(1)].map(|categories| {
@@ -502,9 +505,9 @@ impl InteriorRoute {
                             crate::numeric::source::format_minor_axis_ticks(
                                 binding,
                                 if side == 0 {
-                                    crate::coordinates::AxisRef::X
+                                    &crate::coordinates::AxisRef::X
                                 } else {
-                                    crate::coordinates::AxisRef::Y
+                                    &crate::coordinates::AxisRef::Y
                                 },
                                 axis_range,
                                 &axis_scale,

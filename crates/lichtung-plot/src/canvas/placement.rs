@@ -231,6 +231,12 @@ impl Placements {
             _ => None,
         }
     }
+    pub fn plot_mut(&mut self, index: usize) -> Option<&mut PlotDescription> {
+        match &mut self.owners.get_mut(index)?.as_mut()?.payload {
+            Payload::Plot(plot) => Some(plot),
+            _ => None,
+        }
+    }
     pub fn plot_identity(&self, index: usize) -> Option<&crate::data::InstanceId> {
         let owner = self.owners.get(index)?.as_ref()?;
         matches!(owner.payload, Payload::Plot(_)).then_some(&owner.identity)

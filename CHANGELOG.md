@@ -38,6 +38,20 @@
   and `target="all"` broadcast). Replaced `Forest::scale` / `plot.axis_scale`
   with unified `x_scale` / `[plot.axes.x].scale` across Rust, adapters, Python,
   and recipes.
+- Add secondary axes (`AxisSide::{Bottom, Left, Top, Right}`, `AxisRef::secondary`,
+  `UnitTransform::{Affine, Reciprocal, Function}`, `AxisOptions`,
+  `SecondaryAxis::{converted, independent}`), joint 2D coordinates (`Domain2D`,
+  `Inverse2D` 5-outcome inversion, `CoordinateFrame`, `Coordinates::{cartesian,
+  affine, curvilinear, curvilinear_forward_only, custom, triangulated}`,
+  `CoordinateGrid` overlays, `FloatingAxis` with break splitting & normal ticks,
+  `Plot::scatter_points`), multi-scale sharing & channels (`Canvas::range_group_with`
+  supporting `X`, `Y`, and `Secondary` with `RangeShare::{Domain, Ticks}`,
+  `ScaleChannel` non-`str` enum, `ScaleRef`, `ScaleShare::{Full, Domain}`,
+  `scale_group`, `SizeScale` / `point_size`, `WidthScale` / `line_width`,
+  `ColorChannel` / `point_color` with rendered bubble/width/colorbar guides),
+  and owner-addressed `NumericTarget` variants (`secondary_tick`,
+  `secondary_minor_tick`, `floating_tick`, `floating_minor_tick`,
+  `point_size_label`, `line_width_label`, `color_label` with `owner=ScaleRef`).
 
 ### Breaking changes
 

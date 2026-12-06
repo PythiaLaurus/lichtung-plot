@@ -129,6 +129,173 @@ forward!(y_minor_ticks(minor: MinorTicks)=>NumericY);
 forward!(x_minor_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericX);
 forward!(y_minor_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericY);
 forward!(aspect(aspect: Aspect));
+forward!(coordinates(coordinates: lichtung_plot::coordinates::Coordinates));
+impl<K: kind::Marker> PlotAdapter<'_, K> {
+    /// Forward native `secondary_axis` configuration.
+    pub fn secondary_axis(
+        mut self,
+        axis: lichtung_plot::coordinates::SecondaryAxis,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.secondary_axis(axis)?;
+        Ok(self)
+    }
+
+    /// Forward native `get_secondary_axis` lookup.
+    #[must_use]
+    pub fn get_secondary_axis(
+        &self,
+        reference: &lichtung_plot::coordinates::AxisRef,
+    ) -> Option<&lichtung_plot::coordinates::SecondaryAxis> {
+        self.plot.get_secondary_axis(reference)
+    }
+
+    /// Forward native `secondary_tick_format` configuration.
+    pub fn secondary_tick_format(
+        mut self,
+        axis: lichtung_plot::coordinates::AxisRef,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.secondary_tick_format(axis, format)?;
+        Ok(self)
+    }
+
+    /// Forward native `secondary_minor_tick_format` configuration.
+    pub fn secondary_minor_tick_format(
+        mut self,
+        axis: lichtung_plot::coordinates::AxisRef,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.secondary_minor_tick_format(axis, format)?;
+        Ok(self)
+    }
+
+    /// Forward native `get_coordinates` lookup.
+    #[must_use]
+    pub fn get_coordinates(&self) -> &lichtung_plot::coordinates::Coordinates {
+        self.plot.get_coordinates()
+    }
+
+    /// Forward native `coordinate_grid` configuration.
+    pub fn coordinate_grid(
+        mut self,
+        grid: lichtung_plot::coordinates::CoordinateGrid,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.coordinate_grid(grid)?;
+        Ok(self)
+    }
+
+    /// Forward native `floating_axis` configuration.
+    pub fn floating_axis(
+        mut self,
+        axis: lichtung_plot::coordinates::FloatingAxis,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.floating_axis(axis)?;
+        Ok(self)
+    }
+
+    /// Forward native `floating_tick_format` configuration.
+    pub fn floating_tick_format(
+        mut self,
+        name: impl Into<String>,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.floating_tick_format(name, format)?;
+        Ok(self)
+    }
+
+    /// Forward native `floating_minor_tick_format` configuration.
+    pub fn floating_minor_tick_format(
+        mut self,
+        name: impl Into<String>,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.floating_minor_tick_format(name, format)?;
+        Ok(self)
+    }
+
+    /// Forward native `scale_group_with` configuration.
+    pub fn scale_group_with(
+        mut self,
+        share: lichtung_plot::scales::ScaleShare,
+        members: impl IntoIterator<Item = lichtung_plot::scales::ScaleRef>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.scale_group_with(share, members)?;
+        Ok(self)
+    }
+}
+impl PlotAdapter<'_, kind::Scatter> {
+    /// Forward native `point_size` configuration.
+    #[must_use]
+    pub fn point_size(
+        mut self,
+        values: lichtung_plot::NumericValues,
+        scale: lichtung_plot::scales::SizeScale,
+    ) -> Self {
+        self.plot = self.plot.point_size(values, scale);
+        self
+    }
+
+    /// Forward native `point_size_legend` configuration.
+    #[must_use]
+    pub fn point_size_legend(mut self, visible: bool) -> Self {
+        self.plot = self.plot.point_size_legend(visible);
+        self
+    }
+
+    /// Forward native `point_size_label` configuration.
+    #[must_use]
+    pub fn point_size_label(mut self, label: impl Into<Text>) -> Self {
+        self.plot = self.plot.point_size_label(label);
+        self
+    }
+
+    /// Forward native `point_size_label_format` configuration.
+    #[must_use]
+    pub fn point_size_label_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.plot = self.plot.point_size_label_format(format);
+        self
+    }
+
+    /// Forward native `point_color` configuration.
+    #[must_use]
+    pub fn point_color(mut self, channel: lichtung_plot::scales::ColorChannel) -> Self {
+        self.plot = self.plot.point_color(channel);
+        self
+    }
+}
+impl PlotAdapter<'_, kind::Line> {
+    /// Forward native `line_width` configuration.
+    #[must_use]
+    pub fn line_width(
+        mut self,
+        values: lichtung_plot::NumericValues,
+        scale: lichtung_plot::scales::WidthScale,
+    ) -> Self {
+        self.plot = self.plot.line_width(values, scale);
+        self
+    }
+
+    /// Forward native `line_width_legend` configuration.
+    #[must_use]
+    pub fn line_width_legend(mut self, visible: bool) -> Self {
+        self.plot = self.plot.line_width_legend(visible);
+        self
+    }
+
+    /// Forward native `line_width_label` configuration.
+    #[must_use]
+    pub fn line_width_label(mut self, label: impl Into<Text>) -> Self {
+        self.plot = self.plot.line_width_label(label);
+        self
+    }
+
+    /// Forward native `line_width_label_format` configuration.
+    #[must_use]
+    pub fn line_width_label_format(mut self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.plot = self.plot.line_width_label_format(format);
+        self
+    }
+}
 impl<K: kind::NumericX> PlotAdapter<'_, K> {
     /// Forward native `x_breaks` configuration.
     pub fn x_breaks(

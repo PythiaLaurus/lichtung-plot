@@ -725,8 +725,13 @@ impl PlotDescription {
                     .into(),
             ));
         }
+        let has_numeric_color = self.color_col().is_some()
+            || matches!(
+                self.point_color_spec(),
+                Some(crate::scales::ColorChannel::Numeric { .. })
+            );
         if (self.color_label_text().is_some() || self.color_label_format_spec().is_some())
-            && self.color_col().is_none()
+            && !has_numeric_color
         {
             return Err(Error::Data(
                 format!(
@@ -735,7 +740,7 @@ impl PlotDescription {
                 .into(),
             ));
         }
-        if self.continuous_color_scale_spec().is_some() && self.color_col().is_none() {
+        if self.continuous_color_scale_spec().is_some() && !has_numeric_color {
             return Err(Error::Data(
                 format!(
                     "plot kind {kind:?}: a continuous color scale requires a numeric color binding"
