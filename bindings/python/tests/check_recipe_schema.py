@@ -86,6 +86,42 @@ path="measurements.csv"
 kind="line"
 input.indexed={binding="data",y={numeric_only=true}}
 ''', True, True, True),
+        ("integer-column-selectors", '''
+[bindings.data]
+path="measurements.csv"
+[bindings.alpha]
+path="alpha.csv"
+[plot]
+kind="line"
+input.wide={binding="data",x="day",y={indices=[2,1]}}
+line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable",values="position",column_key="position"}]}
+''', True, True, True),
+        ("named-column-selector-namespace", '''
+[bindings.data]
+path="measurements.csv"
+[bindings.alpha]
+path="alpha.csv"
+[plot]
+kind="line"
+input.wide={binding="data",x="day",y={indices=[2,1]}}
+line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable",values="position",column_key=[{index=1,key="rain_mm"},{index=2,key="id"}]}]}
+''', True, True, True),
+        ("invalid-column-selector-namespace", '''
+[bindings.data]
+[bindings.alpha]
+[plot]
+kind="line"
+input.wide={binding="data",x="day",y={indices=[2,1]}}
+line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable",values="position",column_key=[{index=1,key="rain_mm"},{index=1,key="id"}]}]}
+''', True, False, False),
+        ("invalid-column-selector-kind", '''
+[bindings.data]
+[bindings.alpha]
+[plot]
+kind="line"
+input.wide={binding="data",x="day",y={indices=[2,1]}}
+line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable",values="position",column_key=true}]}
+''', False, False, False),
         ("multiple-input-modes", NAMED + LINE + 'input.indexed={binding="data",y={all=true}}\n',
          False, False, False),
         ("family-input-conflict", NAMED + LINE.replace('kind = "line"', 'kind = "heatmap"'), False, False, False),
@@ -295,6 +331,7 @@ def verify(schema_path: Path, cli: Path):
             "day,rain_mm,id,site\n1,3,9007199254740993,A\n2,4,9007199254740994,A\n",
             encoding="utf-8",
         )
+        (root / "alpha.csv").write_text("position,quality\n1,0.25\n2,0.75\n",encoding="utf-8")
         (root / "asset.svg").write_text(
             '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60">'
             '<rect width="80" height="60" fill="red"/></svg>',

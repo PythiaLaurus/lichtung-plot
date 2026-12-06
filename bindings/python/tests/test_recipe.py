@@ -460,6 +460,39 @@ def test_wide_recipe_restores_pandas_raw_column_identities_and_author_labels(tmp
     assert "__lichtung_python_key_" not in path.read_text()
 
 
+def test_generated_column_selector_keeps_exact_integer_supply_and_new_named_keys(tmp_path):
+    import numpy as np
+    import pandas as pd
+    import lichtung_plot as lp
+    from lichtung_plot.scales import Alpha
+
+    data = np.array([[0., 2., 4.], [1., 3., 5.]])
+    selectors = pd.DataFrame({"target": [1, 2], "quality": [.25, .75]})
+    plot = lp.line(data, x=0, y=lp.cols[2, 1]).line_alpha(
+        Alpha.columns("quality", column_key="target", data=selectors)
+    )
+    path = tmp_path / "columns.toml"
+    recipe = plot.recipe(path)
+    assert {binding.name for binding in recipe.bindings()} == {"data", "line_alpha"}
+    requirement = next(
+        role for binding in recipe.bindings() for role in binding.requirements
+        if role.role == "plot.line_alpha.keys[0].values"
+    )
+    assert requirement.value_type == "column_index"
+    recipe = Recipe.read(path)
+    built = recipe.build({"data": data, "line_alpha": selectors})
+    assert built.render().encode("svg") == plot.render().encode("svg")
+    named = pd.DataFrame(data, columns=["day", "left", "right"])
+    rebound = recipe.build({"data": named, "line_alpha": selectors})
+    keys, values = rebound.get_line_alpha().get_keyed()
+    assert list(keys.columns[0].values) == ["left", "right"]
+    assert values.values == (.25, .75)
+    again = rebound.get_recipe().build({"data": named, "line_alpha": selectors})
+    assert again.render().encode("svg") == rebound.render().encode("svg")
+    with pytest.raises(DataError, match="exact integers"):
+        recipe.build({"data": named, "line_alpha": selectors.assign(target=[1., 2.])})
+
+
 def test_dynamic_wide_recipe_repeats_row_scope_even_from_single_column():
     import polars as pl
     import lichtung_plot as lp

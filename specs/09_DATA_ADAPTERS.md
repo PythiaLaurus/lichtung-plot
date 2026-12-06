@@ -731,6 +731,19 @@ observation vector. They retain original keys independently of renderer
 identities and field labels. A selected collection, a single field and a
 logical sequence of complete tuple keys remain distinct.
 
+For an actual generated-column alpha selector, the supplied integer vector
+is independent of the generated raw key. A keyed alpha declaration can use
+`column_key="position"` on its key binding to resolve exact nonnegative
+integer positions in the adopted collection. An independently declared
+named ndarray projection retains its original namespace as an ordered array
+of `{index, key}` entries in `column_key`. This contains field identities,
+not the captured selector rows. The binding requirement reports
+`column_index`; repeated positions in distinct complete selector tuples
+remain valid. Ordinary named-column selectors still consume raw keys.
+Captured author label aliases address both the exact raw key and its actual
+source label, so a different display in another source domain does not
+acquire that alias.
+
 Grid display labels preserve their actual axis and position. Literal labels
 retain their requested text and axis length; bound row labels instead retain
 the original vector requirement. Cell highlights, exact record IDs and

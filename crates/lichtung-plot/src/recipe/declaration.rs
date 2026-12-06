@@ -19,6 +19,8 @@ pub enum BindingValueType {
     Category,
     /// Exact original keys of an explicitly keyed relation.
     Key,
+    /// Exact integer positions addressing a generated column dimension.
+    ColumnIndex,
     /// Boolean values.
     Boolean,
     /// Exact nonnegative record identities.

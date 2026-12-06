@@ -286,6 +286,9 @@
                   "binding": {
                     "$ref": "#/$defs/String"
                   },
+                  "column_key": {
+                    "$ref": "#/$defs/ColumnKeyLookup"
+                  },
                   "field": {
                     "$ref": "#/$defs/RawKey"
                   },
@@ -3191,6 +3194,32 @@
         "color"
       ],
       "type": "object"
+    },
+    "ColumnKeyLookup": {
+      "oneOf": [
+        {
+          "const": "position"
+        },
+        {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "$ref": "#/$defs/usize"
+              },
+              "key": {
+                "$ref": "#/$defs/RawKey"
+              }
+            },
+            "required": [
+              "index",
+              "key"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      ]
     },
     "CompositionBase": {
       "additionalProperties": false,

@@ -2,6 +2,7 @@ use ndarray::{array, s, Array2};
 
 use crate::{
     binding::{ArraySource, ColumnProjection, SourceRowsInput},
+    data::RawKey,
     formatting::Labels,
     AdapterError, CategoryValues, Heatmap, Line, NumericValues, Plot,
 };
@@ -89,8 +90,7 @@ fn reordered_identity_context_binds_only_fresh_roles_without_renaming_old_values
     );
 }
 
-#[test]
-fn independent_column_alpha_uses_the_plot_namespace_and_actual_named_keys() {
+fn column_alpha_from_moved_namespace() -> Line<'static> {
     let (plot, metadata) = selected_line().into_parts();
     let main = ColumnProjection::from_identities((3, 11), &[(1, "two"), (2, "seven")]).unwrap();
     let plot = Line::from_parts_with_data(plot, metadata, main).unwrap();
@@ -106,6 +106,13 @@ fn independent_column_alpha_uses_the_plot_namespace_and_actual_named_keys() {
     let adapted = plot
         .line_alpha_columns_from_data(supplier, 0usize, [] as [(&str, usize); 0], 1usize)
         .unwrap();
+    let (plot, metadata) = adapted.into_parts();
+    Line::from_parts(plot, metadata)
+}
+
+#[test]
+fn independent_column_alpha_uses_the_plot_namespace_and_actual_named_keys() {
+    let adapted = column_alpha_from_moved_namespace();
     let (keys, values) = adapted.get_line_alpha().get_keyed().unwrap();
     assert_eq!(
         keys.columns()[0]
@@ -118,6 +125,94 @@ fn independent_column_alpha_uses_the_plot_namespace_and_actual_named_keys() {
     );
     assert_eq!(values.values(), &[0.25, 0.75]);
     adapted.render().unwrap();
+}
+
+// The separate supplier still has its actual integer column and floating
+// alpha column, in their original logical order.
+struct IntegerSelectors;
+impl crate::recipe::BindingInput for IntegerSelectors {
+    fn binding_object(&self) -> crate::Result<crate::recipe::BindingObject<'_>> {
+        use crate::recipe::{BindingColumnType, BindingField, BindingObject};
+        Ok(BindingObject::table(
+            2,
+            vec![
+                BindingField::new(
+                    Some(RawKey::from("target")),
+                    "target",
+                    true,
+                    BindingObject::typed_keys(
+                        crate::data::RawKeyValues::new("target", [1, 2].map(RawKey::from))?,
+                        BindingColumnType::Numeric,
+                    ),
+                ),
+                BindingField::new(
+                    Some(RawKey::from("quality")),
+                    "quality",
+                    true,
+                    BindingObject::numeric(NumericValues::new("quality", [0.25, 0.75])),
+                ),
+            ],
+        ))
+    }
+}
+
+#[test]
+fn recipe_preserves_integer_selectors_in_the_actual_named_column_namespace() {
+    use crate::recipe::{BindingInfo, BindingValueType, Bindings, RecipeFigure};
+    let adapted = column_alpha_from_moved_namespace();
+    let recipe = adapted.get_recipe().unwrap();
+    let selector = recipe
+        .bindings()
+        .iter()
+        .flat_map(BindingInfo::requirements)
+        .find(|role| role.role() == "plot.line_alpha.keys[0].values")
+        .unwrap();
+    assert_eq!(selector.value_type(), BindingValueType::ColumnIndex);
+    assert_eq!(selector.selector(), &crate::data::BindingSelector::Index(0));
+    let variables = (0..10)
+        .map(|index| match index {
+            4 => NumericValues::new("Variable", [0., 5., 20.]),
+            7 => NumericValues::new("seven", [4., 5., 6.]),
+            2 => NumericValues::new("two", [1., 2., 3.]),
+            _ => NumericValues::new(format!("unused_{index}"), [0.; 3]),
+        })
+        .collect::<Vec<_>>();
+    let bindings = Bindings::new()
+        .bind("data", variables)
+        .unwrap()
+        .bind("line_alpha", IntegerSelectors)
+        .unwrap();
+    let RecipeFigure::Line(restored) = recipe.build_with(&bindings).unwrap() else {
+        panic!("Line")
+    };
+    let (keys, alpha) = restored.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(
+        keys.columns()[0]
+            .values
+            .get_strings()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some("two"), Some("seven")]
+    );
+    assert_eq!(alpha.values(), &[0.25, 0.75]);
+    assert_eq!(
+        adapted
+            .render()
+            .unwrap()
+            .encode(crate::output::Format::svg())
+            .unwrap(),
+        restored
+            .render()
+            .unwrap()
+            .encode(crate::output::Format::svg())
+            .unwrap()
+    );
+    restored
+        .get_recipe()
+        .unwrap()
+        .check_with(&bindings)
+        .unwrap();
 }
 
 #[test]

@@ -4,7 +4,7 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     alpha::{AlphaEncoding, AlphaMapping, AlphaTarget, AlphaValues},
-    data::{KeyColumns, RawKey},
+    data::{ColumnKeyLookup, KeyColumns, KeyValues, RawKey, RawKeyValues},
     recipe::{
         capture::Capture,
         codec::{array_items, field, invalid, table, Codec},
@@ -259,9 +259,62 @@ fn numeric_mapping(source: crate::NumericValues, mapping: AlphaMapping) -> Resul
     }
 }
 
+const COLUMN_KEY_FIELDS: &[grammar::Field] = &[
+    grammar::mandatory::<usize>("index"),
+    grammar::mandatory::<RawKey>("key"),
+];
+
+impl Codec for ColumnKeyLookup {
+    fn schema(ctx: &mut Schema) -> serde_json::Value {
+        grammar::one_of([
+            grammar::literal("position"),
+            grammar::array(grammar::record(ctx, COLUMN_KEY_FIELDS)),
+        ])
+    }
+    fn encode(&self) -> Value {
+        match self {
+            Self::Selected => "position".into(),
+            Self::Named(keys) => {
+                let entries: toml_edit::Array = keys
+                    .iter()
+                    .map(|(index, key)| {
+                        let mut fields = InlineTable::new();
+                        fields.insert("index", index.encode());
+                        fields.insert("key", key.encode());
+                        Value::from(fields)
+                    })
+                    .collect();
+                entries.into()
+            }
+        }
+    }
+    fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
+        if item.as_str() == Some("position") {
+            return Ok(Self::Selected);
+        }
+        let mut indices = std::collections::HashSet::new();
+        let keys = array_items(item)?
+            .map(|item| {
+                let fields = grammar::record_fields(item, COLUMN_KEY_FIELDS)?;
+                let index = field(fields, "index", None)?;
+                let key = field(fields, "key", None)?;
+                crate::recipe::capture::portable_key(&key)?;
+                if !indices.insert(index) {
+                    return Err(invalid(
+                        "duplicate logical column index in selector namespace",
+                    ));
+                }
+                Ok((index, key))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self::Named(keys.into()))
+    }
+}
+
 const ALPHA_KEY_FIELDS: &[grammar::Field] = &[
     grammar::mandatory::<RawKey>("field"),
     grammar::role("values", true),
+    grammar::optional::<ColumnKeyLookup>("column_key"),
 ];
 
 const ALPHA_ROLE_FIELDS: &[grammar::Field] = &[
@@ -325,13 +378,20 @@ pub(super) fn style_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
+struct AlphaKeyRequirement {
+    field: RawKey,
+    values: BindingRequirement,
+    lookup: Option<ColumnKeyLookup>,
+}
+
 fn read_keys(
     item: Option<&Item>,
     path: &str,
     domain: &str,
     fallback: Option<&str>,
     requirements: &mut Vec<BindingRequirement>,
-) -> Result<Vec<(RawKey, BindingRequirement)>> {
+    generated_columns: bool,
+) -> Result<Vec<AlphaKeyRequirement>> {
     let Some(item) = item else {
         return Ok(Vec::new());
     };
@@ -346,23 +406,45 @@ fn read_keys(
                 fallback,
                 requirements,
             )?;
-            Ok((
-                field(group.fields, "field", None)?,
-                group.required("values", BindingValueType::Key)?,
-            ))
+            let lookup = group
+                .fields
+                .get("column_key")
+                .map(|item| ColumnKeyLookup::decode(item, None))
+                .transpose()?;
+            if lookup.is_some() && !generated_columns {
+                return Err(invalid(
+                    "column selectors require a generated column dimension",
+                ));
+            }
+            let dtype = if lookup.is_some() {
+                BindingValueType::ColumnIndex
+            } else {
+                BindingValueType::Key
+            };
+            Ok(AlphaKeyRequirement {
+                field: field(group.fields, "field", None)?,
+                values: group.required("values", dtype)?,
+                lookup,
+            })
         })
         .collect()
 }
 
 fn key_values(
-    keys: Vec<(RawKey, BindingRequirement)>,
+    keys: Vec<AlphaKeyRequirement>,
     resolver: &mut Resolver<'_>,
 ) -> Result<Vec<CategoryValues>> {
     keys.into_iter()
-        .map(|(key, requirement)| {
-            let values = requirement.key_category(resolver)?;
+        .map(|key| {
+            let values = if let Some(lookup) = key.lookup {
+                resolver
+                    .supplied_column_keys(&key.values.reference, &key.field, lookup)
+                    .map_err(|error| key.values.context(error))?
+            } else {
+                key.values.key_category(resolver)?
+            };
             let name = values.original_name().to_owned();
-            Ok(values.with_field_key(key, name))
+            Ok(values.with_field_key(key.field, name))
         })
         .collect()
 }
@@ -409,6 +491,8 @@ pub(super) fn read(
     };
     table(item, allowed)?;
     let group = Group::new(item, allowed, path, domain, default, requirements)?;
+    let generated_columns =
+        rectangle.is_some_and(|(_, mode)| mode != crate::recipe::plot_input::CollectionMode::Grid);
     let rectangle = rectangle.filter(|_| kind == "observations");
     let mut group = match rectangle {
         Some((owner, mode)) => group
@@ -432,6 +516,7 @@ pub(super) fn read(
                 domain,
                 key_binding.as_deref(),
                 requirements,
+                generated_columns,
             )?;
             if kind == "keyed" {
                 if keys.is_empty() {
@@ -483,10 +568,33 @@ fn capture_keys(keys: &KeyColumns, capture: &mut Capture, name: &str, path: &str
         .map(|(index, column)| {
             let mut fields = InlineTable::new();
             fields.insert("field", crate::recipe::capture::portable_key(&column.key)?);
+            let source = match &column.values {
+                KeyValues::Strings(values) => values.get_source(),
+                KeyValues::Raw(values) => values.get_source(),
+            };
+            let original;
+            let values = if let Some(projected) = source.column_key_source() {
+                if let ColumnKeyLookup::Named(keys) = &projected.lookup {
+                    for (_, key) in keys.iter() {
+                        crate::recipe::capture::portable_key(key)?;
+                    }
+                }
+                fields.insert("column_key", projected.lookup.encode());
+                original = KeyValues::Raw(
+                    RawKeyValues::new(
+                        "column indices",
+                        projected.indices.iter().copied().map(RawKey::from),
+                    )?
+                    .with_source(source.clone())?,
+                );
+                &original
+            } else {
+                &column.values
+            };
             fields.insert(
                 "values",
                 capture.keys(
-                    &column.values,
+                    values,
                     &format!("{name}_key"),
                     &format!("{path}.keys[{index}].values"),
                 )?,

@@ -8,7 +8,7 @@ use crate::error::{binding, length, BindingResult};
 use crate::input::sealed::Sealed;
 use crate::{
     binding::{CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput},
-    data::{BindingGeneration, DataSourceInfo, KeyValues, RawKey, RawKeyValues},
+    data::{BindingGeneration, ColumnKeyLookup, DataSourceInfo, KeyValues, RawKey, RawKeyValues},
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -98,11 +98,12 @@ impl Expansion {
         capture: &Capture<'_>,
         input: impl crate::binding::ColumnInput,
     ) -> BindingResult<CategoryValues> {
-        let values = capture.bind(input, 1, |input, source| {
+        let mut positions = None;
+        let mut values = capture.bind(input, 1, |input, source| {
             let column = input.bind_column(source, "column alpha selector")?;
             if self.local {
                 let indices = crate::provenance::ids(&column)?;
-                Ok(CategoryValues::new(
+                let values = CategoryValues::new(
                     &self.field,
                     indices
                         .iter()
@@ -111,9 +112,12 @@ impl Expansion {
                 .with_key_values(KeyValues::Raw(RawKeyValues::new(
                     &self.field,
                     indices
-                        .into_iter()
+                        .iter()
+                        .copied()
                         .map(|index| RawKey::Integer(index.into())),
-                )?))?)
+                )?))?;
+                positions = Some(indices);
+                Ok(values)
             } else {
                 Ok(CategoryValues::nullable(
                     &self.field,
@@ -121,6 +125,13 @@ impl Expansion {
                 )?)
             }
         })?;
+        if let Some(indices) = positions {
+            let origin = values
+                .get_source()
+                .clone()
+                .with_column_key_source(indices, ColumnKeyLookup::Selected)?;
+            values = values.with_source(origin)?;
+        }
         Ok(values.with_field_name(&self.field))
     }
 

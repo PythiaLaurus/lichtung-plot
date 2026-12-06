@@ -535,7 +535,7 @@ fn native_variables<'a>(values: &[NumericValues]) -> Result<BindingObject<'a>> {
             .unwrap_or_else(|| RawKey::from(value.name()));
         fields.push(BindingField::new(
             Some(key),
-            value.raw_name(),
+            value.name(),
             true,
             BindingObject::numeric(value.clone()),
         ));
@@ -1142,7 +1142,11 @@ impl KeyProjection {
         Ok(token)
     }
 
-    fn categories(&mut self, values: &RawKeyValues, name: &str) -> Result<CategoryValues> {
+    pub(super) fn categories(
+        &mut self,
+        values: &RawKeyValues,
+        name: &str,
+    ) -> Result<CategoryValues> {
         self.categories_with_labels(values, name, None)
     }
 
@@ -1472,27 +1476,33 @@ impl Column {
     }
 
     pub(super) fn source_rows(&self) -> Result<SourceRows> {
-        let indices: Vec<usize> = match self {
-            Self::Rows(values) => return Ok(values.clone()),
+        if let Self::Rows(values) = self {
+            return Ok(values.clone());
+        }
+        SourceRows::new(self.exact_indices("row identities")?)
+    }
+
+    pub(super) fn exact_indices(&self, role: &str) -> Result<Vec<usize>> {
+        match self {
+            Self::Rows(values) => Ok(values.iter().collect()),
             Self::Keys { values, .. } => values
                 .iter()
                 .map(|key| match key {
                     Some(RawKey::Integer(value)) => value
                         .to_usize()
-                        .ok_or_else(|| invalid("row identity exceeds the native index range")),
-                    _ => Err(invalid("row identities require present exact integers")),
+                        .ok_or_else(|| invalid(format!("{role} exceed the native index range"))),
+                    _ => Err(invalid(format!("{role} require present exact integers"))),
                 })
-                .collect::<Result<_>>()?,
+                .collect(),
             Self::Text { values, .. } => values
                 .iter()
                 .map(|text| {
                     text.and_then(|text| text.trim().parse().ok())
-                        .ok_or_else(|| invalid("invalid exact row identity token"))
+                        .ok_or_else(|| invalid(format!("invalid exact integer token for {role}")))
                 })
-                .collect::<Result<_>>()?,
-            _ => return Err(invalid("row identities require an exact integer source")),
-        };
-        SourceRows::new(indices)
+                .collect(),
+            _ => Err(invalid(format!("{role} require an exact integer source"))),
+        }
     }
 }
 

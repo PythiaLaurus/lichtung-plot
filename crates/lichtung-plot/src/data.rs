@@ -24,13 +24,13 @@ pub enum CapturedCollection<'a> {
 }
 
 pub use binding::CapturedValue;
-#[doc(hidden)]
-pub use binding::GeneratedColumns;
 pub(crate) use binding::VectorSource;
 pub use binding::{
     BindingGeneration, BindingSelector, BindingSelectorKind, BindingSlice, DataSourceInfo,
     DataSourceRef,
 };
+#[doc(hidden)]
+pub use binding::{ColumnKeyLookup, ColumnKeySource, GeneratedColumns};
 pub(crate) use identity::InstanceId;
 pub use integer::{ExactInteger, IntegerValues};
 pub(crate) use key::key_bytes;

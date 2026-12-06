@@ -6,7 +6,7 @@ use crate::{
     binding::{
         ArraySource, CategoryInput, ColumnsInput, NumericInput, NumericSeriesInput, SourceRowsInput,
     },
-    data::{BindingGeneration, DataSourceInfo, KeyValues, RawKey},
+    data::{BindingGeneration, ColumnKeyLookup, DataSourceInfo, KeyValues, RawKey},
     kind,
     layout::FacetSpec,
     plots::RaincloudInput,
@@ -131,8 +131,28 @@ impl Expansion {
                 "expected one integer variable, not a cell grid",
             ));
         }
+        let lookup = if !self.local && self.named_columns().is_some() {
+            namespace.and_then(crate::input::sealed::Sealed::column_identities)
+        } else {
+            None
+        };
+        let lookup = if let Some(identities) = lookup {
+            ColumnKeyLookup::Named(
+                identities
+                    .iter()
+                    .map(|(index, _)| {
+                        let (_, key) = self.resolve_column_key(namespace, *index)?;
+                        Ok((*index, key))
+                    })
+                    .collect::<BindingResult<Vec<_>>>()?
+                    .into(),
+            )
+        } else {
+            ColumnKeyLookup::Selected
+        };
+        let mut indices = Vec::new();
         let values = capture.bind(input, 1, |input, source| {
-            let indices = input.raw_source_rows(source, "column alpha selector")?;
+            indices = input.raw_source_rows(source, "column alpha selector")?;
             let resolved = indices
                 .iter()
                 .map(|&index| self.resolve_column_key(namespace, index))
@@ -141,7 +161,11 @@ impl Expansion {
             Ok(CategoryValues::new(&self.field, keys)?
                 .with_key_values(KeyValues::repeated_keys(&self.field, &original, 1)?)?)
         })?;
-        Ok(values.with_field_name(&self.field))
+        let origin = values
+            .get_source()
+            .clone()
+            .with_column_key_source(indices, lookup)?;
+        Ok(values.with_source(origin)?.with_field_name(&self.field))
     }
 
     pub(super) fn named_columns(&self) -> Option<(&str, &[String], &[RawKey])> {

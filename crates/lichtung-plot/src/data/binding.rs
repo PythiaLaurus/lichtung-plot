@@ -255,6 +255,7 @@ struct SourceInfo {
     relation_shape: Option<Vec<usize>>,
     grid_axis: Option<usize>,
     generated_columns: Option<GeneratedColumns>,
+    column_key_source: Option<ColumnKeySource>,
     selector: Option<BindingSelector>,
     selected_keys: Option<Vec<RawKey>>,
     selected_names: Option<Vec<String>>,
@@ -279,6 +280,62 @@ pub struct GeneratedColumns {
     pub keys: Vec<RawKey>,
 }
 
+/// Namespace of a supplied integer selector for a generated column dimension.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ColumnKeyLookup {
+    /// Resolve positions in the actual primary collection.
+    Selected,
+    /// An explicitly supplied logical column-identity namespace.
+    Named(Arc<[(usize, RawKey)]>),
+}
+
+impl ColumnKeyLookup {
+    pub(crate) fn resolve(&self, primary: &DataSourceInfo, index: usize) -> Result<RawKey> {
+        let policy = primary.column_generation().ok_or_else(|| {
+            Error::Data("column selectors require a generated column dimension".into())
+        })?;
+        if let Self::Named(names) = self {
+            return names
+                .iter()
+                .find(|(position, _)| *position == index)
+                .map(|(_, key)| key.clone())
+                .ok_or_else(|| {
+                    Error::Data(format!("no original identity for logical column {index}").into())
+                });
+        }
+        let position = if policy.local_positions {
+            Some(index)
+        } else {
+            primary.selected_indices().map_or(Some(index), |indices| {
+                indices.iter().position(|&selected| selected == index)
+            })
+        };
+        if let Some(key) = position.and_then(|position| policy.keys.get(position)) {
+            return Ok(key.clone());
+        }
+        let key = RawKey::from(index);
+        if policy.keys.contains(&key) {
+            return Err(Error::Data(
+                format!("unselected column {index} conflicts with an actual original key").into(),
+            ));
+        }
+        // Positional selectors may include pooled keys outside the actual
+        // selection, without acquiring another selected variable's identity.
+        Ok(key)
+    }
+}
+
+/// The original integer supply and its actual interpretation at adoption.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnKeySource {
+    /// Original supplied integer slots, independent of their resolved keys.
+    pub indices: Arc<[usize]>,
+    /// Actual generator lookup rule.
+    pub lookup: ColumnKeyLookup,
+}
+
 impl DataSourceInfo {
     /// Capture a direct value with its actual shape.
     #[doc(hidden)]
@@ -290,6 +347,7 @@ impl DataSourceInfo {
             relation_shape: None,
             grid_axis: None,
             generated_columns: None,
+            column_key_source: None,
             selector: None,
             selected_keys: None,
             selected_names: None,
@@ -334,6 +392,7 @@ impl DataSourceInfo {
             relation_shape: None,
             grid_axis: None,
             generated_columns: None,
+            column_key_source: None,
             selector: Some(selector),
             selected_keys: keys,
             selected_names: None,
@@ -392,6 +451,29 @@ impl DataSourceInfo {
     #[doc(hidden)]
     pub fn column_generation(&self) -> Option<&GeneratedColumns> {
         self.0.generated_columns.as_ref()
+    }
+
+    /// Retain an integer selector's original supply and column lookup rule.
+    #[doc(hidden)]
+    pub fn with_column_key_source(
+        mut self,
+        indices: impl Into<Arc<[usize]>>,
+        lookup: ColumnKeyLookup,
+    ) -> Result<Self> {
+        let indices = indices.into();
+        if self.selected_shape() != [indices.len()] {
+            return Err(Error::Data(
+                "column selectors must be an exact supplied vector".into(),
+            ));
+        }
+        Arc::make_mut(&mut self.0).column_key_source = Some(ColumnKeySource { indices, lookup });
+        Ok(self)
+    }
+
+    /// Actual input relation of a projected integer column selector.
+    #[doc(hidden)]
+    pub fn column_key_source(&self) -> Option<&ColumnKeySource> {
+        self.0.column_key_source.as_ref()
     }
 
     /// Restore the same actual column projection from the primary rectangular capture.

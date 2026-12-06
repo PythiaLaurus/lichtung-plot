@@ -1101,9 +1101,13 @@ fn generated_key<K: kind::Marker>(config: &Config<K>, key: &ColumnKey) -> PyResu
             .column_alpha_key(None, &key.column()?)
             .map_err(super::pl_error)?,
     };
-    result
-        .with_source(key.origin.clone())
-        .map_err(crate::native_error)
+    let mut origin = key.origin.clone();
+    if let Some(columns) = result.get_source().column_key_source() {
+        origin = origin
+            .with_column_key_source(columns.indices.clone(), columns.lookup.clone())
+            .map_err(crate::native_error)?;
+    }
+    result.with_source(origin).map_err(crate::native_error)
 }
 
 fn encoding<K: kind::Marker>(

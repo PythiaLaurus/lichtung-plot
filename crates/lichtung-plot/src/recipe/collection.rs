@@ -4,8 +4,8 @@ use toml_edit::{InlineTable, Item, Value};
 
 use crate::{
     data::{
-        BindingGeneration, BindingSelector, CapturedValue, DataSourceInfo, GeneratedColumns,
-        KeyValues, RawKey, SourceRows,
+        BindingGeneration, BindingSelector, CapturedValue, ColumnKeyLookup, DataSourceInfo,
+        GeneratedColumns, KeyValues, RawKey, SourceRows,
     },
     BooleanValues, CategoryValues, NumericValues, Result,
 };
@@ -283,6 +283,37 @@ impl Rectangle {
 
     pub(super) fn generated_categories(&self) -> Result<CategoryValues> {
         self.origin.generated_column_values()
+    }
+
+    pub(super) fn supplied_column_keys(
+        &self,
+        field: &RawKey,
+        lookup: ColumnKeyLookup,
+        indices: Vec<usize>,
+        origin: DataSourceInfo,
+    ) -> Result<CategoryValues> {
+        let policy = self
+            .origin
+            .column_generation()
+            .ok_or_else(|| invalid("column selectors require a generated column dimension"))?;
+        if field != &RawKey::from(&policy.field) {
+            return Err(invalid(
+                "column selector field differs from the actual generated dimension",
+            ));
+        }
+        let keys = crate::data::source::collect_source(
+            indices
+                .iter()
+                .map(|&index| lookup.resolve(&self.origin, index)),
+        )?;
+        let keys = KeyValues::repeated_keys(&policy.field, &keys, 1)?;
+        let values = match keys {
+            KeyValues::Strings(values) => values,
+            KeyValues::Raw(values) => {
+                KeyProjection::default().categories(&values, &policy.field)?
+            }
+        };
+        values.with_source(origin.with_column_key_source(indices, lookup)?)
     }
 }
 

@@ -390,9 +390,7 @@ impl Labels {
             .as_ref()
             .and_then(|key| self.key_aliases.as_ref()?.get(key))
         {
-            if let Some(label) = aliases.get(&capture.display).or_else(|| {
-                (aliases.len() == 1).then(|| aliases.first_key_value().expect("one label").1)
-            }) {
+            if let Some(label) = aliases.get(&capture.display) {
                 return Some(label);
             }
         }

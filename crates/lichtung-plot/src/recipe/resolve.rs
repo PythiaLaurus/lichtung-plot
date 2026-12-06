@@ -637,6 +637,23 @@ impl<'a> Resolver<'a> {
         )
     }
 
+    pub(crate) fn supplied_column_keys(
+        &mut self,
+        reference: &DataReference,
+        field: &RawKey,
+        lookup: crate::data::ColumnKeyLookup,
+    ) -> Result<CategoryValues> {
+        let (selection, info) = self.selected(reference, false)?;
+        let indices = selection
+            .value
+            .column()?
+            .exact_indices("column selectors")?;
+        self.rectangle
+            .as_ref()
+            .ok_or_else(|| invalid("column selectors require an actual collection"))?
+            .supplied_column_keys(field, lookup, indices, info)
+    }
+
     pub(crate) fn significance_targets(
         &mut self,
         reference: &DataReference,

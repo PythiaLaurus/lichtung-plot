@@ -10,6 +10,132 @@ use lichtung_plot::{
 };
 
 #[test]
+fn column_positions_rebind_to_actual_generated_keys_and_keep_original_supply() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    std::fs::write(root.join("obs.csv"), "day,B,A\n1,3,2\n2,5,4\n").unwrap();
+    std::fs::write(root.join("alpha.csv"), "position,quality\n1,0.25\n2,0.75\n").unwrap();
+    let path = root.join("columns.toml");
+    std::fs::write(&path,r#"
+recipe_version="0.3.0"
+[bindings.obs]
+path="obs.csv"
+[bindings.alpha]
+path="alpha.csv"
+[plot]
+kind="line"
+input.wide={binding="obs",x={index=0},y={indices=[2,1]}}
+line_alpha={kind="keyed",binding="alpha",values="quality",keys=[{field="Variable",values="position",column_key="position"}]}
+"#).unwrap();
+    let recipe = Recipe::read(&path).unwrap();
+    recipe.check().unwrap();
+    let RecipeFigure::Line(plot) = recipe.build().unwrap() else {
+        panic!("Line")
+    };
+    let (keys, values) = plot.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(
+        keys.columns()[0]
+            .values
+            .get_strings()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some("B"), Some("A")]
+    );
+    assert_eq!(values.values(), &[0.25, 0.75]);
+    // The same position rule follows the actual original keys of replacement columns.
+    std::fs::write(root.join("obs.csv"), "day,C,D\n1,3,2\n2,5,4\n").unwrap();
+    let RecipeFigure::Line(next) = recipe.build().unwrap() else {
+        panic!("Line")
+    };
+    let (keys, _) = next.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(
+        keys.columns()[0]
+            .values
+            .get_strings()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some("C"), Some("D")]
+    );
+    let captured = next.get_recipe().unwrap();
+    let mut captured = captured;
+    captured
+        .set_binding_source("obs", root.join("obs.csv"))
+        .unwrap();
+    captured
+        .set_binding_source("alpha", root.join("alpha.csv"))
+        .unwrap();
+    let file = root.join("captured.toml");
+    captured.write(&file).unwrap();
+    let rebuilt = Recipe::read(&file).unwrap();
+    assert!(rebuilt
+        .bindings()
+        .iter()
+        .flat_map(lichtung_plot::recipe::BindingInfo::requirements)
+        .any(|r| r.value_type() == lichtung_plot::recipe::BindingValueType::ColumnIndex));
+    let RecipeFigure::Line(actual) = rebuilt.build().unwrap() else {
+        panic!("Line")
+    };
+    assert_eq!(actual.get_line_alpha(), next.get_line_alpha());
+    let format = lichtung_plot::output::Format::svg();
+    assert_eq!(
+        actual.encode(format.clone()).unwrap(),
+        next.encode(format).unwrap()
+    );
+}
+
+#[test]
+fn an_authored_original_key_alias_resolves_only_its_actual_source_display() {
+    use lichtung_plot::data::RawKey;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("aliases.toml");
+    std::fs::write(&path,r#"
+recipe_version="0.3.0"
+[bindings.first]
+[bindings.second]
+[plot]
+kind="line"
+input.xy={x={binding="first",key=7,verbatim_label=true},y={binding="second",key=7,verbatim_label=true}}
+labels={mode="raw",key_aliases=[{key=7,source_label="First source",label="Only first"}]}
+"#).unwrap();
+    let recipe = Recipe::read(&path).unwrap();
+    let x =
+        NumericValues::new("field_x", [0., 1., 2.]).with_field_key(RawKey::from(7), "First source");
+    let y = NumericValues::new("field_y", [2., 3., 4.])
+        .with_field_key(RawKey::from(7), "Second source");
+    let sources = Bindings::new()
+        .bind("first", vec![x])
+        .unwrap()
+        .bind("second", vec![y])
+        .unwrap();
+    let RecipeFigure::Line(plot) = recipe.build_with(&sources).unwrap() else {
+        panic!("Line")
+    };
+    let x = plot.data(DataRole::X).unwrap().numeric().unwrap();
+    let y = plot.data(DataRole::Y).unwrap().numeric().unwrap();
+    assert_eq!(x.name(), "First source");
+    assert_eq!(y.name(), "Second source");
+    assert_eq!(
+        plot.get_labels().resolve(x.raw_name()).unwrap(),
+        "Only first"
+    );
+    assert_eq!(
+        plot.get_labels().resolve(y.raw_name()).unwrap(),
+        "Second source"
+    );
+    let captured = plot.get_recipe().unwrap();
+    let RecipeFigure::Line(restored) = captured.build_with(&sources).unwrap() else {
+        panic!("Line")
+    };
+    let format = lichtung_plot::output::Format::svg().preserve_text(true);
+    assert_eq!(
+        plot.encode(format.clone()).unwrap(),
+        restored.encode(format).unwrap()
+    );
+}
+
+#[test]
 fn line_recipe_preserves_native_text_locator_and_supplementary_domains() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("complete-line.toml");
