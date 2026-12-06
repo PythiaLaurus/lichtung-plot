@@ -8,3 +8,4 @@ mod significance;
 mod theme;
 
 mod style;
+mod v04_contracts;
