@@ -872,97 +872,188 @@ impl Canvas {
         channel: crate::scales::ScaleChannel,
         panels: impl IntoIterator<Item = P>,
     ) -> Result<Self, Error> {
+        self.scale_group_channel_with(crate::scales::ScaleShare::Full, channel, panels)
+    }
+
+    /// Share the primary aesthetic scale `channel` in `share` mode (`Full` or `Domain`) across direct panels.
+    pub fn scale_group_channel_with<P: Into<PanelPath>>(
+        self,
+        share: crate::scales::ScaleShare,
+        channel: crate::scales::ScaleChannel,
+        panels: impl IntoIterator<Item = P>,
+    ) -> Result<Self, Error> {
         let refs = panels
             .into_iter()
             .map(|p| {
                 crate::scales::ScaleRef::at(p.into(), crate::elements::LayerSlot::Primary, channel)
             })
             .collect::<Vec<_>>();
-        self.scale_group_with(crate::scales::ScaleShare::Full, refs)
+        self.scale_group_with(share, refs)
+    }
+
+    fn resolve_canvas_scale_ref(
+        &self,
+        sref: &crate::scales::ScaleRef,
+    ) -> Result<(usize, crate::scales::resolve::ResolvedPlotScale), Error> {
+        let steps = sref.panel().steps();
+        let Some((first, rest)) = steps.split_first() else {
+            return Err(Error::Data(
+                "Canvas ScaleRef requires a non-empty panel path".into(),
+            ));
+        };
+        let idx = self.placements.resolve_step(first)?;
+        if self.placements.vacant(idx) {
+            return Err(Error::Data(
+                format!(
+                    "Canvas ScaleRef addresses vacant panel {:?}",
+                    sref.panel()
+                )
+                .into(),
+            ));
+        }
+        let plot = self.placements.plot(idx).ok_or_else(|| {
+            Error::Data(
+                format!(
+                    "Canvas ScaleRef addresses non-plot or unconfigured panel {:?}",
+                    sref.panel()
+                )
+                .into(),
+            )
+        })?;
+        plot.check_panel(rest)?;
+        let resolved = crate::scales::resolve::resolve_plot_scale(plot, sref, false)?;
+        Ok((idx, resolved))
+    }
+
+    fn install_reconciled_scales(
+        placements: &mut crate::canvas::placement::Placements,
+        reconciled: &crate::scales::resolve::ReconciledScales,
+    ) -> Result<(), Error> {
+        for idx in 0..placements.len() {
+            if let Some(plot) = placements.plot_mut(idx) {
+                plot.clear_shared_channel_domains();
+                crate::scales::resolve::refresh_plot_scale_groups(plot)?;
+            }
+        }
+        for (&(idx, key), &dom) in &reconciled.numeric_domains {
+            if let Some(plot) = placements.plot_mut(idx) {
+                plot.set_shared_channel_domain_for(key, dom);
+            }
+        }
+        Ok(())
     }
 
     /// Share complete scales (`Full`) or only numeric training domains (`Domain`) across `members`.
+    ///
+    /// Atomic: rejects nonexistent/vacant/non-plot panels, nonexistent layers, inactive/fixed
+    /// channels, invalid component indices, duplicate resolved members (including aliases such
+    /// as panel name vs `(row, col)` or `Color` vs `PointColor`), incompatible `Full` output
+    /// declarations (e.g. `SizeMode::Area` vs `Radius`), conflicting units, or conflicting
+    /// explicit domains without mutating `self`.
     pub fn scale_group_with(
         mut self,
         share: crate::scales::ScaleShare,
         members: impl IntoIterator<Item = crate::scales::ScaleRef>,
     ) -> Result<Self, Error> {
         let list: Vec<_> = members.into_iter().collect();
-        if list.len() < 2 {
-            return Err(Error::Data(
-                "Canvas scale_group requires at least two ScaleRef members".into(),
-            ));
-        }
-        let mut resolved_indices = Vec::with_capacity(list.len());
-        for (i, a) in list.iter().enumerate() {
-            for b in &list[i + 1..] {
-                if a == b {
-                    return Err(Error::Data(
-                        format!("Canvas scale_group repeats member {a:?}").into(),
-                    ));
-                }
-                if share == crate::scales::ScaleShare::Full && !a.channel().same_family(b.channel())
-                {
-                    return Err(Error::Data(
-                        format!(
-                            "full scale_group cannot merge incompatible channel families {:?} and {:?}; use ScaleShare::Domain",
-                            a.channel(),
-                            b.channel()
-                        )
-                        .into(),
-                    ));
-                }
-            }
-            let idx = match a.panel().steps() {
-                [step] => self.placements.resolve_step(step)?,
-                _ => {
-                    return Err(Error::Data(
-                        format!(
-                            "Canvas scale_group requires a direct panel path; got {:?}",
-                            a.panel()
-                        )
-                        .into(),
-                    ));
-                }
-            };
-            resolved_indices.push((idx, a.channel()));
-        }
-        // Train shared numeric domain across currently placed member plots immediately.
-        let mut union: Option<(f64, f64)> = None;
-        let mut explicit_dom: Option<(f64, f64)> = None;
-        for &(idx, channel) in &resolved_indices {
-            if let Some(plot) = self.placements.plot(idx) {
-                if let Some((d, is_explicit)) = plot.channel_numeric_domain(channel) {
-                    if is_explicit {
-                        if let Some(prev) = explicit_dom {
-                            if prev.0.to_bits() != d.0.to_bits()
-                                || prev.1.to_bits() != d.1.to_bits()
-                            {
-                                return Err(Error::Data(
-                                    "Canvas scale_group members declare conflicting explicit domains"
-                                        .into(),
-                                ));
-                            }
-                        }
-                        explicit_dom = Some(d);
-                    }
-                    union = Some(union.map_or(d, |acc| (acc.0.min(d.0), acc.1.max(d.1))));
-                }
-            }
-        }
-        if let Some(shared_dom) = explicit_dom.or(union) {
-            let placements = Arc::make_mut(&mut self.placements);
-            for &(idx, channel) in &resolved_indices {
-                if let Some(plot) = placements.plot_mut(idx) {
-                    plot.set_shared_channel_domain(channel, shared_dom);
-                }
-            }
-        }
-        self.scale_groups.push(crate::scales::ScaleGroup {
+        let mut staged = self.scale_groups.clone();
+        staged.push(crate::scales::ScaleGroup {
             share,
             members: list,
         });
+        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
+            self.resolve_canvas_scale_ref(sref)
+        })?;
+        let placements = Arc::make_mut(&mut self.placements);
+        Self::install_reconciled_scales(placements, &reconciled)?;
+        self.scale_groups = staged;
         Ok(self)
+    }
+
+    /// Query the trained or authored numeric domain for an addressed scale on this `Canvas`,
+    /// or `None` if the target panel, layer slot, component, or active numeric scale does not exist.
+    #[must_use]
+    pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
+        let (idx, resolved) = self.resolve_canvas_scale_ref(reference).ok()?;
+        if !self.scale_groups.is_empty() {
+            if let Ok(reconciled) = crate::scales::resolve::reconcile_scale_groups(
+                &self.scale_groups,
+                |sref| self.resolve_canvas_scale_ref(sref),
+            ) {
+                if let Some(&dom) = reconciled.numeric_domains.get(&(idx, resolved.key)) {
+                    return Some(dom);
+                }
+            }
+        }
+        self.placements
+            .plot(idx)
+            .and_then(|plot| {
+                let local_steps = &reference.panel().steps()[1..];
+                let local_panel = PanelPath::from_steps(local_steps);
+                let mut local_ref = crate::scales::ScaleRef::at(
+                    local_panel,
+                    reference.slot(),
+                    reference.channel(),
+                );
+                if let Some(c) = reference.component_index() {
+                    local_ref = local_ref.component(c);
+                }
+                plot.effective_scale_domain(&local_ref)
+            })
+            .or_else(|| resolved.descriptor.scalar_domain().map(|(d, _)| d))
+    }
+
+    /// Remove all declared Canvas scale sharing groups and retrain remaining intra-plot groups.
+    #[must_use]
+    pub fn clear_scale_groups(mut self) -> Self {
+        self.scale_groups.clear();
+        let placements = Arc::make_mut(&mut self.placements);
+        let empty = crate::scales::resolve::ReconciledScales::default();
+        let _ = Self::install_reconciled_scales(placements, &empty);
+        self
+    }
+
+    /// Remove one declared Canvas scale sharing group by declaration index and retrain remaining groups.
+    pub fn clear_scale_group(mut self, index: usize) -> Result<Self, Error> {
+        if index >= self.scale_groups.len() {
+            return Err(Error::Data(
+                format!(
+                    "Canvas scale_group index {index} out of bounds (canvas has {} scale groups)",
+                    self.scale_groups.len()
+                )
+                .into(),
+            ));
+        }
+        let mut staged = self.scale_groups.clone();
+        staged.remove(index);
+        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
+            self.resolve_canvas_scale_ref(sref)
+        })?;
+        let placements = Arc::make_mut(&mut self.placements);
+        Self::install_reconciled_scales(placements, &reconciled)?;
+        self.scale_groups = staged;
+        Ok(self)
+    }
+
+    /// Remove all declared Canvas axis range sharing groups (X, Y, and secondary).
+    #[must_use]
+    pub fn clear_range_groups(mut self) -> Self {
+        self.x_range_groups.clear();
+        self.x_range_shares.clear();
+        self.extra_range_groups.clear();
+        self
+    }
+
+    /// Remove all declared Canvas axis range sharing groups for `axis`.
+    #[must_use]
+    pub fn clear_range_group(mut self, axis: &AxisRef) -> Self {
+        if *axis == AxisRef::X {
+            self.x_range_groups.clear();
+            self.x_range_shares.clear();
+        } else {
+            self.extra_range_groups.retain(|(a, _, _)| a != axis);
+        }
+        self
     }
 
     /// Borrow declared Canvas scale sharing groups.
@@ -1406,6 +1497,11 @@ impl Canvas {
                     ));
                 }
             }
+        }
+        if !self.scale_groups.is_empty() {
+            let _ = crate::scales::resolve::reconcile_scale_groups(&self.scale_groups, |sref| {
+                self.resolve_canvas_scale_ref(sref)
+            })?;
         }
         self.validate_row_titles()?;
         Ok(bands)
@@ -1870,12 +1966,19 @@ impl Canvas {
             slots,
             producers,
             range_groups,
+            y_range_groups: Vec::new(),
+            x_tick_groups: Vec::new(),
+            y_tick_groups: Vec::new(),
+            secondary_tick_groups: Vec::new(),
+            secondary_ranges: std::collections::HashMap::new(),
+            tick_spans: std::sync::Mutex::new(std::collections::HashMap::new()),
+            secondary_tick_spans: std::sync::Mutex::new(std::collections::HashMap::new()),
             headers: Vec::new(),
             category_bands: Vec::new(),
             shared_guide: None,
         });
         let shared_x = self.prepare_shared_x(stage, &mut registry, &composition)?;
-        let PreparedComposition::Canvas(topology) = composition else {
+        let PreparedComposition::Canvas(mut topology) = composition else {
             unreachable!("Canvas composition")
         };
         let slots = &topology.slots;
@@ -1957,20 +2060,51 @@ impl Canvas {
             }
         }
         // Reconcile shared Y / Secondary range groups on prepared panel axes.
+        let mut y_range_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
+            Vec::new();
+        let mut y_tick_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
+            Vec::new();
+        let mut secondary_tick_groups_out: Vec<(
+            AxisRef,
+            Vec<crate::orchestrator::registration::PlotOccurrenceId>,
+        )> = Vec::new();
+        let mut secondary_ranges_out: std::collections::HashMap<(usize, AxisRef), (f64, f64)> =
+            std::collections::HashMap::new();
         for (axis, share, group) in &self.extra_range_groups {
             if *axis == AxisRef::Y {
+                let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> = Vec::new();
                 let mut shared_y: Option<(f64, f64)> = None;
                 let mut first_scale: Option<crate::coordinates::AxisScale> = None;
-                let mut first_breaks: Option<&[crate::coordinates::AxisInterval]> = None;
+                let mut ref_spec: Option<(&crate::layout::AuthoredAxisSpec, Option<String>)> = None;
+                let mut temporal_kind: Option<crate::coordinates::time::TemporalKind> = None;
+                let mut any_temporal = false;
+                let mut any_non_temporal = false;
+                let mut exact_union: Option<(i128, i128)> = None;
                 for &index in group {
+                    self.placements
+                        .anchor_index(index / self.columns, index % self.columns)?;
+                    if self.placements.vacant(index) {
+                        continue;
+                    }
                     let Some(plot) = self.placements.plot(index) else {
                         return Err(Error::Data(
                             format!("canvas y-range group panel {index} is empty").into(),
                         ));
                     };
-                    if plot.y_axis_spec().window.is_some() {
+                    if plot.y_axis_spec().window.is_some()
+                        || plot.y_axis_spec().temporal_window.is_some()
+                    {
                         return Err(Error::Data(
                             format!("canvas y-range group panel {index} has explicit y limits")
+                                .into(),
+                        ));
+                    }
+                    if plot
+                        .automatic_axis_category_values(plot.kind(), false)
+                        .is_some()
+                    {
+                        return Err(Error::Data(
+                            format!("canvas y-range group panel {index} has a categorical y axis")
                                 .into(),
                         ));
                     }
@@ -1983,87 +2117,266 @@ impl Canvas {
                             .into(),
                         ));
                     }
-                    if *share == crate::scales::RangeShare::Ticks {
-                        let brks = plot.y_axis_spec().breaks.as_slice();
-                        if *first_breaks.get_or_insert(brks) != brks {
-                            return Err(Error::Data(
-                                "canvas y-range group with mode='ticks' requires compatible axis breaks"
-                                    .into(),
-                            ));
-                        }
-                    }
                     if let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] {
-                        if let Some(axes) = registry.panels[id.slot].axes.as_ref() {
-                            if let Some(seed) = axes.sources().get(1).and_then(|s| s.base_seed) {
-                                let pair = seed.pair();
-                                shared_y =
-                                    Some(shared_y.map_or(pair, |acc| {
-                                        (acc.0.min(pair.0), acc.1.max(pair.1))
-                                    }));
+                        member_ids.push(id.clone());
+                        let y_src = registry.panels[id.slot]
+                            .axes
+                            .as_ref()
+                            .and_then(|a| a.sources().get(1));
+                        let zone_str = y_src.and_then(|s| {
+                            s.temporal.as_ref().and_then(|t| {
+                                t.effective_zone(plot.y_axis_spec().time_generation.as_ref())
+                                    .map(|z| format!("{z:?}"))
+                            })
+                        });
+                        if *share == crate::scales::RangeShare::Ticks {
+                            if let Some((first_y, first_zone)) = &ref_spec {
+                                crate::scales::resolve::validate_primary_ticks_compatible(
+                                    "y",
+                                    first_y,
+                                    plot.y_axis_spec(),
+                                    first_zone.as_deref(),
+                                    zone_str.as_deref(),
+                                )?;
+                            } else {
+                                ref_spec = Some((plot.y_axis_spec(), zone_str));
                             }
                         }
-                    }
-                }
-                if let Some((lo, hi)) = shared_y {
-                    for &index in group {
-                        if let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) =
-                            &slots[index]
-                        {
-                            if let Some(axes) = registry.panels[id.slot].axes.as_mut() {
-                                if let Some(y_src) = axes.sources_mut().get_mut(1) {
-                                    y_src.base_seed =
-                                        Some(crate::orchestrator::registration::DisplayExtent {
-                                            lower: lo,
-                                            upper: hi,
-                                        });
+                        if let Some(temporal) = y_src.and_then(|s| s.temporal.as_ref()) {
+                            any_temporal = true;
+                            match temporal_kind {
+                                None => temporal_kind = Some(temporal.kind()),
+                                Some(k) if k == temporal.kind() => {}
+                                Some(_) => {
+                                    return Err(Error::Data(
+                                        "canvas y-range group cannot mix incompatible temporal axis kinds"
+                                            .into(),
+                                    ));
                                 }
                             }
+                            let bounds = temporal.exact_bounds();
+                            exact_union = Some(exact_union.map_or(bounds, |acc| {
+                                (acc.0.min(bounds.0), acc.1.max(bounds.1))
+                            }));
+                        } else {
+                            any_non_temporal = true;
+                            if let Some(seed) = y_src.and_then(|s| s.base_seed) {
+                                let pair = seed.pair();
+                                shared_y = Some(shared_y.map_or(pair, |acc| {
+                                    (acc.0.min(pair.0), acc.1.max(pair.1))
+                                }));
+                            }
                         }
                     }
                 }
-            } else if matches!(axis, AxisRef::Secondary { .. }) {
+                if any_temporal && any_non_temporal {
+                    return Err(Error::Data(
+                        "canvas y-range group cannot mix numeric and temporal y axes".into(),
+                    ));
+                }
+                if let Some((ulo, uhi)) = exact_union {
+                    for id in &member_ids {
+                        let panel = &mut registry.panels[id.slot];
+                        if let Some(axes) = panel.axes.as_mut() {
+                            if let Some(y_src) = axes.sources_mut().get_mut(1) {
+                                let updated = y_src
+                                    .temporal
+                                    .as_ref()
+                                    .expect("temporal y axis")
+                                    .with_bounds(ulo, uhi);
+                                if let Some(exact) =
+                                    panel.source.y_axis_spec().temporal_exact_ticks.as_deref()
+                                {
+                                    let _ = updated.validate_exact_ticks(
+                                        exact,
+                                        (ulo, uhi),
+                                        "y-axis",
+                                    )?;
+                                }
+                                let extent = updated.display_extent()?;
+                                y_src.temporal = Some(updated);
+                                y_src.base_seed =
+                                    Some(crate::orchestrator::registration::DisplayExtent {
+                                        lower: extent.0,
+                                        upper: extent.1,
+                                    });
+                                y_src.base_provenance = crate::layout::RangeProvenance::Shared;
+                            }
+                        }
+                    }
+                } else if let Some((lo, hi)) = shared_y {
+                    for id in &member_ids {
+                        if let Some(axes) = registry.panels[id.slot].axes.as_mut() {
+                            if let Some(y_src) = axes.sources_mut().get_mut(1) {
+                                y_src.base_seed =
+                                    Some(crate::orchestrator::registration::DisplayExtent {
+                                        lower: lo,
+                                        upper: hi,
+                                    });
+                                y_src.base_provenance = crate::layout::RangeProvenance::Shared;
+                            }
+                        }
+                    }
+                }
+                if !member_ids.is_empty() {
+                    if *share == crate::scales::RangeShare::Ticks {
+                        y_tick_groups_out.push(member_ids.clone());
+                    }
+                    y_range_groups_out.push(member_ids);
+                }
+            } else if let AxisRef::Secondary {
+                side: sec_side,
+                index: sec_idx,
+            } = axis
+            {
+                let horiz = sec_side.is_horizontal();
+                let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> = Vec::new();
+                let mut ref_sec: Option<&crate::coordinates::SecondaryAxis> = None;
+                let mut explicit_win: Option<(f64, f64)> = None;
+                let mut auto_union: Option<(f64, f64)> = None;
                 for &index in group {
+                    self.placements
+                        .anchor_index(index / self.columns, index % self.columns)?;
+                    if self.placements.vacant(index) {
+                        continue;
+                    }
                     let Some(plot) = self.placements.plot(index) else {
                         return Err(Error::Data(
                             format!("canvas secondary range group panel {index} is empty").into(),
                         ));
                     };
-                    if plot.get_secondary_axis_spec(axis).is_none() {
+                    let Some(sec) = plot.get_secondary_axis_spec(axis) else {
                         return Err(Error::Data(
                             format!(
                                 "canvas secondary range group panel {index} has no axis {axis:?}"
                             )
                             .into(),
                         ));
+                    };
+                    if let Some(first_sec) = ref_sec {
+                        crate::scales::resolve::validate_secondary_axes_compatible(
+                            first_sec,
+                            sec,
+                            *share == crate::scales::RangeShare::Ticks,
+                        )?;
+                    } else {
+                        ref_sec = Some(sec);
                     }
+                    if let Some(crate::orchestrator::root::CanvasAnchor::Plot(id)) = &slots[index] {
+                        member_ids.push(id.clone());
+                        let base_side = usize::from(!horiz);
+                        let base_pair = registry.panels[id.slot]
+                            .axes
+                            .as_ref()
+                            .and_then(|a| a.sources().get(base_side))
+                            .and_then(|s| s.base_seed)
+                            .map(crate::orchestrator::registration::DisplayExtent::pair);
+                        match sec.kind() {
+                            crate::coordinates::SecondaryAxisKind::Independent => {
+                                if let Some(w) = sec.get_options().window {
+                                    explicit_win = Some(w);
+                                    auto_union = Some(auto_union.map_or(w, |acc| {
+                                        (acc.0.min(w.0), acc.1.max(w.1))
+                                    }));
+                                } else if let Some(b) =
+                                    crate::elements::overlay::independent_secondary_auto_bounds(
+                                        plot, *sec_side, *sec_idx, horiz,
+                                    )
+                                    .or(base_pair)
+                                {
+                                    auto_union = Some(auto_union.map_or(b, |acc| {
+                                        (acc.0.min(b.0), acc.1.max(b.1))
+                                    }));
+                                }
+                            }
+                            crate::coordinates::SecondaryAxisKind::Converted(tf) => {
+                                if let Some((b0, b1)) = base_pair {
+                                    let a = tf.forward(b0)?;
+                                    let b = tf.forward(b1)?;
+                                    let pair = if a <= b { (a, b) } else { (b, a) };
+                                    auto_union = Some(auto_union.map_or(pair, |acc| {
+                                        (acc.0.min(pair.0), acc.1.max(pair.1))
+                                    }));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(shared_sec) = explicit_win.or(auto_union) {
+                    if let Some(first_sec) = ref_sec {
+                        if matches!(
+                            first_sec.kind(),
+                            crate::coordinates::SecondaryAxisKind::Independent
+                        ) {
+                            let _ = first_sec
+                                .get_options()
+                                .scale
+                                .validate_range(shared_sec, "secondary axis")?;
+                        }
+                    }
+                    for id in &member_ids {
+                        secondary_ranges_out.insert((id.slot, axis.clone()), shared_sec);
+                    }
+                }
+                if *share == crate::scales::RangeShare::Ticks && !member_ids.is_empty() {
+                    secondary_tick_groups_out.push((axis.clone(), member_ids));
                 }
             }
         }
-        // Validate X range groups with RangeShare::Ticks require matching breaks and reversal.
+        // Validate X range groups with RangeShare::Ticks require full tick compatibility
+        // (scale, breaks, reversed, exact_ticks, temporal_exact_ticks, generation, time_generation,
+        // format, minor_ticks, and temporal effective_zone).
+        let mut x_tick_groups_out: Vec<Vec<crate::orchestrator::registration::PlotOccurrenceId>> =
+            Vec::new();
         for (group, &share) in self.x_range_groups.iter().zip(&self.x_range_shares) {
-            if share == crate::scales::RangeShare::Ticks {
-                let mut ref_breaks: Option<&[crate::coordinates::AxisInterval]> = None;
-                let mut ref_rev: Option<bool> = None;
-                for &index in group {
-                    if let Some(plot) = self.placements.plot(index) {
-                        let brks = plot.x_axis_spec().breaks.as_slice();
-                        if *ref_breaks.get_or_insert(brks) != brks {
-                            return Err(Error::Data(
-                                "canvas x-range group with mode='ticks' requires identical breaks"
-                                    .into(),
-                            ));
-                        }
-                        let rev = plot.x_axis_spec().reversed;
-                        if *ref_rev.get_or_insert(rev) != rev {
-                            return Err(Error::Data(
-                                "canvas x-range group with mode='ticks' requires identical direction"
-                                    .into(),
-                            ));
-                        }
-                    }
+            if share != crate::scales::RangeShare::Ticks {
+                continue;
+            }
+            let mut ref_spec: Option<(&crate::layout::AuthoredAxisSpec, Option<String>)> = None;
+            let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> = Vec::new();
+            for &index in group {
+                if self.placements.vacant(index) {
+                    continue;
+                }
+                let Some(plot) = self.placements.plot(index) else {
+                    continue;
+                };
+                let zone_str = slots[index].as_ref().and_then(|anchor| {
+                    let crate::orchestrator::root::CanvasAnchor::Plot(id) = anchor else {
+                        return None;
+                    };
+                    member_ids.push(id.clone());
+                    registry.panels[id.slot]
+                        .axes
+                        .as_ref()
+                        .and_then(|a| a.sources().first())
+                        .and_then(|s| s.temporal.as_ref())
+                        .and_then(|t| {
+                            t.effective_zone(plot.x_axis_spec().time_generation.as_ref())
+                                .map(|z| format!("{z:?}"))
+                        })
+                });
+                if let Some((first_x, first_zone)) = &ref_spec {
+                    crate::scales::resolve::validate_primary_ticks_compatible(
+                        "x",
+                        first_x,
+                        plot.x_axis_spec(),
+                        first_zone.as_deref(),
+                        zone_str.as_deref(),
+                    )?;
+                } else {
+                    ref_spec = Some((plot.x_axis_spec(), zone_str));
                 }
             }
+            if !member_ids.is_empty() {
+                x_tick_groups_out.push(member_ids);
+            }
         }
+        topology.y_range_groups = y_range_groups_out;
+        topology.x_tick_groups = x_tick_groups_out;
+        topology.y_tick_groups = y_tick_groups_out;
+        topology.secondary_tick_groups = secondary_tick_groups_out;
+        topology.secondary_ranges = secondary_ranges_out;
         Ok((registry, topology))
     }
 
@@ -2763,6 +3076,12 @@ impl Canvas {
         round: &crate::layout::kernel::FeedbackRound,
     ) -> Result<(), Error> {
         for group in &root.canvas_topology().range_groups {
+            if group
+                .first()
+                .is_some_and(|id| root.plots[id.slot].axes.sources()[0].temporal.is_some())
+            {
+                continue;
+            }
             let mut shared: Option<(f64, f64)> = None;
             for id in group {
                 let registered = &root.plots[id.slot];
@@ -2797,6 +3116,75 @@ impl Canvas {
         Ok(())
     }
 
+    fn update_shared_tick_spans(
+        root: &Root<'_>,
+        cells: &[Option<PixelRect>],
+        round: &crate::layout::kernel::FeedbackRound,
+    ) {
+        let topology = root.canvas_topology();
+        if topology.x_tick_groups.is_empty()
+            && topology.y_tick_groups.is_empty()
+            && topology.secondary_tick_groups.is_empty()
+        {
+            return;
+        }
+        let avail_span = |slot: usize, horizontal: bool| -> Option<f64> {
+            let reg = &root.plots[slot];
+            let cell_idx = usize::try_from(reg.scope.address.leaf_slot_index()).ok()?;
+            let rect = cells.get(cell_idx).copied().flatten()?;
+            let [left, right, bottom, top] = round.assigned_axis_gutters(&reg.scope.address);
+            let raw = if horizontal {
+                rect.width() - left - right
+            } else {
+                rect.height() - bottom - top
+            };
+            (raw.is_finite() && raw > 0.0).then_some(raw.max(1.0))
+        };
+        if let Ok(mut spans) = topology.tick_spans.lock() {
+            spans.clear();
+            for group in &topology.x_tick_groups {
+                if let Some(min_w) = group
+                    .iter()
+                    .filter_map(|id| avail_span(id.slot, true))
+                    .reduce(f64::min)
+                {
+                    for id in group {
+                        spans.insert((id.slot, 0), min_w);
+                    }
+                }
+            }
+            for group in &topology.y_tick_groups {
+                if let Some(min_h) = group
+                    .iter()
+                    .filter_map(|id| avail_span(id.slot, false))
+                    .reduce(f64::min)
+                {
+                    for id in group {
+                        spans.insert((id.slot, 1), min_h);
+                    }
+                }
+            }
+        }
+        if let Ok(mut sec_spans) = topology.secondary_tick_spans.lock() {
+            sec_spans.clear();
+            for (axis, group) in &topology.secondary_tick_groups {
+                let horiz = matches!(
+                    axis,
+                    AxisRef::Secondary { side, .. } if side.is_horizontal()
+                );
+                if let Some(min_s) = group
+                    .iter()
+                    .filter_map(|id| avail_span(id.slot, horiz))
+                    .reduce(f64::min)
+                {
+                    for id in group {
+                        sec_spans.insert((id.slot, axis.clone()), min_s);
+                    }
+                }
+            }
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "gutter probes consume assigned cells and the selected Shared residual allocation"
@@ -2813,6 +3201,7 @@ impl Canvas {
         requirements: &mut [(usize, usize, EdgeSpaceRequirements)],
         shared_allocation: Option<GuideAllocation>,
     ) -> Result<FitOutcome<()>, Error> {
+        Self::update_shared_tick_spans(root, cells, round);
         for GridSlot(index) in &root.canvas_topology().producers {
             let index = *index;
             let Some(registered) = root.canvas_plot(index) else {
@@ -3221,6 +3610,7 @@ impl Canvas {
             "Canvas measured requirements",
         )?;
         let mut child_miss = None;
+        Self::update_shared_tick_spans(root, cells, round);
         for GridSlot(index) in &root.canvas_topology().producers {
             let index = *index;
             let Some(registered) = root.canvas_plot(index) else {

@@ -486,6 +486,23 @@ impl ComponentColorScale {
         }
     }
 
+    /// Clone this multi-component scale with per-component explicit domains stripped for `Full` comparison.
+    #[must_use]
+    pub(crate) fn without_domains(&self) -> Self {
+        let mut cloned = self.clone();
+        match cloned.kind.as_mut() {
+            ComponentScaleKind::Table { domains, .. } => {
+                *domains = [None, None];
+            }
+            ComponentScaleKind::Combine { scales, .. } => {
+                for s in scales {
+                    *s = s.without_domain();
+                }
+            }
+        }
+        cloned
+    }
+
     /// Inspect normalization for component `index`.
     #[must_use]
     pub fn get_component_normalization(&self, index: usize) -> Option<&Normalization> {

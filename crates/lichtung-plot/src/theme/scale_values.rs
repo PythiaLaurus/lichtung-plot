@@ -1255,6 +1255,13 @@ impl ContinuousColorScale {
         self.validate()?;
         Ok(self)
     }
+    /// Clone this scale with its explicit domain cleared for full-sharing output comparison.
+    #[must_use]
+    pub(crate) fn without_domain(&self) -> Self {
+        let mut cloned = self.clone();
+        cloned.domain = None;
+        cloned
+    }
     /// Replace a diverging center; reject non-diverging kind or an excluding exact domain.
     pub fn center(mut self, value: f64) -> Result<Self> {
         let ContinuousSelection::Diverging { center, .. } = &mut self.selection else {

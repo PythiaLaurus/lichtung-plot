@@ -1695,7 +1695,11 @@ pub(crate) fn prepare(
         ));
     }
 
-    let domain = color_domain(&finite, &selection)?;
+    let mut domain = color_domain(&finite, &selection)?;
+    if let Some((lo, hi)) = chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor) {
+        domain.minimum = lo;
+        domain.maximum = hi;
+    }
     let color = PreparedHeatmapColor::resolve(domain, selection)?;
     let resolved_fills = crate::data::source::collect_source(
         cells

@@ -26,6 +26,18 @@ impl Projection {
         }
     }
 
+    pub(crate) fn with_axis_span(&self, horizontal: bool, span: f64) -> Self {
+        let mut cloned = self.clone();
+        let (x0, x1, y0, y1) = cloned.pixel_box;
+        let clamped = span.max(1.0);
+        cloned.pixel_box = if horizontal {
+            (x0, x0 + clamped, y0, y1)
+        } else {
+            (x0, x1, y0, y0 + clamped)
+        };
+        cloned
+    }
+
     pub(crate) fn with_transforms_from(mut self, other: &Self) -> Self {
         if let Some(t) = &other.transforms {
             if let Ok(mut updated) = self.clone().with_axis_transforms(

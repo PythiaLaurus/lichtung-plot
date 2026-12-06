@@ -1004,20 +1004,14 @@ impl PlotDescription {
                             .is_some_and(crate::scales::ColorChannel::is_numeric))
             }
             Target::ColorLabelFor(scale_ref) => {
-                if let Some(crate::scales::ColorChannel::Components { scale, .. }) =
-                    self.payload.point_color.as_ref()
-                {
-                    scale_ref
-                        .component_index()
-                        .is_none_or(|idx| idx < scale.arity())
-                } else {
-                    self.color_col().is_some()
-                        || self
-                            .payload
-                            .point_color
-                            .as_ref()
-                            .is_some_and(crate::scales::ColorChannel::is_numeric)
-                }
+                crate::scales::resolve::resolve_plot_scale(self, scale_ref, true).is_ok_and(|r| {
+                    matches!(
+                        r.descriptor,
+                        crate::scales::resolve::ScaleDescriptor::ContinuousColor { .. }
+                            | crate::scales::resolve::ScaleDescriptor::ComponentColorFull { .. }
+                            | crate::scales::resolve::ScaleDescriptor::ComponentColorSlice { .. }
+                    )
+                })
             }
             Target::PointSizeLabel => {
                 kind == PlotKind::Scatter && self.payload.point_size.is_some()
@@ -1318,64 +1312,64 @@ impl PlotDescription {
         &self,
         channel: crate::scales::ScaleChannel,
     ) -> Option<(f64, f64)> {
-        self.payload.shared_channel_domains.get(&channel).copied()
+        self.shared_channel_domain_for(crate::elements::LayerSlot::Primary, channel, None)
     }
 
-    pub(crate) fn set_shared_channel_domain(
-        &mut self,
+    pub(crate) fn shared_channel_domain_for(
+        &self,
+        slot: crate::elements::LayerSlot,
         channel: crate::scales::ScaleChannel,
+        component: Option<usize>,
+    ) -> Option<(f64, f64)> {
+        self.payload
+            .shared_channel_domains
+            .get(&(slot, channel, component))
+            .copied()
+    }
+
+    pub(crate) fn set_shared_channel_domain_for(
+        &mut self,
+        key: crate::scales::resolve::SharedScaleKey,
         domain: (f64, f64),
     ) {
         self.payload_mut()
             .shared_channel_domains
-            .insert(channel, domain);
+            .insert(key, domain);
     }
 
-    pub(crate) fn channel_numeric_domain(
-        &self,
-        channel: crate::scales::ScaleChannel,
-    ) -> Option<((f64, f64), bool)> {
-        use crate::scales::{ColorChannel, ScaleChannel};
-        match channel {
-            ScaleChannel::PointSize | ScaleChannel::Size => {
-                let (vals, scale) = self.point_size_spec()?;
-                if let Some(explicit) = scale.get_domain() {
-                    Some((explicit, true))
-                } else {
-                    crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
-                        .map(|d| (d, false))
-                }
-            }
-            ScaleChannel::LineWidth | ScaleChannel::Width => {
-                let (vals, scale) = self.line_width_spec()?;
-                if let Some(explicit) = scale.get_domain() {
-                    Some((explicit, true))
-                } else {
-                    crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
-                        .map(|d| (d, false))
-                }
-            }
-            ScaleChannel::PointColor | ScaleChannel::Color | ScaleChannel::FillColor => {
-                if let Some(ColorChannel::Numeric { values, .. }) = self.point_color_spec() {
-                    if let Some(dom) = self
-                        .continuous_color_scale_spec()
-                        .and_then(crate::scales::ContinuousColorScale::get_domain)
-                    {
-                        return Some((dom.as_pair(), true));
-                    }
-                    return crate::orchestrator::coordinates_extras::finite_numeric_domain(values)
-                        .map(|d| (d, false));
-                }
-                if let Some(dom) = self
-                    .continuous_color_scale_spec()
-                    .and_then(crate::scales::ContinuousColorScale::get_domain)
-                {
-                    return Some((dom.as_pair(), true));
-                }
-                None
-            }
-            _ => None,
+    pub(crate) fn clear_shared_channel_domains(&mut self) {
+        if !self.payload.shared_channel_domains.is_empty() {
+            self.payload_mut().shared_channel_domains.clear();
         }
+    }
+
+    pub(crate) fn shared_secondary_range(
+        &self,
+        axis: &crate::coordinates::AxisRef,
+    ) -> Option<((f64, f64), Option<f64>)> {
+        self.payload.shared_secondary_ranges.get(axis).copied()
+    }
+
+    pub(crate) fn effective_scale_domain(
+        &self,
+        reference: &crate::scales::ScaleRef,
+    ) -> Option<(f64, f64)> {
+        let resolved = crate::scales::resolve::resolve_plot_scale(self, reference, true).ok()?;
+        if !self.payload.scale_groups.is_empty() {
+            if let Ok(reconciled) = crate::scales::resolve::reconcile_scale_groups(
+                &self.payload.scale_groups,
+                |sref| crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r)),
+            ) {
+                if let Some(&dom) = reconciled.numeric_domains.get(&(0, resolved.key)) {
+                    return Some(dom);
+                }
+            }
+        }
+        self.payload
+            .shared_channel_domains
+            .get(&resolved.key)
+            .copied()
+            .or_else(|| resolved.descriptor.scalar_domain().map(|(d, _)| d))
     }
 
     pub(crate) const fn interaction_connectors_spec(&self) -> Option<bool> {
@@ -1965,11 +1959,29 @@ impl PlotDescription {
         &self,
         index: usize,
     ) -> Option<&crate::numeric::format::NumericFormat> {
-        self.payload
-            .scale_color_formats
-            .iter()
-            .find(|(sref, _)| sref.component_index() == Some(index))
-            .map(|(_, fmt)| fmt.as_ref())
+        let mut exact_primary: Option<&crate::numeric::format::NumericFormat> = None;
+        let mut fallback: Option<(String, &crate::numeric::format::NumericFormat)> = None;
+        for (sref, fmt) in &self.payload.scale_color_formats {
+            if sref.component_index() != Some(index) {
+                continue;
+            }
+            if sref.slot() == crate::elements::LayerSlot::Primary
+                && sref.panel().steps().is_empty()
+                && sref.channel() == crate::scales::ScaleChannel::PointColor
+            {
+                exact_primary = Some(fmt.as_ref());
+                break;
+            }
+            if sref.slot() == crate::elements::LayerSlot::Primary && sref.panel().steps().is_empty()
+            {
+                let key = format!("{:?}", sref.channel());
+                if fallback.as_ref().is_none_or(|(k, _)| key < *k) {
+                    fallback = Some((key, fmt.as_ref()));
+                }
+            }
+        }
+        exact_primary
+            .or_else(|| fallback.map(|(_, f)| f))
             .or_else(|| self.payload.color_label_format.as_deref())
     }
 

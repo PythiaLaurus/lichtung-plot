@@ -232,6 +232,7 @@ fn finish_selected_interior(
         .dimensions
         .canvas_size()
         .layout_dimensions()?;
+    let shared_secondary = &context.assignment.local.shared_secondary_ranges;
     let extras = coordinates_extras::CoordinateExtrasSnapshot::measure(
         source,
         &result.layout.projection,
@@ -240,6 +241,7 @@ fn finish_selected_interior(
         request,
         context.fit_scope,
         context.registered.axis_numeric_binding(context.operation)?,
+        shared_secondary,
         &mut geometry,
     )?
     .map(crate::data::source::source_arc)
@@ -305,6 +307,7 @@ fn finish_selected_interior(
             .as_ref(),
         Some(context.operation),
         Some((&ref_ctx.0, &ref_ctx.1, &ref_ctx.2, &panel_path)),
+        shared_secondary,
         &mut geometry,
     )?
     .map(crate::data::source::source_arc)

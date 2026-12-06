@@ -438,20 +438,26 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         scope: &crate::layout::fit::FitScope,
         binding: crate::numeric::source::NumericBinding<'a>,
     ) -> Result<crate::layout::NumericTickPlan, crate::layout::fit::PlanError> {
+        let shared_proj = self
+            .domain
+            .shared_tick_span
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .map(|span| projection.with_axis_span(side == AxisSide::Bottom, span));
+        let eff_projection = shared_proj.as_ref().unwrap_or(projection);
         if let Some(temporal) = self.base.source.temporal.as_ref() {
             let authored = self.base.authored().expect("coordinate authored intent");
             let (range, axis_ref, axis_name, span_pixels) = match side {
                 AxisSide::Bottom => (
-                    projection.x_range(),
+                    eff_projection.x_range(),
                     crate::coordinates::AxisRef::X,
                     "x-axis",
-                    projection.panel_box().width(),
+                    eff_projection.panel_box().width(),
                 ),
                 AxisSide::Left => (
-                    projection.y_range(),
+                    eff_projection.y_range(),
                     crate::coordinates::AxisRef::Y,
                     "y-axis",
-                    projection.panel_box().height(),
+                    eff_projection.panel_box().height(),
                 ),
             };
             let bounds = temporal.effective_bounds(range);
@@ -485,12 +491,12 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         }
         let authored = self.base.authored().expect("coordinate authored intent");
         let proj_scale = match side {
-            crate::layout::AxisSide::Bottom => projection.x_scale(),
-            crate::layout::AxisSide::Left => projection.y_scale(),
+            crate::layout::AxisSide::Bottom => eff_projection.x_scale(),
+            crate::layout::AxisSide::Left => eff_projection.y_scale(),
         };
         let proj_breaks = match side {
-            crate::layout::AxisSide::Bottom => projection.x_breaks(),
-            crate::layout::AxisSide::Left => projection.y_breaks(),
+            crate::layout::AxisSide::Bottom => eff_projection.x_breaks(),
+            crate::layout::AxisSide::Left => eff_projection.y_breaks(),
         };
         if supplied.is_empty()
             && self.base.exact_ticks()?.is_none()
@@ -499,8 +505,8 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         {
             let range = self.domain.extent.pair();
             let span_pixels = match side {
-                crate::layout::AxisSide::Bottom => projection.panel_box().width(),
-                crate::layout::AxisSide::Left => projection.panel_box().height(),
+                crate::layout::AxisSide::Bottom => eff_projection.panel_box().width(),
+                crate::layout::AxisSide::Left => eff_projection.panel_box().height(),
             };
             #[expect(
                 clippy::cast_possible_truncation,
@@ -549,12 +555,12 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             self.base.exact_ticks()?,
             &authored.generation,
             supplied,
-            projection,
+            eff_projection,
             side,
             theme,
             scope,
             self.automatic_tick_frame(theme.axes.get_frame()),
-            || crate::numeric::source::AxisRequest::actual(binding, self, projection, side),
+            || crate::numeric::source::AxisRequest::actual(binding, self, eff_projection, side),
         )?;
         if !proj_breaks.is_empty() && !had_supplied && self.base.exact_ticks()?.is_none() {
             plan.ticks

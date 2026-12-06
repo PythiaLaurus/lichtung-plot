@@ -954,18 +954,24 @@ impl PyCanvasOwner {
         Self::update(slf, |canvas| canvas.range_group_with(axis, share, panels))
     }
 
-    #[pyo3(signature = (channel, panels))]
+    #[pyo3(signature = (channel, panels, *, mode="full"))]
     fn scale_group_channel(
         slf: &Bound<'_, Self>,
         channel: &Bound<'_, PyAny>,
         panels: Vec<Bound<'_, PyAny>>,
+        mode: &str,
     ) -> PyResult<()> {
         let ch = crate::values::numeric::coords::extract_scale_channel(channel)?;
+        let share = ScaleShare::parse(mode).map_err(|_| {
+            PyValueError::new_err(format!(
+                "scale_group mode must be 'full' or 'domain'; got {mode:?}"
+            ))
+        })?;
         let panels = panels
             .into_iter()
             .map(|panel| values::data::access::panel_selector(&panel))
             .collect::<PyResult<Vec<_>>>()?;
-        Self::update(slf, |canvas| canvas.scale_group(ch, panels))
+        Self::update(slf, |canvas| canvas.scale_group_channel_with(share, ch, panels))
     }
 
     #[pyo3(signature = (members, *, mode="full"))]
@@ -982,6 +988,53 @@ impl PyCanvasOwner {
         let refs: Vec<_> = members.iter().map(|m| m.native.clone()).collect();
         drop(members);
         Self::update(slf, |canvas| canvas.scale_group_with(share, refs))
+    }
+
+    fn get_scale(
+        &self,
+        reference: &crate::values::numeric::coords::PyScaleRef,
+    ) -> PyResult<Option<(f64, f64)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native.get_scale(&reference.native))
+    }
+
+    fn scale_groups(
+        &self,
+    ) -> PyResult<Vec<(String, Vec<crate::values::numeric::coords::PyScaleRef>)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(native
+            .scale_groups()
+            .iter()
+            .map(|g| {
+                (
+                    g.share.as_str().to_owned(),
+                    g.members
+                        .iter()
+                        .cloned()
+                        .map(|m| crate::values::numeric::coords::PyScaleRef { native: m })
+                        .collect(),
+                )
+            })
+            .collect())
+    }
+
+    #[pyo3(signature = (index=None))]
+    fn clear_scale_group(slf: &Bound<'_, Self>, index: Option<usize>) -> PyResult<()> {
+        Self::update(slf, |canvas| match index {
+            Some(i) => canvas.clear_scale_group(i),
+            None => Ok(canvas.clear_scale_groups()),
+        })
+    }
+
+    #[pyo3(signature = (axis=None))]
+    fn clear_range_group(slf: &Bound<'_, Self>, axis: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+        let parsed = axis
+            .map(crate::values::numeric::coords::extract_axis_ref)
+            .transpose()?;
+        Self::update(slf, |canvas| match parsed {
+            Some(ref ax) => Ok(canvas.clear_range_group(ax)),
+            None => Ok(canvas.clear_range_groups()),
+        })
     }
 
     fn clear_title_style(slf: &Bound<'_, Self>) -> PyResult<()> {

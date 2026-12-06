@@ -151,6 +151,18 @@ impl AlphaEncoding {
         }
     }
 
+    /// Borrow underlying mapped [`AlphaValues`], or `None` for theme/fixed alpha.
+    #[must_use]
+    pub(crate) const fn mapped_values(&self) -> Option<&AlphaValues> {
+        match &self.binding {
+            Binding::Theme | Binding::Fixed(_) => None,
+            Binding::Observations(v)
+            | Binding::Single(v)
+            | Binding::Keyed(_, v)
+            | Binding::Bins(_, v) => Some(v),
+        }
+    }
+
     /// Explicitly broadcast exactly one value to every actual target unit.
     pub fn single(values: AlphaValues) -> Result<Self> {
         if values.len() != 1 {

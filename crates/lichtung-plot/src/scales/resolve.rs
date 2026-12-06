@@ -1,0 +1,1303 @@
+#![allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    reason = "centralized ScaleRef resolution, compatibility checking, and transitive training"
+)]
+//! Actual `ScaleRef` resolution, alias disambiguation, `Full` vs `Domain` compatibility
+//! checking, transitive overlapping-group training, and `RangeShare::Ticks` validation (`08`/`B08`).
+
+use std::collections::{HashMap, HashSet};
+
+use crate::alpha::{AlphaSemantics, AlphaTarget};
+use crate::builder::PlotDescription;
+use crate::coordinates::{AxisOptions, SecondaryAxis, SecondaryAxisKind};
+use crate::data::DataColumn;
+use crate::elements::LayerSlot;
+use crate::layout::AuthoredAxisSpec;
+use crate::orchestrator::coordinates_extras::finite_numeric_domain;
+use crate::scales::{
+    CategoricalColorScale, ColorChannel, ComponentColorScale, ContinuousColorScale, ScaleChannel,
+    ScaleGroup, ScaleRef, ScaleShare, SizeScale, WidthScale,
+};
+use crate::spec::PlotKind;
+use crate::theme::normalization::Normalization;
+use crate::{Error, Result};
+
+/// Concrete normalized key used to store trained shared domains on a [`PlotDescription`].
+/// `ScaleChannel` here is NEVER a convenience alias (`Color`/`Size`/`Width`).
+pub(crate) type SharedScaleKey = (LayerSlot, ScaleChannel, Option<usize>);
+
+/// Resolved actual aesthetic scale metadata for one `ScaleRef` on one `PlotDescription`.
+#[derive(Debug, Clone)]
+pub(crate) enum ScaleDescriptor {
+    ContinuousColor {
+        domain: Option<(f64, f64)>,
+        explicit: bool,
+        scale: ContinuousColorScale,
+        unit: Option<String>,
+    },
+    CategoricalColor {
+        categories: Vec<String>,
+        scale: Option<CategoricalColorScale>,
+    },
+    ComponentColorFull {
+        scale: ComponentColorScale,
+        domains: Vec<Option<(f64, f64)>>,
+        explicits: Vec<bool>,
+        units: Vec<Option<String>>,
+    },
+    ComponentColorSlice {
+        normalization: Normalization,
+        domain: Option<(f64, f64)>,
+        explicit: bool,
+        unit: Option<String>,
+    },
+    Size {
+        domain: Option<(f64, f64)>,
+        explicit: bool,
+        scale: SizeScale,
+    },
+    Width {
+        domain: Option<(f64, f64)>,
+        explicit: bool,
+        scale: WidthScale,
+    },
+    Alpha {
+        domain: Option<(f64, f64)>,
+        explicit: bool,
+        semantics: AlphaSemantics,
+        signature: String,
+    },
+}
+
+impl ScaleDescriptor {
+    /// Return the scalar numeric domain `(domain, is_explicit)` if this scale has one.
+    pub(crate) const fn scalar_domain(&self) -> Option<((f64, f64), bool)> {
+        match self {
+            Self::ContinuousColor {
+                domain: Some(d),
+                explicit,
+                ..
+            }
+            | Self::ComponentColorSlice {
+                domain: Some(d),
+                explicit,
+                ..
+            }
+            | Self::Size {
+                domain: Some(d),
+                explicit,
+                ..
+            }
+            | Self::Width {
+                domain: Some(d),
+                explicit,
+                ..
+            }
+            | Self::Alpha {
+                domain: Some(d),
+                explicit,
+                ..
+            } => Some((*d, *explicit)),
+            _ => None,
+        }
+    }
+
+    fn unit(&self) -> Option<&str> {
+        match self {
+            Self::ContinuousColor { unit, .. } | Self::ComponentColorSlice { unit, .. } => {
+                unit.as_deref()
+            }
+            _ => None,
+        }
+    }
+
+    const fn kind_label(&self) -> &'static str {
+        match self {
+            Self::ContinuousColor { .. } => "continuous color",
+            Self::CategoricalColor { .. } => "categorical color",
+            Self::ComponentColorFull { .. } => "multi-component color",
+            Self::ComponentColorSlice { .. } => "color scale component",
+            Self::Size { .. } => "point size",
+            Self::Width { .. } => "line width",
+            Self::Alpha { .. } => "opacity",
+        }
+    }
+}
+
+/// Output of resolving a `ScaleRef` against a single `PlotDescription`.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedPlotScale {
+    pub(crate) key: SharedScaleKey,
+    pub(crate) descriptor: ScaleDescriptor,
+}
+
+fn default_continuous_scale() -> ContinuousColorScale {
+    ContinuousColorScale::sequential(None, None).expect("default sequential scale")
+}
+
+#[inline]
+fn pair_numeric_eq(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0) == 0.0 && (a.1 - b.1) == 0.0
+}
+
+fn first_seen_categories<'a>(iter: impl Iterator<Item = Option<&'a str>>) -> Vec<String> {
+    let mut order = Vec::new();
+    let mut seen = HashSet::new();
+    for item in iter.flatten() {
+        if seen.insert(item) {
+            order.push(item.to_owned());
+        }
+    }
+    order
+}
+
+fn default_hue_channel(kind: PlotKind) -> ScaleChannel {
+    match kind {
+        PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath | PlotKind::Interaction => {
+            ScaleChannel::LineColor
+        }
+        PlotKind::Bar
+        | PlotKind::StackedBar
+        | PlotKind::HorizontalBar
+        | PlotKind::Boxplot
+        | PlotKind::Violin
+        | PlotKind::Raincloud
+        | PlotKind::Histogram
+        | PlotKind::Density
+        | PlotKind::Waterfall
+        | PlotKind::Heatmap => ScaleChannel::FillColor,
+        _ => ScaleChannel::PointColor,
+    }
+}
+
+fn color_channel_to_descriptor(
+    ch: &ColorChannel,
+    component: Option<usize>,
+    cont_scale: Option<&ContinuousColorScale>,
+    cat_scale: Option<&CategoricalColorScale>,
+) -> Result<Option<ScaleDescriptor>> {
+    match ch {
+        ColorChannel::Fixed(_) | ColorChannel::Literal(_) => Ok(None),
+        ColorChannel::Numeric { values, unit } => {
+            if let Some(idx) = component {
+                return Err(Error::Data(
+                    format!(
+                        "component index {idx} is only valid on a multi-component color scale, not a scalar numeric color channel"
+                    )
+                    .into(),
+                ));
+            }
+            let scale = cont_scale.cloned().unwrap_or_else(default_continuous_scale);
+            let (domain, explicit) = if let Some(dom) = scale.get_domain() {
+                (Some(dom.as_pair()), true)
+            } else {
+                (finite_numeric_domain(values), false)
+            };
+            Ok(Some(ScaleDescriptor::ContinuousColor {
+                domain,
+                explicit,
+                scale,
+                unit: unit.clone(),
+            }))
+        }
+        ColorChannel::Categorical(cats) => {
+            if let Some(idx) = component {
+                return Err(Error::Data(
+                    format!(
+                        "component index {idx} is only valid on a multi-component color scale, not a categorical color channel"
+                    )
+                    .into(),
+                ));
+            }
+            let categories = first_seen_categories((0..cats.len()).map(|i| cats.get(i).flatten()));
+            Ok(Some(ScaleDescriptor::CategoricalColor {
+                categories,
+                scale: cat_scale.cloned(),
+            }))
+        }
+        ColorChannel::Components {
+            values,
+            scale,
+            units,
+        } => {
+            let arity = scale.arity();
+            if let Some(idx) = component {
+                if idx >= arity {
+                    return Err(Error::Data(
+                        format!(
+                            "component index {idx} out of bounds for multi-component color scale with {arity} components"
+                        )
+                        .into(),
+                    ));
+                }
+                let (domain, explicit) = if let Some(dom) = scale.get_component_domain(idx) {
+                    (Some(dom.as_pair()), true)
+                } else {
+                    (finite_numeric_domain(&values[idx]), false)
+                };
+                let normalization = scale
+                    .get_component_normalization(idx)
+                    .cloned()
+                    .unwrap_or(Normalization::Linear);
+                let unit = units.get(idx).cloned().flatten();
+                Ok(Some(ScaleDescriptor::ComponentColorSlice {
+                    normalization,
+                    domain,
+                    explicit,
+                    unit,
+                }))
+            } else {
+                let mut domains = Vec::with_capacity(arity);
+                let mut explicits = Vec::with_capacity(arity);
+                for (idx, col) in values.iter().enumerate() {
+                    if let Some(dom) = scale.get_component_domain(idx) {
+                        domains.push(Some(dom.as_pair()));
+                        explicits.push(true);
+                    } else {
+                        domains.push(finite_numeric_domain(col));
+                        explicits.push(false);
+                    }
+                }
+                Ok(Some(ScaleDescriptor::ComponentColorFull {
+                    scale: scale.clone(),
+                    domains,
+                    explicits,
+                    units: units.clone(),
+                }))
+            }
+        }
+    }
+}
+
+fn alpha_descriptor(
+    desc: &PlotDescription,
+    target: AlphaTarget,
+    component: Option<usize>,
+) -> Result<Option<ScaleDescriptor>> {
+    let enc = desc.payload.alpha.get(target);
+    let Some(values) = enc.mapped_values() else {
+        return Ok(None);
+    };
+    if let Some(idx) = component {
+        return Err(Error::Data(
+            format!("component index {idx} is not valid on an opacity scale").into(),
+        ));
+    }
+    let semantics = values.semantics();
+    if semantics == AlphaSemantics::Undeclared {
+        return Ok(None);
+    }
+    let domain = values
+        .get_numeric_source()
+        .and_then(finite_numeric_domain);
+    Ok(Some(ScaleDescriptor::Alpha {
+        domain,
+        explicit: false,
+        semantics,
+        signature: format!("{:?}", values.get_mapping()),
+    }))
+}
+
+fn collect_slot_candidates(
+    desc: &PlotDescription,
+    slot: LayerSlot,
+    component: Option<usize>,
+) -> Result<Vec<(ScaleChannel, ScaleDescriptor)>> {
+    let mut out = Vec::new();
+    match slot {
+        LayerSlot::Primary => {
+            if !desc.payload.primary_present {
+                return Err(Error::Data(
+                    "ScaleRef addresses removed primary layer slot".into(),
+                ));
+            }
+            if let Some(ch) = desc.point_color_spec() {
+                if let Some(d) = color_channel_to_descriptor(
+                    ch,
+                    component,
+                    desc.continuous_color_scale_spec(),
+                    desc.categorical_color_scale_spec(),
+                )? {
+                    out.push((ScaleChannel::PointColor, d));
+                }
+            } else if let Some(col) = desc.color_col() {
+                let concrete = if desc.kind() == PlotKind::Heatmap {
+                    ScaleChannel::FillColor
+                } else {
+                    ScaleChannel::PointColor
+                };
+                if let Some(DataColumn::Numeric(nv)) = desc.data_column(col) {
+                    if let Some(idx) = component {
+                        return Err(Error::Data(
+                            format!(
+                                "component index {idx} is only valid on a multi-component color scale"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let scale = desc
+                        .continuous_color_scale_spec()
+                        .cloned()
+                        .unwrap_or_else(default_continuous_scale);
+                    let (domain, explicit) = if let Some(dom) = scale.get_domain() {
+                        (Some(dom.as_pair()), true)
+                    } else {
+                        (finite_numeric_domain(nv), false)
+                    };
+                    out.push((
+                        concrete,
+                        ScaleDescriptor::ContinuousColor {
+                            domain,
+                            explicit,
+                            scale,
+                            unit: None,
+                        },
+                    ));
+                }
+            } else if let Some(col) = desc.hue_col().or_else(|| desc.group_col()) {
+                if let Some(DataColumn::Category(cv)) = desc.data_column(col) {
+                    if component.is_none() {
+                        let categories =
+                            first_seen_categories((0..cv.len()).map(|i| cv.get(i).flatten()));
+                        out.push((
+                            default_hue_channel(desc.kind()),
+                            ScaleDescriptor::CategoricalColor {
+                                categories,
+                                scale: desc.categorical_color_scale_spec().cloned(),
+                            },
+                        ));
+                    }
+                }
+            }
+
+            if let Some((vals, scale)) = desc.point_size_spec() {
+                if component.is_none() {
+                    let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
+                        (Some(explicit_dom), true)
+                    } else {
+                        (finite_numeric_domain(vals), false)
+                    };
+                    out.push((
+                        ScaleChannel::PointSize,
+                        ScaleDescriptor::Size {
+                            domain,
+                            explicit,
+                            scale: scale.clone(),
+                        },
+                    ));
+                }
+            }
+
+            if let Some((vals, scale)) = desc.line_width_spec() {
+                if component.is_none() {
+                    let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
+                        (Some(explicit_dom), true)
+                    } else {
+                        (finite_numeric_domain(vals), false)
+                    };
+                    out.push((
+                        ScaleChannel::LineWidth,
+                        ScaleDescriptor::Width {
+                            domain,
+                            explicit,
+                            scale: scale.clone(),
+                        },
+                    ));
+                }
+            }
+
+            for (ch, target) in [
+                (ScaleChannel::PointAlpha, AlphaTarget::Point),
+                (ScaleChannel::LineAlpha, AlphaTarget::Line),
+                (ScaleChannel::FillAlpha, AlphaTarget::Fill),
+            ] {
+                if let Some(d) = alpha_descriptor(desc, target, None)? {
+                    out.push((ch, d));
+                }
+            }
+        }
+        LayerSlot::Added(slot_id) => {
+            if let Some(entry) = desc.payload.added_layers.iter().find(|e| e.slot == slot_id) {
+                let layer = &entry.layer;
+                if let Some(ch) = layer.point_color.as_ref() {
+                    if let Some(d) = color_channel_to_descriptor(
+                        ch,
+                        component,
+                        desc.continuous_color_scale_spec(),
+                        desc.categorical_color_scale_spec(),
+                    )? {
+                        out.push((ScaleChannel::PointColor, d));
+                    }
+                } else if let Some(hue) = layer.hue.as_ref() {
+                    if component.is_none() {
+                        let categories =
+                            first_seen_categories((0..hue.len()).map(|i| hue.get(i).flatten()));
+                        out.push((
+                            ScaleChannel::PointColor,
+                            ScaleDescriptor::CategoricalColor {
+                                categories,
+                                scale: desc.categorical_color_scale_spec().cloned(),
+                            },
+                        ));
+                    }
+                }
+                if let Some((vals, scale)) = layer.point_size.as_ref() {
+                    if component.is_none() {
+                        let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
+                            (Some(explicit_dom), true)
+                        } else {
+                            (finite_numeric_domain(vals), false)
+                        };
+                        out.push((
+                            ScaleChannel::PointSize,
+                            ScaleDescriptor::Size {
+                                domain,
+                                explicit,
+                                scale: scale.clone(),
+                            },
+                        ));
+                    }
+                }
+                if let Some((vals, scale)) = layer.line_width.as_ref() {
+                    if component.is_none() {
+                        let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
+                            (Some(explicit_dom), true)
+                        } else {
+                            (finite_numeric_domain(vals), false)
+                        };
+                        out.push((
+                            ScaleChannel::LineWidth,
+                            ScaleDescriptor::Width {
+                                domain,
+                                explicit,
+                                scale: scale.clone(),
+                            },
+                        ));
+                    }
+                }
+            } else if desc
+                .payload
+                .point_layer_slots
+                .iter()
+                .position(|&s| s == slot_id)
+                .is_some()
+            {
+                // Legacy PointLayer carries fixed point styling and no aesthetic data scale.
+            } else if let Some(pos) = desc
+                .payload
+                .bar_point_layer_slots
+                .iter()
+                .position(|&s| s == slot_id)
+            {
+                if let Some(series) = desc.payload.bar_point_layers[pos].series_values() {
+                    if component.is_none() {
+                        let categories = first_seen_categories(
+                            (0..series.len()).map(|i| series.get(i).flatten()),
+                        );
+                        out.push((
+                            ScaleChannel::PointColor,
+                            ScaleDescriptor::CategoricalColor {
+                                categories,
+                                scale: desc.categorical_color_scale_spec().cloned(),
+                            },
+                        ));
+                    }
+                }
+            } else {
+                return Err(Error::Data(
+                    format!("ScaleRef addresses nonexistent layer slot {slot_id}").into(),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Strictly resolve a [`ScaleRef`] against `desc`, normalizing convenience aliases
+/// (`Color`, `Size`, `Width`) to their unique concrete channel and validating
+/// panel path, layer slot existence, active mapping, and component index.
+pub(crate) fn resolve_plot_scale(
+    desc: &PlotDescription,
+    reference: &ScaleRef,
+    check_panel: bool,
+) -> Result<ResolvedPlotScale> {
+    if check_panel {
+        desc.check_panel(reference.panel().steps())?;
+    }
+    let slot = reference.slot();
+    let req_ch = reference.channel();
+    let comp = reference.component_index();
+
+    // First ensure component index is checked even when an explicit non-color channel is requested.
+    let candidates = match req_ch {
+        ScaleChannel::PointSize
+        | ScaleChannel::Size
+        | ScaleChannel::LineWidth
+        | ScaleChannel::Width
+        | ScaleChannel::PointAlpha
+        | ScaleChannel::LineAlpha
+        | ScaleChannel::FillAlpha => {
+            if let Some(idx) = comp {
+                return Err(Error::Data(
+                    format!(
+                        "component index {idx} is only valid on a multi-component color scale, not {req_ch:?}"
+                    )
+                    .into(),
+                ));
+            }
+            collect_slot_candidates(desc, slot, None)?
+        }
+        _ => collect_slot_candidates(desc, slot, comp)?,
+    };
+
+    let matched: Vec<(ScaleChannel, ScaleDescriptor)> = match req_ch {
+        ScaleChannel::Color => candidates
+            .into_iter()
+            .filter(|(c, _)| {
+                matches!(
+                    c,
+                    ScaleChannel::PointColor
+                        | ScaleChannel::LineColor
+                        | ScaleChannel::FillColor
+                        | ScaleChannel::EdgeColor
+                        | ScaleChannel::TextColor
+                )
+            })
+            .collect(),
+        ScaleChannel::Size => candidates
+            .into_iter()
+            .filter(|(c, _)| matches!(c, ScaleChannel::PointSize))
+            .collect(),
+        ScaleChannel::Width => candidates
+            .into_iter()
+            .filter(|(c, _)| matches!(c, ScaleChannel::LineWidth))
+            .collect(),
+        concrete => candidates
+            .into_iter()
+            .filter(|(c, _)| *c == concrete)
+            .collect(),
+    };
+
+    match matched.len() {
+        0 => Err(Error::Data(
+            format!(
+                "no active {:?} scale on {:?} at panel {:?}",
+                req_ch,
+                slot,
+                reference.panel()
+            )
+            .into(),
+        )),
+        1 => {
+            let (concrete, descriptor) = matched.into_iter().next().expect("single match");
+            if let Some(idx) = comp {
+                if !matches!(descriptor, ScaleDescriptor::ComponentColorSlice { .. }) {
+                    return Err(Error::Data(
+                        format!(
+                            "component index {idx} is only valid on a multi-component color scale, not {}",
+                            descriptor.kind_label()
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            Ok(ResolvedPlotScale {
+                key: (slot, concrete, comp),
+                descriptor,
+            })
+        }
+        _ => {
+            let names: Vec<&str> = matched.iter().map(|(c, _)| c.as_str()).collect();
+            Err(Error::Data(
+                format!(
+                    "ambiguous {:?} scale alias on {:?}; specify an explicit channel from [{}]",
+                    req_ch,
+                    slot,
+                    names.join(", ")
+                )
+                .into(),
+            ))
+        }
+    }
+}
+
+fn check_optional_unit_compat(a: Option<&str>, b: Option<&str>, ctx: &str) -> Result<()> {
+    if let (Some(ua), Some(ub)) = (a, b) {
+        if ua != ub {
+            return Err(Error::Data(
+                format!("{ctx} members declare conflicting units {ua:?} and {ub:?}").into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
+    match (a, b) {
+        (
+            ScaleDescriptor::Size { scale: sa, .. },
+            ScaleDescriptor::Size { scale: sb, .. },
+        ) => {
+            if sa.mode() != sb.mode() {
+                return Err(Error::Data(
+                    format!(
+                        "full scale_group cannot merge incompatible SizeScale modes {:?} and {:?}; use ScaleShare::Domain",
+                        sa.mode(),
+                        sb.mode()
+                    )
+                    .into(),
+                ));
+            }
+            if !pair_numeric_eq(sa.radius_range(), sb.radius_range()) {
+                return Err(Error::Data(
+                    format!(
+                        "full scale_group cannot merge SizeScale radius ranges {:?} and {:?}; use ScaleShare::Domain",
+                        sa.radius_range(),
+                        sb.radius_range()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        (
+            ScaleDescriptor::Width { scale: wa, .. },
+            ScaleDescriptor::Width { scale: wb, .. },
+        ) => {
+            if !pair_numeric_eq(wa.width_range(), wb.width_range()) {
+                return Err(Error::Data(
+                    format!(
+                        "full scale_group cannot merge WidthScale ranges {:?} and {:?}; use ScaleShare::Domain",
+                        wa.width_range(),
+                        wb.width_range()
+                    )
+                    .into(),
+                ));
+            }
+            Ok(())
+        }
+        (
+            ScaleDescriptor::ContinuousColor {
+                scale: sa,
+                unit: ua,
+                ..
+            },
+            ScaleDescriptor::ContinuousColor {
+                scale: sb,
+                unit: ub,
+                ..
+            },
+        ) => {
+            check_optional_unit_compat(ua.as_deref(), ub.as_deref(), "full scale_group")?;
+            if sa.without_domain() != sb.without_domain() {
+                return Err(Error::Data(
+                    "full scale_group requires identical continuous color scale kind, gradient, normalization, extremes, and alpha_range; use ScaleShare::Domain to share only the numeric domain"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
+        (
+            ScaleDescriptor::CategoricalColor { scale: sa, .. },
+            ScaleDescriptor::CategoricalColor { scale: sb, .. },
+        ) => {
+            if let (Some(ca), Some(cb)) = (sa, sb) {
+                if ca != cb {
+                    return Err(Error::Data(
+                        "full scale_group requires compatible categorical color scales".into(),
+                    ));
+                }
+            }
+            Ok(())
+        }
+        (
+            ScaleDescriptor::ComponentColorFull {
+                scale: sa,
+                units: ua,
+                ..
+            },
+            ScaleDescriptor::ComponentColorFull {
+                scale: sb,
+                units: ub,
+                ..
+            },
+        ) => {
+            if sa.arity() != sb.arity() {
+                return Err(Error::Data(
+                    format!(
+                        "full scale_group cannot merge multi-component color scales of arity {} and {}",
+                        sa.arity(),
+                        sb.arity()
+                    )
+                    .into(),
+                ));
+            }
+            for (i, (u0, u1)) in ua.iter().zip(ub.iter()).enumerate() {
+                check_optional_unit_compat(
+                    u0.as_deref(),
+                    u1.as_deref(),
+                    &format!("full scale_group component {i}"),
+                )?;
+            }
+            if sa.without_domains() != sb.without_domains() {
+                return Err(Error::Data(
+                    "full scale_group requires identical multi-component color scale definitions (kind, LUT/scales, sampling, space, shape, outside, missing, normalizations)"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
+        (
+            ScaleDescriptor::ComponentColorSlice {
+                normalization: na,
+                unit: ua,
+                ..
+            },
+            ScaleDescriptor::ComponentColorSlice {
+                normalization: nb,
+                unit: ub,
+                ..
+            },
+        ) => {
+            check_optional_unit_compat(ua.as_deref(), ub.as_deref(), "full scale_group")?;
+            if na != nb {
+                return Err(Error::Data(
+                    "full scale_group across color scale components requires identical normalizations; use ScaleShare::Domain"
+                        .into(),
+                ));
+            }
+            Ok(())
+        }
+        (
+            ScaleDescriptor::Alpha {
+                semantics: sema,
+                signature: siga,
+                ..
+            },
+            ScaleDescriptor::Alpha {
+                semantics: semb,
+                signature: sigb,
+                ..
+            },
+        ) => {
+            if sema != semb || siga != sigb {
+                return Err(Error::Data(
+                    "full scale_group requires identical alpha mapping declarations".into(),
+                ));
+            }
+            Ok(())
+        }
+        _ => Err(Error::Data(
+            format!(
+                "full scale_group cannot merge {} with {}; use ScaleShare::Domain",
+                a.kind_label(),
+                b.kind_label()
+            )
+            .into(),
+        )),
+    }
+}
+
+fn check_domain_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
+    match (a, b) {
+        (ScaleDescriptor::CategoricalColor { .. }, ScaleDescriptor::CategoricalColor { .. }) => {
+            Ok(())
+        }
+        (ScaleDescriptor::CategoricalColor { .. }, other)
+        | (other, ScaleDescriptor::CategoricalColor { .. }) => Err(Error::Data(
+            format!(
+                "scale_group cannot share domain between categorical color and {}",
+                other.kind_label()
+            )
+            .into(),
+        )),
+        (
+            ScaleDescriptor::ComponentColorFull {
+                scale: sa,
+                units: ua,
+                ..
+            },
+            ScaleDescriptor::ComponentColorFull {
+                scale: sb,
+                units: ub,
+                ..
+            },
+        ) => {
+            if sa.arity() != sb.arity() {
+                return Err(Error::Data(
+                    format!(
+                        "domain scale_group cannot merge multi-component color scales of arity {} and {}",
+                        sa.arity(),
+                        sb.arity()
+                    )
+                    .into(),
+                ));
+            }
+            for (i, (u0, u1)) in ua.iter().zip(ub.iter()).enumerate() {
+                check_optional_unit_compat(
+                    u0.as_deref(),
+                    u1.as_deref(),
+                    &format!("scale_group component {i}"),
+                )?;
+            }
+            Ok(())
+        }
+        (ScaleDescriptor::ComponentColorFull { .. }, other)
+        | (other, ScaleDescriptor::ComponentColorFull { .. }) => Err(Error::Data(
+            format!(
+                "scale_group cannot merge whole multi-component color scale with {}; address an explicit component with ScaleRef::component(index)",
+                other.kind_label()
+            )
+            .into(),
+        )),
+        _ => {
+            check_optional_unit_compat(a.unit(), b.unit(), "scale_group")?;
+            Ok(())
+        }
+    }
+}
+
+/// Union-find helper for transitive overlapping scale groups.
+struct DisjointSet {
+    parent: Vec<usize>,
+}
+
+impl DisjointSet {
+    fn new(n: usize) -> Self {
+        Self {
+            parent: (0..n).collect(),
+        }
+    }
+
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let ra = self.find(a);
+        let rb = self.find(b);
+        if ra != rb {
+            self.parent[rb] = ra;
+        }
+    }
+}
+
+/// Trained outputs across one or more plots (indexed by `panel_idx`, `0` for standalone `Plot`).
+#[derive(Debug, Default)]
+pub(crate) struct ReconciledScales {
+    pub(crate) numeric_domains: HashMap<(usize, SharedScaleKey), (f64, f64)>,
+    pub(crate) categorical_orders: HashMap<(usize, SharedScaleKey), Vec<String>>,
+}
+
+/// Validate all declared [`ScaleGroup`]s and train final shared numeric domains / categorical
+/// category unions transitively across overlapping groups. Pure/atomic: mutates nothing on error.
+pub(crate) fn reconcile_scale_groups<F>(
+    groups: &[ScaleGroup],
+    mut resolve: F,
+) -> Result<ReconciledScales>
+where
+    F: FnMut(&ScaleRef) -> Result<(usize, ResolvedPlotScale)>,
+{
+    type GlobalKey = (usize, SharedScaleKey);
+    let mut node_index: HashMap<GlobalKey, usize> = HashMap::new();
+    let mut node_keys: Vec<GlobalKey> = Vec::new();
+    let mut node_descs: Vec<ScaleDescriptor> = Vec::new();
+    let mut scalar_edges: Vec<(usize, usize)> = Vec::new();
+    let mut cat_edges: Vec<(usize, usize)> = Vec::new();
+
+    let mut intern = |gkey: GlobalKey, desc: ScaleDescriptor| -> usize {
+        if let Some(&idx) = node_index.get(&gkey) {
+            idx
+        } else {
+            let idx = node_keys.len();
+            node_index.insert(gkey, idx);
+            node_keys.push(gkey);
+            node_descs.push(desc);
+            idx
+        }
+    };
+
+    // Track per-component numeric domain edges separately so ComponentColorFull expands to
+    // its individual component indices `(slot, channel, Some(i))` and shares seamlessly with
+    // ComponentColorSlice references!
+    let mut scalar_key_index: HashMap<GlobalKey, usize> = HashMap::new();
+    let mut scalar_keys: Vec<GlobalKey> = Vec::new();
+    let mut scalar_vals: Vec<Option<((f64, f64), bool)>> = Vec::new();
+    let mut intern_scalar = |gkey: GlobalKey, dom: Option<((f64, f64), bool)>| -> usize {
+        if let Some(&idx) = scalar_key_index.get(&gkey) {
+            idx
+        } else {
+            let idx = scalar_keys.len();
+            scalar_key_index.insert(gkey, idx);
+            scalar_keys.push(gkey);
+            scalar_vals.push(dom);
+            idx
+        }
+    };
+
+    for group in groups {
+        if group.members.len() < 2 {
+            return Err(Error::Data(
+                "scale_group requires at least two ScaleRef members".into(),
+            ));
+        }
+        let mut resolved_members: Vec<(GlobalKey, ScaleDescriptor)> =
+            Vec::with_capacity(group.members.len());
+        let mut seen_in_group: HashSet<GlobalKey> = HashSet::with_capacity(group.members.len());
+        for m in &group.members {
+            let (panel_idx, res) = resolve(m)?;
+            let gkey = (panel_idx, res.key);
+            if !seen_in_group.insert(gkey) {
+                return Err(Error::Data(
+                    format!("scale_group repeats resolved member {m:?}").into(),
+                ));
+            }
+            resolved_members.push((gkey, res.descriptor));
+        }
+        for i in 0..resolved_members.len() {
+            for j in (i + 1)..resolved_members.len() {
+                let (_, da) = &resolved_members[i];
+                let (_, db) = &resolved_members[j];
+                match group.share {
+                    ScaleShare::Full => check_full_pair_compat(da, db)?,
+                    ScaleShare::Domain => check_domain_pair_compat(da, db)?,
+                }
+            }
+        }
+        let first_key = resolved_members[0].0;
+        let first_desc = resolved_members[0].1.clone();
+        match &first_desc {
+            ScaleDescriptor::CategoricalColor { .. } => {
+                let a = intern(first_key, first_desc);
+                for (gk, d) in resolved_members.into_iter().skip(1) {
+                    let b = intern(gk, d);
+                    cat_edges.push((a, b));
+                }
+            }
+            ScaleDescriptor::ComponentColorFull {
+                domains: d0,
+                explicits: e0,
+                ..
+            } => {
+                let arity = d0.len();
+                let mut first_nodes = Vec::with_capacity(arity);
+                for i in 0..arity {
+                    let ck = (first_key.0, (first_key.1 .0, first_key.1 .1, Some(i)));
+                    first_nodes.push(intern_scalar(ck, d0[i].map(|d| (d, e0[i]))));
+                }
+                for (gk, d) in resolved_members.into_iter().skip(1) {
+                    if let ScaleDescriptor::ComponentColorFull {
+                        domains, explicits, ..
+                    } = d
+                    {
+                        for i in 0..arity {
+                            let ck = (gk.0, (gk.1 .0, gk.1 .1, Some(i)));
+                            let bn = intern_scalar(ck, domains[i].map(|dom| (dom, explicits[i])));
+                            scalar_edges.push((first_nodes[i], bn));
+                        }
+                    }
+                }
+            }
+            _ => {
+                let a = intern_scalar(first_key, first_desc.scalar_domain());
+                for (gk, d) in resolved_members.into_iter().skip(1) {
+                    let b = intern_scalar(gk, d.scalar_domain());
+                    scalar_edges.push((a, b));
+                }
+            }
+        }
+    }
+
+    let mut out = ReconciledScales::default();
+
+    // Train scalar connected components.
+    if !scalar_keys.is_empty() {
+        let mut dsu = DisjointSet::new(scalar_keys.len());
+        for &(a, b) in &scalar_edges {
+            dsu.union(a, b);
+        }
+        let mut buckets: HashMap<usize, Vec<usize>> = HashMap::new();
+        for i in 0..scalar_keys.len() {
+            buckets.entry(dsu.find(i)).or_default().push(i);
+        }
+        for members in buckets.values() {
+            let mut explicit_dom: Option<(f64, f64)> = None;
+            let mut auto_union: Option<(f64, f64)> = None;
+            for &idx in members {
+                if let Some((dom, is_explicit)) = scalar_vals[idx] {
+                    if is_explicit {
+                        if let Some(prev) = explicit_dom {
+                            if !pair_numeric_eq(prev, dom) {
+                                return Err(Error::Data(
+                                    format!(
+                                        "scale_group members declare conflicting explicit domains ({}, {}) and ({}, {})",
+                                        prev.0, prev.1, dom.0, dom.1
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        }
+                        explicit_dom = Some(dom);
+                    }
+                    auto_union = Some(
+                        auto_union.map_or(dom, |acc| (acc.0.min(dom.0), acc.1.max(dom.1))),
+                    );
+                }
+            }
+            if let Some(resolved) = explicit_dom.or(auto_union) {
+                for &idx in members {
+                    out.numeric_domains.insert(scalar_keys[idx], resolved);
+                }
+            }
+        }
+    }
+
+    // Train categorical connected components (stable declaration/first-seen union).
+    if !node_keys.is_empty() {
+        let mut dsu = DisjointSet::new(node_keys.len());
+        for &(a, b) in &cat_edges {
+            dsu.union(a, b);
+        }
+        let mut buckets: HashMap<usize, Vec<usize>> = HashMap::new();
+        for i in 0..node_keys.len() {
+            buckets.entry(dsu.find(i)).or_default().push(i);
+        }
+        for members in buckets.values() {
+            let mut union_order: Vec<String> = Vec::new();
+            let mut seen: HashSet<String> = HashSet::new();
+            for &idx in members {
+                if let ScaleDescriptor::CategoricalColor { categories, .. } = &node_descs[idx] {
+                    for cat in categories {
+                        if seen.insert(cat.clone()) {
+                            union_order.push(cat.clone());
+                        }
+                    }
+                }
+            }
+            for &idx in members {
+                out.categorical_orders
+                    .insert(node_keys[idx], union_order.clone());
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+/// Reconcile and reinstall all intra-plot `scale_groups` on `desc` atomically.
+pub(crate) fn refresh_plot_scale_groups(desc: &mut PlotDescription) -> Result<()> {
+    if desc.payload.scale_groups.is_empty() {
+        if !desc.payload.shared_channel_domains.is_empty() {
+            desc.payload_mut().shared_channel_domains.clear();
+        }
+        return Ok(());
+    }
+    let reconciled = reconcile_scale_groups(&desc.payload.scale_groups, |sref| {
+        resolve_plot_scale(desc, sref, true).map(|r| (0, r))
+    })?;
+    let payload = desc.payload_mut();
+    payload.shared_channel_domains.clear();
+    for ((_, key), dom) in reconciled.numeric_domains {
+        payload.shared_channel_domains.insert(key, dom);
+    }
+    Ok(())
+}
+
+/// Validate that two primary axis declarations are compatible for `RangeShare::Ticks`.
+pub(crate) fn validate_primary_ticks_compatible(
+    axis_label: &str,
+    a: &AuthoredAxisSpec,
+    b: &AuthoredAxisSpec,
+    zone_a: Option<&str>,
+    zone_b: Option<&str>,
+) -> Result<()> {
+    if a.scale != b.scale {
+        return Err(Error::Data(
+            format!("canvas {axis_label}-range group with mode='ticks' requires identical axis scales")
+                .into(),
+        ));
+    }
+    if a.breaks != b.breaks {
+        return Err(Error::Data(
+            format!("canvas {axis_label}-range group with mode='ticks' requires identical breaks")
+                .into(),
+        ));
+    }
+    if a.reversed != b.reversed {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires identical direction"
+            )
+            .into(),
+        ));
+    }
+    if a.exact_ticks != b.exact_ticks {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' has incompatible exact tick sources"
+            )
+            .into(),
+        ));
+    }
+    if a.temporal_exact_ticks != b.temporal_exact_ticks {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' has incompatible exact temporal tick sources"
+            )
+            .into(),
+        ));
+    }
+    if a.generation != b.generation {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires compatible tick generation policies"
+            )
+            .into(),
+        ));
+    }
+    if a.time_generation != b.time_generation {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires compatible temporal tick policies"
+            )
+            .into(),
+        ));
+    }
+    if a.format != b.format {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires compatible tick formats"
+            )
+            .into(),
+        ));
+    }
+    if a.minor_ticks != b.minor_ticks {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires compatible minor tick settings"
+            )
+            .into(),
+        ));
+    }
+    if zone_a != zone_b {
+        return Err(Error::Data(
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires matching temporal display zones ({zone_a:?} vs {zone_b:?})"
+            )
+            .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Validate that two secondary axes are compatible for `Domain` or `Ticks` sharing.
+pub(crate) fn validate_secondary_axes_compatible(
+    a: &SecondaryAxis,
+    b: &SecondaryAxis,
+    share_ticks: bool,
+) -> Result<()> {
+    match (a.kind(), b.kind()) {
+        (SecondaryAxisKind::Independent, SecondaryAxisKind::Independent) => {
+            let oa = a.get_options();
+            let ob = b.get_options();
+            if oa.scale != ob.scale {
+                return Err(Error::Data(
+                    "canvas secondary range group requires identical scales on independent secondary axes"
+                        .into(),
+                ));
+            }
+            check_optional_unit_compat(
+                oa.result_unit.as_deref(),
+                ob.result_unit.as_deref(),
+                "canvas secondary range group",
+            )?;
+            if let (Some(wa), Some(wb)) = (oa.window, ob.window) {
+                if !pair_numeric_eq(wa, wb) {
+                    return Err(Error::Data(
+                        format!(
+                            "canvas secondary range group declares conflicting explicit windows ({}, {}) and ({}, {})",
+                            wa.0, wa.1, wb.0, wb.1
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if share_ticks {
+                validate_secondary_options_ticks(oa, ob)?;
+            }
+            Ok(())
+        }
+        (SecondaryAxisKind::Converted(ta), SecondaryAxisKind::Converted(tb)) => {
+            if ta != tb {
+                return Err(Error::Data(
+                    "canvas secondary range group cannot merge converted axes with different transforms"
+                        .into(),
+                ));
+            }
+            let oa = a.get_options();
+            let ob = b.get_options();
+            check_optional_unit_compat(
+                oa.result_unit.as_deref(),
+                ob.result_unit.as_deref(),
+                "canvas secondary range group",
+            )?;
+            if share_ticks {
+                validate_secondary_options_ticks(oa, ob)?;
+            }
+            Ok(())
+        }
+        _ => Err(Error::Data(
+            "canvas secondary range group cannot mix converted and independent secondary axes"
+                .into(),
+        )),
+    }
+}
+
+fn validate_secondary_options_ticks(a: &AxisOptions, b: &AxisOptions) -> Result<()> {
+    if a.breaks != b.breaks {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires identical breaks".into(),
+        ));
+    }
+    if a.reversed != b.reversed {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires identical direction".into(),
+        ));
+    }
+    if a.exact_ticks != b.exact_ticks {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' has incompatible exact tick sources"
+                .into(),
+        ));
+    }
+    if a.generation != b.generation {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires compatible tick generation policies"
+                .into(),
+        ));
+    }
+    if a.format != b.format {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires compatible tick formats"
+                .into(),
+        ));
+    }
+    if a.minor_ticks != b.minor_ticks {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires compatible minor tick settings"
+                .into(),
+        ));
+    }
+    if a.result_unit != b.result_unit {
+        return Err(Error::Data(
+            "canvas secondary range group with mode='ticks' requires identical result_unit labels"
+                .into(),
+        ));
+    }
+    Ok(())
+}

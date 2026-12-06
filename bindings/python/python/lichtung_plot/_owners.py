@@ -770,6 +770,13 @@ class Plot(_Handle):
     def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
         return self._owner.get_scale(reference)
 
+    def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
+        return tuple((mode, tuple(members)) for mode, members in self._owner.scale_groups())
+
+    def clear_scale_group(self: _P, index: int | None = None) -> _P:
+        self._owner.clear_scale_group(index)
+        return self
+
     @overload
     def size(
         self: _P, width: int, height: int, *, unit: Literal["px"] = "px",
@@ -3805,6 +3812,8 @@ class Canvas:
         self,
         channel: ScaleChannel,
         panels: Sequence[tuple[int, int] | str | PanelPath],
+        *,
+        mode: Literal["full", "domain"] = "full",
     ) -> Canvas: ...
 
     @overload
@@ -3827,11 +3836,29 @@ class Canvas:
         if isinstance(channel, ScaleChannel):
             if panels is None:
                 raise TypeError("scale_group(ScaleChannel, panels) requires a sequence of panels")
-            self._owner.scale_group_channel(channel, list(panels))
+            self._owner.scale_group_channel(channel, list(panels), mode=mode)
         else:
             if panels is not None:
                 raise TypeError("scale_group(members, mode=...) does not accept a second panels argument")
             self._owner.scale_group_refs(list(channel), mode=mode)
+        return self
+
+    def get_scale(self, reference: ScaleRef) -> tuple[float, float] | None:
+        """Query the trained or authored numeric domain for an addressed scale, or None."""
+        return self._owner.get_scale(reference)
+
+    def scale_groups(self) -> tuple[tuple[Literal["full", "domain"], tuple[ScaleRef, ...]], ...]:
+        """Inspect declared scale sharing groups on this Canvas."""
+        return tuple((mode, tuple(members)) for mode, members in self._owner.scale_groups())
+
+    def clear_scale_group(self, index: int | None = None) -> Canvas:
+        """Remove one Canvas scale sharing group by index, or all when index is None."""
+        self._owner.clear_scale_group(index)
+        return self
+
+    def clear_range_group(self, axis: Literal["x", "y"] | AxisRef | None = None) -> Canvas:
+        """Remove Canvas range groups for `axis`, or all when axis is None."""
+        self._owner.clear_range_group(axis)
         return self
 
     def clear_title_style(self) -> Canvas:

@@ -26,6 +26,7 @@ impl From<NumericValues> for ColorSource {
 
 pub(crate) mod channels;
 pub(crate) mod components;
+pub(crate) mod resolve;
 
 pub use crate::alpha::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
 pub use crate::spec::CategoricalColorMap;

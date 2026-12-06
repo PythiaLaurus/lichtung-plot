@@ -122,6 +122,7 @@ impl CoordinateExtrasSnapshot {
         request: &TextRequestContext<'_, '_>,
         scope: &fit::FitScope,
         binding: NumericBinding<'_>,
+        shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let coords = source.coordinates_spec();
@@ -207,6 +208,7 @@ impl CoordinateExtrasSnapshot {
                 request,
                 scope,
                 binding,
+                shared_secondary,
                 spine_color,
                 &mut snap,
             )?;
@@ -690,6 +692,7 @@ fn emit_secondary_axis(
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
+    shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> Result<()> {
@@ -707,17 +710,30 @@ fn emit_secondary_axis(
         projection.y_range()
     };
 
+    let sec_axis_ref = AxisRef::Secondary {
+        side: sec.side(),
+        index: stack_index,
+    };
+    let shared_sec = shared_secondary
+        .get(&sec_axis_ref)
+        .copied()
+        .or_else(|| source.shared_secondary_range(&sec_axis_ref));
     // Determine secondary value range and mapping from secondary value -> pixel coordinate.
     let (sec_range, scale_used) = match sec.kind() {
         SecondaryAxisKind::Converted(transform) => {
-            let a = transform.forward(base_range.0)?;
-            let b = transform.forward(base_range.1)?;
-            let pair = if a <= b { (a, b) } else { (b, a) };
-            (pair, AxisScale::Linear)
+            if let Some((sr, _)) = shared_sec {
+                (sr, AxisScale::Linear)
+            } else {
+                let a = transform.forward(base_range.0)?;
+                let b = transform.forward(base_range.1)?;
+                let pair = if a <= b { (a, b) } else { (b, a) };
+                (pair, AxisScale::Linear)
+            }
         }
         SecondaryAxisKind::Independent => {
-            let r = opts
-                .window
+            let r = shared_sec
+                .map(|(sr, _)| sr)
+                .or(opts.window)
                 .or_else(|| {
                     crate::elements::overlay::independent_secondary_auto_bounds(
                         source,
@@ -793,11 +809,24 @@ fn emit_secondary_axis(
             exact.iter().map(|t| t.label.clone()).collect(),
         )
     } else {
-        let mut pos = scale_used.automatic_ticks(sec_range, 5)?;
+        let eff_span = shared_sec
+            .and_then(|(_, span)| span)
+            .unwrap_or_else(|| if horiz { (x1 - x0).abs() } else { (y1 - y0).abs() });
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "bounded positive tick hint from CSS pixel span"
+        )]
+        let max_ticks = if shared_sec.and_then(|(_, s)| s).is_some() {
+            ((eff_span.max(0.0) / 80.0).floor() as usize).clamp(2, 8)
+        } else {
+            5
+        };
+        let mut pos = scale_used.automatic_ticks(sec_range, max_ticks)?;
         pos.retain(|&v| !opts.breaks.iter().any(|b| b.contains_open(v)));
         let labs = format_axis_values(
             binding,
-            if horiz { &AxisRef::X } else { &AxisRef::Y },
+            &sec_axis_ref,
             sec_range,
             &scale_used,
             opts.format.as_deref(),
@@ -1189,7 +1218,16 @@ fn emit_channel_guides(
             .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
             .collect();
         let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-        let domains = scale.train_domains(&slices)?;
+        let mut domains = scale.train_domains(&slices)?;
+        for (idx, dom) in domains.iter_mut().enumerate() {
+            if let Some(shared) = source.shared_channel_domain_for(
+                crate::elements::LayerSlot::Primary,
+                ScaleChannel::PointColor,
+                Some(idx),
+            ) {
+                *dom = shared;
+            }
+        }
         let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
         let comp_title = |idx: usize| -> String {
             let base = scale

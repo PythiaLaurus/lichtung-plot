@@ -88,6 +88,7 @@ impl AuthoredElementsSnapshot {
         facet_cell: Option<&crate::layout::FacetCell>,
         operation: Option<&crate::font::canonical::OperationContext>,
         pick_ref: Option<PickRefContext<'_>>,
+        shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let added = source.added_layers_spec();
@@ -130,8 +131,11 @@ impl AuthoredElementsSnapshot {
                     if opts.breaks.iter().any(|b| b.contains_open(value)) {
                         return None;
                     }
-                    let range = opts
-                        .window
+                    let range = shared_secondary
+                        .get(axis)
+                        .map(|(sr, _)| *sr)
+                        .or_else(|| source.shared_secondary_range(axis).map(|(sr, _)| sr))
+                        .or(opts.window)
                         .or_else(|| {
                             crate::elements::overlay::independent_secondary_auto_bounds(
                                 source, *side, *index, horiz,

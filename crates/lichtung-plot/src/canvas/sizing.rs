@@ -466,6 +466,14 @@ pub(super) fn axis_inputs(
         if !group.contains(&registered.scope.id) {
             continue;
         }
+        if registered.axes.sources()[0].temporal.is_some() {
+            ranges[0] = base[0];
+            if authored[0].window.is_none() && authored[0].temporal_window.is_none() {
+                provenance[0] = Shared;
+            }
+            grouped = true;
+            continue;
+        }
         let mut shared: Option<(f64, f64)> = None;
         for id in group {
             let member = &root.plots[id.slot];
@@ -487,7 +495,7 @@ pub(super) fn axis_inputs(
         } else {
             ranges[0] = shared;
         }
-        if authored[0].window.is_none() {
+        if authored[0].window.is_none() && authored[0].temporal_window.is_none() {
             provenance[0] = Shared;
         }
         grouped = true;
@@ -499,10 +507,39 @@ pub(super) fn axis_inputs(
             ranges[0] = range;
         }
     }
-    if let Some(range) =
-        round.feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainY)
-    {
-        ranges[1] = range;
+    let mut grouped_y = false;
+    for group in &root.canvas_topology().y_range_groups {
+        if !group.contains(&registered.scope.id) {
+            continue;
+        }
+        if registered.axes.sources()[1].temporal.is_some() {
+            ranges[1] = base[1];
+        } else {
+            let mut shared: Option<(f64, f64)> = None;
+            for id in group {
+                let member = &root.plots[id.slot];
+                let mb = member.axes.ranges()[1];
+                let r = round
+                    .feedback_domain(&member.scope.address, FeedbackKind::AutomaticDomainY)
+                    .map_or(mb, |range| (mb.0.min(range.0), mb.1.max(range.1)));
+                shared =
+                    Some(shared.map_or(r, |prior| (prior.0.min(r.0), prior.1.max(r.1))));
+            }
+            if let Some(s) = shared {
+                ranges[1] = s;
+            }
+        }
+        if authored[1].window.is_none() && authored[1].temporal_window.is_none() {
+            provenance[1] = Shared;
+        }
+        grouped_y = true;
+    }
+    if !grouped_y {
+        if let Some(range) =
+            round.feedback_domain(&registered.scope.address, FeedbackKind::AutomaticDomainY)
+        {
+            ranges[1] = range;
+        }
     }
     (ranges, provenance, resolved_x)
 }

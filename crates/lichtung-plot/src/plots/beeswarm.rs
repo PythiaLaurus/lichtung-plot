@@ -221,7 +221,9 @@ pub(crate) fn prepare(
     })?;
     let mapped = if let Some(colors) = colors {
         let selection = chart.continuous_selection_in(appearance.color_scales())?;
-        let color_range = selection.prepared_domain(&colors, "beeswarm")?.as_pair();
+        let color_range = chart
+            .shared_channel_domain(crate::scales::ScaleChannel::PointColor)
+            .unwrap_or(selection.prepared_domain(&colors, "beeswarm")?.as_pair());
         let format = chart.color_label_format_spec().cloned();
         numeric.check_data(data)?;
         let values = if materialization

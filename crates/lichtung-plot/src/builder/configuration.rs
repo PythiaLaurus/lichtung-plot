@@ -1431,68 +1431,58 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     /// Declare an intra-plot scale sharing group across layers or channels.
+    ///
+    /// Atomic: rejects nonexistent panels, layers, inactive/fixed channels, invalid
+    /// component indices, duplicate resolved members, incompatible `Full` output specs,
+    /// conflicting units, or conflicting explicit domains without mutating `self`.
     pub fn scale_group_with(
         mut self,
         share: crate::scales::ScaleShare,
         members: impl IntoIterator<Item = crate::scales::ScaleRef>,
     ) -> crate::Result<Self> {
         let list: Vec<_> = members.into_iter().collect();
-        if list.len() < 2 {
+        let mut staged = self.description.payload.scale_groups.clone();
+        staged.push(crate::scales::ScaleGroup {
+            share,
+            members: list,
+        });
+        let reconciled = crate::scales::resolve::reconcile_scale_groups(&staged, |sref| {
+            crate::scales::resolve::resolve_plot_scale(&self.description, sref, true)
+                .map(|r| (0, r))
+        })?;
+        let payload = self.description.payload_mut();
+        payload.scale_groups = staged;
+        payload.shared_channel_domains.clear();
+        for ((_, key), dom) in reconciled.numeric_domains {
+            payload.shared_channel_domains.insert(key, dom);
+        }
+        Ok(self)
+    }
+
+    /// Remove all declared intra-plot scale sharing groups and reset shared domains.
+    #[must_use]
+    pub fn clear_scale_groups(mut self) -> Self {
+        let payload = self.description.payload_mut();
+        payload.scale_groups.clear();
+        payload.shared_channel_domains.clear();
+        self
+    }
+
+    /// Remove one declared intra-plot scale sharing group by declaration index and retrain remaining groups.
+    pub fn clear_scale_group(mut self, index: usize) -> crate::Result<Self> {
+        if index >= self.description.payload.scale_groups.len() {
             return Err(crate::Error::Data(
-                "scale_group requires at least two ScaleRef members".into(),
+                format!(
+                    "scale_group index {index} out of bounds (plot has {} scale groups)",
+                    self.description.payload.scale_groups.len()
+                )
+                .into(),
             ));
         }
-        for (i, a) in list.iter().enumerate() {
-            for b in &list[i + 1..] {
-                if a == b {
-                    return Err(crate::Error::Data(
-                        format!("scale_group repeats member {a:?}").into(),
-                    ));
-                }
-                if share == crate::scales::ScaleShare::Full && !a.channel().same_family(b.channel())
-                {
-                    return Err(crate::Error::Data(
-                        format!(
-                            "full scale_group cannot merge incompatible channel families {:?} and {:?}; use ScaleShare::Domain",
-                            a.channel(),
-                            b.channel()
-                        )
-                        .into(),
-                    ));
-                }
-            }
-        }
-        // Train shared numeric domain immediately when available on primary layer.
-        let mut domain: Option<(f64, f64)> = None;
-        let mut explicit_dom: Option<(f64, f64)> = None;
-        for m in &list {
-            if let Some((d, is_explicit)) = self.description.channel_numeric_domain(m.channel()) {
-                if is_explicit {
-                    if let Some(prev) = explicit_dom {
-                        if prev.0.to_bits() != d.0.to_bits() || prev.1.to_bits() != d.1.to_bits() {
-                            return Err(crate::Error::Data(
-                                "scale_group members declare conflicting explicit domains".into(),
-                            ));
-                        }
-                    }
-                    explicit_dom = Some(d);
-                }
-                domain = Some(domain.map_or(d, |acc| (acc.0.min(d.0), acc.1.max(d.1))));
-            }
-        }
-        if let Some(resolved) = explicit_dom.or(domain) {
-            for m in &list {
-                self.description
-                    .set_shared_channel_domain(m.channel(), resolved);
-            }
-        }
-        self.description
-            .payload_mut()
-            .scale_groups
-            .push(crate::scales::ScaleGroup {
-                share,
-                members: list,
-            });
+        let mut staged = self.description.clone();
+        staged.payload_mut().scale_groups.remove(index);
+        crate::scales::resolve::refresh_plot_scale_groups(&mut staged)?;
+        self.description = staged;
         Ok(self)
     }
 
@@ -1502,16 +1492,11 @@ impl<K: crate::kind::Marker> Plot<K> {
         self.description.scale_groups_spec()
     }
 
-    /// Query the trained or authored numeric domain for an addressed scale, if active.
+    /// Query the trained or authored numeric domain for an addressed scale, or `None` if
+    /// the target panel, layer slot, component, or active numeric scale does not exist.
     #[must_use]
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
-        self.description
-            .shared_channel_domain(reference.channel())
-            .or_else(|| {
-                self.description
-                    .channel_numeric_domain(reference.channel())
-                    .map(|(d, _)| d)
-            })
+        self.description.effective_scale_domain(reference)
     }
 
     /// Evaluate inverse coordinate projection directly against this plot's configured [`crate::coordinates::Coordinates`].

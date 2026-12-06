@@ -20,6 +20,7 @@ use crate::Error;
 pub(crate) struct AxisDomainAssignment {
     pub(crate) extent: DisplayExtent,
     pub(crate) provenance: crate::layout::RangeProvenance,
+    pub(crate) shared_tick_span: Option<f64>,
 }
 
 #[derive(Clone, Copy)]
@@ -91,6 +92,8 @@ pub(crate) struct PlotMeasureAssignment {
     pub(crate) insets: ParentInsets,
     pub(crate) domains: AxisDomainAssignments,
     pub(crate) guide: GuideTrialAssignment,
+    pub(crate) shared_secondary_ranges:
+        std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)>,
 }
 
 impl PlotMeasureAssignment {
@@ -290,6 +293,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         measurement_phase: Option<MeasurementPhase>,
     ) -> Result<PlotMeasureAssignment, Error> {
         let domains = self.entry_domains(consumed, measurement_phase)?;
+        let shared_secondary_ranges = self.collect_shared_secondary_ranges();
         Ok(PlotMeasureAssignment {
             plot_id: self.registered.scope.id.clone(),
             candidate: self.root.candidate.clone(),
@@ -304,6 +308,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             domains,
             insets: inputs.insets,
             guide: inputs.guide,
+            shared_secondary_ranges,
         })
     }
 
@@ -344,6 +349,7 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 compact: choice.compact,
                 allocation: entry.guide.allocation,
             },
+            shared_secondary_ranges: entry.shared_secondary_ranges.clone(),
         };
         Ok(PlotMeasureBranch { root, entry: local })
     }
@@ -598,11 +604,59 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                         domains[0].extent = self.window_extent(0, range)?;
                     }
                 }
-                if let Some(range) = consumed.feedback_domain(
-                    &self.registered.scope.address,
-                    FeedbackKind::AutomaticDomainY,
-                ) {
-                    domains[1].extent = self.window_extent(1, range)?;
+                let mut grouped_y = false;
+                for group in &topology.y_range_groups {
+                    if !group.contains(&self.registered.scope.id) {
+                        continue;
+                    }
+                    if self.registered.axes.sources()[1].temporal.is_some() {
+                        domains[1].extent = self.registered.axes.sources()[1]
+                            .base_seed
+                            .expect("prepared temporal shared y member");
+                        domains[1].provenance = crate::layout::RangeProvenance::Shared;
+                        grouped_y = true;
+                        continue;
+                    }
+                    let mut shared = None;
+                    for id in group {
+                        let registered = self.registration(id);
+                        let base = registered.axes.sources()[1]
+                            .base_seed
+                            .expect("prepared shared y member")
+                            .pair();
+                        let range = consumed
+                            .feedback_domain(
+                                &registered.scope.address,
+                                FeedbackKind::AutomaticDomainY,
+                            )
+                            .map_or(base, |range| union(Some(base), range));
+                        shared = Some(union(shared, range));
+                    }
+                    let range = shared.expect("validated nonempty y-range group");
+                    if !range.0.is_finite() || !range.1.is_finite() || range.0 >= range.1 {
+                        return Err(Error::Render(
+                            "Canvas shared y domain must be finite and ascending".into(),
+                        ));
+                    }
+                    domains[1].extent = DisplayExtent {
+                        lower: range.0,
+                        upper: range.1,
+                    };
+                    domains[1].provenance = crate::layout::RangeProvenance::Shared;
+                    grouped_y = true;
+                }
+                if !grouped_y {
+                    if let Some(range) = consumed.feedback_domain(
+                        &self.registered.scope.address,
+                        FeedbackKind::AutomaticDomainY,
+                    ) {
+                        domains[1].extent = self.window_extent(1, range)?;
+                    }
+                }
+                if let Ok(spans) = topology.tick_spans.lock() {
+                    let slot = self.registered.scope.id.slot;
+                    domains[0].shared_tick_span = spans.get(&(slot, 0)).copied();
+                    domains[1].shared_tick_span = spans.get(&(slot, 1)).copied();
                 }
             }
         }
@@ -626,6 +680,25 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             }
         }
         Ok(())
+    }
+
+    fn collect_shared_secondary_ranges(
+        &self,
+    ) -> std::collections::HashMap<crate::coordinates::AxisRef, ((f64, f64), Option<f64>)> {
+        let mut out = std::collections::HashMap::new();
+        if let PreparedComposition::Canvas(topology) = self.composition {
+            let slot = self.registered.scope.id.slot;
+            let spans = topology.secondary_tick_spans.lock().ok();
+            for ((s, axis), &range) in &topology.secondary_ranges {
+                if *s == slot {
+                    let span = spans
+                        .as_ref()
+                        .and_then(|map| map.get(&(slot, axis.clone())).copied());
+                    out.insert(axis.clone(), (range, span));
+                }
+            }
+        }
+        out
     }
 
     fn registration(&self, id: &PlotOccurrenceId) -> &PlotRegistration<'src> {
@@ -764,6 +837,7 @@ fn seed_domain(
     AxisDomainAssignment {
         extent: source.base_seed.expect("prepared axis display seed"),
         provenance: source.base_provenance,
+        shared_tick_span: None,
     }
 }
 

@@ -455,7 +455,16 @@ impl PreparedScatter {
                     .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
                     .collect();
                 let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                let domains = scale.train_domains(&slices)?;
+                let mut domains = scale.train_domains(&slices)?;
+                for (idx, dom) in domains.iter_mut().enumerate() {
+                    if let Some(shared) = chart.shared_channel_domain_for(
+                        crate::elements::LayerSlot::Primary,
+                        crate::scales::ScaleChannel::PointColor,
+                        Some(idx),
+                    ) {
+                        *dom = shared;
+                    }
+                }
                 Some(scale.prepare(&domains, Some(theme.color_scales()))?)
             }
             _ => None,

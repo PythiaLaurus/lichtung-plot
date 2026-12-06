@@ -2761,6 +2761,33 @@ owner_api! {
             config.native.get_scale(&reference.native)))
     }
 
+    fn scale_groups(
+        &self,
+    ) -> PyResult<Vec<(String, Vec<crate::values::numeric::coords::PyScaleRef>)>> {
+        let native = native_snapshot(self.native.as_ref())?;
+        Ok(all_families!(call_configs, native.as_ref(), config =>
+            config.native.scale_groups().iter().map(|g| {
+                (
+                    g.share.as_str().to_owned(),
+                    g.members.iter().cloned().map(|m| crate::values::numeric::coords::PyScaleRef { native: m }).collect(),
+                )
+            }).collect()))
+    }
+
+    #[pyo3(signature = (index=None))]
+    fn clear_scale_group(slf: &Bound<'_, Self>, index: Option<usize>) -> PyResult<()> {
+        Self::update(slf, |native| {
+            Ok(all_families!(map_configs, native, config => {
+                let mut config = config;
+                config.native = match index {
+                    Some(i) => config.native.clear_scale_group(i).map_err(crate::native_error)?,
+                    None => config.native.clear_scale_groups(),
+                };
+                config
+            }))
+        })
+    }
+
     fn point_size(
         slf: &Bound<'_, Self>,
         values: &Bound<'_, PyAny>,

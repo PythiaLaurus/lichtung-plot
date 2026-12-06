@@ -57,6 +57,10 @@ pub(crate) struct Root<'src> {
     pub(crate) caches: RefCell<RootLayoutCaches>,
 }
 
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Canvas topology holds root-once range/tick sharing tables without heap indirection on match sites"
+)]
 pub(crate) enum PreparedComposition {
     Single { plot_id: PlotOccurrenceId },
     Facets(PreparedFacetTopology),
@@ -79,6 +83,17 @@ pub(crate) struct PreparedCanvasTopology {
     pub(crate) producers: Vec<GridSlot>,
     pub(crate) headers: Vec<CanvasHeaderSource>,
     pub(crate) range_groups: Vec<Vec<PlotOccurrenceId>>,
+    pub(crate) y_range_groups: Vec<Vec<PlotOccurrenceId>>,
+    pub(crate) x_tick_groups: Vec<Vec<PlotOccurrenceId>>,
+    pub(crate) y_tick_groups: Vec<Vec<PlotOccurrenceId>>,
+    pub(crate) secondary_tick_groups: Vec<(crate::coordinates::AxisRef, Vec<PlotOccurrenceId>)>,
+    pub(crate) secondary_ranges:
+        std::collections::HashMap<(usize, crate::coordinates::AxisRef), (f64, f64)>,
+    /// Shortest available CSS pixel span per `(panel_slot, side)` (`0=X, 1=Y`) for `RangeShare::Ticks`.
+    pub(crate) tick_spans: std::sync::Mutex<std::collections::HashMap<(usize, usize), f64>>,
+    /// Shortest available CSS pixel span per `(panel_slot, AxisRef)` for secondary `RangeShare::Ticks`.
+    pub(crate) secondary_tick_spans:
+        std::sync::Mutex<std::collections::HashMap<(usize, crate::coordinates::AxisRef), f64>>,
     pub(crate) category_bands: Vec<Vec<PlotOccurrenceId>>,
     pub(crate) shared_guide: Option<GuideSlot>,
 }

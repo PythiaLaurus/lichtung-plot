@@ -493,24 +493,28 @@ impl ColorChannel {
         units: impl IntoIterator<Item = Option<String>>,
     ) -> Result<Self> {
         let vec: Vec<Option<String>> = units.into_iter().collect();
-        if let Self::Components {
+        let Self::Components {
             values,
             units: slot,
             ..
         } = &mut self
-        {
-            if vec.len() != values.len() {
-                return Err(Error::Data(
-                    format!(
-                        "component_units length {} does not match {} components",
-                        vec.len(),
-                        values.len()
-                    )
+        else {
+            return Err(Error::Data(
+                "component_units is only valid on a multi-component ColorChannel::components channel"
                     .into(),
-                ));
-            }
-            *slot = vec;
+            ));
+        };
+        if vec.len() != values.len() {
+            return Err(Error::Data(
+                format!(
+                    "component_units length {} does not match {} components",
+                    vec.len(),
+                    values.len()
+                )
+                .into(),
+            ));
         }
+        *slot = vec;
         Ok(self)
     }
 
@@ -521,6 +525,24 @@ impl ColorChannel {
             *slot = Some(unit.into());
         }
         self
+    }
+
+    /// Inspect the optional literal display unit on a numeric color channel.
+    #[must_use]
+    pub fn get_unit(&self) -> Option<&str> {
+        match self {
+            Self::Numeric { unit, .. } => unit.as_deref(),
+            _ => None,
+        }
+    }
+
+    /// Inspect optional literal display units on a multi-component color channel.
+    #[must_use]
+    pub fn get_component_units(&self) -> Option<&[Option<String>]> {
+        match self {
+            Self::Components { units, .. } => Some(units.as_slice()),
+            _ => None,
+        }
     }
 
     /// Whether this channel trains a continuous numeric scale.
