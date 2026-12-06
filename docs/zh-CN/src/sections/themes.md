@@ -59,11 +59,27 @@ let theme = base.customize()
 CategoricalColorMap 使用唯一、已去首尾空白且无控制符的原始键，而不是 alias。
 未使用条目和重复颜色合法；缺少实际使用的键即使在 Hidden 图例下也失败。
 
-CategoricalColorScale 选择完整色板或映射。Heatmap 与 Beeswarm 共用
-ContinuousColorScale::sequential/diverging，可带匹配的梯度及精确 ColorDomain。
-省略梯度使用 Theme，省略域使用准备后的数据。常数域合法；发散域必须包含中心。
+CategoricalColorScale 选择完整色板或映射。Heatmap、Beeswarm 与数值型 Scatter
+`point_color` 共用 `ContinuousColorScale`（`sequential`、`diverging`、`cyclic`、
+`binned`），可带匹配的梯度、精确 `ColorDomain`、标量 `Normalization`（`linear`、
+`log`、`symlog`、`asinh`、`power`、`two_slope`、`control_points`、`cyclic`、
+`binned` 或不可移植 `function`）及 `ColorExtremes`（`under`、`over`、`missing`）。
+`log` 下的非正数直接报定义域错，不会伪装成 `under`。省略梯度使用 Theme，省略域使用
+准备后的数据。常数域合法；发散域必须包含中心，中性节点固定在实际归一物理位置。
 色标节点严格有序且端点精确为 0／1，发散色标还需 0.5 中性节点。
 内置顺序梯度使用 `#F7FBFF → #08306B`。
+
+静态命名色必须带显式命名空间（`OpaqueColor::named`／`Color::named`），涵盖
+`css:`（148 项 CSS Color 4）、`xkcd:`（949 项 CC0）与 `crayon:`（120 项 Seaborn
+BSD-3-Clause），绝不跨目录回退。工作空间转换、预乘 alpha 的 RGBA `mix`、
+`desaturate`／`saturate`、色板生成（`hls`、`husl`、`named`、`sample`）与梯度工具
+（`light`、`dark`、`blend`、`cubehelix`、`from_hues`、`at`、`reversed`、保留内部节点的
+`truncated`、`concat`）支持 `srgb`、`srgb_linear`、`hsl`、`hsv`、`hsluv`、`oklab`、
+`oklch`、D50 `cielab`／`cielch` 与 `display_p3`，并提供 `reduce_chroma`、`clip_rgb`
+或 `error` 色域策略。多分量 `ComponentColorScale`（`table` 消费 `[ny, nx, 3|4]`
+查表，支持 `cells`／`bilinear` 及方形／圆形径向钳制；`combine` 按 `srgb_add`／`srgb_sub`
+与精确浮点 alpha 乘积组合）驱动 `ColorChannel::components` 和 `PixelData::components`，
+按联合有效元组自动定域并渲染二维色键或多分尺公式指南。
 
 精确元素样式只覆盖自己拥有的字段。PointLayer 的颜色、半径和 alpha 独立；单独设置
 的 alpha 在任意 setter 顺序下都替换完整颜色的 alpha 系数。补充图层、轮廓和文字不

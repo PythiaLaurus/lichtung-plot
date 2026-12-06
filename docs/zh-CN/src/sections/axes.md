@@ -157,12 +157,24 @@ Shared 兼容性。`builtin()` 只移除回调，不重置其他选项。
 向外传播。冻结 Output 的后续发布不会再次执行回调。
 
 消费者包括生成数值轴、Heatmap／Beeswarm 色标、Heatmap 有限活动单元、Coefficient
-可用的仅点估计标签、窗口内 Waterfall 合计，以及点／线／填充透明度数值图例。
+可用的仅点估计标签、窗口内 Waterfall 合计、点／线／填充透明度数值图例、Matrix 按原变量键
+配置的刻度（`matrix_tick(key)`）、次轴／浮动轴主次刻度、点大小与线宽图例，以及多分量色键
+的各独立分量轴（`owner=scale_ref.component(i)`）。
 例如 Python 的 `point_alpha_label_format(f)` 或
 `numeric_format(f, target="point_alpha_label")` 改变原量示例和阈值边界的文字。
 Rust 使用 `point_alpha_label_format(f)` 或
 `numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`。None 撤销格式覆盖，
-隐藏图例则保留格式供之后使用。自适应精度对完整语义集合统一确定，
+隐藏图例则保留格式供之后使用。
+
+时间轴接受带类型的 `DateValues`、`TimeValues`（显式 `TimeZone` 并校验 DST 折叠／跳空，
+拒绝无时区时间）与 `DurationValues`，以精确整数差投影并通过 `TimeTicks` 生成日历、时长
+或回调刻度。连续轴支持非线性 `AxisScale`（`linear`、`log`、`symlog`、`asinh`、`logit`
+及不可移植 `function`）、视觉反转、带轴脊斜杠的开区间 `AxisInterval` 断轴、`MinorTicks`、
+`Aspect` 纵横比、无限参考线／参考带（`GuideSpec::line`／`x_band`／`y_band`，区分 `data`
+与 `projected` 空间）、换算型与独立型 `SecondaryAxis`、自定义二维 `Coordinates`、叠加
+`CoordinateGrid` 以及 `FloatingAxis`。
+
+自适应精度对完整语义集合统一确定，
 不是为每个标签适配尺寸而单独选择。生成轴遇到文本碰撞可尝试另一完整来源，固定
 数值标签则可以重复。Forest Log10 格式化认证的数学幂，而不是舍入过的物理 f64 幂。
 Shared 图例要求完整策略相等，并对合并域统一格式化；共享范围本身不强制刻度一致。

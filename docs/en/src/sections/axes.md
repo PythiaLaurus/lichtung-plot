@@ -182,13 +182,28 @@ Output publications never invoke callbacks again.
 
 Consumers are generated numeric axes, Heatmap/Beeswarm color guides, finite active
 Heatmap cells, available point-only Coefficient labels, in-window Waterfall
-totals and numeric point/line/fill-alpha guides. For example,
+totals, numeric point/line/fill-alpha guides, Matrix per-variable ticks
+(`matrix_tick(key)`), secondary/floating axis major and minor ticks, point-size
+and line-width guides, and individual axes of multi-component color keys
+(`owner=scale_ref.component(i)`). For example,
 `point_alpha_label_format(f)` or `numeric_format(f, target="point_alpha_label")`
 in Python changes the displayed original values and threshold boundaries.
 Rust uses `point_alpha_label_format(f)` or
 `numeric_format(&f, NumericTarget::POINT_ALPHA_LABEL)?`. Clear the override
-with None, or hide the guide to keep the policy for later use. Adaptive precision
-is uniform over the complete semantic set, not chosen
+with None, or hide the guide to keep the policy for later use.
+
+Temporal axes accept typed `DateValues`, `TimeValues` (with explicit `TimeZone`
+and DST fold/gap validation; naive datetimes are rejected), and `DurationValues`,
+projecting via exact integer differences and generating calendar, elapsed, or
+callback ticks via `TimeTicks`. Continuous axes support nonlinear `AxisScale`
+variants (`linear`, `log`, `symlog`, `asinh`, `logit`, and non-portable
+`function`), visual reversal, open-interval `AxisInterval` breaks with spine
+slash indicators, `MinorTicks`, `Aspect` constraints, infinite reference lines
+and bands (`GuideSpec::line` / `x_band` / `y_band` in `data` or `projected`
+space), converted and independent `SecondaryAxis` tracks, custom 2D
+`Coordinates`, overlay `CoordinateGrid` lines, and `FloatingAxis` guides.
+
+Adaptive precision is uniform over the complete semantic set, not chosen
 per label to fit. Generated axes may try a different full source on text collision;
 fixed value labels may repeat. Forest Log10 formats certified mathematical powers,
 not rounded physical f64 powers. Shared guides require equal complete policies and

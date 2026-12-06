@@ -176,6 +176,20 @@ Composite PNG publication defaults to 1× for a flat image base and 300 DPI
 for a native base. `comp.output` exposes the complete frozen Output,
 whose own PNG default is 300 DPI.
 
+Direct 2D authored declarations (`Drawing`, `Layer`, `Element`, `Path2D`,
+`Polygon`, `MultiPolygon`, `Geometry2D`, `PixelData`, directed multi-turn arcs,
+and `CurveShape` connections) and adapter `LayerAdapter` values can be placed
+directly into `Plot::add` / `add_with`, `Canvas::panel`, and `Output::compose`.
+Use `Plot::overlay` with raw-key `facet`, `target="all"` broadcast, `split`
+(resolved strictly from the overlaid plot's own table), `axis_in`, and
+independent secondary axes (`y_axis="right"`). Inspect and atomically edit
+declared elements via `element_ref`, `read_element`, `element_properties`,
+`edit_elements`, and same-frame `render_for_picking()` (`PickFrame`). Extract
+frozen clipped fragments via `output.drawn_element(ref)` (`DrawnElement`) without
+re-running callbacks; composition recipes support acyclic `[sources.<name>]`
+graphs, `drawn = { source, selector }`, and direct `frozen = { binding }`
+fragment bindings while rejecting non-portable callbacks on export.
+
 ### Reuse editable declarations
 
 The same native Recipe grammar serves Rust, Python and the command.

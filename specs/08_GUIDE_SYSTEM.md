@@ -454,3 +454,16 @@ bounds into LegendDrawPlan. Backends and later Output conversions consume it;
 they do not consult Plot/Theme/provenance, factor mappings, regenerate labels,
 read sources, discover fonts or rebuild layout. Preserve-text uses retained line
 structure; outlined SVG/PNG use retained glyph geometry from the same operation.
+
+## Aesthetic Channel And Multi-Component Guides
+
+Active numeric channel scales (`SizeScale`, `WidthScale`, `ColorChannel::Numeric`)
+and multi-component scales (`ColorChannel::Components`) render measured guides
+(`crates/lichtung-plot/src/orchestrator/coordinates_extras.rs`) honoring the same
+resolved domains, normalizations, and formatters as their marks. Two-component
+`table` and `combine` scales render a 2D square or circular key (clipped strictly
+to the disk for `TableShape::Circle`) whose horizontal (`component(0)`) and
+vertical (`component(1)`) axis labels independently honor
+`NumericTarget::color_label_for(scale_ref.component(i))`. Combinations of three
+or more scales render per-component ramps plus the explicit combination formula
+(`srgb_add` or `srgb_sub`) rather than a single misleading scalar colorbar.

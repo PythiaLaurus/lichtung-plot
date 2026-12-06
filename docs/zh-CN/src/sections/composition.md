@@ -149,6 +149,17 @@ Rust 可用 `out.compose([Placement::in_slot(&photo,0,1)?])?` 或
 Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1×，原生基图为
 300 DPI。`comp.output` 直接取完整定稿 Output，其自身 PNG 默认值为 300 DPI。
 
+直接编写的二维声明（`Drawing`、`Layer`、`Element`、`Path2D`、`Polygon`、
+`MultiPolygon`、`Geometry2D`、`PixelData`、有向多圈圆弧与 `CurveShape` 曲率连线）
+以及两套适配器的 `LayerAdapter` 均可直接交给 `Plot::add`／`add_with`、`Canvas::panel`
+与 `Output::compose`。`Plot::overlay` 支持按原始键定向 `facet`、`target="all"` 广播、
+仅在被叠加图自身数据表内解析的 `split`、`axis_in` 局部轴覆写及独立次轴（`y_axis="right"`）。
+通过 `element_ref`、`read_element`、`element_properties`、`edit_elements` 与同帧
+`render_for_picking()`（`PickFrame`）可读取、原子批改并拾取已声明对象。通过
+`output.drawn_element(ref)` 提取冻结裁剪片段（`DrawnElement`）不会重跑回调；合成配方
+支持无环 `[sources.<name>]` 依赖图、`drawn = { source, selector }` 与直接
+`frozen = { binding }` 片段绑定，导出时拒绝不可移植回调。
+
 ### 复用可编辑声明
 
 Rust、Python 和命令共用原生 Recipe 语法。提取实际输入选择及配置后，

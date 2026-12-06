@@ -108,12 +108,14 @@ edits separate them without live external child aliases. Plot Clone shares nativ
 values/Theme but may copy text, ticks and layer vectors; no general constant-cost
 configuration-copy claim is made.
 
-There are 25 scientific families. Matrix owns a native variable grid and is not
+There are 25 scientific families plus the general 2D `Drawing` family (26
+`PlotKind` variants total). Matrix owns a native variable grid and is not
 Canvas-admissible or generic-facetable. Marginal is Canvas-admissible but not
 generic-facetable. The other families retain their sealed capabilities and
 data-dependent restrictions. An already faceted Plot cannot be embedded in Canvas.
 `crates/lichtung-plot/src/kind.rs` owns the closed capability sets; no erased
-fallback expands them.
+fallback expands them. `Plot::into_drawing` (Python `as_drawing()`) retains the
+primary scientific layer while enabling direct authored layers and editing.
 
 ## Ownership And Preparation
 
@@ -159,6 +161,29 @@ fallback expands them.
 - One resolved complete appearance, final scales and semantic domains feed text
   census, intrinsics, constrained measurement, collision planning and capture.
   Backends receive concrete frozen operands, not public configuration to resolve.
+- `Drawing`, `Layer`, `Element`, `Path2D`, `Polygon`, `MultiPolygon`,
+  `Geometry2D`, and `PixelData` provide one unified 2D declaration model shared
+  by standalone drawings, overlays (`Plot::overlay`, `add_with`), `Canvas::panel`,
+  and `Output::compose`. Authored elements support mixed `Transform2D` frames,
+  directed multi-turn arcs, curved connections, compound `Paint` fills, W3C
+  blend modes, isolated group compositing opacity, pass-major `PathEffect`
+  stacks, and operation-memoized `Element::custom` callbacks.
+- The scientific object model exposes declared `ElementRole` structures via
+  birth-identified `ElementRef` handles, member selections (`ElementSelection`),
+  closed-environment `read_element` snapshots, 53-field `ElementProperties`,
+  atomic batch edits (`edit_elements`, `replace_element`, `move_element`,
+  `remove_element`), and same-frame hit testing (`render_for_picking` /
+  `PickFrame`). Querying or reading declarations never triggers layout or
+  user callbacks.
+- `Output::drawn_element` extracts frozen vector/image/text fragments as
+  `DrawnElement` without re-running callbacks or retaining source declarations,
+  preserving exact clipped ink bounds, zero-size known-empty fragments (which
+  never enlarge `expand_canvas`), and rejecting single-child extraction when
+  an overlapping sibling blends inside an isolated ancestor group.
+- Composition recipes admit acyclic `[sources.<name>]` dependency graphs,
+  `drawn = { source, selector }` extractions, and direct `frozen = { binding }`
+  references to `DrawnElement` values, rejecting cycles before evaluating inputs
+  and rejecting non-portable callbacks on export.
 - `Output` owns an opaque immutable scene. Its dimensions are canonical CSS pixels
   in binary64, with the original absolute size request retained when present;
   SVG form and PNG options belong only to each publication call. Reuse does not

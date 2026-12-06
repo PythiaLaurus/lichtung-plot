@@ -66,12 +66,33 @@ extendable palette preserves its prefix and extends deterministically without
 cycling. CategoricalColorMap uses unique trimmed control-free raw keys, not aliases.
 Unused entries and repeated colors are valid; missing used keys fail even with Hidden guides.
 
-CategoricalColorScale selects a complete palette/map. Heatmap and Beeswarm share
-ContinuousColorScale::sequential/diverging, optional matching gradient and exact
-ColorDomain. Missing gradient uses Theme; missing domain uses prepared values.
-Constant domains are valid; diverging domains contain their center inclusively.
-Stops are strictly ordered with exact endpoints 0/1; diverging also needs a 0.5
-neutral. Built-in sequential gradients use `#F7FBFF → #08306B`.
+CategoricalColorScale selects a complete palette/map. Heatmap, Beeswarm and
+numeric Scatter `point_color` share `ContinuousColorScale` (`sequential`,
+`diverging`, `cyclic`, `binned`), optional matching gradient, exact
+`ColorDomain`, scalar `Normalization` (`linear`, `log`, `symlog`, `asinh`,
+`power`, `two_slope`, `control_points`, `cyclic`, `binned`, or non-portable
+`function`), and `ColorExtremes` (`under`, `over`, `missing`). Non-positive
+values under `log` fail explicitly rather than mapping to `under`. Missing
+gradient uses Theme; missing domain uses prepared values. Constant domains are
+valid; diverging domains contain their center inclusively, placing the neutral
+stop at its exact normalized physical position. Stops are strictly ordered with
+exact endpoints 0/1; diverging also needs a 0.5 neutral. Built-in sequential
+gradients use `#F7FBFF → #08306B`.
+
+Named static colors use explicit namespaces (`OpaqueColor::named` /
+`Color::named`) across `css:` (148 CSS Color 4 entries), `xkcd:` (949 CC0
+entries), and `crayon:` (120 Seaborn BSD-3-Clause entries) with no cross-catalog
+fallback. Working-space conversions, premultiplied RGBA `mix`, `desaturate`,
+`saturate`, palette generators (`hls`, `husl`, `named`, `sample`), and gradient
+helpers (`light`, `dark`, `blend`, `cubehelix`, `from_hues`, `at`, `reversed`,
+`truncated` preserving interior stops, `concat`) support `srgb`, `srgb_linear`,
+`hsl`, `hsv`, `hsluv`, `oklab`, `oklch`, D50 `cielab`/`cielch`, and
+`display_p3` with `reduce_chroma`, `clip_rgb`, or `error` gamut policies.
+Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs with
+`cells`/`bilinear` sampling and square/circular radial clamping; `combine` for
+`srgb_add`/`srgb_sub` and exact float alpha products) drives
+`ColorChannel::components` and `PixelData::components` with joint valid-tuple
+auto-domains and 2D or multi-bar guides.
 
 Exact element styles override only their own fields. PointLayer color, radius and
 alpha remain independent; a separately set alpha replaces the complete color's

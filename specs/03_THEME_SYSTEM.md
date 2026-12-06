@@ -638,6 +638,55 @@ Ordered font family selections preserve literal versus generic spelling,
 including quoting and repeated preferences. No visual declaration is inferred
 from a previously published image.
 
+## Color Spaces, Named Catalogs, Normalization, And Multi-Component Scales
+
+`OpaqueColor` and `Color` support explicit static namespaced lookup via
+`named("css:...")` (148 W3C CSS Color 4 entries, ASCII case-insensitive),
+`named("xkcd:...")` (949 CC0 1.0 survey entries, exact recorded spelling), and
+`named("crayon:...")` (120 Seaborn 0.13.2 BSD-3-Clause entries, exact recorded
+spelling). Unqualified names, unknown namespaces, and missing keys are errors
+with zero cross-catalog fallback and no network or external runtime dependency.
+Strict `#RRGGBB` / `#RRGGBBAA` hex parsing is unchanged.
+
+Working color conversions (`components`, `from_components`) and mixing (`mix`,
+`mix_with`) support ten explicit `ColorSpace` values (`srgb`, `srgb_linear`,
+`hsl`, `hsv`, `hsluv`, `oklab`, `oklch`, D50 Bradford-adapted `cielab`/`cielch`,
+and `display_p3`), four polar `HueDirection` values (`shorter` with deterministic
+180-degree tie-break, `longer`, `increasing`, `decreasing`), and three
+`GamutPolicy` modes (`reduce_chroma` via fixed 24-step OKLab chroma bisection,
+`clip_rgb`, and `error`). RGBA `Color` mixing premultiplies non-angular channels
+by alpha, preserves exact endpoints verbatim, and returns transparent zero for
+interior mixtures of two zero-alpha endpoints. HLS `desaturate` and `saturate`
+preserve exact paint alpha.
+
+`QualitativePalette` adds `hls`, `husl`, `named`, and capacity-respecting
+`sample(n)`. `SequentialGradient` and `DivergingGradient` retain optional
+working `space`, `hue_direction`, and `gamut` (plus `cyclic` on sequential
+gradients), with `at(t)`, `sample(n)` (inclusive endpoints for non-cyclic;
+half-open for cyclic), `reversed()`, `truncated(lo, hi)` (retaining all interior
+stops via `G'(t) = G(lo + (hi - lo) * t)`, returning `SequentialGradient` when a
+diverging slice is off-center), and `concat`. `ContinuousColorScale` supports
+`sequential`, `diverging` (keeping the neutral stop at its exact normalized
+physical position), `cyclic`, and `binned` kinds, explicit `Normalization`
+(`linear`, `log`, `symlog`, `asinh`, `power`, `two_slope`, `control_points`,
+`cyclic`, `binned`, and non-portable `function`), `ColorExtremes` (`under`,
+`over`, `missing`), and optional `alpha_range`. Non-positive values under `log`
+are domain errors and never map to `under`. Non-portable `Normalization::Function`
+callbacks are rejected when exporting full or style recipes.
+
+`ComponentColorScale` (`crates/lichtung-plot/src/scales/components.rs`) maps
+ordered multi-component numeric tuples via either a 2D row-major `[ny, nx]`
+`ColorLut` (`table`, first component selecting column `i`, second selecting row
+`j`, `cells` or `bilinear` sampling, `square` or `circle` region with radial
+clamping `c + 0.5 * (p - c) / ||p - c||` computed before any square clamping)
+or an ordered combination of at least two `ContinuousColorScale` values
+(`combine`, `srgb_add` or `srgb_sub` on encoded sRGB channels, exact binary64
+alpha product `∏ α_k` quantized only at 8-bit device boundaries). Missing tuples
+always override `outside`; present NaN/infinity and non-positive log inputs are
+errors. Automatic domains train jointly over rows where every component is
+present. An explicit data-alpha override (`point_alpha`) replaces the final mark
+alpha once without multiplying again.
+
 ## Extension Boundary
 
 Theme construction does not admit CSS selectors, raw dash strings, arbitrary

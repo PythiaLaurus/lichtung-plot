@@ -52,6 +52,56 @@
   and owner-addressed `NumericTarget` variants (`secondary_tick`,
   `secondary_minor_tick`, `floating_tick`, `floating_minor_tick`,
   `point_size_label`, `line_width_label`, `color_label` with `owner=ScaleRef`).
+- Add general 2D `Drawing`, `Layer`, `Element`, `Path2D`, `Polygon`,
+  `MultiPolygon`, `Geometry2D`, and `PixelData` (`scalar` with `rgba`/`values`
+  interpolation stage and `rgba8`), compound `Paint` (solid, linear/radial
+  gradients, hatch and tile patterns), custom vector `Stroke` & `PointShape`,
+  W3C blend modes and isolated group compositing opacity, pass-major
+  `PathEffect` stacks, mixed coordinate `Transform2D` (adaptive nonlinear
+  subdivision, `before`/`after` affines, secondary-axis routing), directed
+  multi-turn arcs (`Path2D::arc` / `Element::arc`), curved connections
+  (`CurveShape` / `Element::curve`), `Plot::into_drawing` / `as_drawing()`, and
+  operation-memoized `Element::custom` per-row and per-group hooks.
+- Add the typed scientific object model (`ElementRole`, `ElementRef` with birth
+  identity, `ElementSelection`, `MemberKey`, `ElementInfo`, 53-field
+  `ElementProperties` with strict non-`str` enums and zero `**kwargs`),
+  atomic batch editing (`edit_elements`, `replace_element`, `move_element`,
+  `remove_element`), GC-safe closed-environment declaration readback
+  (`read_element`), and same-frame hit testing (`render_for_picking()` /
+  `PickFrame`).
+- Add raw-key targeted overlays (`overlay`, `add_with`, `ViewTarget`, literal
+  `facet="all"` vs `target="all"` broadcast, `split` resolved strictly from the
+  overlaid source's own data, `axis_in`, independent secondary-axis
+  auto-creation/reuse and atomic rejection of converted secondary axes), direct
+  placement of `Element`, `Layer`, geometry, `DrawnElement`, and adapter
+  `LayerAdapter` values across `add`, `Canvas::panel`, and `Output::compose`,
+  frozen `DrawnElement` extraction (`output.drawn_element(...)` with exact
+  clipped ink bounds, known-empty zero-size fragments that do not expand the
+  canvas, and isolated blended-group single-child fidelity checks), and acyclic
+  composition recipe DAGs (`[sources.<name>]`, `drawn = { source, selector }`,
+  and direct `frozen = { binding }` bindings).
+- Add color spaces (`ColorSpace` covering `srgb`, `srgb_linear`, `hsl`, `hsv`,
+  `hsluv`, `oklab`, `oklch`, D50 Bradford `cielab`/`cielch`, and `display_p3`),
+  `HueDirection`, `GamutPolicy` (`reduce_chroma`, `clip_rgb`, `error`), vetted
+  static namespaced named color catalogs (`css:` 148 W3C CSS Color 4, `xkcd:`
+  949 CC0 1.0, `crayon:` 120 Seaborn 0.13.2 BSD-3-Clause; strict namespace
+  lookup with no cross-catalog fallback), premultiplied-alpha mixing, HLS
+  `desaturate`/`saturate`, palette and gradient generators/transforms (`hls`,
+  `husl`, `named`, `sample`, `light`, `dark`, `blend`, `cubehelix`,
+  `from_hues`, `at`, `reversed`, `truncated` preserving interior stops and
+  returning `SequentialGradient` for off-center diverging slices, `concat`),
+  scalar `Normalization` (`linear`, `log` rejecting non-positive inputs rather
+  than coercing to `under`, `symlog`, `asinh`, `power`, `two_slope`,
+  `control_points`, `cyclic`, `binned`, and non-portable `function`),
+  `ColorExtremes` (`under`/`over`/`missing`), and multi-component
+  `ComponentColorScale` (`table` with `[ny, nx, 3|4]` row-major LUTs,
+  `cells`/`bilinear` sampling, and square/circular radial clamping without
+  prior square clamping; `combine` with `srgb_add`/`srgb_sub` and exact float
+  alpha products), wired across `ColorChannel::components`,
+  `PixelData::components` (rejecting transposed/mismatched grid shapes), joint
+  valid-tuple auto-domain training, both Rust adapters, Python bindings/stubs,
+  portable `0.4.0` recipes/schema, and 2D square/circle + 3+ component
+  multi-bar guides with independent `ScaleRef::component(i)` formatting.
 
 ### Breaking changes
 
