@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use toml_edit::{DocumentMut, Item, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, TableLike, Value};
 
 use crate::{
     operation::{self, OperationOptions},
@@ -48,37 +48,30 @@ impl Recipe {
         })
     }
 
-    fn build_inner(&self, bindings: &Bindings<'_>) -> Result<RecipeFigure> {
+    pub(crate) fn build_inner(&self, bindings: &Bindings<'_>) -> Result<RecipeFigure> {
         if self.has_style_root() {
             return Err(invalid(
                 "a style recipe must be applied to an existing figure",
             ));
         }
-        let registry = Registry::read(self.document.get("bindings"))?;
+        let fields = self.document.as_table();
+        let registry = Registry::read(fields.get("bindings"))?;
         registry.validate_in_memory(bindings)?;
-        if let Some(plot) = self.document.get("plot") {
-            let mut requirements = Vec::new();
-            let blueprint = crate::builder::recipe::Blueprint::read(
-                plot,
-                "plot",
-                registry.default.as_deref(),
-                &mut requirements,
-            )?;
+        let mut requirements = Vec::new();
+        if let Some(figure) =
+            FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?
+        {
             let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
             resolver.reserve_tokens(&requirements)?;
-            return blueprint.build(&mut resolver);
+            return figure.build(&mut resolver);
         }
-        if let Some(canvas) = self.document.get("canvas") {
-            let mut requirements = Vec::new();
-            let blueprint = crate::canvas::recipe::Blueprint::read(
-                canvas,
-                "canvas",
-                registry.default.as_deref(),
-                &mut requirements,
-            )?;
-            let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
-            resolver.reserve_tokens(&requirements)?;
-            return blueprint.build(&mut resolver).map(RecipeFigure::Canvas);
+        if self.is_composition_document() {
+            return Err(invalid(
+                "an independent composition requires build_document()",
+            ));
+        }
+        if fields.get("theme").is_none() && fields.contains_key("placements") {
+            return Err(invalid("a placement-only recipe requires placements()"));
         }
         self.theme().map(Box::new).map(RecipeFigure::Theme)
     }
@@ -101,13 +94,7 @@ impl Recipe {
     ) -> Result<()> {
         operation::run(options, || {
             self.check_warnings()?;
-            bindings.with_bindings(|bindings| {
-                if self.has_style_root() {
-                    Registry::read(self.document.get("bindings"))?.validate_in_memory(bindings)
-                } else {
-                    self.build_inner(bindings)?.check_science()
-                }
-            })
+            bindings.with_bindings(|bindings| super::composition::check_document(self, bindings))
         })
     }
 
@@ -256,9 +243,7 @@ impl Recipe {
                 document = self.explicit_document()?;
                 document["bindings"] = Item::Table(registry.encode());
             }
-            if let Some(canvas) = document.get_mut("canvas") {
-                rebase_canvas_assets(canvas, &self.base)?;
-            }
+            rebase_document_assets(&mut document, &self.base)?;
         }
         Ok(document)
     }
@@ -277,7 +262,16 @@ impl Recipe {
         let root = document.as_item();
         let fields = table(
             root,
-            &["recipe_version", "theme", "plot", "canvas", "bindings"],
+            &[
+                "recipe_version",
+                "theme",
+                "plot",
+                "canvas",
+                "bindings",
+                "base",
+                "placements",
+                "composition",
+            ],
         )?;
         let version = fields
             .get("recipe_version")
@@ -365,17 +359,26 @@ impl Recipe {
         Self::from_capture("plot", plot, context)
     }
 
-    pub(crate) fn from_capture(root: &str, value: Value, mut context: Capture) -> Result<Self> {
-        let Value::InlineTable(value) = value else {
-            unreachable!("native root declaration")
-        };
+    pub(crate) fn from_capture(root: &str, value: Value, context: Capture) -> Result<Self> {
+        let mut fields = InlineTable::new();
+        fields.insert(root, value);
+        Self::from_capture_fields(fields, context)
+    }
+
+    pub(crate) fn from_capture_fields(fields: InlineTable, mut context: Capture) -> Result<Self> {
         let mut document = DocumentMut::new();
         document["recipe_version"] = toml_edit::value(RECIPE_VERSION);
         let declarations = context.bindings();
         if !declarations.is_empty() {
             document["bindings"] = Item::Table(declarations);
         }
-        document[root] = Item::Table(section(value));
+        for (name, value) in fields {
+            let item = match value {
+                Value::InlineTable(value) => Item::Table(section(value)),
+                value => Item::Value(value),
+            };
+            document[&name] = item;
+        }
         let (bindings, _) = Self::inventory(&document)?;
         let names = context.final_names();
         if names.iter().any(|(old, new)| old != new) {
@@ -416,40 +419,124 @@ impl Recipe {
     }
 }
 
-fn figure_requirements(
-    fields: &dyn toml_edit::TableLike,
-    registry: &Registry,
-) -> Result<Vec<super::declaration::BindingRequirement>> {
-    let mut requirements = Vec::new();
-    if let Some(plot) = fields.get("plot") {
-        if super::style::is_style(plot) {
-            crate::builder::recipe::style::PlotStyle::read(plot, "plot", true)?;
-        } else {
-            crate::builder::recipe::Blueprint::read(
-                plot,
-                "plot",
-                registry.default.as_deref(),
-                &mut requirements,
-            )?;
+pub(super) fn native_root(fields: &dyn TableLike) -> bool {
+    ["plot", "canvas"]
+        .iter()
+        .filter_map(|name| fields.get(name))
+        .any(|item| !super::style::is_style(item))
+}
+
+pub(super) enum FigureBlueprint {
+    Plot(crate::builder::recipe::Blueprint),
+    Canvas(Box<crate::canvas::recipe::Blueprint>),
+}
+impl FigureBlueprint {
+    pub(super) fn read(
+        fields: &dyn TableLike,
+        fallback: Option<&str>,
+        requirements: &mut Vec<super::BindingRequirement>,
+    ) -> Result<Option<Self>> {
+        if let Some(plot) = fields
+            .get("plot")
+            .filter(|item| !super::style::is_style(item))
+        {
+            return crate::builder::recipe::Blueprint::read(plot, "plot", fallback, requirements)
+                .map(Self::Plot)
+                .map(Some);
         }
-    } else if let Some(canvas) = fields.get("canvas") {
-        if super::style::is_style(canvas) {
-            crate::canvas::style::CanvasStyle::read(canvas, "canvas", true)?;
-        } else {
-            crate::canvas::recipe::Blueprint::read(
+        if let Some(canvas) = fields
+            .get("canvas")
+            .filter(|item| !super::style::is_style(item))
+        {
+            return crate::canvas::recipe::Blueprint::read(
                 canvas,
                 "canvas",
-                registry.default.as_deref(),
-                &mut requirements,
-            )?;
+                fallback,
+                requirements,
+            )
+            .map(Box::new)
+            .map(Self::Canvas)
+            .map(Some);
         }
-    } else if !fields.contains_key("theme") {
+        Ok(None)
+    }
+    pub(super) fn build(self, resolver: &mut Resolver<'_>) -> Result<RecipeFigure> {
+        match self {
+            Self::Plot(plot) => plot.build(resolver),
+            Self::Canvas(canvas) => canvas.build(resolver).map(RecipeFigure::Canvas),
+        }
+    }
+}
+
+fn figure_requirements(
+    fields: &dyn TableLike,
+    registry: &Registry,
+) -> Result<Vec<super::declaration::BindingRequirement>> {
+    use crate::composition::recipe::{BaseBlueprint, StepBlueprint};
+    let mut requirements = Vec::new();
+    if let Some(plot) = fields
+        .get("plot")
+        .filter(|item| super::style::is_style(item))
+    {
+        crate::builder::recipe::style::PlotStyle::read(plot, "plot", true)?;
+    }
+    if let Some(canvas) = fields
+        .get("canvas")
+        .filter(|item| super::style::is_style(item))
+    {
+        crate::canvas::style::CanvasStyle::read(canvas, "canvas", true)?;
+    }
+    let fallback = registry.default.as_deref();
+    FigureBlueprint::read(fields, fallback, &mut requirements)?;
+    let base = BaseBlueprint::read(fields, native_root(fields), fallback, &mut requirements)?;
+    let steps = StepBlueprint::read(fields, fallback, &mut requirements)?;
+    if base.is_none()
+        && steps.is_empty()
+        && !["plot", "canvas", "theme"]
+            .iter()
+            .any(|name| fields.contains_key(name))
+    {
         return Err(invalid(
-            "recipe requires a native Plot, Canvas or independent theme",
+            "recipe requires a native figure, independent theme, composition or placement list",
         ));
     }
-
     Ok(requirements)
+}
+
+fn array_count(item: &Item) -> Result<usize> {
+    item.as_array()
+        .map(toml_edit::Array::len)
+        .or_else(|| item.as_array_of_tables().map(toml_edit::ArrayOfTables::len))
+        .ok_or_else(|| invalid("expected an ordered declaration list"))
+}
+
+fn rebase_content_assets(item: &mut Item, base: &Path) -> Result<()> {
+    let fields = item
+        .as_table_like_mut()
+        .ok_or_else(|| invalid("expected a content declaration"))?;
+    if let Some(asset) = fields.get_mut("asset") {
+        if let Some(path) = asset.as_str() {
+            let path = super::source::rebase(Path::new(path), base);
+            *asset = toml_edit::value(
+                path.to_str()
+                    .ok_or_else(|| invalid("asset path requires Unicode"))?,
+            );
+        }
+    }
+    if let Some(canvas) = fields.get_mut("canvas") {
+        rebase_canvas_assets(canvas, base)?;
+    }
+    Ok(())
+}
+
+fn rebase_placement_assets(items: &mut Item, base: &Path) -> Result<()> {
+    for index in 0..array_count(items)? {
+        let item = items
+            .get_mut(index)
+            .ok_or_else(|| invalid("invalid ordered content declaration"))?;
+        rebase_content_assets(item, base)?;
+    }
+    Ok(())
 }
 
 fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
@@ -457,31 +544,33 @@ fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
         .as_table_like_mut()
         .and_then(|fields| fields.get_mut("panels"))
     {
-        let count = panels
-            .as_array()
-            .map(toml_edit::Array::len)
-            .or_else(|| {
-                panels
-                    .as_array_of_tables()
-                    .map(toml_edit::ArrayOfTables::len)
-            })
-            .ok_or_else(|| invalid("expected an ordered panel list"))?;
-        for index in 0..count {
-            let panel = panels
+        rebase_placement_assets(panels, base)?;
+    }
+    Ok(())
+}
+
+fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()> {
+    if let Some(canvas) = document.get_mut("canvas") {
+        rebase_canvas_assets(canvas, base)?;
+    }
+    if let Some(source) = document.get_mut("base") {
+        rebase_content_assets(source, base)?;
+    }
+    if let Some(placements) = document.get_mut("placements") {
+        rebase_placement_assets(placements, base)?;
+    }
+    if let Some(steps) = document
+        .get_mut("composition")
+        .and_then(Item::as_table_like_mut)
+        .and_then(|fields| fields.get_mut("steps"))
+    {
+        for index in 0..array_count(steps)? {
+            let step = steps
                 .get_mut(index)
                 .and_then(Item::as_table_like_mut)
-                .ok_or_else(|| invalid("invalid panel declaration"))?;
-            if let Some(asset) = panel.get_mut("asset") {
-                if let Some(path) = asset.as_str() {
-                    let path = super::source::rebase(Path::new(path), base);
-                    *asset = toml_edit::value(
-                        path.to_str()
-                            .ok_or_else(|| invalid("asset path requires Unicode"))?,
-                    );
-                }
-            }
-            if let Some(canvas) = panel.get_mut("canvas") {
-                rebase_canvas_assets(canvas, base)?;
+                .ok_or_else(|| invalid("invalid composition step"))?;
+            if let Some(placements) = step.get_mut("placements") {
+                rebase_placement_assets(placements, base)?;
             }
         }
     }

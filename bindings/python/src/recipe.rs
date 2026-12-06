@@ -307,12 +307,37 @@ impl PyRecipe {
         bindings: Option<&Bound<'_, PyAny>>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Py<PyAny>> {
-        let figure = evaluate(
+        enum Rebuilt {
+            Figure(Box<RecipeFigure>),
+            Composition(lichtung_plot::composition::CompositionPlan),
+        }
+        let built = evaluate(
             slf,
             bindings,
             operation::options(cancel),
-            |recipe, bindings, operation| recipe.build_with_operation(bindings, operation),
+            |recipe, bindings, operation| {
+                if recipe.is_composition_document() {
+                    recipe
+                        .composition_with_operation(bindings, operation)
+                        .map(Rebuilt::Composition)
+                } else {
+                    recipe
+                        .build_with_operation(bindings, operation)
+                        .map(Box::new)
+                        .map(Rebuilt::Figure)
+                }
+            },
         )?;
+        let figure = match built {
+            Rebuilt::Figure(figure) => *figure,
+            Rebuilt::Composition(plan) => {
+                return Ok(Py::new(
+                    slf.py(),
+                    crate::owner::composition::PyCompositionPlan::from_recipe(plan),
+                )?
+                .into_any())
+            }
+        };
         match figure {
             RecipeFigure::Theme(theme) => {
                 Ok(Py::new(slf.py(), PyTheme { native: *theme })?.into_any())
@@ -322,6 +347,41 @@ impl PyRecipe {
             }
             figure => crate::owner::PyPlotOwner::from_recipe(slf.py(), figure),
         }
+    }
+
+    #[pyo3(signature=(bindings=None,*,cancel=None))]
+    fn composition(
+        slf: &Bound<'_, Self>,
+        bindings: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<crate::owner::composition::PyCompositionPlan> {
+        let native = evaluate(
+            slf,
+            bindings,
+            operation::options(cancel),
+            |recipe, bindings, options| recipe.composition_with_operation(bindings, options),
+        )?;
+        Ok(crate::owner::composition::PyCompositionPlan::from_recipe(
+            native,
+        ))
+    }
+
+    #[pyo3(signature=(bindings=None,*,cancel=None))]
+    fn placements(
+        slf: &Bound<'_, Self>,
+        bindings: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<Vec<crate::owner::composition::PyPlacement>> {
+        let native = evaluate(
+            slf,
+            bindings,
+            operation::options(cancel),
+            |recipe, bindings, options| recipe.placements_with_operation(bindings, options),
+        )?;
+        Ok(native
+            .into_iter()
+            .map(crate::owner::composition::PyPlacement::from_recipe)
+            .collect())
     }
 
     #[pyo3(signature=(bindings=None,*,cancel=None))]

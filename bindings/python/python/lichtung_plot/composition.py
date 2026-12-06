@@ -7,7 +7,7 @@ from os import PathLike as _PathLike
 from typing import Literal as _Literal, TypeAlias as _TypeAlias, TYPE_CHECKING as _TYPE_CHECKING
 
 from ._native import (
-    Composite, ImageAsset, ImageFontSubstitution, ObjectPosition, Placement,
+    Composite, CompositionPlan, ImageAsset, ImageFontSubstitution, ObjectPosition, Placement,
     Output as _Output, _compose as _compose_native,
 )
 from .layout import (
@@ -81,5 +81,6 @@ __all__ = [
     "PositionInput",
     "Placement",
     "Composite",
+    "CompositionPlan",
     "compose",
 ]

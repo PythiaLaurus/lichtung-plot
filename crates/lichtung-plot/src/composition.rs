@@ -5,6 +5,7 @@ mod composite;
 mod fixed;
 mod ink;
 mod placement;
+mod plan;
 pub(crate) mod recipe;
 pub(crate) mod style;
 pub(crate) use composite::{
@@ -12,6 +13,7 @@ pub(crate) use composite::{
 };
 pub use composite::{compose, ComposeOptions, Composite};
 pub use placement::{CompositionSource, Placement};
+pub use plan::CompositionPlan;
 
 pub(crate) use asset::{png_alpha_ink, png_samples, raster_svg, read_data_uri, PngSamples};
 pub use asset::{ImageAsset, ImageFontSubstitution};

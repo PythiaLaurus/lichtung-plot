@@ -807,3 +807,118 @@ def test_style_application_releases_replaced_callback_roots_and_keeps_failed_edi
     gc.collect()
     assert reference() is None
     assert target.get_recipe().bindings()
+
+def test_native_composition_plan_keeps_real_base_and_placement_dependencies(tmp_path):
+    import lichtung_plot as lp
+    from lichtung_plot.composition import CompositionPlan, ImageAsset, Placement
+    from lichtung_plot.layout import PanelPath, RectRef
+
+    badge = ImageAsset.from_svg_bytes(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10' fill='red'/></svg>"
+    )
+    plot = lp.line(x=[0., 1., 2.], y=[2., 3., 4.]).title("Original plate")
+    canvas = lp.Canvas.grid(1, 2).panel(0, 0, plot).name_panel(0, 0, "overview")
+    canvas.reserve(0, 1, min_width=200, min_height=120).size(1100, 650)
+    plan = CompositionPlan(canvas, [Placement(badge, slot=(0, 1), fit="contain")])
+    expected = plan.compose().encode("svg")
+    canvas.title("Later edit")
+    assert plan.compose().encode("svg") == expected
+    path = tmp_path / "plan.toml"
+    recipe = plan.recipe(path)
+    supplied = {"base_overview_x": [0., 1., 2.], "base_overview_y": [2., 3., 4.],
+                "placement_0_asset": badge}
+    assert [binding.name for binding in recipe.bindings()] == list(supplied)
+    rebuilt = Recipe.read(path).build(supplied)
+    assert isinstance(rebuilt, CompositionPlan)
+    assert rebuilt.compose().encode("svg") == expected
+    assert rebuilt.compose().layout_report().rect(RectRef.plot_area(PanelPath.root().panel("overview"))) is not None
+    assert len(recipe.placements({"placement_0_asset": badge})) == 1
+    recipe.check(supplied)
+
+    mixed = tmp_path / "mixed.toml"
+    mixed.write_text(
+        'recipe_version="0.3.0"\n[bindings.obs]\npath="missing.csv"\n'
+        '[bindings.badge]\npath="${UNDEFINED_LICHTUNG_ASSET}/badge.svg"\n'
+        '[plot]\nkind="line"\ninput.xy={binding="obs",x="day",y="rain"}\n'
+        '[base]\nnative=true\n'
+        '[[placements]]\nasset={binding="badge"}\nbox={role="plot_area"}\n'
+    )
+    recipe = Recipe.read(mixed)
+    data = {"day": [0., 1., 2.], "rain": [2., 3., 4.]}
+    assert isinstance(recipe.build({"obs": data}), type(plot))
+    assert len(recipe.placements({"badge": badge})) == 1
+    with pytest.raises(DataError):
+        recipe.composition({"obs": data})
+    composed = recipe.composition({"obs": data, "badge": badge}).compose()
+    assert composed.layout_report() is not None
+
+
+def test_chained_composition_recipe_and_standalone_placements(tmp_path):
+    from lichtung_plot.composition import CompositionPlan, ImageAsset, Placement
+
+    def asset(w, h, color):
+        return ImageAsset.from_svg_bytes(
+            f"<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}'>"
+            f"<rect width='{w}' height='{h}' fill='{color}'/></svg>".encode()
+        )
+
+    base, red, green = asset(100, 60, "white"), asset(20, 10, "red"), asset(8, 8, "green")
+    first = Placement(red, at=(-10, 0))
+    second = Placement(red, box=(-20, -10, 20, 10))
+    third = Placement(green, at=(0, 0))
+    original = CompositionPlan(base, [first]).then([second], expand_canvas=True).then([third])
+    path = tmp_path / "chain.toml"
+    original.recipe(path)
+    supplied = {"base_asset": base, "step_0_placement_0_asset": red,
+                "step_1_placement_0_asset": red, "step_2_placement_0_asset": green}
+    rebuilt = Recipe.read(path).build(supplied).compose()
+    assert rebuilt.base_origin_in_output == (20., 10.)
+    assert (rebuilt.width, rebuilt.height) == (120., 70.)
+    assert rebuilt.encode("png") == original.compose().encode("png")
+    with pytest.raises(DataError):
+        Recipe.read(path).placements(supplied)
+    standalone = first.recipe(tmp_path / "item.toml")
+    items = standalone.placements({"placement_0_asset": red})
+    assert base.compose(items).encode("svg") == base.compose([first]).encode("svg")
+
+
+def test_composition_plan_retains_actual_callbacks_for_compose_but_rejects_program_recipes():
+    import gc
+    import weakref
+    import lichtung_plot as lp
+    from lichtung_plot.composition import CompositionPlan, ImageAsset, Placement
+
+    class Formatter:
+        def __init__(self):
+            self.calls = 0
+
+        def __call__(self, context):
+            self.calls += 1
+            return context.format_builtin()
+
+    callback = Formatter()
+    reference = weakref.ref(callback)
+    plot = lp.line(x=[1., 2., 3.], y=[2., 4., 3.]).x_tick_format(lp.NumericFormat.value_function(callback))
+    mark = ImageAsset.from_svg_bytes(
+        b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='10' height='10'/></svg>"
+    )
+    plan = CompositionPlan(plot, [Placement(mark, at=(0, 0))]).then(
+        [Placement(mark, at=(-20, -10))], expand_canvas=True
+    )
+    assert callback.calls == 0
+    with pytest.raises(DataError):
+        plan.get_recipe()
+    assert callback.calls == 0
+    plot.render()
+    expected = callback.calls
+    callback.calls = 0
+    del plot, callback
+    gc.collect()
+    assert reference() is not None
+    result = plan.compose()
+    assert reference().calls == expected
+    result.encode("png", scale=1)
+    assert reference().calls == expected
+    del plan
+    gc.collect()
+    assert reference() is None

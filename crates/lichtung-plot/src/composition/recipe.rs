@@ -19,6 +19,8 @@ use super::{
     fixed::FixedSource, placement::Source, CompositionSource, FixedPanel, ImageRendering,
     ObjectFit, ObjectPosition, PanelImage,
 };
+mod plan;
+pub(crate) use plan::{build_plan, BaseBlueprint, StepBlueprint};
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &["plot", "text", "asset", "frozen", "native", "canvas"];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
@@ -379,10 +381,18 @@ pub(crate) fn read_placement(
         (Some(at), None, None) => Target::At(PlacePoint::decode(at, None)?),
         (None, Some(target), None) => Target::Box(BoxTarget::decode(target, None)?),
         (None, None, Some(slot)) => {
-            let [row, column]: [usize; 2] = Vec::<usize>::decode(slot, None)?
-                .try_into()
-                .map_err(|_| invalid("slot requires a row and column"))?;
-            Target::Box(crate::layout::RectRef::slot(row, column).into())
+            let reference = if slot.is_array() {
+                let [row, column]: [usize; 2] = Vec::<usize>::decode(slot, None)?
+                    .try_into()
+                    .map_err(|_| invalid("slot requires a row and column"))?;
+                crate::layout::RectRef::slot(row, column)
+            } else {
+                crate::layout::RectRef::decode(slot, None)?
+            };
+            if reference.reservation_anchor().is_none() {
+                return Err(invalid("slot placement requires a reserved-grid RectRef"));
+            }
+            Target::Box(reference.into())
         }
         _ => {
             return Err(invalid(format!(
@@ -428,9 +438,9 @@ pub(crate) fn read_placement(
     Ok(options)
 }
 
-impl Placement {
+impl CompositionSource {
     pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
-        match &self.source.0 {
+        match &self.0 {
             Source::Plot(plot) => {
                 let mut plot = (**plot).clone();
                 if let Some(theme) = parent {
@@ -447,6 +457,12 @@ impl Placement {
             }
             _ => Ok(()),
         }
+    }
+}
+
+impl Placement {
+    pub(crate) fn check_recipe_science(&self, parent: Option<&crate::Theme>) -> Result<()> {
+        self.source.check_recipe_science(parent)
     }
 
     pub(crate) fn capture_recipe(&self, context: &mut Capture, path: &str) -> Result<Value> {

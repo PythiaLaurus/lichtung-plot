@@ -881,3 +881,33 @@ preparation are checked before installation. Failure cannot install partial
 visual edits, and a successful Python edit returns the original owner while
 retiring its replaced callback roots. Data adapter lookup context remains
 available for subsequent input edits.
+
+### Composition Declarations
+
+A `CompositionPlan` owns a snapshot of the actual native or fixed base and
+its ordered `Placement` operations. Construction and recipe extraction
+do not prepare layout. Each composed step retains its viewport policy
+and uses the same frozen composition operation as a receiver's `compose`;
+later steps retain the first base's coordinate frame and earlier clips.
+Applications may compose captured native callbacks normally, but an
+effective program cannot be exported as a portable declaration.
+
+Independent plan recipes distinguish the explicit base from its placement
+list. A mixed document may select its own native Plot or Canvas as the
+base (`base.native = true`), or declare a different native, image or frozen
+source. `build` still constructs the editable native root. An independent
+composition restores its actual `RecipeDocument::Composition` through
+`build_document`; `composition` explicitly restores that portion of a mixed
+document. A standalone Placement can likewise be extracted or written.
+The placement-list accessor needs only the list's own bindings and no
+base input. Multi-step plans keep separate ordered placement lists and
+expansion policies rather than flattening their clipping semantics.
+
+All parts undergo structural declaration validation. Full checking
+consumes actual declared native and composition dependencies together
+without proving measured boundary locations or producing a render.
+Building a native root, taking placements alone, or restoring a selected
+composition adopts only that part's dependencies. An unrelated missing
+file or unresolved data key cannot become an input to the selected base.
+Local asset paths in bases, nested Canvas content and ordered steps retain
+their declared path bases on writing to another directory.

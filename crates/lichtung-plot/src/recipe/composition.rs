@@ -1,0 +1,199 @@
+//! The distinct dependency closures of an independent composition and a placement list.
+
+use crate::{
+    composition::{
+        recipe::{build_plan, BaseBlueprint, StepBlueprint},
+        CompositionPlan, CompositionSource, Placement,
+    },
+    operation::{self, OperationOptions},
+    Result,
+};
+
+use super::{
+    codec::invalid,
+    declaration::BindingRequirement,
+    document::{native_root, FigureBlueprint},
+    resolve::{Registry, Resolver},
+    BindingArguments, Bindings, Recipe,
+};
+
+/// A rebuilt document that owns more than the ordinary single native figure.
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum RecipeDocument {
+    /// An independent, repeatable composition declaration.
+    Composition(CompositionPlan),
+}
+
+impl Recipe {
+    /// Restore the independent document using its declared default sources.
+    pub fn build_document(&self) -> Result<RecipeDocument> {
+        self.build_document_with(&Bindings::new())
+    }
+
+    /// Restore an independent document, including a mixed document's
+    /// explicitly selected composition base and placement steps.
+    pub fn build_document_with<M>(
+        &self,
+        bindings: impl BindingArguments<M>,
+    ) -> Result<RecipeDocument> {
+        self.build_document_with_operation(bindings, &OperationOptions::default())
+    }
+
+    /// Restore the independent document under one cancellable operation.
+    pub fn build_document_with_operation<M>(
+        &self,
+        bindings: impl BindingArguments<M>,
+        options: &OperationOptions,
+    ) -> Result<RecipeDocument> {
+        self.composition_with_operation(bindings, options)
+            .map(RecipeDocument::Composition)
+    }
+
+    /// Restore the composition declaration using its default sources.
+    pub fn composition(&self) -> Result<CompositionPlan> {
+        self.composition_with(&Bindings::new())
+    }
+
+    /// Restore the actual base and ordered placements with explicit inputs.
+    pub fn composition_with<M>(
+        &self,
+        bindings: impl BindingArguments<M>,
+    ) -> Result<CompositionPlan> {
+        self.composition_with_operation(bindings, &OperationOptions::default())
+    }
+
+    /// Restore the composition's own dependency closure under one operation.
+    pub fn composition_with_operation<M>(
+        &self,
+        bindings: impl BindingArguments<M>,
+        options: &OperationOptions,
+    ) -> Result<CompositionPlan> {
+        operation::run(options, || {
+            bindings.with_bindings(|bindings| self.composition_inner(bindings))
+        })
+    }
+
+    pub(crate) fn composition_inner(&self, bindings: &Bindings<'_>) -> Result<CompositionPlan> {
+        let fields = self.document.as_table();
+        let registry = Registry::read(fields.get("bindings"))?;
+        registry.validate_in_memory(bindings)?;
+        let mut requirements = Vec::new();
+        let base = BaseBlueprint::read(
+            fields,
+            native_root(fields),
+            registry.default.as_deref(),
+            &mut requirements,
+        )?
+        .ok_or_else(|| invalid("recipe has no declared composition base"))?;
+        let steps = StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
+        let root = if matches!(base, BaseBlueprint::NativeRoot) {
+            FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?
+        } else {
+            None
+        };
+        let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+        resolver.reserve_tokens(&requirements)?;
+        let root = root
+            .map(|root| root.build(&mut resolver))
+            .transpose()?
+            .as_ref()
+            .map(CompositionSource::try_from)
+            .transpose()?;
+        let base = base.build(root, &mut resolver)?;
+        build_plan(base, steps, &mut resolver)
+    }
+
+    /// Restore a single ordered placement list without adopting any base input.
+    pub fn placements(&self) -> Result<Vec<Placement>> {
+        self.placements_with(&Bindings::new())
+    }
+
+    /// Restore a placement list with explicit input replacements.
+    pub fn placements_with<M>(&self, bindings: impl BindingArguments<M>) -> Result<Vec<Placement>> {
+        self.placements_with_operation(bindings, &OperationOptions::default())
+    }
+
+    /// Restore only the placement list's dependencies under one operation.
+    pub fn placements_with_operation<M>(
+        &self,
+        bindings: impl BindingArguments<M>,
+        options: &OperationOptions,
+    ) -> Result<Vec<Placement>> {
+        operation::run(options, || {
+            bindings.with_bindings(|bindings| {
+                let fields = self.document.as_table();
+                if !fields.contains_key("placements")
+                    && fields
+                        .get("composition")
+                        .is_none_or(|item| item.get("steps").is_none())
+                {
+                    return Err(invalid("recipe has no ordered placement list"));
+                }
+                let registry = Registry::read(fields.get("bindings"))?;
+                registry.validate_in_memory(bindings)?;
+                let mut requirements = Vec::new();
+                let mut steps =
+                    StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
+                if steps.len() != 1 {
+                    return Err(invalid(
+                        "a chained composition has separate placement steps; use composition()",
+                    ));
+                }
+                let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
+                resolver.reserve_tokens(&requirements)?;
+                steps.remove(0).placements(&mut resolver)
+            })
+        })
+    }
+
+    /// Identify a standalone composition for a dynamic-language binding.
+    #[doc(hidden)]
+    pub fn is_composition_document(&self) -> bool {
+        self.document.get("base").is_some()
+            && self.document.get("plot").is_none()
+            && self.document.get("canvas").is_none()
+    }
+}
+
+pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result<()> {
+    let fields = recipe.document.as_table();
+    let registry = Registry::read(fields.get("bindings"))?;
+    registry.validate_in_memory(bindings)?;
+    let mut requirements = Vec::<BindingRequirement>::new();
+    let figure = FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
+    let base = BaseBlueprint::read(
+        fields,
+        native_root(fields),
+        registry.default.as_deref(),
+        &mut requirements,
+    )?;
+    let steps = StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
+    let mut resolver = Resolver::new(&registry, bindings, &recipe.base)?;
+    resolver.reserve_tokens(&requirements)?;
+    let figure = figure
+        .map(|figure| figure.build(&mut resolver))
+        .transpose()?;
+    if matches!(base, Some(BaseBlueprint::NativeRoot)) {
+        let root = figure
+            .as_ref()
+            .map(CompositionSource::try_from)
+            .transpose()?;
+        let base = base
+            .expect("selected native root")
+            .build(root, &mut resolver)?;
+        return build_plan(base, steps, &mut resolver)?.check_recipe_science();
+    }
+    if let Some(figure) = &figure {
+        figure.check_science()?;
+    }
+    if let Some(base) = base {
+        let base = base.build(None, &mut resolver)?;
+        build_plan(base, steps, &mut resolver)?.check_recipe_science()
+    } else {
+        for step in steps {
+            step.check(&mut resolver)?;
+        }
+        Ok(())
+    }
+}

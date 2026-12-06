@@ -5,6 +5,7 @@ mod bindings;
 pub(crate) mod capture;
 pub(crate) mod codec;
 pub(crate) mod collection;
+mod composition;
 pub(crate) mod declaration;
 mod document;
 pub(crate) mod figure;
@@ -23,6 +24,7 @@ pub use crate::data::BindingSelector;
 pub use bindings::{
     BindingArguments, BindingColumnType, BindingField, BindingInput, BindingObject, Bindings,
 };
+pub use composition::RecipeDocument;
 pub use declaration::{BindingRequirement, BindingValueType};
 pub use figure::RecipeFigure;
 pub use source::{BindingSource, BindingSourceInput};
