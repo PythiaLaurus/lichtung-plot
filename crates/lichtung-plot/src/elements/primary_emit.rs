@@ -295,6 +295,13 @@ impl std::fmt::Debug for PrimaryRenderContext {
     }
 }
 
+type MemberOpsKey = (
+    ElementRole,
+    Option<ElementSide>,
+    PanelPath,
+    crate::elements::ElementSelection,
+);
+
 /// Wrapping [`Backend`] used during `PlotRenderResult::draw_body`.
 pub(crate) struct PrimaryOverrideBackend<'a> {
     inner: &'a mut dyn Backend,
@@ -308,6 +315,7 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     clip_stack: Vec<PixelRect>,
     primary_root_ops: Vec<DrawOp>,
     child_ops: HashMap<(ElementRole, Option<ElementSide>, PanelPath), Vec<DrawOp>>,
+    member_ops: HashMap<MemberOpsKey, Vec<DrawOp>>,
     aux_ops: HashMap<(LayerSlot, InstanceId), Vec<DrawOp>>,
     pending_picks: Vec<(PanelPath, PickedElement, Vec<PickHitShape>)>,
     domain_clip_d: Option<String>,
@@ -340,6 +348,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             clip_stack: Vec::new(),
             primary_root_ops: Vec::new(),
             child_ops: HashMap::new(),
+            member_ops: HashMap::new(),
             aux_ops: HashMap::new(),
             pending_picks: Vec::new(),
             domain_clip_d: None,
@@ -415,6 +424,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     reference: root_ref,
                     name: None,
                     panel: self.ctx.panel_path.clone(),
+                    axis: None,
+                    element_path: Vec::new(),
                     ops: self.primary_root_ops,
                     ink_bounds: ink,
                     source_root_height: root_h,
@@ -445,6 +456,41 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     reference: child_ref,
                     name: None,
                     panel,
+                    axis: None,
+                    element_path: Vec::new(),
+                    ops,
+                    ink_bounds: ink,
+                    source_root_height: root_h,
+                    blocked_by_group: None,
+                });
+            }
+            for ((role, side, panel, selection), ops) in self.member_ops {
+                if ops.is_empty() {
+                    continue;
+                }
+                let Some(cid) = self.source.payload.primary_child_ids.get(role, side, 0) else {
+                    continue;
+                };
+                let member_ref = ElementRef::child(
+                    &self.ctx.root_id,
+                    &self.ctx.placement_id,
+                    &self.ctx.placement_id,
+                    cid,
+                    LayerSlot::Primary,
+                    role,
+                    side,
+                    &panel,
+                    &self.ctx.declaring_panel,
+                    Some(obs_rev.clone()),
+                )
+                .with_selection(selection);
+                let ink = compute_clipped_ink_bounds(&ops, &[], root_h);
+                guard.push(DrawnEntry {
+                    reference: member_ref,
+                    name: None,
+                    panel,
+                    axis: None,
+                    element_path: Vec::new(),
                     ops,
                     ink_bounds: ink,
                     source_root_height: root_h,
@@ -469,6 +515,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     reference: aux_ref,
                     name: None,
                     panel: self.ctx.panel_path.clone(),
+                    axis: None,
+                    element_path: Vec::new(),
                     ops,
                     ink_bounds: ink,
                     source_root_height: root_h,
@@ -655,6 +703,58 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .panel_override
             .unwrap_or_else(|| self.ctx.panel_path.clone());
         push_with_clip(&mut self.primary_root_ops, op.clone());
+        if let Some(row_slot) = tag.row_slot {
+            push_with_clip(
+                self.member_ops
+                    .entry((
+                        tag.role,
+                        tag.side,
+                        panel.clone(),
+                        crate::elements::ElementSelection::RowSlot(row_slot),
+                    ))
+                    .or_default(),
+                op.clone(),
+            );
+        }
+        if let Some(row_id) = tag.row_id {
+            push_with_clip(
+                self.member_ops
+                    .entry((
+                        tag.role,
+                        tag.side,
+                        panel.clone(),
+                        crate::elements::ElementSelection::RowId(row_id),
+                    ))
+                    .or_default(),
+                op.clone(),
+            );
+        }
+        if let Some(group_key) = tag.group_key {
+            push_with_clip(
+                self.member_ops
+                    .entry((
+                        tag.role,
+                        tag.side,
+                        panel.clone(),
+                        crate::elements::ElementSelection::Group(group_key),
+                    ))
+                    .or_default(),
+                op.clone(),
+            );
+        }
+        if let Some(member_key) = tag.member_key {
+            push_with_clip(
+                self.member_ops
+                    .entry((
+                        tag.role,
+                        tag.side,
+                        panel.clone(),
+                        crate::elements::ElementSelection::Member(member_key),
+                    ))
+                    .or_default(),
+                op.clone(),
+            );
+        }
         push_with_clip(
             self.child_ops
                 .entry((tag.role, tag.side, panel))

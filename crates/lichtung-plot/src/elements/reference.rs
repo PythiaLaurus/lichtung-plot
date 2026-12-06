@@ -233,6 +233,14 @@ impl ElementRef {
         next
     }
 
+    /// Narrow this reference with a pre-built [`ElementSelection`].
+    #[must_use]
+    pub(crate) fn with_selection(&self, selection: ElementSelection) -> Self {
+        let mut next = self.clone();
+        next.selection = Some(Box::new(selection));
+        next
+    }
+
     /// The underlying declaration without local panel occurrence or member selection restriction.
     #[must_use]
     pub fn declaration(&self) -> Self {

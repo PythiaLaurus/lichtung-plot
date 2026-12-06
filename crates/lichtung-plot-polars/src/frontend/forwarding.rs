@@ -243,8 +243,129 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
 
     /// Forward native `scale_groups` inspection.
     #[must_use]
-    pub fn scale_groups(&self) -> Vec<lichtung_plot::scales::ScaleGroup> {
-        self.plot.scale_groups().to_vec()
+    pub fn scale_groups(&self) -> &[lichtung_plot::scales::ScaleGroup] {
+        self.plot.scale_groups()
+    }
+
+    /// Forward native `get_scale` resolved domain inspection.
+    #[must_use]
+    pub fn get_scale(&self, reference: &lichtung_plot::scales::ScaleRef) -> Option<(f64, f64)> {
+        self.plot.get_scale(reference)
+    }
+
+    /// Forward native `unproject_coordinates` inverse transform inspection.
+    pub fn unproject_coordinates(
+        &self,
+        plane_xy: [f64; 2],
+    ) -> crate::Result<lichtung_plot::coordinates::Inverse2D> {
+        self.plot.unproject_coordinates(plane_xy)
+    }
+
+    /// Forward native `get_aspect` inspection.
+    #[must_use]
+    pub fn get_aspect(&self) -> lichtung_plot::coordinates::Aspect {
+        self.plot.get_aspect()
+    }
+
+    /// Forward native `secondary_axes` inspection.
+    #[must_use]
+    pub fn secondary_axes(
+        &self,
+    ) -> Vec<(
+        lichtung_plot::coordinates::AxisRef,
+        &lichtung_plot::coordinates::SecondaryAxis,
+    )> {
+        self.plot.secondary_axes()
+    }
+
+    /// Forward native `get_coordinate_grids` inspection.
+    #[must_use]
+    pub fn get_coordinate_grids(&self) -> &[lichtung_plot::coordinates::CoordinateGrid] {
+        self.plot.get_coordinate_grids()
+    }
+
+    /// Forward native `get_floating_axes` inspection.
+    #[must_use]
+    pub fn get_floating_axes(&self) -> &[lichtung_plot::coordinates::FloatingAxis] {
+        self.plot.get_floating_axes()
+    }
+
+    /// Forward native `get_x_scale` inspection.
+    #[must_use]
+    pub fn get_x_scale(&self) -> &lichtung_plot::coordinates::AxisScale
+    where
+        K: kind::NumericX,
+    {
+        self.plot.get_x_scale()
+    }
+
+    /// Forward native `is_x_reversed` inspection.
+    #[must_use]
+    pub fn is_x_reversed(&self) -> bool
+    where
+        K: kind::NumericX,
+    {
+        self.plot.is_x_reversed()
+    }
+
+    /// Forward native `get_x_breaks` inspection.
+    #[must_use]
+    pub fn get_x_breaks(&self) -> &[lichtung_plot::coordinates::AxisInterval]
+    where
+        K: kind::NumericX,
+    {
+        self.plot.get_x_breaks()
+    }
+
+    /// Forward native `get_x_minor_ticks` inspection.
+    #[must_use]
+    pub fn get_x_minor_ticks(&self) -> &lichtung_plot::coordinates::MinorTicks
+    where
+        K: kind::NumericX,
+    {
+        self.plot.get_x_minor_ticks()
+    }
+
+    /// Forward native `get_y_scale` inspection.
+    #[must_use]
+    pub fn get_y_scale(&self) -> &lichtung_plot::coordinates::AxisScale
+    where
+        K: kind::NumericY,
+    {
+        self.plot.get_y_scale()
+    }
+
+    /// Forward native `is_y_reversed` inspection.
+    #[must_use]
+    pub fn is_y_reversed(&self) -> bool
+    where
+        K: kind::NumericY,
+    {
+        self.plot.is_y_reversed()
+    }
+
+    /// Forward native `get_y_breaks` inspection.
+    #[must_use]
+    pub fn get_y_breaks(&self) -> &[lichtung_plot::coordinates::AxisInterval]
+    where
+        K: kind::NumericY,
+    {
+        self.plot.get_y_breaks()
+    }
+
+    /// Forward native `get_y_minor_ticks` inspection.
+    #[must_use]
+    pub fn get_y_minor_ticks(&self) -> &lichtung_plot::coordinates::MinorTicks
+    where
+        K: kind::NumericY,
+    {
+        self.plot.get_y_minor_ticks()
+    }
+
+    /// Forward native `captured_collection` inspection.
+    #[must_use]
+    pub fn captured_collection(&self) -> Option<crate::data::CapturedCollection<'_>> {
+        self.plot.captured_collection()
     }
 
     /// Forward native `add_with` overlay/targeting configuration (`B04` / `01a`).
@@ -296,16 +417,39 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot.get_secondary_axis_in(panel, axis)
     }
 }
+impl PlotAdapter<'static, kind::Scatter> {
+    /// Construct a scatter plot by unpacking arbitrary domain point objects into owned numeric columns.
+    pub fn scatter_points<T, F>(
+        points: impl IntoIterator<Item = T>,
+        mut unpack: F,
+    ) -> crate::Result<Self>
+    where
+        F: FnMut(T) -> crate::Result<(f64, f64)>,
+    {
+        let mut count = 0_usize;
+        let plot = crate::Plot::scatter_points(points, |item| {
+            let pair = unpack(item)?;
+            count += 1;
+            Ok(pair)
+        })?;
+        Ok(Self::bound(plot, None, Some(count), None))
+    }
+}
 impl PlotAdapter<'_, kind::Scatter> {
-    /// Forward native `point_size` configuration.
-    #[must_use]
+    /// Bind `point_size` using native [`crate::NumericValues`] or Polars Series/column inputs.
     pub fn point_size(
         mut self,
-        values: lichtung_plot::NumericValues,
+        values: impl crate::binding::NumericInput,
         scale: lichtung_plot::scales::SizeScale,
-    ) -> Self {
-        self.plot = self.plot.point_size(values, scale);
-        self
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let bound = capture.bind(values, 1, |input, source| {
+            input.bind_numeric(source, "point size")
+        })?;
+        self.aligned("point size", bound.name(), bound.len())?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.point_size(bound, scale);
+        Ok(self)
     }
 
     /// Forward native `point_size_legend` configuration.
@@ -335,17 +479,78 @@ impl PlotAdapter<'_, kind::Scatter> {
         self.plot = self.plot.point_color(channel);
         self
     }
+
+    /// Bind numeric `point_color` channel against this adapter's DataFrame or Series input.
+    pub fn point_color_numeric(
+        mut self,
+        values: impl crate::binding::NumericInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let bound = capture.bind(values, 1, |input, source| {
+            input.bind_numeric(source, "point color")
+        })?;
+        self.aligned("point color", bound.name(), bound.len())?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self
+            .plot
+            .point_color(lichtung_plot::scales::ColorChannel::numeric(bound));
+        Ok(self)
+    }
+
+    /// Bind categorical `point_color` channel against this adapter's DataFrame or Series input.
+    pub fn point_color_categorical(
+        mut self,
+        values: impl crate::binding::CategoryInput,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let bound = capture.bind(values, 1, |input, source| {
+            input.bind_category(source, "point color")
+        })?;
+        self.aligned("point color", bound.name(), bound.len())?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self
+            .plot
+            .point_color(lichtung_plot::scales::ColorChannel::categorical(bound));
+        Ok(self)
+    }
+
+    /// Bind multi-component `point_color` channel (`22a`) against adapter inputs.
+    pub fn point_color_components<I: crate::binding::NumericInput>(
+        mut self,
+        values: impl IntoIterator<Item = I>,
+        scale: lichtung_plot::scales::ComponentColorScale,
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let mut cols = Vec::new();
+        for input in values {
+            let bound = capture.bind(input, 1, |i, s| i.bind_numeric(s, "point color"))?;
+            self.aligned("point color", bound.name(), bound.len())?;
+            cols.push(bound);
+        }
+        self.bindings.source_ref = capture.reference();
+        self.plot = self
+            .plot
+            .point_color(lichtung_plot::scales::ColorChannel::components(
+                cols, scale,
+            )?);
+        Ok(self)
+    }
 }
 impl PlotAdapter<'_, kind::Line> {
-    /// Forward native `line_width` configuration.
-    #[must_use]
+    /// Bind `line_width` using native [`crate::NumericValues`] or Polars Series/column inputs.
     pub fn line_width(
         mut self,
-        values: lichtung_plot::NumericValues,
+        values: impl crate::binding::NumericInput,
         scale: lichtung_plot::scales::WidthScale,
-    ) -> Self {
-        self.plot = self.plot.line_width(values, scale);
-        self
+    ) -> std::result::Result<Self, crate::AdapterError> {
+        let capture = self.capture();
+        let bound = capture.bind(values, 1, |input, source| {
+            input.bind_numeric(source, "line width")
+        })?;
+        self.aligned("line width", bound.name(), bound.len())?;
+        self.bindings.source_ref = capture.reference();
+        self.plot = self.plot.line_width(bound, scale);
+        Ok(self)
     }
 
     /// Forward native `line_width_legend` configuration.
@@ -1028,6 +1233,79 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     ) -> crate::Result<Self> {
         self.plot = self.plot.apply_style(source)?;
         Ok(self)
+    }
+
+    /// Capture the actual native declaration with explicit operation options.
+    pub fn get_recipe_with_operation(
+        &self,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::recipe::Recipe> {
+        self.plot.get_recipe_with_operation(options)
+    }
+
+    /// Write this native declaration and return the same Recipe with explicit operation options.
+    pub fn recipe_with_operation(
+        &self,
+        path: impl AsRef<Path>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::recipe::Recipe> {
+        self.plot.recipe_with_operation(path, options)
+    }
+
+    /// Capture the selected full or visual native declaration with explicit operation options.
+    pub fn get_recipe_with_scope_and_operation(
+        &self,
+        scope: crate::recipe::PlotRecipeScope,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::recipe::Recipe> {
+        self.plot
+            .get_recipe_with_scope_and_operation(scope, options)
+    }
+
+    /// Write the selected native declaration with explicit operation options.
+    pub fn recipe_with_scope_and_operation(
+        &self,
+        path: impl AsRef<Path>,
+        scope: crate::recipe::PlotRecipeScope,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<crate::recipe::Recipe> {
+        self.plot
+            .recipe_with_scope_and_operation(path, scope, options)
+    }
+
+    /// Apply visual requests to this native plot using explicit operation options.
+    pub fn apply_style_with_operation<'a>(
+        mut self,
+        source: impl Into<crate::recipe::StyleSource<'a>>,
+        options: &crate::operation::OperationOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.apply_style_with_operation(source, options)?;
+        Ok(self)
+    }
+
+    /// Clear any explicit primary point shape override.
+    #[must_use]
+    pub fn clear_point_shape(mut self) -> Self {
+        self.plot = self.plot.clear_point_shape();
+        self
+    }
+
+    /// Inspect explicit primary point shape override, if set.
+    #[must_use]
+    pub fn get_point_shape(&self) -> Option<&crate::style::PointShape> {
+        self.plot.get_point_shape()
+    }
+
+    /// Inspect explicit primary point outline stroke override.
+    #[must_use]
+    pub fn get_point_outline_stroke(&self) -> &crate::style::StyleOverride<crate::style::Stroke> {
+        self.plot.get_point_outline_stroke()
+    }
+
+    /// Inspect ordered pass-major `PathEffect` passes on the primary layer.
+    #[must_use]
+    pub fn get_primary_path_effects(&self) -> &[crate::style::PathEffect] {
+        self.plot.get_primary_path_effects()
     }
 
     /// Attach a native element, layer, geometry, or [`crate::LayerAdapter`].

@@ -32,7 +32,7 @@ pub(crate) const CONTENT_FIELDS: &[&str] = &[
 ];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
 
-/// Schema for a stable `36a` drawn-element selector (`panel`, `slot`, `name`, `role`).
+/// Schema for a stable `36a` drawn-element selector.
 pub(crate) fn drawn_selector_schema(ctx: &mut Schema) -> serde_json::Value {
     ctx.named("DrawnSelector", |ctx| {
         serde_json::json!({
@@ -48,7 +48,18 @@ pub(crate) fn drawn_selector_schema(ctx: &mut Schema) -> serde_json::Value {
                     ]
                 },
                 "name": {"type": "string", "minLength": 1},
-                "role": {"type": "string", "minLength": 1}
+                "role": {"type": "string", "minLength": 1},
+                "side": grammar::choices(&["lower", "upper", "left", "right"]),
+                "axis": ctx.reference::<crate::coordinates::AxisRef>(),
+                "element_path": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "integer", "minimum": 0}
+                },
+                "row_id": {"type": "integer", "minimum": 0},
+                "row_slot": {"type": "integer", "minimum": 0},
+                "group": {"type": "array", "minItems": 1},
+                "member": {"type": "object"}
             }
         })
     })
@@ -349,6 +360,10 @@ impl SupplyContent {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "parses all DrawnSelector narrowing fields and validates mutual exclusion of sub-member keys"
+)]
 fn read_drawn_source(item: &Item, path: &str) -> Result<DrawnSourceBlueprint> {
     let fields = table(item, &["source", "selector"])?;
     let source = fields
@@ -360,7 +375,22 @@ fn read_drawn_source(item: &Item, path: &str) -> Result<DrawnSourceBlueprint> {
     let sel_item = fields
         .get("selector")
         .ok_or_else(|| invalid(format!("{path}.selector: missing drawn selector table")))?;
-    let sel_fields = table(sel_item, &["panel", "slot", "name", "role"])?;
+    let sel_fields = table(
+        sel_item,
+        &[
+            "panel",
+            "slot",
+            "name",
+            "role",
+            "side",
+            "axis",
+            "element_path",
+            "row_id",
+            "row_slot",
+            "group",
+            "member",
+        ],
+    )?;
     let panel = sel_fields
         .get("panel")
         .map(|p| crate::layout::PanelPath::decode(p, None))
@@ -409,15 +439,73 @@ fn read_drawn_source(item: &Item, path: &str) -> Result<DrawnSourceBlueprint> {
                 .ok_or_else(|| invalid(format!("{path}.selector.role: unknown ElementRole {s:?}")))
         })
         .transpose()?;
+    let side = sel_fields
+        .get("side")
+        .map(|s| {
+            let raw = String::decode(s, None)?;
+            crate::elements::ElementSide::from_name(&raw).ok_or_else(|| {
+                invalid(format!("{path}.selector.side: unknown ElementSide {raw:?}"))
+            })
+        })
+        .transpose()?;
+    let axis = sel_fields
+        .get("axis")
+        .map(|a| crate::coordinates::AxisRef::decode(a, None))
+        .transpose()?;
+    let element_path = if let Some(ep) = sel_fields.get("element_path") {
+        let vec = Vec::<usize>::decode(ep, None)?;
+        if vec.is_empty() {
+            return Err(invalid(format!(
+                "{path}.selector.element_path: must not be empty when supplied"
+            )));
+        }
+        vec
+    } else {
+        Vec::new()
+    };
+    let mut selection: Option<crate::elements::ElementSelection> = None;
+    let mut set_sel = |next: crate::elements::ElementSelection| -> Result<()> {
+        if selection.is_some() {
+            return Err(invalid(format!(
+                "{path}.selector: row_id, row_slot, group, and member are mutually exclusive"
+            )));
+        }
+        selection = Some(next);
+        Ok(())
+    };
+    if let Some(it) = sel_fields.get("row_id") {
+        set_sel(crate::elements::ElementSelection::RowId(usize::decode(
+            it, None,
+        )?))?;
+    }
+    if let Some(it) = sel_fields.get("row_slot") {
+        set_sel(crate::elements::ElementSelection::RowSlot(usize::decode(
+            it, None,
+        )?))?;
+    }
+    if let Some(it) = sel_fields.get("group") {
+        set_sel(crate::elements::ElementSelection::Group(
+            crate::builder::recipe::overrides::decode_group_key(it)?,
+        ))?;
+    }
+    if let Some(it) = sel_fields.get("member") {
+        set_sel(crate::elements::ElementSelection::Member(
+            crate::builder::recipe::overrides::decode_member_key(it)?,
+        ))?;
+    }
     let selector = crate::elements::DrawnSelector {
         panel,
         slot,
         name,
         role,
+        side,
+        axis,
+        element_path,
+        selection,
     };
     if !selector.is_non_empty() {
         return Err(invalid(format!(
-            "{path}.selector: requires at least one of panel, slot, name, or role"
+            "{path}.selector: requires at least one narrowing constraint"
         )));
     }
     Ok(DrawnSourceBlueprint { source, selector })
@@ -526,18 +614,7 @@ pub(crate) fn capture_content(
             )));
         }
         Source::Element(snapshot) => {
-            let has_cb = match snapshot.as_ref() {
-                crate::elements::ElementSnapshot::Element(el) => el.has_custom_callback(),
-                crate::elements::ElementSnapshot::Layer(layer) => matches!(
-                    &layer.declaration,
-                    crate::elements::LayerDeclaration::Authored(al) if al.has_custom_callback()
-                ),
-            };
-            if has_cb {
-                return Err(invalid(format!(
-                    "{path}.native: non-portable Element.custom build callback cannot be exported in a portable recipe"
-                )));
-            }
+            validate_element_snapshot_portability(snapshot, &format!("{path}.native"))?;
             fields.insert("native", context.independent("native"));
         }
     }
@@ -578,18 +655,7 @@ impl CompositionSource {
                 ));
             }
             Source::Element(snapshot) => {
-                let has_cb = match snapshot.as_ref() {
-                    crate::elements::ElementSnapshot::Element(el) => el.has_custom_callback(),
-                    crate::elements::ElementSnapshot::Layer(layer) => matches!(
-                        &layer.declaration,
-                        crate::elements::LayerDeclaration::Authored(al) if al.has_custom_callback()
-                    ),
-                };
-                if has_cb {
-                    return Err(invalid(
-                        "non-portable Element.custom build callback cannot be exported in a portable recipe",
-                    ));
-                }
+                validate_element_snapshot_portability(snapshot, "native")?;
                 return Ok(());
             }
             _ => return Ok(()),
@@ -597,6 +663,39 @@ impl CompositionSource {
         let recipe = crate::recipe::Recipe::from_capture(root, value, context)?;
         recipe.check_warnings()
     }
+}
+
+fn validate_element_snapshot_portability(
+    snapshot: &crate::elements::ElementSnapshot,
+    path: &str,
+) -> Result<()> {
+    match snapshot {
+        crate::elements::ElementSnapshot::Element(el) => {
+            if el.has_custom_callback() {
+                return Err(invalid(format!(
+                    "{path}: non-portable Element.custom build callback cannot be exported in a portable recipe"
+                )));
+            }
+        }
+        crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
+            crate::elements::LayerDeclaration::Authored(al) => {
+                if al.has_custom_callback() {
+                    return Err(invalid(format!(
+                        "{path}: non-portable custom callback or normalization in authored layer cannot be exported in a portable recipe"
+                    )));
+                }
+            }
+            crate::elements::LayerDeclaration::Primary(desc) => {
+                let mut probe = Capture::new();
+                let value = desc.capture_recipe(&mut probe, path)?;
+                let recipe = crate::recipe::Recipe::from_capture("plot", value, probe)?;
+                recipe.check_warnings()?;
+            }
+            crate::elements::LayerDeclaration::Points(_)
+            | crate::elements::LayerDeclaration::BarPoints(_) => {}
+        },
+    }
+    Ok(())
 }
 
 fn capture_fixed(

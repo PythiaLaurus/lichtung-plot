@@ -427,6 +427,31 @@ impl Composite {
     ) -> Result<Output> {
         self.output.svg_preserve_text_with_operation(path, options)
     }
+    /// Extract one frozen native vector fragment by birth identity (`ElementRef`) from this composition's base (`01a`).
+    pub fn drawn_element(
+        &self,
+        reference: &crate::elements::ElementRef,
+    ) -> Result<crate::elements::DrawnElement> {
+        self.output.drawn_element(reference)
+    }
+
+    /// Extract one frozen native vector fragment restricted to one exact source [`crate::layout::PanelPath`] (`01a`).
+    pub fn drawn_element_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+        reference: &crate::elements::ElementRef,
+    ) -> Result<crate::elements::DrawnElement> {
+        self.output.drawn_element_in(panel, reference)
+    }
+
+    /// Extract one frozen native vector fragment using a stable `36a` recipe selector.
+    pub fn select_drawn(
+        &self,
+        selector: &crate::elements::DrawnSelector,
+    ) -> Result<crate::elements::DrawnElement> {
+        self.output.select_drawn(selector)
+    }
+
     /// Publish with the chain's default PNG sampling (1× for a flat base,
     /// 300 DPI for a native base).
     pub fn png(&self, path: impl AsRef<Path>) -> Result<Output> {

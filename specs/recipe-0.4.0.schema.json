@@ -4038,6 +4038,24 @@
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
+        "axis": {
+          "$ref": "#/$defs/AxisRef"
+        },
+        "element_path": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "group": {
+          "minItems": 1,
+          "type": "array"
+        },
+        "member": {
+          "type": "object"
+        },
         "name": {
           "minLength": 1,
           "type": "string"
@@ -4048,6 +4066,22 @@
         "role": {
           "minLength": 1,
           "type": "string"
+        },
+        "row_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "row_slot": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "side": {
+          "enum": [
+            "lower",
+            "upper",
+            "left",
+            "right"
+          ]
         },
         "slot": {
           "anyOf": [

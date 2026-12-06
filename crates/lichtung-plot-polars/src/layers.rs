@@ -328,12 +328,14 @@ impl<'source> LayerAdapter<'source> {
         Ok(self)
     }
 
-    /// Bind unique aligned source-row identities.
+    /// Bind unique aligned source-row identities, retaining source capture provenance.
     pub fn source_rows(
         mut self,
         input: impl crate::binding::SourceRowsInput,
     ) -> std::result::Result<Self, AdapterError> {
-        let rows = input.bind_source_rows(self.source, "layer source_rows")?;
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let rows = cap.bind(input, 1, |i, s| i.bind_source_rows(s, "layer source_rows"))?;
+        self.source_ref = cap.reference();
         self.layer = self.layer.source_rows(rows)?;
         Ok(self)
     }
@@ -384,15 +386,15 @@ impl<'source> LayerAdapter<'source> {
     }
 
     /// Bind per-row directed arc columns using unwrapped `stop` angles (`27bk`).
-    pub fn arc_stop<C: crate::binding::AxisInput>(
+    pub fn arc_stop<CX: crate::binding::AxisInput, CY: crate::binding::AxisInput>(
         mut self,
-        center: [C; 2],
+        center: (CX, CY),
         radius: impl NumericInput,
         start: impl NumericInput,
         stop: impl NumericInput,
         unit: crate::elements::AngleUnit,
     ) -> std::result::Result<Self, AdapterError> {
-        let [cx, cy] = center;
+        let (cx, cy) = center;
         let cap = Capture::recapture(self.source, self.source_ref.as_ref());
         let cx = cap.bind(cx, 1, |i, s| i.bind_axis(s, "arc cx"))?;
         let cy = cap.bind(cy, 1, |i, s| i.bind_axis(s, "arc cy"))?;
@@ -405,15 +407,15 @@ impl<'source> LayerAdapter<'source> {
     }
 
     /// Bind per-row directed arc columns using signed unwrapped `sweep` angles (`27bk`).
-    pub fn arc_sweep<C: crate::binding::AxisInput>(
+    pub fn arc_sweep<CX: crate::binding::AxisInput, CY: crate::binding::AxisInput>(
         mut self,
-        center: [C; 2],
+        center: (CX, CY),
         radius: impl NumericInput,
         start: impl NumericInput,
         sweep: impl NumericInput,
         unit: crate::elements::AngleUnit,
     ) -> std::result::Result<Self, AdapterError> {
-        let [cx, cy] = center;
+        let (cx, cy) = center;
         let cap = Capture::recapture(self.source, self.source_ref.as_ref());
         let cx = cap.bind(cx, 1, |i, s| i.bind_axis(s, "arc cx"))?;
         let cy = cap.bind(cy, 1, |i, s| i.bind_axis(s, "arc cy"))?;
@@ -441,6 +443,193 @@ impl<'source> LayerAdapter<'source> {
     ) -> std::result::Result<Self, AdapterError> {
         self.layer = self.layer.transform(transform)?;
         Ok(self)
+    }
+
+    /// Bind horizontal target axis reference.
+    pub fn x_axis(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.x_axis(axis)?;
+        Ok(self)
+    }
+
+    /// Bind vertical target axis reference.
+    pub fn y_axis(
+        mut self,
+        axis: crate::coordinates::AxisRef,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.y_axis(axis)?;
+        Ok(self)
+    }
+
+    /// Set layer-level point color channel.
+    pub fn point_color(
+        mut self,
+        channel: crate::scales::ColorChannel,
+    ) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.point_color(channel)?;
+        Ok(self)
+    }
+
+    /// Bind layer-level numeric `point_color` channel against this adapter's DataFrame or Series input.
+    pub fn point_color_numeric(
+        mut self,
+        input: impl NumericInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer point_color"))?;
+        self.source_ref = cap.reference();
+        self.layer = self
+            .layer
+            .point_color(crate::scales::ColorChannel::numeric(vals))?;
+        Ok(self)
+    }
+
+    /// Bind layer-level categorical `point_color` channel against this adapter's DataFrame or Series input.
+    pub fn point_color_categorical(
+        mut self,
+        input: impl CategoryInput,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(input, 1, |i, s| i.bind_category(s, "layer point_color"))?;
+        self.source_ref = cap.reference();
+        self.layer = self
+            .layer
+            .point_color(crate::scales::ColorChannel::categorical(vals))?;
+        Ok(self)
+    }
+
+    /// Bind layer-level multi-component `point_color` channel (`22a`) against adapter inputs.
+    pub fn point_color_components<I: NumericInput>(
+        mut self,
+        inputs: impl IntoIterator<Item = I>,
+        scale: crate::scales::ComponentColorScale,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let mut cols = Vec::new();
+        for input in inputs {
+            cols.push(cap.bind(input, 1, |i, s| i.bind_numeric(s, "layer point_color"))?);
+        }
+        self.source_ref = cap.reference();
+        self.layer = self
+            .layer
+            .point_color(crate::scales::ColorChannel::components(cols, scale)?)?;
+        Ok(self)
+    }
+
+    /// Set layer-level point size scale using native or adapter numeric input.
+    pub fn point_size(
+        mut self,
+        values: impl NumericInput,
+        scale: crate::scales::SizeScale,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(values, 1, |i, s| i.bind_numeric(s, "layer point_size"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.point_size(vals, scale)?;
+        Ok(self)
+    }
+
+    /// Set layer-level line width scale using native or adapter numeric input.
+    pub fn line_width(
+        mut self,
+        values: impl NumericInput,
+        scale: crate::scales::WidthScale,
+    ) -> std::result::Result<Self, AdapterError> {
+        let cap = Capture::recapture(self.source, self.source_ref.as_ref());
+        let vals = cap.bind(values, 1, |i, s| i.bind_numeric(s, "layer line_width"))?;
+        self.source_ref = cap.reference();
+        self.layer = self.layer.line_width(vals, scale)?;
+        Ok(self)
+    }
+
+    /// Include or exclude this authored layer from automatic host domain bounds.
+    pub fn include_in_domain(mut self, include: bool) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.include_in_domain(include)?;
+        Ok(self)
+    }
+
+    /// Set authored layer visibility.
+    pub fn visible(mut self, visible: bool) -> std::result::Result<Self, AdapterError> {
+        self.layer = self.layer.visible(visible)?;
+        Ok(self)
+    }
+
+    /// Inspect optional authored sibling name.
+    #[must_use]
+    pub fn get_name(&self) -> Option<&str> {
+        self.layer.get_name()
+    }
+
+    /// Inspect ordered element templates when backed by an authored layer.
+    #[must_use]
+    pub fn get_elements(&self) -> Option<&[crate::Element]> {
+        self.layer.get_elements()
+    }
+
+    /// Inspect significance annotations when backed by a primary layer.
+    #[must_use]
+    pub fn get_significance(&self) -> Option<&[crate::elements::SignificanceAnnotation]> {
+        self.layer.get_significance()
+    }
+
+    /// Borrow the layer's opaque [`crate::elements::ElementRef`].
+    #[must_use]
+    pub fn reference(&self) -> &crate::elements::ElementRef {
+        self.layer.reference()
+    }
+
+    /// Inspect current layer properties.
+    #[must_use]
+    pub fn properties(&self) -> crate::elements::ElementProperties {
+        self.layer.properties()
+    }
+
+    /// List bound scientific data roles on this layer.
+    #[must_use]
+    pub fn data_roles(&self) -> Vec<crate::data::DataRoleInfo> {
+        self.layer.data_roles()
+    }
+
+    /// Read a bound data role value by selector.
+    pub fn values(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<crate::data::DataValue> {
+        self.layer.values(selector)
+    }
+
+    /// Read a bound numeric role column by selector.
+    pub fn numeric(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<NumericValues> {
+        self.layer.numeric(selector)
+    }
+
+    /// Read a bound category role column by selector.
+    pub fn category(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<CategoryValues> {
+        self.layer.category(selector)
+    }
+
+    /// Read a bound boolean role column by selector.
+    pub fn boolean(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<crate::BooleanValues> {
+        self.layer.boolean(selector)
+    }
+
+    /// Read a bound axis role column by selector.
+    pub fn axis(
+        &self,
+        selector: impl Into<crate::data::DataSelector>,
+    ) -> crate::Result<crate::data::AxisValues> {
+        self.layer.axis(selector)
     }
 }
 
@@ -567,6 +756,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "verifies normalized/component color scales alongside LayerAdapter and PlotAdapter parity"
+    )]
     fn heatmap_and_scatter_consume_normalized_and_component_color_scales() {
         use lichtung_plot::scales::{
             ColorChannel, ColorDomain, ColorExtremes, ColorLut, ColorSpace, ColorStop,
@@ -650,5 +843,84 @@ mod tests {
             .unwrap()
             .point_color(ch);
         assert!(sc.render().unwrap().width() > 0.0);
+
+        // Adapter parity checks: LayerAdapter re-export in elements, forwarded getters,
+        // PlotAdapter foreign column binding for point_size/point_color_numeric/line_width,
+        // scale_groups slice, scatter_points, and elements::pixel_data_components.
+        let p_df = polars_core::df!(
+            "x" => [1.0_f64, 2.0],
+            "y" => [3.0_f64, 4.0],
+            "w" => [5.0_f64, 8.0],
+        )
+        .unwrap();
+        let la: crate::elements::LayerAdapter<'_> = crate::elements::LayerAdapter::from_data(
+            &p_df,
+            crate::Layer::new([crate::Element::point()]),
+        )
+        .unwrap()
+        .name("pl_parity")
+        .unwrap()
+        .x("x")
+        .unwrap()
+        .y("y")
+        .unwrap()
+        .point_color_numeric("w")
+        .unwrap()
+        .point_size("w", lichtung_plot::scales::SizeScale::default())
+        .unwrap()
+        .x_axis(crate::coordinates::AxisRef::X)
+        .unwrap()
+        .y_axis(crate::coordinates::AxisRef::Y)
+        .unwrap()
+        .include_in_domain(true)
+        .unwrap()
+        .visible(true)
+        .unwrap();
+        assert_eq!(la.get_name(), Some("pl_parity"));
+        assert_eq!(la.get_elements().map(<[_]>::len), Some(1));
+        assert!(la.numeric(crate::data::DataRole::PointSize).is_ok());
+
+        let sc_df = crate::Scatter::from_data(&p_df, "x", "y")
+            .unwrap()
+            .point_size("w", lichtung_plot::scales::SizeScale::default())
+            .unwrap()
+            .point_color_numeric("w")
+            .unwrap();
+        let _: &[lichtung_plot::scales::ScaleGroup] = sc_df.scale_groups();
+        assert!(!sc_df.is_x_reversed() && !sc_df.is_y_reversed());
+        assert!(sc_df.get_point_shape().is_none());
+        let sc_pts = crate::Scatter::scatter_points([(0.0, 1.0), (2.0, 3.0)], Ok).unwrap();
+        assert!(sc_pts.render().unwrap().width() > 0.0);
+        let ln_df = crate::Line::from_data(&p_df, "x", "y")
+            .unwrap()
+            .line_width("w", lichtung_plot::scales::WidthScale::default())
+            .unwrap();
+        assert!(ln_df.render().unwrap().width() > 0.0);
+
+        let grid_df = polars_core::df!(
+            "u0" => [0.0_f64, 0.5],
+            "u1" => [1.0_f64, 0.5],
+            "v0" => [1.0_f64, 0.2],
+            "v1" => [0.0_f64, 0.8],
+        )
+        .unwrap();
+        let lut2 = ColorLut::from_opaque(
+            2,
+            2,
+            [
+                OpaqueColor::rgb(0, 0, 0),
+                OpaqueColor::rgb(255, 0, 0),
+                OpaqueColor::rgb(0, 255, 0),
+                OpaqueColor::rgb(255, 255, 0),
+            ],
+        )
+        .unwrap();
+        let px = crate::elements::pixel_data_components(
+            &grid_df,
+            [["u0", "u1"], ["v0", "v1"]],
+            ComponentColorScale::table(lut2).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(px, crate::elements::PixelData::Components { .. }));
     }
 }

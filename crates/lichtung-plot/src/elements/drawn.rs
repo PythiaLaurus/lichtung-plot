@@ -9,8 +9,11 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use crate::data::InstanceId;
-use crate::elements::{ElementRef, ElementRole, LayerSlot, Path2D};
+use crate::coordinates::AxisRef;
+use crate::data::{GroupKey, InstanceId};
+use crate::elements::{
+    ElementRef, ElementRole, ElementSelection, ElementSide, LayerSlot, MemberKey, Path2D,
+};
 use crate::font::canonical::FrozenFontRegistry;
 use crate::layout::{PanelPath, PixelRect, Projection, Rect};
 use crate::orchestrator::elements_draw::DrawOp;
@@ -19,7 +22,7 @@ use crate::render::svg_backend::SvgBackend;
 use crate::render::vector::CanonicalSvgPaint;
 use crate::{Error, Output, Result};
 
-/// A stable, process-independent selector identifying a drawn object inside a
+/// A stable, process-independent selector identifying a drawn object (or sub-member) inside a
 /// rendered native source for `36a` composition DAG recipes (`drawn = { source = ..., selector = ... }`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DrawnSelector {
@@ -31,13 +34,111 @@ pub struct DrawnSelector {
     pub name: Option<String>,
     /// Optional declared semantic role.
     pub role: Option<ElementRole>,
+    /// Optional scientific side qualifier (`lower`, `upper`, `left`, `right`).
+    pub side: Option<ElementSide>,
+    /// Optional owning axis reference (`x`, `y`, secondary, floating).
+    pub axis: Option<AxisRef>,
+    /// Optional nested zero-based child path inside an authored layer/group.
+    pub element_path: Vec<usize>,
+    /// Optional mutually exclusive sub-member selection (`row_id`, `row_slot`, `group`, `member`).
+    pub selection: Option<ElementSelection>,
 }
 
 impl DrawnSelector {
+    /// Construct an empty selector; supply at least one narrowing constraint before selecting.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Restrict to a specific target [`PanelPath`].
+    #[must_use]
+    pub fn panel(mut self, panel: PanelPath) -> Self {
+        self.panel = Some(panel);
+        self
+    }
+
+    /// Restrict to a specific owning [`LayerSlot`].
+    #[must_use]
+    pub const fn slot(mut self, slot: LayerSlot) -> Self {
+        self.slot = Some(slot);
+        self
+    }
+
+    /// Restrict to a specific sibling declaration name.
+    #[must_use]
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Restrict to a specific declared [`ElementRole`].
+    #[must_use]
+    pub const fn role(mut self, role: ElementRole) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    /// Restrict to a specific scientific [`ElementSide`].
+    #[must_use]
+    pub const fn side(mut self, side: ElementSide) -> Self {
+        self.side = Some(side);
+        self
+    }
+
+    /// Restrict to a specific owning [`AxisRef`].
+    #[must_use]
+    pub fn axis(mut self, axis: AxisRef) -> Self {
+        self.axis = Some(axis);
+        self
+    }
+
+    /// Restrict to a nested zero-based child index path inside an authored layer or group.
+    #[must_use]
+    pub fn element_path(mut self, path: impl IntoIterator<Item = usize>) -> Self {
+        self.element_path = path.into_iter().collect();
+        self
+    }
+
+    /// Narrow to one stable `SourceRows` identity (`row_id`).
+    #[must_use]
+    pub fn row_id(mut self, id: usize) -> Self {
+        self.selection = Some(ElementSelection::RowId(id));
+        self
+    }
+
+    /// Narrow to one zero-based positional row slot (`row_slot`).
+    #[must_use]
+    pub fn row_slot(mut self, slot: usize) -> Self {
+        self.selection = Some(ElementSelection::RowSlot(slot));
+        self
+    }
+
+    /// Narrow to one scientific group key (`group`).
+    #[must_use]
+    pub fn group(mut self, key: impl Into<GroupKey>) -> Self {
+        self.selection = Some(ElementSelection::Group(key.into()));
+        self
+    }
+
+    /// Narrow to one typed scientific member key (`member`).
+    #[must_use]
+    pub fn member(mut self, key: MemberKey) -> Self {
+        self.selection = Some(ElementSelection::Member(key));
+        self
+    }
+
     /// True when at least one narrowing selector field was supplied.
     #[must_use]
-    pub const fn is_non_empty(&self) -> bool {
-        self.panel.is_some() || self.slot.is_some() || self.name.is_some() || self.role.is_some()
+    pub fn is_non_empty(&self) -> bool {
+        self.panel.is_some()
+            || self.slot.is_some()
+            || self.name.is_some()
+            || self.role.is_some()
+            || self.side.is_some()
+            || self.axis.is_some()
+            || !self.element_path.is_empty()
+            || self.selection.is_some()
     }
 }
 
@@ -322,6 +423,8 @@ pub(crate) struct DrawnEntry {
     pub(crate) reference: ElementRef,
     pub(crate) name: Option<Arc<str>>,
     pub(crate) panel: PanelPath,
+    pub(crate) axis: Option<AxisRef>,
+    pub(crate) element_path: Vec<usize>,
     pub(crate) ops: Vec<DrawOp>,
     pub(crate) ink_bounds: Option<Rect>,
     pub(crate) source_root_height: f64,
@@ -450,27 +553,25 @@ impl DrawnRegistry {
     }
 
     /// Resolve a frozen [`DrawnElement`] strictly by birth identity (`ElementRef`),
+    /// supporting both declaration references and sub-member selections (`row_id`/`row_slot`/`group`/`member`),
     /// never matching by sibling name across foreign outputs.
     pub(crate) fn get(
         &self,
         reference: &ElementRef,
         panel: Option<&PanelPath>,
     ) -> Result<DrawnElement> {
-        if reference.selection().is_some() {
-            return Err(Error::Data(
-                "drawn_element requires a declaration reference without sub-member selection; call .declaration() or extract the owning layer/element".into(),
-            ));
-        }
         let target_panel = panel.or_else(|| {
             reference
                 .is_occurrence_restricted()
                 .then(|| reference.panel())
         });
+        let target_sel = reference.selection();
         let matches: Vec<&DrawnEntry> = self
             .entries
             .iter()
             .filter(|entry| {
                 entry.reference.same_declaration(reference)
+                    && entry.reference.selection() == target_sel
                     && target_panel.is_none_or(|tp| &entry.panel == tp)
             })
             .collect();
@@ -527,18 +628,20 @@ impl DrawnRegistry {
         }
     }
 
-    /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector (`panel`/`slot`/`name`/`role`).
+    /// Resolve a frozen [`DrawnElement`] by a stable `36a` recipe selector.
     pub(crate) fn select(&self, selector: &DrawnSelector) -> Result<DrawnElement> {
         if !selector.is_non_empty() {
             return Err(Error::Data(
-                "drawn selector requires at least one of panel, slot, name, or role".into(),
+                "drawn selector requires at least one narrowing constraint (panel, slot, name, role, side, axis, element_path, or sub-member selection)".into(),
             ));
         }
+        let target_sel = selector.selection.as_ref();
         let matches: Vec<&DrawnEntry> = self
             .entries
             .iter()
             .filter(|entry| {
-                selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
+                entry.reference.selection() == target_sel
+                    && selector.panel.as_ref().is_none_or(|p| &entry.panel == p)
                     && selector
                         .slot
                         .is_none_or(|s| entry.reference.layer_slot() == s)
@@ -547,6 +650,15 @@ impl DrawnRegistry {
                         .as_deref()
                         .is_none_or(|n| entry.name.as_deref() == Some(n))
                     && selector.role.is_none_or(|r| entry.reference.role() == r)
+                    && selector
+                        .side
+                        .is_none_or(|s| entry.reference.side() == Some(s))
+                    && selector
+                        .axis
+                        .as_ref()
+                        .is_none_or(|a| entry.axis.as_ref() == Some(a))
+                    && (selector.element_path.is_empty()
+                        || entry.element_path == selector.element_path)
             })
             .collect();
         match matches.as_slice() {

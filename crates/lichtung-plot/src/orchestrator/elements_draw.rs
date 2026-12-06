@@ -1256,10 +1256,11 @@ fn emit_authored_layer_captured(
     let row_mask = build_split_mask(layer, facet_cell);
     let mut custom_ordinal = 0_usize;
     let mut drawn_entries = Vec::new();
-    for element in &layer.elements {
+    for (el_idx, element) in layer.elements.iter().enumerate() {
         emit_element_captured(
             slot,
             &layer.id,
+            &[el_idx],
             element,
             layer,
             layer_scales,
@@ -1315,6 +1316,8 @@ fn emit_authored_layer_captured(
                 reference: layer_ref,
                 name: layer.name.as_deref().map(std::sync::Arc::from),
                 panel: panel_path.clone(),
+                axis: layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
+                element_path: Vec::new(),
                 ops: layer_ops,
                 ink_bounds: layer_ink,
                 source_root_height: root_h,
@@ -1328,14 +1331,30 @@ fn emit_authored_layer_captured(
     Ok(())
 }
 
+fn authored_row_group_key(layer: &AuthoredLayer, row_slot: usize) -> Option<crate::data::GroupKey> {
+    let mut keys = Vec::new();
+    if let Some(h) = &layer.hue {
+        keys.push(h.key_at(row_slot)?);
+    }
+    if let Some(g) = &layer.group {
+        keys.push(g.key_at(row_slot)?);
+    }
+    match keys.len() {
+        0 => None,
+        1 => Some(crate::data::GroupKey::single(keys.pop().expect("one key"))),
+        _ => Some(crate::data::GroupKey::tuple(keys)),
+    }
+}
+
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "recursively tracks group clips, isolated blended siblings, per-row point picks, and drawn captures"
+    reason = "emits one element node recursively while capturing per-node DrawOps, PickFrame shapes, and DrawnEntry fragments"
 )]
 fn emit_element_captured(
     slot: usize,
     parent_id: &crate::data::InstanceId,
+    el_path: &[usize],
     el: &Element,
     layer: &AuthoredLayer,
     layer_scales: Option<&AuthoredLayerScaleContext>,
@@ -1424,12 +1443,15 @@ fn emit_element_captured(
             Option<crate::layout::Rect>,
             BlendMode,
         )> = Vec::with_capacity(children.len());
-        for child in children {
+        for (child_idx, child) in children.iter().enumerate() {
+            let mut child_path = el_path.to_vec();
+            child_path.push(child_idx);
             let span_start = child_drawn.len();
             let op_start = ops.len();
             emit_element_captured(
                 slot,
                 &el.id,
+                &child_path,
                 child,
                 layer,
                 layer_scales,
@@ -1549,6 +1571,8 @@ fn emit_element_captured(
                 reference: group_ref,
                 name: group_name,
                 panel: panel_path.clone(),
+                axis: layer.y_axis.clone().or_else(|| layer.x_axis.clone()),
+                element_path: el_path.to_vec(),
                 ops: group_ops,
                 ink_bounds: group_ink,
                 source_root_height: root_h,
@@ -1604,10 +1628,14 @@ fn emit_element_captured(
                     root_h,
                 )
             };
+            let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
+            let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
             drawn_entries.push(crate::elements::drawn::DrawnEntry {
                 reference: decl_ref.clone(),
-                name: el.name.as_deref().map(std::sync::Arc::from),
+                name: el_name.clone(),
                 panel: panel_path.clone(),
+                axis: layer_axis.clone(),
+                element_path: el_path.to_vec(),
                 ops: el_ops,
                 ink_bounds: el_ink,
                 source_root_height: root_h,
@@ -1615,6 +1643,10 @@ fn emit_element_captured(
             });
             if !invisible_opacity {
                 let row_count = layer.row_count().unwrap_or(0);
+                let mut group_drawn_ops: std::collections::HashMap<
+                    crate::data::GroupKey,
+                    Vec<DrawOp>,
+                > = std::collections::HashMap::new();
                 let mut entries = Vec::new();
                 for row_idx in 0..row_count {
                     if row_mask.is_some_and(|m| !m.get(row_idx).copied().unwrap_or(false)) {
@@ -1641,12 +1673,51 @@ fn emit_element_captured(
                         in_local_symbol,
                         &mut single_ops,
                     )?;
+                    let row_id = sr.get(row_idx);
+                    if !single_ops.is_empty() && row_count <= 2048 {
+                        let wrapped =
+                            crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &single_ops);
+                        let row_ink = crate::elements::drawn::compute_clipped_ink_bounds(
+                            &single_ops,
+                            ancestor_clip_rects,
+                            root_h,
+                        );
+                        drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                            reference: decl_ref.row_slot(row_idx),
+                            name: el_name.clone(),
+                            panel: panel_path.clone(),
+                            axis: layer_axis.clone(),
+                            element_path: el_path.to_vec(),
+                            ops: wrapped.clone(),
+                            ink_bounds: row_ink,
+                            source_root_height: root_h,
+                            blocked_by_group: None,
+                        });
+                        if let Some(id) = row_id {
+                            drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                                reference: decl_ref.row_id(id),
+                                name: el_name.clone(),
+                                panel: panel_path.clone(),
+                                axis: layer_axis.clone(),
+                                element_path: el_path.to_vec(),
+                                ops: wrapped,
+                                ink_bounds: row_ink,
+                                source_root_height: root_h,
+                                blocked_by_group: None,
+                            });
+                        }
+                        if let Some(gk) = authored_row_group_key(layer, row_idx) {
+                            group_drawn_ops
+                                .entry(gk)
+                                .or_default()
+                                .extend(single_ops.iter().cloned());
+                        }
+                    }
                     let hit_shapes = extract_hit_shapes(&single_ops, inherited_clips, root_h);
                     if hit_shapes.is_empty() {
                         continue;
                     }
                     let (ink_bounds, visible_bounds) = aggregate_pick_bounds(&hit_shapes);
-                    let row_id = sr.get(row_idx);
                     let data_pos = layer
                         .x
                         .as_ref()
@@ -1685,6 +1756,25 @@ fn emit_element_captured(
                         parts: Vec::new(),
                     };
                     entries.push((picked, hit_shapes));
+                }
+                for (gk, gops) in group_drawn_ops {
+                    let wrapped = crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &gops);
+                    let g_ink = crate::elements::drawn::compute_clipped_ink_bounds(
+                        &gops,
+                        ancestor_clip_rects,
+                        root_h,
+                    );
+                    drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                        reference: decl_ref.group(gk),
+                        name: el_name.clone(),
+                        panel: panel_path.clone(),
+                        axis: layer_axis.clone(),
+                        element_path: el_path.to_vec(),
+                        ops: wrapped,
+                        ink_bounds: g_ink,
+                        source_root_height: root_h,
+                        blocked_by_group: None,
+                    });
                 }
                 if let Some(pick_arc) = &op.pick_collector {
                     if let Ok(mut guard) = pick_arc.lock() {
@@ -1739,15 +1829,112 @@ fn emit_element_captured(
                 root_h,
             )
         };
+        let layer_axis = layer.y_axis.clone().or_else(|| layer.x_axis.clone());
+        let el_name: Option<std::sync::Arc<str>> = el.name.as_deref().map(std::sync::Arc::from);
         drawn_entries.push(crate::elements::drawn::DrawnEntry {
             reference: decl_ref.clone(),
-            name: el.name.as_deref().map(std::sync::Arc::from),
+            name: el_name.clone(),
             panel: panel_path.clone(),
+            axis: layer_axis.clone(),
+            element_path: el_path.to_vec(),
             ops: el_ops,
             ink_bounds: el_ink,
             source_root_height: root_h,
             blocked_by_group: None,
         });
+        // Capture per-row sub-member drawn entries for row-backed authored point elements
+        // without requiring a full PickFrame pass.
+        if !invisible_opacity && matches!(&el.kind, ElementKind::Point { x: None, y: None }) {
+            let row_count = layer.row_count().unwrap_or(0);
+            if row_count > 0 && row_count <= 2048 {
+                let mut group_drawn_ops: std::collections::HashMap<
+                    crate::data::GroupKey,
+                    Vec<DrawOp>,
+                > = std::collections::HashMap::new();
+                for row_idx in 0..row_count {
+                    if row_mask.is_some_and(|m| !m.get(row_idx).copied().unwrap_or(false)) {
+                        continue;
+                    }
+                    let mut single_mask = vec![false; row_count];
+                    single_mask[row_idx] = true;
+                    let mut single_ops = Vec::new();
+                    let mut dummy_ord = 0_usize;
+                    emit_element(
+                        el,
+                        Some(layer),
+                        layer_scales,
+                        Some(&single_mask),
+                        inherited_tf,
+                        frame,
+                        panel_clip,
+                        theme,
+                        request,
+                        scope,
+                        facet_cell,
+                        operation,
+                        &mut dummy_ord,
+                        in_local_symbol,
+                        &mut single_ops,
+                    )?;
+                    if single_ops.is_empty() {
+                        continue;
+                    }
+                    let wrapped =
+                        crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &single_ops);
+                    let row_ink = crate::elements::drawn::compute_clipped_ink_bounds(
+                        &single_ops,
+                        ancestor_clip_rects,
+                        root_h,
+                    );
+                    drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                        reference: decl_ref.row_slot(row_idx),
+                        name: el_name.clone(),
+                        panel: panel_path.clone(),
+                        axis: layer_axis.clone(),
+                        element_path: el_path.to_vec(),
+                        ops: wrapped.clone(),
+                        ink_bounds: row_ink,
+                        source_root_height: root_h,
+                        blocked_by_group: None,
+                    });
+                    if let Some(id) = layer.source_rows.as_ref().and_then(|sr| sr.get(row_idx)) {
+                        drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                            reference: decl_ref.row_id(id),
+                            name: el_name.clone(),
+                            panel: panel_path.clone(),
+                            axis: layer_axis.clone(),
+                            element_path: el_path.to_vec(),
+                            ops: wrapped,
+                            ink_bounds: row_ink,
+                            source_root_height: root_h,
+                            blocked_by_group: None,
+                        });
+                    }
+                    if let Some(gk) = authored_row_group_key(layer, row_idx) {
+                        group_drawn_ops.entry(gk).or_default().extend(single_ops);
+                    }
+                }
+                for (gk, gops) in group_drawn_ops {
+                    let wrapped = crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &gops);
+                    let g_ink = crate::elements::drawn::compute_clipped_ink_bounds(
+                        &gops,
+                        ancestor_clip_rects,
+                        root_h,
+                    );
+                    drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                        reference: decl_ref.group(gk),
+                        name: el_name.clone(),
+                        panel: panel_path.clone(),
+                        axis: layer_axis.clone(),
+                        element_path: el_path.to_vec(),
+                        ops: wrapped,
+                        ink_bounds: g_ink,
+                        source_root_height: root_h,
+                        blocked_by_group: None,
+                    });
+                }
+            }
+        }
         if capturing_picks && !invisible_opacity {
             if let Some(op) = operation {
                 let hit_shapes = extract_hit_shapes(&ops[start..], inherited_clips, root_h);

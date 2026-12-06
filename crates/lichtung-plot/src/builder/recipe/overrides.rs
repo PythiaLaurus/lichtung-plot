@@ -2948,7 +2948,7 @@ fn encode_group_key(gk: &GroupKey) -> Result<Value> {
     Ok(Value::from(arr))
 }
 
-fn decode_group_key(item: &Item) -> Result<GroupKey> {
+pub(crate) fn decode_group_key(item: &Item) -> Result<GroupKey> {
     let keys = array_items(item)?
         .map(|it| RawKey::decode(it, None))
         .collect::<Result<Vec<_>>>()?;
@@ -3013,7 +3013,7 @@ fn encode_member_key(mk: &MemberKey) -> Result<Value> {
     Ok(Value::from(t))
 }
 
-fn decode_member_key(item: &Item) -> Result<MemberKey> {
+pub(crate) fn decode_member_key(item: &Item) -> Result<MemberKey> {
     let t = table_checked(item, |k| {
         matches!(
             k,

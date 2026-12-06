@@ -1740,3 +1740,227 @@ fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() 
         "host (#C80000) and overlay (#00C800) must each retain their own continuous_color_scale"
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies primary/authored sub-member drawn_element, DrawnSelector, Composite forwarding, and portability"
+)]
+fn drawn_selector_submember_extraction_composite_forwarding_and_portability() {
+    use lichtung_plot::composition::{CompositionSource, Placement};
+    use lichtung_plot::data::SourceRows;
+    use lichtung_plot::elements::{DrawnSelector, ElementSide};
+    use lichtung_plot::layout::Rect;
+    use lichtung_plot::scales::{ColorChannel, Normalization};
+    use lichtung_plot::CategoryValues;
+
+    // 1. Primary Scatter sub-member drawn_element(row_id / row_slot / group) + select_drawn + Composite forwarding.
+    let sc = Plot::scatter(
+        NumericValues::new("x", [1.0, 5.0, 9.0]),
+        NumericValues::new("y", [2.0, 6.0, 2.0]),
+    )
+    .hue(CategoryValues::new("g", ["A", "B", "A"]).expect("hue"))
+    .source_rows(SourceRows::new([100, 200, 300]).expect("rows"));
+    let prim = sc.element_ref(LayerSlot::Primary).expect("prim");
+    let pt_ref = sc
+        .elements(
+            ElementQuery::default()
+                .parent(prim)
+                .role(ElementRole::Point),
+        )
+        .expect("q")
+        .into_iter()
+        .next()
+        .expect("pt");
+    let out = sc.render().expect("render");
+    let all_drawn = out.drawn_element(&pt_ref).expect("whole pts");
+    let one_id = out
+        .drawn_element(&pt_ref.row_id(200))
+        .expect("row_id 200 drawn");
+    let one_slot = out
+        .drawn_element(&pt_ref.row_slot(1))
+        .expect("row_slot 1 drawn");
+    assert!(
+        !one_id.is_empty() && one_id.width() < all_drawn.width(),
+        "single row_id point width ({}) must be strictly smaller than full scatter width ({})",
+        one_id.width(),
+        all_drawn.width()
+    );
+    assert!(
+        (one_id.width() - one_slot.width()).abs() < 1e-6,
+        "row_id(200) and row_slot(1) must extract the exact same frozen point"
+    );
+    let sel_id = out
+        .select_drawn(
+            &DrawnSelector::new()
+                .slot(LayerSlot::Primary)
+                .role(ElementRole::Point)
+                .row_id(200),
+        )
+        .expect("select_drawn row_id");
+    assert!((sel_id.width() - one_id.width()).abs() < 1e-6);
+    let sel_grp = out
+        .select_drawn(
+            &DrawnSelector::new()
+                .slot(LayerSlot::Primary)
+                .role(ElementRole::Point)
+                .group("B"),
+        )
+        .expect("select_drawn group B");
+    assert!(!sel_grp.is_empty() && sel_grp.width() < all_drawn.width());
+
+    // Declaration-only selector must NOT become ambiguous because sub-member entries exist.
+    let sel_decl = out
+        .select_drawn(
+            &DrawnSelector::new()
+                .slot(LayerSlot::Primary)
+                .role(ElementRole::Point),
+        )
+        .expect("declaration selector stays unique");
+    assert!((sel_decl.width() - all_drawn.width()).abs() < 1e-6);
+
+    // Composite forwards drawn_element / drawn_element_in / select_drawn directly.
+    let comp = out
+        .compose([Placement::boxed(
+            one_id.clone(),
+            Rect::new(10.0, 10.0, 30.0, 30.0).expect("rect"),
+        )
+        .expect("place")])
+        .expect("compose");
+    assert!(!comp
+        .drawn_element(&pt_ref.row_id(200))
+        .expect("comp drawn")
+        .is_empty());
+    assert!(!comp
+        .drawn_element_in(&PanelPath::root(), &pt_ref.row_id(200))
+        .expect("comp drawn_in")
+        .is_empty());
+    assert!(!comp
+        .select_drawn(
+            &DrawnSelector::new()
+                .slot(LayerSlot::Primary)
+                .role(ElementRole::Point)
+                .row_id(200),
+        )
+        .expect("comp select_drawn")
+        .is_empty());
+
+    // 2. Boxplot side + group selector.
+    let bp = Plot::boxplot(
+        CategoryValues::new("c", ["L", "L", "L", "L", "R", "R", "R", "R"]).expect("c"),
+        NumericValues::new("v", [1.0, 2.0, 3.0, 9.0, 4.0, 5.0, 6.0, 12.0]),
+    );
+    let bp_out = bp.render().expect("bp render");
+    let upper_whisker = bp_out
+        .select_drawn(
+            &DrawnSelector::new()
+                .slot(LayerSlot::Primary)
+                .role(ElementRole::Whisker)
+                .side(ElementSide::Upper)
+                .group("L"),
+        )
+        .expect("boxplot upper whisker for L");
+    assert!(!upper_whisker.is_empty());
+
+    // 3. Authored layer per-row sub-member drawn_element (without PickFrame) + element_path.
+    let auth_layer = Layer::new([Element::point().name("dot").expect("nm")])
+        .x(NumericValues::new("x", [1.0, 8.0]))
+        .expect("x")
+        .y(NumericValues::new("y", [2.0, 7.0]))
+        .expect("y")
+        .source_rows(SourceRows::new([55, 66]).expect("sr"))
+        .expect("bind sr");
+    let auth_plot = lichtung_plot::Drawing::new()
+        .x_limits(0.0, 10.0)
+        .y_limits(0.0, 10.0)
+        .add(auth_layer)
+        .expect("add");
+    let auth_layer_ref = auth_plot
+        .element_ref(LayerSlot::Added(0))
+        .expect("layer ref");
+    let dot_ref = auth_plot
+        .elements(ElementQuery::default().parent(auth_layer_ref).name("dot"))
+        .expect("dot q")
+        .into_iter()
+        .next()
+        .expect("dot ref");
+    let auth_out = auth_plot.render().expect("auth render");
+    let dot_66 = auth_out
+        .drawn_element(&dot_ref.row_id(66))
+        .expect("authored row_id 66");
+    let dot_all = auth_out.drawn_element(&dot_ref).expect("authored all");
+    assert!(!dot_66.is_empty() && dot_66.width() < dot_all.width());
+    let dot_by_path = auth_out
+        .select_drawn(
+            &DrawnSelector::new()
+                .slot(LayerSlot::Added(0))
+                .element_path([0])
+                .row_id(66),
+        )
+        .expect("select authored by element_path + row_id");
+    assert!((dot_by_path.width() - dot_66.width()).abs() < 1e-6);
+
+    // 4. DAG recipe DrawnSelector rejects mutually exclusive row_id + row_slot.
+    let bad_dag = r#"
+[recipe]
+version = "0.4.0"
+
+[composition.sources.s]
+plot = { kind = "scatter", x = { binding = "x" }, y = { binding = "y" } }
+
+[composition]
+base = { source = "s" }
+
+[[composition.items]]
+drawn = { source = "s", selector = { slot = "primary", role = "point", row_id = 1, row_slot = 0 } }
+at = { x = 10.0, y = 10.0 }
+"#;
+    assert!(
+        read_toml(bad_dag).is_err(),
+        "DAG DrawnSelector with both row_id and row_slot must be rejected"
+    );
+
+    // 5. Authored layer with non-portable custom normalization in ComponentColorScale fails portability.
+    let custom_norm = Normalization::function(Ok, Ok);
+    let non_port_scale = lichtung_plot::scales::ComponentColorScale::table(
+        lichtung_plot::scales::ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(0, 0, 0),
+                Color::rgb(255, 0, 0),
+                Color::rgb(0, 255, 0),
+                Color::rgb(255, 255, 0),
+            ],
+        )
+        .expect("lut"),
+    )
+    .expect("tbl")
+    .table_normalizations([custom_norm, Normalization::linear()])
+    .expect("norms");
+    let np_layer = Layer::new([Element::point()])
+        .x(NumericValues::new("x", [0.0, 1.0]))
+        .expect("x")
+        .y(NumericValues::new("y", [0.0, 1.0]))
+        .expect("y")
+        .point_color(
+            ColorChannel::components(
+                [
+                    NumericValues::new("u", [0.0, 1.0]),
+                    NumericValues::new("v", [0.0, 1.0]),
+                ],
+                non_port_scale,
+            )
+            .expect("cc"),
+        )
+        .expect("pc");
+    let plan = lichtung_plot::composition::CompositionPlan::new(
+        CompositionSource::from(sc),
+        [Placement::boxed(np_layer, Rect::new(0.0, 0.0, 50.0, 50.0).expect("r")).expect("p")],
+    )
+    .expect("plan");
+    assert!(
+        plan.get_recipe().is_err(),
+        "non-portable ComponentColorScale inside Layer must fail CompositionPlan::get_recipe"
+    );
+}

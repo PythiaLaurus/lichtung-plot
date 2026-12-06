@@ -2750,7 +2750,17 @@ impl AuthoredLayer {
     }
 
     pub(crate) fn has_custom_callback(&self) -> bool {
+        let non_portable_channel = match &self.point_color {
+            Some(crate::scales::ColorChannel::Components { scale, .. }) => !scale.is_portable(),
+            _ => false,
+        };
+        let non_portable_scale = self
+            .continuous_color_scale
+            .as_ref()
+            .is_some_and(|s| !s.is_portable());
         self.elements.iter().any(Element::has_custom_callback)
+            || non_portable_channel
+            || non_portable_scale
     }
 
     pub(crate) fn row_count(&self) -> Option<usize> {

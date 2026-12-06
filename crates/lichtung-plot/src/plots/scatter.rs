@@ -53,10 +53,13 @@ struct ScatterPoint {
     alpha: ObservationAlpha,
 }
 
+type ScatterPointMeta = (usize, Option<usize>, Option<crate::data::GroupKey>);
+
 #[derive(Debug)]
 pub(crate) struct ScatterPayload {
     clip: crate::layout::PixelRect,
     pub(crate) groups: Vec<(Vec<Point2D>, PointStyle)>,
+    pub(crate) point_meta: Vec<Vec<ScatterPointMeta>>,
     pub(crate) vector_override: Option<Vec<crate::orchestrator::elements_draw::DrawOp>>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
@@ -359,6 +362,7 @@ impl PreparedScatter {
             stages.set(counts);
         });
         let mut groups = Vec::new();
+        let mut point_meta: Vec<Vec<ScatterPointMeta>> = Vec::new();
         crate::data::source::reserve_source(&mut groups, self.groups.len())?;
         let order = self.group_order(binding)?;
         let map = self.resolved_colors(binding, theme, data.source_resources())?;
@@ -775,13 +779,21 @@ impl PreparedScatter {
                         effects,
                     });
                 }
+                let row_gk = crate::elements::ops::primary_row_group_key(chart, point.row);
+                let prev_len = groups.len();
                 push_point(&mut groups, Point2D::new(x, y), resolved_style)?;
+                if groups.len() > prev_len {
+                    point_meta.push(vec![(point.row, row_id, row_gk)]);
+                } else if let Some(last) = point_meta.last_mut() {
+                    last.push((point.row, row_id, row_gk));
+                }
             }
         }
         Ok((
             ScatterPayload {
                 clip: projection.panel_box(),
                 groups,
+                point_meta,
                 vector_override: None,
                 domain_expansions: [None; 2],
             },
@@ -809,8 +821,30 @@ impl ScatterPayload {
                         crate::orchestrator::elements_draw::replay_draw_ops(ops, backend)?;
                         return Ok(());
                     }
-                    for (points, style) in &self.groups {
-                        backend.draw_scatter(points, style)?;
+                    let total_pts: usize = self.groups.iter().map(|(pts, _)| pts.len()).sum();
+                    if total_pts <= 4096 && self.point_meta.len() == self.groups.len() {
+                        for ((points, style), metas) in
+                            self.groups.iter().zip(self.point_meta.iter())
+                        {
+                            for (pt, (row_slot, row_id, group_key)) in
+                                points.iter().zip(metas.iter())
+                            {
+                                let tag = crate::elements::primary_emit::PrimaryMarkTag::role(
+                                    crate::elements::ElementRole::Point,
+                                )
+                                .with_row(*row_slot, *row_id)
+                                .with_group(group_key.clone());
+                                crate::elements::primary_emit::with_mark_tag(
+                                    backend,
+                                    &tag,
+                                    |backend| backend.draw_scatter(&[*pt], style),
+                                )?;
+                            }
+                        }
+                    } else {
+                        for (points, style) in &self.groups {
+                            backend.draw_scatter(points, style)?;
+                        }
                     }
                     Ok(())
                 },
