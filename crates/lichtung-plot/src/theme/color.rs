@@ -405,7 +405,7 @@ pub(super) fn interpolate(
             "OKLab interpolation fraction must be finite in [0,1]".into(),
         ));
     }
-    if fraction.to_bits() == 0.0_f64.to_bits() {
+    if fraction == 0.0 {
         return Ok(first);
     }
     if fraction.to_bits() == 1.0_f64.to_bits() {

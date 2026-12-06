@@ -1302,3 +1302,441 @@ fn drawing_raster_frozen_host_axes_arrows_tiles_canvas_roles_and_edits() {
         "Waterfall bar_width override must change rendered bar geometry"
     );
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Phase 3 semantic verification of color spaces (22), adaptive stops, binned/diverging guides, bilinear 22a, and overlay scales"
+)]
+fn color_spaces_adaptive_stops_binned_guides_bilinear_22a_and_scale_consumers() {
+    use lichtung_plot::elements::Overlay;
+    use lichtung_plot::scales::{
+        ColorChannel, ColorDomain, ColorExtremes, ColorLut, ColorSpace, ColorStop,
+        ComponentColorScale, ContinuousColorScale, DivergingGradient, GamutPolicy, Normalization,
+        SequentialGradient, TableSampling, TableShape,
+    };
+    use lichtung_plot::style::OpaqueColor;
+    use lichtung_plot::CategoryValues;
+
+    // 1. Negative-zero endpoints & HSLuv / HSL / HSV gamut validation.
+    let c_black = OpaqueColor::rgb(0, 0, 0);
+    let c_white = OpaqueColor::rgb(255, 255, 255);
+    assert_eq!(c_black.mix(c_white, -0.0).expect("mix -0.0"), c_black);
+    assert!(
+        OpaqueColor::from_components(ColorSpace::Hsluv, [120.0, 0.5, 1.2], GamutPolicy::Error)
+            .is_err(),
+        "HSLuv lightness > 1 must fail under GamutPolicy::Error"
+    );
+    assert!(
+        OpaqueColor::from_components(ColorSpace::Hsluv, [120.0, 0.5, -0.2], GamutPolicy::Error)
+            .is_err(),
+        "HSLuv lightness < 0 must fail under GamutPolicy::Error"
+    );
+    assert!(
+        OpaqueColor::from_components(ColorSpace::Hsl, [120.0, -0.2, 0.5], GamutPolicy::Error)
+            .is_err(),
+        "negative HSL saturation must fail"
+    );
+    assert!(
+        OpaqueColor::from_components(ColorSpace::Hsv, [120.0, -0.2, 0.5], GamutPolicy::Error)
+            .is_err(),
+        "negative HSV saturation must fail"
+    );
+
+    // 2. Single-pass 4-corner bilinear LUT interpolation avoids double RGB8 quantization error.
+    //    Corners: (0,0)=0, (1,0)=1, (0,1)=0, (1,1)=1 in red? Better: (0,0)=0, (1,0)=3, (0,1)=0, (1,1)=3
+    //    No — pick corners where 2-pass rounding diverges from exact 1-pass:
+    //    r00=0, r10=1, r01=0, r11=1 gives 0.5*0.5 -> check tx=0.5, ty=0.5 with (0, 1, 1, 0):
+    //    1-pass exact = 0.25*0 + 0.25*1 + 0.25*1 + 0.25*0 = 0.5 -> round(0.5) = 1.
+    //    With (0, 2, 2, 1): top = round(1.5)=2, bot = round(1.0)=1, avg = round(1.5)=2;
+    //    Wait: 1-pass exact = (0+2+2+1)/4 = 1.25 -> round(1.25) = 1! (2-pass gives 2!)
+    let lut_quant = ColorLut::new(
+        2,
+        2,
+        vec![
+            Color::rgb(0, 0, 0),
+            Color::rgb(2, 0, 0),
+            Color::rgb(2, 0, 0),
+            Color::rgb(1, 0, 0),
+        ],
+    )
+    .expect("lut");
+    let bilin_srgb = ComponentColorScale::table(lut_quant)
+        .expect("table")
+        .sampling(TableSampling::Bilinear)
+        .expect("sampling")
+        .space(ColorSpace::Srgb)
+        .expect("space")
+        .table_domains([
+            Some(ColorDomain::exact(0.0, 1.0).expect("d0")),
+            Some(ColorDomain::exact(0.0, 1.0).expect("d1")),
+        ])
+        .expect("domains");
+    let mid_col = bilin_srgb
+        .at(&[Some(0.5), Some(0.5)], None)
+        .expect("at mid");
+    assert_eq!(
+        mid_col.red(),
+        1,
+        "single-pass bilinear exact (0+2+2+1)/4 = 1.25 must round to 1, not double-rounded 2"
+    );
+
+    // Zero jointly valid tuples with automatic domain must return Error::Data.
+    let auto_table = ComponentColorScale::table(
+        ColorLut::new(
+            2,
+            2,
+            vec![
+                Color::rgb(0, 0, 0),
+                Color::rgb(255, 0, 0),
+                Color::rgb(0, 255, 0),
+                Color::rgb(255, 255, 0),
+            ],
+        )
+        .expect("lut"),
+    )
+    .expect("table");
+    let col_a = [Some(1.0), None];
+    let col_b = [None, Some(2.0)];
+    assert!(
+        auto_table.train_domains(&[&col_a, &col_b]).is_err(),
+        "zero jointly valid tuples must fail automatic domain training"
+    );
+
+    // 3. Exact SequentialGradient::truncated & concat preserve per-segment spaces and avoid endpoint drift.
+    let g_oklab = SequentialGradient::blend([c_black, c_white], ColorSpace::Oklab).expect("g");
+    let g_trunc = g_oklab.truncated(0.15, 0.85).expect("trunc");
+    for k in 0..=10 {
+        let t = f64::from(k) / 10.0;
+        assert_eq!(
+            g_trunc.at(t).expect("trunc at"),
+            g_oklab.at(0.15 + 0.70 * t).expect("base at"),
+            "truncated gradient must match G(lo + (hi - lo) * t) exactly at t={t}"
+        );
+    }
+    let seg_srgb =
+        SequentialGradient::blend([c_black, c_white], ColorSpace::Srgb).expect("seg srgb");
+    let seg_oklab =
+        SequentialGradient::blend([OpaqueColor::rgb(255, 0, 0), c_white], ColorSpace::Oklab)
+            .expect("seg oklab");
+    let joined =
+        SequentialGradient::concat(&[(0.0, 0.5, seg_srgb.clone()), (0.5, 1.0, seg_oklab.clone())])
+            .expect("concat");
+    assert_eq!(
+        joined.at(0.25).expect("left"),
+        seg_srgb.at(0.5).expect("srgb mid"),
+        "concat left half must preserve sRGB interpolation"
+    );
+    assert_eq!(
+        joined.at(0.5).expect("seam"),
+        OpaqueColor::rgb(255, 0, 0),
+        "concat seam must preserve half-open jump to right segment start"
+    );
+    assert_eq!(
+        joined.at(0.75).expect("right"),
+        seg_oklab.at(0.5).expect("oklab mid"),
+        "concat right half must preserve Oklab interpolation"
+    );
+
+    // 4. Oklab linear colorbar emits adaptive interior stops hitting Oklab midpoint #636363 (not sRGB #808080).
+    let bw_scale = ContinuousColorScale::sequential(
+        Some(SequentialGradient::blend([c_black, c_white], ColorSpace::Oklab).expect("bw")),
+        Some(ColorDomain::exact(0.0, 1.0).expect("dom")),
+    )
+    .expect("bw scale");
+    let hm_oklab = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B"]).expect("x"),
+        CategoryValues::new("y", ["R1", "R1"]).expect("y"),
+        NumericValues::new("v", [0.0, 1.0]),
+    )
+    .continuous_color_scale(bw_scale);
+    let hm_oklab_svg =
+        String::from_utf8(hm_oklab.encode(Format::svg()).expect("svg").to_vec()).expect("utf8");
+    let stop_count = hm_oklab_svg.matches("<stop ").count();
+    assert!(
+        stop_count >= 5 && hm_oklab_svg.contains("#636363"),
+        "Oklab black-to-white colorbar must emit adaptive interior stops including #636363 (got {stop_count} stops)"
+    );
+
+    // 5. Normalization::Binned renders discrete blocks + all boundary labels without crashing validate_linear_gradient
+    //    across Heatmap, Beeswarm, and Scatter.
+    let binned_norm = Normalization::binned([0.0, 2.0, 5.0, 10.0], false).expect("binned");
+    let binned_scale = ContinuousColorScale::sequential(None, None)
+        .expect("seq")
+        .normalization(binned_norm)
+        .expect("norm")
+        .extremes(ColorExtremes::with(
+            Some(Color::rgb(0, 0, 180)),
+            Some(Color::rgb(180, 0, 0)),
+            None,
+        ));
+    let hm_binned = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B", "C"]).expect("x"),
+        CategoryValues::new("y", ["R1", "R1", "R1"]).expect("y"),
+        NumericValues::new("v", [-1.0, 3.0, 12.0]),
+    )
+    .continuous_color_scale(binned_scale.clone());
+    let hm_binned_svg = String::from_utf8(
+        hm_binned
+            .encode(Format::svg().preserve_text(true))
+            .expect("hm binned")
+            .to_vec(),
+    )
+    .expect("utf8");
+    for boundary in [">0<", ">2<", ">5<", ">10<"] {
+        assert!(
+            hm_binned_svg.contains(boundary),
+            "binned Heatmap colorbar missing boundary label {boundary}"
+        );
+    }
+    assert!(
+        hm_binned_svg.contains("#0000B4") && hm_binned_svg.contains("#B40000"),
+        "binned Heatmap colorbar must render under (#0000B4) and over (#B40000) end caps"
+    );
+
+    let bee_binned = Plot::beeswarm_colored(
+        CategoryValues::new("g", ["G1", "G1", "G1"]).expect("g"),
+        NumericValues::new("y", [1.0, 2.0, 3.0]),
+        NumericValues::new("c", [1.0, 4.0, 9.0]),
+    )
+    .continuous_color_scale(binned_scale.clone());
+    let bee_svg = String::from_utf8(
+        bee_binned
+            .encode(Format::svg().preserve_text(true))
+            .expect("bee binned")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(bee_svg.contains(">2<") && bee_svg.contains(">5<"));
+
+    let scat_binned = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0, 3.0]),
+        NumericValues::new("y", [1.0, 2.0, 3.0]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new(
+        "c",
+        [1.0, 4.0, 9.0],
+    )))
+    .continuous_color_scale(binned_scale);
+    let scat_svg = String::from_utf8(
+        scat_binned
+            .encode(Format::svg().preserve_text(true))
+            .expect("scat binned")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(scat_svg.contains(">2<") && scat_svg.contains(">5<"));
+
+    // 6. Diverging center under TwoSlope places tick label at exact normalized midpoint (0.5),
+    //    not linear (center - lo)/(hi - lo) = 0.2.
+    let div_grad = DivergingGradient::new([
+        ColorStop::new(0.0, OpaqueColor::rgb(0, 0, 255)).expect("s0"),
+        ColorStop::new(0.5, OpaqueColor::rgb(240, 240, 240)).expect("s1"),
+        ColorStop::new(1.0, OpaqueColor::rgb(255, 0, 0)).expect("s2"),
+    ])
+    .expect("div");
+    let div_scale = ContinuousColorScale::diverging(
+        20.0,
+        Some(div_grad),
+        Some(ColorDomain::exact(0.0, 100.0).expect("dom")),
+    )
+    .expect("div scale")
+    .normalization(Normalization::two_slope(20.0).expect("ts"))
+    .expect("norm");
+    let hm_div = Plot::heatmap(
+        CategoryValues::new("x", ["A", "B", "C"]).expect("x"),
+        CategoryValues::new("y", ["R1", "R1", "R1"]).expect("y"),
+        NumericValues::new("v", [0.0, 20.0, 100.0]),
+    )
+    .continuous_color_scale(div_scale);
+    let hm_div_svg = String::from_utf8(
+        hm_div
+            .encode(Format::svg().preserve_text(true))
+            .expect("hm div")
+            .to_vec(),
+    )
+    .expect("utf8");
+    let y_of = |needle: &str| -> f64 {
+        let pos = hm_div_svg.find(needle).expect("label needle");
+        let start = hm_div_svg[..pos].rfind("<text ").expect("text tag");
+        let tag = &hm_div_svg[start..pos];
+        let y_attr = tag.find("y=\"").expect("y attr") + 3;
+        let rest = &tag[y_attr..];
+        rest[..rest.find('"').expect("q")]
+            .parse::<f64>()
+            .expect("f64 y")
+    };
+    let y0 = y_of(">0<");
+    let y20 = y_of(">20<");
+    let y100 = y_of(">100<");
+    let frac = (y20 - y0) / (y100 - y0);
+    assert!(
+        (frac - 0.5).abs() < 0.05,
+        "TwoSlope vcenter=20 on [0,100] must place guide tick near normalized 0.5; got frac={frac:.3}"
+    );
+
+    // 7. ComponentColorScale recipe roundtrip for CieLab/CieLch/DisplayP3 + Circle clip + >24 cells + strict keys.
+    for sp in [
+        ColorSpace::CieLab,
+        ColorSpace::CieLch,
+        ColorSpace::DisplayP3,
+    ] {
+        let sc = ComponentColorScale::table(
+            ColorLut::new(
+                2,
+                2,
+                vec![
+                    Color::rgb(20, 40, 60),
+                    Color::rgb(200, 40, 60),
+                    Color::rgb(20, 200, 60),
+                    Color::rgb(220, 220, 220),
+                ],
+            )
+            .expect("lut"),
+        )
+        .expect("tbl")
+        .space(sp)
+        .expect("sp")
+        .shape(TableShape::Circle)
+        .expect("circle")
+        .labels([Some(String::new()), None])
+        .expect("labels");
+        let p = Plot::scatter(
+            NumericValues::new("x", [0.0, 1.0]),
+            NumericValues::new("y", [0.0, 1.0]),
+        )
+        .point_color(
+            ColorChannel::components(
+                [
+                    NumericValues::new("u", [0.0, 1.0]),
+                    NumericValues::new("v", [0.0, 1.0]),
+                ],
+                sc.clone(),
+            )
+            .expect("comp"),
+        );
+        let recipe = p.get_recipe().expect("recipe");
+        let txt = recipe_toml(&recipe);
+        let parsed = read_toml(&txt).expect("parse component recipe");
+        let bindings = Bindings::new()
+            .bind("x", NumericValues::new("x", [0.0, 1.0]))
+            .expect("bx")
+            .bind("y", NumericValues::new("y", [0.0, 1.0]))
+            .expect("by")
+            .bind("point_color_0", NumericValues::new("u", [0.0, 1.0]))
+            .expect("bu")
+            .bind("point_color_1", NumericValues::new("v", [0.0, 1.0]))
+            .expect("bv");
+        let RecipeFigure::Scatter(rebuilt) = parsed.build_with(&bindings).expect("build") else {
+            panic!("expected scatter figure");
+        };
+        let svg =
+            String::from_utf8(rebuilt.encode(Format::svg()).expect("svg").to_vec()).expect("utf8");
+        assert!(
+            svg.contains("clipPath") && svg.contains(" A "),
+            "TableShape::Circle guide must emit circular SVG clipPath"
+        );
+        let bad_txt = txt.replace("kind = \"table\"", "kind = \"table\", mode = \"srgb_add\"");
+        assert!(
+            read_toml(&bad_txt).is_err(),
+            "table ComponentColorScale must reject combine-only key `mode`"
+        );
+    }
+
+    // TableSampling::Cells > 24 rows/cols without .min(24) truncation (26x26 = 676 cells).
+    let mut big_entries = Vec::with_capacity(26 * 26);
+    for j in 0..26_u8 {
+        for i in 0..26_u8 {
+            big_entries.push(Color::rgb(i * 9, j * 9, 120));
+        }
+    }
+    let big_scale = ComponentColorScale::table(ColorLut::new(26, 26, big_entries).expect("26x26"))
+        .expect("tbl")
+        .sampling(TableSampling::Cells)
+        .expect("cells");
+    let big_p = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .point_color(
+        ColorChannel::components(
+            [
+                NumericValues::new("u", [0.0, 1.0]),
+                NumericValues::new("v", [0.0, 1.0]),
+            ],
+            big_scale,
+        )
+        .expect("comp"),
+    );
+    let big_svg =
+        String::from_utf8(big_p.encode(Format::svg()).expect("big svg").to_vec()).expect("utf8");
+    assert!(
+        big_svg.matches("<polygon ").count() >= 676 || big_svg.matches("<path ").count() >= 676,
+        "26x26 Cells guide must emit all 676 cells without .min(24) truncation"
+    );
+
+    // 8. Overlaid layer preserves its own continuous_color_scale and surfaces PreparedRowColors errors.
+    let ov_bad_scale = ContinuousColorScale::sequential(None, None)
+        .expect("seq")
+        .normalization(Normalization::log(10.0).expect("log"))
+        .expect("log norm");
+    let ov_bad = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("c", [-5.0, 2.0])))
+    .continuous_color_scale(ov_bad_scale);
+    let host_err = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .overlay_with(ov_bad, Overlay::default())
+    .expect("overlay");
+    assert!(
+        host_err.encode(Format::svg()).is_err(),
+        "overlay with Log color scale and negative value must return Error, not silently swallow"
+    );
+
+    let ov_green_grad = SequentialGradient::blend(
+        [OpaqueColor::rgb(0, 200, 0), OpaqueColor::rgb(0, 250, 0)],
+        ColorSpace::Srgb,
+    )
+    .expect("green");
+    let ov_green = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [2.0, 3.0]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("c", [0.0, 1.0])))
+    .continuous_color_scale(
+        ContinuousColorScale::sequential(
+            Some(ov_green_grad),
+            Some(ColorDomain::exact(0.0, 1.0).expect("d")),
+        )
+        .expect("s"),
+    );
+    let host_red_grad = SequentialGradient::blend(
+        [OpaqueColor::rgb(200, 0, 0), OpaqueColor::rgb(250, 0, 0)],
+        ColorSpace::Srgb,
+    )
+    .expect("red");
+    let host_ok = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .point_color(ColorChannel::numeric(NumericValues::new("c", [0.0, 1.0])))
+    .continuous_color_scale(
+        ContinuousColorScale::sequential(
+            Some(host_red_grad),
+            Some(ColorDomain::exact(0.0, 1.0).expect("d")),
+        )
+        .expect("s"),
+    )
+    .overlay_with(ov_green, Overlay::default())
+    .expect("overlay green");
+    let dual_svg =
+        String::from_utf8(host_ok.encode(Format::svg()).expect("dual svg").to_vec()).expect("utf8");
+    assert!(
+        dual_svg.contains("#C80000") && dual_svg.contains("#00C800"),
+        "host (#C80000) and overlay (#00C800) must each retain their own continuous_color_scale"
+    );
+}

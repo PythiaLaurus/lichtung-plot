@@ -27,7 +27,7 @@ const MAX_CELLS: usize = 1_000_000;
 #[derive(Debug, PartialEq)]
 pub(crate) struct HeatmapData {
     cells: Vec<Option<f64>>,
-    fills: Vec<Option<OpaqueColor>>,
+    fills: Vec<Option<crate::Color>>,
     fill_binding: AlphaEncoding,
     fill_alphas: std::sync::Arc<Vec<Option<ObservationAlpha>>>,
     highlighted: Vec<bool>,
@@ -97,15 +97,13 @@ impl HeatmapData {
             let member = self.fill_alphas[index]
                 .expect("finite Heatmap cell retains original alpha membership");
             let base_alpha = member.value.map_or(role_alpha, |value| value.alpha);
-            let scale_alpha = self.cells[index]
-                .and_then(|v| self.color.scale.color_rgba(Some(v)).ok())
-                .map_or(1.0, |c| c.get_alpha());
-            let final_alpha = if (scale_alpha - 1.0).abs() == 0.0 {
+            let scale_alpha = fill.get_alpha();
+            let final_alpha = if member.value.is_some() || (scale_alpha - 1.0).abs() == 0.0 {
                 base_alpha
             } else {
                 (base_alpha * scale_alpha).clamp(0.0, 1.0)
             };
-            crate::Color::from(fill).with_alpha(final_alpha)
+            fill.with_alpha(final_alpha)
         })
     }
 
@@ -180,7 +178,7 @@ impl HeatmapData {
         let fills = crate::data::source::collect_source(
             self.cells
                 .iter()
-                .map(|value| value.map(|value| color.scale.color(value)).transpose()),
+                .map(|value| value.map(|v| color.scale.color_rgba(Some(v))).transpose()),
         )?;
         let colorbar_stops = color.guide_stops(&self.guide_samples()?)?;
         let colorbar_values = Some(numeric.try_copy()?);
@@ -1696,23 +1694,28 @@ pub(crate) fn prepare(
     crate::data::source::reserve_source(&mut finite, fills.len())?;
 
     finite.extend(fills.iter().flatten().copied());
-    if finite.is_empty() && selection.get_domain().is_none() {
+    let shared_domain = chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor);
+    if finite.is_empty() && selection.get_domain().is_none() && shared_domain.is_none() {
         return Err(Error::Data(
             "heatmap: color column must contain at least one finite value unless explicit color limits are set"
                 .into(),
         ));
     }
 
-    let mut domain = color_domain(&finite, &selection)?;
-    if let Some((lo, hi)) = chart.shared_channel_domain(crate::scales::ScaleChannel::FillColor) {
-        domain.minimum = lo;
-        domain.maximum = hi;
-    }
+    let domain = if let Some((lo, hi)) = shared_domain {
+        ResolvedColorDomain {
+            minimum: lo,
+            maximum: hi,
+            center: selection.get_center(),
+        }
+    } else {
+        color_domain(&finite, &selection)?
+    };
     let color = PreparedHeatmapColor::resolve(domain, selection)?;
     let resolved_fills = crate::data::source::collect_source(
         cells
             .iter()
-            .map(|value| value.map(|value| color.scale.color(value)).transpose()),
+            .map(|value| value.map(|v| color.scale.color_rgba(Some(v))).transpose()),
     )?;
 
     let has_missing = cells.iter().enumerate().any(|(index, value)| {
@@ -1788,21 +1791,24 @@ pub(crate) fn prepare(
     numeric.check_data(data)?;
     let colorbar_values =
         if materialization == crate::orchestrator::registration::ContinuousMaterialization::Local {
-            Some(crate::decorations::legend::descriptor::domain_presentation(
-                (domain.minimum, domain.maximum),
-                domain.center,
-                color_format.as_deref().map(|format| {
-                    (
-                        format,
-                        numeric,
-                        if color.selection.get_domain().is_some() {
-                            crate::formatting::NumericRangeOrigin::Explicit
-                        } else {
-                            crate::formatting::NumericRangeOrigin::Automatic
-                        },
-                    )
-                }),
-            )?)
+            Some(
+                crate::decorations::legend::descriptor::domain_presentation_for_selection(
+                    (domain.minimum, domain.maximum),
+                    domain.center,
+                    Some(&color.selection),
+                    color_format.as_deref().map(|format| {
+                        (
+                            format,
+                            numeric,
+                            if color.selection.get_domain().is_some() {
+                                crate::formatting::NumericRangeOrigin::Explicit
+                            } else {
+                                crate::formatting::NumericRangeOrigin::Automatic
+                            },
+                        )
+                    }),
+                )?,
+            )
         } else {
             None
         };

@@ -189,7 +189,7 @@ pub(crate) fn merge_continuous<'v>(
             };
             if existing.field != contributor.field
                 || existing.title.as_ref() != &contributor.title
-                || existing.selection.kind() != contributor.selection.kind()
+                || existing.selection.without_domain() != contributor.selection.without_domain()
                 || !same_stops(existing.selection.stops()?, contributor.selection.stops()?)
                 || !same_center
                 || existing.missing != contributor.missing
@@ -296,9 +296,10 @@ fn finish_shared(
     scope.push_str(existing.field.as_str());
     owner.scope = Some(scope);
     let numeric = crate::numeric::source::NumericBinding::shared(root, operation, owner)?;
-    existing.numeric = domain_presentation(
+    existing.numeric = domain_presentation_for_selection(
         existing.domain,
         existing.center,
+        Some(&existing.selection),
         existing.format.as_deref().map(|format| {
             (
                 format,
@@ -326,31 +327,72 @@ pub(crate) fn same_value(left: f64, right: f64) -> bool {
     left.total_cmp(&right).is_eq() || (left.abs().to_bits() == 0 && right.abs().to_bits() == 0)
 }
 
-pub(crate) fn domain_presentation(
+pub(crate) fn domain_tick_values_and_fractions(
     domain: (f64, f64),
     center: Option<f64>,
+    selection: Option<&crate::theme::ContinuousColorScale>,
+) -> Result<(Vec<f64>, Vec<f64>), Error> {
+    if let Some(sel) = selection {
+        if let crate::theme::Normalization::Binned { boundaries, .. } = sel.get_normalization() {
+            if boundaries.len() >= 2 {
+                let b0 = boundaries[0];
+                let bn = boundaries[boundaries.len() - 1];
+                let span = (bn - b0).max(f64::MIN_POSITIVE);
+                let fracs: Vec<f64> = boundaries
+                    .iter()
+                    .map(|&b| ((b - b0) / span).clamp(0.0, 1.0))
+                    .collect();
+                return Ok((boundaries.to_vec(), fracs));
+            }
+        }
+    }
+    if same_value(domain.0, domain.1) {
+        return Ok((vec![domain.0], vec![0.5]));
+    }
+    let effective_mid = center.or_else(|| {
+        selection.and_then(|sel| match sel.get_normalization() {
+            crate::theme::Normalization::TwoSlope { vcenter } => Some(*vcenter),
+            _ => None,
+        })
+    });
+    let mut vals = Vec::with_capacity(3);
+    let mut fracs = Vec::with_capacity(3);
+    vals.push(domain.0);
+    fracs.push(0.0);
+    if let Some(mid) = effective_mid.filter(|m| *m > domain.0 && *m < domain.1) {
+        let f = if let Some(sel) = selection {
+            let norm = sel.get_normalization();
+            if norm.is_linear() {
+                crate::numeric::mapping::normalized_fraction(domain, mid)?
+            } else {
+                norm.normalize_unclamped(domain, mid)?.clamp(0.0, 1.0)
+            }
+        } else {
+            crate::numeric::mapping::normalized_fraction(domain, mid)?
+        };
+        if f > 0.0 && f < 1.0 {
+            vals.push(mid);
+            fracs.push(f);
+        }
+    }
+    vals.push(domain.1);
+    fracs.push(1.0);
+    Ok((vals, fracs))
+}
+
+pub(crate) fn domain_presentation_for_selection(
+    domain: (f64, f64),
+    center: Option<f64>,
+    selection: Option<&crate::theme::ContinuousColorScale>,
     format: Option<(
         &NumericFormat,
         crate::numeric::source::NumericBinding<'_>,
         crate::formatting::NumericRangeOrigin,
     )>,
 ) -> Result<FormattedSet, Error> {
-    let mut values = [0.0_f64; 3];
-    let count = if same_value(domain.0, domain.1) {
-        values[0] = domain.0;
-        1
-    } else {
-        values[0] = domain.0;
-        let mut count = 1;
-        if let Some(center) = center.filter(|center| *center > domain.0 && *center < domain.1) {
-            values[1] = center;
-            count += 1;
-        }
-        values[count] = domain.1;
-        count + 1
-    };
+    let (values, _) = domain_tick_values_and_fractions(domain, center, selection)?;
     crate::numeric::set::guide_presentation(
-        &values[..count],
+        &values,
         format.map(|(format, binding, origin)| {
             (
                 format,

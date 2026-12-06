@@ -192,7 +192,17 @@ fn color_channel_to_descriptor(
             let (domain, explicit) = if let Some(dom) = scale.get_domain() {
                 (Some(dom.as_pair()), true)
             } else {
-                (finite_numeric_domain(values), false)
+                let finite: Vec<f64> = values.iter().flatten().filter(|v| v.is_finite()).collect();
+                let dom = if finite.is_empty() {
+                    None
+                } else {
+                    Some(
+                        scale
+                            .prepared_domain(&finite, "continuous color channel")?
+                            .as_pair(),
+                    )
+                };
+                (dom, false)
             };
             Ok(Some(ScaleDescriptor::ContinuousColor {
                 domain,
@@ -222,6 +232,22 @@ fn color_channel_to_descriptor(
             units,
         } => {
             let arity = scale.arity();
+            let joint_bounds = |idx: usize| -> Option<(f64, f64)> {
+                let n = values.first().map_or(0, crate::NumericValues::len);
+                let mut lo = f64::INFINITY;
+                let mut hi = f64::NEG_INFINITY;
+                for row in 0..n {
+                    if values
+                        .iter()
+                        .all(|col| col.get(row).flatten().is_some_and(f64::is_finite))
+                    {
+                        let v = values[idx].get(row).flatten().expect("jointly valid");
+                        lo = lo.min(v);
+                        hi = hi.max(v);
+                    }
+                }
+                (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
+            };
             if let Some(idx) = component {
                 if idx >= arity {
                     return Err(Error::Data(
@@ -234,7 +260,16 @@ fn color_channel_to_descriptor(
                 let (domain, explicit) = if let Some(dom) = scale.get_component_domain(idx) {
                     (Some(dom.as_pair()), true)
                 } else {
-                    (finite_numeric_domain(&values[idx]), false)
+                    let raw = joint_bounds(idx);
+                    let sym = match (raw, scale.get_scales().and_then(|list| list.get(idx))) {
+                        (Some((lo, hi)), Some(member)) => Some(
+                            member
+                                .prepared_domain(&[lo, hi], &format!("component[{idx}]"))?
+                                .as_pair(),
+                        ),
+                        (other, _) => other,
+                    };
+                    (sym, false)
                 };
                 let normalization = scale
                     .get_component_normalization(idx)
@@ -250,12 +285,21 @@ fn color_channel_to_descriptor(
             } else {
                 let mut domains = Vec::with_capacity(arity);
                 let mut explicits = Vec::with_capacity(arity);
-                for (idx, col) in values.iter().enumerate() {
+                for idx in 0..arity {
                     if let Some(dom) = scale.get_component_domain(idx) {
                         domains.push(Some(dom.as_pair()));
                         explicits.push(true);
                     } else {
-                        domains.push(finite_numeric_domain(col));
+                        let raw = joint_bounds(idx);
+                        let sym = match (raw, scale.get_scales().and_then(|list| list.get(idx))) {
+                            (Some((lo, hi)), Some(member)) => Some(
+                                member
+                                    .prepared_domain(&[lo, hi], &format!("component[{idx}]"))?
+                                    .as_pair(),
+                            ),
+                            (other, _) => other,
+                        };
+                        domains.push(sym);
                         explicits.push(false);
                     }
                 }

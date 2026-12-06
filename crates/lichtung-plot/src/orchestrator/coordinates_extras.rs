@@ -13,8 +13,8 @@ use crate::numeric::source::{
     format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
 };
 use crate::render::backend::{
-    with_clip, Backend, FillStyle, LineStyle, PlacedText, PlannedTextPlacement, Point2D,
-    PointStyle, TextAnchor,
+    with_clip, Backend, FillStyle, GradientStop, LineStyle, PlacedText, PlannedTextPlacement,
+    Point2D, PointStyle, TextAnchor,
 };
 use crate::render::geometry::GeometrySnapshot;
 use crate::scales::{ColorChannel, ScaleChannel};
@@ -389,6 +389,9 @@ pub(crate) fn safe_axis_reference(
     range.0
 }
 
+type StyledPolygon = (Vec<Point2D>, FillStyle);
+type ClippedGuideBatch = (String, Vec<StyledPolygon>);
+
 #[derive(Debug)]
 pub(crate) struct CoordinateExtrasSnapshot {
     panel_clip: PixelRect,
@@ -398,6 +401,8 @@ pub(crate) struct CoordinateExtrasSnapshot {
     clipped_lines: Vec<StyledPolyline>,
     unclipped_lines: Vec<StyledPolyline>,
     unclipped_polygons: Vec<(Vec<Point2D>, FillStyle)>,
+    clipped_guide_polygons: Vec<ClippedGuideBatch>,
+    unclipped_gradients: Vec<(PixelRect, Point2D, Point2D, Vec<GradientStop>)>,
     unclipped_points: Vec<(Point2D, PointStyle)>,
     texts: Vec<PlacedText>,
 }
@@ -442,6 +447,8 @@ impl CoordinateExtrasSnapshot {
             clipped_lines: Vec::new(),
             unclipped_lines: Vec::new(),
             unclipped_polygons: Vec::new(),
+            clipped_guide_polygons: Vec::new(),
+            unclipped_gradients: Vec::new(),
             unclipped_points: Vec::new(),
             texts: Vec::new(),
         };
@@ -539,6 +546,7 @@ impl CoordinateExtrasSnapshot {
                 source,
                 visible_counts[1],
                 projection,
+                root_height,
                 theme,
                 request,
                 scope,
@@ -586,6 +594,16 @@ impl CoordinateExtrasSnapshot {
             if pts.len() >= 3 {
                 geometry.polygon(pts, style, Some(root_box))?;
             }
+        }
+        for (_, polys) in &snap.clipped_guide_polygons {
+            for (pts, style) in polys {
+                if pts.len() >= 3 {
+                    geometry.polygon(pts, style, Some(root_box))?;
+                }
+            }
+        }
+        for (bounds, start, end, stops) in &snap.unclipped_gradients {
+            geometry.linear_gradient(*bounds, *start, *end, stops, Some(root_box))?;
         }
         for (pt, style) in &snap.unclipped_points {
             geometry.scatter(&[*pt], style, root_box)?;
@@ -700,6 +718,26 @@ impl CoordinateExtrasSnapshot {
             if pts.len() >= 3 {
                 backend.draw_polygon(pts, style)?;
             }
+        }
+        for (clip_d, polys) in &self.clipped_guide_polygons {
+            if polys.is_empty() {
+                continue;
+            }
+            backend.begin_path_clip(clip_d, crate::style::FillRule::NonZero)?;
+            let res: Result<()> = (|| {
+                for (pts, style) in polys {
+                    if pts.len() >= 3 {
+                        backend.draw_polygon(pts, style)?;
+                    }
+                }
+                Ok(())
+            })();
+            let end = backend.end_clip();
+            res?;
+            end?;
+        }
+        for (bounds, start, end, stops) in &self.unclipped_gradients {
+            backend.draw_linear_gradient(*bounds, *start, *end, stops)?;
         }
         for (pts, style) in &self.unclipped_lines {
             if pts.len() >= 2 {
@@ -1908,6 +1946,7 @@ fn emit_channel_guides(
     source: &PlotDescription,
     right_secondary_count: usize,
     projection: &Projection,
+    root_height: f64,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
@@ -2054,7 +2093,8 @@ fn emit_channel_guides(
 
     // 3. Scatter ColorChannel::Numeric colorbar guide.
     if let Some(ColorChannel::Numeric { values, unit }) = source.point_color_spec() {
-        let domain = resolve_scatter_color_domain(source, values);
+        let selection = source.continuous_selection_in(theme.color_scales())?;
+        let domain = resolve_scatter_color_domain(source, values, &selection)?;
         let default_title = match unit {
             Some(u) => format!("{} ({u})", values.name()),
             None => values.name().to_owned(),
@@ -2076,41 +2116,64 @@ fn emit_channel_guides(
             snap.texts.push(placed);
             cursor_y -= 14.0;
         }
-        let selection = source.continuous_selection_in(theme.color_scales())?;
         let resolved_color = crate::theme::ContinuousColors::selected(domain, &selection)?;
         let bar_h = 84.0_f64;
         let bar_w = 12.0_f64;
-        let slices = 24_usize;
-        for i in 0..slices {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "small fixed colorbar slice count"
-            )]
-            let t0 = i as f64 / slices as f64;
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "small fixed colorbar slice count"
-            )]
-            let t1 = (i + 1) as f64 / slices as f64;
-            let tm = f64::midpoint(t0, t1);
-            let data_v = resolved_color.invert_or_linear(tm)?;
-            let rgb = resolved_color.color_rgba(Some(data_v))?;
-            let sy0 = cursor_y - bar_h + t0 * bar_h;
-            let sy1 = cursor_y - bar_h + t1 * bar_h;
-            snap.unclipped_polygons.push((
-                vec![
-                    Point2D::new(base_x, sy0),
-                    Point2D::new(base_x + bar_w, sy0),
-                    Point2D::new(base_x + bar_w, sy1),
-                    Point2D::new(base_x, sy1),
-                ],
-                FillStyle::new(rgb, rgb, 0.0),
-            ));
+        let bar_bot = cursor_y - bar_h;
+        if let Some(blocks) = resolved_color.binned_blocks()? {
+            for (f0, f1, rgb) in blocks {
+                let col = Color::rgb(rgb.0, rgb.1, rgb.2);
+                let sy0 = bar_bot + f0 * bar_h;
+                let sy1 = bar_bot + f1 * bar_h;
+                snap.unclipped_polygons.push((
+                    vec![
+                        Point2D::new(base_x, sy0),
+                        Point2D::new(base_x + bar_w, sy0),
+                        Point2D::new(base_x + bar_w, sy1),
+                        Point2D::new(base_x, sy1),
+                    ],
+                    FillStyle::new(col, col, 0.0),
+                ));
+            }
+        } else if !selection.has_transparency() && (domain.1 - domain.0).abs() > 0.0 {
+            let stops = resolved_color.guide_stops(&[])?;
+            let rect = PixelRect::new(base_x, base_x + bar_w, bar_bot, cursor_y);
+            let start = Point2D::new(base_x + 0.5 * bar_w, bar_bot);
+            let end = Point2D::new(base_x + 0.5 * bar_w, cursor_y);
+            snap.unclipped_gradients.push((rect, start, end, stops));
+        } else {
+            let slices = 24_usize;
+            for i in 0..slices {
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "small fixed colorbar slice count"
+                )]
+                let t0 = i as f64 / slices as f64;
+                #[expect(
+                    clippy::cast_precision_loss,
+                    reason = "small fixed colorbar slice count"
+                )]
+                let t1 = (i + 1) as f64 / slices as f64;
+                let tm = f64::midpoint(t0, t1);
+                let data_v = resolved_color.invert_or_linear(tm)?;
+                let rgb = resolved_color.color_rgba(Some(data_v))?;
+                let sy0 = bar_bot + t0 * bar_h;
+                let sy1 = bar_bot + t1 * bar_h;
+                snap.unclipped_polygons.push((
+                    vec![
+                        Point2D::new(base_x, sy0),
+                        Point2D::new(base_x + bar_w, sy0),
+                        Point2D::new(base_x + bar_w, sy1),
+                        Point2D::new(base_x, sy1),
+                    ],
+                    FillStyle::new(rgb, rgb, 0.0),
+                ));
+            }
         }
         let extremes = selection.get_extremes();
         if let Some(under) = extremes.under {
             let cap_h = 6.0_f64;
-            let bot = cursor_y - bar_h;
+            let bot = bar_bot;
             snap.unclipped_polygons.push((
                 vec![
                     Point2D::new(base_x, bot - 1.0),
@@ -2132,8 +2195,12 @@ fn emit_channel_guides(
                 FillStyle::new(over, over, 0.0),
             ));
         }
-        let mid_v = resolved_color.invert_or_linear(0.5)?;
-        let reps = vec![domain.0, mid_v, domain.1];
+        let (reps, fracs) =
+            crate::decorations::legend::descriptor::domain_tick_values_and_fractions(
+                domain,
+                selection.get_center(),
+                Some(&selection),
+            )?;
         let labs = format_guide_values(
             binding,
             NumericRole::ContinuousColor,
@@ -2141,10 +2208,8 @@ fn emit_channel_guides(
             source.color_label_format_spec().map(std::sync::Arc::as_ref),
             &reps,
         )?;
-        for (i, label) in labs.iter().enumerate() {
-            #[expect(clippy::cast_precision_loss, reason = "3 colorbar ticks")]
-            let f = i as f64 / 2.0;
-            let ty = cursor_y - bar_h + f * bar_h;
+        for (label, f) in labs.iter().zip(fracs.iter().copied()) {
+            let ty = bar_bot + f * bar_h;
             if let Some(placed) = plan_label(
                 request,
                 theme,
@@ -2190,13 +2255,26 @@ fn emit_channel_guides(
                 }
                 cursor_y -= 14.0;
             }
+            let explicit_cat = source.categorical_color_scale_spec();
+            let palette = explicit_cat
+                .and_then(crate::theme::CategoricalColorScale::palette)
+                .map(crate::theme::QualitativePalette::colors);
+            let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
             let acc =
                 crate::theme::AccentColors::resolve(theme.marks.get_accents(), order.len().max(1))?;
             let swatch = 8.0_f64;
             let row_step = 13.0_f64;
             for (idx, label) in order.iter().enumerate() {
-                let (r, g, b) = acc.color(idx)?;
-                let col = Color::rgb(r, g, b);
+                let col = if let Some((_, c)) =
+                    mapping.and_then(|m| m.entries().find(|&(k, _)| k == label.as_str()))
+                {
+                    Color::from(c)
+                } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
+                    Color::from(seeds[idx % seeds.len()])
+                } else {
+                    let (r, g, b) = acc.color(idx)?;
+                    Color::rgb(r, g, b)
+                };
                 #[expect(
                     clippy::cast_precision_loss,
                     reason = "bounded categorical legend index"
@@ -2273,9 +2351,7 @@ fn emit_channel_guides(
         if scale.arity() == 2 {
             let is_circle = scale.get_shape() == Some(crate::scales::TableShape::Circle);
             let (nx, ny) = match (scale.get_lut(), scale.get_sampling()) {
-                (Some(lut), Some(crate::scales::TableSampling::Cells)) => {
-                    (lut.cols().min(24), lut.rows().min(24))
-                }
+                (Some(lut), Some(crate::scales::TableSampling::Cells)) => (lut.cols(), lut.rows()),
                 _ => (16, 16),
             };
             let key_size = 56.0_f64;
@@ -2295,27 +2371,40 @@ fn emit_channel_guides(
             }
             #[expect(clippy::cast_precision_loss, reason = "bounded guide grid")]
             let (nxf, nyf) = (nx as f64, ny as f64);
+            let mut circle_polys = Vec::new();
             for j in 0..ny {
                 for i in 0..nx {
                     #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let u = (i as f64 + 0.5) / nxf;
+                    let u0 = i as f64 / nxf;
                     #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let v = (j as f64 + 0.5) / nyf;
-                    if is_circle && (u - 0.5).hypot(v - 0.5) > 0.5 {
-                        continue;
+                    let u1 = (i + 1) as f64 / nxf;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let v0 = j as f64 / nyf;
+                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
+                    let v1 = (j + 1) as f64 / nyf;
+                    let mut u = f64::midpoint(u0, u1);
+                    let mut v = f64::midpoint(v0, v1);
+                    if is_circle {
+                        let nearest_u = 0.5_f64.clamp(u0, u1);
+                        let nearest_v = 0.5_f64.clamp(v0, v1);
+                        if (nearest_u - 0.5).hypot(nearest_v - 0.5) > 0.5 {
+                            continue;
+                        }
+                        let dist = (u - 0.5).hypot(v - 0.5);
+                        if dist > 0.5 {
+                            let s = 0.499_999 / dist;
+                            u = 0.5 + (u - 0.5) * s;
+                            v = 0.5 + (v - 0.5) * s;
+                        }
                     }
                     let Some(c) = resolved.sample_unit_2d(u, v)? else {
                         continue;
                     };
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let x0 = kx0 + (i as f64 / nxf) * key_size;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let x1 = kx0 + ((i + 1) as f64 / nxf) * key_size;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let y0 = ky0 + (j as f64 / nyf) * key_size;
-                    #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
-                    let y1 = ky0 + ((j + 1) as f64 / nyf) * key_size;
-                    snap.unclipped_polygons.push((
+                    let x0 = kx0 + u0 * key_size;
+                    let x1 = kx0 + u1 * key_size;
+                    let y0 = ky0 + v0 * key_size;
+                    let y1 = ky0 + v1 * key_size;
+                    let poly = (
                         vec![
                             Point2D::new(x0, y0),
                             Point2D::new(x1, y0),
@@ -2323,8 +2412,32 @@ fn emit_channel_guides(
                             Point2D::new(x0, y1),
                         ],
                         FillStyle::new(c, c, 0.0),
-                    ));
+                    );
+                    if is_circle {
+                        circle_polys.push(poly);
+                    } else {
+                        snap.unclipped_polygons.push(poly);
+                    }
                 }
+            }
+            if is_circle && !circle_polys.is_empty() {
+                let cx = kx0 + key_size * 0.5;
+                let cy_svg = root_height - (ky0 + key_size * 0.5);
+                let r = key_size * 0.5;
+                let circle_d = format!(
+                    "M {:.6} {:.6} A {:.6} {:.6} 0 1 0 {:.6} {:.6} A {:.6} {:.6} 0 1 0 {:.6} {:.6} Z",
+                    cx - r,
+                    cy_svg,
+                    r,
+                    r,
+                    cx + r,
+                    cy_svg,
+                    r,
+                    r,
+                    cx - r,
+                    cy_svg
+                );
+                snap.clipped_guide_polygons.push((circle_d, circle_polys));
             }
             let frame_style = solid_line(Color::rgb(60, 60, 60), 0.9);
             if is_circle {
@@ -2527,20 +2640,27 @@ pub(crate) fn finite_numeric_domain(values: &crate::NumericValues) -> Option<(f6
     (lo.is_finite() && hi.is_finite()).then_some((lo, hi))
 }
 
-#[must_use]
 pub(crate) fn resolve_scatter_color_domain(
     source: &PlotDescription,
     values: &crate::NumericValues,
-) -> (f64, f64) {
+    selection: &crate::theme::ContinuousColorScale,
+) -> Result<(f64, f64)> {
     if let Some(shared) = source.shared_channel_domain(ScaleChannel::PointColor) {
-        return shared;
+        return Ok(shared);
     }
-    if let Some(scale) = source.continuous_color_scale_spec() {
-        if let Some(dom) = scale.get_domain() {
-            return dom.as_pair();
-        }
+    if let Some(dom) = selection.get_domain() {
+        return Ok(dom.as_pair());
     }
-    finite_numeric_domain(values).unwrap_or((0.0, 1.0))
+    let finite: Vec<f64> = values.iter().flatten().filter(|v| v.is_finite()).collect();
+    if finite.is_empty() {
+        return Err(Error::Data(
+            "scatter point_color must contain at least one finite value unless an explicit color domain is set"
+                .into(),
+        ));
+    }
+    Ok(selection
+        .prepared_domain(&finite, "scatter point_color")?
+        .as_pair())
 }
 
 fn format_guide_values(

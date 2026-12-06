@@ -171,6 +171,110 @@ impl PyNormalization {
         self.native.is_portable()
     }
 
+    #[getter]
+    fn base(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::Log { base } | Normalization::SymLog { base, .. } => Some(*base),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn linthresh(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::SymLog { linthresh, .. } => Some(*linthresh),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn linscale(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::SymLog { linscale, .. } => Some(*linscale),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn linear_width(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::Asinh { linear_width } => Some(*linear_width),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn gamma(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::Power { gamma } => Some(*gamma),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn vcenter(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::TwoSlope { vcenter } => Some(*vcenter),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn points(&self) -> Option<Vec<(f64, f64)>> {
+        match &self.native {
+            Normalization::ControlPoints { values, positions } => Some(
+                values
+                    .iter()
+                    .copied()
+                    .zip(positions.iter().copied())
+                    .collect(),
+            ),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn start(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::Cyclic { start, .. } => Some(*start),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn period(&self) -> Option<f64> {
+        match &self.native {
+            Normalization::Cyclic { period, .. } => Some(*period),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn boundaries(&self) -> Option<Vec<f64>> {
+        match &self.native {
+            Normalization::Binned { boundaries, .. } => Some(boundaries.to_vec()),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn right_closed(&self) -> Option<bool> {
+        match &self.native {
+            Normalization::Binned { right_closed, .. } => Some(*right_closed),
+            _ => None,
+        }
+    }
+
+    #[getter]
+    fn closed(&self) -> Option<&'static str> {
+        match &self.native {
+            Normalization::Binned { right_closed, .. } => {
+                Some(if *right_closed { "right" } else { "left" })
+            }
+            _ => None,
+        }
+    }
+
     fn forward(&self, x: f64) -> PyResult<f64> {
         self.native.forward_scalar(x).map_err(native_error)
     }
@@ -249,10 +353,15 @@ fn extract_lut_cell(cell: &Bound<'_, PyAny>) -> PyResult<core::Color> {
             items.len()
         )));
     }
+    if items.iter().any(PyAnyMethods::is_instance_of::<PyBool>) {
+        return Err(PyTypeError::new_err(
+            "LUT cell channels must be numeric (int or float), not bool",
+        ));
+    }
     let all_int = items
         .iter()
         .take(3)
-        .all(|v| v.is_instance_of::<PyInt>() && !v.is_instance_of::<PyBool>());
+        .all(PyAnyMethods::is_instance_of::<PyInt>);
     let is_uint8_elem = items[0]
         .get_type()
         .name()
@@ -558,6 +667,159 @@ impl PyComponentColorScale {
     #[getter]
     fn lut_shape(&self) -> Option<(usize, usize)> {
         self.native.get_lut().map(|l| (l.rows(), l.cols()))
+    }
+
+    #[getter]
+    fn outside<'py>(&self, py: Python<'py>) -> PyResult<Option<Bound<'py, PyAny>>> {
+        match self.native.get_outside() {
+            Some(OutsidePolicy::Clamp) => Ok(Some(PyString::new(py, "clamp").into_any())),
+            Some(OutsidePolicy::Color(native)) => {
+                Ok(Some(Bound::new(py, PyColor { native })?.into_any()))
+            }
+            None | Some(_) => Ok(None),
+        }
+    }
+
+    #[getter]
+    fn domains(&self) -> Vec<Option<PyColorDomain>> {
+        (0..self.native.arity())
+            .map(|i| {
+                self.native
+                    .get_component_domain(i)
+                    .cloned()
+                    .map(|native| PyColorDomain { native })
+            })
+            .collect()
+    }
+
+    #[getter]
+    fn normalizations(&self) -> Vec<PyNormalization> {
+        (0..self.native.arity())
+            .map(|i| PyNormalization {
+                native: self
+                    .native
+                    .get_component_normalization(i)
+                    .cloned()
+                    .unwrap_or(Normalization::Linear),
+            })
+            .collect()
+    }
+
+    #[getter]
+    fn scales(&self) -> Option<Vec<PyContinuousColorScale>> {
+        self.native.get_scales().map(|items| {
+            items
+                .iter()
+                .cloned()
+                .map(|native| PyContinuousColorScale { native })
+                .collect()
+        })
+    }
+
+    #[getter]
+    fn entries(&self) -> Option<Vec<Vec<PyColor>>> {
+        let lut = self.native.get_lut()?;
+        let mut rows = Vec::with_capacity(lut.rows());
+        for j in 0..lut.rows() {
+            let mut row = Vec::with_capacity(lut.cols());
+            for i in 0..lut.cols() {
+                row.push(PyColor {
+                    native: lut.entries()[j * lut.cols() + i],
+                });
+            }
+            rows.push(row);
+        }
+        Some(rows)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors ComponentColorScale optional override parameters"
+    )]
+    #[pyo3(signature = (
+        *,
+        sampling = None,
+        space = None,
+        hue_direction = None,
+        gamut = None,
+        shape = None,
+        outside = None,
+        missing = None,
+        domains = None,
+        normalizations = None,
+        labels = None,
+    ))]
+    fn copy_with(
+        &self,
+        sampling: Option<&str>,
+        space: Option<&str>,
+        hue_direction: Option<&str>,
+        gamut: Option<&str>,
+        shape: Option<&str>,
+        outside: Option<&Bound<'_, PyAny>>,
+        missing: Option<&Bound<'_, PyAny>>,
+        domains: Option<DomainPair<'_>>,
+        normalizations: Option<NormPair<'_>>,
+        labels: Option<Vec<Option<String>>>,
+    ) -> PyResult<Self> {
+        let mut native = self.native.clone();
+        if let Some(s) = sampling {
+            native = native
+                .sampling(TableSampling::parse(s).map_err(native_error)?)
+                .map_err(native_error)?;
+        }
+        if let Some(s) = space {
+            native = native
+                .space(ColorSpace::parse(s).map_err(native_error)?)
+                .map_err(native_error)?;
+        }
+        if let Some(s) = hue_direction {
+            native = native
+                .hue_direction(HueDirection::parse(s).map_err(native_error)?)
+                .map_err(native_error)?;
+        }
+        if let Some(s) = gamut {
+            native = native
+                .gamut(GamutPolicy::parse(s).map_err(native_error)?)
+                .map_err(native_error)?;
+        }
+        if let Some(s) = shape {
+            native = native
+                .shape(TableShape::parse(s).map_err(native_error)?)
+                .map_err(native_error)?;
+        }
+        if let Some(obj) = outside {
+            let pol = if let Ok(s) = obj.extract::<&str>() {
+                if s == "clamp" {
+                    OutsidePolicy::Clamp
+                } else {
+                    OutsidePolicy::Color(extract_color_any(obj)?)
+                }
+            } else {
+                OutsidePolicy::Color(extract_color_any(obj)?)
+            };
+            native = native.outside(pol).map_err(native_error)?;
+        }
+        if let Some(obj) = missing {
+            native = native.missing(Some(extract_color_any(obj)?));
+        }
+        if let Some((d0, d1)) = domains {
+            native = native
+                .table_domains([d0.map(|v| v.native.clone()), d1.map(|v| v.native.clone())])
+                .map_err(native_error)?;
+        }
+        if let Some((n0, n1)) = normalizations {
+            native = native
+                .table_normalizations([
+                    n0.map_or(Normalization::Linear, |v| v.native.clone()),
+                    n1.map_or(Normalization::Linear, |v| v.native.clone()),
+                ])
+                .map_err(native_error)?;
+        }
+        if let Some(labs) = labels {
+            native = native.labels(labs).map_err(native_error)?;
+        }
+        Ok(Self { native })
     }
 
     #[getter]

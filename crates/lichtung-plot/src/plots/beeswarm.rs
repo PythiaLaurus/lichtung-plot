@@ -23,7 +23,7 @@ pub(crate) struct PreparedBeeswarm {
 
 #[derive(Debug)]
 struct PreparedColor {
-    colors: Vec<crate::theme::OpaqueColor>,
+    colors: Vec<crate::Color>,
     selection: crate::theme::ContinuousColorScale,
     scale: crate::theme::ContinuousColors,
     colorbar_stops: Vec<GradientStop>,
@@ -245,29 +245,36 @@ pub(crate) fn prepare(
     })?;
     let mapped = if let Some(colors) = colors {
         let selection = chart.continuous_selection_in(appearance.color_scales())?;
-        let color_range = chart
-            .shared_channel_domain(crate::scales::ScaleChannel::PointColor)
-            .unwrap_or(selection.prepared_domain(&colors, "beeswarm")?.as_pair());
+        let color_range = if let Some(shared) =
+            chart.shared_channel_domain(crate::scales::ScaleChannel::PointColor)
+        {
+            shared
+        } else {
+            selection.prepared_domain(&colors, "beeswarm")?.as_pair()
+        };
         let format = chart.color_label_format_spec().cloned();
         numeric.check_data(data)?;
         let values = if materialization
             == crate::orchestrator::registration::ContinuousMaterialization::Local
         {
-            Some(crate::decorations::legend::descriptor::domain_presentation(
-                color_range,
-                selection.get_center(),
-                format.as_deref().map(|format| {
-                    (
-                        format,
-                        numeric,
-                        if selection.get_domain().is_some() {
-                            crate::formatting::NumericRangeOrigin::Explicit
-                        } else {
-                            crate::formatting::NumericRangeOrigin::Automatic
-                        },
-                    )
-                }),
-            )?)
+            Some(
+                crate::decorations::legend::descriptor::domain_presentation_for_selection(
+                    color_range,
+                    selection.get_center(),
+                    Some(&selection),
+                    format.as_deref().map(|format| {
+                        (
+                            format,
+                            numeric,
+                            if selection.get_domain().is_some() {
+                                crate::formatting::NumericRangeOrigin::Explicit
+                            } else {
+                                crate::formatting::NumericRangeOrigin::Automatic
+                            },
+                        )
+                    }),
+                )?,
+            )
         } else {
             None
         };
@@ -277,8 +284,9 @@ pub(crate) fn prepare(
                 .map(|row| Ok(row.2.expect("mapped color value"))),
         )?;
         let colorbar_stops = scale.guide_stops(&samples)?;
-        let colors =
-            crate::data::source::collect_source(samples.iter().map(|&value| scale.color(value)))?;
+        let colors = crate::data::source::collect_source(
+            samples.iter().map(|&value| scale.color_rgba(Some(value))),
+        )?;
         Some(PreparedColor {
             colors,
             values,
@@ -341,7 +349,9 @@ impl PreparedBeeswarm {
         mapped.scale = scale;
         mapped.colorbar_stops = colorbar_stops;
         for (color, row) in mapped.colors.iter_mut().zip(&self.rows) {
-            *color = mapped.scale.color(row.2.expect("mapped color value"))?;
+            *color = mapped
+                .scale
+                .color_rgba(Some(row.2.expect("mapped color value")))?;
         }
         Ok(())
     }
@@ -676,10 +686,8 @@ pub(crate) fn measure(
             .zip(&prepared.rows)
             .enumerate()
             .map(|(index, (point, row))| {
-                let rgb = prepared
-                    .mapped
-                    .as_ref()
-                    .map_or(default_rgb, |mapped| mapped.colors[index].as_rgb());
+                let mapped_color = prepared.mapped.as_ref().map(|mapped| mapped.colors[index]);
+                let rgb = mapped_color.map_or(default_rgb, |c| (c.red(), c.green(), c.blue()));
                 let band = bands[point.category];
                 let middle =
                     crate::layout::kernel::nearest_spatial_quanta(f64::midpoint(band.0, band.1))?;
@@ -687,13 +695,10 @@ pub(crate) fn measure(
                     .checked_add(point.offset)
                     .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
                 let mut style = row.3.point(point_style(chart, theme, rgb));
-                if let (Some(mapped), Some(val)) = (prepared.mapped.as_ref(), row.2) {
-                    if let Ok(rgba) = mapped.scale.color_rgba(Some(val)) {
-                        let scale_alpha = rgba.get_alpha();
-                        if (scale_alpha - 1.0).abs() > 0.0 {
-                            let next = (style.color.get_alpha() * scale_alpha).clamp(0.0, 1.0);
-                            style.color = style.color.with_alpha(next);
-                        }
+                if let Some(rgba) = mapped_color {
+                    if row.3.value.is_none() && (rgba.get_alpha() - 1.0).abs() > 0.0 {
+                        let next = (style.color.get_alpha() * rgba.get_alpha()).clamp(0.0, 1.0);
+                        style.color = style.color.with_alpha(next);
                     }
                 }
                 Ok((

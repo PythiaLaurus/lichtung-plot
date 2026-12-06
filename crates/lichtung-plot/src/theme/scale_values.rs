@@ -417,6 +417,141 @@ fn sample_gradient(
     QualitativePalette::fixed(colors)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+enum GradientEval {
+    Truncated {
+        base: SequentialGradient,
+        lo: f64,
+        hi: f64,
+    },
+    Concat(Vec<(f64, f64, SequentialGradient)>),
+}
+
+impl Eq for GradientEval {}
+
+impl GradientEval {
+    fn same_in(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Truncated {
+                    base: lb,
+                    lo: ll,
+                    hi: lh,
+                },
+                Self::Truncated {
+                    base: rb,
+                    lo: rl,
+                    hi: rh,
+                },
+            ) => ll.to_bits() == rl.to_bits() && lh.to_bits() == rh.to_bits() && lb.same_in(rb),
+            (Self::Concat(ls), Self::Concat(rs)) => {
+                ls.len() == rs.len()
+                    && ls
+                        .iter()
+                        .zip(rs.iter())
+                        .all(|((ll, lh, lg), (rl, rh, rg))| {
+                            ll.to_bits() == rl.to_bits()
+                                && lh.to_bits() == rh.to_bits()
+                                && lg.same_in(rg)
+                        })
+            }
+            _ => false,
+        }
+    }
+
+    fn eval(&self, t: f64, cyclic: bool) -> Result<OpaqueColor> {
+        if !t.is_finite() {
+            return Err(Error::Data(
+                format!("gradient position t must be finite; got {t}").into(),
+            ));
+        }
+        let u = if cyclic {
+            let w = t.rem_euclid(1.0);
+            if w.to_bits() == 1.0_f64.to_bits() {
+                0.0
+            } else {
+                zero(w)
+            }
+        } else {
+            zero(t.clamp(0.0, 1.0))
+        };
+        match self {
+            Self::Truncated { base, lo, hi } => {
+                let mapped = if u == 0.0 {
+                    *lo
+                } else if u.to_bits() == 1.0_f64.to_bits() {
+                    *hi
+                } else {
+                    zero(lo + (hi - lo) * u)
+                };
+                base.at(mapped)
+            }
+            Self::Concat(segs) => {
+                let last_idx = segs.len() - 1;
+                for (idx, (lo, hi, grad)) in segs.iter().enumerate() {
+                    let in_seg = if idx == last_idx {
+                        u >= *lo && u <= *hi
+                    } else {
+                        u >= *lo && u < *hi
+                    };
+                    if in_seg {
+                        let local = if u.to_bits() == lo.to_bits() {
+                            0.0
+                        } else if idx == last_idx && u.to_bits() == hi.to_bits() {
+                            1.0
+                        } else {
+                            zero(((u - lo) / (hi - lo)).clamp(0.0, 1.0))
+                        };
+                        return grad.at(local);
+                    }
+                }
+                segs[last_idx].2.at(1.0)
+            }
+        }
+    }
+
+    fn reversed(&self) -> Self {
+        match self {
+            Self::Truncated { base, lo, hi } => Self::Truncated {
+                base: base.reversed(),
+                lo: zero((1.0 - hi).clamp(0.0, 1.0)),
+                hi: zero((1.0 - lo).clamp(0.0, 1.0)),
+            },
+            Self::Concat(segs) => Self::Concat(
+                segs.iter()
+                    .rev()
+                    .map(|(lo, hi, g)| {
+                        let new_lo = if hi.to_bits() == 1.0_f64.to_bits() {
+                            0.0
+                        } else {
+                            zero((1.0 - hi).clamp(0.0, 1.0))
+                        };
+                        let new_hi = if lo.to_bits() == 0.0_f64.to_bits() {
+                            1.0
+                        } else {
+                            zero((1.0 - lo).clamp(0.0, 1.0))
+                        };
+                        (new_lo, new_hi, g.reversed())
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    fn map_children(&self, f: &dyn Fn(&SequentialGradient) -> SequentialGradient) -> Self {
+        match self {
+            Self::Truncated { base, lo, hi } => Self::Truncated {
+                base: f(base),
+                lo: *lo,
+                hi: *hi,
+            },
+            Self::Concat(segs) => {
+                Self::Concat(segs.iter().map(|(lo, hi, g)| (*lo, *hi, f(g))).collect())
+            }
+        }
+    }
+}
+
 /// Complete strictly ordered opaque `SequentialGradient` with exact zero/one endpoints.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SequentialGradient {
@@ -425,6 +560,7 @@ pub struct SequentialGradient {
     hue_direction: HueDirection,
     gamut: GamutPolicy,
     cyclic: bool,
+    eval_source: Option<Arc<GradientEval>>,
 }
 
 impl SequentialGradient {
@@ -455,6 +591,7 @@ impl SequentialGradient {
             hue_direction,
             gamut,
             cyclic,
+            eval_source: None,
         })
     }
 
@@ -578,7 +715,15 @@ impl SequentialGradient {
                 stops.push(ColorStop::new(offset, s.color)?);
             }
         }
-        Self::with_options(stops, space, hue_direction, gamut, false)
+        let mut out = Self::with_options(stops, space, hue_direction, gamut, false)?;
+        out.eval_source = Some(Arc::new(GradientEval::Concat(segments.to_vec())));
+        Ok(out)
+    }
+
+    /// Whether this gradient uses exact composite (`truncated` / `concat`) evaluation.
+    #[must_use]
+    pub(crate) fn has_composite_eval(&self) -> bool {
+        self.eval_source.is_some()
     }
 
     /// Borrow the complete ordered semantic stop sequence.
@@ -614,6 +759,10 @@ impl SequentialGradient {
     #[must_use]
     pub fn in_space(mut self, space: ColorSpace) -> Self {
         self.space = space;
+        self.eval_source = self
+            .eval_source
+            .as_ref()
+            .map(|ev| Arc::new(ev.map_children(&|g| g.clone().in_space(space))));
         self
     }
 
@@ -621,6 +770,10 @@ impl SequentialGradient {
     #[must_use]
     pub fn with_hue_direction(mut self, hue_direction: HueDirection) -> Self {
         self.hue_direction = hue_direction;
+        self.eval_source = self
+            .eval_source
+            .as_ref()
+            .map(|ev| Arc::new(ev.map_children(&|g| g.clone().with_hue_direction(hue_direction))));
         self
     }
 
@@ -628,6 +781,10 @@ impl SequentialGradient {
     #[must_use]
     pub fn with_gamut(mut self, gamut: GamutPolicy) -> Self {
         self.gamut = gamut;
+        self.eval_source = self
+            .eval_source
+            .as_ref()
+            .map(|ev| Arc::new(ev.map_children(&|g| g.clone().with_gamut(gamut))));
         self
     }
 
@@ -640,6 +797,9 @@ impl SequentialGradient {
 
     /// Evaluate the exact opaque color at normalized position `t` (`22`).
     pub fn at(&self, t: f64) -> Result<OpaqueColor> {
+        if let Some(ev) = &self.eval_source {
+            return ev.eval(t, self.cyclic);
+        }
         eval_stops(
             &self.stops,
             t,
@@ -654,14 +814,22 @@ impl SequentialGradient {
     /// Non-cyclic gradients include both endpoints (`n == 1` returns midpoint `0.5`);
     /// cyclic gradients sample half-open `[0, 1)` without repeating the endpoint.
     pub fn sample(&self, n: usize) -> Result<QualitativePalette> {
-        sample_gradient(
-            &self.stops,
-            n,
-            self.space,
-            self.hue_direction,
-            self.gamut,
-            self.cyclic,
-        )
+        if n == 0 {
+            return Err(invalid("gradient sample size n must be at least 1"));
+        }
+        let mut colors = Vec::with_capacity(n);
+        for i in 0..n {
+            #[expect(clippy::cast_precision_loss, reason = "palette sample index")]
+            let t = if self.cyclic {
+                i as f64 / n as f64
+            } else if n == 1 {
+                0.5
+            } else {
+                i as f64 / (n - 1) as f64
+            };
+            colors.push(self.at(t)?);
+        }
+        QualitativePalette::fixed(colors)
     }
 
     /// Reverse stop ordering (`offset -> 1 - offset`) without mutating `self`.
@@ -673,6 +841,7 @@ impl SequentialGradient {
             hue_direction: flip_hue_direction(self.hue_direction),
             gamut: self.gamut,
             cyclic: self.cyclic,
+            eval_source: self.eval_source.as_ref().map(|ev| Arc::new(ev.reversed())),
         }
     }
 
@@ -688,7 +857,13 @@ impl SequentialGradient {
             self.gamut,
             self.cyclic,
         )?;
-        Self::with_options(stops, self.space, self.hue_direction, self.gamut, false)
+        let mut out = Self::with_options(stops, self.space, self.hue_direction, self.gamut, false)?;
+        out.eval_source = Some(Arc::new(GradientEval::Truncated {
+            base: self.clone(),
+            lo: zero(lo),
+            hi: zero(hi),
+        }));
+        Ok(out)
     }
 
     /// Compare complete normalized content; immutable
@@ -699,6 +874,14 @@ impl SequentialGradient {
             || self.gamut != other.gamut
             || self.cyclic != other.cyclic
         {
+            return false;
+        }
+        let eval_eq = match (&self.eval_source, &other.eval_source) {
+            (None, None) => true,
+            (Some(l), Some(r)) => Arc::ptr_eq(l, r) || l.same_in(r),
+            _ => false,
+        };
+        if !eval_eq {
             return false;
         }
         if Arc::ptr_eq(&self.stops, &other.stops) {
@@ -855,6 +1038,7 @@ impl DivergingGradient {
             hue_direction: self.hue_direction,
             gamut: self.gamut,
             cyclic: false,
+            eval_source: None,
         }
     }
 

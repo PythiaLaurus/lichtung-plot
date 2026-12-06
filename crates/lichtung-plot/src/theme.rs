@@ -36,6 +36,7 @@ pub use mark::{
     NeutralPaintRoles, PointRadii, PointRoles, ReferenceStrokeRoles, SizedPointTheme, StrokeRoles,
     SummaryStrokeRoles, SupplementalPointTheme,
 };
+pub(crate) use scale::BinnedGuideBlock;
 pub use typography::{
     AnnotationTextRoles, AxisTextRoles, CompositionTextRoles, ContrastTextRoles, GuideTextRoles,
     RootTextRoles, TypographyTheme,

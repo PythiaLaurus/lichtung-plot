@@ -1047,19 +1047,6 @@ fn decode_width_scale(item: &Item) -> Result<WidthScale> {
     Ok(s)
 }
 
-fn parse_color_space_str(s: &str) -> Result<ColorSpace> {
-    match s {
-        "srgb" => Ok(ColorSpace::Srgb),
-        "srgb_linear" => Ok(ColorSpace::SrgbLinear),
-        "hsl" => Ok(ColorSpace::Hsl),
-        "hsv" => Ok(ColorSpace::Hsv),
-        "hsluv" => Ok(ColorSpace::Hsluv),
-        "oklab" => Ok(ColorSpace::Oklab),
-        "oklch" => Ok(ColorSpace::Oklch),
-        other => Err(invalid(format!("unknown color space {other:?}"))),
-    }
-}
-
 fn encode_component_scale(scale: &ComponentColorScale) -> Result<Value> {
     let mut t = InlineTable::new();
     if let Some(lut) = scale.get_lut() {
@@ -1142,7 +1129,10 @@ fn encode_component_scale(scale: &ComponentColorScale) -> Result<Value> {
     if labels.iter().any(Option::is_some) {
         let mut arr = Array::new();
         for l in labels {
-            arr.push(Value::from(l.as_deref().unwrap_or("")));
+            match l {
+                Some(s) => arr.push(Value::from(s.as_str())),
+                None => arr.push(Value::from(false)),
+            }
         }
         t.insert("labels", Value::from(arr));
     }
@@ -1150,28 +1140,34 @@ fn encode_component_scale(scale: &ComponentColorScale) -> Result<Value> {
 }
 
 fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
-    let t = table_checked(item, |k| {
-        matches!(
-            k,
-            "kind"
-                | "rows"
-                | "cols"
-                | "entries"
-                | "sampling"
-                | "space"
-                | "hue_direction"
-                | "gamut"
-                | "shape"
-                | "outside"
-                | "missing"
-                | "domains"
-                | "normalizations"
-                | "scales"
-                | "mode"
-                | "labels"
-        )
-    })?;
-    let mut scale = match str_field(t, "kind")? {
+    let Some(raw_tbl) = item.as_table_like() else {
+        return Err(invalid("component color scale must be a table"));
+    };
+    let kind = str_field(raw_tbl, "kind")?;
+    let t = match kind {
+        "table" => table(
+            item,
+            &[
+                "kind",
+                "rows",
+                "cols",
+                "entries",
+                "sampling",
+                "space",
+                "hue_direction",
+                "gamut",
+                "shape",
+                "outside",
+                "missing",
+                "domains",
+                "normalizations",
+                "labels",
+            ],
+        )?,
+        "combine" => table(item, &["kind", "scales", "mode", "missing", "labels"])?,
+        other => return Err(invalid(format!("unknown component scale kind {other:?}"))),
+    };
+    let mut scale = match kind {
         "table" => {
             let rows: usize = field(t, "rows", None)?;
             let cols: usize = field(t, "cols", None)?;
@@ -1190,8 +1186,8 @@ fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
                     other => return Err(invalid(format!("unknown table sampling {other:?}"))),
                 })?;
             }
-            if let Some(sp) = t.get("space").and_then(Item::as_str) {
-                sc = sc.space(parse_color_space_str(sp)?)?;
+            if let Some(sp_item) = t.get("space") {
+                sc = sc.space(ColorSpace::decode(sp_item, None)?)?;
             }
             if let Some(hd) = t.get("hue_direction").and_then(Item::as_str) {
                 sc = sc.hue_direction(match hd {
@@ -1268,10 +1264,13 @@ fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
     if let Some(labs) = t.get("labels") {
         let vec = array_items(labs)?
             .map(|it| {
+                if it.as_bool() == Some(false) {
+                    return Ok(None);
+                }
                 let s = it
                     .as_str()
-                    .ok_or_else(|| invalid("component scale label must be a string"))?;
-                Ok((!s.is_empty()).then(|| s.to_owned()))
+                    .ok_or_else(|| invalid("component scale label must be a string or false"))?;
+                Ok(Some(s.to_owned()))
             })
             .collect::<Result<Vec<_>>>()?;
         scale = scale.labels(vec)?;
@@ -1317,20 +1316,27 @@ fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -
             units,
         } => {
             t.insert("kind", Value::from("components"));
-            let mut arr = Array::new();
+            let mut vals_tbl = InlineTable::new();
             for (i, col) in values.iter().enumerate() {
-                arr.push(capture.numeric(
-                    col,
-                    &format!("point_color_{i}"),
-                    &format!("{path}.values[{i}]"),
-                )?);
+                let key = format!("c{i}");
+                vals_tbl.insert(
+                    &key,
+                    capture.numeric(
+                        col,
+                        &format!("point_color_{i}"),
+                        &format!("{path}.values.{key}"),
+                    )?,
+                );
             }
-            t.insert("values", Value::from(arr));
+            t.insert("values", Value::from(vals_tbl));
             t.insert("scale", encode_component_scale(scale)?);
             if units.iter().any(Option::is_some) {
                 let mut uarr = Array::new();
                 for u in units {
-                    uarr.push(Value::from(u.as_deref().unwrap_or("")));
+                    match u {
+                        Some(s) => uarr.push(Value::from(s.as_str())),
+                        None => uarr.push(Value::from(false)),
+                    }
                 }
                 t.insert("units", Value::from(uarr));
             }
@@ -1412,10 +1418,13 @@ fn read_color_channel(
                 .map(|u| {
                     array_items(u)?
                         .map(|s| {
-                            let st = s
-                                .as_str()
-                                .ok_or_else(|| invalid("component unit must be a string"))?;
-                            Ok((!st.is_empty()).then(|| st.to_owned()))
+                            if s.as_bool() == Some(false) {
+                                return Ok(None);
+                            }
+                            let st = s.as_str().ok_or_else(|| {
+                                invalid("component unit must be a string or false")
+                            })?;
+                            Ok(Some(st.to_owned()))
                         })
                         .collect::<Result<Vec<_>>>()
                 })
@@ -1423,26 +1432,21 @@ fn read_color_channel(
             let vals_it = t
                 .get("values")
                 .ok_or_else(|| invalid("components color channel missing values"))?;
-            let items = items_vec(vals_it)?;
-            let mut reqs = Vec::with_capacity(items.len());
-            for (i, vi) in items.into_iter().enumerate() {
-                let mut wrap = InlineTable::new();
-                wrap.insert(
-                    "v",
-                    vi.as_value()
-                        .cloned()
-                        .ok_or_else(|| invalid("component value binding must be inline"))?,
-                );
-                let wrap_item = Item::Value(Value::from(wrap));
-                let mut group = Group::new(
-                    &wrap_item,
-                    &["v"],
-                    &format!("{path}.values[{i}]"),
-                    format!("{path}.rows"),
-                    fallback,
-                    requirements,
-                )?;
-                reqs.push(group.required("v", BindingValueType::Numeric)?);
+            let arity = scale.arity();
+            let keys: Vec<String> = (0..arity).map(|i| format!("c{i}")).collect();
+            let mut allowed: Vec<&str> = keys.iter().map(String::as_str).collect();
+            allowed.push("binding");
+            let mut group = Group::new(
+                vals_it,
+                &allowed,
+                &format!("{path}.values"),
+                format!("{path}.rows"),
+                fallback,
+                requirements,
+            )?;
+            let mut reqs = Vec::with_capacity(arity);
+            for key in &keys {
+                reqs.push(group.required(key, BindingValueType::Numeric)?);
             }
             Ok(Box::new(move |r| {
                 let cols = reqs
@@ -2611,6 +2615,17 @@ fn encode_added_layer(entry: &AddedLayerEntry) -> Result<Value> {
     if let Some(ch) = &l.point_color {
         t.insert("point_color", encode_inline_color_channel(ch)?);
     }
+    if let Some(cs) = &l.continuous_color_scale {
+        if !cs.is_portable() {
+            return Err(invalid(
+                "added layer continuous_color_scale with non-portable normalization cannot be exported in a portable recipe",
+            ));
+        }
+        t.insert("continuous_color_scale", cs.encode());
+    }
+    if let Some(cat) = &l.categorical_color_scale {
+        t.insert("categorical_color_scale", cat.encode());
+    }
     if let Some((vals, sc)) = &l.point_size {
         let mut pt = InlineTable::new();
         pt.insert("values", encode_inline_numeric(vals));
@@ -2686,6 +2701,8 @@ fn decode_added_layer(item: &Item) -> Result<AddedLayerEntry> {
                 | "arc_is_sweep"
                 | "arc_unit"
                 | "point_color"
+                | "continuous_color_scale"
+                | "categorical_color_scale"
                 | "point_size"
                 | "line_width"
                 | "clip"
@@ -2766,6 +2783,12 @@ fn decode_added_layer(item: &Item) -> Result<AddedLayerEntry> {
     }
     if let Some(v) = t.get("point_color") {
         layer.point_color = Some(decode_inline_color_channel(v)?);
+    }
+    if let Some(v) = t.get("continuous_color_scale") {
+        layer.continuous_color_scale = Some(ContinuousColorScale::decode(v, None)?);
+    }
+    if let Some(v) = t.get("categorical_color_scale") {
+        layer.categorical_color_scale = Some(crate::theme::CategoricalColorScale::decode(v, None)?);
     }
     if let Some(v) = t.get("point_size") {
         let pt = table(v, &["values", "scale"])?;

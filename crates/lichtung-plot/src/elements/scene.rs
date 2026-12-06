@@ -131,6 +131,10 @@ impl InterpolationStage {
 /// scale or direct straight-alpha `RGBA8` texels (`01a` / `04`).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "PixelData::Scalar stores optional ContinuousColorScale inline as part of the public enum surface"
+)]
 pub enum PixelData {
     /// `[height, width]` row-major scalar values with explicit missingness (`None`).
     Scalar {
@@ -2670,6 +2674,8 @@ pub(crate) struct AuthoredLayer {
     pub(crate) arc_is_sweep: bool,
     pub(crate) arc_unit: AngleUnit,
     pub(crate) point_color: Option<ColorChannel>,
+    pub(crate) continuous_color_scale: Option<ContinuousColorScale>,
+    pub(crate) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
     pub(crate) point_size: Option<(NumericValues, SizeScale)>,
     pub(crate) line_width: Option<(NumericValues, WidthScale)>,
     pub(crate) clip: DataClip,
@@ -2710,6 +2716,8 @@ impl AuthoredLayer {
             arc_is_sweep: false,
             arc_unit: AngleUnit::Degree,
             point_color: None,
+            continuous_color_scale: None,
+            categorical_color_scale: None,
             point_size: None,
             line_width: None,
             clip: DataClip::Panel,

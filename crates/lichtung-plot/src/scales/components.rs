@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use crate::style::OpaqueColor;
-use crate::theme::color_spaces::{mix_color, unit_to_u8, ColorSpace, GamutPolicy, HueDirection};
+use crate::theme::color_spaces::{unit_to_u8, ColorSpace, GamutPolicy, HueDirection};
 use crate::theme::normalization::Normalization;
 use crate::theme::{ColorDomain, ColorScales, ContinuousColorScale, ContinuousColors};
 use crate::{Color, Error, Result};
@@ -848,26 +848,25 @@ impl ComponentColorScale {
             }
         }
         let mut out = Vec::with_capacity(arity);
+        let combine_scales = self.get_scales();
         for idx in 0..arity {
             let dom = if let Some(explicit) = self.get_component_domain(idx) {
                 explicit.as_pair()
             } else if mins[idx].is_finite() && maxs[idx].is_finite() {
-                (mins[idx], maxs[idx])
-            } else {
-                // No jointly valid tuples and no explicit domain -> deterministic default [0, 1]
-                // unless log normalization rejects 0.
-                let norm = self
-                    .get_component_normalization(idx)
-                    .expect("validated arity");
-                if matches!(norm, Normalization::Log { .. }) {
-                    return Err(Error::Data(
-                        format!(
-                            "component {idx} with log normalization has no jointly valid observations to train a positive domain"
-                        )
-                        .into(),
-                    ));
+                if let Some(member) = combine_scales.and_then(|list| list.get(idx)) {
+                    member
+                        .prepared_domain(&[mins[idx], maxs[idx]], &format!("component[{idx}]"))?
+                        .as_pair()
+                } else {
+                    (mins[idx], maxs[idx])
                 }
-                (0.0, 1.0)
+            } else {
+                return Err(Error::Data(
+                    format!(
+                        "component {idx} has no jointly valid observations to train an automatic domain; provide explicit component domain limits"
+                    )
+                    .into(),
+                ));
             };
             self.get_component_normalization(idx)
                 .expect("validated arity")
@@ -1142,9 +1141,17 @@ fn sample_lut(
             let c10 = lut.get(i1, j0)?;
             let c01 = lut.get(i0, j1)?;
             let c11 = lut.get(i1, j1)?;
-            let top = mix_color(c00, c10, tx, space, hue_direction, gamut)?;
-            let bot = mix_color(c01, c11, tx, space, hue_direction, gamut)?;
-            mix_color(top, bot, ty, space, hue_direction, gamut)
+            crate::theme::color_spaces::mix_color_bilinear(
+                c00,
+                c10,
+                c01,
+                c11,
+                tx,
+                ty,
+                space,
+                hue_direction,
+                gamut,
+            )
         }
     }
 }

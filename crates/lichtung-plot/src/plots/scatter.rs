@@ -442,8 +442,8 @@ impl PreparedScatter {
                     selection.get_normalization().validate_input(v)?;
                 }
                 let dom = crate::orchestrator::coordinates_extras::resolve_scatter_color_domain(
-                    chart, values,
-                );
+                    chart, values, &selection,
+                )?;
                 Some(crate::theme::ContinuousColors::selected(dom, &selection)?)
             }
             _ => None,
@@ -480,12 +480,26 @@ impl PreparedScatter {
                             order.push(label.to_string());
                         }
                     }
+                    let explicit_cat = chart.categorical_color_scale_spec();
+                    let palette = explicit_cat
+                        .and_then(crate::theme::CategoricalColorScale::palette)
+                        .map(crate::theme::QualitativePalette::colors);
+                    let mapping = explicit_cat.and_then(crate::theme::CategoricalColorScale::map);
                     let count = order.len().max(1);
                     let acc = AccentColors::resolve(theme.marks.get_accents(), count)?;
                     let mut table = std::collections::HashMap::with_capacity(order.len());
                     for (idx, label) in order.into_iter().enumerate() {
-                        let (r, g, b) = acc.color(idx)?;
-                        table.insert(label, crate::Color::rgb(r, g, b));
+                        let col = if let Some((_, c)) =
+                            mapping.and_then(|m| m.entries().find(|&(k, _)| k == label.as_str()))
+                        {
+                            crate::Color::from(c)
+                        } else if let Some(seeds) = palette.filter(|s| !s.is_empty()) {
+                            crate::Color::from(seeds[idx % seeds.len()])
+                        } else {
+                            let (r, g, b) = acc.color(idx)?;
+                            crate::Color::rgb(r, g, b)
+                        };
+                        table.insert(label, col);
                     }
                     Some(table)
                 }
@@ -602,11 +616,20 @@ impl PreparedScatter {
                                 }
                             }
                         }
-                        crate::scales::ColorChannel::Components { values, .. } => {
+                        crate::scales::ColorChannel::Components {
+                            values,
+                            scale: comp_spec,
+                            ..
+                        } => {
                             let tuple: Vec<Option<f64>> = values
                                 .iter()
                                 .map(|col| col.get(point.row).flatten())
                                 .collect();
+                            if tuple.iter().any(Option::is_none)
+                                && comp_spec.get_missing().is_none()
+                            {
+                                continue;
+                            }
                             let scale = resolved_component_color
                                 .as_ref()
                                 .expect("resolved component color scale");

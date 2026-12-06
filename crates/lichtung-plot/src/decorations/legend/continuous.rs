@@ -97,6 +97,8 @@ pub(super) struct ColorContent {
     missing_height: ExactLength,
     missing_width: ExactLength,
     missing_inset: f64,
+    under_pad: f64,
+    over_pad: f64,
     horizontal: bool,
     explanation: Option<crate::numeric::slot::ExplanationPlan>,
     explanation_height: ExactLength,
@@ -147,9 +149,9 @@ impl ColorContent {
             labels.push(plan);
         }
         crate::layout::text::font_fit::uniform(theme, &mut labels, scope)?;
-        if !matches!(labels.len(), 1..=3) {
+        if labels.is_empty() {
             return Err(Error::Render(
-                "continuous guide must have one to three prepared labels".into(),
+                "continuous guide must have at least one prepared label".into(),
             )
             .into());
         }
@@ -219,24 +221,32 @@ impl ColorContent {
             } / 2.0;
             along.push(half_box.max(painted));
         }
+        let (_, computed_fracs) = super::descriptor::domain_tick_values_and_fractions(
+            descriptor.domain,
+            descriptor.center,
+            Some(&descriptor.selection),
+        )?;
         let mut fractions = Vec::new();
         fit::reserve(
             &mut fractions,
             labels.len(),
             "continuous guide numeric positions",
         )?;
-        match labels.len() {
-            1 => fractions.push(0.5),
-            2 => fractions.extend_from_slice(&[0.0, 1.0]),
-            _ => {
-                let center = descriptor.center.ok_or_else(|| {
-                    Error::Render("three-label continuous guide has no center".into())
-                })?;
-                fractions.extend_from_slice(&[
-                    0.0,
-                    crate::numeric::mapping::normalized_fraction(descriptor.domain, center)?,
-                    1.0,
-                ]);
+        if computed_fracs.len() == labels.len() {
+            fractions.extend_from_slice(&computed_fracs);
+        } else {
+            match labels.len() {
+                1 => fractions.push(0.5),
+                2 => fractions.extend_from_slice(&[0.0, 1.0]),
+                n => {
+                    for i in 0..n {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "bounded guide label count"
+                        )]
+                        fractions.push(i as f64 / (n - 1) as f64);
+                    }
+                }
             }
         }
         if fractions.windows(2).any(|pair| pair[1] <= pair[0]) {
@@ -283,6 +293,9 @@ impl ColorContent {
         } else {
             ExactLength::pixels(0.0)?
         };
+        let extremes = descriptor.selection.get_extremes();
+        let under_pad = if extremes.under.is_some() { 6.0 } else { 0.0 };
+        let over_pad = if extremes.over.is_some() { 6.0 } else { 0.0 };
         Ok(Self {
             labels,
             missing,
@@ -294,6 +307,8 @@ impl ColorContent {
             missing_height,
             missing_width,
             missing_inset,
+            under_pad,
+            over_pad,
             horizontal,
             explanation,
             explanation_height,
@@ -309,8 +324,8 @@ impl ColorContent {
                 .add_pixels(self.label_height)?
         } else {
             ExactLength::pixels(length)?
-                .add_pixels(self.along[0])?
-                .add_pixels(self.along[self.along.len() - 1])?
+                .add_pixels(self.along[0].max(self.under_pad))?
+                .add_pixels(self.along[self.along.len() - 1].max(self.over_pad))?
         };
         Ok(body
             .add_length(&self.missing_height)
@@ -350,8 +365,8 @@ impl ColorContent {
         scope: &FitScope,
     ) -> Result<MeasuredColorBody, PlanError> {
         let pixels = super::measurement::pixels;
-        let first = self.along[0];
-        let last = self.along[self.along.len() - 1];
+        let first = self.along[0].max(self.under_pad);
+        let last = self.along[self.along.len() - 1].max(self.over_pad);
         let maximum = if self.horizontal {
             pixels(width) - first - last
         } else if let Some(height) = height {
@@ -430,8 +445,19 @@ impl ColorContent {
                 Point2D::new(thickness / 2.0, -last),
             )
         };
+        let resolved_colors =
+            crate::theme::ContinuousColors::selected(descriptor.domain, &descriptor.selection)?;
+        let binned_blocks =
+            if super::descriptor::same_value(descriptor.domain.0, descriptor.domain.1) {
+                None
+            } else {
+                resolved_colors.binned_blocks()?
+            };
         let stops = crate::data::source::collect_source(descriptor.stops.iter().copied().map(Ok))?;
-        backend::validate_linear_gradient(gradient, start, end, &stops)?;
+        if binned_blocks.is_none() {
+            backend::validate_linear_gradient(gradient, start, end, &stops)?;
+        }
+        let extremes = descriptor.selection.get_extremes();
         let label_x = metrics
             .exact
             .key_width
@@ -512,6 +538,10 @@ impl ColorContent {
             start,
             end,
             stops,
+            binned_blocks,
+            under_cap: extremes.under,
+            over_cap: extremes.over,
+            horizontal: self.horizontal,
             labels,
             missing,
             explanation,
@@ -547,6 +577,10 @@ pub(super) struct MeasuredColorBody {
     start: Point2D,
     end: Point2D,
     stops: Vec<GradientStop>,
+    binned_blocks: Option<Vec<crate::theme::BinnedGuideBlock>>,
+    under_cap: Option<crate::Color>,
+    over_cap: Option<crate::Color>,
+    horizontal: bool,
     labels: Vec<PlacedText>,
     missing: Option<(PixelRect, FillStyle, PlacedText)>,
     explanation: Option<PlacedText>,
@@ -578,6 +612,10 @@ impl MeasuredColorBody {
         Ok(true)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits continuous gradient or binned blocks, under/over end caps, labels, missing key, and explanation"
+    )]
     pub(super) fn visit_calls(
         &self,
         x: f64,
@@ -593,13 +631,88 @@ impl MeasuredColorBody {
         };
         let bounds = self.gradient;
         let gradient = PixelRect::new(bounds.x0 + x, bounds.x1 + x, bounds.y0 + y, bounds.y1 + y);
-        let stops = crate::data::source::collect_source(self.stops.iter().copied().map(Ok))?;
-        emit(LegendCall::Gradient(
-            gradient,
-            translate(self.start),
-            translate(self.end),
-            stops,
-        ))?;
+        if let Some(blocks) = &self.binned_blocks {
+            let span = if self.horizontal {
+                gradient.x1 - gradient.x0
+            } else {
+                gradient.y1 - gradient.y0
+            };
+            for &(f0, f1, rgb) in blocks {
+                let col = crate::Color::rgb(rgb.0, rgb.1, rgb.2);
+                let fill = FillStyle::new(col, col, 0.0);
+                let quad = if self.horizontal {
+                    let bx0 = gradient.x0 + span * f0;
+                    let bx1 = gradient.x0 + span * f1;
+                    [
+                        Point2D::new(bx0, gradient.y0),
+                        Point2D::new(bx1, gradient.y0),
+                        Point2D::new(bx1, gradient.y1),
+                        Point2D::new(bx0, gradient.y1),
+                    ]
+                } else {
+                    let by0 = gradient.y0 + span * f0;
+                    let by1 = gradient.y0 + span * f1;
+                    [
+                        Point2D::new(gradient.x0, by0),
+                        Point2D::new(gradient.x1, by0),
+                        Point2D::new(gradient.x1, by1),
+                        Point2D::new(gradient.x0, by1),
+                    ]
+                };
+                emit(LegendCall::Fill(quad, fill))?;
+            }
+        } else {
+            let stops = crate::data::source::collect_source(self.stops.iter().copied().map(Ok))?;
+            emit(LegendCall::Gradient(
+                gradient,
+                translate(self.start),
+                translate(self.end),
+                stops,
+            ))?;
+        }
+        let cap_len = 5.0_f64;
+        if let Some(under) = self.under_cap {
+            let fill = FillStyle::new(under, under, 0.0);
+            let quad = if self.horizontal {
+                let mid_y = f64::midpoint(gradient.y0, gradient.y1);
+                [
+                    Point2D::new(gradient.x0 - 1.0, gradient.y0),
+                    Point2D::new(gradient.x0 - 1.0, gradient.y1),
+                    Point2D::new(gradient.x0 - 1.0 - cap_len, mid_y),
+                    Point2D::new(gradient.x0 - 1.0 - cap_len, mid_y),
+                ]
+            } else {
+                let mid_x = f64::midpoint(gradient.x0, gradient.x1);
+                [
+                    Point2D::new(gradient.x0, gradient.y0 - 1.0),
+                    Point2D::new(gradient.x1, gradient.y0 - 1.0),
+                    Point2D::new(mid_x, gradient.y0 - 1.0 - cap_len),
+                    Point2D::new(mid_x, gradient.y0 - 1.0 - cap_len),
+                ]
+            };
+            emit(LegendCall::Fill(quad, fill))?;
+        }
+        if let Some(over) = self.over_cap {
+            let fill = FillStyle::new(over, over, 0.0);
+            let quad = if self.horizontal {
+                let mid_y = f64::midpoint(gradient.y0, gradient.y1);
+                [
+                    Point2D::new(gradient.x1 + 1.0, gradient.y0),
+                    Point2D::new(gradient.x1 + 1.0, gradient.y1),
+                    Point2D::new(gradient.x1 + 1.0 + cap_len, mid_y),
+                    Point2D::new(gradient.x1 + 1.0 + cap_len, mid_y),
+                ]
+            } else {
+                let mid_x = f64::midpoint(gradient.x0, gradient.x1);
+                [
+                    Point2D::new(gradient.x0, gradient.y1 + 1.0),
+                    Point2D::new(gradient.x1, gradient.y1 + 1.0),
+                    Point2D::new(mid_x, gradient.y1 + 1.0 + cap_len),
+                    Point2D::new(mid_x, gradient.y1 + 1.0 + cap_len),
+                ]
+            };
+            emit(LegendCall::Fill(quad, fill))?;
+        }
         for label in &self.labels {
             emit(text(label))?;
         }

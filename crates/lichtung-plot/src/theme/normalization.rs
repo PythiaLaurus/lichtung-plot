@@ -450,21 +450,27 @@ impl Normalization {
             Self::Function(custom) => {
                 let glo = custom.apply(lo)?;
                 let ghi = custom.apply(hi)?;
-                if lo < hi {
-                    let mid = f64::midpoint(lo, hi);
-                    let gmid = custom.apply(mid)?;
-                    if ghi <= glo || gmid <= glo || ghi <= gmid {
+                let mid = f64::midpoint(lo, hi);
+                let gmid = if lo < hi {
+                    let gm = custom.apply(mid)?;
+                    if ghi <= glo || gm <= glo || ghi <= gm {
                         return Err(Error::Data(
                             format!(
-                                "custom normalization must be strictly increasing on [{lo}, {hi}]; got forward({lo})={glo}, forward({mid})={gmid}, forward({hi})={ghi}"
+                                "custom normalization must be strictly increasing on [{lo}, {hi}]; got forward({lo})={glo}, forward({mid})={gm}, forward({hi})={ghi}"
                             )
                             .into(),
                         ));
                     }
-                }
-                // Check forward/inverse compatibility at endpoints (and midpoint when non-constant).
-                for &pt in &[lo, f64::midpoint(lo, hi), hi] {
-                    let y = custom.apply(pt)?;
+                    Some(gm)
+                } else {
+                    None
+                };
+                // Reuse evaluated forward outputs to avoid redundant callback invocations.
+                let checks: [(f64, f64); 3] = match gmid {
+                    Some(gm) => [(lo, glo), (mid, gm), (hi, ghi)],
+                    None => [(lo, glo), (lo, glo), (hi, ghi)],
+                };
+                for &(pt, y) in checks.iter().take(if gmid.is_some() { 3 } else { 1 }) {
                     let back = custom.invert(y)?;
                     let tol = 1e-5 * (1.0 + pt.abs());
                     if (back - pt).abs() > tol {
@@ -620,10 +626,20 @@ impl Normalization {
             }
             Self::Cyclic { start, period } => Ok((x - start).rem_euclid(*period) / *period),
             Self::ControlPoints { values, positions } => Ok(piecewise_linear(values, positions, x)),
-            Self::Binned { .. } => match self.normalize(domain, Some(x))? {
+            Self::Binned { boundaries, .. } => match self.normalize(domain, Some(x))? {
                 NormalizedSample::Fraction(f) => Ok(f),
-                NormalizedSample::Under => Ok(-1.0),
-                NormalizedSample::Over => Ok(2.0),
+                NormalizedSample::Under | NormalizedSample::Over => {
+                    let b0 = boundaries[0];
+                    let b1 = boundaries[boundaries.len() - 1];
+                    let span = b1 - b0;
+                    if span > 0.0 && span.is_finite() {
+                        Ok((x - b0) / span)
+                    } else if x < b0 {
+                        Ok(-1.0)
+                    } else {
+                        Ok(2.0)
+                    }
+                }
                 NormalizedSample::Missing => unreachable!(),
             },
             Self::Log { .. } | Self::SymLog { .. } | Self::Asinh { .. } | Self::Function(_) => {

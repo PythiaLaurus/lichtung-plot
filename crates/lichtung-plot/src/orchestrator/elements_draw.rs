@@ -2209,7 +2209,7 @@ fn emit_element(
             });
             let color_spec = layer.and_then(|l| l.point_color.as_ref());
             let prepared_colors =
-                PreparedRowColors::prepare(color_spec, layer, layer_scales, theme);
+                PreparedRowColors::prepare(color_spec, layer, layer_scales, row_mask, theme)?;
             let outline = resolve_style_stroke(
                 if matches!(el.point_outline, StyleOverride::Inherited) {
                     &el.stroke
@@ -2370,8 +2370,9 @@ fn emit_element(
                 layer.and_then(|l| l.point_color.as_ref()),
                 layer,
                 layer_scales,
+                row_mask,
                 theme,
-            );
+            )?;
             let inherit_stroke_color = matches!(el.stroke, StyleOverride::Inherited);
             let groups = group_indices(coords.len(), layer, row_mask);
             for indices in groups {
@@ -4534,8 +4535,14 @@ impl AuthoredLayerScaleContext {
             shared_color_domain,
             shared_line_width_domain,
             shared_component_domains,
-            continuous_color_scale: source.continuous_color_scale_spec().cloned(),
-            categorical_color_scale: source.categorical_color_scale_spec().cloned(),
+            continuous_color_scale: layer
+                .continuous_color_scale
+                .clone()
+                .or_else(|| source.continuous_color_scale_spec().cloned()),
+            categorical_color_scale: layer
+                .categorical_color_scale
+                .clone()
+                .or_else(|| source.categorical_color_scale_spec().cloned()),
             member_overrides,
             occurrence: occurrence.cloned(),
         }
@@ -4599,97 +4606,142 @@ enum PreparedRowColors {
 }
 
 impl PreparedRowColors {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles all five ColorChannel variants with row-mask filtering, explicit/shared domains, and missing fallbacks"
+    )]
     fn prepare(
         channel: Option<&ColorChannel>,
         layer: Option<&AuthoredLayer>,
         scales: Option<&AuthoredLayerScaleContext>,
+        row_mask: Option<&[bool]>,
         theme: &ResolvedTheme,
-    ) -> Self {
+    ) -> Result<Self> {
         if let Some(ch) = channel {
             match ch {
-                ColorChannel::Fixed(c) => return Self::Fixed(*c),
+                ColorChannel::Fixed(c) => return Ok(Self::Fixed(*c)),
                 ColorChannel::Literal(cols) => {
-                    return Self::PerRow(cols.iter().copied().map(Some).collect());
+                    return Ok(Self::PerRow(cols.iter().copied().map(Some).collect()));
                 }
                 ColorChannel::Numeric { values, .. } => {
-                    let domain = scales.and_then(|s| s.shared_color_domain).or_else(|| {
-                        crate::orchestrator::coordinates_extras::finite_numeric_domain(values)
-                    });
-                    let Some(domain) = domain else {
-                        return Self::None;
-                    };
-                    let sel = scales
+                    let sel_raw = scales
                         .and_then(|s| s.continuous_color_scale.clone())
-                        .or_else(|| {
-                            crate::theme::ContinuousColorScale::sequential(
-                                Some(theme.color_scales().get_sequential().clone()),
-                                None,
-                            )
-                            .ok()
-                        });
-                    if let Some(sel) = sel {
-                        if let Ok(resolved) = crate::theme::ContinuousColors::selected(domain, &sel)
-                        {
-                            let mut out = Vec::with_capacity(values.len());
-                            for row in 0..values.len() {
-                                let c = values
-                                    .get(row)
-                                    .flatten()
-                                    .filter(|x| x.is_finite())
-                                    .and_then(|v| resolved.color_rgba(Some(v)).ok());
-                                out.push(c);
-                            }
-                            return Self::PerRow(out);
+                        .map(|s| s.resolved_in(theme.color_scales()))
+                        .transpose()?;
+                    let sel = match sel_raw {
+                        Some(s) => s,
+                        None => crate::theme::ContinuousColorScale::sequential(
+                            Some(theme.color_scales().get_sequential().clone()),
+                            None,
+                        )?,
+                    };
+                    let active_finite: Vec<f64> = (0..values.len())
+                        .filter(|&i| row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false)))
+                        .filter_map(|i| values.get(i).flatten())
+                        .filter(|x| x.is_finite())
+                        .collect();
+                    let domain = if let Some(shared) = scales.and_then(|s| s.shared_color_domain) {
+                        shared
+                    } else if let Some(explicit) = sel.get_domain() {
+                        sel.get_normalization()
+                            .validate_domain(explicit.as_pair())?;
+                        explicit.as_pair()
+                    } else if !active_finite.is_empty() {
+                        sel.prepared_domain(&active_finite, "overlay point_color")?
+                            .as_pair()
+                    } else {
+                        return Ok(Self::PerRow(vec![sel.get_extremes().missing; values.len()]));
+                    };
+                    let resolved = crate::theme::ContinuousColors::selected(domain, &sel)?;
+                    let mut out = Vec::with_capacity(values.len());
+                    for row in 0..values.len() {
+                        if row_mask.is_some_and(|m| !m.get(row).copied().unwrap_or(false)) {
+                            out.push(None);
+                            continue;
                         }
+                        let c = match values.get(row).flatten() {
+                            Some(v) => Some(resolved.color_rgba(Some(v))?),
+                            None => resolved.missing_color(),
+                        };
+                        out.push(c);
                     }
-                    return Self::None;
+                    return Ok(Self::PerRow(out));
                 }
                 ColorChannel::Categorical(cats) => {
-                    return Self::PerRow(categorical_colors(
+                    return Ok(Self::PerRow(categorical_colors(
                         cats,
                         scales.and_then(|s| s.categorical_color_scale.as_ref()),
                         theme,
-                    ));
+                    )));
                 }
                 ColorChannel::Components { values, scale, .. } => {
                     let n = values.first().map_or(0, crate::NumericValues::len);
                     let raw_cols: Vec<Vec<Option<f64>>> = values
                         .iter()
-                        .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
+                        .map(|col| {
+                            (0..col.len())
+                                .filter(|&i| {
+                                    row_mask.is_none_or(|m| m.get(i).copied().unwrap_or(false))
+                                })
+                                .map(|i| col.get(i).flatten())
+                                .collect()
+                        })
                         .collect();
                     let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                    if let Ok(mut domains) = scale.train_domains(&slices) {
-                        if let Some(ctx) = scales {
-                            for (i, slot) in domains.iter_mut().enumerate() {
-                                if let Some(Some(shared)) = ctx.shared_component_domains.get(i) {
-                                    *slot = *shared;
-                                }
+                    let mut domains = if slices.first().is_some_and(|s| s.is_empty()) {
+                        (0..scale.arity())
+                            .map(|i| {
+                                scale
+                                    .get_component_domain(i)
+                                    .map(crate::theme::ColorDomain::as_pair)
+                                    .or_else(|| {
+                                        scales
+                                            .and_then(|ctx| ctx.shared_component_domains.get(i))
+                                            .copied()
+                                            .flatten()
+                                    })
+                                    .unwrap_or((0.0, 1.0))
+                            })
+                            .collect()
+                    } else {
+                        scale.train_domains(&slices)?
+                    };
+                    if let Some(ctx) = scales {
+                        for (i, slot) in domains.iter_mut().enumerate() {
+                            if let Some(Some(shared)) = ctx.shared_component_domains.get(i) {
+                                *slot = *shared;
                             }
-                        }
-                        if let Ok(resolved) = scale.prepare(&domains, Some(theme.color_scales())) {
-                            let mut out = Vec::with_capacity(n);
-                            let mut tuple = vec![None; values.len()];
-                            for row in 0..n {
-                                for (c_idx, col) in values.iter().enumerate() {
-                                    tuple[c_idx] = col.get(row).flatten();
-                                }
-                                out.push(resolved.color(&tuple).ok());
-                            }
-                            return Self::PerRow(out);
                         }
                     }
-                    return Self::None;
+                    let resolved = scale.prepare(&domains, Some(theme.color_scales()))?;
+                    let mut out = Vec::with_capacity(n);
+                    let mut tuple = vec![None; values.len()];
+                    for row in 0..n {
+                        if row_mask.is_some_and(|m| !m.get(row).copied().unwrap_or(false)) {
+                            out.push(None);
+                            continue;
+                        }
+                        for (c_idx, col) in values.iter().enumerate() {
+                            tuple[c_idx] = col.get(row).flatten();
+                        }
+                        if tuple.iter().any(Option::is_none) && scale.get_missing().is_none() {
+                            out.push(None);
+                        } else {
+                            out.push(Some(resolved.color(&tuple)?));
+                        }
+                    }
+                    return Ok(Self::PerRow(out));
                 }
             }
         }
         if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {
-            return Self::PerRow(categorical_colors(
+            return Ok(Self::PerRow(categorical_colors(
                 hue,
                 scales.and_then(|s| s.categorical_color_scale.as_ref()),
                 theme,
-            ));
+            )));
         }
-        Self::None
+        Ok(Self::None)
     }
 
     fn color_at(&self, row: usize) -> Option<Color> {

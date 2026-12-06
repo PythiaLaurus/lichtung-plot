@@ -737,17 +737,36 @@ fn linear_srgb_to_hsluv(rgb: [f64; 3]) -> [f64; 3] {
     [h, s, (l / 100.0).clamp(0.0, 1.0)]
 }
 
-fn hsluv_to_linear_srgb([h_deg, s_unit, l_unit]: [f64; 3]) -> [f64; 3] {
-    let l = l_unit * 100.0;
+fn hsluv_to_linear_srgb([h_deg, s_unit, l_unit]: [f64; 3], gamut: GamutPolicy) -> Result<[f64; 3]> {
+    if !(-GAMUT_SLACK..=1.0 + GAMUT_SLACK).contains(&l_unit) && gamut == GamutPolicy::Error {
+        return Err(Error::Data(
+            format!("HSLuv lightness {l_unit} is outside sRGB gamut [0, 1]").into(),
+        ));
+    }
+    let l_clamped = l_unit.clamp(0.0, 1.0);
+    let l = l_clamped * 100.0;
     if l <= 1e-8 {
-        return [0.0, 0.0, 0.0];
+        return Ok([0.0, 0.0, 0.0]);
     }
     if l >= 99.999_999 {
-        return [1.0, 1.0, 1.0];
+        return Ok([1.0, 1.0, 1.0]);
     }
+    let eff_s = if s_unit > 1.0 + GAMUT_SLACK {
+        match gamut {
+            GamutPolicy::Error => {
+                return Err(Error::Data(
+                    format!("HSLuv saturation {s_unit} exceeds sRGB gamut [0, 1]").into(),
+                ));
+            }
+            GamutPolicy::ReduceChroma => 1.0,
+            GamutPolicy::ClipRgb => s_unit,
+        }
+    } else {
+        s_unit.clamp(0.0, 1.0)
+    };
     let h = wrap_hue(h_deg);
     let max_c = hsluv_max_chroma(l, h);
-    let c = max_c * s_unit;
+    let c = max_c * eff_s;
     let h_rad = h.to_radians();
     let u = c * h_rad.cos();
     let v = c * h_rad.sin();
@@ -758,9 +777,19 @@ fn hsluv_to_linear_srgb([h_deg, s_unit, l_unit]: [f64; 3]) -> [f64; 3] {
     };
     let var_u = u / (13.0 * l) + REF_U;
     let var_v = v / (13.0 * l) + REF_V;
+    if var_v <= 1e-12 {
+        return match gamut {
+            GamutPolicy::Error => Err(Error::Data(
+                format!("HSLuv saturation {s_unit} hits CIE u'v' singularity (v'={var_v})").into(),
+            )),
+            GamutPolicy::ReduceChroma | GamutPolicy::ClipRgb => {
+                hsluv_to_linear_srgb([h_deg, 1.0, l_clamped], GamutPolicy::ClipRgb)
+            }
+        };
+    }
     let x = y * 9.0 * var_u / (4.0 * var_v);
     let z = y * (12.0 - 3.0 * var_u - 20.0 * var_v) / (4.0 * var_v);
-    mat3_mul(&HSLUV_M_INV, [x, y, z])
+    Ok(mat3_mul(&HSLUV_M_INV, [x, y, z]))
 }
 
 // ── Public conversions ───────────────────────────────────────────────────────
@@ -844,11 +873,21 @@ pub(crate) fn components_to_opaque(
         }
         ColorSpace::SrgbLinear => linear_srgb_to_opaque(c, gamut),
         ColorSpace::Hsl => {
-            let srgb = hsl_to_srgb(c);
+            if c[1] < -GAMUT_SLACK {
+                return Err(Error::Data(
+                    format!("HSL saturation must be non-negative; got {}", c[1]).into(),
+                ));
+            }
+            let srgb = hsl_to_srgb([c[0], c[1].max(0.0), c[2]]);
             components_to_opaque(ColorSpace::Srgb, srgb, gamut)
         }
         ColorSpace::Hsv => {
-            let srgb = hsv_to_srgb(c);
+            if c[1] < -GAMUT_SLACK {
+                return Err(Error::Data(
+                    format!("HSV saturation must be non-negative; got {}", c[1]).into(),
+                ));
+            }
+            let srgb = hsv_to_srgb([c[0], c[1].max(0.0), c[2]]);
             components_to_opaque(ColorSpace::Srgb, srgb, gamut)
         }
         ColorSpace::Hsluv => {
@@ -857,7 +896,7 @@ pub(crate) fn components_to_opaque(
                     format!("HSLuv saturation must be non-negative; got {}", c[1]).into(),
                 ));
             }
-            let lin = hsluv_to_linear_srgb([c[0], c[1].max(0.0), c[2]]);
+            let lin = hsluv_to_linear_srgb([c[0], c[1].max(0.0), c[2]], gamut)?;
             linear_srgb_to_opaque(lin, gamut)
         }
         ColorSpace::Oklab => oklab_to_opaque(
@@ -961,7 +1000,7 @@ pub(crate) fn mix_opaque(
             format!("color mix fraction must be finite in [0, 1]; got {t}").into(),
         ));
     }
-    if t.to_bits() == 0.0_f64.to_bits() {
+    if t == 0.0 {
         return Ok(first);
     }
     if t.to_bits() == 1.0_f64.to_bits() {
@@ -1016,7 +1055,7 @@ pub(crate) fn mix_color(
             format!("color mix fraction must be finite in [0, 1]; got {t}").into(),
         ));
     }
-    if t.to_bits() == 0.0_f64.to_bits() {
+    if t == 0.0 {
         return Ok(first);
     }
     if t.to_bits() == 1.0_f64.to_bits() {
@@ -1070,6 +1109,108 @@ pub(crate) fn mix_color(
     } else {
         for i in 0..3 {
             out[i] = (w0 * c0[i] + w1 * c1[i]) / alpha;
+        }
+    }
+    let rgb = components_to_opaque(space, out, gamut)?;
+    Color::from(rgb).alpha(alpha)
+}
+
+/// Single-pass `f64` 4-corner bilinear interpolation in `space` with premultiplied alpha
+/// weighting for non-angular channels, exact node preservation, and ONE final RGB8 quantization
+/// under `gamut` (no intermediate RGB8 rounding).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "four RGBA corners, two unit fractions, and explicit color interpolation policy"
+)]
+pub(crate) fn mix_color_bilinear(
+    c00: Color,
+    c10: Color,
+    c01: Color,
+    c11: Color,
+    tx: f64,
+    ty: f64,
+    space: ColorSpace,
+    hue_direction: HueDirection,
+    gamut: GamutPolicy,
+) -> Result<Color> {
+    if !tx.is_finite()
+        || !(0.0..=1.0).contains(&tx)
+        || !ty.is_finite()
+        || !(0.0..=1.0).contains(&ty)
+    {
+        return Err(Error::Data(
+            format!("bilinear color mix fractions must be finite in [0, 1]; got ({tx}, {ty})")
+                .into(),
+        ));
+    }
+    if ty == 0.0 {
+        return mix_color(c00, c10, tx, space, hue_direction, gamut);
+    }
+    if ty.to_bits() == 1.0_f64.to_bits() {
+        return mix_color(c01, c11, tx, space, hue_direction, gamut);
+    }
+    if tx == 0.0 {
+        return mix_color(c00, c01, ty, space, hue_direction, gamut);
+    }
+    if tx.to_bits() == 1.0_f64.to_bits() {
+        return mix_color(c10, c11, ty, space, hue_direction, gamut);
+    }
+    let corners = [c00, c10, c01, c11];
+    let weights = [
+        (1.0 - tx) * (1.0 - ty),
+        tx * (1.0 - ty),
+        (1.0 - tx) * ty,
+        tx * ty,
+    ];
+    let alphas = [
+        c00.get_alpha(),
+        c10.get_alpha(),
+        c01.get_alpha(),
+        c11.get_alpha(),
+    ];
+    let alpha = (0..4)
+        .map(|k| weights[k] * alphas[k])
+        .sum::<f64>()
+        .clamp(0.0, 1.0);
+    if alpha <= 0.0 {
+        return Ok(Color::TRANSPARENT);
+    }
+    let comps = [
+        opaque_to_components(OpaqueColor::rgb(c00.red(), c00.green(), c00.blue()), space)?,
+        opaque_to_components(OpaqueColor::rgb(c10.red(), c10.green(), c10.blue()), space)?,
+        opaque_to_components(OpaqueColor::rgb(c01.red(), c01.green(), c01.blue()), space)?,
+        opaque_to_components(OpaqueColor::rgb(c11.red(), c11.green(), c11.blue()), space)?,
+    ];
+    let _ = corners;
+    let mut out = [0.0_f64; 3];
+    let hue_idx = space.hue_index();
+    for ch in 0..3 {
+        if hue_idx == Some(ch) {
+            let pair_hue = |i: usize, j: usize, t: f64| -> Option<f64> {
+                let valid_i = alphas[i] > 0.0 && !space.is_achromatic(comps[i]);
+                let valid_j = alphas[j] > 0.0 && !space.is_achromatic(comps[j]);
+                match (valid_i, valid_j) {
+                    (false, false) => None,
+                    (true, false) => Some(comps[i][ch]),
+                    (false, true) => Some(comps[j][ch]),
+                    (true, true) => Some(interpolate_hue(
+                        comps[i][ch],
+                        comps[j][ch],
+                        t,
+                        hue_direction,
+                    )),
+                }
+            };
+            let h_top = pair_hue(0, 1, tx);
+            let h_bot = pair_hue(2, 3, tx);
+            out[ch] = match (h_top, h_bot) {
+                (None, None) => 0.0,
+                (Some(h), None) | (None, Some(h)) => h,
+                (Some(ht), Some(hb)) => interpolate_hue(ht, hb, ty, hue_direction),
+            };
+        } else {
+            let num: f64 = (0..4).map(|k| weights[k] * alphas[k] * comps[k][ch]).sum();
+            out[ch] = num / alpha;
         }
     }
     let rgb = components_to_opaque(space, out, gamut)?;

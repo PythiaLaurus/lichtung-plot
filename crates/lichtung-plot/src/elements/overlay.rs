@@ -752,9 +752,52 @@ pub(crate) fn plot_to_authored_layer(
         }
     }
     if let Some(pc) = other.point_color_spec() {
-        if row_mask.is_none() {
-            layer.point_color = Some(pc.clone());
-        }
+        layer.point_color = Some(match pc {
+            crate::scales::ColorChannel::Fixed(c) => crate::scales::ColorChannel::Fixed(*c),
+            crate::scales::ColorChannel::Literal(cols) => {
+                let filtered: Vec<crate::Color> = cols
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| {
+                        row_mask
+                            .as_deref()
+                            .is_none_or(|m| m.get(*i).copied().unwrap_or(false))
+                    })
+                    .map(|(_, &c)| c)
+                    .collect();
+                crate::scales::ColorChannel::Literal(filtered)
+            }
+            crate::scales::ColorChannel::Numeric { values, unit } => {
+                crate::scales::ColorChannel::Numeric {
+                    values: filter_numeric_values(values, row_mask.as_deref()),
+                    unit: unit.clone(),
+                }
+            }
+            crate::scales::ColorChannel::Categorical(cats) => {
+                crate::scales::ColorChannel::Categorical(filter_category_values(
+                    cats,
+                    row_mask.as_deref(),
+                )?)
+            }
+            crate::scales::ColorChannel::Components {
+                values,
+                scale,
+                units,
+            } => crate::scales::ColorChannel::Components {
+                values: values
+                    .iter()
+                    .map(|col| filter_numeric_values(col, row_mask.as_deref()))
+                    .collect(),
+                scale: scale.clone(),
+                units: units.clone(),
+            },
+        });
+    }
+    if let Some(cs) = other.continuous_color_scale_spec() {
+        layer.continuous_color_scale = Some(cs.clone());
+    }
+    if let Some(cat_cs) = other.categorical_color_scale_spec() {
+        layer.categorical_color_scale = Some(cat_cs.clone());
     }
     if let Some((ps_vals, ps_scale)) = other.point_size_spec() {
         layer.point_size = Some((
