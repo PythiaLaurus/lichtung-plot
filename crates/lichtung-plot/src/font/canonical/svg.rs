@@ -22,8 +22,40 @@ pub(crate) struct SvgFontCatalog {
     copied: HashSet<ID>,
 }
 
+#[cfg(test)]
+thread_local! {
+    static FIXTURE_FONTS: std::cell::RefCell<Option<Vec<Vec<u8>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Scope the external SVG catalogue to real generated font files for a test.
+/// The ordinary renderer and host font inventory are otherwise untouched.
+#[cfg(test)]
+pub(super) fn with_fixture_fonts<T>(fonts: Vec<Vec<u8>>, test: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Vec<Vec<u8>>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FIXTURE_FONTS.replace(self.0.take());
+        }
+    }
+    let _restore = Restore(FIXTURE_FONTS.replace(Some(fonts)));
+    test()
+}
+
 impl SvgFontCatalog {
     pub(crate) fn new() -> Result<Self> {
+        #[cfg(test)]
+        if let Some(fonts) = FIXTURE_FONTS.with_borrow(Clone::clone) {
+            return Ok(Self {
+                core: CanonicalFontCore::from_generated(
+                    fonts,
+                    &super::HostGenericNames::default(),
+                    FontPreparation::new(),
+                    scalar_presence_map()?,
+                )?,
+                copied: HashSet::new(),
+            });
+        }
         Ok(Self {
             core: CanonicalFontCore::discover_prepared(
                 FontPreparation::new(),

@@ -24,7 +24,7 @@
   declarations, separate the old coupled format from visibility and change
   `recipe_version` to `"0.4.0"`.
 
-## 0.3.0 (unreleased)
+## 0.3.0 — 2026-12-06
 
 ### Added
 

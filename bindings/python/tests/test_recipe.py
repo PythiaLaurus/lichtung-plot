@@ -94,14 +94,21 @@ def test_theme_recipe_owns_complete_native_values_and_ignores_context(tmp_path):
 
 def test_recipe_path_and_unknown_field_diagnostics(tmp_path):
     path = tmp_path / "paper.toml"
-    path.write_text('recipe_version = "0.4.0"\n[theme]\npreset = "science"\n'
-                    '[theme.axes]\ngrid = false\n', encoding="utf-8")
-    recipe = Recipe.read(path)
-    assert recipe.theme().axes.grid is None
-    assert recipe.theme().surfaces == Theme.science().surfaces
     copy = tmp_path / "copy.toml"
-    recipe.write(copy)
-    assert copy.read_bytes() == path.read_bytes()
+    source = ('recipe_version = "0.4.0"\n[theme]\npreset = "science"\n'
+              '[theme.axes]\ngrid = false\n')
+    # TOML accepts both line endings. A native declaration round-trip retains
+    # content, while the document serializer may normalize the line endings.
+    for newline in ("\n", "\r\n"):
+        original = source.replace("\n", newline).encode("utf-8")
+        path.write_bytes(original)
+        recipe = Recipe.read(path)
+        assert recipe.theme().axes.grid is None
+        assert recipe.theme().surfaces == Theme.science().surfaces
+        recipe.write(copy)
+        assert copy.read_text(encoding="utf-8") == source
+        assert Recipe.read(copy).theme() == recipe.theme()
+        assert path.read_bytes() == original
     path.write_text('recipe_version = "0.4.0"\n[theme.axes]\ngrids = false\n', encoding="utf-8")
     with pytest.raises(DataError, match="theme.*axes.*grids"):
         Recipe.read(path)

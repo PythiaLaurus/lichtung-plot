@@ -26,31 +26,31 @@ Canvas 面板组版，再将定稿发布为轮廓 SVG、保留文字的 SVG、PN
 ## 安装
 
 本仓库正在开发 0.4.0 API。已发布的
-[0.2.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.2.0)
-可在 [crates.io](https://crates.io/crates/lichtung-plot) 与
-[PyPI](https://pypi.org/project/lichtung-plot/0.2.0/) 安装。运行下文示例时
+[0.3.0 版本](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.3.0)
+可在 [crates.io](https://crates.io/crates/lichtung-plot/0.3.0) 与
+[PyPI](https://pypi.org/project/lichtung-plot/0.3.0/) 安装。运行下文示例时
 请选择对应版本。Rust 核心与两个适配器分别打包；
 仅依赖核心不会引入适配器或命令包。
 
 ```sh
-cargo add lichtung-plot
-python -m pip install lichtung-plot
+cargo add lichtung-plot@0.3.0
+python -m pip install lichtung-plot==0.3.0
 ```
 
 从 0.3.0 起，普通 Python 安装同时提供 `lichtung-plot` 命令。也可通过
 uv 隔离工具、uv 项目或 Rust 源码安装同一命令：
 
 ```sh
-uv tool install lichtung-plot
+uv tool install lichtung-plot==0.3.0
 # 在 uv 项目中：
-uv add lichtung-plot
+uv add lichtung-plot==0.3.0
 uv run lichtung-plot --help
 # Rust 原生命令：
-cargo install lichtung-plot-cli
+cargo install lichtung-plot-cli --version 0.3.0 --locked
 ```
 
 [发行页](https://github.com/PythiaLaurus/lichtung-plot/releases)列出实际可用版本、
-可独立运行的命令制品、平台验收结果及校验值。在对应版本正式发布之前，可让 Rust
+可独立运行的命令制品、平台验收结果及校验值。使用未发布的 API 时，可让 Rust
 依赖实际工作区成员路径、安装匹配的本地 wheel，或在本仓库根运行
 `cargo install --locked --path crates/lichtung-plot-cli`。
 
