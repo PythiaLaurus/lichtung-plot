@@ -66,23 +66,37 @@ fn asset_font_is_sealed_with_its_css_alias_and_embedding_permission() {
 
 #[test]
 fn missing_visible_asset_glyph_refuses_only_outline_devices() {
-    use crate::composition::{ImageAsset, PanelImage};
-    let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"32\"><text x=\"1\" y=\"22\" font-family=\"sans-serif\" font-size=\"20\">&#x10FFFF;</text></svg>";
-    let asset = ImageAsset::from_svg_bytes(source.as_bytes()).unwrap();
-    let output = crate::Canvas::grid(1, 1)
-        .unwrap()
-        .size(160, 100)
-        .panel(0, 0, PanelImage::new(asset).size(80., 64.))
-        .unwrap()
-        .render()
-        .unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    output
-        .svg_preserve_text(folder.path().join("author.svg"))
-        .unwrap();
-    let error = output.svg(folder.path().join("outline.svg")).unwrap_err();
-    assert!(error.to_string().contains("glyph"), "{error}");
-    assert!(output
-        .png_preview(folder.path().join("raster.png"))
-        .is_err());
+    // Some host fonts (including last-resort faces) cover Unicode
+    // noncharacters. Use an actual finite cmap rather than guessing which
+    // scalar the host cannot supply.
+    let font = build_test_font_with_coverage("Asset fixture", &['A']);
+    super::super::svg::with_fixture_fonts(vec![font], || {
+        let render = |scalar| {
+            let source = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"32\"><text x=\"1\" y=\"22\" font-family=\"Asset fixture\" font-size=\"20\">{scalar}</text></svg>");
+            let asset = ImageAsset::from_svg_bytes(source.as_bytes()).unwrap();
+            crate::Canvas::grid(1, 1)
+                .unwrap()
+                .size(160, 100)
+                .panel(0, 0, PanelImage::new(asset).size(80., 64.))
+                .unwrap()
+                .render()
+                .unwrap()
+        };
+        let folder = tempfile::tempdir().unwrap();
+        let covered = render('A');
+        covered.svg(folder.path().join("covered.svg")).unwrap();
+        covered
+            .png_preview(folder.path().join("covered.png"))
+            .unwrap();
+
+        let output = render('B');
+        output
+            .svg_preserve_text(folder.path().join("author.svg"))
+            .unwrap();
+        let error = output.svg(folder.path().join("outline.svg")).unwrap_err();
+        assert!(error.to_string().contains("glyph"), "{error}");
+        assert!(output
+            .png_preview(folder.path().join("raster.png"))
+            .is_err());
+    });
 }
