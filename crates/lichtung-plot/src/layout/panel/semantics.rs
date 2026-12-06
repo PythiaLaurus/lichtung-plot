@@ -51,7 +51,12 @@ impl AxisSemanticInputs {
                     spec.format.clone()
                 },
             ),
-            AxisIntentRef::MatrixVariable | AxisIntentRef::NativeAmplitude => (
+            AxisIntentRef::MatrixVariable { format, .. } => (
+                crate::coordinates::TickGeneration::automatic(),
+                crate::coordinates::CategoryLabelSelection::all(),
+                format.cloned(),
+            ),
+            AxisIntentRef::NativeAmplitude => (
                 crate::coordinates::TickGeneration::automatic(),
                 crate::coordinates::CategoryLabelSelection::all(),
                 None,

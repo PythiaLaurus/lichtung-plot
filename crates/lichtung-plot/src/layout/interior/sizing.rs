@@ -236,7 +236,7 @@ pub(crate) fn body_preference(
             )
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Matrix) => {
-            crate::plots::matrix::natural_body_preference(plot, registered, theme)
+            crate::plots::matrix::natural_body_preference(plot, registered, operation, theme)
         }
         InteriorRoute::SpecializedGrid(SpecializedGrid::Heatmap) => {
             crate::plots::heatmap::natural_body_preference(registered, intrinsic, operation, theme)
@@ -315,6 +315,7 @@ pub(crate) fn horizontal_gutter_preference(
         theme.axes.coordinate_chrome()
     };
     let mut label_width = 0.0_f64;
+    let mut explanation_width = 0.0_f64;
     let mut include_label = |label: &str| -> Result<(), Error> {
         if !label.is_empty() {
             let plan = theme.measure_appearance_text(
@@ -385,6 +386,41 @@ pub(crate) fn horizontal_gutter_preference(
                 include_label(&crate::layout::format_guide_label(value, 0)?)?;
             }
         }
+    } else if plot.kind() == PlotKind::Matrix {
+        if let Some(registered) = registered {
+            if let Some((variables, _)) = registered.axes.matrix() {
+                let numeric = registered.axis_numeric_binding(operation)?;
+                for index in 0..variables.len() {
+                    let base = registered.axes.axis_at(
+                        plot,
+                        crate::orchestrator::registration::AxisSlot::MatrixVariable(index),
+                    );
+                    if let Some(probe) =
+                        base.numeric_probe_on(numeric, crate::layout::AxisSide::Left)?
+                    {
+                        if !theme
+                            .tick_text_appearance(crate::layout::AxisSide::Left)
+                            .hidden()
+                        {
+                            for label in &probe.labels {
+                                include_label(label)?;
+                            }
+                        }
+                        if let Some(text) = &probe.explanation {
+                            let appearance = text.appearance(&theme.typography.axes.tick_label);
+                            if !appearance.hidden() {
+                                explanation_width =
+                                    explanation_width.max(crate::theme::AxisLengths::hard(
+                                        &lengths
+                                            .y_title_tick_label_gap
+                                            .add_pixels(appearance.theme.line_pitch_pixels())?,
+                                    )?);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
     let edge = theme.panel_edge_lengths()?;
     let left = lengths
@@ -394,7 +430,7 @@ pub(crate) fn horizontal_gutter_preference(
         .add_pixels(title.line_pitch_pixels())?
         .add_length(&chrome.outward(crate::layout::AxisSide::Left, true)?)
         .add_length(&edge.left)
-        .add_pixels(label_width)?;
+        .add_pixels(label_width + explanation_width)?;
     // Matrix's native variable Grid owns its trailing horizontal edge. Its
     // outer preference estimates only the leading axis column here.
     if plot.kind() == PlotKind::Matrix {

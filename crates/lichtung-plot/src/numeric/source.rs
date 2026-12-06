@@ -109,6 +109,7 @@ impl OwnerInfo {
                 .transpose()?,
             shared: self.shared,
             alpha_guide: self.alpha_guide.clone(),
+            matrix_variable: self.matrix_variable.clone(),
             scope: self
                 .scope
                 .as_deref()
@@ -136,6 +137,7 @@ impl OwnerInfo {
                 .transpose()?,
             shared: false,
             alpha_guide: None,
+            matrix_variable: None,
             scope: None,
         })
     }
@@ -155,15 +157,35 @@ pub(crate) struct AxisRequest<'v> {
     pub(crate) axis: AxisRef,
     pub(crate) domain: DomainInfo,
     pub(crate) phase: AxisNumericPhase,
+    matrix_variable: Option<&'v crate::data::RawKey>,
 }
 
 impl<'v> AxisRequest<'v> {
+    fn policy(
+        axis: crate::orchestrator::registration::BaseAxisRef<'v>,
+    ) -> Option<(
+        Option<&'v crate::NumericFormat>,
+        &'v crate::coordinates::TickGeneration,
+        Option<&'v crate::data::RawKey>,
+    )> {
+        use crate::orchestrator::registration::AxisIntentRef;
+        static AUTOMATIC: crate::coordinates::TickGeneration =
+            crate::coordinates::TickGeneration::automatic();
+        match axis.intent {
+            AxisIntentRef::Authored(spec) => Some((spec.format.as_deref(), &spec.generation, None)),
+            AxisIntentRef::MatrixVariable { key, format } => {
+                Some((format.map(std::sync::Arc::as_ref), &AUTOMATIC, Some(key)))
+            }
+            AxisIntentRef::NativeAmplitude => None,
+        }
+    }
+
     pub(crate) fn base(
         binding: NumericBinding<'v>,
         axis: crate::orchestrator::registration::BaseAxisRef<'v>,
         side: crate::layout::AxisSide,
     ) -> Result<Option<Self>> {
-        let Some(authored) = axis.authored() else {
+        let Some((format, generation, matrix_variable)) = Self::policy(axis) else {
             return Ok(None);
         };
         let range = axis.extent()?.pair();
@@ -178,8 +200,8 @@ impl<'v> AxisRequest<'v> {
                 plot_id: Some(&axis.witness().plot_id),
                 ..binding
             },
-            format: authored.format.as_deref(),
-            generation: &authored.generation,
+            format,
+            generation,
             axis: match side {
                 crate::layout::AxisSide::Bottom => AxisRef::X,
                 crate::layout::AxisSide::Left => AxisRef::Y,
@@ -195,6 +217,7 @@ impl<'v> AxisRequest<'v> {
                 },
             ),
             phase: AxisNumericPhase::Base,
+            matrix_variable,
         }))
     }
 
@@ -208,7 +231,7 @@ impl<'v> AxisRequest<'v> {
         projection: &crate::layout::Projection,
         side: crate::layout::AxisSide,
     ) -> Result<Option<Self>> {
-        let Some(authored) = axis.base.authored() else {
+        let Some((format, generation, matrix_variable)) = Self::policy(axis.base) else {
             return Ok(None);
         };
         let range = axis.domain.extent.pair();
@@ -223,8 +246,8 @@ impl<'v> AxisRequest<'v> {
                 plot_id: Some(&axis.base.witness().plot_id),
                 ..binding
             },
-            format: authored.format.as_deref(),
-            generation: &authored.generation,
+            format,
+            generation,
             axis: match side {
                 crate::layout::AxisSide::Bottom => AxisRef::X,
                 crate::layout::AxisSide::Left => AxisRef::Y,
@@ -252,6 +275,7 @@ impl<'v> AxisRequest<'v> {
                     crate::layout::AxisSide::Left => projection.panel_box().height(),
                 },
             },
+            matrix_variable,
         }))
     }
 
@@ -297,6 +321,7 @@ impl<'v> AxisRequest<'v> {
         let mut info = self
             .binding
             .indexed(operands, role, purpose, Some(self.domain.clone()))?;
+        info.owner.matrix_variable = self.matrix_variable.cloned();
         if let Some(indices) = source_indices {
             if indices.len() != info.values.len() {
                 return Err(Error::Render(

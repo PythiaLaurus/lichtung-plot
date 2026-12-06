@@ -86,6 +86,14 @@ impl crate::orchestrator::registration::BaseAxisRef<'_> {
         else {
             unreachable!("numeric coordinate source")
         };
+        self.numeric_probe_on(numeric, axis_side)
+    }
+
+    pub(crate) fn numeric_probe_on(
+        self,
+        numeric: crate::numeric::source::NumericBinding<'_>,
+        axis_side: crate::layout::AxisSide,
+    ) -> Result<Option<crate::numeric::set::FormattedSet>, Error> {
         if self.exact_ticks()?.is_some() || self.source.categories.is_some() {
             return Ok(None);
         }

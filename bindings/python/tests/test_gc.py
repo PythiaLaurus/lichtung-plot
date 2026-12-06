@@ -53,6 +53,31 @@ def test_alpha_guide_formatter_roots_survive_hiding_and_retire_independently():
     assert stroke_ref() is None
 
 
+def test_matrix_formatter_roots_are_independent_original_variables():
+    import lichtung_plot as lp
+    np = pytest.importorskip("numpy")
+
+    plot = lp.matrix(np.array([[1., 2.], [2., 5.], [3., 4.]]), variables=lp.cols[0, 1])
+    keys = [v.key for v in plot.data(lp.data.DataRole.VARIABLES).value.variables]
+    first, second = Formatter(plot), Formatter(plot)
+    first_ref, second_ref = weakref.ref(first), weakref.ref(second)
+    plot.matrix_tick_format(keys[0], NumericFormat.value_function(first))
+    plot.matrix_tick_format(keys[1], NumericFormat.value_function(second))
+    del first, second
+    retained = plot.copy()
+    readback = plot.get_numeric_format(target="matrix_tick", variable=keys[0])
+    plot.matrix_tick_format(keys[0], None)
+    del retained
+    gc.collect()
+    assert first_ref() is not None and second_ref() is not None
+    del readback
+    gc.collect()
+    assert first_ref() is None and second_ref() is not None
+    plot.matrix_tick_format(keys[1], None)
+    gc.collect()
+    assert second_ref() is None
+
+
 class Formatter:
     def __init__(self, plot):
         self.plot = plot

@@ -25,8 +25,26 @@ use crate::values::{
     PySignificanceMarkStyle, PyTextLayout, PyTextPosition, PyTheme, TextIntent,
 };
 
-fn numeric_target(name: &str) -> PyResult<(core::formatting::NumericTarget, CallbackSlot)> {
+fn numeric_target(
+    name: &str,
+    variable: Option<&Bound<'_, PyAny>>,
+) -> PyResult<(core::formatting::NumericTarget, CallbackSlot)> {
     use core::formatting::NumericTarget as Target;
+    if name == "matrix_tick" {
+        let variable = variable.ok_or_else(|| {
+            PyValueError::new_err("target='matrix_tick' requires an original variable key")
+        })?;
+        let key = values::data::capture_key(variable)?;
+        return Ok((
+            Target::matrix_tick(key.clone()),
+            CallbackSlot::MatrixFormat(key),
+        ));
+    }
+    if variable.is_some() {
+        return Err(PyValueError::new_err(format!(
+            "numeric format target {name:?} does not accept variable"
+        )));
+    }
     Ok(match name {
         "x_tick" => (Target::X_TICK, CallbackSlot::XFormat),
         "y_tick" => (Target::Y_TICK, CallbackSlot::YFormat),
@@ -358,6 +376,10 @@ impl PyPlotOwner {
                     "plot changed during configuration preparation; the stale edit was not committed",
                 ));
             }
+            owner.roots.prepare_slot(
+                &slot,
+                incoming_roots.as_ref().expect("prepared callback roots"),
+            )?;
             let native = owner.native.replace(incoming);
             let roots = owner.roots.replace(
                 slot,
@@ -1178,13 +1200,14 @@ owner_api! {
     }
     }
     manual {
-    #[pyo3(signature = (format, *, target))]
+    #[pyo3(signature = (format, *, target, variable=None))]
     fn numeric_format(
         slf: &Bound<'_, Self>,
         format: Option<PyRef<'_, PyNumericFormat>>,
         target: &str,
+        variable: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<()> {
-        let (target, slot) = numeric_target(target)?;
+        let (target, slot) = numeric_target(target, variable)?;
         let (format, roots) = match format {
             Some(format) => {
                 let (native, roots) = format.snapshot(slf.py())?;
@@ -1202,20 +1225,21 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (*, target))]
+    #[pyo3(signature = (*, target, variable=None))]
     fn get_numeric_format(
         &self,
         py: Python<'_>,
         target: &str,
+        variable: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Option<PyNumericFormat>> {
-        let (target, slot) = numeric_target(target)?;
+        let (target, slot) = numeric_target(target, variable)?;
         let native = native_snapshot(self.native.as_ref())?;
         let format = all_families!(call_configs, native.as_ref(), config =>
             config.native.get_numeric_format(target)).map_err(crate::native_error)?;
         format.map(|format| {
             Ok(PyNumericFormat::from_parts(
                 format.clone(),
-                callbacks::clone_roots(py, &self.roots.slots[slot.index()])?,
+                callbacks::clone_roots(py, self.roots.for_slot(&slot))?,
             ))
         }).transpose()
     }

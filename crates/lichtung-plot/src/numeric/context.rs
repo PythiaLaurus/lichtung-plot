@@ -125,6 +125,7 @@ pub(crate) struct OwnerInfo {
     pub(crate) shared: bool,
     pub(crate) scope: Option<String>,
     pub(crate) alpha_guide: Option<crate::decorations::legend::alpha::AlphaSectionIdentity>,
+    pub(crate) matrix_variable: Option<crate::data::RawKey>,
 }
 
 /// Semantic producer description, never a kernel/backend handle.
@@ -146,6 +147,10 @@ impl<'a> NumericOwner<'a> {
     /// Whether this one result is shared by contributing owners.
     pub const fn is_shared(&self) -> bool {
         self.0.shared
+    }
+    /// The original Matrix variable owning these generated ticks.
+    pub fn matrix_variable(&self) -> Option<&'a crate::data::RawKey> {
+        self.0.matrix_variable.as_ref()
     }
 }
 

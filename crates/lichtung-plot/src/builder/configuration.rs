@@ -39,7 +39,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         format: impl Into<Option<&'f NumericFormat>>,
         target: NumericTarget,
     ) -> crate::Result<Self> {
-        self.description.validate_numeric_target(target)?;
+        self.description.validate_numeric_target(&target)?;
         let format = format.into().map(NumericFormat::try_copy).transpose()?;
         Ok(self.with_numeric_format(target, format))
     }
@@ -47,8 +47,9 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Read the actual authored override, apart from the consumer's default.
     pub fn get_numeric_format(
         &self,
-        target: NumericTarget,
+        target: impl std::borrow::Borrow<NumericTarget>,
     ) -> crate::Result<Option<&NumericFormat>> {
+        let target = target.borrow();
         self.description.validate_numeric_target(target)?;
         Ok(self.description.numeric_format_spec(target))
     }
@@ -64,6 +65,16 @@ impl<K: crate::kind::Marker> Plot<K> {
             Target::EstimateLabel => &mut payload.estimate_label_format,
             Target::Total => &mut payload.total_format,
             Target::AlphaLabel(target) => &mut payload.alpha_label_formats[target.index()],
+            Target::MatrixTick(variable) => {
+                if let Some(format) = format {
+                    payload
+                        .matrix_tick_formats
+                        .insert(variable, std::sync::Arc::new(format));
+                } else {
+                    payload.matrix_tick_formats.remove(&variable);
+                }
+                return self;
+            }
         };
         *slot = format.map(std::sync::Arc::new);
         self
@@ -892,6 +903,46 @@ impl<K: crate::kind::Marker> Plot<K> {
     {
         self.description.raw_overlay = overlay;
         self
+    }
+}
+
+impl Plot<crate::kind::Matrix> {
+    /// Replace one original variable's numeric tick presentation in both
+    /// Matrix directions. `variable` selects the original typed
+    /// [`crate::data::RawKey`], not a display alias or inferred position.
+    /// `None` restores automatic numeric ticks after verifying that the
+    /// variable exists and is unambiguous.
+    ///
+    /// ```
+    /// use lichtung_plot::{formatting::NumericTarget, NumericFormat, NumericValues, Plot};
+    /// let format = NumericFormat::from_specifier(".1f")?;
+    /// let plot = Plot::matrix(vec![
+    ///     NumericValues::new("rain_mm", [1., 2., 3.]),
+    ///     NumericValues::new("temp_c", [10., 12., 15.]),
+    /// ])
+    /// .matrix_tick_format("rain_mm", format.clone())?;
+    /// assert_eq!(
+    ///     plot.get_numeric_format(NumericTarget::matrix_tick("rain_mm"))?,
+    ///     Some(&format)
+    /// );
+    /// let plot = plot.matrix_tick_format("rain_mm", None)?;
+    /// assert!(plot.get_numeric_format(NumericTarget::matrix_tick("rain_mm"))?.is_none());
+    /// # Ok::<(), lichtung_plot::Error>(())
+    /// ```
+    /// ```compile_fail
+    /// use lichtung_plot::{kind, NumericFormat, Plot};
+    /// fn unsupported(plot: Plot<kind::Scatter>, format: NumericFormat) {
+    ///     let _ = plot.matrix_tick_format("x", format);
+    /// }
+    /// ```
+    pub fn matrix_tick_format(
+        self,
+        variable: impl Into<crate::data::RawKey>,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        let target = NumericTarget::matrix_tick(variable);
+        self.description.validate_numeric_target(&target)?;
+        Ok(self.with_numeric_format(target, format.into()))
     }
 }
 

@@ -1,8 +1,8 @@
 //! Exact native configurations with Python references owned at their real roots.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
-use lichtung_plot::kind;
+use lichtung_plot::{data::RawKey, kind};
 use pyo3::exceptions::{PyMemoryError, PyRuntimeError};
 use pyo3::prelude::*;
 use pyo3::PyTraverseError;
@@ -50,7 +50,6 @@ pub(crate) mod publication;
 pub(crate) use canvas::PyCanvasOwner;
 pub(crate) use plot::PyPlotOwner;
 
-#[derive(Clone, Copy)]
 enum CallbackSlot {
     XFormat,
     YFormat,
@@ -63,10 +62,11 @@ enum CallbackSlot {
     PointAlphaFormat,
     LineAlphaFormat,
     FillAlphaFormat,
+    MatrixFormat(RawKey),
 }
 
 impl CallbackSlot {
-    const fn index(self) -> usize {
+    fn index(&self) -> usize {
         match self {
             Self::XFormat => 0,
             Self::YFormat => 1,
@@ -79,6 +79,7 @@ impl CallbackSlot {
             Self::PointAlphaFormat => 8,
             Self::LineAlphaFormat => 9,
             Self::FillAlphaFormat => 10,
+            Self::MatrixFormat(_) => unreachable!("matrix formats use raw variable keys"),
         }
     }
 }
@@ -86,6 +87,7 @@ impl CallbackSlot {
 #[derive(Default)]
 struct PlotRoots {
     slots: [CallbackRoots; 11],
+    matrix: HashMap<RawKey, CallbackRoots>,
 }
 
 impl PlotRoots {
@@ -95,11 +97,22 @@ impl PlotRoots {
         for (source, target) in self.slots.iter().zip(&mut target.slots) {
             *target = clone_roots(py, source)?;
         }
+        target
+            .matrix
+            .try_reserve(self.matrix.len())
+            .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+        for (key, roots) in &self.matrix {
+            target.matrix.insert(key.clone(), clone_roots(py, roots)?);
+        }
         Ok(())
     }
 
+    fn all(&self) -> impl Iterator<Item = &CallbackRoots> {
+        self.slots.iter().chain(self.matrix.values())
+    }
+
     fn pins(&self, py: Python<'_>) -> PyResult<CallbackRoots> {
-        let count = self.slots.iter().try_fold(0_usize, |count, roots| {
+        let count = self.all().try_fold(0_usize, |count, roots| {
             count
                 .checked_add(roots.len())
                 .ok_or_else(|| PyMemoryError::new_err("callback root count overflows storage"))
@@ -107,16 +120,42 @@ impl PlotRoots {
         let mut pins = Vec::new();
         pins.try_reserve(count)
             .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
-        pins.extend(self.slots.iter().flatten().map(|root| root.clone_ref(py)));
+        pins.extend(self.all().flatten().map(|root| root.clone_ref(py)));
         Ok(pins)
     }
 
+    fn prepare_slot(&mut self, slot: &CallbackSlot, incoming: &CallbackRoots) -> PyResult<()> {
+        if let CallbackSlot::MatrixFormat(key) = slot {
+            if !incoming.is_empty() && !self.matrix.contains_key(key) {
+                self.matrix
+                    .try_reserve(1)
+                    .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn for_slot(&self, slot: &CallbackSlot) -> &[Py<crate::callbacks::CallbackHolder>] {
+        match slot {
+            CallbackSlot::MatrixFormat(key) => self.matrix.get(key).map_or(&[], Vec::as_slice),
+            fixed => &self.slots[fixed.index()],
+        }
+    }
+
     fn replace(&mut self, slot: CallbackSlot, incoming: CallbackRoots) -> CallbackRoots {
-        std::mem::replace(&mut self.slots[slot.index()], incoming)
+        match slot {
+            CallbackSlot::MatrixFormat(key) if incoming.is_empty() => {
+                self.matrix.remove(&key).unwrap_or_default()
+            }
+            CallbackSlot::MatrixFormat(key) => {
+                self.matrix.insert(key, incoming).unwrap_or_default()
+            }
+            fixed => std::mem::replace(&mut self.slots[fixed.index()], incoming),
+        }
     }
 
     fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        for root in self.slots.iter().flatten() {
+        for root in self.all().flatten() {
             visit.call(root)?;
         }
         Ok(())

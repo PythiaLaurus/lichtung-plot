@@ -11,8 +11,8 @@ from __future__ import annotations
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, NumericFormat, bar, beeswarm, col, cols, heatmap, line_path, scatter
-from lichtung_plot.plots import Beeswarm, Heatmap, LinePath
+from lichtung_plot import Canvas, Color, NumericFormat, bar, beeswarm, col, cols, heatmap, line_path, matrix, scatter
+from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
 from lichtung_plot.data import Wide
 from lichtung_plot.scales import Alpha, AlphaValues
 
@@ -49,8 +49,14 @@ def role_boundaries(
 
     plot = scatter(frame, x=col["x"], y=col["y"])
     plot.numeric_format(NumericFormat(), target="x_tick").x_tick_format(None)
-    plot.numeric_format(None, target="not_a_target")  # type: ignore[arg-type]
+    plot.numeric_format(None, target="not_a_target")  # type: ignore[call-overload]
     plot.get_numeric_format(target="y_tick")
+    pairs: Matrix = matrix(frame, variables=cols["x", "y"])
+    pairs.matrix_tick_format("x", NumericFormat()).numeric_format(None, target="matrix_tick", variable="x")
+    pairs.get_numeric_format(target="matrix_tick", variable=("raw", 2))
+    pairs.numeric_format(None, target="matrix_tick")  # type: ignore[call-overload]
+    plot.numeric_format(None, target="x_tick", variable="x")  # type: ignore[call-overload]
+    plot.matrix_tick_format("x", None)  # type: ignore[attr-defined]
     plot.hue(cols["group"])  # type: ignore[arg-type]
     plot.hue(frame)  # type: ignore[arg-type]
     plot.hue(polars_frame)  # type: ignore[arg-type]

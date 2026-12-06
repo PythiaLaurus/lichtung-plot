@@ -44,7 +44,11 @@ Canvas 排布六幅图，第二次 SVG 发布复用第一次返回的 Output：
 请区分科学坐标及域、刻度**位置**（`TickGeneration`）和数值**拼写**（`NumericFormat`）。
 设置范围不会选择格式，添加后缀也不会改变数据。精确的 `x_ticks`／`y_ticks` 是不可拆分
 且优先的来源，无论 setter 顺序如何；空标签也会保留刻度。生成数量上限不能截断精确
-列表。实际分类轴拒绝数值指令；Any／Matrix 及 Heatmap 专用轴不会因此获得通用数值 setter。
+列表。实际分类轴拒绝数值指令；Matrix 及 Heatmap 专用轴没有全局数值 X/Y setter。
+Matrix 可按原变量调用 `matrix_tick_format("rain_mm", format)`，
+Rust 通用入口为 `numeric_format(&format, NumericTarget::matrix_tick("rain_mm"))`，
+Python 为 `numeric_format(format, target="matrix_tick", variable="rain_mm")`。
+两个方向共用该格式，None 仅恢复该变量缺省呈现，显示标题和列顺序不改变原目标。
 
 普通无锚连续轴自动定域时，先在数据两端留白，再选择刻度。默认定位器根据实际投影几何，
 使刻度中心与可见的垂直边框至少相距一根刻度线的长度加两条线的半宽。刻度标签和网格线

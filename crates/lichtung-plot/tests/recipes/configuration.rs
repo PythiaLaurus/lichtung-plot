@@ -10,6 +10,91 @@ use lichtung_plot::{
 };
 
 #[test]
+fn matrix_tick_formats_follow_original_keys_and_reconstruct_recipes() {
+    use lichtung_plot::{
+        data::RawKey, formatting::NumericTarget, output::Format, recipe::PlotRecipeScope,
+    };
+    let columns = vec![
+        NumericValues::new("rain", [1., 4., 2., 6.]).with_field_key(RawKey::from(7), "Rain"),
+        NumericValues::new("temperature", [1., 4., 2., 6.])
+            .with_field_key(RawKey::from("7"), "Temperature"),
+    ];
+    let original = Plot::matrix(columns.clone()).size(1000, 850);
+    let a = NumericFormat::default().prefix("I:").unwrap();
+    let b = NumericFormat::default().prefix("S:").unwrap();
+    let formatted = original
+        .clone()
+        .matrix_tick_format(7, a.clone())
+        .unwrap()
+        .numeric_format(&b, NumericTarget::matrix_tick("7"))
+        .unwrap();
+    for (key, expected) in [(RawKey::from(7), &a), (RawKey::from("7"), &b)] {
+        assert_eq!(
+            formatted
+                .get_numeric_format(NumericTarget::matrix_tick(key))
+                .unwrap(),
+            Some(expected)
+        );
+    }
+    assert!(formatted.clone().matrix_tick_format("Rain", None).is_err());
+    let device = Format::svg().preserve_text(true);
+    let text = String::from_utf8_lossy(&formatted.encode(device.clone()).unwrap()).into_owned();
+    assert!(text.contains("I:") && text.contains("S:"));
+    let cleared = formatted
+        .clone()
+        .matrix_tick_format(7, None)
+        .unwrap()
+        .numeric_format(None, NumericTarget::matrix_tick("7"))
+        .unwrap();
+    assert_eq!(
+        cleared.encode(device.clone()).unwrap(),
+        original.encode(device.clone()).unwrap()
+    );
+
+    let recipe = formatted.get_recipe().unwrap();
+    let bindings = Bindings::new().bind("variables", columns.clone()).unwrap();
+    let RecipeFigure::Matrix(restored) = recipe.build_with(&bindings).unwrap() else {
+        panic!("Matrix");
+    };
+    assert_eq!(
+        restored
+            .get_numeric_format(NumericTarget::matrix_tick(7))
+            .unwrap(),
+        Some(&a)
+    );
+    assert_eq!(
+        restored
+            .get_numeric_format(NumericTarget::matrix_tick("7"))
+            .unwrap(),
+        Some(&b)
+    );
+
+    let style = formatted
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let reversed = Plot::matrix(columns.iter().rev().cloned().collect())
+        .size(1000, 850)
+        .apply_style(&style)
+        .unwrap();
+    assert_eq!(
+        reversed
+            .get_numeric_format(NumericTarget::matrix_tick(7))
+            .unwrap(),
+        Some(&a)
+    );
+    assert_eq!(
+        reversed
+            .get_numeric_format(NumericTarget::matrix_tick("7"))
+            .unwrap(),
+        Some(&b)
+    );
+    let missing = Plot::matrix(vec![columns[0].clone()]);
+    assert!(missing.apply_style(&style).is_err());
+    let duplicate = Plot::matrix(vec![columns[0].clone(), columns[0].clone()]);
+    assert!(duplicate.matrix_tick_format(7, None).is_err());
+}
+
+#[test]
 fn numeric_targets_and_annotation_visibility_share_the_actual_format_slots() {
     use lichtung_plot::{
         formatting::NumericTarget, output::Format, recipe::PlotRecipeScope, CategoryValues,

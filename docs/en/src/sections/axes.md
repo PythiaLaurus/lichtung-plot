@@ -57,7 +57,13 @@ explicit `x_limits`/`y_limits` and explicitly selected tick sources retain their
 semantics, including legal endpoint ticks. Adjacent representable domain
 endpoints without an interior value retain their endpoint fallback.
 Generated caps never truncate exact ticks. Actual categorical axes reject numeric
-instructions; Any/Matrix and the special Heatmap axes do not acquire generic numeric setters.
+instructions; Matrix and the special Heatmap axes do not acquire a global
+numeric X/Y setter. Matrix instead accepts
+`matrix_tick_format("rain_mm", format)` on the actual original variable, or
+`numeric_format(&format, NumericTarget::matrix_tick("rain_mm"))` in Rust.
+In Python, use `numeric_format(format, target="matrix_tick", variable="rain_mm")`.
+Both directions use the same policy; None restores only that variable's default.
+Display labels and column order do not change the original target.
 
 ### Position sources
 

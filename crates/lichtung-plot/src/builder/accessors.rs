@@ -700,11 +700,11 @@ impl PlotDescription {
 
     pub(crate) fn numeric_format_spec(
         &self,
-        target: crate::formatting::NumericTarget,
+        target: &crate::formatting::NumericTarget,
     ) -> Option<&NumericFormat> {
         use crate::numeric::target::Target;
         let payload = &self.payload;
-        let slot = match target.0 {
+        let slot = match &target.0 {
             Target::XTick => &payload.axes[0].format,
             Target::YTick => &payload.axes[1].format,
             Target::ColorLabel => &payload.color_label_format,
@@ -712,17 +712,20 @@ impl PlotDescription {
             Target::EstimateLabel => &payload.estimate_label_format,
             Target::Total => &payload.total_format,
             Target::AlphaLabel(target) => &payload.alpha_label_formats[target.index()],
+            Target::MatrixTick(variable) => {
+                return payload.matrix_tick_formats.get(variable).map(Arc::as_ref);
+            }
         };
         slot.as_deref()
     }
 
     pub(crate) fn validate_numeric_target(
         &self,
-        target: crate::formatting::NumericTarget,
+        target: &crate::formatting::NumericTarget,
     ) -> crate::Result<()> {
         use crate::{kind::Capability, numeric::target::Target};
         let kind = self.kind();
-        let supported = match target.0 {
+        let supported = match &target.0 {
             Target::XTick => {
                 Capability::NumericX.admits(kind)
                     && self.automatic_axis_category_values(kind, true).is_none()
@@ -743,6 +746,14 @@ impl PlotDescription {
                 Capability::FillAlpha,
             ][target.index()]
             .admits(kind),
+            Target::MatrixTick(variable) => {
+                if let Some(variables) = self.matrix_variables() {
+                    variables.get(variable)?;
+                    true
+                } else {
+                    false
+                }
+            }
         };
         if !supported {
             return Err(crate::Error::Data(
@@ -758,6 +769,12 @@ impl PlotDescription {
 
     pub(crate) fn alpha_label_formats(&self) -> &[Option<Arc<NumericFormat>>; 3] {
         &self.payload.alpha_label_formats
+    }
+
+    pub(crate) fn matrix_tick_formats(
+        &self,
+    ) -> &std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>> {
+        &self.payload.matrix_tick_formats
     }
 
     pub(crate) const fn significance_mark_style_override(

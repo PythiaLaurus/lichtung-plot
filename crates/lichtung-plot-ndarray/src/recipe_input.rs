@@ -116,6 +116,38 @@ mod tests {
     use ndarray::{array, s};
 
     #[test]
+    fn matrix_numeric_policy_uses_original_selected_column() {
+        use crate::{formatting::NumericTarget, output::Format, Matrix, NumericFormat};
+        let data = array![[1., 2., 3.], [2., 4., 1.], [4., 5., 6.]];
+        let format = NumericFormat::default().prefix("selected:").unwrap();
+        let matrix = Matrix::from_data(data.view(), [2, 0])
+            .unwrap()
+            .size(1000, 850)
+            .matrix_tick_format(2, format.clone())
+            .unwrap();
+        assert_eq!(
+            matrix
+                .get_numeric_format(NumericTarget::matrix_tick(2))
+                .unwrap(),
+            Some(&format)
+        );
+        assert!(matrix
+            .get_numeric_format(NumericTarget::matrix_tick(1))
+            .is_err());
+        assert!(String::from_utf8_lossy(
+            &matrix.encode(Format::svg().preserve_text(true)).unwrap()
+        )
+        .contains("selected:"));
+        let matrix = matrix
+            .numeric_format(None, NumericTarget::matrix_tick(2))
+            .unwrap();
+        assert!(matrix
+            .get_numeric_format(NumericTarget::matrix_tick(2))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn style_application_keeps_the_adapter_lookup_context() {
         use crate::{formatting::NumericTarget, recipe::PlotRecipeScope, NumericFormat, Theme};
         let january = array![[0_i64, 20], [1, 21]];

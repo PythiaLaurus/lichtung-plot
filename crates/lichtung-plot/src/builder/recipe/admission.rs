@@ -108,6 +108,7 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::Line, &["band", "point_layers"]),
         (kind == PlotKind::Regression, &["regression_band"]),
         (kind == PlotKind::LinePath, &["line_path_style"]),
+        (kind == PlotKind::Matrix, &[super::matrix_numbers::FIELD]),
         (
             kind == PlotKind::Interaction,
             &["interaction_connectors", "interaction_styles"],

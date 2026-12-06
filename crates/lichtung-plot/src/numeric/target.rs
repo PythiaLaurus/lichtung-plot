@@ -1,15 +1,16 @@
 //! Addresses of actual, independently configurable numeric consumers.
 
 use crate::alpha::AlphaTarget;
+use crate::data::RawKey;
 
 /// Select one numeric presentation policy on a configured plot.
 ///
 /// Targets identify the original consumer, rather than a particular formatted
 /// value or the role reported by a formatter callback.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct NumericTarget(pub(crate) Target);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Target {
     XTick,
     YTick,
@@ -18,6 +19,7 @@ pub(crate) enum Target {
     EstimateLabel,
     Total,
     AlphaLabel(AlphaTarget),
+    MatrixTick(RawKey),
 }
 
 impl NumericTarget {
@@ -39,4 +41,10 @@ impl NumericTarget {
     pub const LINE_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Line));
     /// Original numeric values of the fill-opacity guide.
     pub const FILL_ALPHA_LABEL: Self = Self(Target::AlphaLabel(AlphaTarget::Fill));
+
+    /// Generated horizontal and vertical ticks belonging to one original
+    /// Matrix variable. Display labels and declaration positions are not keys.
+    pub fn matrix_tick(variable: impl Into<RawKey>) -> Self {
+        Self(Target::MatrixTick(variable.into()))
+    }
 }

@@ -739,6 +739,11 @@ impl PlotDescription {
             return Err(Error::Data(
                 format!("plot kind {kind:?}: matrix variables are not supported").into(),
             ));
+        } else if !self.matrix_tick_formats().is_empty() {
+            return Err(Error::Data(
+                format!("plot kind {kind:?}: matrix tick formats are supported only by Matrix")
+                    .into(),
+            ));
         }
         Ok(())
     }
@@ -769,6 +774,9 @@ impl PlotDescription {
                     format!("matrix: duplicate variable name {variable:?}").into(),
                 ));
             }
+        }
+        for key in self.matrix_tick_formats().keys() {
+            variables.get(key)?;
         }
         Ok(())
     }

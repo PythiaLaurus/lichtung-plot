@@ -635,6 +635,18 @@ macro_rules! regional_density_result {
 regional_density_result!(Marginal);
 regional_density_result!(Matrix);
 
+impl PlotAdapter<'_, kind::Matrix> {
+    /// Forward the original variable's numeric tick format to both Matrix axes.
+    pub fn matrix_tick_format(
+        mut self,
+        variable: impl Into<crate::data::RawKey>,
+        format: impl Into<Option<NumericFormat>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.matrix_tick_format(variable, format)?;
+        Ok(self)
+    }
+}
+
 impl<K: kind::Marker> PlotAdapter<'_, K> {
     /// Replace one actual numeric consumer's format without changing data lookup.
     pub fn numeric_format<'f>(
@@ -649,7 +661,7 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     /// Read the actual original authored numeric format.
     pub fn get_numeric_format(
         &self,
-        target: crate::formatting::NumericTarget,
+        target: impl std::borrow::Borrow<crate::formatting::NumericTarget>,
     ) -> crate::Result<Option<&NumericFormat>> {
         self.plot.get_numeric_format(target)
     }

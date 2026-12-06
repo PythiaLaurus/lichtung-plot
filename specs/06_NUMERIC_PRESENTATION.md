@@ -258,6 +258,7 @@ consumes retained plans without additional font planning.
 | estimate_label_format | Available point-only Coefficient estimates, displayed only with `estimate_labels(true)`; intervals plus visible labels reject |
 | Plot<kind::Waterfall>::total_format | Base/terminal numeric part, separately from WaterfallLabels names |
 | point_alpha_label_format / line_alpha_label_format / fill_alpha_label_format | PointAlpha / LineAlpha / FillAlpha; original numeric guide representatives or threshold boundaries |
+| Matrix::matrix_tick_format(variable, format) | Both generated axes of one actual original Matrix variable |
 
 Each attachment replaces its own complete policy independently of limits, labels,
 generation, Theme or setter order. Rust accepts a NumericFormat or None; the
@@ -294,6 +295,21 @@ glyph opacity. The callback roles are PointAlphaLabels, LineAlphaLabels and
 FillAlphaLabels. Shared guides compare complete policies before formatting the
 merged section once under its actual shared owner.
 
+Matrix selects a complete original variable key, including typed and nested keys,
+through `NumericTarget::matrix_tick(variable)` or Python
+`target="matrix_tick", variable=key`. Both directions share its authored policy;
+only the outer row and column paint their generated labels and explanations.
+Unknown or duplicate original keys fail even when clearing. Display aliases and
+positions do not select variables. Callback owners expose `matrix_variable`,
+with the existing XAxis/YAxis roles and original tick occurrence indices, so
+equal-valued variables and independent directions cannot share a cached result.
+The locator, domains and scientific sources retain their usual semantics.
+Full and Style recipes use `matrix_tick_formats=[{variable=key,format={...}}]`,
+in original declaration order, with the native raw-key codec. Style matches the
+configured keys to the actual target, preserving data, variable order and target
+literal-unit/explanation policy; omitted formats restore defaults under the
+ordinary numeric-style contract. Non-portable callbacks fail Recipe extraction.
+
 | Family | Actual x / y | Additional numeric surface |
 | --- | --- | --- |
 | Scatter, Line, LinePath, Histogram, Density, Qq, Regression | Numeric / Numeric | Applicable alpha targets |
@@ -302,7 +318,7 @@ merged section once under its actual shared owner.
 | Bar, StackedBar, Boxplot, Violin, Raincloud, Interaction | Category / Numeric | None |
 | HorizontalBar, StackedHorizontalBar | Numeric / Category | None |
 | Heatmap | Category / Category | Continuous color labels, optional cell Values |
-| Matrix | Its own numeric cell axes, default profile | No public NumericX/Y/ContinuousColor or global format |
+| Matrix | Its own numeric cell axes, automatic or per-variable format | No public NumericX/Y/ContinuousColor or global format |
 | Marginal | Central Numeric / Numeric | Strips copy central positions without labels; no strip format |
 | Beeswarm | Numeric / Category | Independent continuous color labels |
 | Waterfall | Numeric / ordered steps | Eligible base/terminal totals |

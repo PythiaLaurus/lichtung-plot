@@ -28,6 +28,7 @@ use super::{Plot, PlotDescription};
 
 mod admission;
 mod extras;
+mod matrix_numbers;
 mod opacity;
 mod significance;
 pub(crate) mod style;
@@ -345,6 +346,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("point_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("line_alpha_label_format", false, NumericFormat::schema),
     grammar::custom("fill_alpha_label_format", false, NumericFormat::schema),
+    grammar::custom(matrix_numbers::FIELD, false, matrix_numbers::schema),
     grammar::optional::<Option<crate::scales::CategoricalColorScale>>("categorical_color_scale"),
     grammar::optional::<Option<crate::scales::ContinuousColorScale>>("continuous_color_scale"),
     grammar::optional::<Option<crate::elements::SignificanceMarkStyle>>("significance_mark_style"),
@@ -558,6 +560,7 @@ impl Blueprint {
             read_format(fields, "line_alpha_label_format")?.map(std::sync::Arc::new),
             read_format(fields, "fill_alpha_label_format")?.map(std::sync::Arc::new),
         ];
+        let matrix_tick_formats = matrix_numbers::read(fields.get(matrix_numbers::FIELD), false)?;
         let additional = extras::read(
             kind,
             mode,
@@ -577,6 +580,7 @@ impl Blueprint {
                 description.line_path_style = line_path_style;
                 description.interaction_connectors = interaction_connectors;
                 description.legend_composition = legend_composition;
+                matrix_numbers::install(description, matrix_tick_formats)?;
                 let payload = description.payload_mut();
                 payload.caption = caption;
                 payload.x_label = x_label;
@@ -1298,6 +1302,7 @@ impl PlotDescription {
                 );
             }
         }
+        matrix_numbers::capture(self, &mut fields, false)?;
         authored(
             &mut fields,
             "heatmap_annotations",

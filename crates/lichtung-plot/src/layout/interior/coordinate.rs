@@ -263,7 +263,7 @@ impl Intrinsics {
     clippy::cast_precision_loss,
     reason = "text plans and their half extents retain canonical i64 CSS quanta"
 )]
-fn terminal_parallel_minimum(
+pub(crate) fn terminal_parallel_minimum(
     plan: &crate::layout::ResolvedTextPlan,
     side: AxisSide,
 ) -> Result<f64, Error> {

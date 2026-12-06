@@ -14,6 +14,10 @@
   `fill_alpha_label_format`, and matching `NumericTarget` variants, including
   shared-guide policy equality, measured explanations, and portable recipe/style
   round-trips.
+- Format the generated ticks of both Matrix axes for one original variable key,
+  including natural-size track minimum and gutter accounting. Read, clear and
+  transfer each policy independently through Rust, the adapters, Python and
+  portable recipes.
 
 ### Breaking changes
 

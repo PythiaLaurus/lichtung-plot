@@ -252,6 +252,7 @@ impl PreparedAlphaSection {
             shared: true,
             scope: None,
             alpha_guide: None,
+            matrix_variable: None,
         };
         self.materialize_numeric(
             crate::numeric::source::NumericBinding::shared(

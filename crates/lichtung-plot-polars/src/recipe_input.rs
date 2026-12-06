@@ -182,6 +182,38 @@ mod tests {
     use polars_core::prelude::df;
 
     #[test]
+    fn matrix_numeric_policy_uses_original_named_column() {
+        use crate::{formatting::NumericTarget, output::Format, Matrix, NumericFormat};
+        let data = df!("rain"=>[1., 2., 4.],"temperature"=>[3., 1., 6.]).unwrap();
+        let format = NumericFormat::default().prefix("selected:").unwrap();
+        let matrix = Matrix::from_data(&data, ["temperature", "rain"])
+            .unwrap()
+            .size(1000, 850)
+            .matrix_tick_format("rain", format.clone())
+            .unwrap();
+        assert_eq!(
+            matrix
+                .get_numeric_format(NumericTarget::matrix_tick("rain"))
+                .unwrap(),
+            Some(&format)
+        );
+        assert!(matrix
+            .get_numeric_format(NumericTarget::matrix_tick(1))
+            .is_err());
+        assert!(String::from_utf8_lossy(
+            &matrix.encode(Format::svg().preserve_text(true)).unwrap()
+        )
+        .contains("selected:"));
+        let matrix = matrix
+            .numeric_format(None, NumericTarget::matrix_tick("rain"))
+            .unwrap();
+        assert!(matrix
+            .get_numeric_format(NumericTarget::matrix_tick("rain"))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
     fn style_application_keeps_the_adapter_lookup_context() {
         use crate::{formatting::NumericTarget, recipe::PlotRecipeScope, NumericFormat, Theme};
         let january = df!("day"=>[0.,1.],"mean"=>[20.,21.]).unwrap();

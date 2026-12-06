@@ -161,13 +161,21 @@ impl PreparedMatrixAxes {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matrix track minimum combines variable title, numeric probe, and mark ink geometry"
+)]
 fn matrix_track_minimum(
+    chart: &PlotDescription,
+    registered: &crate::orchestrator::registration::PlotRegistration<'_>,
+    index: usize,
+    numeric: crate::numeric::source::NumericBinding<'_>,
     label: &str,
     theme: &crate::text::TextRequestContext<'_, '_>,
     point: (f64, f64),
     ink: (f64, f64),
 ) -> Result<(f64, f64), Error> {
-    let column = layout::fit::intrinsic_widths(
+    let mut column = layout::fit::intrinsic_widths(
         theme,
         label,
         crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
@@ -175,7 +183,7 @@ fn matrix_track_minimum(
         "matrix variable label",
     )?
     .0;
-    let row = layout::fit::intrinsic_widths(
+    let mut row = layout::fit::intrinsic_widths(
         theme,
         label,
         crate::text::TextAppearance::from(&theme.typography.axes.axis_title)
@@ -183,6 +191,43 @@ fn matrix_track_minimum(
         "matrix row variable label",
     )?
     .0;
+    let base = registered
+        .axes
+        .axis_at(chart, AxisSlot::MatrixVariable(index));
+    for (side, extent) in [
+        (layout::AxisSide::Bottom, &mut column),
+        (layout::AxisSide::Left, &mut row),
+    ] {
+        let Some(probe) = base.numeric_probe_on(numeric, side)? else {
+            continue;
+        };
+        let appearance = theme.tick_text_appearance(side);
+        if !appearance.hidden() {
+            let plan = theme.measure_appearance_text(
+                &probe.labels[1],
+                appearance,
+                layout::PhysicalTextAlignment::Center,
+                "matrix numeric terminal source intrinsic",
+            )?;
+            *extent = extent.max(layout::interior::coordinate::terminal_parallel_minimum(
+                &plan, side,
+            )?);
+        }
+        if let Some(explanation) = &probe.explanation {
+            let appearance = explanation.appearance(&theme.typography.axes.tick_label);
+            if !appearance.hidden() {
+                *extent = extent.max(
+                    layout::fit::intrinsic_widths(
+                        theme,
+                        explanation.as_str(),
+                        appearance,
+                        "matrix axis explanation",
+                    )?
+                    .0,
+                );
+            }
+        }
+    }
     // Both axis titles and scientific marks occupy the inset projection,
     // not the outer track. Reserve the same actual polygon outline clearance
     // that measure() removes from each side.
@@ -198,6 +243,7 @@ fn matrix_track_minimum(
 pub(crate) fn intrinsic_body_minimum(
     chart: &PlotDescription,
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    operation: &crate::font::canonical::OperationContext,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
     let prepared = registered
@@ -209,24 +255,22 @@ pub(crate) fn intrinsic_body_minimum(
         .ok_or_else(|| {
             Error::Render("matrix intrinsic requires prepared variable domains".into())
         })?;
-    let variables = registered
-        .expect("prepared Matrix occurrence")
-        .axes
-        .matrix()
-        .expect("native Matrix axes")
-        .0;
+    let registered = registered.expect("prepared Matrix occurrence");
+    let variables = registered.axes.matrix().expect("native Matrix axes").0;
+    let numeric = registered.axis_numeric_binding(operation)?;
     let n = variables.len();
     let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
     let mut width = 0.0;
     let mut height = 0.0;
-    for source in variables {
+    for (index, source) in variables.iter().enumerate() {
         let label = source
             .label
             .get()
             .expect("prepared variable label")
             .as_str();
-        let (column, row) = matrix_track_minimum(label, theme, point, ink)?;
+        let (column, row) =
+            matrix_track_minimum(chart, registered, index, numeric, label, theme, point, ink)?;
         width += column;
         height += row;
     }
@@ -238,6 +282,7 @@ pub(crate) fn intrinsic_body_minimum(
 pub(crate) fn natural_body_preference(
     chart: &PlotDescription,
     registered: Option<&crate::orchestrator::registration::PlotRegistration<'_>>,
+    operation: &crate::font::canonical::OperationContext,
     theme: &crate::text::TextRequestContext<'_, '_>,
 ) -> Result<(f64, f64), Error> {
     let marks = registered
@@ -247,20 +292,17 @@ pub(crate) fn natural_body_preference(
             _ => None,
         })
         .ok_or_else(|| Error::Render("natural Matrix variables missing".into()))?;
-    let hard = intrinsic_body_minimum(chart, registered, theme)?;
+    let hard = intrinsic_body_minimum(chart, registered, operation, theme)?;
 
     let point = marks.point_dimensions(chart, theme)?;
     let ink = marks.density_ink(theme)?;
-    let variables = registered
-        .expect("prepared Matrix occurrence")
-        .axes
-        .matrix()
-        .expect("native Matrix axes")
-        .0;
+    let registered = registered.expect("prepared Matrix occurrence");
+    let variables = registered.axes.matrix().expect("native Matrix axes").0;
     let gaps = theme.matrix_gaps()?;
     let count = variables.len().saturating_sub(1) as f64;
-    let mut side = 0.0;
-    for source in variables {
+    let numeric = registered.axis_numeric_binding(operation)?;
+    let mut sides = [0.0; 2];
+    for (index, source) in variables.iter().enumerate() {
         let label = source
             .label
             .get()
@@ -274,16 +316,43 @@ pub(crate) fn natural_body_preference(
             "Matrix natural variable",
         )?
         .0;
-        side += width
+        let (min_col, min_row) =
+            matrix_track_minimum(chart, registered, index, numeric, label, theme, point, ink)?;
+        let preference = width
             .max(point.0)
             .max(point.1)
             .max(2.0 * ink.0)
             .max(2.0 * ink.1)
             .max(12.0 * theme.typography.axes.tick_label.font_size);
+        let base = registered
+            .axes
+            .axis_at(chart, AxisSlot::MatrixVariable(index));
+        for ((side, min_side), total) in [
+            (layout::AxisSide::Bottom, min_col),
+            (layout::AxisSide::Left, min_row),
+        ]
+        .into_iter()
+        .zip(&mut sides)
+        {
+            let explanation_width = base
+                .numeric_probe_on(numeric, side)?
+                .and_then(|set| set.explanation)
+                .filter(|text| !text.appearance(&theme.typography.axes.tick_label).hidden())
+                .map(|text| {
+                    crate::numeric::slot::preferred_width(
+                        &text,
+                        &theme.typography.axes.tick_label,
+                        theme,
+                    )
+                })
+                .transpose()?
+                .unwrap_or(0.0);
+            *total += preference.max(min_side).max(explanation_width);
+        }
     }
     Ok((
-        (side + gaps.column * count).max(hard.0),
-        (side + gaps.row * count).max(hard.1),
+        (sides[0] + gaps.column * count).max(hard.0),
+        (sides[1] + gaps.row * count).max(hard.1),
     ))
 }
 
@@ -637,8 +706,10 @@ pub(crate) fn measure(
         0.0
     };
     let gaps = theme.matrix_gaps()?;
+    let numeric = context.registered.axis_numeric_binding(context.operation)?;
     if context.assignment.local.content_height {
-        let hard = intrinsic_body_minimum(chart, Some(context.registered), theme)?;
+        let hard =
+            intrinsic_body_minimum(chart, Some(context.registered), context.operation, theme)?;
         let gap_delta = (gaps.row - gaps.column) * variables.len().saturating_sub(1) as f64;
         let height = (outer.width() - legend_reserve + gap_delta)
             .max(hard.1)
@@ -651,27 +722,39 @@ pub(crate) fn measure(
     }
     let ink = prepared.density_ink(theme)?;
     let point = prepared.point_dimensions(chart, theme)?;
-    let specs = crate::data::source::collect_source(variables.iter().map(|source| {
-        let label = source
-            .label
-            .get()
-            .expect("prepared variable label")
-            .as_str();
-        let (width, height) = matrix_track_minimum(label, theme, point, ink)?;
-        let x = layout::kernel::ceil_spatial_quanta(width)?;
-        let y = layout::kernel::ceil_spatial_quanta(height)?;
-        let preferred =
-            layout::kernel::ceil_spatial_quanta(12.0 * theme.typography.axes.tick_label.font_size)?
-                .max(x)
-                .max(y);
-        let track = |min| layout::kernel::TrackSpec {
-            min,
-            preferred,
-            max: None,
-            flexible: true,
-        };
-        Ok((track(x), track(y)))
-    }))?;
+    let specs = crate::data::source::collect_source(variables.iter().enumerate().map(
+        |(index, source)| {
+            let label = source
+                .label
+                .get()
+                .expect("prepared variable label")
+                .as_str();
+            let (width, height) = matrix_track_minimum(
+                chart,
+                context.registered,
+                index,
+                numeric,
+                label,
+                theme,
+                point,
+                ink,
+            )?;
+            let x = layout::kernel::ceil_spatial_quanta(width)?;
+            let y = layout::kernel::ceil_spatial_quanta(height)?;
+            let preferred = layout::kernel::ceil_spatial_quanta(
+                12.0 * theme.typography.axes.tick_label.font_size,
+            )?
+            .max(x)
+            .max(y);
+            let track = |min| layout::kernel::TrackSpec {
+                min,
+                preferred,
+                max: None,
+                flexible: true,
+            };
+            Ok((track(x), track(y)))
+        },
+    ))?;
     let x_specs = crate::data::source::collect_source(specs.iter().map(|(x, _)| Ok(*x)))?;
     let y_specs = crate::data::source::collect_source(specs.iter().map(|(_, y)| Ok(*y)))?;
     let columns = layout::interior::tracks::assign(
@@ -790,10 +873,21 @@ pub(crate) fn measure(
                 variable_ranges[row],
                 mark_panel.as_tuple(),
             );
+            let assigned =
+                context.axis_pair(crate::orchestrator::assignment::AxisPairScope::MatrixCell {
+                    row,
+                    column: col,
+                })?;
             let axis = |ticks: &layout::NumericTickPlan, label: Option<&str>, role: usize| {
                 Ok::<_, Error>(layout::Axis {
                     source: ticks.source,
-                    numeric: ticks.numeric.clone(),
+                    // Inner cells reuse the complete tick positions but do not
+                    // consume a number label or a numeric explanation.
+                    numeric: if label.is_some() {
+                        ticks.numeric.clone()
+                    } else {
+                        None
+                    },
                     ticks: crate::data::source::collect_source(ticks.ticks.iter().map(|tick| {
                         Ok(layout::AxisTick {
                             position: tick.position,
@@ -821,7 +915,8 @@ pub(crate) fn measure(
             let x_axis = axis(
                 matrix_ticks(
                     &mut axes.x_ticks[col],
-                    variable_ranges[col],
+                    assigned.axes[0],
+                    numeric,
                     &projection,
                     layout::AxisSide::Bottom,
                     &axis_theme,
@@ -840,7 +935,8 @@ pub(crate) fn measure(
             let y_axis = axis(
                 matrix_ticks(
                     &mut axes.y_ticks[row],
-                    variable_ranges[row],
+                    assigned.axes[1],
+                    numeric,
                     &projection,
                     layout::AxisSide::Left,
                     &axis_theme,
@@ -1083,9 +1179,14 @@ struct MatrixTickCache {
     operation: crate::font::canonical::OperationContext,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the variable's real assigned axis and checked numeric binding accompany its selected geometry"
+)]
 fn matrix_ticks<'a>(
     cached: &'a mut Option<MatrixTickCache>,
-    range: (f64, f64),
+    axis: crate::orchestrator::assignment::AssignedAxisRef<'_>,
+    binding: crate::numeric::source::NumericBinding<'_>,
     projection: &layout::Projection,
     side: layout::AxisSide,
     theme: &crate::text::TextRequestContext<'_, '_>,
@@ -1097,6 +1198,7 @@ fn matrix_ticks<'a>(
         .operation()
         .map_err(|error| Error::Render(error.to_string().into()))?;
 
+    let range = axis.domain.extent.pair();
     let range_bits = [range.0.to_bits(), range.1.to_bits()];
     let panel = projection.panel_box();
     let span = match side {
@@ -1114,6 +1216,10 @@ fn matrix_ticks<'a>(
         false
     };
     if !matches {
+        // Each cache belongs to exactly one variable and direction in this
+        // immutable Matrix occurrence. The operation's numeric presentation
+        // identity additionally includes its original key and X/Y role.
+        let request = crate::numeric::source::AxisRequest::actual(binding, axis, projection, side)?;
         let plan = layout::NumericTickPlan::measure_selected_source(
             range,
             crate::coordinates::TickGeneration::automatic(),
@@ -1121,7 +1227,7 @@ fn matrix_ticks<'a>(
             projection,
             side,
             theme,
-            None,
+            request.as_ref(),
             scope,
             None,
             corner_frame,

@@ -331,7 +331,7 @@ impl Layout {
     pub(crate) fn test_semantics(&self) -> [super::AxisSemanticInputs; 2] {
         [&self.x_axis, &self.y_axis].map(|axis| {
             super::AxisSemanticInputs::new(
-                crate::orchestrator::registration::AxisIntentRef::MatrixVariable,
+                crate::orchestrator::registration::AxisIntentRef::NativeAmplitude,
                 super::RangeProvenance::Automatic,
                 crate::spec::AxisScale::Linear,
                 if axis.source == TickSource::SUPPLIED {

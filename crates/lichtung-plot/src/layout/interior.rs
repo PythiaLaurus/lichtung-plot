@@ -361,7 +361,7 @@ impl PlotDescription {
                 self, registered, intrinsic, operation, theme,
             )?),
             PlotKind::Matrix => Some(crate::plots::matrix::intrinsic_body_minimum(
-                self, registered, theme,
+                self, registered, operation, theme,
             )?),
         };
         if let Some(mark) = mark {

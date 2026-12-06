@@ -16,6 +16,7 @@ pub(crate) struct NumericInputs {
     estimates: (bool, Option<Arc<NumericFormat>>),
     totals: Option<Arc<NumericFormat>>,
     alpha: [Option<Arc<NumericFormat>>; 3],
+    matrix: std::collections::HashMap<crate::data::RawKey, Arc<NumericFormat>>,
     owner: Option<[usize; 6]>,
 }
 
@@ -46,6 +47,7 @@ impl NumericInputs {
             ),
             totals: source.total_format_spec().cloned(),
             alpha: source.alpha_label_formats().clone(),
+            matrix: source.matrix_tick_formats().clone(),
             owner: Self::owner(registered, canvas),
         }
     }
@@ -67,5 +69,6 @@ impl NumericInputs {
             && self.estimates.1.as_ref() == source.estimate_label_format_spec()
             && self.totals.as_ref() == source.total_format_spec()
             && &self.alpha == source.alpha_label_formats()
+            && &self.matrix == source.matrix_tick_formats()
     }
 }

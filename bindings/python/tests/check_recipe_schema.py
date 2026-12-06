@@ -186,6 +186,50 @@ input.estimates={binding="data",term="term",estimate="estimate",lower="lower",up
          True, True, True),
         ("style-wrong-alpha-target", '[plot]\nscope="style"\nkind="scatter"\ntheme={preset="chi"}\nline_alpha_label_format={precision={fractional=1}}\n',
          False, False, False),
+        ("matrix-tick-formats", '''
+[bindings.data]
+path="measurements.csv"
+[plot]
+kind="matrix"
+input.columns={binding="data",variables={keys=["day","rain_mm"]}}
+matrix_tick_formats=[{variable="rain_mm",format={precision={fractional=1}}}]
+''', True, True, True),
+        ("matrix-tick-formats-typed-keys", '''
+[bindings.data]
+[plot]
+kind="matrix"
+input.columns={binding="data",variables={keys=[1,"1",["sensor",2]]}}
+matrix_tick_formats=[
+  {variable=1,format={prefix="i:"}},
+  {variable="1",format={prefix="s:"}},
+  {variable=["sensor",2],format={prefix="t:"}},
+]
+''', True, True, False),
+        ("matrix-tick-formats-duplicate", '''
+[bindings.data]
+path="measurements.csv"
+[plot]
+kind="matrix"
+input.columns={binding="data",variables={keys=["day","rain_mm"]}}
+matrix_tick_formats=[
+  {variable="day",format={prefix="a:"}},
+  {variable="day",format={prefix="b:"}},
+]
+''', True, False, False),
+        ("matrix-tick-formats-wrong-family", NAMED + LINE + 'matrix_tick_formats=[{variable="day",format={precision={fractional=1}}}]\n',
+         False, False, False),
+        ("style-matrix-tick-formats", '''
+[plot]
+scope="style"
+kind="matrix"
+theme={preset="chi"}
+matrix_tick_formats=[
+  {variable="rain_mm",format={precision={fractional=2}}},
+  {variable=0,format={prefix="c:"}},
+]
+''', True, True, True),
+        ("style-matrix-tick-formats-wrong-family", '[plot]\nscope="style"\nkind="line"\ntheme={preset="chi"}\nmatrix_tick_formats=[{variable="day",format={precision={fractional=1}}}]\n',
+         False, False, False),
         ("style-missing-theme", '[plot]\nscope="style"\nkind="line"\n', False, False, False),
         ("style-scientific-window", '[plot]\nscope="style"\nkind="line"\ntheme={}\naxes.x.window=[0,1]\n',
          False, False, False),

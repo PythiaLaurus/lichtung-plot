@@ -115,7 +115,17 @@ impl PreparedAxesOwner {
                 }),
             ),
             (Self::Matrix { variables, .. }, AxisSlot::MatrixVariable(index)) => {
-                (&variables[index], AxisIntentRef::MatrixVariable)
+                let variable = source
+                    .matrix_variables()
+                    .and_then(|variables| variables.get_at(index))
+                    .expect("prepared Matrix variable");
+                (
+                    &variables[index],
+                    AxisIntentRef::MatrixVariable {
+                        key: &variable.key,
+                        format: source.matrix_tick_formats().get(&variable.key),
+                    },
+                )
             }
             (
                 Self::Matrix {
@@ -293,7 +303,10 @@ pub(crate) fn prepare_axis_source(
 #[derive(Clone, Copy)]
 pub(crate) enum AxisIntentRef<'a> {
     Authored(&'a AuthoredAxisSpec),
-    MatrixVariable,
+    MatrixVariable {
+        key: &'a crate::data::RawKey,
+        format: Option<&'a std::sync::Arc<crate::NumericFormat>>,
+    },
     NativeAmplitude,
 }
 
@@ -331,7 +344,7 @@ impl<'a> BaseAxisRef<'a> {
     pub(crate) const fn authored(&self) -> Option<&'a AuthoredAxisSpec> {
         match self.intent {
             AxisIntentRef::Authored(spec) => Some(spec),
-            AxisIntentRef::MatrixVariable | AxisIntentRef::NativeAmplitude => None,
+            AxisIntentRef::MatrixVariable { .. } | AxisIntentRef::NativeAmplitude => None,
         }
     }
 

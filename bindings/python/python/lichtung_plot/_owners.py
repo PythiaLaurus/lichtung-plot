@@ -22,7 +22,7 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
                           _Slot, _Box, _Point, _AnchorInput)
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import LayerSlot, SignificanceTarget
-from .formatting import NumericTarget
+from .formatting import NumericTarget, _FixedNumericTarget
 from .layout import BoundaryRef, FacetCell, LayoutReport, PanelPath, PanelSlot
 from .operation import CancelToken
 from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompression, RowOrder, RegionInput, Padding
@@ -254,16 +254,38 @@ class Plot(_Handle):
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
 
+    @overload
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *, target: _FixedNumericTarget,
+        variable: None = None,
+    ) -> _P: ...
+
+    @overload
+    def numeric_format(
+        self: _P, format: NumericFormat | None, *, target: Literal["matrix_tick"],
+        variable: RawKey,
+    ) -> _P: ...
+
     def numeric_format(
         self: _P, format: NumericFormat | None, *, target: NumericTarget,
+        variable: RawKey | None = None,
     ) -> _P:
         """Replace one actual numeric presentation policy; None restores its default."""
-        self._owner.numeric_format(format, target=target)
+        self._owner.numeric_format(format, target=target, variable=variable)
         return self
 
-    def get_numeric_format(self, *, target: NumericTarget) -> NumericFormat | None:
+    @overload
+    def get_numeric_format(self, *, target: _FixedNumericTarget,
+                           variable: None = None) -> NumericFormat | None: ...
+
+    @overload
+    def get_numeric_format(self, *, target: Literal["matrix_tick"],
+                           variable: RawKey) -> NumericFormat | None: ...
+
+    def get_numeric_format(self, *, target: NumericTarget,
+                           variable: RawKey | None = None) -> NumericFormat | None:
         """Read the actual authored override without preparing the plot."""
-        return self._owner.get_numeric_format(target=target)
+        return self._owner.get_numeric_format(target=target, variable=variable)
 
     def elements(self, *, slot: LayerSlot | int | None = None, panel: PanelPath | None = None) -> tuple[_native.ElementRef, ...]:
         return self._owner.elements(slot=slot, panel=panel)
@@ -1871,6 +1893,10 @@ class Marginal(
 class Matrix(_RegionalDensity, _Hue, _Group, _Outline, _CategoricalScale, _PointAlpha, _FillAlpha, Plot):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
+
+    def matrix_tick_format(self, variable: RawKey, format: NumericFormat | None) -> Matrix:
+        """Set or clear numeric ticks of both axes for the original variable key."""
+        return self.numeric_format(format, target="matrix_tick", variable=variable)
 
     def matrix_row_text_layout(self, layout: TextLayout) -> Matrix:
         self._owner.matrix_row_text_layout(layout)

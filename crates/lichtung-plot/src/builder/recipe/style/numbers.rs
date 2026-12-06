@@ -111,6 +111,7 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             false,
         )?;
     }
+    super::super::matrix_numbers::capture(source, fields, true)?;
     super::authored(
         fields,
         "heatmap_annotations",
@@ -217,8 +218,11 @@ pub(super) fn read(fields: &dyn TableLike, kind: crate::spec::PlotKind) -> Resul
         read_format(fields, "line_alpha_label_format")?,
         read_format(fields, "fill_alpha_label_format")?,
     ];
+    let matrix =
+        super::super::matrix_numbers::read(fields.get(super::super::matrix_numbers::FIELD), true)?;
     Ok(Box::new(move |description| {
         apply_axes(description, axes)?;
+        super::super::matrix_numbers::apply_style(description, matrix)?;
         let payload = description.payload_mut();
         payload.color_label_format = apply_format(
             color,
@@ -306,5 +310,6 @@ pub(super) fn project(
         }
     }
     crate::recipe::style::copy_fields(source, target, &["heatmap_annotations", "estimate_labels"])?;
+    super::super::matrix_numbers::project(source, target)?;
     Ok(())
 }
