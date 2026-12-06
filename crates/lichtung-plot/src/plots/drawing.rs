@@ -206,13 +206,18 @@ pub(crate) fn measure(
     };
     let show_x = source.drawing_axes_spec().contains(&AxisRef::X);
     let show_y = source.drawing_axes_spec().contains(&AxisRef::Y);
+    let show_secondary = source
+        .drawing_axes_spec()
+        .iter()
+        .any(|a| matches!(a, AxisRef::Secondary { .. }))
+        || !source.secondary_axes_spec().is_empty();
     let (canvas_w, canvas_h) = context
         .assignment
         .local
         .dimensions
         .canvas_size()
         .layout_dimensions()?;
-    let raw_panel = if show_x || show_y || context.canvas.is_some() {
+    let raw_panel = if show_x || show_y || show_secondary || context.canvas.is_some() {
         context.assignment.local.body
     } else {
         PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
@@ -256,6 +261,10 @@ pub(crate) fn measure(
     };
 
     let (axes_plan, decoration_mode, grid_axis_gutters) = if show_x || show_y {
+        let assigned = context
+            .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
+            .axes;
+        let numeric_binding = context.registered.axis_numeric_binding(context.operation)?;
         if show_x {
             if let Some(cats) = &prepared.x_categories {
                 #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
@@ -266,15 +275,16 @@ pub(crate) fn measure(
                     .collect();
                 layout.x_axis.ticks = ticks;
             } else {
-                let positions = source.x_axis_spec().scale.automatic_ticks(x_range, 5)?;
-                layout.x_axis.ticks = positions
-                    .into_iter()
-                    .map(|v| {
-                        let lbl = crate::layout::panel::format_label(v, false, false, 0)
-                            .unwrap_or_else(|_| v.to_string());
-                        crate::coordinates::AxisTick::new(v, lbl)
-                    })
-                    .collect();
+                layout.x_axis.ticks = assigned[0]
+                    .layout_ticks(
+                        Vec::new(),
+                        &layout.projection,
+                        crate::layout::AxisSide::Bottom,
+                        request,
+                        context.fit_scope(),
+                        numeric_binding,
+                    )?
+                    .ticks;
             }
             layout.x_axis.label = source.x_label_provided().map(crate::Text::new);
         } else {
@@ -291,24 +301,22 @@ pub(crate) fn measure(
                     .collect();
                 layout.y_axis.ticks = ticks;
             } else {
-                let positions = source.y_axis_spec().scale.automatic_ticks(y_range, 5)?;
-                layout.y_axis.ticks = positions
-                    .into_iter()
-                    .map(|v| {
-                        let lbl = crate::layout::panel::format_label(v, false, false, 0)
-                            .unwrap_or_else(|_| v.to_string());
-                        crate::coordinates::AxisTick::new(v, lbl)
-                    })
-                    .collect();
+                layout.y_axis.ticks = assigned[1]
+                    .layout_ticks(
+                        Vec::new(),
+                        &layout.projection,
+                        crate::layout::AxisSide::Left,
+                        request,
+                        context.fit_scope(),
+                        numeric_binding,
+                    )?
+                    .ticks;
             }
             layout.y_axis.label = source.y_label_provided().map(crate::Text::new);
         } else {
             layout.y_axis.ticks.clear();
             layout.y_axis.label = None;
         }
-        let assigned = context
-            .axis_pair(crate::orchestrator::assignment::AxisPairScope::Pair)?
-            .axes;
         let axes = layout.measure_axes(
             request,
             context.fit_scope(),

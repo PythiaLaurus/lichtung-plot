@@ -442,6 +442,7 @@ impl Layer {
         check_layer_len(Some(n), start.len(), "start")?;
         check_layer_len(Some(n), stop.len(), "stop")?;
         let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), n, "cx")?;
         layer.x = Some(cx);
         layer.y = Some(cy);
         layer.arc_radius = Some(radius);
@@ -469,6 +470,7 @@ impl Layer {
         check_layer_len(Some(n), start.len(), "start")?;
         check_layer_len(Some(n), sweep.len(), "sweep")?;
         let layer = self.authored_mut()?;
+        check_layer_len(layer.row_count(), n, "cx")?;
         layer.x = Some(cx);
         layer.y = Some(cy);
         layer.arc_radius = Some(radius);
@@ -505,7 +507,25 @@ impl Layer {
 
     /// Set layer-level point color channel.
     pub fn point_color(mut self, channel: crate::scales::ColorChannel) -> Result<Self> {
-        self.authored_mut()?.point_color = Some(channel);
+        let layer = self.authored_mut()?;
+        match &channel {
+            crate::scales::ColorChannel::Fixed(_) => {}
+            crate::scales::ColorChannel::Literal(cols) => {
+                check_layer_len(layer.row_count(), cols.len(), "point_color")?;
+            }
+            crate::scales::ColorChannel::Numeric { values, .. } => {
+                check_layer_len(layer.row_count(), values.len(), "point_color")?;
+            }
+            crate::scales::ColorChannel::Categorical(cats) => {
+                check_layer_len(layer.row_count(), cats.len(), "point_color")?;
+            }
+            crate::scales::ColorChannel::Components { values, .. } => {
+                for col in values {
+                    check_layer_len(layer.row_count(), col.len(), "point_color")?;
+                }
+            }
+        }
+        layer.point_color = Some(channel);
         Ok(self)
     }
 

@@ -788,10 +788,47 @@ fn filter_axis_values(values: &AxisValues, mask: Option<&[bool]>) -> Result<Axis
     let Some(mask) = mask else {
         return Ok(values.clone());
     };
+    let keep = |i: usize| mask.get(i).copied().unwrap_or(false);
     match values {
         AxisValues::Numeric(n) => Ok(AxisValues::Numeric(filter_numeric_values(n, Some(mask)))),
         AxisValues::Category(c) => Ok(AxisValues::Category(filter_category_values(c, Some(mask))?)),
-        other => Ok(other.clone()),
+        AxisValues::Date(d) => {
+            let kept = (0..d.len())
+                .filter(|&i| keep(i))
+                .map(|i| d.get(i).flatten());
+            Ok(AxisValues::Date(crate::data::DateValues::nullable(
+                d.name().to_owned(),
+                kept,
+            )?))
+        }
+        AxisValues::Instant(t) => {
+            let kept = (0..t.len())
+                .filter(|&i| keep(i))
+                .map(|i| t.get(i).flatten().cloned());
+            Ok(AxisValues::Instant(crate::data::TimeValues::nullable(
+                t.name().to_owned(),
+                kept,
+            )?))
+        }
+        AxisValues::Duration(dur) => {
+            let kept = (0..dur.len())
+                .filter(|&i| keep(i))
+                .map(|i| dur.get(i).flatten());
+            Ok(AxisValues::Duration(crate::data::DurationValues::nullable(
+                dur.name().to_owned(),
+                dur.unit(),
+                kept,
+            )?))
+        }
+        AxisValues::Keys(rk) => {
+            let kept = (0..rk.len())
+                .filter(|&i| keep(i))
+                .map(|i| rk.get(i).flatten().cloned());
+            Ok(AxisValues::Keys(crate::data::RawKeyValues::nullable(
+                rk.name().to_owned(),
+                kept,
+            )?))
+        }
     }
 }
 
@@ -828,8 +865,26 @@ pub(crate) fn independent_secondary_auto_bounds(
         }
         layer.axis_numeric_bounds(horizontal, &mut acc);
     }
+    let is_log = source
+        .secondary_axes_spec()
+        .iter()
+        .filter(|s| s.side() == side)
+        .nth(index)
+        .is_some_and(|s| {
+            matches!(
+                s.get_options().scale,
+                crate::coordinates::AxisScale::Log10 | crate::coordinates::AxisScale::Log { .. }
+            )
+        });
     acc.map(|(lo, hi)| {
-        if (hi - lo).abs() <= 0.0 {
+        if is_log && lo > 0.0 && hi > 0.0 {
+            if (hi - lo).abs() <= 0.0 {
+                (lo / 1.5, hi * 1.5)
+            } else {
+                let ratio = (hi / lo).powf(0.05);
+                (lo / ratio, hi * ratio)
+            }
+        } else if (hi - lo).abs() <= 0.0 {
             (lo - 0.5, hi + 0.5)
         } else {
             let pad = (hi - lo) * 0.05;

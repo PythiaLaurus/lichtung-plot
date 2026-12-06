@@ -1943,27 +1943,53 @@ impl<S: SvgSink> SvgSerializer<S> {
         let rule = path.fill_rule.as_str();
         let d = Self::escape_text(&path.svg_d);
         if let (Some(st), Some(gap_pa)) = (&path.stroke, &gap_attr) {
-            if st.dasharray.is_some() {
-                // Draw fill + continuous gap under-stroke, then dashed foreground stroke on top.
+            if let Some(arr) = &st.dasharray {
+                // Draw fill, gaps-only inverted dash stroke (avoids double-blending under translucent dashes),
+                // then dashed foreground stroke on top.
                 let buf = self.buf();
                 if path.fill.is_some() {
                     let _ = writeln!(buf, "<path d=\"{d}\" {fill_attr} fill-rule=\"{rule}\"/>");
                 }
+                let parsed: Vec<f64> = arr
+                    .split_whitespace()
+                    .filter_map(|tok| tok.parse::<f64>().ok())
+                    .collect();
+                let gap_extra = if parsed.len() >= 2 && parsed.len().is_multiple_of(2) {
+                    let period: f64 = parsed.iter().sum();
+                    if period > 0.0 {
+                        let mut rotated = Vec::with_capacity(parsed.len());
+                        rotated.extend_from_slice(&parsed[1..]);
+                        rotated.push(parsed[0]);
+                        let gap_arr = rotated
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        let gap_off = (st.dashoffset - parsed[0]).rem_euclid(period);
+                        if gap_off == 0.0 {
+                            format!(" stroke-dasharray=\"{gap_arr}\"")
+                        } else {
+                            format!(
+                                " stroke-dasharray=\"{gap_arr}\" stroke-dashoffset=\"{gap_off}\""
+                            )
+                        }
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                };
                 let _ = writeln!(
                     buf,
-                    "<path d=\"{d}\" fill=\"none\" {gap_pa} stroke-width=\"{}\" stroke-linecap=\"{}\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"/>",
+                    "<path d=\"{d}\" fill=\"none\" {gap_pa} stroke-width=\"{}\" stroke-linecap=\"butt\" stroke-linejoin=\"{}\" stroke-miterlimit=\"{}\"{gap_extra}/>",
                     st.width,
-                    st.cap.as_str(),
                     st.join.as_str(),
                     st.miter_limit
                 );
                 if let Some(sa) = &stroke_attr {
-                    let mut extra = String::new();
-                    if let Some(arr) = &st.dasharray {
-                        let _ = write!(extra, " stroke-dasharray=\"{arr}\"");
-                        if st.dashoffset != 0.0 {
-                            let _ = write!(extra, " stroke-dashoffset=\"{}\"", st.dashoffset);
-                        }
+                    let mut extra = format!(" stroke-dasharray=\"{arr}\"");
+                    if st.dashoffset != 0.0 {
+                        let _ = write!(extra, " stroke-dashoffset=\"{}\"", st.dashoffset);
                     }
                     let _ = writeln!(
                         buf,
@@ -2008,7 +2034,11 @@ impl<S: SvgSink> SvgSerializer<S> {
     ) -> Result<(), Error> {
         self.ensure_begun("draw_inline_image")?;
         let id = self.alloc_paint_def()?;
-        let rendering = if image.pixelated { "pixelated" } else { "auto" };
+        let rendering = if image.pixelated {
+            "crisp-edges"
+        } else {
+            "auto"
+        };
         let href = Self::escape_text(&image.data_uri);
         let buf = self.buf();
         let _ = writeln!(

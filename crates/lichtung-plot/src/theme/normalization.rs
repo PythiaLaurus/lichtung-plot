@@ -450,13 +450,17 @@ impl Normalization {
             Self::Function(custom) => {
                 let glo = custom.apply(lo)?;
                 let ghi = custom.apply(hi)?;
-                if lo < hi && ghi <= glo {
-                    return Err(Error::Data(
-                        format!(
-                            "custom normalization must be strictly increasing on [{lo}, {hi}]; got forward({lo})={glo}, forward({hi})={ghi}"
-                        )
-                        .into(),
-                    ));
+                if lo < hi {
+                    let mid = f64::midpoint(lo, hi);
+                    let gmid = custom.apply(mid)?;
+                    if ghi <= glo || gmid <= glo || ghi <= gmid {
+                        return Err(Error::Data(
+                            format!(
+                                "custom normalization must be strictly increasing on [{lo}, {hi}]; got forward({lo})={glo}, forward({mid})={gmid}, forward({hi})={ghi}"
+                            )
+                            .into(),
+                        ));
+                    }
                 }
                 // Check forward/inverse compatibility at endpoints (and midpoint when non-constant).
                 for &pt in &[lo, f64::midpoint(lo, hi), hi] {

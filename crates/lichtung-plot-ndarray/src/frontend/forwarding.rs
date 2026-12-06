@@ -223,6 +223,25 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         Ok(self)
     }
 
+    /// Forward native `clear_scale_groups`.
+    #[must_use]
+    pub fn clear_scale_groups(mut self) -> Self {
+        self.plot = self.plot.clear_scale_groups();
+        self
+    }
+
+    /// Forward native `clear_scale_group`.
+    pub fn clear_scale_group(mut self, index: usize) -> crate::Result<Self> {
+        self.plot = self.plot.clear_scale_group(index)?;
+        Ok(self)
+    }
+
+    /// Forward native `scale_groups` inspection.
+    #[must_use]
+    pub fn scale_groups(&self) -> Vec<lichtung_plot::scales::ScaleGroup> {
+        self.plot.scale_groups().to_vec()
+    }
+
     /// Forward native `add_with` overlay/targeting configuration (`B04` / `01a`).
     pub fn add_with(
         mut self,

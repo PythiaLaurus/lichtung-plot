@@ -460,16 +460,17 @@ impl Transform2D {
                 (frame.local_origin.0 + p.0, frame.local_origin.1 + p.1)
             }
             TransformKind::Blend { x, y } => {
-                // Reject separable extraction from a non-separable custom 2D coordinate system.
-                if (x.uses_data_x() ^ y.uses_data_y())
+                // Reject separable extraction from a non-separable custom 2D coordinate system
+                // (including `Blend(Data, Data)` which resolves x and y independently).
+                if (x.uses_data_x() || y.uses_data_y())
                     && frame
                         .projection
                         .is_some_and(Projection::has_custom_coordinates)
                 {
                     return None;
                 }
-                let rx = x.resolve_css_x(p.0, frame)?;
-                let ry = y.resolve_css_y(p.1, frame)?;
+                let rx = x.resolve_css_x(p.0, frame, self.x_axis.as_ref())?;
+                let ry = y.resolve_css_y(p.1, frame, self.y_axis.as_ref())?;
                 (rx, ry)
             }
         };
@@ -479,27 +480,36 @@ impl Transform2D {
         (css.0.is_finite() && css.1.is_finite()).then_some(css)
     }
 
-    fn resolve_css_x(&self, x: f64, frame: &FrameContext<'_>) -> Option<f64> {
+    fn resolve_css_x(
+        &self,
+        x: f64,
+        frame: &FrameContext<'_>,
+        override_axis: Option<&AxisRef>,
+    ) -> Option<f64> {
         let mut p = (x, 0.0);
         for a in &self.before {
             p = a.apply(p);
         }
+        let eff_x_axis = self.x_axis.as_ref().or(override_axis);
         let mut out_x = match &self.kind {
             TransformKind::Space(CoordSpace::Data) => {
-                let y_mid = frame.projection.map_or(0.0, |pr| {
+                let y_ref = frame.projection.map_or(0.0, |pr| {
                     let r = pr.y_range();
-                    f64::midpoint(r.0, r.1)
+                    let mid = f64::midpoint(r.0, r.1);
+                    if pr.y_breaks().iter().any(|b| b.contains_open(mid)) {
+                        r.0
+                    } else {
+                        mid
+                    }
                 });
-                frame
-                    .project_data_css((p.0, y_mid), self.x_axis.as_ref(), None)?
-                    .0
+                frame.project_data_css((p.0, y_ref), eff_x_axis, None)?.0
             }
             TransformKind::Space(CoordSpace::Panel) => frame.panel_left + p.0 * frame.panel_width,
             TransformKind::Space(CoordSpace::Figure) => p.0 * frame.figure_width,
             TransformKind::Space(CoordSpace::PanelPx) => frame.panel_left + p.0,
             TransformKind::Space(CoordSpace::FigurePx) => p.0,
             TransformKind::Space(CoordSpace::Local) => frame.local_origin.0 + p.0,
-            TransformKind::Blend { x: bx, .. } => bx.resolve_css_x(p.0, frame)?,
+            TransformKind::Blend { x: bx, .. } => bx.resolve_css_x(p.0, frame, eff_x_axis)?,
         };
         for a in &self.after {
             out_x = a.apply((out_x, 0.0)).0;
@@ -507,20 +517,29 @@ impl Transform2D {
         out_x.is_finite().then_some(out_x)
     }
 
-    fn resolve_css_y(&self, y: f64, frame: &FrameContext<'_>) -> Option<f64> {
+    fn resolve_css_y(
+        &self,
+        y: f64,
+        frame: &FrameContext<'_>,
+        override_axis: Option<&AxisRef>,
+    ) -> Option<f64> {
         let mut p = (0.0, y);
         for a in &self.before {
             p = a.apply(p);
         }
+        let eff_y_axis = self.y_axis.as_ref().or(override_axis);
         let mut out_y = match &self.kind {
             TransformKind::Space(CoordSpace::Data) => {
-                let x_mid = frame.projection.map_or(0.0, |pr| {
+                let x_ref = frame.projection.map_or(0.0, |pr| {
                     let r = pr.x_range();
-                    f64::midpoint(r.0, r.1)
+                    let mid = f64::midpoint(r.0, r.1);
+                    if pr.x_breaks().iter().any(|b| b.contains_open(mid)) {
+                        r.0
+                    } else {
+                        mid
+                    }
                 });
-                frame
-                    .project_data_css((x_mid, p.1), None, self.y_axis.as_ref())?
-                    .1
+                frame.project_data_css((x_ref, p.1), None, eff_y_axis)?.1
             }
             TransformKind::Space(CoordSpace::Panel) => {
                 (frame.panel_top + frame.panel_height) - p.1 * frame.panel_height
@@ -531,7 +550,7 @@ impl Transform2D {
             TransformKind::Space(CoordSpace::PanelPx) => frame.panel_top + p.1,
             TransformKind::Space(CoordSpace::FigurePx) => p.1,
             TransformKind::Space(CoordSpace::Local) => frame.local_origin.1 + p.1,
-            TransformKind::Blend { y: by, .. } => by.resolve_css_y(p.1, frame)?,
+            TransformKind::Blend { y: by, .. } => by.resolve_css_y(p.1, frame, eff_y_axis)?,
         };
         for a in &self.after {
             out_y = a.apply((0.0, out_y)).1;

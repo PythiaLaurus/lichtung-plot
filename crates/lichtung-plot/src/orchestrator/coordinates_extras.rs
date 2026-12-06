@@ -1276,6 +1276,9 @@ fn emit_channel_guides(
                     let u = (i as f64 + 0.5) / nxf;
                     #[expect(clippy::cast_precision_loss, reason = "bounded guide cell index")]
                     let v = (j as f64 + 0.5) / nyf;
+                    if is_circle && (u - 0.5).hypot(v - 0.5) > 0.5 {
+                        continue;
+                    }
                     let Some(c) = resolved.sample_unit_2d(u, v)? else {
                         continue;
                     };

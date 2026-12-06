@@ -674,24 +674,41 @@ fn project_guide(
             space,
         } => {
             let effective_space = space.unwrap_or(LineSpace::Projected);
-            if matches!(definition, InfiniteLineSpec::Slope(_)) && space.is_none() && nonlinear {
+            let nonlinear_any = nonlinear || projection.has_custom_coordinates();
+            if matches!(
+                definition,
+                InfiniteLineSpec::Slope(_) | InfiniteLineSpec::Direction(_)
+            ) && space.is_none()
+                && nonlinear_any
+            {
                 return Err(Error::Data(
                     format!(
-                        "guide {index}: bare slope on a nonlinear axis is ambiguous; specify space='data' or space='projected'"
+                        "guide {index}: bare slope/direction on a nonlinear coordinate system is ambiguous; specify space='data' or space='projected'"
                     )
                     .into(),
                 ));
             }
+            let forest_prelogged = chart.kind() == PlotKind::Forest
+                && chart.axis_scale_spec() == AxisScale::Log10
+                && x_scale == AxisScale::Log10;
             match effective_space {
                 LineSpace::Data => {
                     let anchor_x = forest_x_transform(chart, anchor.0, index)?;
+                    let _ = y_scale.forward(anchor.1).map_err(|e| {
+                        Error::Data(format!("guide {index} y coordinate: {e}").into())
+                    })?;
                     let Some(clipped) = clip_infinite_line(
                         (anchor_x, anchor.1),
                         match definition {
-                            InfiniteLineSpec::Through(other) => InfiniteLineSpec::Through((
-                                forest_x_transform(chart, other.0, index)?,
-                                other.1,
-                            )),
+                            InfiniteLineSpec::Through(other) => {
+                                let _ = y_scale.forward(other.1).map_err(|e| {
+                                    Error::Data(format!("guide {index} y coordinate: {e}").into())
+                                })?;
+                                InfiniteLineSpec::Through((
+                                    forest_x_transform(chart, other.0, index)?,
+                                    other.1,
+                                ))
+                            }
                             other => other,
                         },
                         [x_range, y_range],
@@ -699,16 +716,24 @@ fn project_guide(
                     else {
                         return Ok(());
                     };
-                    emit_data_segment(clipped, projection, &style, nonlinear, polylines);
+                    emit_data_segment(clipped, projection, &style, nonlinear_any, polylines);
                 }
                 LineSpace::Projected => {
                     let x_scaled_range = (x_scale.forward(x_range.0)?, x_scale.forward(x_range.1)?);
                     let y_scaled_range = (y_scale.forward(y_range.0)?, y_scale.forward(y_range.1)?);
-                    let ax = x_scale.forward(forest_x_transform(chart, anchor.0, index)?)?;
+                    let ax = if forest_prelogged {
+                        forest_x_transform(chart, anchor.0, index)?
+                    } else {
+                        x_scale.forward(forest_x_transform(chart, anchor.0, index)?)?
+                    };
                     let ay = y_scale.forward(anchor.1)?;
                     let proj_def = match definition {
                         InfiniteLineSpec::Through(other) => {
-                            let bx = x_scale.forward(forest_x_transform(chart, other.0, index)?)?;
+                            let bx = if forest_prelogged {
+                                forest_x_transform(chart, other.0, index)?
+                            } else {
+                                x_scale.forward(forest_x_transform(chart, other.0, index)?)?
+                            };
                             let by = y_scale.forward(other.1)?;
                             InfiniteLineSpec::Through((bx, by))
                         }

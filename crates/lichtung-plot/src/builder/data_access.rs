@@ -165,6 +165,7 @@ pub(crate) fn authored_layer_data(
     owner: &ElementRef,
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
+    roles.explicit_rows.clone_from(&layer.source_rows);
     if let Some(x) = &layer.x {
         roles.axis(Role::X, x);
     }
@@ -193,6 +194,7 @@ struct RoleInventory<'a> {
     description: Option<&'a PlotDescription>,
     owner: &'a ElementRef,
     length: usize,
+    explicit_rows: Option<crate::data::SourceRows>,
     values: Vec<DataValue>,
 }
 
@@ -202,6 +204,7 @@ impl<'a> RoleInventory<'a> {
             description: Some(description),
             owner,
             length: description.row_count(),
+            explicit_rows: None,
             values: Vec::new(),
         }
     }
@@ -211,6 +214,7 @@ impl<'a> RoleInventory<'a> {
             description: None,
             owner,
             length,
+            explicit_rows: None,
             values: Vec::new(),
         }
     }
@@ -239,6 +243,8 @@ impl<'a> RoleInventory<'a> {
             if slot == DomainSlot::Observations {
                 rows = description.source_row_map();
             }
+        } else if slot == DomainSlot::Observations {
+            rows = self.explicit_rows.as_ref();
         }
         DataDomainInfo::bound(
             DataDomainRef::bound(self.owner, slot, revision),

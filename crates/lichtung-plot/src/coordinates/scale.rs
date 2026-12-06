@@ -144,9 +144,9 @@ impl PartialEq for AxisScale {
 impl Eq for AxisScale {}
 
 fn validate_log_base(base: f64) -> Result<f64> {
-    if !base.is_finite() || base <= 0.0 || (base - 1.0).abs() == 0.0 {
+    if !base.is_finite() || base <= 1.0 {
         return Err(Error::Data(
-            format!("logarithmic base must be finite, strictly positive, and not 1; got {base}")
+            format!("logarithmic base must be finite and strictly greater than 1; got {base}")
                 .into(),
         ));
     }

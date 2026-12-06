@@ -1214,6 +1214,10 @@ impl PreparedTemporalAxis {
     }
 
     /// Generate exact relative-positioned, formatted `AxisTick<f64>` entries.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches validated Function, Calendar, Elapsed, and Automatic temporal tick generation"
+    )]
     pub(crate) fn generate_ticks(
         &self,
         axis_ref: AxisRef,
@@ -1257,7 +1261,26 @@ impl PreparedTemporalAxis {
                         .into(),
                     ));
                 }
-                result.exact_values()
+                let vals = result.exact_values();
+                for (i, &pos) in vals.iter().enumerate() {
+                    if pos < lo || pos > hi {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis_name}: time tick locator position at index {i} lies outside axis bounds"
+                            )
+                            .into(),
+                        ));
+                    }
+                    if i > 0 && pos <= vals[i - 1] {
+                        return Err(Error::Data(
+                            format!(
+                                "{axis_name}: time tick locator positions must be strictly increasing"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                vals
             }
             Some(TimeTickKind::Calendar { unit, step }) => {
                 calendar_positions(self.kind, lo, hi, *unit, *step, zone.as_ref())?
@@ -1477,7 +1500,36 @@ fn calendar_positions(
                     elapsed_positions(kind, lo, hi, i128::from(step) * NS_PER_SEC)
                 }
                 CalendarUnit::Minute => {
-                    elapsed_positions(kind, lo, hi, i128::from(step) * NS_PER_MIN)
+                    let start_ts = Timestamp::from_unix_ns(lo)?;
+                    let (local, _, _) = tz.to_local(&start_ts)?;
+                    let base_date = local.date().to_naive_date()?;
+                    let aligned_min = (u32::from(local.minute()) / step) * step;
+                    let mut cur = NaiveDateTime::new(
+                        base_date,
+                        NaiveTime::from_hms_opt(u32::from(local.hour()), aligned_min.min(59), 0)
+                            .expect("valid minute"),
+                    );
+                    let mut out = Vec::new();
+                    let delta = ChronoDuration::minutes(i64::from(step));
+                    for _ in 0..(MAX_GENERATED_TIME_TICKS + 120) {
+                        let local_ts = LocalTimestamp::from_naive(cur)?;
+                        if let Ok(ts) = tz.resolve_local(local_ts, Some(0)) {
+                            let ns = ts.unix_ns();
+                            if ns > hi {
+                                break;
+                            }
+                            if ns >= lo && out.last().copied() != Some(ns) {
+                                if out.len() >= MAX_GENERATED_TIME_TICKS {
+                                    return Err(Error::Data(
+                                        "calendar minute ticks exceed limit for window".into(),
+                                    ));
+                                }
+                                out.push(ns);
+                            }
+                        }
+                        cur += delta;
+                    }
+                    Ok(out)
                 }
                 CalendarUnit::Hour => {
                     // Step in wall-clock / UTC hours respecting DST transitions when fixed offset or IANA.

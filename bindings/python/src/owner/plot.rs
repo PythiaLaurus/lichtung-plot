@@ -1506,23 +1506,18 @@ owner_api! {
             name,
         )?;
         Self::update_callback(slf, CallbackSlot::AppendExtra, other_roots, |native| {
+            macro_rules! overlay_inner {
+                ([$($ok:ident),+] $host:expr, $ov:expr, $opts:expr) => {
+                    match $ov {
+                        $(NativePlot::$ok(o) => $host.overlay_with(o.native.clone(), $opts).map_err(crate::native_error)?),+
+                    }
+                };
+            }
             macro_rules! outer {
                 ([$($hk:ident),+] $hv:expr) => {
                     match $hv {
                         $(NativePlot::$hk(mut hcfg) => {
-                            hcfg.native = match other_native.as_ref() {
-                                NativePlot::Scatter(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
-                                NativePlot::Line(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
-                                NativePlot::Trajectory(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
-                                NativePlot::LinePath(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
-                                NativePlot::PointInterval(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
-                                NativePlot::Bar(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
-                                _ => {
-                                    return Err(crate::data_error(
-                                        "Plot.overlay currently supports Scatter, Line, Trajectory, LinePath, PointInterval, and Bar source plots; compose frozen Output or pass a Layer",
-                                    ));
-                                }
-                            };
+                            hcfg.native = all_families!(overlay_inner, hcfg.native, other_native.as_ref(), overlay);
                             Ok(NativePlot::$hk(hcfg))
                         }),+
                     }

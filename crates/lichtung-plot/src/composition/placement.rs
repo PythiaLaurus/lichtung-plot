@@ -175,11 +175,25 @@ impl CompositionSource {
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
         match self.0 {
-            Source::Fixed(source) => Ok(source),
-            Source::Drawn(piece) => Ok(match piece.to_output()? {
-                Some(out) => FixedSource::Frozen(out),
-                None => FixedSource::Empty,
-            }),
+            Source::Fixed(source) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not fixed image/output sources".into(),
+                    ));
+                }
+                Ok(source)
+            }
+            Source::Drawn(piece) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from cannot be applied to an already frozen DrawnElement".into(),
+                    ));
+                }
+                Ok(match piece.to_output()? {
+                    Some(out) => FixedSource::Frozen(out),
+                    None => FixedSource::Empty,
+                })
+            }
             Source::DrawnRef(reference) => {
                 let registry = base_registry.ok_or_else(|| {
                     Error::Data(
@@ -203,6 +217,11 @@ impl CompositionSource {
                 )
             }
             Source::Plot(plot) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Plot sources".into(),
+                    ));
+                }
                 let mut plot = *plot;
                 if let Some(request) = constraint {
                     plot.set_sizing_request(request);
@@ -215,6 +234,11 @@ impl CompositionSource {
                 )))
             }
             Source::Canvas(canvas) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not Canvas sources".into(),
+                    ));
+                }
                 let mut canvas = *canvas;
                 if let Some(request) = constraint {
                     canvas.set_sizing_request(request);
@@ -229,6 +253,11 @@ impl CompositionSource {
                 )))
             }
             Source::Text(text) => {
+                if projection_from.is_some() {
+                    return Err(Error::Data(
+                        "projection_from applies only to native Element/Layer declarations or ElementRef, not TextPanel sources".into(),
+                    ));
+                }
                 // A standalone text panel reuses the real one-panel layout.
                 // The internal wrapper has no construction-context default.
                 let canvas = Canvas::grid(1, 1)?.default_theme(None).panel(0, 0, text)?;
@@ -448,7 +477,16 @@ impl Placement {
         let placed = match self.target {
             Target::Box(target) => {
                 let frame = target.resolve(&resolve)?;
-                let request = (!fixed && self.fit.is_none())
+                let is_bare_element = matches!(
+                    &self.source.0,
+                    Source::Element(snap)
+                        if !matches!(
+                            snap.as_ref(),
+                            crate::elements::ElementSnapshot::Layer(layer)
+                                if matches!(layer.declaration, crate::elements::LayerDeclaration::Primary(_))
+                        )
+                );
+                let request = (!fixed && !is_bare_element && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
                 let source =
                     self.source

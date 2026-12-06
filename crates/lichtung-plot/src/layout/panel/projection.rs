@@ -180,7 +180,7 @@ impl Projection {
         let (x0, x1, y0, y1) = self.pixel_box;
         let width = x1 - x0;
         let height = y1 - y0;
-        if width <= 0.0 || height <= 0.0 {
+        if width <= 0.0 || height <= 0.0 || px < x0 || px > x1 || py < y0 || py > y1 {
             return Ok(Inverse2D::None);
         }
         let Some(tr) = &self.transforms else {
@@ -203,9 +203,24 @@ impl Projection {
         }
         let plane = [prx.0 + fx * (prx.1 - prx.0), pry.0 + fy * (pry.1 - pry.0)];
         let raw = coords.inverse(plane)?;
+        let x_lo = self.x_range.0.min(self.x_range.1);
+        let x_hi = self.x_range.0.max(self.x_range.1);
+        let y_lo = self.y_range.0.min(self.y_range.1);
+        let y_hi = self.y_range.0.max(self.y_range.1);
+        let x_tol = 1e-9 * (x_hi - x_lo).max(1.0);
+        let y_tol = 1e-9 * (y_hi - y_lo).max(1.0);
         let invert_candidate = |[su, sv]: [f64; 2]| -> Option<[f64; 2]> {
             let src_u = tr.x_scale.inverse(su).ok()?;
             let src_v = tr.y_scale.inverse(sv).ok()?;
+            if !src_u.is_finite()
+                || !src_v.is_finite()
+                || src_u < x_lo - x_tol
+                || src_u > x_hi + x_tol
+                || src_v < y_lo - y_tol
+                || src_v > y_hi + y_tol
+            {
+                return None;
+            }
             if tr.x_breaks.iter().any(|b| b.contains_open(src_u))
                 || tr.y_breaks.iter().any(|b| b.contains_open(src_v))
             {

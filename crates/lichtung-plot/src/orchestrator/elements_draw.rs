@@ -234,10 +234,12 @@ impl AuthoredElementsSnapshot {
                     isolation,
                 });
             }
+            let layer_scales = AuthoredLayerScaleContext::for_layer(source, entry.slot, layer);
             let emit_res = if capturing_drawn || capturing_picks {
                 emit_authored_layer_captured(
                     entry.slot,
                     layer,
+                    Some(&layer_scales),
                     &frame,
                     panel_clip,
                     root_size.1,
@@ -252,7 +254,15 @@ impl AuthoredElementsSnapshot {
                 )
             } else {
                 emit_authored_layer(
-                    layer, &frame, panel_clip, theme, request, scope, facet_cell, operation,
+                    layer,
+                    Some(&layer_scales),
+                    &frame,
+                    panel_clip,
+                    theme,
+                    request,
+                    scope,
+                    facet_cell,
+                    operation,
                     target_ops,
                 )
             };
@@ -293,6 +303,7 @@ impl AuthoredElementsSnapshot {
         if layer.visible {
             emit_authored_layer(
                 layer,
+                None,
                 frame,
                 panel_clip,
                 theme,
@@ -430,6 +441,7 @@ impl AuthoredElementsSnapshot {
             let panel_clip = captured.projection.0.panel_box();
             emit_authored_layer(
                 &layer,
+                None,
                 &frame,
                 panel_clip,
                 &resolved_theme,
@@ -439,15 +451,20 @@ impl AuthoredElementsSnapshot {
                 Some(&fresh_op),
                 &mut ops,
             )?;
-            let Some(bounds) =
+            let Some(_ink) =
                 crate::elements::drawn::compute_clipped_ink_bounds(&ops, &[], captured.root_size.1)
             else {
                 return Ok(FixedSource::Empty);
             };
+            let panel_w = (panel_clip.x1 - panel_clip.x0).max(0.0);
+            let panel_h = (panel_clip.y1 - panel_clip.y0).max(0.0);
+            if panel_w <= 0.0 || panel_h <= 0.0 {
+                return Ok(FixedSource::Empty);
+            }
             let out = crate::elements::drawn::render_ops_to_output(
                 &ops,
-                (bounds.left(), bounds.top()),
-                (bounds.width(), bounds.height()),
+                (panel_clip.x0, captured.root_size.1 - panel_clip.y1),
+                (panel_w, panel_h),
                 captured.root_size.1,
                 None,
             )?;
@@ -469,6 +486,7 @@ impl AuthoredElementsSnapshot {
         }
         emit_authored_layer(
             &layer,
+            None,
             &frame,
             panel_clip,
             &resolved_theme,
@@ -1004,6 +1022,7 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
 fn emit_authored_layer_captured(
     slot: usize,
     layer: &AuthoredLayer,
+    layer_scales: Option<&AuthoredLayerScaleContext>,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     root_h: f64,
@@ -1054,6 +1073,7 @@ fn emit_authored_layer_captured(
             &layer.id,
             element,
             layer,
+            layer_scales,
             row_mask.as_deref(),
             &base_tf,
             &inherited_clips,
@@ -1118,6 +1138,7 @@ fn emit_element_captured(
     parent_id: &crate::data::InstanceId,
     el: &Element,
     layer: &AuthoredLayer,
+    layer_scales: Option<&AuthoredLayerScaleContext>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     inherited_clips: &[crate::elements::picking::PickClip],
@@ -1204,6 +1225,7 @@ fn emit_element_captured(
                 &el.id,
                 child,
                 layer,
+                layer_scales,
                 row_mask,
                 &eff_tf,
                 &next_clips,
@@ -1338,6 +1360,7 @@ fn emit_element_captured(
             emit_element(
                 el,
                 Some(layer),
+                layer_scales,
                 row_mask,
                 inherited_tf,
                 frame,
@@ -1396,6 +1419,7 @@ fn emit_element_captured(
                     emit_element(
                         el,
                         Some(layer),
+                        layer_scales,
                         Some(&single_mask),
                         inherited_tf,
                         frame,
@@ -1470,6 +1494,7 @@ fn emit_element_captured(
     emit_element(
         el,
         Some(layer),
+        layer_scales,
         row_mask,
         inherited_tf,
         frame,
@@ -1634,15 +1659,37 @@ pub(crate) fn build_scatter_records_and_picks(
             let eff = records.first().map_or(&[][..], |r| r.effects.as_slice());
             emit_shapes_pass_major(&prepared_all, eff, &tf, &frame, theme, &mut ops)?;
         } else {
-            for (rec, shape) in records.iter().zip(&prepared_all) {
-                emit_shapes_pass_major(
-                    std::slice::from_ref(shape),
-                    &rec.effects,
-                    &tf,
-                    &frame,
-                    theme,
-                    &mut ops,
-                )?;
+            // Pass-major across heterogeneous per-point effect stacks so background passes
+            // (e.g. shadow/halo) stay behind foreground normal passes across overlapping points.
+            let max_passes = records
+                .iter()
+                .map(|r| r.effects.len().max(1))
+                .max()
+                .unwrap_or(0);
+            for pass in 0..max_passes {
+                for (rec, shape) in records.iter().zip(&prepared_all) {
+                    if rec.effects.is_empty() {
+                        if pass + 1 == max_passes {
+                            emit_shapes_pass_major(
+                                std::slice::from_ref(shape),
+                                &[],
+                                &tf,
+                                &frame,
+                                theme,
+                                &mut ops,
+                            )?;
+                        }
+                    } else if let Some(fx) = rec.effects.get(pass) {
+                        emit_shapes_pass_major(
+                            std::slice::from_ref(shape),
+                            std::slice::from_ref(fx),
+                            &tf,
+                            &frame,
+                            theme,
+                            &mut ops,
+                        )?;
+                    }
+                }
             }
         }
         Some(
@@ -1750,6 +1797,7 @@ fn push_clip(
 )]
 fn emit_authored_layer(
     layer: &AuthoredLayer,
+    layer_scales: Option<&AuthoredLayerScaleContext>,
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     theme: &ResolvedTheme,
@@ -1779,6 +1827,7 @@ fn emit_authored_layer(
         emit_element(
             element,
             Some(layer),
+            layer_scales,
             row_mask.as_deref(),
             &base_tf,
             frame,
@@ -1840,6 +1889,7 @@ struct PreparedShape {
 fn emit_element(
     el: &Element,
     layer: Option<&AuthoredLayer>,
+    layer_scales: Option<&AuthoredLayerScaleContext>,
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     frame: &FrameContext<'_>,
@@ -1899,13 +1949,17 @@ fn emit_element(
             let shape = el.point_shape.clone().unwrap_or(PointShape::Circle);
             let size_spec = layer.and_then(|l| l.point_size.as_ref());
             let size_domain = size_spec.map(|(vals, sc)| {
-                sc.get_domain()
+                layer_scales
+                    .and_then(|ctx| ctx.shared_size_domain)
+                    .or_else(|| sc.get_domain())
                     .or_else(|| {
                         crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
                     })
                     .unwrap_or((0.0, 1.0))
             });
             let color_spec = layer.and_then(|l| l.point_color.as_ref());
+            let prepared_colors =
+                PreparedRowColors::prepare(color_spec, layer, layer_scales, theme);
             let outline = resolve_style_stroke(
                 if matches!(el.point_outline, StyleOverride::Inherited) {
                     &el.stroke
@@ -1935,7 +1989,7 @@ fn emit_element(
                 };
                 let marker_path = build_marker_path_css(&shape, cx, cy, r)?;
                 let fill_rule = el.fill_rule.unwrap_or_else(|| marker_path.get_fill_rule());
-                let row_color = resolve_row_color(color_spec, layer, idx, theme);
+                let row_color = prepared_colors.color_at(idx);
                 let closed = marker_path.has_closed_contour();
                 let base_fill = match &el.fill {
                     StyleOverride::Set(p) => Some(resolve_paint(p, &eff_tf, frame, theme)?),
@@ -1957,8 +2011,39 @@ fn emit_element(
             let default_stroke = Stroke::new(default_stroke_color, 1.5)?;
             let base_stroke =
                 resolve_style_stroke(&el.stroke, Some(&default_stroke), &eff_tf, frame, theme)?;
+            let width_spec = layer.and_then(|l| l.line_width.as_ref());
+            let width_domain = width_spec.map(|(vals, sc)| {
+                layer_scales
+                    .and_then(|ctx| ctx.shared_line_width_domain)
+                    .or_else(|| sc.get_domain())
+                    .or_else(|| {
+                        crate::orchestrator::coordinates_extras::finite_numeric_domain(vals)
+                    })
+                    .unwrap_or((0.0, 1.0))
+            });
+            let prepared_colors = PreparedRowColors::prepare(
+                layer.and_then(|l| l.point_color.as_ref()),
+                layer,
+                layer_scales,
+                theme,
+            );
+            let inherit_stroke_color = matches!(el.stroke, StyleOverride::Inherited);
             let groups = group_indices(coords.len(), layer, row_mask);
             for indices in groups {
+                let first_valid = indices.iter().copied().find(|&i| coords[i].is_some());
+                let mut group_stroke = base_stroke.clone();
+                if let (Some(ref mut st), Some(rep_idx)) = (&mut group_stroke, first_valid) {
+                    if inherit_stroke_color {
+                        if let Some(c) = prepared_colors.color_at(rep_idx) {
+                            st.paint = CanonicalSvgPaint::Solid(c);
+                        }
+                    }
+                    if let (Some((vals, sc)), Some(dom)) = (width_spec, width_domain) {
+                        if let Some(v) = vals.get(rep_idx).flatten().filter(|v| v.is_finite()) {
+                            st.width = sc.map(v, dom);
+                        }
+                    }
+                }
                 let mut raw = Path2D::new();
                 let mut started = false;
                 for idx in indices {
@@ -1979,7 +2064,7 @@ fn emit_element(
                         shapes.push(PreparedShape {
                             path_css: mapped,
                             base_fill: None,
-                            base_stroke: base_stroke.clone(),
+                            base_stroke: group_stroke,
                             fill_rule: FillRule::NonZero,
                         });
                     }
@@ -2301,7 +2386,8 @@ fn emit_element(
                         scope,
                     ))
                     .map_err(|e| Error::Render(format!("element text layout: {e:?}").into()))?;
-                    let anchor_mode = match el.anchor.unwrap_or(Anchor::Center) {
+                    let anchor = el.anchor.unwrap_or(Anchor::Center);
+                    let anchor_mode = match anchor {
                         Anchor::TopLeft
                         | Anchor::Left
                         | Anchor::BottomLeft
@@ -2309,10 +2395,35 @@ fn emit_element(
                         Anchor::Top | Anchor::Center | Anchor::Bottom => TextAnchor::Middle,
                         Anchor::TopRight | Anchor::Right | Anchor::BottomRight => TextAnchor::End,
                     };
-                    let pos_up = Point2D::new(ax, frame.figure_height - ay);
+                    let half_h = 0.5 * plan.height();
+                    let dy_up = match anchor {
+                        Anchor::TopLeft | Anchor::Top | Anchor::TopRight => -half_h,
+                        Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight => half_h,
+                        Anchor::Left | Anchor::Center | Anchor::Right | Anchor::Local(_, _) => 0.0,
+                    };
+                    let dx_local = match anchor {
+                        Anchor::Local(lx, _) => -lx,
+                        _ => 0.0,
+                    };
+                    let dy_local = match anchor {
+                        Anchor::Local(_, ly) => ly,
+                        _ => 0.0,
+                    };
+                    let rotation = text
+                        .get_layout()
+                        .and_then(|tl| tl.instructions().orientation.as_ref())
+                        .and_then(|o| match &o.0 {
+                            crate::text::orientation::Orientation::Fixed(rot) => {
+                                Some(rot.get_degrees())
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(0.0);
+                    let pos_up =
+                        Point2D::new(ax + dx_local, (frame.figure_height - ay) + dy_up + dy_local);
                     ops.push(DrawOp::Text(PlacedText {
                         plan,
-                        placement: PlannedTextPlacement::middle(pos_up, anchor_mode, 0.0),
+                        placement: PlannedTextPlacement::middle(pos_up, anchor_mode, rotation),
                     }));
                 }
             }
@@ -2394,6 +2505,7 @@ fn emit_element(
                 emit_element(
                     child,
                     layer,
+                    layer_scales,
                     row_mask,
                     &eff_tf,
                     &child_frame,
@@ -2424,6 +2536,7 @@ fn emit_element(
                 let sym_frame = frame.with_local_origin(origin);
                 emit_element(
                     symbol,
+                    None,
                     None,
                     None,
                     &Transform2D::local(),
@@ -2490,6 +2603,7 @@ fn emit_element(
                     emit_element(
                         child,
                         Some(layer),
+                        layer_scales,
                         None,
                         &eff_tf,
                         frame,
@@ -2586,6 +2700,10 @@ fn emit_element(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "handles pass-major Normal, isolated translucent Shadow, Stroke, and Glow path effects"
+)]
 fn emit_shapes_pass_major(
     shapes: &[PreparedShape],
     effects: &[PathEffect],
@@ -2621,15 +2739,23 @@ fn emit_shapes_pass_major(
                     stroke: s.base_stroke.clone(),
                 })),
                 PathEffect::Shadow { color, .. } => {
-                    if color.get_alpha() <= 0.0 {
+                    let shadow_alpha = color.get_alpha();
+                    if shadow_alpha <= 0.0 {
                         continue;
                     }
+                    let isolate_shadow =
+                        shadow_alpha < 1.0 && s.base_fill.is_some() && s.base_stroke.is_some();
+                    let paint_color = if isolate_shadow {
+                        color.with_alpha(1.0)
+                    } else {
+                        *color
+                    };
                     let fill = s
                         .base_fill
                         .as_ref()
-                        .map(|_| CanonicalSvgPaint::Solid(*color));
+                        .map(|_| CanonicalSvgPaint::Solid(paint_color));
                     let stroke = s.base_stroke.as_ref().map(|st| CanonicalSvgStroke {
-                        paint: CanonicalSvgPaint::Solid(*color),
+                        paint: CanonicalSvgPaint::Solid(paint_color),
                         width: st.width,
                         dasharray: st.dasharray.clone(),
                         dashoffset: st.dashoffset,
@@ -2639,12 +2765,22 @@ fn emit_shapes_pass_major(
                         miter_limit: st.miter_limit,
                     });
                     if fill.is_some() || stroke.is_some() {
+                        if isolate_shadow {
+                            ops.push(DrawOp::BeginGroup {
+                                opacity: shadow_alpha,
+                                blend: BlendMode::Normal,
+                                isolation: Isolation::Isolate,
+                            });
+                        }
                         ops.push(DrawOp::Path(CanonicalVectorPath {
                             svg_d: shifted,
                             fill,
                             fill_rule: s.fill_rule,
                             stroke,
                         }));
+                        if isolate_shadow {
+                            ops.push(DrawOp::EndGroup);
+                        }
                     }
                 }
                 PathEffect::Stroke { stroke, .. } => {
@@ -3365,81 +3501,207 @@ fn build_custom_context(
     }
 }
 
-fn resolve_row_color(
-    channel: Option<&ColorChannel>,
-    layer: Option<&AuthoredLayer>,
-    row: usize,
-    theme: &ResolvedTheme,
-) -> Option<Color> {
-    if let Some(ch) = channel {
-        match ch {
-            ColorChannel::Fixed(c) => return Some(*c),
-            ColorChannel::Literal(cols) => return cols.get(row).copied(),
-            ColorChannel::Numeric { values, .. } => {
-                let v = values.get(row).flatten().filter(|x| x.is_finite())?;
-                let (lo, hi) =
-                    crate::orchestrator::coordinates_extras::finite_numeric_domain(values)?;
-                let t = if (hi - lo).abs() <= 1e-18 {
-                    0.5
-                } else {
-                    ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
-                };
-                if let Ok(sel) = crate::theme::ContinuousColorScale::sequential(
-                    Some(theme.color_scales().get_sequential().clone()),
-                    None,
-                ) {
-                    if let Ok(scale) = crate::theme::ContinuousColors::selected((0.0, 1.0), &sel) {
-                        if let Ok(rgb) = scale.color(t) {
-                            return Some(rgb.into());
-                        }
-                    }
-                }
-            }
-            ColorChannel::Categorical(cats) => {
-                return categorical_color(cats, row, theme);
-            }
-            ColorChannel::Components { values, scale, .. } => {
-                let raw_cols: Vec<Vec<Option<f64>>> = values
-                    .iter()
-                    .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
-                    .collect();
-                let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
-                if let Ok(domains) = scale.train_domains(&slices) {
-                    if let Ok(resolved) = scale.prepare(&domains, Some(theme.color_scales())) {
-                        let tuple: Vec<Option<f64>> =
-                            values.iter().map(|col| col.get(row).flatten()).collect();
-                        if let Ok(c) = resolved.color(&tuple) {
-                            return Some(c);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {
-        return categorical_color(hue, row, theme);
-    }
-    None
+struct AuthoredLayerScaleContext {
+    shared_size_domain: Option<(f64, f64)>,
+    shared_color_domain: Option<(f64, f64)>,
+    shared_line_width_domain: Option<(f64, f64)>,
+    shared_component_domains: Vec<Option<(f64, f64)>>,
+    continuous_color_scale: Option<crate::theme::ContinuousColorScale>,
+    categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
 }
 
-fn categorical_color(
+impl AuthoredLayerScaleContext {
+    fn for_layer(source: &PlotDescription, slot: usize, layer: &AuthoredLayer) -> Self {
+        let layer_slot = crate::elements::LayerSlot::Added(slot);
+        let shared_size_domain = source.shared_channel_domain_for(
+            layer_slot,
+            crate::scales::ScaleChannel::PointSize,
+            None,
+        );
+        let shared_color_domain = source.shared_channel_domain_for(
+            layer_slot,
+            crate::scales::ScaleChannel::PointColor,
+            None,
+        );
+        let shared_line_width_domain = source.shared_channel_domain_for(
+            layer_slot,
+            crate::scales::ScaleChannel::LineWidth,
+            None,
+        );
+        let arity = match &layer.point_color {
+            Some(ColorChannel::Components { values, .. }) => values.len(),
+            _ => 0,
+        };
+        let shared_component_domains = (0..arity)
+            .map(|c| {
+                source.shared_channel_domain_for(
+                    layer_slot,
+                    crate::scales::ScaleChannel::PointColor,
+                    Some(c),
+                )
+            })
+            .collect();
+        Self {
+            shared_size_domain,
+            shared_color_domain,
+            shared_line_width_domain,
+            shared_component_domains,
+            continuous_color_scale: source.continuous_color_scale_spec().cloned(),
+            categorical_color_scale: source.categorical_color_scale_spec().cloned(),
+        }
+    }
+}
+
+enum PreparedRowColors {
+    None,
+    Fixed(Color),
+    PerRow(Vec<Option<Color>>),
+}
+
+impl PreparedRowColors {
+    fn prepare(
+        channel: Option<&ColorChannel>,
+        layer: Option<&AuthoredLayer>,
+        scales: Option<&AuthoredLayerScaleContext>,
+        theme: &ResolvedTheme,
+    ) -> Self {
+        if let Some(ch) = channel {
+            match ch {
+                ColorChannel::Fixed(c) => return Self::Fixed(*c),
+                ColorChannel::Literal(cols) => {
+                    return Self::PerRow(cols.iter().copied().map(Some).collect());
+                }
+                ColorChannel::Numeric { values, .. } => {
+                    let domain = scales.and_then(|s| s.shared_color_domain).or_else(|| {
+                        crate::orchestrator::coordinates_extras::finite_numeric_domain(values)
+                    });
+                    let Some(domain) = domain else {
+                        return Self::None;
+                    };
+                    let sel = scales
+                        .and_then(|s| s.continuous_color_scale.clone())
+                        .or_else(|| {
+                            crate::theme::ContinuousColorScale::sequential(
+                                Some(theme.color_scales().get_sequential().clone()),
+                                None,
+                            )
+                            .ok()
+                        });
+                    if let Some(sel) = sel {
+                        if let Ok(resolved) = crate::theme::ContinuousColors::selected(domain, &sel)
+                        {
+                            let mut out = Vec::with_capacity(values.len());
+                            for row in 0..values.len() {
+                                let c = values
+                                    .get(row)
+                                    .flatten()
+                                    .filter(|x| x.is_finite())
+                                    .and_then(|v| resolved.color_rgba(Some(v)).ok());
+                                out.push(c);
+                            }
+                            return Self::PerRow(out);
+                        }
+                    }
+                    return Self::None;
+                }
+                ColorChannel::Categorical(cats) => {
+                    return Self::PerRow(categorical_colors(
+                        cats,
+                        scales.and_then(|s| s.categorical_color_scale.as_ref()),
+                        theme,
+                    ));
+                }
+                ColorChannel::Components { values, scale, .. } => {
+                    let n = values.first().map_or(0, crate::NumericValues::len);
+                    let raw_cols: Vec<Vec<Option<f64>>> = values
+                        .iter()
+                        .map(|col| (0..col.len()).map(|i| col.get(i).flatten()).collect())
+                        .collect();
+                    let slices: Vec<&[Option<f64>]> = raw_cols.iter().map(Vec::as_slice).collect();
+                    if let Ok(mut domains) = scale.train_domains(&slices) {
+                        if let Some(ctx) = scales {
+                            for (i, slot) in domains.iter_mut().enumerate() {
+                                if let Some(Some(shared)) = ctx.shared_component_domains.get(i) {
+                                    *slot = *shared;
+                                }
+                            }
+                        }
+                        if let Ok(resolved) = scale.prepare(&domains, Some(theme.color_scales())) {
+                            let mut out = Vec::with_capacity(n);
+                            let mut tuple = vec![None; values.len()];
+                            for row in 0..n {
+                                for (c_idx, col) in values.iter().enumerate() {
+                                    tuple[c_idx] = col.get(row).flatten();
+                                }
+                                out.push(resolved.color(&tuple).ok());
+                            }
+                            return Self::PerRow(out);
+                        }
+                    }
+                    return Self::None;
+                }
+            }
+        }
+        if let Some(hue) = layer.and_then(|l| l.hue.as_ref()) {
+            return Self::PerRow(categorical_colors(
+                hue,
+                scales.and_then(|s| s.categorical_color_scale.as_ref()),
+                theme,
+            ));
+        }
+        Self::None
+    }
+
+    fn color_at(&self, row: usize) -> Option<Color> {
+        match self {
+            Self::None => None,
+            Self::Fixed(c) => Some(*c),
+            Self::PerRow(vec) => vec.get(row).copied().flatten(),
+        }
+    }
+}
+
+fn categorical_colors(
     cats: &crate::CategoryValues,
-    row: usize,
+    explicit: Option<&crate::theme::CategoricalColorScale>,
     theme: &ResolvedTheme,
-) -> Option<Color> {
-    let target = cats.key_values().key_at(row)?;
-    let mut seen = Vec::new();
+) -> Vec<Option<Color>> {
+    let mut seen: Vec<(RawKey, Option<String>)> = Vec::new();
     for i in 0..cats.len() {
         if let Some(k) = cats.key_values().key_at(i) {
-            if !seen.contains(&k) {
-                seen.push(k);
+            if !seen.iter().any(|(existing, _)| existing == &k) {
+                let label = cats.get(i).flatten().map(str::to_owned);
+                seen.push((k, label));
             }
         }
     }
-    let idx = seen.iter().position(|k| k == &target)?;
-    let palette = theme.color_scales().get_qualitative().colors();
-    if palette.is_empty() {
-        return None;
-    }
-    Some(palette[idx % palette.len()].into())
+    let fallback_palette = theme.color_scales().get_qualitative();
+    let active_palette = explicit
+        .and_then(crate::theme::CategoricalColorScale::palette)
+        .unwrap_or(fallback_palette);
+    let mapping = explicit.and_then(crate::theme::CategoricalColorScale::map);
+    let seeds = active_palette.colors();
+    let palette: Vec<Option<Color>> = seen
+        .iter()
+        .enumerate()
+        .map(|(idx, (_, label))| {
+            if let (Some(map), Some(lbl)) = (mapping, label.as_deref()) {
+                if let Some((_, c)) = map.entries().find(|&(k, _)| k == lbl) {
+                    return Some(c.into());
+                }
+            }
+            if seeds.is_empty() {
+                None
+            } else {
+                Some(seeds[idx % seeds.len()].into())
+            }
+        })
+        .collect();
+    (0..cats.len())
+        .map(|row| {
+            let target = cats.key_values().key_at(row)?;
+            let idx = seen.iter().position(|(k, _)| k == &target)?;
+            palette.get(idx).copied().flatten()
+        })
+        .collect()
 }
