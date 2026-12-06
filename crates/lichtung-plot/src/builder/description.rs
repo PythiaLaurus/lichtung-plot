@@ -129,6 +129,11 @@ pub(crate) struct SharedPayload {
     pub(crate) point_shape_override: Option<crate::style::PointShape>,
     pub(crate) point_outline_stroke: crate::style::StyleOverride<crate::style::Stroke>,
     pub(crate) primary_path_effects: Vec<crate::style::PathEffect>,
+    pub(crate) local_axis_overrides: Vec<(
+        crate::elements::ViewTarget,
+        crate::coordinates::AxisRef,
+        crate::coordinates::AxisOptions,
+    )>,
 }
 
 impl PlotDescription {
@@ -242,6 +247,7 @@ impl PlotDescription {
                 point_shape_override: None,
                 point_outline_stroke: crate::style::StyleOverride::Inherited,
                 primary_path_effects: Vec::new(),
+                local_axis_overrides: Vec::new(),
             }),
         }
     }
@@ -257,6 +263,150 @@ impl PlotDescription {
     #[allow(dead_code, reason = "used by Step 7 element edits and Step 8 overlays")]
     pub(crate) fn added_layers_mut(&mut self) -> &mut Vec<AddedLayerEntry> {
         &mut self.payload_mut().added_layers
+    }
+
+    pub(crate) fn local_axis_overrides_spec(
+        &self,
+    ) -> &[(
+        crate::elements::ViewTarget,
+        crate::coordinates::AxisRef,
+        crate::coordinates::AxisOptions,
+    )] {
+        &self.payload.local_axis_overrides
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "atomically validates overlay target, split, secondary axes, name, and draw order before mutating"
+    )]
+    pub(crate) fn apply_overlay_and_push(
+        &mut self,
+        mut layer: crate::elements::AuthoredLayer,
+        options: crate::elements::Overlay,
+        inherited_horiz_label: Option<&str>,
+        inherited_vert_label: Option<&str>,
+    ) -> crate::Result<usize> {
+        options.validate()?;
+        if let Some(target) = &options.target {
+            crate::elements::overlay::validate_view_target_against_host(
+                self.facet_spec(),
+                target,
+                "overlay/add_with",
+            )?;
+        }
+        crate::elements::overlay::validate_split_against_host(
+            self.facet_spec(),
+            layer.row_count(),
+            options.split.as_ref(),
+            options.split_grid.as_ref(),
+            "overlay/add_with",
+        )?;
+        let new_horiz_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
+            self.secondary_axes_spec(),
+            options.x_axis.as_ref(),
+            true,
+            inherited_horiz_label,
+        )?;
+        let mut provisional_sec = self.secondary_axes_spec().to_vec();
+        if let Some(ref created) = new_horiz_sec {
+            provisional_sec.push(created.clone());
+        }
+        let new_vert_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
+            &provisional_sec,
+            options.y_axis.as_ref(),
+            false,
+            inherited_vert_label,
+        )?;
+
+        if let Some(name) = options.name {
+            layer.name = Some(name);
+        }
+        if let Some(name) = &layer.name {
+            if self
+                .payload
+                .added_layers
+                .iter()
+                .any(|e| e.layer.name.as_deref() == Some(name.as_str()))
+            {
+                return Err(crate::Error::Data(
+                    format!("duplicate sibling layer name {name:?}").into(),
+                ));
+            }
+        }
+        if let Some(target) = options.target {
+            layer.facet_target = Some(target);
+        }
+        if let Some(split) = options.split {
+            layer.split = Some(split);
+            layer.split_col = None;
+        }
+        if let Some((sr, sc)) = options.split_grid {
+            layer.split = Some(sr);
+            layer.split_col = Some(sc);
+        }
+        if let Some(ax) = options.x_axis {
+            layer.x_axis = Some(ax);
+        }
+        if let Some(ay) = options.y_axis {
+            layer.y_axis = Some(ay);
+        }
+        if let Some(clip) = options.clip {
+            layer.clip = clip;
+        }
+        layer.domain_use = options.domain;
+        layer.layer_key = options.key;
+
+        // Pre-validate anchor order BEFORE committing any secondary axes or layer slot!
+        let insert_pos = if let Some(order) = &options.order {
+            let draw_order = &self.payload.layer_draw_order;
+            match order {
+                crate::elements::LayerOrder::Above => draw_order.len(),
+                crate::elements::LayerOrder::Below => 0,
+                crate::elements::LayerOrder::Before(anchor) => {
+                    let target_slot = resolve_anchor_slot(self, anchor)?;
+                    draw_order
+                        .iter()
+                        .position(|&s| s == target_slot)
+                        .ok_or_else(|| {
+                            crate::Error::Data(
+                                "order anchor slot is not active on this plot".into(),
+                            )
+                        })?
+                }
+                crate::elements::LayerOrder::After(anchor) => {
+                    let target_slot = resolve_anchor_slot(self, anchor)?;
+                    draw_order
+                        .iter()
+                        .position(|&s| s == target_slot)
+                        .ok_or_else(|| {
+                            crate::Error::Data(
+                                "order anchor slot is not active on this plot".into(),
+                            )
+                        })?
+                        + 1
+                }
+            }
+        } else {
+            self.payload.layer_draw_order.len()
+        };
+
+        let payload = self.payload_mut();
+        if let Some(created) = new_horiz_sec {
+            payload.secondary_axes.push(created);
+        }
+        if let Some(created) = new_vert_sec {
+            payload.secondary_axes.push(created);
+        }
+        let slot = payload.next_added_slot;
+        payload.next_added_slot = slot
+            .checked_add(1)
+            .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
+        payload.added_layers.push(AddedLayerEntry { slot, layer });
+        let clamped = insert_pos.min(payload.layer_draw_order.len());
+        payload
+            .layer_draw_order
+            .insert(clamped, crate::elements::LayerSlot::Added(slot));
+        Ok(slot)
     }
 
     pub(crate) fn push_added_layer(
@@ -377,5 +527,42 @@ impl PlotDescription {
 
     pub(crate) fn primary_path_effects_spec(&self) -> &[crate::style::PathEffect] {
         &self.payload.primary_path_effects
+    }
+
+    pub(crate) fn input_ref(&self) -> &PlotInput {
+        &self.payload.input
+    }
+
+    pub(crate) fn overlay_series_values(&self) -> Option<&CategoryValues> {
+        self.payload.series.as_ref()
+    }
+
+    pub(crate) fn overlay_hue_values(&self) -> Option<&CategoryValues> {
+        self.payload.hue.as_ref()
+    }
+
+    pub(crate) fn overlay_group_values(&self) -> Option<&CategoryValues> {
+        self.payload.group.as_ref()
+    }
+
+    pub(crate) fn overlay_source_rows_values(&self) -> Option<&crate::data::SourceRows> {
+        self.payload.source_rows.as_ref()
+    }
+}
+
+fn resolve_anchor_slot(
+    desc: &PlotDescription,
+    anchor: &crate::elements::LayerAnchor,
+) -> crate::Result<crate::elements::LayerSlot> {
+    match anchor {
+        crate::elements::LayerAnchor::Slot(slot) => Ok(*slot),
+        crate::elements::LayerAnchor::Ref(reference) => {
+            if *reference.root_id() != desc.identity {
+                return Err(crate::Error::Data(
+                    "order anchor ElementRef does not belong to this plot".into(),
+                ));
+            }
+            Ok(reference.layer_slot())
+        }
     }
 }

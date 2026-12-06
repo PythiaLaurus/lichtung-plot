@@ -2010,6 +2010,13 @@ impl PyElement {
         }
     }
 
+    pub(crate) fn with_roots(native: Element, roots: CallbackRoots) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+        }
+    }
+
     pub(crate) fn from_parts(native: Element, roots: CallbackRoots) -> Self {
         Self {
             native: Some(native),

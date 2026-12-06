@@ -24,6 +24,8 @@ from .composition import (ImageAsset, ImageRendering, ObjectFit, PositionInput,
 from .coordinates import DataClip, Transform2D
 from .data import DataRole, DataSelector, GroupKey, RawKey, Wide, _UNSET
 from .elements import (
+    DomainUseValue,
+    DrawnElement,
     ElementInfo,
     ElementProperties,
     ElementRole,
@@ -102,6 +104,9 @@ from ._native import (
     WidthScale,
 )
 
+_NativePanelInput: TypeAlias = (
+    Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement
+)
 _ImageInput: TypeAlias = ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
 _TargetRefs: TypeAlias = _native.ElementRef | Sequence[_native.ElementRef]
 _ColorEdit: TypeAlias = ColorChannel | Color | OpaqueColor | str | None
@@ -1006,12 +1011,111 @@ class Plot(_Handle):
 
     def add(
         self: _H,
-        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D,
+        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
         *,
+        facet: object | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: object | None = None,
+        split_row: object | None = None,
+        split_column: object | None = None,
+        x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
+        y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
+        order: LayerMoveTarget | None = None,
+        before: _native.ElementRef | LayerSlot | int | None = None,
+        after: _native.ElementRef | LayerSlot | int | None = None,
+        domain: DomainUseValue | None = None,
+        key: Literal[False] | TextInput | None = None,
+        clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> _H:
-        """Append an authored Layer, Element, or vector geometry to this plot."""
-        self._owner.add_content(content, name=name)
+        """Append an authored Layer, Element, vector geometry, or frozen DrawnElement."""
+        self._owner.add_content(
+            content,
+            facet=facet,
+            target=target,
+            split=split,
+            split_row=split_row,
+            split_column=split_column,
+            x_axis=x_axis,
+            y_axis=y_axis,
+            order=order,
+            before=before,
+            after=after,
+            domain=domain,
+            key=key,
+            clip=clip,
+            name=name,
+        )
+        return self
+
+    def overlay(
+        self: _H,
+        other: Plot,
+        *,
+        facet: object | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: object | None = None,
+        split_row: object | None = None,
+        split_column: object | None = None,
+        source_view: object | None = None,
+        x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
+        y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
+        order: LayerMoveTarget | None = None,
+        before: _native.ElementRef | LayerSlot | int | None = None,
+        after: _native.ElementRef | LayerSlot | int | None = None,
+        domain: DomainUseValue | None = None,
+        key: Literal[False] | TextInput | None = None,
+        clip: Literal["panel", "visible"] | DataClip | None = None,
+        name: str | None = None,
+    ) -> _H:
+        """Overlay another exact scientific plot onto this plot with raw-key targeting."""
+        if not isinstance(other, Plot):
+            raise TypeError("overlay() expects a Plot instance")
+        self._owner.overlay_plot(
+            other._owner,
+            facet=facet,
+            target=target,
+            split=split,
+            split_row=split_row,
+            split_column=split_column,
+            source_view=source_view,
+            x_axis=x_axis,
+            y_axis=y_axis,
+            order=order,
+            before=before,
+            after=after,
+            domain=domain,
+            key=key,
+            clip=clip,
+            name=name,
+        )
+        return self
+
+    def axis_in(
+        self: _H,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        facet: object | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        window: tuple[float, float] | Literal["auto"] | None = None,
+        scale: AxisScale | None = None,
+        reversed: bool | None = None,
+        title: TextInput | None = None,
+        visible: bool | None = None,
+        result_unit: str | None = None,
+    ) -> _H:
+        """Apply local axis overrides to selected facet panel(s)."""
+        self._owner.axis_in(
+            axis,
+            facet=facet,
+            target=target,
+            window=window,
+            scale=scale,
+            reversed=reversed,
+            title=title,
+            visible=visible,
+            result_unit=result_unit,
+        )
         return self
 
     def as_drawing(self) -> Drawing:
@@ -3408,15 +3512,15 @@ class Canvas:
 
     @overload
     def panel(
-        self, row: int, column: int, plot: Plot, *,
+        self, row: int, column: int, plot: Plot | _NativePanelInput, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
     ) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, column: Plot, *, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str, column: Plot | _NativePanelInput, *, overwrite: bool = False) -> Canvas: ...
 
     @overload
-    def panel(self, row: str, *, plot: Plot, overwrite: bool = False) -> Canvas: ...
+    def panel(self, row: str, *, plot: Plot | _NativePanelInput, overwrite: bool = False) -> Canvas: ...
 
     @overload
     def panel(
@@ -3455,8 +3559,8 @@ class Canvas:
     def panel(
         self,
         row: int | str | Placement,
-        column: int | Plot | _ImageInput | None = None,
-        plot: Plot | _ImageInput | None = None,
+        column: int | Plot | _NativePanelInput | _ImageInput | None = None,
+        plot: Plot | _NativePanelInput | _ImageInput | None = None,
         *,
         title: TextInput = cast(TextInput, _UNSET),
         body: TextInput = cast(TextInput, _UNSET),
@@ -3506,6 +3610,13 @@ class Canvas:
                 raise TypeError("fixed-image options require image or frozen output content")
             self._owner.panel(
                 target, plot._owner,
+                row_span=row_span, column_span=column_span, overwrite=overwrite,
+            )
+        elif isinstance(plot, (Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, DrawnElement)):
+            if image_options:
+                raise TypeError("fixed-image options require image or frozen output content")
+            self._owner.panel_native_content(
+                target, plot,
                 row_span=row_span, column_span=column_span, overwrite=overwrite,
             )
         elif plot is not None:

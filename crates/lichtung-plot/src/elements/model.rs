@@ -100,6 +100,8 @@ pub enum ElementRole {
     Significance,
     /// Heatmap cell rectangle.
     Cell,
+    /// Immutable frozen native vector fragment extracted from an [`crate::Output`] (`01a`).
+    Frozen,
 }
 
 impl ElementRole {
@@ -144,6 +146,7 @@ impl ElementRole {
             Self::MissingRow => "missing_row",
             Self::Significance => "significance",
             Self::Cell => "cell",
+            Self::Frozen => "frozen",
         }
     }
 
@@ -188,6 +191,7 @@ impl ElementRole {
             "missing_row" => Self::MissingRow,
             "significance" => Self::Significance,
             "cell" => Self::Cell,
+            "frozen" => Self::Frozen,
             _ => return None,
         })
     }

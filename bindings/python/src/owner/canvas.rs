@@ -411,6 +411,49 @@ impl PyCanvasOwner {
         Self::place_content(slf, target, panel.into(), Vec::new(), overwrite)
     }
 
+    #[pyo3(signature = (target, content, *, row_span=1, column_span=1, overwrite=false))]
+    fn panel_native_content(
+        slf: &Bound<'_, Self>,
+        target: &Bound<'_, PyAny>,
+        content: &Bound<'_, PyAny>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] row_span: usize,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] column_span: usize,
+        overwrite: bool,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let target = PanelTarget::parse(target, row_span, column_span)?;
+        let (panel_content, roots): (PanelContent, CallbackRoots) = if let Ok(drawn) =
+            content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>()
+        {
+            (
+                PanelContent::try_from(&drawn.native).map_err(crate::native_error)?,
+                Vec::new(),
+            )
+        } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
+            let (native, r) = layer.snapshot_parts(py)?;
+            (
+                PanelContent::try_from(native).map_err(crate::native_error)?,
+                r,
+            )
+        } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
+            let (native, r) = el.snapshot(py)?;
+            (
+                PanelContent::try_from(native).map_err(crate::native_error)?,
+                r,
+            )
+        } else if let Ok(geom) = values::elements::extract_geometry(content) {
+            (
+                PanelContent::try_from(geom).map_err(crate::native_error)?,
+                Vec::new(),
+            )
+        } else {
+            return Err(PyTypeError::new_err(
+                "panel content expects Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+            ));
+        };
+        Self::place_content(slf, target, panel_content, roots, overwrite)
+    }
+
     #[pyo3(signature=(target, source, *, width=None, height=None, fit, position, image_rendering, row_span=1, column_span=1, overwrite=false))]
     #[expect(
         clippy::too_many_arguments,

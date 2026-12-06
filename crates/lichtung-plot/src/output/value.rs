@@ -80,6 +80,51 @@ impl Output {
         self.scene.layout_report()
     }
 
+    /// Extract one immutable, self-contained frozen vector fragment from this rendered
+    /// native [`Output`] strictly by birth identity (`01a`).
+    ///
+    /// Never runs user callbacks, statistics, or data projections, and never matches
+    /// foreign references by sibling name. For a multi-facet declaration, pass an
+    /// explicit panel via [`Self::drawn_element_in`].
+    pub fn drawn_element(
+        &self,
+        reference: &crate::elements::ElementRef,
+    ) -> Result<crate::elements::DrawnElement, Error> {
+        let registry = self.scene.drawn_registry().ok_or_else(|| {
+            Error::Data(
+                "cannot extract a native drawn element from a flat or non-native output".into(),
+            )
+        })?;
+        registry.get(reference, None)
+    }
+
+    /// Extract one frozen native vector fragment restricted to one exact source [`crate::layout::PanelPath`] (`01a`).
+    pub fn drawn_element_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+        reference: &crate::elements::ElementRef,
+    ) -> Result<crate::elements::DrawnElement, Error> {
+        let registry = self.scene.drawn_registry().ok_or_else(|| {
+            Error::Data(
+                "cannot extract a native drawn element from a flat or non-native output".into(),
+            )
+        })?;
+        registry.get(reference, Some(panel))
+    }
+
+    /// Extract one frozen native vector fragment using a stable `36a` recipe selector.
+    pub fn select_drawn(
+        &self,
+        selector: &crate::elements::DrawnSelector,
+    ) -> Result<crate::elements::DrawnElement, Error> {
+        let registry = self.scene.drawn_registry().ok_or_else(|| {
+            Error::Data(
+                "cannot select a native drawn element from a flat or non-native output".into(),
+            )
+        })?;
+        registry.select(selector)
+    }
+
     /// Actual font substitutions made for external SVG image text during
     /// this scene's preparation. Reading the records never selects fonts.
     pub fn image_font_substitutions(&self) -> Vec<crate::composition::ImageFontSubstitution> {

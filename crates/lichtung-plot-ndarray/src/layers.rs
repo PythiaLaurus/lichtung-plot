@@ -447,6 +447,32 @@ impl From<LayerAdapter<'_>> for crate::elements::ElementSnapshot {
     }
 }
 
+impl TryFrom<LayerAdapter<'_>> for lichtung_plot::layout::PanelContent {
+    type Error = lichtung_plot::Error;
+    fn try_from(adapter: LayerAdapter<'_>) -> lichtung_plot::Result<Self> {
+        Self::try_from(adapter.layer)
+    }
+}
+
+impl TryFrom<&LayerAdapter<'_>> for lichtung_plot::layout::PanelContent {
+    type Error = lichtung_plot::Error;
+    fn try_from(adapter: &LayerAdapter<'_>) -> lichtung_plot::Result<Self> {
+        Self::try_from(adapter.layer.clone())
+    }
+}
+
+impl From<LayerAdapter<'_>> for lichtung_plot::composition::CompositionSource {
+    fn from(adapter: LayerAdapter<'_>) -> Self {
+        Self::from(adapter.layer)
+    }
+}
+
+impl From<&LayerAdapter<'_>> for lichtung_plot::composition::CompositionSource {
+    fn from(adapter: &LayerAdapter<'_>) -> Self {
+        Self::from(adapter.layer.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -503,5 +529,30 @@ mod tests {
         let svg = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         assert!(svg.contains("<path"));
+
+        // Direct placement into Canvas::panel and Output::compose without manual `.into()` (`01a`).
+        let direct =
+            LayerAdapter::from_data(coords.view(), crate::Layer::new([crate::Element::point()]))
+                .unwrap()
+                .x(0usize)
+                .unwrap()
+                .y(1usize)
+                .unwrap()
+                .source_rows(rows.view())
+                .unwrap();
+        let sheet = lichtung_plot::Canvas::grid(1, 1)
+            .unwrap()
+            .panel(0, 0, direct.clone())
+            .unwrap();
+        let sheet_out = sheet.render().unwrap();
+        assert!(sheet_out.width() > 0.0);
+        let comp = out
+            .compose([lichtung_plot::composition::Placement::boxed(
+                direct,
+                lichtung_plot::layout::Rect::new(24.0, 12.0, 120.0, 60.0).unwrap(),
+            )
+            .unwrap()])
+            .unwrap();
+        assert!(comp.width() > 0.0);
     }
 }

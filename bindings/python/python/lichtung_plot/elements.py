@@ -6,6 +6,7 @@ from typing import Literal as _Literal, TypeAlias as _TypeAlias
 from ._native import (
     CurveShape,
     CustomElementContext,
+    DrawnElement,
     ElementInfo,
     ElementProperties,
     ElementRef,
@@ -75,6 +76,7 @@ class ElementRole(_Enum):
     MISSING_ROW = "missing_row"
     SIGNIFICANCE = "significance"
     CELL = "cell"
+    FROZEN = "frozen"
 
 
 class ElementSide(_Enum):
@@ -194,6 +196,7 @@ ImageSamplingValue: _TypeAlias = _Literal["nearest", "bilinear"]
 InterpolationStageValue: _TypeAlias = _Literal["rgba", "values"]
 CustomScopeValue: _TypeAlias = _Literal["row", "group"]
 LayerMoveTarget: _TypeAlias = _Literal["above", "below"]
+DomainUseValue: _TypeAlias = _Literal["include", "ignore", "x_only", "y_only"]
 SignificanceMark: _TypeAlias = float | _Literal["ns", "*", "**", "***", "****"]
 
 __all__ = [
@@ -201,6 +204,8 @@ __all__ = [
     "CurveShape",
     "CustomElementContext",
     "CustomScopeValue",
+    "DomainUseValue",
+    "DrawnElement",
     "ElementAttachment",
     "ElementEditField",
     "ElementInfo",

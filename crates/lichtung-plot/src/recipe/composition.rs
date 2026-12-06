@@ -2,7 +2,7 @@
 
 use crate::{
     composition::{
-        recipe::{build_plan, BaseBlueprint, StepBlueprint},
+        recipe::{build_plan_with_sources, BaseBlueprint, SourceGraphBlueprint, StepBlueprint},
         CompositionPlan, CompositionSource, Placement,
     },
     operation::{self, OperationOptions},
@@ -113,7 +113,16 @@ impl Recipe {
             &mut requirements,
         )?
         .ok_or_else(|| invalid("recipe has no declared composition base"))?;
+        let sources =
+            SourceGraphBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
         let steps = StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
+        let ext: Vec<String> = steps
+            .iter()
+            .flat_map(StepBlueprint::drawn_dependencies)
+            .map(str::to_owned)
+            .collect();
+        let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
+        let _ = sources.validate_acyclic(&ext_refs)?;
         let root = if matches!(base, BaseBlueprint::NativeRoot) {
             FigureBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?
         } else {
@@ -128,7 +137,7 @@ impl Recipe {
             .map(CompositionSource::try_from)
             .transpose()?;
         let base = base.build(root, &mut resolver)?;
-        build_plan(base, steps, &mut resolver)
+        build_plan_with_sources(base, steps, sources, &mut resolver)
     }
 
     /// Restore a single ordered placement list without adopting any base input.
@@ -197,7 +206,16 @@ pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result
         registry.default.as_deref(),
         &mut requirements,
     )?;
+    let sources =
+        SourceGraphBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
     let steps = StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
+    let ext: Vec<String> = steps
+        .iter()
+        .flat_map(StepBlueprint::drawn_dependencies)
+        .map(str::to_owned)
+        .collect();
+    let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
+    let _ = sources.validate_acyclic(&ext_refs)?;
     let mut resolver = Resolver::new(&registry, bindings, &recipe.base)?;
     resolver.reserve_tokens(&requirements)?;
     let figure = figure
@@ -211,14 +229,15 @@ pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result
         let base = base
             .expect("selected native root")
             .build(root, &mut resolver)?;
-        return build_plan(base, steps, &mut resolver)?.check_recipe_science();
+        return build_plan_with_sources(base, steps, sources, &mut resolver)?
+            .check_recipe_science();
     }
     if let Some(figure) = &figure {
         figure.check_science()?;
     }
     if let Some(base) = base {
         let base = base.build(None, &mut resolver)?;
-        build_plan(base, steps, &mut resolver)?.check_recipe_science()
+        build_plan_with_sources(base, steps, sources, &mut resolver)?.check_recipe_science()
     } else {
         for step in steps {
             step.check(&mut resolver)?;

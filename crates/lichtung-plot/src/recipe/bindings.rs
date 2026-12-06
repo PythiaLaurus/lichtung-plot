@@ -555,7 +555,11 @@ content_inputs!(
     crate::composition::ImageAsset,
     crate::Output,
     crate::Canvas,
-    crate::layout::TextPanel
+    crate::layout::TextPanel,
+    crate::elements::DrawnElement,
+    crate::Element,
+    crate::Layer,
+    crate::elements::ElementSnapshot
 );
 
 impl<K: crate::kind::Marker> BindingInput for &crate::Plot<K> {

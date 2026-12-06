@@ -222,6 +222,55 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
         self.plot = self.plot.scale_group_with(share, members)?;
         Ok(self)
     }
+
+    /// Forward native `add_with` overlay/targeting configuration (`B04` / `01a`).
+    pub fn add_with(
+        mut self,
+        content: impl Into<lichtung_plot::elements::ElementSnapshot>,
+        options: lichtung_plot::elements::Overlay,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.add_with(content, options)?;
+        Ok(self)
+    }
+
+    /// Forward native `overlay` (`B04`).
+    pub fn overlay<L: kind::ExactFamily>(
+        mut self,
+        other: impl Into<lichtung_plot::Plot<L>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.overlay(other.into())?;
+        Ok(self)
+    }
+
+    /// Forward native `overlay_with` (`B04` / `B08`).
+    pub fn overlay_with<L: kind::ExactFamily>(
+        mut self,
+        other: impl Into<lichtung_plot::Plot<L>>,
+        options: lichtung_plot::elements::Overlay,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.overlay_with(other.into(), options)?;
+        Ok(self)
+    }
+
+    /// Forward native `axis_in` per-panel local axis override (`B04` / `B08`).
+    pub fn axis_in(
+        mut self,
+        target: lichtung_plot::elements::ViewTarget,
+        axis: lichtung_plot::coordinates::AxisRef,
+        edit: lichtung_plot::coordinates::AxisOptions,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.axis_in(target, axis, edit)?;
+        Ok(self)
+    }
+
+    /// Forward native `get_secondary_axis_in` (`B08`).
+    pub fn get_secondary_axis_in(
+        &self,
+        panel: &lichtung_plot::layout::PanelPath,
+        axis: &lichtung_plot::coordinates::AxisRef,
+    ) -> crate::Result<lichtung_plot::coordinates::SecondaryAxis> {
+        self.plot.get_secondary_axis_in(panel, axis)
+    }
 }
 impl PlotAdapter<'_, kind::Scatter> {
     /// Forward native `point_size` configuration.

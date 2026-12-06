@@ -30,6 +30,7 @@ pub(crate) struct RenderedScene {
     outline_plan: SvgOutlinePlan,
     outlined_svg: OnceLock<Arc<[u8]>>,
     layout_report: Option<crate::layout::LayoutReport>,
+    drawn_registry: Option<Arc<crate::elements::drawn::DrawnRegistry>>,
 }
 
 impl fmt::Debug for RenderedScene {
@@ -44,6 +45,7 @@ impl fmt::Debug for RenderedScene {
             )
             .field("outlined_svg_cached", &self.outlined_svg.get().is_some())
             .field("has_layout_report", &self.layout_report.is_some())
+            .field("has_drawn_registry", &self.drawn_registry.is_some())
             .finish()
     }
 }
@@ -68,12 +70,40 @@ impl RenderedScene {
             outline_plan,
             outlined_svg: OnceLock::new(),
             layout_report: None,
+            drawn_registry: None,
         })
     }
 
     pub(crate) fn with_layout_report(mut self, report: crate::layout::LayoutReport) -> Self {
         self.layout_report = Some(report);
         self
+    }
+
+    pub(crate) fn with_drawn_registry(
+        mut self,
+        registry: crate::elements::drawn::DrawnRegistry,
+    ) -> Self {
+        self.drawn_registry = Some(Arc::new(registry));
+        self
+    }
+
+    pub(crate) fn drawn_registry(&self) -> Option<&crate::elements::drawn::DrawnRegistry> {
+        if let Some(reg) = self.drawn_registry.as_deref() {
+            return Some(reg);
+        }
+        if let Some(comp) = self.composition() {
+            return comp.base_drawn_registry();
+        }
+        None
+    }
+
+    pub(crate) fn native_frozen_fonts(
+        &self,
+    ) -> Option<Arc<crate::font::canonical::FrozenFontRegistry>> {
+        match &self.outline_plan {
+            SvgOutlinePlan::Ready(source) => source.fonts(),
+            SvgOutlinePlan::Composed(_) => None,
+        }
     }
 
     pub(crate) fn layout_report(&self) -> Result<&crate::layout::LayoutReport, Error> {

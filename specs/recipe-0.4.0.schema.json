@@ -1635,6 +1635,11 @@
                                   },
                                   {
                                     "required": [
+                                      "drawn"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
                                       "use"
                                     ]
                                   }
@@ -1745,6 +1750,11 @@
                                     },
                                     {
                                       "required": [
+                                        "drawn"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
                                         "use"
                                       ]
                                     },
@@ -1821,6 +1831,11 @@
                                     {
                                       "required": [
                                         "native"
+                                      ]
+                                    },
+                                    {
+                                      "required": [
+                                        "drawn"
                                       ]
                                     },
                                     {
@@ -1903,6 +1918,9 @@
                       },
                       "column_span": {
                         "$ref": "#/$defs/usize"
+                      },
+                      "drawn": {
+                        "$ref": "#/$defs/DrawnSource"
                       },
                       "fit": {
                         "$ref": "#/$defs/ObjectFit"
@@ -3252,6 +3270,11 @@
             },
             {
               "required": [
+                "drawn"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -3290,6 +3313,9 @@
         },
         "canvas": {
           "$ref": "#/$defs/Canvas"
+        },
+        "drawn": {
+          "$ref": "#/$defs/DrawnSource"
         },
         "frozen": {
           "$ref": "#/$defs/ContentReference"
@@ -3652,6 +3678,11 @@
             },
             {
               "required": [
+                "drawn"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -3691,6 +3722,9 @@
         "canvas": {
           "$ref": "#/$defs/Canvas"
         },
+        "drawn": {
+          "$ref": "#/$defs/DrawnSource"
+        },
         "frozen": {
           "$ref": "#/$defs/ContentReference"
         },
@@ -3725,6 +3759,52 @@
         }
       },
       "required": [],
+      "type": "object"
+    },
+    "DrawnSelector": {
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "panel": {
+          "$ref": "#/$defs/PanelPath"
+        },
+        "role": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "slot": {
+          "anyOf": [
+            {
+              "const": "primary"
+            },
+            {
+              "minimum": 0,
+              "type": "integer"
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DrawnSource": {
+      "additionalProperties": false,
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/DrawnSelector"
+        },
+        "source": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "selector"
+      ],
       "type": "object"
     },
     "Encoding": {
@@ -7362,6 +7442,16 @@
         }
       ]
     },
+    "Option_PanelPath": {
+      "anyOf": [
+        {
+          "const": false
+        },
+        {
+          "$ref": "#/$defs/PanelPath"
+        }
+      ]
+    },
     "Option_PngCompression": {
       "anyOf": [
         {
@@ -8524,6 +8614,11 @@
             },
             {
               "required": [
+                "drawn"
+              ]
+            },
+            {
+              "required": [
                 "use"
               ]
             }
@@ -8675,6 +8770,9 @@
         "canvas": {
           "$ref": "#/$defs/Canvas"
         },
+        "drawn": {
+          "$ref": "#/$defs/DrawnSource"
+        },
         "fit": {
           "$ref": "#/$defs/Option_ObjectFit"
         },
@@ -8695,6 +8793,9 @@
         },
         "position": {
           "$ref": "#/$defs/Option_ObjectPosition"
+        },
+        "projection_from": {
+          "$ref": "#/$defs/Option_PanelPath"
         },
         "slot": {
           "anyOf": [
@@ -34885,6 +34986,134 @@
       ],
       "type": "object"
     },
+    "SourceNode": {
+      "anyOf": [
+        {
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "oneOf": [
+                {
+                  "required": [
+                    "plot"
+                  ]
+                },
+                {
+                  "required": [
+                    "text"
+                  ]
+                },
+                {
+                  "required": [
+                    "asset"
+                  ]
+                },
+                {
+                  "required": [
+                    "frozen"
+                  ]
+                },
+                {
+                  "required": [
+                    "native"
+                  ]
+                },
+                {
+                  "required": [
+                    "canvas"
+                  ]
+                },
+                {
+                  "required": [
+                    "drawn"
+                  ]
+                },
+                {
+                  "required": [
+                    "use"
+                  ]
+                }
+              ]
+            },
+            {
+              "dependentRequired": {
+                "binding_map": [
+                  "use"
+                ]
+              },
+              "not": {
+                "required": [
+                  "use",
+                  "binding"
+                ]
+              }
+            }
+          ],
+          "properties": {
+            "asset": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/String"
+                },
+                {
+                  "$ref": "#/$defs/ContentReference"
+                }
+              ]
+            },
+            "binding_map": {
+              "additionalProperties": {
+                "$ref": "#/$defs/String"
+              },
+              "type": "object"
+            },
+            "canvas": {
+              "$ref": "#/$defs/Canvas"
+            },
+            "drawn": {
+              "$ref": "#/$defs/DrawnSource"
+            },
+            "frozen": {
+              "$ref": "#/$defs/ContentReference"
+            },
+            "native": {
+              "$ref": "#/$defs/ContentReference"
+            },
+            "plot": {
+              "$ref": "#/$defs/Plot"
+            },
+            "text": {
+              "$ref": "#/$defs/TextPanel"
+            },
+            "use": {
+              "$ref": "#/$defs/String"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "$ref": "#/$defs/CompositionBase"
+            },
+            "expand_canvas": {
+              "type": "boolean"
+            },
+            "placements": {
+              "items": {
+                "$ref": "#/$defs/Placement"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "base"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "String": {
       "type": "string"
     },
@@ -36340,6 +36569,15 @@
         },
         "recipe_version": {
           "const": "0.4.0"
+        },
+        "sources": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SourceNode"
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "type": "object"
         },
         "theme": {
           "$ref": "#/$defs/Theme"

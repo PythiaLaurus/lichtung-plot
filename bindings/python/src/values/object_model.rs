@@ -7,10 +7,11 @@ use lichtung_plot::{
     coordinates::{AxisRef, DataClip, Transform2D},
     data::{GroupDimensionRef, GroupKey, RawKey},
     elements::{
-        ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementProperties,
-        ElementQuery, ElementRef, ElementRole, ElementSelection, ElementSide, ElementSnapshot,
-        FrameId, GeometryKind, Hit, LayerAnchor, LayerOrder, LayerSlot, MemberKey, MemberKeyValue,
-        MemberKind, PickFrame, PickedElement, PickedPart,
+        DomainUse, DrawnElement, ElementAttachment, ElementEdit, ElementEditField, ElementInfo,
+        ElementProperties, ElementQuery, ElementRef, ElementRole, ElementSelection, ElementSide,
+        ElementSnapshot, FrameId, GeometryKind, Hit, LayerAnchor, LayerKey, LayerOrder, LayerSlot,
+        MemberKey, MemberKeyValue, MemberKind, Overlay, PickFrame, PickedElement, PickedPart,
+        ViewTarget,
     },
     scales::ColorChannel,
     style::{
@@ -1323,12 +1324,347 @@ pub(crate) fn extended_query(
     Ok(q)
 }
 
-pub(crate) fn snapshot_to_py(py: Python<'_>, snapshot: ElementSnapshot) -> PyResult<Py<PyAny>> {
+pub(crate) fn snapshot_to_py_with_roots(
+    py: Python<'_>,
+    snapshot: ElementSnapshot,
+    roots: callbacks::CallbackRoots,
+) -> PyResult<Py<PyAny>> {
     match snapshot {
-        ElementSnapshot::Layer(layer) => Ok(Py::new(py, PyLayer::from_native(layer))?.into_any()),
-        ElementSnapshot::Element(el) => Ok(Py::new(py, PyElement::plain(el))?.into_any()),
+        ElementSnapshot::Layer(layer) => {
+            Ok(Py::new(py, PyLayer::from_native_with_roots(layer, roots))?.into_any())
+        }
+        ElementSnapshot::Element(el) => {
+            Ok(Py::new(py, PyElement::with_roots(el, roots))?.into_any())
+        }
         _ => Err(PyTypeError::new_err("unsupported native ElementSnapshot")),
     }
+}
+
+pub(crate) fn snapshot_to_py(py: Python<'_>, snapshot: ElementSnapshot) -> PyResult<Py<PyAny>> {
+    snapshot_to_py_with_roots(py, snapshot, Vec::new())
+}
+
+/// Immutable frozen native vector fragment extracted from an `Output` (`01a`).
+#[pyclass(
+    frozen,
+    name = "DrawnElement",
+    module = "lichtung_plot.elements",
+    skip_from_py_object
+)]
+#[derive(Clone)]
+pub(crate) struct PyDrawnElement {
+    pub(crate) native: DrawnElement,
+}
+
+#[pymethods]
+impl PyDrawnElement {
+    #[getter]
+    fn panel(&self) -> PyPanelPath {
+        PyPanelPath {
+            native: self.native.panel().clone(),
+        }
+    }
+
+    #[getter]
+    fn layer_slot(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        layer_slot_object(py, self.native.layer_slot())
+    }
+
+    #[getter]
+    fn role(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        enum_member(py, ELEMENTS, "ElementRole", self.native.role().as_str())
+    }
+
+    #[getter]
+    fn name(&self) -> Option<&str> {
+        self.native.name()
+    }
+
+    #[getter]
+    fn origin(&self) -> (f64, f64) {
+        self.native.origin()
+    }
+
+    #[getter]
+    fn width(&self) -> f64 {
+        self.native.width()
+    }
+
+    #[getter]
+    fn height(&self) -> f64 {
+        self.native.height()
+    }
+
+    #[getter]
+    fn ink_bounds(&self) -> Option<PyRect> {
+        self.native.ink_bounds().map(|native| PyRect { native })
+    }
+
+    #[getter]
+    fn is_empty(&self) -> bool {
+        self.native.is_empty()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "DrawnElement(role={:?}, width={}, height={}, is_empty={})",
+            self.native.role().as_str(),
+            self.native.width(),
+            self.native.height(),
+            self.native.is_empty()
+        )
+    }
+}
+
+/// Extract a literal `FacetCell` (where a 2-tuple `(row, col)` is ONE crossed 2D grid cell,
+/// and `"all"` is STRICTLY the literal raw key `"all"`, never broadcast).
+pub(crate) fn extract_facet_cell(value: &Bound<'_, PyAny>) -> PyResult<core::layout::FacetCell> {
+    if let Ok(tup) = value.cast::<PyTuple>() {
+        if tup.len() == 2 {
+            let row = capture_key(&tup.get_item(0)?)?;
+            let col = capture_key(&tup.get_item(1)?)?;
+            return Ok(core::layout::FacetCell::grid(row, col));
+        }
+    }
+    let key = capture_key(value)?;
+    Ok(core::layout::FacetCell::single(key))
+}
+
+/// Extract a `ViewTarget` from mutually exclusive `facet=` / `target=` Python keywords.
+pub(crate) fn extract_view_target(
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Option<ViewTarget>> {
+    if facet.is_some() && target.is_some() {
+        return Err(PyValueError::new_err(
+            "specify at most one of facet= or target=",
+        ));
+    }
+    if let Some(f) = facet {
+        return Ok(Some(ViewTarget::facet(extract_facet_cell(f)?)));
+    }
+    if let Some(t) = target {
+        if let Ok(s) = t.extract::<&str>() {
+            if s == "all" {
+                return Ok(Some(ViewTarget::each()));
+            }
+            return Err(PyValueError::new_err(format!(
+                "target string must be 'all' (use facet={s:?} to select a literal facet key); got {s:?}"
+            )));
+        }
+        if let Ok(path) = t.extract::<PyRef<'_, PyPanelPath>>() {
+            return Ok(Some(ViewTarget::panel(path.native.clone())));
+        }
+        let mut paths = Vec::new();
+        for item in t.try_iter()? {
+            let p = item?.extract::<PyRef<'_, PyPanelPath>>()?;
+            paths.push(p.native.clone());
+        }
+        return ViewTarget::members(paths).map(Some).map_err(native_error);
+    }
+    Ok(None)
+}
+
+pub(crate) fn extract_overlay_axis_ref(value: &Bound<'_, PyAny>) -> PyResult<AxisRef> {
+    if let Ok(s) = value.extract::<&str>() {
+        return match s {
+            "x" => Ok(AxisRef::X),
+            "y" => Ok(AxisRef::Y),
+            "top" => Ok(AxisRef::Secondary {
+                side: core::coordinates::AxisSide::Top,
+                index: 0,
+            }),
+            "bottom" => Ok(AxisRef::Secondary {
+                side: core::coordinates::AxisSide::Bottom,
+                index: 0,
+            }),
+            "left" => Ok(AxisRef::Secondary {
+                side: core::coordinates::AxisSide::Left,
+                index: 0,
+            }),
+            "right" => Ok(AxisRef::Secondary {
+                side: core::coordinates::AxisSide::Right,
+                index: 0,
+            }),
+            other => Err(PyValueError::new_err(format!(
+                "axis must be 'x', 'y', 'top', 'bottom', 'left', 'right', or AxisRef; got {other:?}"
+            ))),
+        };
+    }
+    super::numeric::coords::extract_axis_ref(value)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "decodes the complete DF16 Overlay keyword bundle in one place"
+)]
+pub(crate) fn build_overlay_options(
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&Bound<'_, PyAny>>,
+    split: Option<&Bound<'_, PyAny>>,
+    split_row: Option<&Bound<'_, PyAny>>,
+    split_column: Option<&Bound<'_, PyAny>>,
+    split_source: Option<&crate::input::InputRoots>,
+    source_view: Option<&Bound<'_, PyAny>>,
+    x_axis: Option<&Bound<'_, PyAny>>,
+    y_axis: Option<&Bound<'_, PyAny>>,
+    order: Option<&str>,
+    before: Option<&Bound<'_, PyAny>>,
+    after: Option<&Bound<'_, PyAny>>,
+    domain: Option<&str>,
+    key: Option<&Bound<'_, PyAny>>,
+    clip: Option<&Bound<'_, PyAny>>,
+    name: Option<String>,
+) -> PyResult<Overlay> {
+    let view_target = extract_view_target(facet, target)?;
+    let has_split_grid = split_row.is_some() || split_column.is_some();
+    if has_split_grid && !(split_row.is_some() && split_column.is_some()) {
+        return Err(PyValueError::new_err(
+            "split_row and split_column must be supplied together",
+        ));
+    }
+    let resolve_cat = |v: &Bound<'_, PyAny>,
+                       role: &'static str|
+     -> PyResult<core::CategoryValues> {
+        if let Some(roots) = split_source {
+            roots.resolve_category_strict(v, role)
+        } else if let Ok(col) = v.extract::<&str>() {
+            Err(crate::data_error(format!(
+                "{role}: column name {col:?} requires a bound data source on the overlaid object (pass an explicit sequence/Series or bind data on Layer/Plot)"
+            )))
+        } else {
+            crate::input::InputRoots::default().resolve_category_strict(v, role)
+        }
+    };
+    let mut overlay = match (view_target, split, split_row.zip(split_column)) {
+        (Some(vt), None, None) => Overlay::target(vt),
+        (None, Some(sp), None) => Overlay::split(resolve_cat(sp, "overlay split")?),
+        (None, None, Some((sr, sc))) => Overlay::split_grid(
+            resolve_cat(sr, "overlay split_row")?,
+            resolve_cat(sc, "overlay split_column")?,
+        ),
+        (None, None, None) => Overlay::default(),
+        _ => {
+            return Err(PyValueError::new_err(
+                "specify at most one of facet/target, split, or split_row/split_column",
+            ));
+        }
+    };
+    if let Some(sv) = source_view {
+        overlay = overlay.source_view(extract_facet_cell(sv)?);
+    }
+    if let Some(ax) = x_axis {
+        overlay = overlay.x_axis(extract_overlay_axis_ref(ax)?);
+    }
+    if let Some(ay) = y_axis {
+        overlay = overlay.y_axis(extract_overlay_axis_ref(ay)?);
+    }
+    if before.is_some() || after.is_some() || order.is_some() {
+        let ord = extract_layer_order(before, after, order)?;
+        overlay = overlay.order(ord);
+    }
+    if let Some(d) = domain {
+        overlay = overlay.domain(DomainUse::parse_str(d).map_err(native_error)?);
+    }
+    if let Some(k) = key {
+        if k.is_instance_of::<PyBool>() {
+            let b: bool = k.extract()?;
+            if b {
+                return Err(PyValueError::new_err(
+                    "key= accepts None (auto), False (hidden), str, or Text; True is invalid",
+                ));
+            }
+            overlay = overlay.key(LayerKey::Hidden);
+        } else if let Ok(t) = k.extract::<PyRef<'_, PyText>>() {
+            overlay = overlay.key(LayerKey::Label(t.native.clone()));
+        } else if let Ok(s) = k.extract::<String>() {
+            overlay = overlay.key(LayerKey::Label(core::Text::new(s)));
+        } else {
+            return Err(PyTypeError::new_err(
+                "key= must be None, False, str, or Text",
+            ));
+        }
+    }
+    if let Some(c) = clip {
+        if let Ok(s) = c.extract::<&str>() {
+            let dc = match s {
+                "panel" => DataClip::Panel,
+                "visible" => DataClip::Visible,
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "clip string must be 'panel' or 'visible'; got {other:?}"
+                    )));
+                }
+            };
+            overlay = overlay.clip(dc);
+        } else if let Ok(dc) = c.extract::<PyRef<'_, PyDataClip>>() {
+            overlay = overlay.clip(dc.native.clone());
+        } else {
+            return Err(PyTypeError::new_err(
+                "clip must be 'panel', 'visible', or DataClip",
+            ));
+        }
+    }
+    if let Some(n) = name {
+        overlay = overlay.name(n);
+    }
+    Ok(overlay)
+}
+
+pub(crate) fn extract_axis_in_options(
+    window: Option<&Bound<'_, PyAny>>,
+    scale: Option<&Bound<'_, PyAny>>,
+    reversed: Option<bool>,
+    title: Option<&Bound<'_, PyAny>>,
+    visible: Option<bool>,
+    result_unit: Option<String>,
+) -> PyResult<(core::coordinates::AxisOptions, callbacks::CallbackRoots)> {
+    let mut opts = core::coordinates::AxisOptions::default();
+    let mut roots = Vec::new();
+    if let Some(w) = window {
+        if let Ok(s) = w.extract::<&str>() {
+            if s != "auto" {
+                return Err(PyValueError::new_err(format!(
+                    "window string must be 'auto'; got {s:?}"
+                )));
+            }
+            opts.window = None;
+        } else {
+            let tup = w.cast::<PyTuple>()?;
+            if tup.len() != 2 {
+                return Err(PyValueError::new_err(
+                    "window must be a (min, max) 2-tuple or 'auto'",
+                ));
+            }
+            let lo: f64 = numeric_argument(&tup.get_item(0)?)?;
+            let hi: f64 = numeric_argument(&tup.get_item(1)?)?;
+            opts.window = Some((lo, hi));
+        }
+    }
+    if let Some(sc) = scale {
+        let (parsed, sc_roots) = super::numeric::scale::extract_axis_scale(sc.py(), sc)?;
+        opts.scale = parsed;
+        roots.extend(sc_roots);
+    }
+    if let Some(rev) = reversed {
+        opts.reversed = rev;
+    }
+    if let Some(t) = title {
+        if let Ok(pt) = t.extract::<PyRef<'_, PyText>>() {
+            opts.label = Some(pt.native.clone());
+        } else if let Ok(s) = t.extract::<String>() {
+            opts.label = Some(core::Text::new(s));
+        } else {
+            return Err(PyTypeError::new_err("title must be str or Text"));
+        }
+    }
+    if let Some(vis) = visible {
+        opts.visible = vis;
+    }
+    if let Some(ru) = result_unit {
+        opts.result_unit = Some(ru);
+    }
+    Ok((opts, roots))
 }
 
 pub(crate) fn extract_target_refs(value: &Bound<'_, PyAny>) -> PyResult<Vec<ElementRef>> {
@@ -2203,5 +2539,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyPickedPart>()?;
     module.add_class::<PyPickedElement>()?;
     module.add_class::<PyHit>()?;
-    module.add_class::<PyPickFrame>()
+    module.add_class::<PyPickFrame>()?;
+    module.add_class::<PyDrawnElement>()
 }

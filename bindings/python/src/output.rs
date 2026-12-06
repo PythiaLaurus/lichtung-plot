@@ -199,6 +199,20 @@ impl PyOutput {
         })
     }
 
+    #[pyo3(signature = (reference, *, panel = None))]
+    fn drawn_element(
+        &self,
+        reference: &crate::values::data::access::PyElementRef,
+        panel: Option<&crate::values::data::access::PyPanelPath>,
+    ) -> PyResult<crate::values::object_model::PyDrawnElement> {
+        let piece = match panel {
+            Some(p) => self.native.drawn_element_in(&p.native, &reference.native),
+            None => self.native.drawn_element(&reference.native),
+        }
+        .map_err(crate::native_error)?;
+        Ok(crate::values::object_model::PyDrawnElement { native: piece })
+    }
+
     #[pyo3(signature = (path, *, preserve_text = false, region = None, pad = None, transparent = false, matte = None, cancel = None))]
     #[expect(
         clippy::too_many_arguments,

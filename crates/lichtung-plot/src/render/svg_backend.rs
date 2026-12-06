@@ -95,6 +95,14 @@ pub(crate) fn reserve_storage<T>(
 impl SvgBackend {
     #[cfg(test)]
     pub(crate) fn in_memory(width: f64, height: f64) -> Self {
+        Self::in_memory_with_frozen_fonts(width, height, None)
+    }
+
+    pub(crate) fn in_memory_with_frozen_fonts(
+        width: f64,
+        height: f64,
+        fonts: Option<Arc<FrozenFontRegistry>>,
+    ) -> Self {
         Self {
             output: None,
             size: crate::layout::RootSize::new(width, height),
@@ -110,7 +118,7 @@ impl SvgBackend {
             next_clip_id: 0,
             next_gradient_id: 0,
             state: SvgCanvasState::Fresh,
-            fonts: None,
+            fonts,
             replacements: Vec::new(),
             replacement_count: 0,
             fixed: false,
@@ -674,6 +682,12 @@ pub(crate) struct SvgOutlineSource {
     gradient_defs: String,
     clip_defs: String,
     replacements: Vec<SvgReplacement>,
+}
+
+impl SvgOutlineSource {
+    pub(crate) fn fonts(&self) -> Option<Arc<FrozenFontRegistry>> {
+        self.fonts.clone()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2005,6 +2019,17 @@ impl<S: SvgSink> SvgSerializer<S> {
         Ok(())
     }
 
+    pub(crate) fn begin_translate_group(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
+        self.ensure_begun("begin_translate_group")?;
+        let _ = writeln!(self.buf(), "<g transform=\"translate({dx} {dy})\">");
+        self.push_group(GroupState::Layer)?;
+        Ok(())
+    }
+
+    pub(crate) fn end_translate_group(&mut self) -> Result<(), Error> {
+        self.end_layer()
+    }
+
     pub(crate) fn begin_layer(&mut self, name: &str) -> Result<(), Error> {
         self.begin_layer_with_role(name, LayerRole::Generic)
     }
@@ -2676,6 +2701,9 @@ fn emit_fixed_scoped<S: SvgSink>(
     namespace: &str,
     policy: ReplayPolicy<'_>,
 ) -> Result<(), Error> {
+    if content.is_empty() {
+        return Ok(());
+    }
     let frame = content.frame;
     let object = content.object;
     let (left, top, width, height) = (frame.left(), frame.top(), frame.width(), frame.height());

@@ -2009,4 +2009,20 @@ pub(crate) fn extend_range_with_guides(
             _ => {}
         }
     }
+    // Also include finite numeric coordinates contributed by overlaid/added authored layers
+    // assigned to the primary axis (`DomainUse::Include` / `XOnly` / `YOnly`, `B04`).
+    let mut x_acc = None;
+    let mut y_acc = None;
+    for entry in chart.added_layers_spec() {
+        entry.layer.data_bounds(&mut x_acc, &mut y_acc);
+    }
+    if is_x {
+        if let Some((lo, hi)) = x_acc {
+            include(lo);
+            include(hi);
+        }
+    } else if let Some((lo, hi)) = y_acc {
+        include(lo);
+        include(hi);
+    }
 }

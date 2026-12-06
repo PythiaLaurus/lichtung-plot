@@ -11,18 +11,22 @@ pub use crate::significance::{
 };
 pub use crate::spec::{PlotTextAnnotation, SignificanceMarkStyle};
 
+pub(crate) mod drawn;
 pub(crate) mod model;
 pub(crate) mod ops;
+pub(crate) mod overlay;
 pub(crate) mod path;
 pub(crate) mod picking;
 mod reference;
 pub(crate) mod scene;
 
+pub use drawn::{DrawnElement, DrawnSelector};
 pub use model::{
     ElementAttachment, ElementEdit, ElementEditField, ElementInfo, ElementProperties, ElementRole,
     ElementSelection, ElementSide, GeometryKind, LayerAnchor, LayerOrder, MemberKey,
     MemberKeyValue, MemberKind,
 };
+pub use overlay::{DomainUse, LayerKey, Overlay, ViewTarget};
 pub use path::{
     AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, MultiPolygon, Path2D, PathCommand,
     Polygon,

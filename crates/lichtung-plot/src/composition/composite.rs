@@ -81,6 +81,11 @@ impl FrozenComposition {
                 item.prepare()?;
                 (FrozenBase::Image(item), original)
             }
+            FixedSource::Empty => {
+                return Err(Error::Data(
+                    "a composition base cannot be a known-empty fragment without a viewport".into(),
+                ));
+            }
         };
         Ok(Self {
             base,
@@ -88,6 +93,13 @@ impl FrozenComposition {
             extent: original,
             placements: Vec::new(),
         })
+    }
+
+    pub(crate) fn base_drawn_registry(&self) -> Option<&crate::elements::drawn::DrawnRegistry> {
+        match &self.base {
+            FrozenBase::Native(output) => output.scene().drawn_registry(),
+            FrozenBase::Image(_) => None,
+        }
     }
 
     pub(crate) fn report(&self) -> Option<&LayoutReport> {
@@ -154,8 +166,12 @@ impl FrozenComposition {
                     .boundary()
                     .map(|boundary| self.boundary(boundary))
                     .transpose()?;
-                let content = item.prepare(|reference| self.rect(reference), parent_theme)?;
-                if expand {
+                let content = item.prepare(
+                    |reference| self.rect(reference),
+                    parent_theme,
+                    self.base_drawn_registry(),
+                )?;
+                if expand && !content.is_empty() {
                     if let Some(possible) = content.object.intersection(content.frame) {
                         if !extent.contains(possible) {
                             match content.exact_ink(possible)? {
@@ -334,7 +350,7 @@ impl Composite {
         options: ComposeOptions,
         parent_theme: Option<&crate::Theme>,
     ) -> Result<Self> {
-        let base = base.prepare(None, None)?;
+        let base = base.prepare(None, None, None, None)?;
         Ok(Self {
             output: Output::new(prepare_scene(base, items, options, parent_theme)?),
         })

@@ -22,10 +22,70 @@ use super::{
     ObjectFit, ObjectPosition, PanelImage,
 };
 mod plan;
-pub(crate) use plan::{build_plan, schema as plan_schema, BaseBlueprint, StepBlueprint};
+pub(crate) use plan::{
+    build_plan_with_sources, schema as plan_schema, BaseBlueprint, SourceGraphBlueprint,
+    StepBlueprint,
+};
 
-pub(crate) const CONTENT_FIELDS: &[&str] = &["plot", "text", "asset", "frozen", "native", "canvas"];
+pub(crate) const CONTENT_FIELDS: &[&str] = &[
+    "plot", "text", "asset", "frozen", "native", "canvas", "drawn",
+];
 pub(crate) const FIXED_FIELDS: &[&str] = &["width", "height", "fit", "position", "image_rendering"];
+
+/// Schema for a stable `36a` drawn-element selector (`panel`, `slot`, `name`, `role`).
+pub(crate) fn drawn_selector_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("DrawnSelector", |ctx| {
+        serde_json::json!({
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": false,
+            "properties": {
+                "panel": ctx.reference::<crate::layout::PanelPath>(),
+                "slot": {
+                    "anyOf": [
+                        {"const": "primary"},
+                        {"type": "integer", "minimum": 0}
+                    ]
+                },
+                "name": {"type": "string", "minLength": 1},
+                "role": {"type": "string", "minLength": 1}
+            }
+        })
+    })
+}
+
+/// Schema for a `36a` DAG fragment extraction content item (`drawn = { source, selector }`).
+pub(crate) fn drawn_source_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("DrawnSource", |ctx| {
+        serde_json::json!({
+            "type": "object",
+            "required": ["source", "selector"],
+            "additionalProperties": false,
+            "properties": {
+                "source": {"type": "string", "minLength": 1},
+                "selector": drawn_selector_schema(ctx)
+            }
+        })
+    })
+}
+
+/// Schema for one named entry under top-level `[sources.<id>]` in a `36a` DAG composition recipe.
+pub(crate) fn source_node_schema(ctx: &mut Schema) -> serde_json::Value {
+    ctx.named("SourceNode", |ctx| {
+        let content = content_rules(grammar::object(content_properties(ctx, true), &[]), true);
+        let composite = serde_json::json!({
+            "type": "object",
+            "required": ["base"],
+            "additionalProperties": false,
+            "properties": {
+                "base": base_schema(ctx),
+                "placements": grammar::array(placement_schema(ctx)),
+                "expand_canvas": {"type": "boolean"}
+            }
+        });
+        grammar::any_of([content, composite])
+    })
+}
 
 pub(crate) fn content_properties(
     ctx: &mut Schema,
@@ -44,6 +104,7 @@ pub(crate) fn content_properties(
                     crate::recipe::resolve::DataReference::content_schema(ctx),
                 ]),
                 "frozen" | "native" => crate::recipe::resolve::DataReference::content_schema(ctx),
+                "drawn" => drawn_source_schema(ctx),
                 _ => unreachable!("current content field"),
             };
             (name, value)
@@ -128,6 +189,7 @@ const PLACEMENT_FIELDS: &[grammar::Field] = &[
     }),
     grammar::optional::<Option<crate::layout::Anchor>>("anchor"),
     grammar::optional::<Option<crate::layout::BoundaryRef>>("boundary"),
+    grammar::optional::<Option<crate::layout::PanelPath>>("projection_from"),
     grammar::optional::<String>("binding"),
 ];
 
@@ -215,12 +277,20 @@ impl Codec for ObjectPosition {
     }
 }
 
+/// Parsed `36a` `drawn = { source = ..., selector = { ... } }` reference.
+#[derive(Debug, Clone)]
+pub(crate) struct DrawnSourceBlueprint {
+    pub(crate) source: String,
+    pub(crate) selector: crate::elements::DrawnSelector,
+}
+
 pub(crate) enum SupplyContent {
     Plot(Box<Blueprint>),
     Canvas(Box<crate::canvas::recipe::Blueprint>),
     Text(crate::layout::TextPanel),
     Asset(PathBuf),
     Bound(BindingRequirement),
+    Drawn(DrawnSourceBlueprint),
 }
 
 impl SupplyContent {
@@ -228,11 +298,26 @@ impl SupplyContent {
         match self {
             Self::Plot(_) | Self::Canvas(_) | Self::Text(_) => true,
             Self::Bound(binding) => binding.value_type() == BindingValueType::Native,
-            Self::Asset(_) => false,
+            Self::Asset(_) | Self::Drawn(_) => false,
+        }
+    }
+
+    pub(crate) fn drawn_dependency(&self) -> Option<&str> {
+        match self {
+            Self::Drawn(spec) => Some(spec.source.as_str()),
+            _ => None,
         }
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<CompositionSource> {
+        self.build_with_drawn(resolver, &std::collections::HashMap::new())
+    }
+
+    pub(crate) fn build_with_drawn(
+        self,
+        resolver: &mut Resolver<'_>,
+        frozen_sources: &std::collections::HashMap<String, crate::Output>,
+    ) -> Result<CompositionSource> {
         match self {
             Self::Plot(plot) => Ok(CompositionSource(
                 Source::Plot(Box::new(plot.build_description(resolver)?)),
@@ -242,6 +327,16 @@ impl SupplyContent {
             Self::Text(text) => Ok(text.into()),
             Self::Asset(path) => Ok(resolver.asset_path(&path)?.into()),
             Self::Bound(binding) => binding.content(resolver),
+            Self::Drawn(spec) => {
+                let output = frozen_sources.get(&spec.source).ok_or_else(|| {
+                    invalid(format!(
+                        "drawn source {:?} is not declared in [sources] (or \"base\")",
+                        spec.source
+                    ))
+                })?;
+                let piece = output.select_drawn(&spec.selector)?;
+                Ok(CompositionSource::from(piece))
+            }
         }
     }
 
@@ -252,6 +347,80 @@ impl SupplyContent {
             _ => false,
         }
     }
+}
+
+fn read_drawn_source(item: &Item, path: &str) -> Result<DrawnSourceBlueprint> {
+    let fields = table(item, &["source", "selector"])?;
+    let source = fields
+        .get("source")
+        .and_then(Item::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| invalid(format!("{path}.source: requires a nonempty source name")))?
+        .to_owned();
+    let sel_item = fields
+        .get("selector")
+        .ok_or_else(|| invalid(format!("{path}.selector: missing drawn selector table")))?;
+    let sel_fields = table(sel_item, &["panel", "slot", "name", "role"])?;
+    let panel = sel_fields
+        .get("panel")
+        .map(|p| crate::layout::PanelPath::decode(p, None))
+        .transpose()?;
+    let slot = if let Some(slot_item) = sel_fields.get("slot") {
+        if let Some(s) = slot_item.as_str() {
+            if s == "primary" {
+                Some(crate::elements::LayerSlot::Primary)
+            } else {
+                return Err(invalid(format!(
+                    "{path}.selector.slot: unknown string slot {s:?}; expected \"primary\" or nonnegative integer"
+                )));
+            }
+        } else if let Some(n) = slot_item.as_integer() {
+            let idx = usize::try_from(n).map_err(|_| {
+                invalid(format!(
+                    "{path}.selector.slot: slot index must be nonnegative"
+                ))
+            })?;
+            Some(crate::elements::LayerSlot::Added(idx))
+        } else {
+            return Err(invalid(format!(
+                "{path}.selector.slot: expected \"primary\" or nonnegative integer"
+            )));
+        }
+    } else {
+        None
+    };
+    let name = sel_fields
+        .get("name")
+        .map(|n| {
+            let s = String::decode(n, None)?;
+            if s.is_empty() {
+                return Err(invalid(format!(
+                    "{path}.selector.name: selector name must not be empty"
+                )));
+            }
+            Ok(s)
+        })
+        .transpose()?;
+    let role = sel_fields
+        .get("role")
+        .map(|r| {
+            let s = String::decode(r, None)?;
+            crate::elements::ElementRole::from_name(&s)
+                .ok_or_else(|| invalid(format!("{path}.selector.role: unknown ElementRole {s:?}")))
+        })
+        .transpose()?;
+    let selector = crate::elements::DrawnSelector {
+        panel,
+        slot,
+        name,
+        role,
+    };
+    if !selector.is_non_empty() {
+        return Err(invalid(format!(
+            "{path}.selector: requires at least one of panel, slot, name, or role"
+        )));
+    }
+    Ok(DrawnSourceBlueprint { source, selector })
 }
 
 pub(crate) fn read_content(
@@ -302,6 +471,7 @@ pub(crate) fn read_content(
             requirements.push(binding.clone());
             Ok(SupplyContent::Bound(binding))
         }
+        "drawn" => Ok(SupplyContent::Drawn(read_drawn_source(item, &field)?)),
         _ => unreachable!("closed content declarations"),
     }
 }
@@ -315,7 +485,9 @@ pub(crate) fn capture_content(
     if let Some(origin) = &source.1 {
         let role = match &source.0 {
             Source::Fixed(FixedSource::Image(_)) => "asset",
-            Source::Fixed(FixedSource::Frozen(_)) => "frozen",
+            Source::Fixed(FixedSource::Frozen(_) | FixedSource::Empty) | Source::Drawn(_) => {
+                "frozen"
+            }
             _ => "native",
         };
         fields.insert(
@@ -345,6 +517,29 @@ pub(crate) fn capture_content(
             fields.insert("text", text.encode());
         }
         Source::Fixed(source) => capture_fixed(source, fields, context)?,
+        Source::Drawn(_) => {
+            fields.insert("frozen", context.independent("frozen"));
+        }
+        Source::DrawnRef(_) => {
+            return Err(invalid(format!(
+                "{path}: process-local ElementRef shorthand cannot be serialized directly; supply a DrawnElement binding (frozen) or an explicit drawn = {{ source, selector }} node"
+            )));
+        }
+        Source::Element(snapshot) => {
+            let has_cb = match snapshot.as_ref() {
+                crate::elements::ElementSnapshot::Element(el) => el.has_custom_callback(),
+                crate::elements::ElementSnapshot::Layer(layer) => matches!(
+                    &layer.declaration,
+                    crate::elements::LayerDeclaration::Authored(al) if al.has_custom_callback()
+                ),
+            };
+            if has_cb {
+                return Err(invalid(format!(
+                    "{path}.native: non-portable Element.custom build callback cannot be exported in a portable recipe"
+                )));
+            }
+            fields.insert("native", context.independent("native"));
+        }
     }
     Ok(())
 }
@@ -359,7 +554,9 @@ impl CompositionSource {
                 .default_theme(None)
                 .panel(0, 0, text.clone())?
                 .layout_report_inner(),
-            Source::Fixed(_) => Err(invalid("layout action requires an editable native base")),
+            Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_) | Source::Element(_) => {
+                Err(invalid("layout action requires an editable native base"))
+            }
         }
     }
 
@@ -399,7 +596,7 @@ fn capture_fixed(
             };
             fields.insert("asset", value);
         }
-        FixedSource::Frozen(_) => {
+        FixedSource::Frozen(_) | FixedSource::Empty => {
             fields.insert("frozen", context.independent("frozen"));
         }
     }
@@ -440,6 +637,13 @@ impl FixedOptions {
         let mut panel = match source {
             FixedSource::Image(asset) => PanelImage::from(asset),
             FixedSource::Frozen(output) => PanelImage::from(output),
+            FixedSource::Empty => PanelImage::from(crate::elements::DrawnElement::empty(
+                crate::layout::PanelPath::root(),
+                crate::elements::LayerSlot::Added(0),
+                crate::elements::ElementRole::Frozen,
+                None,
+                0.0,
+            )),
         };
         if let Some(width) = self.requested[0] {
             panel = panel.width(width);
@@ -493,9 +697,14 @@ pub(crate) struct SupplyPlacement {
     requested: [Option<f64>; 2],
     rendering: Option<ImageRendering>,
     boundary: Option<BoundaryRef>,
+    projection_from: Option<crate::layout::PanelPath>,
 }
 
 impl SupplyPlacement {
+    pub(crate) fn drawn_dependency(&self) -> Option<&str> {
+        self.source.drawn_dependency()
+    }
+
     pub(crate) fn slot_borrow(&self) -> Result<(usize, usize)> {
         if self.boundary.is_some() {
             return Err(invalid(
@@ -510,8 +719,16 @@ impl SupplyPlacement {
     }
 
     pub(crate) fn build(self, resolver: &mut Resolver<'_>) -> Result<Placement> {
+        self.build_with_drawn(resolver, &std::collections::HashMap::new())
+    }
+
+    pub(crate) fn build_with_drawn(
+        self,
+        resolver: &mut Resolver<'_>,
+        frozen_sources: &std::collections::HashMap<String, crate::Output>,
+    ) -> Result<Placement> {
         let placement = Placement {
-            source: self.source.build(resolver)?,
+            source: self.source.build_with_drawn(resolver, frozen_sources)?,
             target: self.target,
             fit: self.fit,
             position: self.position,
@@ -519,6 +736,7 @@ impl SupplyPlacement {
             requested: self.requested,
             rendering: self.rendering,
             boundary: self.boundary,
+            projection_from: self.projection_from,
         };
         placement.validate()?;
         Ok(placement)
@@ -575,6 +793,7 @@ pub(crate) fn read_placement(
         ],
         rendering: field(fields, "image_rendering", Some(None))?,
         boundary: field(fields, "boundary", Some(None))?,
+        projection_from: field(fields, "projection_from", Some(None))?,
     };
     if options
         .requested
@@ -658,6 +877,9 @@ impl Placement {
         }
         if let Some(boundary) = &self.boundary {
             fields.insert("boundary", boundary.encode());
+        }
+        if let Some(panel) = &self.projection_from {
+            fields.insert("projection_from", panel.encode());
         }
         Ok(fields.into())
     }

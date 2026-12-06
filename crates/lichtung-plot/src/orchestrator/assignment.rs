@@ -500,6 +500,10 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         Ok(DisplayExtent { lower, upper })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "coordinates single, facet, and canvas domains before applying local axis_in window overrides"
+    )]
     fn coordinate_pair(
         &self,
         domains: &mut [AxisDomainAssignment; 2],
@@ -602,6 +606,25 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
                 }
             }
         }
+        // Apply explicit per-panel `axis_in` local window overrides (`B04` / `B08`).
+        let overrides = self.registered.source.local_axis_overrides_spec();
+        if !overrides.is_empty() {
+            let panel_path = self.registered.scope.panel_path();
+            let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
+            for (target, axis, edit) in overrides {
+                if !target.matches_panel(orig_facet, &panel_path) {
+                    continue;
+                }
+                let side = match axis {
+                    crate::coordinates::AxisRef::X => 0,
+                    crate::coordinates::AxisRef::Y => 1,
+                    _ => continue,
+                };
+                if let Some(win) = edit.window {
+                    domains[side].extent = self.window_extent(side, win)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -683,6 +706,25 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             // when the independently resolved Forest x extent then overrides it.
             if !resolved {
                 pair[side].extent = converted;
+            }
+        }
+        // Preserve explicit per-panel `axis_in` window overrides across trial branches.
+        let overrides = self.registered.source.local_axis_overrides_spec();
+        if !overrides.is_empty() {
+            let panel_path = self.registered.scope.panel_path();
+            let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
+            for (target, axis, edit) in overrides {
+                if !target.matches_panel(orig_facet, &panel_path) {
+                    continue;
+                }
+                let side = match axis {
+                    crate::coordinates::AxisRef::X => 0,
+                    crate::coordinates::AxisRef::Y => 1,
+                    _ => continue,
+                };
+                if let Some(win) = edit.window {
+                    pair[side].extent = self.window_extent(side, win)?;
+                }
             }
         }
         Ok(())

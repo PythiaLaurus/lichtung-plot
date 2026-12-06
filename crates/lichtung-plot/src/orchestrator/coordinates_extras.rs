@@ -195,6 +195,7 @@ impl CoordinateExtrasSnapshot {
                 continue;
             }
             emit_secondary_axis(
+                source,
                 sec,
                 idx,
                 projection,
@@ -677,6 +678,7 @@ fn emit_floating_axis(
     reason = "measures and emits spine, major/minor ticks, labels and title for one secondary axis"
 )]
 fn emit_secondary_axis(
+    source: &PlotDescription,
     sec: &SecondaryAxis,
     stack_index: usize,
     projection: &Projection,
@@ -710,7 +712,17 @@ fn emit_secondary_axis(
             (pair, AxisScale::Linear)
         }
         SecondaryAxisKind::Independent => {
-            let r = opts.window.unwrap_or(base_range);
+            let r = opts
+                .window
+                .or_else(|| {
+                    crate::elements::overlay::independent_secondary_auto_bounds(
+                        source,
+                        sec.side(),
+                        stack_index,
+                        horiz,
+                    )
+                })
+                .unwrap_or(base_range);
             let _ = opts.scale.validate_range(r, "secondary axis")?;
             (r, opts.scale.clone())
         }

@@ -25,7 +25,7 @@ use crate::theme::ResolvedTheme;
 pub(crate) fn plan_scene(
     source: RootSource<'_>,
 ) -> Result<crate::layout::FrozenRoot<TextReplayPlan>, Error> {
-    plan_scene_captured(source, false, false).map(|(frozen, _, _)| frozen)
+    plan_scene_captured(source, false, false).map(|(frozen, _, _, _)| frozen)
 }
 
 pub(crate) fn layout_report(source: RootSource<'_>) -> crate::Result<crate::layout::LayoutReport> {
@@ -40,6 +40,7 @@ type PlannedSceneCapture = (
     crate::layout::FrozenRoot<TextReplayPlan>,
     std::sync::Arc<[crate::stats::ScientificResultEntry]>,
     Option<crate::elements::picking::PickCollector>,
+    crate::elements::drawn::DrawnCollector,
 );
 
 type RenderedSceneCapture = (
@@ -54,7 +55,7 @@ fn plan_scene_captured(
     capture_picking: bool,
 ) -> Result<PlannedSceneCapture, Error> {
     let mut results = std::sync::Arc::from([]);
-    let (frozen, collector) = crate::layout::kernel::plan_root_with_options(
+    let (frozen, collector, drawn) = crate::layout::kernel::plan_root_with_options(
         source.request(),
         capture_results,
         capture_picking,
@@ -79,7 +80,7 @@ fn plan_scene_captured(
         },
     )?;
     crate::operation::checkpoint()?;
-    Ok((frozen, results, collector))
+    Ok((frozen, results, collector, drawn))
 }
 
 pub(crate) fn render_scene(source: RootSource<'_>) -> Result<crate::scene::RenderedScene, Error> {
@@ -111,7 +112,7 @@ fn render_scene_captured(
     capture_results: bool,
     capture_picking: bool,
 ) -> Result<RenderedSceneCapture, Error> {
-    let (frozen, results, collector) =
+    let (frozen, results, collector, drawn) =
         plan_scene_captured(source, capture_results, capture_picking)?;
     let (width, height) = frozen.size().layout_dimensions()?;
     let mut backend = frozen.plan().take_svg_backend()?;
@@ -136,6 +137,8 @@ fn render_scene_captured(
                 .clone()
                 .expect("native accepted layout"),
         );
+    let frozen_fonts = scene.native_frozen_fonts();
+    scene = scene.with_drawn_registry(drawn.finish(frozen_fonts));
     if let RootSource::Canvas(canvas) = source {
         if !canvas.slot_placements().is_empty() {
             let theme = canvas.get_theme().or(canvas.get_default_theme());

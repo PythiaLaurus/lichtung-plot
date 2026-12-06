@@ -84,7 +84,96 @@ fixed_content!(
     &crate::Output,
     crate::composition::Composite,
     &crate::composition::Composite,
+    crate::elements::DrawnElement,
+    &crate::elements::DrawnElement,
 );
+
+fn panel_content_from_snapshot(
+    snapshot: crate::elements::ElementSnapshot,
+) -> crate::Result<PanelContent> {
+    let mut layer = snapshot.into_authored_layer()?;
+    let has_data = layer.row_count().is_some()
+        || layer.has_custom_callback()
+        || layer
+            .transform
+            .as_ref()
+            .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
+        || layer.elements.iter().any(|e| {
+            e.transform
+                .as_ref()
+                .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
+                || matches!(e.kind, crate::elements::ElementKind::Markers { .. })
+        });
+    if !has_data && layer.transform.is_none() {
+        layer.transform = Some(crate::coordinates::Transform2D::local());
+        if matches!(layer.clip, crate::coordinates::DataClip::Panel) {
+            layer.clip = crate::coordinates::DataClip::Visible;
+        }
+    }
+    let drawing = crate::Drawing::new().add(crate::Layer::from_authored(layer))?;
+    Ok(PanelContent(Payload::Plot(drawing.into_description())))
+}
+
+impl TryFrom<crate::elements::ElementSnapshot> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::elements::ElementSnapshot) -> crate::Result<Self> {
+        panel_content_from_snapshot(value)
+    }
+}
+impl TryFrom<&crate::elements::ElementSnapshot> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &crate::elements::ElementSnapshot) -> crate::Result<Self> {
+        panel_content_from_snapshot(value.clone())
+    }
+}
+impl TryFrom<crate::Element> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::Element) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::Element(value))
+    }
+}
+impl TryFrom<&crate::Element> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &crate::Element) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::Element(value.clone()))
+    }
+}
+impl TryFrom<crate::Layer> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::Layer) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::Layer(value))
+    }
+}
+impl TryFrom<&crate::Layer> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &crate::Layer) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::Layer(value.clone()))
+    }
+}
+impl TryFrom<crate::elements::Path2D> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::elements::Path2D) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+    }
+}
+impl TryFrom<crate::elements::Polygon> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::elements::Polygon) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+    }
+}
+impl TryFrom<crate::elements::MultiPolygon> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::elements::MultiPolygon) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+    }
+}
+impl TryFrom<crate::elements::Geometry2D> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::elements::Geometry2D) -> crate::Result<Self> {
+        panel_content_from_snapshot(crate::elements::ElementSnapshot::from(value))
+    }
+}
 
 /// A deliberate empty slot with a minimum allocated size in CSS pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]

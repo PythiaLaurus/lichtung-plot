@@ -361,6 +361,22 @@ impl Blueprint {
                 DeclaredContent::Fixed(source) => {
                     placement::Payload::Fixed(panel.fixed.admit(source)?)
                 }
+                DeclaredContent::Drawn(piece) => {
+                    let fixed = match piece.to_output()? {
+                        Some(out) => crate::composition::FixedSource::Frozen(out),
+                        None => crate::composition::FixedSource::Empty,
+                    };
+                    placement::Payload::Fixed(panel.fixed.admit(fixed)?)
+                }
+                DeclaredContent::Element(snapshot) => {
+                    placement::PanelContent::try_from(*snapshot)?.0
+                }
+                DeclaredContent::DrawnRef(_) => {
+                    return Err(invalid(format!(
+                        "{}: process-local ElementRef cannot be placed as a Canvas recipe panel",
+                        panel.path
+                    )))
+                }
                 DeclaredContent::Canvas(_) => {
                     return Err(invalid(format!(
                         "{}: nested Canvas grid panels are not available",

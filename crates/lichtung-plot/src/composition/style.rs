@@ -136,6 +136,8 @@ impl SourceAppearance {
                 },
                 InlineTable::new().into(),
             ),
+            Source::Drawn(_) => ("frozen", InlineTable::new().into()),
+            Source::Element(_) | Source::DrawnRef(_) => ("native", InlineTable::new().into()),
         };
         fields.insert(name, value);
         Ok(())

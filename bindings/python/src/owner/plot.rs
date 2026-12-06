@@ -1360,35 +1360,93 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (content, *, name=None))]
+    #[pyo3(signature = (content, *, facet=None, target=None, split=None, split_row=None, split_column=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=None, clip=None, name=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "DF16 public Plot.add targeting and overlay keyword bundle"
+    )]
     fn add_content(
         slf: &Bound<'_, Self>,
         content: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+        split: Option<&Bound<'_, PyAny>>,
+        split_row: Option<&Bound<'_, PyAny>>,
+        split_column: Option<&Bound<'_, PyAny>>,
+        x_axis: Option<&Bound<'_, PyAny>>,
+        y_axis: Option<&Bound<'_, PyAny>>,
+        order: Option<&str>,
+        before: Option<&Bound<'_, PyAny>>,
+        after: Option<&Bound<'_, PyAny>>,
+        domain: Option<&str>,
+        key: Option<&Bound<'_, PyAny>>,
+        clip: Option<&Bound<'_, PyAny>>,
         name: Option<String>,
     ) -> PyResult<()> {
         let py = slf.py();
-        let (snapshot, roots): (core::elements::ElementSnapshot, CallbackRoots) =
-            if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
-                let (native, r) = layer.snapshot_parts(py)?;
-                (native.into(), r)
-            } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
-                let (native, r) = el.snapshot(py)?;
-                (native.into(), r)
-            } else if let Ok(geom) = values::elements::extract_geometry(content) {
-                (geom.into(), Vec::new())
-            } else {
-                return Err(PyTypeError::new_err(
-                    "add() expects Layer, Element, Path2D, Polygon, MultiPolygon, or Geometry2D",
-                ));
-            };
+        let (snapshot, roots): (core::elements::ElementSnapshot, CallbackRoots) = if let Ok(drawn) =
+            content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>()
+        {
+            (drawn.native.clone().into(), Vec::new())
+        } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
+            let (native, r) = layer.snapshot_parts(py)?;
+            (native.into(), r)
+        } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
+            let (native, r) = el.snapshot(py)?;
+            (native.into(), r)
+        } else if let Ok(geom) = values::elements::extract_geometry(content) {
+            (geom.into(), Vec::new())
+        } else {
+            return Err(PyTypeError::new_err(
+                "add() expects Layer, Element, Path2D, Polygon, MultiPolygon, Geometry2D, or DrawnElement",
+            ));
+        };
+        let has_overlay_opts = facet.is_some()
+            || target.is_some()
+            || split.is_some()
+            || split_row.is_some()
+            || split_column.is_some()
+            || x_axis.is_some()
+            || y_axis.is_some()
+            || order.is_some()
+            || before.is_some()
+            || after.is_some()
+            || domain.is_some()
+            || key.is_some()
+            || clip.is_some();
+        let overlay = if has_overlay_opts {
+            Some(values::object_model::build_overlay_options(
+                facet,
+                target,
+                split,
+                split_row,
+                split_column,
+                None,
+                None,
+                x_axis,
+                y_axis,
+                order,
+                before,
+                after,
+                domain,
+                key,
+                clip,
+                name.clone(),
+            )?)
+        } else {
+            None
+        };
         Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
             macro_rules! add_all {
                 ([$($kind:ident),+] $val:expr) => {
                     match $val {
                         $(NativePlot::$kind(mut config) => {
-                            config.native = match name {
-                                Some(n) => config.native.add_named(snapshot, n).map_err(crate::native_error)?,
-                                None => config.native.add(snapshot).map_err(crate::native_error)?,
+                            config.native = if let Some(opts) = overlay {
+                                config.native.add_with(snapshot, opts).map_err(crate::native_error)?
+                            } else if let Some(n) = name {
+                                config.native.add_named(snapshot, n).map_err(crate::native_error)?
+                            } else {
+                                config.native.add(snapshot).map_err(crate::native_error)?
                             };
                             Ok(NativePlot::$kind(config))
                         }),+
@@ -1396,6 +1454,124 @@ owner_api! {
                 };
             }
             all_families!(add_all, native)
+        })
+    }
+
+    #[pyo3(signature = (other, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=None, clip=None, name=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "DF16 public Plot.overlay targeting and axis keyword bundle"
+    )]
+    fn overlay_plot(
+        slf: &Bound<'_, Self>,
+        other: &Bound<'_, Self>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+        split: Option<&Bound<'_, PyAny>>,
+        split_row: Option<&Bound<'_, PyAny>>,
+        split_column: Option<&Bound<'_, PyAny>>,
+        source_view: Option<&Bound<'_, PyAny>>,
+        x_axis: Option<&Bound<'_, PyAny>>,
+        y_axis: Option<&Bound<'_, PyAny>>,
+        order: Option<&str>,
+        before: Option<&Bound<'_, PyAny>>,
+        after: Option<&Bound<'_, PyAny>>,
+        domain: Option<&str>,
+        key: Option<&Bound<'_, PyAny>>,
+        clip: Option<&Bound<'_, PyAny>>,
+        name: Option<String>,
+    ) -> PyResult<()> {
+        let py = slf.py();
+        let (other_native, other_roots, other_inputs) = {
+            let borrowed = other.try_borrow()?;
+            let (arc, pins) = borrowed.snapshot(py)?;
+            (arc, pins, borrowed.inputs.clone_ref(py))
+        };
+        let overlay = values::object_model::build_overlay_options(
+            facet,
+            target,
+            split,
+            split_row,
+            split_column,
+            Some(&other_inputs),
+            source_view,
+            x_axis,
+            y_axis,
+            order,
+            before,
+            after,
+            domain,
+            key,
+            clip,
+            name,
+        )?;
+        Self::update_callback(slf, CallbackSlot::AppendExtra, other_roots, |native| {
+            macro_rules! outer {
+                ([$($hk:ident),+] $hv:expr) => {
+                    match $hv {
+                        $(NativePlot::$hk(mut hcfg) => {
+                            hcfg.native = match other_native.as_ref() {
+                                NativePlot::Scatter(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
+                                NativePlot::Line(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
+                                NativePlot::Trajectory(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
+                                NativePlot::LinePath(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
+                                NativePlot::PointInterval(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
+                                NativePlot::Bar(o) => hcfg.native.overlay_with(o.native.clone(), overlay).map_err(crate::native_error)?,
+                                _ => {
+                                    return Err(crate::data_error(
+                                        "Plot.overlay currently supports Scatter, Line, Trajectory, LinePath, PointInterval, and Bar source plots; compose frozen Output or pass a Layer",
+                                    ));
+                                }
+                            };
+                            Ok(NativePlot::$hk(hcfg))
+                        }),+
+                    }
+                };
+            }
+            all_families!(outer, native)
+        })
+    }
+
+    #[pyo3(signature = (axis, *, facet=None, target=None, window=None, scale=None, reversed=None, title=None, visible=None, result_unit=None))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "DF16 public Plot.axis_in local axis override keywords"
+    )]
+    fn axis_in(
+        slf: &Bound<'_, Self>,
+        axis: &Bound<'_, PyAny>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&Bound<'_, PyAny>>,
+        window: Option<&Bound<'_, PyAny>>,
+        scale: Option<&Bound<'_, PyAny>>,
+        reversed: Option<bool>,
+        title: Option<&Bound<'_, PyAny>>,
+        visible: Option<bool>,
+        result_unit: Option<String>,
+    ) -> PyResult<()> {
+        let axis_ref = values::object_model::extract_overlay_axis_ref(axis)?;
+        let view_target = values::object_model::extract_view_target(facet, target)?
+            .unwrap_or_else(core::elements::ViewTarget::each);
+        let (edit, scale_roots) = values::object_model::extract_axis_in_options(
+            window,
+            scale,
+            reversed,
+            title,
+            visible,
+            result_unit,
+        )?;
+        Self::update_callback(slf, CallbackSlot::AppendExtra, scale_roots, |native| {
+            macro_rules! edit_axis {
+                ([$($kind:ident),+] $val:expr) => {
+                    match $val {
+                        $(NativePlot::$kind(mut config) => {
+                            config.native = config.native.axis_in(view_target, axis_ref, edit).map_err(crate::native_error)?;
+                            Ok(NativePlot::$kind(config))
+                        }),+
+                    }
+                };
+            }
+            all_families!(edit_axis, native)
         })
     }
 
@@ -1601,7 +1777,8 @@ owner_api! {
     fn read_element(&self, py: Python<'_>, reference: &values::data::access::PyElementRef) -> PyResult<Py<PyAny>> {
         let native = native_snapshot(self.native.as_ref())?;
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
-        values::object_model::snapshot_to_py(py, snap)
+        let roots = self.roots.pins(py)?;
+        values::object_model::snapshot_to_py_with_roots(py, snap, roots)
     }
 
     fn edit_elements_dict(

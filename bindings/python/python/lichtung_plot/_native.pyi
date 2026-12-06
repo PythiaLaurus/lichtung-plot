@@ -1458,6 +1458,28 @@ class PickFrame:
     def unproject(self, x: float, y: float, *, panel: PanelPath | None = None) -> Inverse2D: ...
 
 @final
+class DrawnElement:
+    def __new__(cls, _unavailable: NoReturn, /) -> DrawnElement: ...
+    @property
+    def panel(self) -> PanelPath: ...
+    @property
+    def layer_slot(self) -> LayerSlot | int: ...
+    @property
+    def role(self) -> ElementRole: ...
+    @property
+    def name(self) -> str | None: ...
+    @property
+    def origin(self) -> tuple[float, float]: ...
+    @property
+    def width(self) -> float: ...
+    @property
+    def height(self) -> float: ...
+    @property
+    def ink_bounds(self) -> Rect | None: ...
+    @property
+    def is_empty(self) -> bool: ...
+
+@final
 class ElementRef:
     def __new__(cls, _unavailable: NoReturn, /) -> ElementRef: ...
     @property
@@ -5529,7 +5551,11 @@ class CancelToken:
     @property
     def is_cancelled(self) -> bool: ...
 
-_ComposeSource: TypeAlias = _Canvas | _Plot | ImageAsset | Output | Composite | str | PathLike[str] | PathLike[bytes]
+_ComposeSource: TypeAlias = (
+    _Canvas | _Plot | ImageAsset | Output | Composite
+    | Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement | ElementRef
+    | str | PathLike[str] | PathLike[bytes]
+)
 _ComposeItems: TypeAlias = _ComposeSource | Placement | Sequence[Placement]
 _ComposeSlot: TypeAlias = tuple[int, int] | RectRef
 _ComposeBox: TypeAlias = Rect | RectRef | BoxTarget | tuple[float, float, float, float]
@@ -5543,7 +5569,8 @@ class Placement:
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        image_rendering: ImageRendering | None = None,
         cancel: CancelToken | None = None,
     ) -> Placement: ...
     def get_recipe(self, *, cancel: CancelToken | None = None) -> Recipe: ...
@@ -5671,13 +5698,15 @@ class Composite:
         transparent: bool = False, matte: OpaqueColor | Color | None = None,
         cancel: CancelToken | None = None,
     ) -> Output: ...
+    def drawn_element(self, reference: ElementRef, *, panel: PanelPath | None = None) -> DrawnElement: ...
     def compose(
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
 
@@ -5782,13 +5811,15 @@ class Output:
         matte: OpaqueColor | Color | None = None, cancel: CancelToken | None = None,
     ) -> None: ...
 
+    def drawn_element(self, reference: ElementRef, *, panel: PanelPath | None = None) -> DrawnElement: ...
     def compose(
         self, asset: _ComposeItems, *,
         slot: _ComposeSlot | None = None, box: _ComposeBox | None = None,
         at: _ComposePoint | None = None, fit: ObjectFit | None = None,
         position: PositionInput | None = None, anchor: Anchor | str | None = None,
         width: float | None = None, height: float | None = None,
-        boundary: BoundaryRef | None = None, image_rendering: ImageRendering | None = None,
+        boundary: BoundaryRef | None = None, projection_from: PanelPath | None = None,
+        image_rendering: ImageRendering | None = None,
         expand_canvas: bool = False, cancel: CancelToken | None = None,
     ) -> Composite: ...
     @property
@@ -5846,7 +5877,58 @@ class _PlotOwner:
     def set_drawing_axes(self, axes: Sequence[Literal["x", "y"] | AxisRef]) -> None: ...
     def get_drawing_axes(self) -> list[AxisRef]: ...
     def as_drawing(self) -> _PlotOwner: ...
-    def add_content(self, content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D, *, name: str | None = None) -> None: ...
+    def add_content(
+        self,
+        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
+        *,
+        facet: object | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: object | None = None,
+        split_row: object | None = None,
+        split_column: object | None = None,
+        x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
+        y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
+        order: Literal["above", "below"] | None = None,
+        before: ElementRef | LayerSlot | int | None = None,
+        after: ElementRef | LayerSlot | int | None = None,
+        domain: Literal["include", "ignore", "x_only", "y_only"] | None = None,
+        key: Literal[False] | str | Text | None = None,
+        clip: Literal["panel", "visible"] | DataClip | None = None,
+        name: str | None = None,
+    ) -> None: ...
+    def overlay_plot(
+        self,
+        other: _PlotOwner,
+        *,
+        facet: object | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        split: object | None = None,
+        split_row: object | None = None,
+        split_column: object | None = None,
+        source_view: object | None = None,
+        x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
+        y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
+        order: Literal["above", "below"] | None = None,
+        before: ElementRef | LayerSlot | int | None = None,
+        after: ElementRef | LayerSlot | int | None = None,
+        domain: Literal["include", "ignore", "x_only", "y_only"] | None = None,
+        key: Literal[False] | str | Text | None = None,
+        clip: Literal["panel", "visible"] | DataClip | None = None,
+        name: str | None = None,
+    ) -> None: ...
+    def axis_in(
+        self,
+        axis: Literal["x", "y", "top", "bottom", "left", "right"] | AxisRef,
+        *,
+        facet: object | None = None,
+        target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
+        window: tuple[float, float] | Literal["auto"] | None = None,
+        scale: AxisScale | None = None,
+        reversed: bool | None = None,
+        title: str | Text | None = None,
+        visible: bool | None = None,
+        result_unit: str | None = None,
+    ) -> None: ...
     def set_point_shape(self, shape: PointShape | Literal["circle", "triangle_up"] | None) -> None: ...
     def set_point_outline_stroke(self, stroke: Stroke | Literal[False] | None) -> None: ...
     def set_primary_path_effects(self, effects: Sequence[PathEffect]) -> None: ...
@@ -6546,6 +6628,15 @@ class _CanvasOwner:
     def panel_text(
         self, target: tuple[int, int] | str, title: _Text, body: _Text, unset: object, *,
         row_span: int = 1, column_span: int = 1, overwrite: bool = False,
+    ) -> None: ...
+    def panel_native_content(
+        self,
+        target: tuple[int, int] | str,
+        content: Layer | Element | Path2D | Polygon | MultiPolygon | Geometry2D | DrawnElement,
+        *,
+        row_span: int = 1,
+        column_span: int = 1,
+        overwrite: bool = False,
     ) -> None: ...
     def panel_fixed(
         self, target: tuple[int, int] | str, source: ImageAsset | Output | Composite | _Path, *,

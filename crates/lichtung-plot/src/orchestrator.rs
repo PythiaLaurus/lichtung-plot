@@ -256,6 +256,14 @@ fn finish_selected_interior(
                 crate::layout::PanelPath::root(),
             )
         });
+    if let Ok(mut guard) = context.operation.drawn_collector.lock() {
+        guard.record_panel(
+            &panel_path,
+            result.layout.projection.clone(),
+            (root_w, root_h),
+            ref_ctx.0.clone(),
+        );
+    }
     if let Some(pick_arc) = &context.operation.pick_collector {
         if let Ok(mut guard) = pick_arc.lock() {
             guard.ensure_panel_projection(
@@ -278,8 +286,7 @@ fn finish_selected_interior(
             .scope
             .numeric_owner
             .original_facet
-            .as_ref()
-            .and_then(|cell| cell.get_single()),
+            .as_ref(),
         Some(context.operation),
         Some((&ref_ctx.0, &ref_ctx.1, &ref_ctx.2, &panel_path)),
         &mut geometry,

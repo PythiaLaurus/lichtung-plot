@@ -41,6 +41,11 @@ pub(crate) fn apply_grid(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
+    if plan.result.decoration_mode == crate::spec::DecorationMode::SelfManaged
+        && plan.result.axes.is_none()
+    {
+        return Ok(());
+    }
     with_paint(
         backend,
         &plan.panel_path,
@@ -66,6 +71,11 @@ pub(crate) fn apply_axes(
     plan: &MeasuredPlotPlan,
     backend: &mut dyn Backend,
 ) -> Result<(), Error> {
+    if plan.result.decoration_mode == crate::spec::DecorationMode::SelfManaged
+        && plan.result.axes.is_none()
+    {
+        return Ok(());
+    }
     with_paint(
         backend,
         &plan.panel_path,

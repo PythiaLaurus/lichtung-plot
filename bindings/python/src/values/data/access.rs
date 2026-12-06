@@ -663,10 +663,13 @@ impl PyLayer {
         ))
     }
 
-    pub(crate) fn from_native(native: Layer) -> Self {
+    pub(crate) fn from_native_with_roots(
+        native: Layer,
+        roots: crate::callbacks::CallbackRoots,
+    ) -> Self {
         Self {
             native: Some(native),
-            roots: Vec::new(),
+            roots,
         }
     }
 

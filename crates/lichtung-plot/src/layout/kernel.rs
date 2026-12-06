@@ -793,7 +793,7 @@ pub(crate) fn plan_root<Plan, FinalPlan, Prepared>(
     finalize: impl FnOnce(&Prepared, RootSize, Plan, &mut FinalStage<'_>) -> Result<FinalPlan, Error>,
 ) -> Result<FrozenRoot<FinalPlan>, Error> {
     plan_root_with_options(request, false, false, prepare, measure, finalize)
-        .map(|(frozen, _)| frozen)
+        .map(|(frozen, _, _)| frozen)
 }
 
 #[expect(
@@ -815,6 +815,7 @@ pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
     (
         FrozenRoot<FinalPlan>,
         Option<crate::elements::picking::PickCollector>,
+        crate::elements::drawn::DrawnCollector,
     ),
     Error,
 > {
@@ -937,7 +938,17 @@ pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
                 Ok(m) => m.into_inner().ok(),
                 Err(shared) => shared.lock().ok().map(|mut g| std::mem::take(&mut *g)),
             });
-    drop(resources);
+    let drawn = match std::sync::Arc::try_unwrap(resources.drawn_collector) {
+        Ok(m) => m.into_inner().unwrap_or_default(),
+        Err(shared) => shared
+            .lock()
+            .map(|mut g| std::mem::take(&mut *g))
+            .unwrap_or_default(),
+    };
+    drop(resources.palette_cache);
+    drop(resources.numeric_presentations);
+    drop(resources.tick_positions);
+    drop(resources.custom_elements);
     allocation.push(RootAllocation {
         request,
         size: assigned,
@@ -947,7 +958,7 @@ pub(crate) fn plan_root_with_options<Plan, FinalPlan, Prepared>(
         .into_boxed_slice()
         .try_into()
         .unwrap_or_else(|_| unreachable!("one frozen root allocation"));
-    Ok((FrozenRoot { allocation }, collector))
+    Ok((FrozenRoot { allocation }, collector, drawn))
 }
 
 #[cfg(test)]

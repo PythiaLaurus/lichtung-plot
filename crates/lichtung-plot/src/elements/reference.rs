@@ -531,9 +531,30 @@ impl Layer {
         Ok(self)
     }
 
+    /// Construct an owned [`Layer`] directly from an internal [`super::AuthoredLayer`].
+    pub(crate) fn from_authored(layer: super::AuthoredLayer) -> Self {
+        let id = layer.id.clone();
+        let root_panel = PanelPath::root();
+        Self {
+            declaration: LayerDeclaration::Authored(Box::new(layer)),
+            reference: ElementRef::layer(
+                &id,
+                &id,
+                &id,
+                LayerSlot::Added(0),
+                &root_panel,
+                &root_panel,
+            ),
+        }
+    }
+
     /// Control whether this layer's data participates in automatic axis range computation.
     pub fn include_in_domain(mut self, include: bool) -> Result<Self> {
-        self.authored_mut()?.domain_include = include;
+        self.authored_mut()?.domain_use = if include {
+            super::DomainUse::Include
+        } else {
+            super::DomainUse::Ignore
+        };
         Ok(self)
     }
 
@@ -671,6 +692,16 @@ impl From<super::MultiPolygon> for ElementSnapshot {
 impl From<super::Geometry2D> for ElementSnapshot {
     fn from(geometry: super::Geometry2D) -> Self {
         Self::Element(super::Element::polygon(geometry))
+    }
+}
+impl From<super::DrawnElement> for ElementSnapshot {
+    fn from(piece: super::DrawnElement) -> Self {
+        Self::Element(super::Element::frozen(piece))
+    }
+}
+impl From<&super::DrawnElement> for ElementSnapshot {
+    fn from(piece: &super::DrawnElement) -> Self {
+        Self::Element(super::Element::frozen(piece.clone()))
     }
 }
 

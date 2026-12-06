@@ -12,8 +12,8 @@ from ._native import (
 )
 from .layout import (
     Anchor as _Anchor, BoxTarget as _BoxTarget, BoundaryRef as _BoundaryRef,
-    PlacePoint as _PlacePoint, PositionComponent as _PositionComponent,
-    Rect as _Rect, RectRef as _RectRef,
+    PanelPath as _PanelPath, PlacePoint as _PlacePoint,
+    PositionComponent as _PositionComponent, Rect as _Rect, RectRef as _RectRef,
 )
 from .operation import CancelToken as _CancelToken
 
@@ -22,8 +22,22 @@ ImageRendering: _TypeAlias = _Literal["auto", "crisp-edges"]
 PositionInput: _TypeAlias = str | ObjectPosition | tuple[_PositionComponent | float, _PositionComponent | float]
 
 if _TYPE_CHECKING:
+    from ._native import Element as _Element, Layer as _Layer
     from ._owners import Canvas as _Canvas, Plot as _Plot
-    _Source: _TypeAlias = _Canvas | _Plot | _Output | Composite | ImageAsset | str | _PathLike[str] | _PathLike[bytes]
+    from .elements import (
+        DrawnElement as _DrawnElement,
+        ElementRef as _ElementRef,
+        Geometry2D as _Geometry2D,
+        MultiPolygon as _MultiPolygon,
+        Path2D as _Path2D,
+        Polygon as _Polygon,
+    )
+    _Source: _TypeAlias = (
+        _Canvas | _Plot | _Output | Composite | ImageAsset
+        | _Layer | _Element | _Path2D | _Polygon | _MultiPolygon | _Geometry2D
+        | _DrawnElement | _ElementRef
+        | str | _PathLike[str] | _PathLike[bytes]
+    )
     _CompositionInput: _TypeAlias = _Source | Placement | _Sequence[Placement]
 
 _Slot: _TypeAlias = tuple[int, int] | _RectRef
@@ -45,13 +59,14 @@ def compose(
     width: float | None = None,
     height: float | None = None,
     boundary: _BoundaryRef | None = None,
+    projection_from: _PanelPath | None = None,
     image_rendering: ImageRendering | None = None,
     expand_canvas: bool = False,
     cancel: _CancelToken | None = None,
 ) -> Composite:
     """Freeze ordered placements in the first base's CSS-pixel coordinate frame."""
     single_options = (slot, box, at, fit, position, anchor, width, height,
-                      boundary, image_rendering)
+                      boundary, projection_from, image_rendering)
     items: _Sequence[Placement]
     if isinstance(asset, Placement):
         items = (asset,)
@@ -64,6 +79,7 @@ def compose(
             base, [Placement(asset, slot=slot, box=box, at=at, fit=fit,
                              position=position, anchor=anchor, width=width,
                              height=height, boundary=boundary,
+                             projection_from=projection_from,
                              image_rendering=image_rendering, cancel=cancel)],
             expand_canvas=expand_canvas, cancel=cancel,
         )

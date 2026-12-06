@@ -914,6 +914,11 @@ pub enum ElementKind {
         /// Non-portable callback.
         callback: CustomElementCallback,
     },
+    /// Immutable frozen native vector fragment extracted from an [`crate::Output`] (`01a`).
+    Frozen {
+        /// Self-contained frozen fragment.
+        fragment: crate::elements::DrawnElement,
+    },
 }
 
 /// Closed read-only data & property environment captured when reading a child declaration via `read_element` (`02`).
@@ -1681,6 +1686,12 @@ impl Element {
         self.arrow
     }
 
+    /// Wrap an immutable frozen [`crate::elements::DrawnElement`] as a non-domain-contributing element (`01a`).
+    #[must_use]
+    pub fn frozen(fragment: crate::elements::DrawnElement) -> Self {
+        Self::new(ElementKind::Frozen { fragment })
+    }
+
     /// Semantic [`crate::elements::ElementRole`] of this element.
     #[must_use]
     pub fn role(&self) -> crate::elements::ElementRole {
@@ -1702,6 +1713,7 @@ impl Element {
             ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => R::Image,
             ElementKind::Group { .. } => R::Group,
             ElementKind::Custom { .. } => R::Custom,
+            ElementKind::Frozen { .. } => R::Frozen,
         }
     }
 
@@ -2367,6 +2379,9 @@ fn kind_eq(a: &ElementKind, b: &ElementKind) -> bool {
                 callback: c2,
             },
         ) => s1 == s2 && c1.ptr_eq(c2),
+        (ElementKind::Frozen { fragment: f1 }, ElementKind::Frozen { fragment: f2 }) => {
+            f1.content_eq(f2)
+        }
         _ => false,
     }
 }
@@ -2404,9 +2419,12 @@ pub(crate) struct AuthoredLayer {
     pub(crate) y_axis: Option<AxisRef>,
     pub(crate) transform: Option<Transform2D>,
     pub(crate) visible: bool,
-    pub(crate) facet: Option<RawKey>,
+    pub(crate) facet_target: Option<crate::elements::ViewTarget>,
     pub(crate) split: Option<CategoryValues>,
-    pub(crate) domain_include: bool,
+    pub(crate) split_col: Option<CategoryValues>,
+    pub(crate) domain_use: crate::elements::DomainUse,
+    pub(crate) layer_key: crate::elements::LayerKey,
+    pub(crate) from_read_element: bool,
 }
 
 impl AuthoredLayer {
@@ -2440,9 +2458,12 @@ impl AuthoredLayer {
             y_axis: None,
             transform: None,
             visible: true,
-            facet: None,
+            facet_target: None,
             split: None,
-            domain_include: true,
+            split_col: None,
+            domain_use: crate::elements::DomainUse::Include,
+            layer_key: crate::elements::LayerKey::Auto,
+            from_read_element: false,
         }
     }
 
@@ -2484,9 +2505,25 @@ impl AuthoredLayer {
         x_acc: &mut Option<(f64, f64)>,
         y_acc: &mut Option<(f64, f64)>,
     ) {
-        if !self.domain_include {
+        if !self.visible {
             return;
         }
+        if self.domain_use.includes_x() && self.x_axis.as_ref().is_none_or(|a| *a == AxisRef::X) {
+            self.axis_numeric_bounds(true, x_acc);
+        }
+        if self.domain_use.includes_y() && self.y_axis.as_ref().is_none_or(|a| *a == AxisRef::Y) {
+            self.axis_numeric_bounds(false, y_acc);
+        }
+    }
+
+    /// Accumulate finite numeric coordinates for this layer along either the horizontal
+    /// (`horizontal == true`) or vertical (`horizontal == false`) axis regardless of which
+    /// primary/secondary [`AxisRef`] it is assigned to.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "gathers numeric data extents across layer columns and element geometries"
+    )]
+    pub(crate) fn axis_numeric_bounds(&self, horizontal: bool, acc: &mut Option<(f64, f64)>) {
         let extend = |acc: &mut Option<(f64, f64)>, v: f64| {
             if v.is_finite() {
                 *acc = Some(match *acc {
@@ -2502,91 +2539,80 @@ impl AuthoredLayer {
                 }
             }
         };
-        if self.x_axis.as_ref().is_none_or(|a| *a == AxisRef::X) {
+        if horizontal {
             if let Some(x) = &self.x {
-                extend_axis(x_acc, x);
+                extend_axis(acc, x);
             }
             if let Some(x0) = &self.x0 {
-                extend_axis(x_acc, x0);
+                extend_axis(acc, x0);
             }
             if let Some(x1) = &self.x1 {
-                extend_axis(x_acc, x1);
+                extend_axis(acc, x1);
             }
-        }
-        if self.y_axis.as_ref().is_none_or(|a| *a == AxisRef::Y) {
+        } else {
             if let Some(y) = &self.y {
-                extend_axis(y_acc, y);
+                extend_axis(acc, y);
             }
             if let Some(y0) = &self.y0 {
-                extend_axis(y_acc, y0);
+                extend_axis(acc, y0);
             }
             if let Some(y1) = &self.y1 {
-                extend_axis(y_acc, y1);
+                extend_axis(acc, y1);
             }
             if let Some(lo) = &self.lower {
                 for v in lo.iter().flatten() {
-                    extend(y_acc, v);
+                    extend(acc, v);
                 }
             }
             if let Some(hi) = &self.upper {
                 for v in hi.iter().flatten() {
-                    extend(y_acc, v);
+                    extend(acc, v);
                 }
             }
         }
-        // Inline element coordinates in Data space (unless explicitly excluded).
+        // Inline element coordinates in Data space (unless explicitly excluded or frozen).
         for el in &self.elements {
-            if el.range_effect == Some(GuideRangeEffect::Exclude) {
+            if el.visible == Some(false) || el.range_effect == Some(GuideRangeEffect::Exclude) {
+                continue;
+            }
+            if matches!(el.kind, ElementKind::Frozen { .. }) {
                 continue;
             }
             let tf = el.transform.as_ref().or(self.transform.as_ref());
-            let use_x = tf.is_none_or(Transform2D::uses_data_x)
-                && self.x_axis.as_ref().is_none_or(|a| *a == AxisRef::X);
-            let use_y = tf.is_none_or(Transform2D::uses_data_y)
-                && self.y_axis.as_ref().is_none_or(|a| *a == AxisRef::Y);
+            let use_axis = if horizontal {
+                tf.is_none_or(Transform2D::uses_data_x)
+            } else {
+                tf.is_none_or(Transform2D::uses_data_y)
+            };
+            if !use_axis {
+                continue;
+            }
             match &el.kind {
                 ElementKind::Point { x, y } | ElementKind::Line { x, y } => {
-                    if use_x {
-                        if let Some(xv) = x {
-                            for &v in xv {
-                                extend(x_acc, v);
-                            }
-                        }
-                    }
-                    if use_y {
-                        if let Some(yv) = y {
-                            for &v in yv {
-                                extend(y_acc, v);
-                            }
+                    let src = if horizontal { x } else { y };
+                    if let Some(vals) = src {
+                        for &v in vals {
+                            extend(acc, v);
                         }
                     }
                 }
                 ElementKind::Segment { x0, y0, x1, y1 }
                 | ElementKind::Curve { x0, y0, x1, y1, .. } => {
-                    if use_x {
-                        for list in [x0, x1].into_iter().flatten() {
-                            for &v in list {
-                                extend(x_acc, v);
-                            }
-                        }
-                    }
-                    if use_y {
-                        for list in [y0, y1].into_iter().flatten() {
-                            for &v in list {
-                                extend(y_acc, v);
-                            }
+                    let pair = if horizontal { [x0, x1] } else { [y0, y1] };
+                    for list in pair.into_iter().flatten() {
+                        for &v in list {
+                            extend(acc, v);
                         }
                     }
                 }
                 ElementKind::Path { path } => {
                     if let Some((px0, py0, px1, py1)) = path.bounds() {
-                        if use_x {
-                            extend(x_acc, px0);
-                            extend(x_acc, px1);
-                        }
-                        if use_y {
-                            extend(y_acc, py0);
-                            extend(y_acc, py1);
+                        if horizontal {
+                            extend(acc, px0);
+                            extend(acc, px1);
+                        } else {
+                            extend(acc, py0);
+                            extend(acc, py1);
                         }
                     }
                 }
@@ -2596,58 +2622,49 @@ impl AuthoredLayer {
                     width,
                     height,
                 } => {
-                    if use_x {
-                        extend(x_acc, *x);
-                        extend(x_acc, *x + *width);
-                    }
-                    if use_y {
-                        extend(y_acc, *y);
-                        extend(y_acc, *y + *height);
+                    if horizontal {
+                        extend(acc, *x);
+                        extend(acc, *x + *width);
+                    } else {
+                        extend(acc, *y);
+                        extend(acc, *y + *height);
                     }
                 }
                 ElementKind::Polygon { geometry } => {
                     if let Some((px0, py0, px1, py1)) = geometry.to_path2d().bounds() {
-                        if use_x {
-                            extend(x_acc, px0);
-                            extend(x_acc, px1);
-                        }
-                        if use_y {
-                            extend(y_acc, py0);
-                            extend(y_acc, py1);
+                        if horizontal {
+                            extend(acc, px0);
+                            extend(acc, px1);
+                        } else {
+                            extend(acc, py0);
+                            extend(acc, py1);
                         }
                     }
                 }
                 ElementKind::PixelImage { pixels } => {
                     let (ex0, ex1, ey0, ey1) = pixels.resolved_extent();
-                    if use_x {
-                        extend(x_acc, ex0);
-                        extend(x_acc, ex1);
-                    }
-                    if use_y {
-                        extend(y_acc, ey0);
-                        extend(y_acc, ey1);
+                    if horizontal {
+                        extend(acc, ex0);
+                        extend(acc, ex1);
+                    } else {
+                        extend(acc, ey0);
+                        extend(acc, ey1);
                     }
                 }
                 ElementKind::Markers { x, y, .. } => {
-                    if use_x {
-                        extend_axis(x_acc, x);
-                    }
-                    if use_y {
-                        extend_axis(y_acc, y);
-                    }
+                    extend_axis(acc, if horizontal { x } else { y });
                 }
                 ElementKind::Ribbon { x, lower, upper } => {
-                    if use_x {
+                    if horizontal {
                         if let Some(xv) = x {
                             for &v in xv {
-                                extend(x_acc, v);
+                                extend(acc, v);
                             }
                         }
-                    }
-                    if use_y {
+                    } else {
                         for list in [lower, upper].into_iter().flatten() {
                             for &v in list {
-                                extend(y_acc, v);
+                                extend(acc, v);
                             }
                         }
                     }

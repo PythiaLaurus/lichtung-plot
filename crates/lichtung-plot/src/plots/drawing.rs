@@ -52,7 +52,7 @@ pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
 
     for entry in source.added_layers_spec() {
         entry.layer.data_bounds(&mut x_acc, &mut y_acc);
-        if entry.layer.domain_include {
+        if entry.layer.visible && entry.layer.domain_use.includes_x() {
             if let Some(cat) = entry
                 .layer
                 .x
@@ -66,6 +66,8 @@ pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
                     }
                 }
             }
+        }
+        if entry.layer.visible && entry.layer.domain_use.includes_y() {
             if let Some(cat) = entry
                 .layer
                 .y
@@ -210,7 +212,7 @@ pub(crate) fn measure(
         .dimensions
         .canvas_size()
         .layout_dimensions()?;
-    let raw_panel = if show_x || show_y {
+    let raw_panel = if show_x || show_y || context.canvas.is_some() {
         context.assignment.local.body
     } else {
         PixelRect::new(0.0, canvas_w, 0.0, canvas_h)

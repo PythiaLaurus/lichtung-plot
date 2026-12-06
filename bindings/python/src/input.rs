@@ -172,6 +172,46 @@ impl InputRoots {
         }
     }
 
+    /// Resolve a categorical `split` argument strictly against `self.source` when passed
+    /// a string column name (never consulting another plot's data source!), or adopt an
+    /// explicit sequence/Series/ndarray vector verbatim.
+    pub(crate) fn resolve_category_strict(
+        &self,
+        value: &Bound<'_, PyAny>,
+        role: &'static str,
+    ) -> PyResult<CategoryValues> {
+        let py = value.py();
+        let target = if let Ok(col_name) = value.extract::<&str>() {
+            let Some(src) = self.source.as_ref() else {
+                return Err(crate::data_error(format!(
+                    "{role}: column name {col_name:?} cannot be resolved because the overlaid source has no bound data table (it never falls back to the host plot's data)"
+                )));
+            };
+            let src_bound = src.bind(py);
+            src_bound.get_item(col_name).map_err(|_| {
+                crate::data_error(format!(
+                    "{role}: column {col_name:?} was not found in the overlaid plot's own data source (never resolved from the host plot)"
+                ))
+            })?
+        } else {
+            value.clone()
+        };
+        if target.is_instance_of::<PyList>() || target.is_instance_of::<PyTuple>() {
+            return category(&target, role);
+        }
+        let mut staged = self.stage(py)?;
+        let mut aliases = Vec::new();
+        let scalar = columns::Scalar::prepare(
+            None,
+            &target,
+            array::Role::Category,
+            role,
+            &mut staged,
+            &mut aliases,
+        )?;
+        scalar.category(role)
+    }
+
     fn capture_source(&mut self) -> DataSourceRef {
         self.source_ref
             .get_or_insert_with(DataSourceRef::capture)

@@ -3371,17 +3371,21 @@ impl Canvas {
                     .borrow_mut()
                     .push((local.body, panel_plan.result.layout.projection.panel_box()));
             });
-            let requirement = match fit::outcome(EdgeSpaceRequirements::measure_header(
-                panel_plan.result.axes.as_ref().ok_or_else(|| {
-                    Error::Render("composed panel is missing its measured axes".into())
-                })?,
-                theme,
-            ))? {
-                FitOutcome::Measured(requirement) => requirement,
-                FitOutcome::Miss(failure) => {
-                    FitFailure::retain_least(&mut child_miss, failure);
-                    continue;
+            let requirement = if let Some(axes) = panel_plan.result.axes.as_ref() {
+                match fit::outcome(EdgeSpaceRequirements::measure_header(axes, theme))? {
+                    FitOutcome::Measured(requirement) => requirement,
+                    FitOutcome::Miss(failure) => {
+                        FitFailure::retain_least(&mut child_miss, failure);
+                        continue;
+                    }
                 }
+            } else if panel_plan.result.decoration_mode == crate::spec::DecorationMode::SelfManaged
+            {
+                EdgeSpaceRequirements::default()
+            } else {
+                return Err(Error::Render(
+                    "composed panel is missing its measured axes".into(),
+                ));
             };
             measured.push((index, panel_plan, local));
             requirements.push((row, column, requirement));

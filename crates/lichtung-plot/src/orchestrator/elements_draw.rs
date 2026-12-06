@@ -85,13 +85,16 @@ impl AuthoredElementsSnapshot {
         theme: &ResolvedTheme,
         request: &TextRequestContext<'_, '_>,
         scope: &fit::FitScope,
-        facet_key: Option<&RawKey>,
+        facet_cell: Option<&crate::layout::FacetCell>,
         operation: Option<&crate::font::canonical::OperationContext>,
         pick_ref: Option<PickRefContext<'_>>,
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let added = source.added_layers_spec();
         if let (Some(op), Some((_, _, _, panel_path))) = (operation, pick_ref) {
+            if let Ok(mut guard) = op.drawn_collector.lock() {
+                guard.reset_panel_authored(panel_path);
+            }
             if let Some(pick_arc) = &op.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
                     guard.reset_panel_authored(panel_path);
@@ -127,13 +130,20 @@ impl AuthoredElementsSnapshot {
                     if opts.breaks.iter().any(|b| b.contains_open(value)) {
                         return None;
                     }
-                    let range = opts.window.unwrap_or_else(|| {
-                        if horiz {
-                            projection.x_range()
-                        } else {
-                            projection.y_range()
-                        }
-                    });
+                    let range = opts
+                        .window
+                        .or_else(|| {
+                            crate::elements::overlay::independent_secondary_auto_bounds(
+                                source, *side, *index, horiz,
+                            )
+                        })
+                        .unwrap_or_else(|| {
+                            if horiz {
+                                projection.x_range()
+                            } else {
+                                projection.y_range()
+                            }
+                        });
                     let s0 = opts.scale.forward(range.0).ok()?;
                     let s1 = opts.scale.forward(range.1).ok()?;
                     let s = opts.scale.forward(value).ok()?;
@@ -180,25 +190,26 @@ impl AuthoredElementsSnapshot {
         let mut before_primary = Vec::new();
         let mut after_primary = Vec::new();
         let capturing_picks = operation.is_some_and(|o| o.pick_collector.is_some());
+        let capturing_drawn = operation.is_some() && pick_ref.is_some();
+        let default_panel = crate::layout::PanelPath::root();
+        let active_panel = pick_ref.map_or(&default_panel, |(_, _, _, p)| p);
         for (entry, is_before) in ordered_entries {
             let layer = &entry.layer;
             if !layer.visible {
                 continue;
             }
-            if let (Some(target_facet), Some(active)) = (&layer.facet, facet_key) {
-                if target_facet != active {
+            if let Some(target) = &layer.facet_target {
+                if !target.matches_panel(facet_cell, active_panel) {
                     continue;
                 }
-            } else if layer.facet.is_some() && facet_key.is_none() {
-                continue;
             }
             let target_ops = if is_before {
                 &mut before_primary
             } else {
                 &mut after_primary
             };
-            if capturing_picks {
-                emit_authored_layer_with_picks(
+            if capturing_drawn || capturing_picks {
+                emit_authored_layer_captured(
                     entry.slot,
                     layer,
                     &frame,
@@ -207,14 +218,15 @@ impl AuthoredElementsSnapshot {
                     theme,
                     request,
                     scope,
-                    facet_key,
+                    facet_cell,
                     operation,
                     pick_ref,
+                    capturing_picks,
                     target_ops,
                 )?;
             } else {
                 emit_authored_layer(
-                    layer, &frame, panel_clip, theme, request, scope, facet_key, operation,
+                    layer, &frame, panel_clip, theme, request, scope, facet_cell, operation,
                     target_ops,
                 )?;
             }
@@ -265,6 +277,202 @@ impl AuthoredElementsSnapshot {
             before_primary: Vec::new(),
             after_primary,
         })
+    }
+
+    /// Prepare a standalone [`crate::elements::ElementSnapshot`] (`Element`, `Layer`,
+    /// `Path2D`, `Polygon`, `MultiPolygon`, `Geometry2D`) directly for `Output::compose` (`01a`).
+    ///
+    /// - Reuses an explicit `projection_from` panel's frozen [`Projection`] (or the base's
+    ///   unique panel projection when the snapshot is a scientific declaration from
+    ///   `read_element` or carries `data`-bound columns/callbacks).
+    /// - Always executes callbacks (`Element::custom`) fresh under a new operation context.
+    /// - Respects explicit local `viewport = (vx, vy, vw, vh)` so scaling into a box
+    ///   scales proportionally (e.g. `(-2,-6,20,12)` -> `(24,12,100,60)` scales 5x).
+    /// - Bare unmarked geometry defaults to local top-down CSS pixels (`(0,0)->(20,0)`
+    ///   with 2px butt stroke gives `[0,20]x[-1,1]`; `20->40` is 20px long).
+    /// - Completely clipped / empty geometry produces [`crate::composition::FixedSource::Empty`]
+    ///   (zero ink, no `1x1` placeholder, never expands `expand_canvas`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles explicit viewport, projection_from reuse, self-contained layers, and bare local CSS geometry in one path"
+    )]
+    pub(crate) fn prepare_standalone_snapshot(
+        snapshot: crate::elements::ElementSnapshot,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
+        constraint: Option<crate::layout::RootRequest>,
+        parent_theme: Option<&crate::Theme>,
+    ) -> Result<crate::composition::FixedSource> {
+        use crate::composition::FixedSource;
+        let is_read_elem = match &snapshot {
+            crate::elements::ElementSnapshot::Element(el) => el.closed_env.is_some(),
+            crate::elements::ElementSnapshot::Layer(layer) => matches!(
+                &layer.declaration,
+                crate::elements::LayerDeclaration::Authored(al) if al.from_read_element
+            ),
+        };
+        let explicit_viewport: Option<crate::layout::Rect> = match &snapshot {
+            crate::elements::ElementSnapshot::Element(el) => el.viewport,
+            crate::elements::ElementSnapshot::Layer(layer) => match &layer.declaration {
+                crate::elements::LayerDeclaration::Authored(al) if al.elements.len() == 1 => {
+                    al.elements[0].viewport
+                }
+                _ => None,
+            },
+        };
+        let mut layer = snapshot.into_authored_layer()?;
+        if !layer.visible {
+            return Ok(FixedSource::Empty);
+        }
+        let has_data_bindings = layer.row_count().is_some()
+            || layer.has_custom_callback()
+            || layer
+                .transform
+                .as_ref()
+                .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
+            || layer.elements.iter().any(|e| {
+                e.transform
+                    .as_ref()
+                    .is_some_and(|t| t.uses_data_x() || t.uses_data_y())
+                    || matches!(e.kind, ElementKind::Markers { .. })
+            });
+
+        // Resolve requested source projection if explicitly specified or inherited from unique base panel.
+        let resolved_panel = if let Some(path) = projection_from {
+            let reg = base_registry.ok_or_else(|| {
+                Error::Data(
+                    "projection_from requires a native Output base with captured panel projections"
+                        .into(),
+                )
+            })?;
+            Some(reg.panel_projection(path)?)
+        } else if is_read_elem || (has_data_bindings && constraint.is_none()) {
+            if let Some(reg) = base_registry {
+                if let Some(unique) = reg.unique_panel() {
+                    Some(unique)
+                } else if is_read_elem && reg.panels().len() > 1 {
+                    return Err(Error::Data(
+                        "read_element declaration needs explicit projection_from on a multi-panel Output base".into(),
+                    ));
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // Case 1: Self-contained bound Layer placed into an explicit box without projection_from ->
+        // prepare as a borderless Drawing training its own domain inside the box.
+        if resolved_panel.is_none() && has_data_bindings && explicit_viewport.is_none() {
+            let mut drawing = crate::Drawing::new().add(crate::Layer::from_authored(layer))?;
+            if let Some(t) = parent_theme {
+                drawing = drawing.theme(t.clone());
+            }
+            let mut desc = drawing.into_description();
+            if let Some(req) = constraint {
+                desc.set_sizing_request(req);
+            }
+            let scene = crate::orchestrator::render_scene(
+                crate::orchestrator::root::RootSource::Plot(&desc),
+            )?;
+            return Ok(FixedSource::Frozen(crate::Output::new(scene)));
+        }
+
+        let resolved_theme = match parent_theme {
+            Some(t) => t.resolve()?,
+            None => crate::Theme::publication().resolve()?,
+        };
+        let text_service = crate::text::TextService::default();
+        let request = TextRequestContext::new(&resolved_theme, &text_service);
+        let scope = fit::FitScope::root();
+        let fresh_op = crate::font::canonical::OperationContext::new();
+        let mut ops = Vec::new();
+
+        if let Some(captured) = resolved_panel {
+            let frame = FrameContext::from_projection(
+                &captured.projection.0,
+                captured.root_size.0,
+                captured.root_size.1,
+            );
+            let panel_clip = captured.projection.0.panel_box();
+            emit_authored_layer(
+                &layer,
+                &frame,
+                panel_clip,
+                &resolved_theme,
+                &request,
+                &scope,
+                None,
+                Some(&fresh_op),
+                &mut ops,
+            )?;
+            let Some(bounds) =
+                crate::elements::drawn::compute_clipped_ink_bounds(&ops, &[], captured.root_size.1)
+            else {
+                return Ok(FixedSource::Empty);
+            };
+            let out = crate::elements::drawn::render_ops_to_output(
+                &ops,
+                (bounds.left(), bounds.top()),
+                (bounds.width(), bounds.height()),
+                captured.root_size.1,
+                None,
+            )?;
+            return Ok(FixedSource::Frozen(out));
+        }
+
+        // Case 2: Standalone local top-down CSS geometry (bare Path2D/Element/Group/viewport).
+        if layer.transform.is_none() {
+            layer.transform = Some(Transform2D::local());
+        }
+        let (frame_w, frame_h) = explicit_viewport.map_or((1024.0, 1024.0), |vp| {
+            (vp.width().max(1.0), vp.height().max(1.0))
+        });
+        let frame = FrameContext::local_only(frame_w, frame_h);
+        let panel_clip = PixelRect::new(0.0, frame_w, 0.0, frame_h);
+        // Disable Panel clip on bare local geometry unless author explicitly provided a path clip.
+        if matches!(layer.clip, DataClip::Panel) {
+            layer.clip = DataClip::Visible;
+        }
+        emit_authored_layer(
+            &layer,
+            &frame,
+            panel_clip,
+            &resolved_theme,
+            &request,
+            &scope,
+            None,
+            Some(&fresh_op),
+            &mut ops,
+        )?;
+        if let Some(vp) = explicit_viewport {
+            if vp.width() <= 0.0 || vp.height() <= 0.0 {
+                return Ok(FixedSource::Empty);
+            }
+            let out = crate::elements::drawn::render_ops_to_output(
+                &ops,
+                (vp.left(), vp.top()),
+                (vp.width(), vp.height()),
+                frame_h,
+                None,
+            )?;
+            return Ok(FixedSource::Frozen(out));
+        }
+        let Some(bounds) = crate::elements::drawn::compute_clipped_ink_bounds(&ops, &[], frame_h)
+        else {
+            return Ok(FixedSource::Empty);
+        };
+        let out = crate::elements::drawn::render_ops_to_output(
+            &ops,
+            (bounds.left(), bounds.top()),
+            (bounds.width(), bounds.height()),
+            frame_h,
+            None,
+        )?;
+        Ok(FixedSource::Frozen(out))
     }
 
     /// Replay authored layers ordered behind `LayerSlot::Primary`.
@@ -432,15 +640,17 @@ fn geometry_kind_for_element(el: &Element) -> Vec<crate::elements::GeometryKind>
         ElementKind::Polygon { .. } | ElementKind::Ribbon { .. } => vec![G::Polygon],
         ElementKind::Text { .. } => vec![G::Text],
         ElementKind::ImageAsset { .. } | ElementKind::PixelImage { .. } => vec![G::Image],
-        ElementKind::Group { .. } | ElementKind::Custom { .. } => Vec::new(),
+        ElementKind::Group { .. } | ElementKind::Custom { .. } | ElementKind::Frozen { .. } => {
+            Vec::new()
+        }
     }
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "records exact per-element picking shapes alongside canonical DrawOp emission"
+    reason = "records lightweight DrawnEntry fragments (and exact picking shapes when enabled) alongside canonical DrawOp emission"
 )]
-fn emit_authored_layer_with_picks(
+fn emit_authored_layer_captured(
     slot: usize,
     layer: &AuthoredLayer,
     frame: &FrameContext<'_>,
@@ -449,9 +659,10 @@ fn emit_authored_layer_with_picks(
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
-    facet_key: Option<&RawKey>,
+    facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
     pick_ref: Option<PickRefContext<'_>>,
+    capturing_picks: bool,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     let mut base_tf = layer.transform.clone().unwrap_or_else(|| {
@@ -467,18 +678,27 @@ fn emit_authored_layer_with_picks(
     if let Some(ay) = &layer.y_axis {
         base_tf = base_tf.y_axis(ay.clone());
     }
+    let layer_start = ops.len();
     let clip_start = ops.len();
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
+    let ancestor_clip_ops: Vec<DrawOp> = ops[clip_start..].to_vec();
+    let ancestor_clip_rects: Vec<crate::layout::Rect> = ancestor_clip_ops
+        .iter()
+        .filter_map(|op| crate::elements::drawn::clip_op_rect(op, root_h))
+        .collect();
     let mut inherited_clips = Vec::new();
-    for op in &ops[clip_start..] {
-        if let Some(c) = clip_from_op(op, root_h) {
-            inherited_clips.push(c);
+    if capturing_picks {
+        for op in &ancestor_clip_ops {
+            if let Some(c) = clip_from_op(op, root_h) {
+                inherited_clips.push(c);
+            }
         }
     }
-    let row_mask = build_split_mask(layer, facet_key);
+    let row_mask = build_split_mask(layer, facet_cell);
     let mut custom_ordinal = 0_usize;
+    let mut drawn_entries = Vec::new();
     for element in &layer.elements {
-        emit_element_capturing_picks(
+        emit_element_captured(
             slot,
             &layer.id,
             element,
@@ -486,21 +706,52 @@ fn emit_authored_layer_with_picks(
             row_mask.as_deref(),
             &base_tf,
             &inherited_clips,
+            &ancestor_clip_ops,
+            &ancestor_clip_rects,
             frame,
             panel_clip,
             root_h,
             theme,
             request,
             scope,
-            facet_key,
+            facet_cell,
             operation,
             pick_ref,
+            capturing_picks,
             &mut custom_ordinal,
+            &mut drawn_entries,
             ops,
         )?;
     }
     if clipped {
         ops.push(DrawOp::EndClip);
+    }
+    if let (Some(op), Some((root_id, placement_id, decl_panel, panel_path))) = (operation, pick_ref)
+    {
+        let layer_ops = ops[layer_start..].to_vec();
+        let layer_ink = crate::elements::drawn::compute_clipped_ink_bounds(&layer_ops, &[], root_h);
+        let layer_ref = crate::elements::ElementRef::layer(
+            root_id,
+            placement_id,
+            &layer.id,
+            crate::elements::LayerSlot::Added(slot),
+            panel_path,
+            decl_panel,
+        );
+        if let Ok(mut guard) = op.drawn_collector.lock() {
+            guard.push(crate::elements::drawn::DrawnEntry {
+                reference: layer_ref,
+                name: layer.name.as_deref().map(std::sync::Arc::from),
+                panel: panel_path.clone(),
+                ops: layer_ops,
+                ink_bounds: layer_ink,
+                source_root_height: root_h,
+                blocked_by_group: None,
+            });
+            for entry in drawn_entries {
+                guard.push(entry);
+            }
+        }
     }
     Ok(())
 }
@@ -508,9 +759,9 @@ fn emit_authored_layer_with_picks(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "recursively tracks group clips, per-row point source_rows, and deduplicated PathEffect passes"
+    reason = "recursively tracks group clips, isolated blended siblings, per-row point picks, and drawn captures"
 )]
-fn emit_element_capturing_picks(
+fn emit_element_captured(
     slot: usize,
     parent_id: &crate::data::InstanceId,
     el: &Element,
@@ -518,16 +769,20 @@ fn emit_element_capturing_picks(
     row_mask: Option<&[bool]>,
     inherited_tf: &Transform2D,
     inherited_clips: &[crate::elements::picking::PickClip],
+    ancestor_clip_ops: &[DrawOp],
+    ancestor_clip_rects: &[crate::layout::Rect],
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     root_h: f64,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
-    facet_key: Option<&RawKey>,
+    facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
     pick_ref: Option<PickRefContext<'_>>,
+    capturing_picks: bool,
     custom_ordinal: &mut usize,
+    drawn_entries: &mut Vec<crate::elements::drawn::DrawnEntry>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
     if el.visible == Some(false) {
@@ -535,6 +790,7 @@ fn emit_element_capturing_picks(
     }
     let invisible_opacity = el.opacity.is_some_and(|o| o <= 0.0);
     if let ElementKind::Group { children } = &el.kind {
+        let group_start = ops.len();
         let opacity = el.opacity.unwrap_or(1.0);
         let blend = el.blend.unwrap_or(BlendMode::Normal);
         let isolation = el.isolation.unwrap_or(Isolation::Auto);
@@ -553,19 +809,45 @@ fn emit_element_capturing_picks(
                 eff_tf = eff_tf.after(Affine2D::translate(dx, dy)?);
             }
         }
+        let child_frame = if let Some((pt, at_tf)) = &el.at {
+            if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
+                let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
+                frame.with_local_origin((ax + ox, ay + oy))
+            } else {
+                *frame
+            }
+        } else {
+            *frame
+        };
         let mut next_clips = inherited_clips.to_vec();
+        let mut next_clip_ops = ancestor_clip_ops.to_vec();
+        let mut next_clip_rects = ancestor_clip_rects.to_vec();
         let clip_start = ops.len();
         let local_clipped = match &el.clip {
-            Some(c) => push_clip(c, &eff_tf, frame, panel_clip, ops),
+            Some(c) => push_clip(c, &eff_tf, &child_frame, panel_clip, ops),
             None => false,
         };
         for op in &ops[clip_start..] {
-            if let Some(c) = clip_from_op(op, root_h) {
-                next_clips.push(c);
+            next_clip_ops.push(op.clone());
+            if let Some(r) = crate::elements::drawn::clip_op_rect(op, root_h) {
+                next_clip_rects.push(r);
+            }
+            if capturing_picks {
+                if let Some(c) = clip_from_op(op, root_h) {
+                    next_clips.push(c);
+                }
             }
         }
+        let mut child_drawn: Vec<crate::elements::drawn::DrawnEntry> = Vec::new();
+        let mut child_spans: Vec<(
+            std::ops::Range<usize>,
+            Option<crate::layout::Rect>,
+            BlendMode,
+        )> = Vec::with_capacity(children.len());
         for child in children {
-            emit_element_capturing_picks(
+            let span_start = child_drawn.len();
+            let op_start = ops.len();
+            emit_element_captured(
                 slot,
                 &el.id,
                 child,
@@ -573,18 +855,30 @@ fn emit_element_capturing_picks(
                 row_mask,
                 &eff_tf,
                 &next_clips,
-                frame,
+                &next_clip_ops,
+                &next_clip_rects,
+                &child_frame,
                 panel_clip,
                 root_h,
                 theme,
                 request,
                 scope,
-                facet_key,
+                facet_cell,
                 operation,
                 if invisible_opacity { None } else { pick_ref },
+                capturing_picks,
                 custom_ordinal,
+                &mut child_drawn,
                 ops,
             )?;
+            let span_end = child_drawn.len();
+            let child_ink = crate::elements::drawn::compute_clipped_ink_bounds(
+                &ops[op_start..],
+                &next_clip_rects,
+                root_h,
+            );
+            let child_blend = child.blend.unwrap_or(BlendMode::Normal);
+            child_spans.push((span_start..span_end, child_ink, child_blend));
         }
         if local_clipped {
             ops.push(DrawOp::EndClip);
@@ -592,11 +886,99 @@ fn emit_element_capturing_picks(
         if need_group {
             ops.push(DrawOp::EndGroup);
         }
+        if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+            let group_ref = crate::elements::ElementRef::child(
+                root_id,
+                placement_id,
+                parent_id,
+                &el.id,
+                crate::elements::LayerSlot::Added(slot),
+                el.role(),
+                None,
+                panel_path,
+                decl_panel,
+                Some(layer.id.clone()),
+            );
+            let group_name: Option<std::sync::Arc<str>> =
+                el.name.as_deref().map(std::sync::Arc::from);
+            let is_isolated_group = opacity < 1.0 || isolation == Isolation::Isolate;
+            if is_isolated_group && child_spans.len() >= 2 {
+                for i in 0..child_spans.len() {
+                    let mut jointly_coupled = false;
+                    for j in 0..child_spans.len() {
+                        if i == j {
+                            continue;
+                        }
+                        if crate::elements::drawn::rects_overlap(child_spans[i].1, child_spans[j].1)
+                            && (opacity < 1.0
+                                || child_spans[i].2 != BlendMode::Normal
+                                || child_spans[j].2 != BlendMode::Normal)
+                        {
+                            jointly_coupled = true;
+                            break;
+                        }
+                    }
+                    if jointly_coupled {
+                        for entry in &mut child_drawn[child_spans[i].0.clone()] {
+                            if entry.blocked_by_group.is_none() {
+                                entry.blocked_by_group =
+                                    Some((group_ref.clone(), group_name.clone()));
+                            }
+                        }
+                    } else if opacity < 1.0 {
+                        for entry in &mut child_drawn[child_spans[i].0.clone()] {
+                            let mut wrapped = Vec::with_capacity(entry.ops.len() + 2);
+                            wrapped.push(DrawOp::BeginGroup {
+                                opacity,
+                                blend: BlendMode::Normal,
+                                isolation: Isolation::Auto,
+                            });
+                            wrapped.extend(entry.ops.iter().cloned());
+                            wrapped.push(DrawOp::EndGroup);
+                            entry.ops = wrapped;
+                        }
+                    }
+                }
+            } else if opacity < 1.0 {
+                for entry in &mut child_drawn {
+                    let mut wrapped = Vec::with_capacity(entry.ops.len() + 2);
+                    wrapped.push(DrawOp::BeginGroup {
+                        opacity,
+                        blend: BlendMode::Normal,
+                        isolation: Isolation::Auto,
+                    });
+                    wrapped.extend(entry.ops.iter().cloned());
+                    wrapped.push(DrawOp::EndGroup);
+                    entry.ops = wrapped;
+                }
+            }
+            let group_ops =
+                crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &ops[group_start..]);
+            let group_ink = if invisible_opacity {
+                None
+            } else {
+                crate::elements::drawn::compute_clipped_ink_bounds(
+                    &ops[group_start..],
+                    ancestor_clip_rects,
+                    root_h,
+                )
+            };
+            drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                reference: group_ref,
+                name: group_name,
+                panel: panel_path.clone(),
+                ops: group_ops,
+                ink_bounds: group_ink,
+                source_root_height: root_h,
+                blocked_by_group: None,
+            });
+            drawn_entries.extend(child_drawn);
+        }
         return Ok(());
     }
 
     // Per-row point picking when the authored layer binds `source_rows` on a point template.
-    if matches!(&el.kind, ElementKind::Point { x: None, y: None }) {
+    if capturing_picks && matches!(&el.kind, ElementKind::Point { x: None, y: None }) {
         if let (Some(sr), Some(op), Some((root_id, placement_id, decl_panel, panel_path))) =
             (&layer.source_rows, operation, pick_ref)
         {
@@ -611,26 +993,45 @@ fn emit_element_capturing_picks(
                 theme,
                 request,
                 scope,
-                facet_key,
+                facet_cell,
                 operation,
                 custom_ordinal,
                 false,
                 ops,
             )?;
+            let decl_ref = crate::elements::ElementRef::child(
+                root_id,
+                placement_id,
+                parent_id,
+                &el.id,
+                crate::elements::LayerSlot::Added(slot),
+                el.role(),
+                None,
+                panel_path,
+                decl_panel,
+                Some(layer.id.clone()),
+            );
+            let el_ops = crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &ops[start..]);
+            let el_ink = if invisible_opacity {
+                None
+            } else {
+                crate::elements::drawn::compute_clipped_ink_bounds(
+                    &ops[start..],
+                    ancestor_clip_rects,
+                    root_h,
+                )
+            };
+            drawn_entries.push(crate::elements::drawn::DrawnEntry {
+                reference: decl_ref.clone(),
+                name: el.name.as_deref().map(std::sync::Arc::from),
+                panel: panel_path.clone(),
+                ops: el_ops,
+                ink_bounds: el_ink,
+                source_root_height: root_h,
+                blocked_by_group: None,
+            });
             if !invisible_opacity {
                 let row_count = layer.row_count().unwrap_or(0);
-                let decl_ref = crate::elements::ElementRef::child(
-                    root_id,
-                    placement_id,
-                    parent_id,
-                    &el.id,
-                    crate::elements::LayerSlot::Added(slot),
-                    el.role(),
-                    None,
-                    panel_path,
-                    decl_panel,
-                    Some(layer.id.clone()),
-                );
                 let mut entries = Vec::new();
                 for row_idx in 0..row_count {
                     if row_mask.is_some_and(|m| !m.get(row_idx).copied().unwrap_or(false)) {
@@ -650,7 +1051,7 @@ fn emit_element_capturing_picks(
                         theme,
                         request,
                         scope,
-                        facet_key,
+                        facet_cell,
                         operation,
                         &mut dummy_ord,
                         false,
@@ -709,7 +1110,6 @@ fn emit_element_capturing_picks(
                     }
                 }
             }
-            let _ = start;
             return Ok(());
         }
     }
@@ -725,51 +1125,70 @@ fn emit_element_capturing_picks(
         theme,
         request,
         scope,
-        facet_key,
+        facet_cell,
         operation,
         custom_ordinal,
         false,
         ops,
     )?;
-    if invisible_opacity {
-        return Ok(());
-    }
-    if let (Some(op), Some((root_id, placement_id, decl_panel, panel_path))) = (operation, pick_ref)
-    {
-        let hit_shapes = extract_hit_shapes(&ops[start..], inherited_clips, root_h);
-        if !hit_shapes.is_empty() {
-            let (ink_bounds, visible_bounds) = aggregate_pick_bounds(&hit_shapes);
-            let decl_ref = crate::elements::ElementRef::child(
-                root_id,
-                placement_id,
-                parent_id,
-                &el.id,
-                crate::elements::LayerSlot::Added(slot),
-                el.role(),
-                None,
-                panel_path,
-                decl_panel,
-                Some(layer.id.clone()),
-            );
-            let picked = crate::elements::PickedElement {
-                frame_id: crate::elements::FrameId::new(),
-                panel: panel_path.clone(),
-                layer_slot: Some(crate::elements::LayerSlot::Added(slot)),
-                role: el.role(),
-                geometry_kinds: geometry_kind_for_element(el),
-                declaration: Some(decl_ref.clone()),
-                reference: Some(decl_ref),
-                member_key: None,
-                source_rows: layer.source_rows.clone(),
-                data_position: None,
-                draw_order: 0,
-                ink_bounds,
-                visible_bounds,
-                parts: Vec::new(),
-            };
-            if let Some(pick_arc) = &op.pick_collector {
-                if let Ok(mut guard) = pick_arc.lock() {
-                    guard.push_authored(panel_path, picked, hit_shapes);
+    if let Some((root_id, placement_id, decl_panel, panel_path)) = pick_ref {
+        let decl_ref = crate::elements::ElementRef::child(
+            root_id,
+            placement_id,
+            parent_id,
+            &el.id,
+            crate::elements::LayerSlot::Added(slot),
+            el.role(),
+            None,
+            panel_path,
+            decl_panel,
+            Some(layer.id.clone()),
+        );
+        let el_ops = crate::elements::drawn::wrap_with_clips(ancestor_clip_ops, &ops[start..]);
+        let el_ink = if invisible_opacity {
+            None
+        } else {
+            crate::elements::drawn::compute_clipped_ink_bounds(
+                &ops[start..],
+                ancestor_clip_rects,
+                root_h,
+            )
+        };
+        drawn_entries.push(crate::elements::drawn::DrawnEntry {
+            reference: decl_ref.clone(),
+            name: el.name.as_deref().map(std::sync::Arc::from),
+            panel: panel_path.clone(),
+            ops: el_ops,
+            ink_bounds: el_ink,
+            source_root_height: root_h,
+            blocked_by_group: None,
+        });
+        if capturing_picks && !invisible_opacity {
+            if let Some(op) = operation {
+                let hit_shapes = extract_hit_shapes(&ops[start..], inherited_clips, root_h);
+                if !hit_shapes.is_empty() {
+                    let (ink_bounds, visible_bounds) = aggregate_pick_bounds(&hit_shapes);
+                    let picked = crate::elements::PickedElement {
+                        frame_id: crate::elements::FrameId::new(),
+                        panel: panel_path.clone(),
+                        layer_slot: Some(crate::elements::LayerSlot::Added(slot)),
+                        role: el.role(),
+                        geometry_kinds: geometry_kind_for_element(el),
+                        declaration: Some(decl_ref.clone()),
+                        reference: Some(decl_ref),
+                        member_key: None,
+                        source_rows: layer.source_rows.clone(),
+                        data_position: None,
+                        draw_order: 0,
+                        ink_bounds,
+                        visible_bounds,
+                        parts: Vec::new(),
+                    };
+                    if let Some(pick_arc) = &op.pick_collector {
+                        if let Ok(mut guard) = pick_arc.lock() {
+                            guard.push_authored(panel_path, picked, hit_shapes);
+                        }
+                    }
                 }
             }
         }
@@ -984,7 +1403,7 @@ fn emit_authored_layer(
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
-    facet_key: Option<&RawKey>,
+    facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
     ops: &mut Vec<DrawOp>,
 ) -> Result<()> {
@@ -1002,7 +1421,7 @@ fn emit_authored_layer(
         base_tf = base_tf.y_axis(ay.clone());
     }
     let clipped = push_clip(&layer.clip, &base_tf, frame, panel_clip, ops);
-    let row_mask = build_split_mask(layer, facet_key);
+    let row_mask = build_split_mask(layer, facet_cell);
     let mut custom_ordinal = 0_usize;
     for element in &layer.elements {
         emit_element(
@@ -1015,7 +1434,7 @@ fn emit_authored_layer(
             theme,
             request,
             scope,
-            facet_key,
+            facet_cell,
             operation,
             &mut custom_ordinal,
             false,
@@ -1028,12 +1447,27 @@ fn emit_authored_layer(
     Ok(())
 }
 
-fn build_split_mask(layer: &AuthoredLayer, facet_key: Option<&RawKey>) -> Option<Vec<bool>> {
+fn build_split_mask(
+    layer: &AuthoredLayer,
+    facet_cell: Option<&crate::layout::FacetCell>,
+) -> Option<Vec<bool>> {
+    let active = facet_cell?;
+    if let (Some(row_col), Some(col_col)) = (&layer.split, &layer.split_col) {
+        let (rk, ck) = active.get_grid()?;
+        let rkv = row_col.key_values();
+        let ckv = col_col.key_values();
+        let mask = (0..rkv.len().min(ckv.len()))
+            .map(|i| {
+                rkv.key_at(i).is_some_and(|r| r == *rk) && ckv.key_at(i).is_some_and(|c| c == *ck)
+            })
+            .collect();
+        return Some(mask);
+    }
     let split = layer.split.as_ref()?;
-    let active = facet_key?;
+    let active_single = active.get_single()?;
     let kv = split.key_values();
     let mask = (0..kv.len())
-        .map(|i| kv.key_at(i).is_some_and(|k| k == *active))
+        .map(|i| kv.key_at(i).is_some_and(|k| k == *active_single))
         .collect();
     Some(mask)
 }
@@ -1061,7 +1495,7 @@ fn emit_element(
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
-    facet_key: Option<&RawKey>,
+    facet_cell: Option<&crate::layout::FacetCell>,
     operation: Option<&crate::font::canonical::OperationContext>,
     custom_ordinal: &mut usize,
     in_local_symbol: bool,
@@ -1615,7 +2049,7 @@ fn emit_element(
                     theme,
                     request,
                     scope,
-                    facet_key,
+                    facet_cell,
                     operation,
                     custom_ordinal,
                     child_in_local,
@@ -1646,7 +2080,7 @@ fn emit_element(
                     theme,
                     request,
                     scope,
-                    facet_key,
+                    facet_cell,
                     operation,
                     custom_ordinal,
                     true,
@@ -1661,7 +2095,16 @@ fn emit_element(
             if let Some(layer) = layer {
                 let ord = *custom_ordinal;
                 *custom_ordinal += 1;
-                let cache_key = (layer.id.clone(), ord, facet_key.cloned());
+                let facet_cache_key = facet_cell.map(|c| {
+                    if let Some(s) = c.get_single() {
+                        s.clone()
+                    } else if let Some((r, col)) = c.get_grid() {
+                        RawKey::Tuple(vec![r.clone(), col.clone()])
+                    } else {
+                        RawKey::from("")
+                    }
+                });
+                let cache_key = (layer.id.clone(), ord, facet_cache_key);
                 let cached = operation.and_then(|op| {
                     op.custom_elements
                         .lock()
@@ -1702,12 +2145,76 @@ fn emit_element(
                         theme,
                         request,
                         scope,
-                        facet_key,
+                        facet_cell,
                         operation,
                         custom_ordinal,
                         in_local_symbol,
                         ops,
                     )?;
+                }
+            }
+        }
+        ElementKind::Frozen { fragment } => {
+            if !fragment.is_empty() {
+                let (dx, dy) = if let Some((pt, at_tf)) = &el.at {
+                    if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
+                        let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
+                        let (fx, fy) = fragment.origin();
+                        (ax + ox - fx, ay + oy - fy)
+                    } else {
+                        (0.0, 0.0)
+                    }
+                } else {
+                    el.offset.unwrap_or((0.0, 0.0))
+                };
+                let y_shift = frame.figure_height - fragment.source_root_height;
+                for fop in fragment.ops.iter() {
+                    match fop {
+                        DrawOp::BeginRectClip(r) => {
+                            ops.push(DrawOp::BeginRectClip(PixelRect::new(
+                                r.x0 + dx,
+                                r.x1 + dx,
+                                r.y0 + y_shift - dy,
+                                r.y1 + y_shift - dy,
+                            )));
+                        }
+                        DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                            let shifted = if dx == 0.0 && dy == 0.0 {
+                                svg_d.clone()
+                            } else {
+                                Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
+                                    || svg_d.clone(),
+                                    |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
+                                )
+                            };
+                            ops.push(DrawOp::BeginPathClip {
+                                svg_d: shifted,
+                                fill_rule: *fill_rule,
+                            });
+                        }
+                        DrawOp::Path(vp) => {
+                            let mut next = vp.clone();
+                            if dx != 0.0 || dy != 0.0 {
+                                if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) {
+                                    next.svg_d = p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                                }
+                            }
+                            ops.push(DrawOp::Path(next));
+                        }
+                        DrawOp::Image(img) => {
+                            let mut next = img.clone();
+                            next.x += dx;
+                            next.y += dy;
+                            ops.push(DrawOp::Image(next));
+                        }
+                        DrawOp::Text(placed) => {
+                            let mut next = placed.clone();
+                            next.placement.position.x += dx;
+                            next.placement.position.y += y_shift - dy;
+                            ops.push(DrawOp::Text(next));
+                        }
+                        other => ops.push(other.clone()),
+                    }
                 }
             }
         }

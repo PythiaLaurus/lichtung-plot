@@ -981,6 +981,124 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self)
     }
 
+    /// Attach a native [`crate::Element`], [`crate::Layer`], geometry primitive, or frozen
+    /// [`crate::elements::DrawnElement`] with full [`crate::elements::Overlay`] targeting,
+    /// splitting, axis assignment, ordering, domain, key, clip, and name options (`B04` / `01a`).
+    pub fn add_with(
+        mut self,
+        content: impl Into<crate::elements::ElementSnapshot>,
+        options: crate::elements::Overlay,
+    ) -> crate::Result<Self> {
+        let layer = content.into().into_authored_layer()?.with_fresh_identity();
+        self.description
+            .apply_overlay_and_push(layer, options, None, None)?;
+        Ok(self)
+    }
+
+    /// Overlay another exact scientific plot onto this plot using default targeting (`B04`).
+    pub fn overlay<L: crate::kind::ExactFamily>(self, other: Plot<L>) -> crate::Result<Self> {
+        self.overlay_with(other, crate::elements::Overlay::default())
+    }
+
+    /// Overlay another exact scientific plot with explicit [`crate::elements::Overlay`]
+    /// facet/target/split/source_view/axis/order/domain/key/clip/name options (`B04` / `B08`).
+    ///
+    /// Assigning a missing secondary axis side automatically creates an independent
+    /// secondary axis inheriting the overlaid plot's axis title. Assigning an existing
+    /// *converted* secondary axis fails atomically without modifying `self`.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "DF16 public consuming Plot::overlay_with signature takes Plot<L> by value"
+    )]
+    pub fn overlay_with<L: crate::kind::ExactFamily>(
+        mut self,
+        other: Plot<L>,
+        options: crate::elements::Overlay,
+    ) -> crate::Result<Self> {
+        let ordinal = self.description.added_layers_spec().len();
+        let other_desc = other.description();
+        let layer = crate::elements::overlay::plot_to_authored_layer(
+            other_desc,
+            options.source_view.as_ref(),
+            ordinal,
+        )?;
+        let inherited_x = other_desc.x_label_provided().map(str::to_owned);
+        let inherited_y = other_desc.y_label_provided().map(str::to_owned);
+        self.description.apply_overlay_and_push(
+            layer,
+            options,
+            inherited_x.as_deref(),
+            inherited_y.as_deref(),
+        )?;
+        Ok(self)
+    }
+
+    /// Configure local axis overrides on selected facet panel(s) (`B04` / `B08`).
+    ///
+    /// Literal `ViewTarget::facet("all")` targets an actual facet key named `"all"` and
+    /// fails with `UnknownKey` when absent; use `ViewTarget::each()` to target every panel.
+    pub fn axis_in(
+        mut self,
+        target: crate::elements::ViewTarget,
+        axis: crate::coordinates::AxisRef,
+        edit: crate::coordinates::AxisOptions,
+    ) -> crate::Result<Self> {
+        crate::elements::overlay::validate_view_target_against_host(
+            self.description.facet_spec(),
+            &target,
+            "axis_in",
+        )?;
+        if let Some((lo, hi)) = edit.window {
+            if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+                return Err(crate::Error::Data(
+                    format!("axis_in window requires finite lo < hi; got ({lo}, {hi})").into(),
+                ));
+            }
+        }
+        if let crate::coordinates::AxisRef::Secondary { side, index } = &axis {
+            let exists = self
+                .description
+                .secondary_axes_spec()
+                .iter()
+                .filter(|s| s.side() == *side)
+                .nth(*index)
+                .is_some();
+            if !exists {
+                return Err(crate::Error::Data(
+                    format!("axis_in references undeclared secondary axis {side:?}[{index}]")
+                        .into(),
+                ));
+            }
+        }
+        self.description
+            .payload_mut()
+            .local_axis_overrides
+            .push((target, axis, edit));
+        Ok(self)
+    }
+
+    /// Inspect a declared secondary axis with any local [`Self::axis_in`] overrides resolved
+    /// for `panel` (`B08`).
+    pub fn get_secondary_axis_in(
+        &self,
+        panel: &crate::layout::PanelPath,
+        axis: &crate::coordinates::AxisRef,
+    ) -> crate::Result<crate::coordinates::SecondaryAxis> {
+        let base = self
+            .get_secondary_axis(axis)
+            .ok_or_else(|| {
+                crate::Error::Data(format!("undeclared secondary axis {axis:?}").into())
+            })?
+            .clone();
+        let mut opts = base.get_options().clone();
+        for (target, ov_axis, edit) in self.description.local_axis_overrides_spec() {
+            if ov_axis == axis && target.matches_panel(None, panel) {
+                merge_axis_options(&mut opts, edit);
+            }
+        }
+        base.options(opts)
+    }
+
     /// Override the primary marker shape (including custom [`crate::style::PointShape::path`], `03`).
     #[must_use]
     pub fn point_shape(mut self, shape: crate::style::PointShape) -> Self {
@@ -1028,5 +1146,41 @@ impl<K: crate::kind::Marker> Plot<K> {
     #[must_use]
     pub fn get_primary_path_effects(&self) -> &[crate::style::PathEffect] {
         self.description.primary_path_effects_spec()
+    }
+}
+
+pub(crate) fn merge_axis_options(
+    dst: &mut crate::coordinates::AxisOptions,
+    src: &crate::coordinates::AxisOptions,
+) {
+    if src.label.is_some() {
+        dst.label.clone_from(&src.label);
+    }
+    if src.window.is_some() {
+        dst.window = src.window;
+    }
+    if src.scale != crate::coordinates::AxisScale::Linear {
+        dst.scale = src.scale.clone();
+    }
+    if src.reversed {
+        dst.reversed = true;
+    }
+    if !src.breaks.is_empty() {
+        dst.breaks.clone_from(&src.breaks);
+    }
+    if src.exact_ticks.is_some() {
+        dst.exact_ticks.clone_from(&src.exact_ticks);
+    }
+    if src.format.is_some() {
+        dst.format.clone_from(&src.format);
+    }
+    if src.minor_ticks != crate::coordinates::MinorTicks::none() {
+        dst.minor_ticks = src.minor_ticks.clone();
+    }
+    if !src.visible {
+        dst.visible = false;
+    }
+    if src.result_unit.is_some() {
+        dst.result_unit.clone_from(&src.result_unit);
     }
 }

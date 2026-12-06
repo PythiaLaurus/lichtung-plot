@@ -115,6 +115,8 @@ impl ImageRendering {
 pub(crate) enum FixedSource {
     Image(ImageAsset),
     Frozen(Output),
+    /// Known-empty native content (zero ink, zero canvas expansion, no `1×1` placeholder).
+    Empty,
 }
 
 impl FixedSource {
@@ -122,11 +124,19 @@ impl FixedSource {
         match self {
             Self::Image(asset) => asset.intrinsics(),
             Self::Frozen(output) => Intrinsics::sized(output.width(), output.height()),
+            Self::Empty => Intrinsics {
+                size: [None, None],
+                ratio: None,
+            },
         }
     }
 
     pub(super) fn is_frozen(&self) -> bool {
-        matches!(self, Self::Frozen(_))
+        matches!(self, Self::Frozen(_) | Self::Empty)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
     }
 }
 
@@ -247,6 +257,21 @@ impl From<Output> for PanelImage {
 impl From<&Output> for PanelImage {
     fn from(output: &Output) -> Self {
         Self::from(output.clone())
+    }
+}
+
+impl From<crate::elements::DrawnElement> for PanelImage {
+    fn from(piece: crate::elements::DrawnElement) -> Self {
+        match piece.to_output() {
+            Ok(Some(output)) => Self::from_source(PanelSource::Ready(FixedSource::Frozen(output))),
+            _ => Self::from_source(PanelSource::Ready(FixedSource::Empty)),
+        }
+    }
+}
+
+impl From<&crate::elements::DrawnElement> for PanelImage {
+    fn from(piece: &crate::elements::DrawnElement) -> Self {
+        Self::from(piece.clone())
     }
 }
 
@@ -416,6 +441,9 @@ impl FixedPanel {
         if let Some(frame) = self.frame {
             return Ok(frame.0);
         }
+        if self.source.is_empty() {
+            return Ok(self.minimum().0);
+        }
         let intrinsic = self.source.intrinsics();
         if let Some(width) = intrinsic
             .complete()
@@ -436,6 +464,9 @@ impl FixedPanel {
     pub(crate) fn preferred_height(&self, width: f64) -> Result<f64> {
         if let Some(frame) = self.frame {
             return Ok(frame.1);
+        }
+        if self.source.is_empty() {
+            return Ok(self.minimum().1);
         }
         let intrinsic = self.source.intrinsics();
         intrinsic
@@ -526,6 +557,22 @@ pub(crate) struct PlacedContent {
 }
 
 impl PlacedContent {
+    pub(crate) fn empty_at(point: (f64, f64)) -> Result<Self> {
+        let zero = Rect::new(point.0, point.1, 0.0, 0.0)?;
+        Ok(Self {
+            source: FixedSource::Empty,
+            frame: zero,
+            object: zero,
+            viewport: (0.0, 0.0),
+            rendering: ImageRendering::Auto,
+            view: Arc::new(OnceLock::new()),
+        })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.source.is_empty()
+    }
+
     pub(crate) fn at(
         source: FixedSource,
         point: (f64, f64),
@@ -533,6 +580,9 @@ impl PlacedContent {
         anchor: Anchor,
         rendering: ImageRendering,
     ) -> Result<Self> {
+        if source.is_empty() {
+            return Self::empty_at(point);
+        }
         let intrinsic = source.intrinsics();
         let missing = || {
             Error::Data("fixed content needs enough dimensions to determine its source viewport; specify a size or use a box".into())
@@ -574,6 +624,9 @@ impl PlacedContent {
     }
 
     pub(crate) fn exact_ink(&self, clip: Rect) -> Result<InkExtent> {
+        if self.source.is_empty() {
+            return Ok(InkExtent::Empty);
+        }
         let Some(clip) = self
             .frame
             .intersection(clip)
@@ -582,6 +635,7 @@ impl PlacedContent {
             return Ok(InkExtent::Empty);
         };
         match &self.source {
+            FixedSource::Empty => Ok(InkExtent::Empty),
             FixedSource::Image(asset) => asset.exact_ink(
                 self.viewport,
                 self.object,
@@ -603,6 +657,17 @@ impl PlacedContent {
         position: ObjectPosition,
         rendering: ImageRendering,
     ) -> Result<Self> {
+        if source.is_empty() {
+            let zero = Rect::new(frame.left(), frame.top(), 0.0, 0.0)?;
+            return Ok(Self {
+                source: FixedSource::Empty,
+                frame,
+                object: zero,
+                viewport: (0.0, 0.0),
+                rendering,
+                view: Arc::new(OnceLock::new()),
+            });
+        }
         let frame_size = (frame.width(), frame.height());
         positive_size(frame_size)?;
         let (viewport, size) = object_sizes(source.intrinsics(), frame_size, fit)?;
@@ -625,7 +690,7 @@ impl PlacedContent {
     pub(crate) fn native_output(&self) -> Option<&Output> {
         match &self.source {
             FixedSource::Frozen(output) => Some(output),
-            FixedSource::Image(_) => None,
+            FixedSource::Image(_) | FixedSource::Empty => None,
         }
     }
 
@@ -673,6 +738,9 @@ impl PlacedContent {
     }
 
     pub(crate) fn ink(&self) -> InkExtent {
+        if self.source.is_empty() {
+            return InkExtent::Empty;
+        }
         if let FixedSource::Image(asset) = &self.source {
             if asset.known_empty() {
                 return InkExtent::Empty;

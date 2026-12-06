@@ -185,13 +185,27 @@ impl StepBlueprint {
     }
 
     pub(crate) fn placements(self, resolver: &mut Resolver<'_>) -> Result<Vec<Placement>> {
+        self.placements_with_drawn(resolver, &std::collections::HashMap::new())
+    }
+
+    pub(crate) fn placements_with_drawn(
+        self,
+        resolver: &mut Resolver<'_>,
+        frozen_sources: &std::collections::HashMap<String, crate::Output>,
+    ) -> Result<Vec<Placement>> {
         self.items
             .into_iter()
             .map(|item| {
                 operation::check()?;
-                item.build(resolver)
+                item.build_with_drawn(resolver, frozen_sources)
             })
             .collect()
+    }
+
+    pub(crate) fn drawn_dependencies(&self) -> impl Iterator<Item = &str> {
+        self.items
+            .iter()
+            .filter_map(SupplyPlacement::drawn_dependency)
     }
 
     pub(crate) fn check(self, resolver: &mut Resolver<'_>) -> Result<()> {
@@ -202,22 +216,264 @@ impl StepBlueprint {
     }
 }
 
-pub(crate) fn build_plan(
+/// One named node under top-level `[sources.<id>]` in a `36a` DAG recipe.
+pub(crate) enum SourceNodeBlueprint {
+    Content(Box<SupplyContent>),
+    Composite {
+        base: Box<SupplyContent>,
+        placements: Vec<SupplyPlacement>,
+        expand_canvas: bool,
+    },
+}
+
+/// Directed acyclic graph of named source scenes for `36a` `drawn = { source, selector }` steps.
+#[derive(Default)]
+pub(crate) struct SourceGraphBlueprint {
+    nodes: Vec<(String, SourceNodeBlueprint)>,
+}
+
+impl SourceGraphBlueprint {
+    pub(crate) fn read(
+        fields: &dyn TableLike,
+        fallback: Option<&str>,
+        requirements: &mut Vec<BindingRequirement>,
+    ) -> Result<Self> {
+        let Some(item) = fields.get("sources") else {
+            return Ok(Self::default());
+        };
+        let map = item.as_table_like().ok_or_else(|| {
+            invalid("sources must be a table mapping source names to declarations")
+        })?;
+        let mut nodes = Vec::new();
+        for (name, node_item) in map.iter() {
+            if name.is_empty() {
+                return Err(invalid("sources keys must be nonempty"));
+            }
+            let node_path = format!("sources.{name}");
+            let tbl = node_item
+                .as_table_like()
+                .ok_or_else(|| invalid(format!("{node_path}: source node must be a table")))?;
+            let node = if let Some(base_item) = tbl.get("base") {
+                let _ = table(node_item, &["base", "placements", "expand_canvas"])?;
+                let base_tbl = table(base_item, CONTENT_FIELDS)?;
+                let base = read_content(
+                    base_tbl,
+                    &format!("{node_path}.base"),
+                    fallback,
+                    requirements,
+                    true,
+                )?;
+                let placements = StepBlueprint::read_items(
+                    tbl.get("placements"),
+                    &format!("{node_path}.placements"),
+                    fallback,
+                    requirements,
+                )?;
+                let expand_canvas = field(tbl, "expand_canvas", Some(false))?;
+                SourceNodeBlueprint::Composite {
+                    base: Box::new(base),
+                    placements,
+                    expand_canvas,
+                }
+            } else {
+                let _ = table(node_item, CONTENT_FIELDS)?;
+                let content = read_content(tbl, &node_path, fallback, requirements, true)?;
+                SourceNodeBlueprint::Content(Box::new(content))
+            };
+            nodes.push((name.to_owned(), node));
+        }
+        let graph = Self { nodes };
+        graph.validate_acyclic(&[])?;
+        Ok(graph)
+    }
+
+    fn deps_of(node: &SourceNodeBlueprint) -> Vec<&str> {
+        match node {
+            SourceNodeBlueprint::Content(c) => c.drawn_dependency().into_iter().collect(),
+            SourceNodeBlueprint::Composite {
+                base, placements, ..
+            } => base
+                .drawn_dependency()
+                .into_iter()
+                .chain(
+                    placements
+                        .iter()
+                        .filter_map(SupplyPlacement::drawn_dependency),
+                )
+                .collect(),
+        }
+    }
+
+    /// Verify every dependency resolves to a declared source (or `"base"` if present)
+    /// and that the source graph is strictly acyclic (returning topological order).
+    pub(crate) fn validate_acyclic(&self, external_deps: &[&str]) -> Result<Vec<usize>> {
+        use std::collections::HashMap;
+        fn dfs<'a>(
+            u: usize,
+            nodes: &'a [(String, SourceNodeBlueprint)],
+            index: &HashMap<&'a str, usize>,
+            state: &mut [u8],
+            stack: &mut Vec<&'a str>,
+            order: &mut Vec<usize>,
+        ) -> Result<()> {
+            state[u] = 1;
+            let uname = nodes[u].0.as_str();
+            stack.push(uname);
+            for dep in SourceGraphBlueprint::deps_of(&nodes[u].1) {
+                if dep == "base" {
+                    continue;
+                }
+                let Some(&v) = index.get(dep) else {
+                    return Err(invalid(format!(
+                        "sources.{uname}: drawn references undeclared source {dep:?}"
+                    )));
+                };
+                if state[v] == 1 {
+                    let pos = stack.iter().position(|&s| s == dep).unwrap_or(0);
+                    let mut cycle: Vec<&str> = stack[pos..].to_vec();
+                    cycle.push(dep);
+                    return Err(invalid(format!(
+                        "drawn source dependency cycle detected: {}",
+                        cycle.join(" -> ")
+                    )));
+                }
+                if state[v] == 0 {
+                    dfs(v, nodes, index, state, stack, order)?;
+                }
+            }
+            let _ = stack.pop();
+            state[u] = 2;
+            order.push(u);
+            Ok(())
+        }
+        let index: HashMap<&str, usize> = self
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| (name.as_str(), i))
+            .collect();
+        for &dep in external_deps {
+            if dep != "base" && !index.contains_key(dep) {
+                return Err(invalid(format!(
+                    "drawn placement references undeclared source {dep:?}"
+                )));
+            }
+        }
+        let mut state = vec![0_u8; self.nodes.len()];
+        let mut stack: Vec<&str> = Vec::new();
+        let mut order: Vec<usize> = Vec::with_capacity(self.nodes.len());
+
+        for i in 0..self.nodes.len() {
+            if state[i] == 0 {
+                dfs(i, &self.nodes, &index, &mut state, &mut stack, &mut order)?;
+            }
+        }
+        Ok(order)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    /// Evaluate all nodes in topological order, freezing each source once into an [`crate::Output`].
+    pub(crate) fn evaluate(
+        self,
+        base_source: Option<&CompositionSource>,
+        external_deps: &[&str],
+        resolver: &mut Resolver<'_>,
+    ) -> Result<std::collections::HashMap<String, crate::Output>> {
+        let order = self.validate_acyclic(external_deps)?;
+        let mut frozen: std::collections::HashMap<String, crate::Output> =
+            std::collections::HashMap::new();
+        let needs_base = external_deps.contains(&"base")
+            || self
+                .nodes
+                .iter()
+                .any(|(_, n)| Self::deps_of(n).contains(&"base"));
+        if needs_base {
+            let base = base_source.ok_or_else(|| {
+                invalid("drawn source \"base\" requires a declared composition base")
+            })?;
+            frozen.insert("base".to_owned(), freeze_composition_source(base.clone())?);
+        }
+        let mut slots: Vec<Option<(String, SourceNodeBlueprint)>> =
+            self.nodes.into_iter().map(Some).collect();
+        for idx in order {
+            let (name, node) = slots[idx].take().expect("topological source once");
+            let out = match node {
+                SourceNodeBlueprint::Content(c) => {
+                    let src = c.build_with_drawn(resolver, &frozen)?;
+                    freeze_composition_source(src)?
+                }
+                SourceNodeBlueprint::Composite {
+                    base,
+                    placements,
+                    expand_canvas,
+                } => {
+                    let base_src = base.build_with_drawn(resolver, &frozen)?;
+                    let built: Vec<Placement> = placements
+                        .into_iter()
+                        .map(|p| p.build_with_drawn(resolver, &frozen))
+                        .collect::<Result<_>>()?;
+                    crate::composition::Composite::with_options(
+                        base_src,
+                        built,
+                        ComposeOptions { expand_canvas },
+                    )?
+                    .output()
+                    .clone()
+                }
+            };
+            frozen.insert(name, out);
+        }
+        Ok(frozen)
+    }
+}
+
+fn freeze_composition_source(source: CompositionSource) -> Result<crate::Output> {
+    match source.prepare(None, None, None, None)? {
+        super::FixedSource::Frozen(out) => Ok(out),
+        super::FixedSource::Image(_) => Err(invalid(
+            "drawn selector requires a native Plot, Canvas, or frozen Output source, not a flat image",
+        )),
+        super::FixedSource::Empty => Err(invalid(
+            "drawn selector cannot extract from a known-empty fragment",
+        )),
+    }
+}
+
+pub(crate) fn build_plan_with_sources(
     base: CompositionSource,
     steps: Vec<StepBlueprint>,
+    sources: SourceGraphBlueprint,
     resolver: &mut Resolver<'_>,
 ) -> Result<CompositionPlan> {
+    let ext: Vec<String> = steps
+        .iter()
+        .flat_map(StepBlueprint::drawn_dependencies)
+        .map(str::to_owned)
+        .collect();
+    let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
+    let frozen = if !sources.is_empty() || !ext_refs.is_empty() {
+        sources.evaluate(Some(&base), &ext_refs, resolver)?
+    } else {
+        std::collections::HashMap::new()
+    };
+    let effective_base = frozen
+        .get("base")
+        .cloned()
+        .map_or(base, CompositionSource::from);
     let steps = steps
         .into_iter()
         .map(|step| {
             let options = step.options;
             Ok(PlanStep {
-                items: step.placements(resolver)?,
+                items: step.placements_with_drawn(resolver, &frozen)?,
                 options,
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok(CompositionPlan::from_parts(base, steps))
+    Ok(CompositionPlan::from_parts(effective_base, steps))
 }
 
 fn capture_placements(

@@ -61,7 +61,32 @@ fn capture(value: &Bound<'_, PyAny>) -> PyResult<Captured> {
     if let Ok(composite) = value.extract::<PyRef<'_, PyComposite>>() {
         return Ok(Captured::native(&composite.native));
     }
+    if let Ok(drawn) = value.extract::<PyRef<'_, crate::values::object_model::PyDrawnElement>>() {
+        return Ok(Captured::native(&drawn.native));
+    }
+    if let Ok(reference) = value.extract::<PyRef<'_, crate::values::data::access::PyElementRef>>() {
+        return Ok(Captured::native(&reference.native));
+    }
     let py = value.py();
+    if let Ok(layer) = value.extract::<PyRef<'_, crate::values::data::access::PyLayer>>() {
+        let (native, roots) = layer.snapshot_parts(py)?;
+        return Ok(Captured {
+            input: Input::Native(CompositionSource::from(native)),
+            roots,
+            owner: None,
+        });
+    }
+    if let Ok(el) = value.extract::<PyRef<'_, crate::values::elements::PyElement>>() {
+        let (native, roots) = el.snapshot(py)?;
+        return Ok(Captured {
+            input: Input::Native(CompositionSource::from(native)),
+            roots,
+            owner: None,
+        });
+    }
+    if let Ok(geom) = crate::values::elements::extract_geometry(value) {
+        return Ok(Captured::native(geom));
+    }
     let owners = py.import("lichtung_plot._owners")?;
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
@@ -114,7 +139,21 @@ pub(crate) fn recipe_binding_content(
     if let Ok(composite) = value.extract::<PyRef<'_, PyComposite>>() {
         return Ok(Some((&composite.native).into()));
     }
+    if let Ok(drawn) = value.extract::<PyRef<'_, crate::values::object_model::PyDrawnElement>>() {
+        return Ok(Some((&drawn.native).into()));
+    }
     let py = value.py();
+    if let Ok(layer) = value.extract::<PyRef<'_, crate::values::data::access::PyLayer>>() {
+        let (native, _pins) = layer.snapshot_parts(py)?;
+        return Ok(Some(CompositionSource::from(native)));
+    }
+    if let Ok(el) = value.extract::<PyRef<'_, crate::values::elements::PyElement>>() {
+        let (native, _pins) = el.snapshot(py)?;
+        return Ok(Some(CompositionSource::from(native)));
+    }
+    if let Ok(geom) = crate::values::elements::extract_geometry(value) {
+        return Ok(Some(CompositionSource::from(geom)));
+    }
     let owners = py.import("lichtung_plot._owners")?;
     if value.is_instance(&owners.getattr("Plot")?)? {
         let owner = value.getattr("_owner")?.cast_into::<PyPlotOwner>()?;
@@ -174,7 +213,7 @@ fn reserved_reference(value: &Bound<'_, PyAny>) -> PyResult<RectRef> {
 #[pymethods]
 impl PyPlacement {
     #[new]
-    #[pyo3(signature=(asset, *, slot=None, r#box=None, at=None, fit=None, position=None, anchor=None, width=None, height=None, boundary=None, image_rendering=None, cancel=None))]
+    #[pyo3(signature=(asset, *, slot=None, r#box=None, at=None, fit=None, position=None, anchor=None, width=None, height=None, boundary=None, projection_from=None, image_rendering=None, cancel=None))]
     #[expect(
         clippy::too_many_arguments,
         reason = "independent placement options are public"
@@ -190,6 +229,7 @@ impl PyPlacement {
         #[pyo3(from_py_with=crate::input::numeric_argument)] width: Option<f64>,
         #[pyo3(from_py_with=crate::input::numeric_argument)] height: Option<f64>,
         boundary: Option<PyRef<'_, PyBoundaryRef>>,
+        projection_from: Option<PyRef<'_, crate::values::data::access::PyPanelPath>>,
         image_rendering: Option<&str>,
         cancel: Option<PyRef<'_, PyCancelToken>>,
     ) -> PyResult<Self> {
@@ -240,6 +280,9 @@ impl PyPlacement {
         }
         if let Some(boundary) = boundary {
             native = native.at_boundary(boundary.native.clone());
+        }
+        if let Some(panel) = projection_from {
+            native = native.projection_from(panel.native.clone());
         }
         if let Some(rendering) = image_rendering {
             native = native.image_rendering(rendering.parse().map_err(crate::native_error)?);
@@ -541,6 +584,21 @@ pub(crate) struct PyComposite {
 
 #[pymethods]
 impl PyComposite {
+    #[pyo3(signature = (reference, *, panel = None))]
+    fn drawn_element(
+        &self,
+        reference: &crate::values::data::access::PyElementRef,
+        panel: Option<&crate::values::data::access::PyPanelPath>,
+    ) -> PyResult<crate::values::object_model::PyDrawnElement> {
+        let out = self.native.output();
+        let piece = match panel {
+            Some(p) => out.drawn_element_in(&p.native, &reference.native),
+            None => out.drawn_element(&reference.native),
+        }
+        .map_err(crate::native_error)?;
+        Ok(crate::values::object_model::PyDrawnElement { native: piece })
+    }
+
     #[pyo3(signature=(path, format, **kwargs))]
     fn save_with(
         slf: &Bound<'_, Self>,

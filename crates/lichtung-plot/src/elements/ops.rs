@@ -424,6 +424,7 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Clip,
         ],
         R::Custom => vec![F::Visible, F::Opacity, F::Blend, F::Transform, F::Clip],
+        R::Frozen => vec![F::Visible, F::Opacity, F::Blend, F::Clip],
     };
     sort_fields(&mut fields);
     fields
@@ -452,7 +453,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
         R::Text | R::DataLabel | R::StatusLabel | R::MissingRow => vec![G::Text],
         R::Significance => vec![G::Path, G::Text],
         R::Image => vec![G::Image],
-        R::Group | R::Layer | R::Custom => Vec::new(),
+        R::Group | R::Layer | R::Custom | R::Frozen => Vec::new(),
     }
 }
 
@@ -2089,12 +2090,14 @@ pub(crate) fn read_element(
             ),
             reference: canonical,
         })),
-        ResolvedTarget::AuthoredRoot { vec_index, .. } => Ok(ElementSnapshot::Layer(Layer {
-            declaration: LayerDeclaration::Authored(Box::new(
-                desc.payload.added_layers[vec_index].layer.clone(),
-            )),
-            reference: canonical,
-        })),
+        ResolvedTarget::AuthoredRoot { vec_index, .. } => {
+            let mut cloned = desc.payload.added_layers[vec_index].layer.clone();
+            cloned.from_read_element = true;
+            Ok(ElementSnapshot::Layer(Layer {
+                declaration: LayerDeclaration::Authored(Box::new(cloned)),
+                reference: canonical,
+            }))
+        }
         ResolvedTarget::PrimaryChild {
             role, ref instance, ..
         } => {

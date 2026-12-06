@@ -24,6 +24,12 @@ pub(crate) enum Source {
     Canvas(Box<Canvas>),
     Text(TextPanel),
     Fixed(FixedSource),
+    /// Native `Element` / `Layer` / geometry declaration prepared fresh (`01a`).
+    Element(Box<crate::elements::ElementSnapshot>),
+    /// Immutable frozen native fragment extracted from an [`Output`] (`01a`).
+    Drawn(crate::elements::DrawnElement),
+    /// Shorthand reference resolved strictly against the base [`Output`] (`01a`).
+    DrawnRef(crate::elements::ElementRef),
 }
 
 impl<K: crate::kind::Marker> From<Plot<K>> for CompositionSource {
@@ -76,6 +82,76 @@ impl From<&ImageAsset> for CompositionSource {
         Self::from(asset.clone())
     }
 }
+impl From<crate::elements::ElementSnapshot> for CompositionSource {
+    fn from(snapshot: crate::elements::ElementSnapshot) -> Self {
+        Self(Source::Element(Box::new(snapshot)), None)
+    }
+}
+impl From<&crate::elements::ElementSnapshot> for CompositionSource {
+    fn from(snapshot: &crate::elements::ElementSnapshot) -> Self {
+        Self::from(snapshot.clone())
+    }
+}
+impl From<crate::Element> for CompositionSource {
+    fn from(element: crate::Element) -> Self {
+        Self::from(crate::elements::ElementSnapshot::Element(element))
+    }
+}
+impl From<&crate::Element> for CompositionSource {
+    fn from(element: &crate::Element) -> Self {
+        Self::from(element.clone())
+    }
+}
+impl From<crate::Layer> for CompositionSource {
+    fn from(layer: crate::Layer) -> Self {
+        Self::from(crate::elements::ElementSnapshot::Layer(layer))
+    }
+}
+impl From<&crate::Layer> for CompositionSource {
+    fn from(layer: &crate::Layer) -> Self {
+        Self::from(layer.clone())
+    }
+}
+impl From<crate::elements::Path2D> for CompositionSource {
+    fn from(path: crate::elements::Path2D) -> Self {
+        Self::from(crate::elements::ElementSnapshot::from(path))
+    }
+}
+impl From<crate::elements::Polygon> for CompositionSource {
+    fn from(polygon: crate::elements::Polygon) -> Self {
+        Self::from(crate::elements::ElementSnapshot::from(polygon))
+    }
+}
+impl From<crate::elements::MultiPolygon> for CompositionSource {
+    fn from(polygons: crate::elements::MultiPolygon) -> Self {
+        Self::from(crate::elements::ElementSnapshot::from(polygons))
+    }
+}
+impl From<crate::elements::Geometry2D> for CompositionSource {
+    fn from(geometry: crate::elements::Geometry2D) -> Self {
+        Self::from(crate::elements::ElementSnapshot::from(geometry))
+    }
+}
+impl From<crate::elements::DrawnElement> for CompositionSource {
+    fn from(piece: crate::elements::DrawnElement) -> Self {
+        Self(Source::Drawn(piece), None)
+    }
+}
+impl From<&crate::elements::DrawnElement> for CompositionSource {
+    fn from(piece: &crate::elements::DrawnElement) -> Self {
+        Self::from(piece.clone())
+    }
+}
+impl From<crate::elements::ElementRef> for CompositionSource {
+    fn from(reference: crate::elements::ElementRef) -> Self {
+        Self(Source::DrawnRef(reference), None)
+    }
+}
+impl From<&crate::elements::ElementRef> for CompositionSource {
+    fn from(reference: &crate::elements::ElementRef) -> Self {
+        Self::from(reference.clone())
+    }
+}
 
 macro_rules! local_source {
     ($($ty:ty),+ $(,)?) => {$(
@@ -94,10 +170,38 @@ impl CompositionSource {
         self,
         constraint: Option<RootRequest>,
         parent_theme: Option<&crate::Theme>,
+        projection_from: Option<&crate::layout::PanelPath>,
+        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<FixedSource> {
         use crate::orchestrator::root::RootSource;
         match self.0 {
             Source::Fixed(source) => Ok(source),
+            Source::Drawn(piece) => Ok(match piece.to_output()? {
+                Some(out) => FixedSource::Frozen(out),
+                None => FixedSource::Empty,
+            }),
+            Source::DrawnRef(reference) => {
+                let registry = base_registry.ok_or_else(|| {
+                    Error::Data(
+                        "composing an ElementRef shorthand requires a native Output base with drawn captures"
+                            .into(),
+                    )
+                })?;
+                let piece = registry.get(&reference, projection_from)?;
+                Ok(match piece.to_output()? {
+                    Some(out) => FixedSource::Frozen(out),
+                    None => FixedSource::Empty,
+                })
+            }
+            Source::Element(snapshot) => {
+                crate::orchestrator::elements_draw::AuthoredElementsSnapshot::prepare_standalone_snapshot(
+                    *snapshot,
+                    projection_from,
+                    base_registry,
+                    constraint,
+                    parent_theme,
+                )
+            }
             Source::Plot(plot) => {
                 let mut plot = *plot;
                 if let Some(request) = constraint {
@@ -128,13 +232,30 @@ impl CompositionSource {
                 // A standalone text panel reuses the real one-panel layout.
                 // The internal wrapper has no construction-context default.
                 let canvas = Canvas::grid(1, 1)?.default_theme(None).panel(0, 0, text)?;
-                Self::from(canvas).prepare(constraint, parent_theme)
+                Self::from(canvas).prepare(constraint, parent_theme, None, None)
             }
         }
     }
 
     fn is_fixed(&self) -> bool {
-        matches!(self.0, Source::Fixed(_))
+        matches!(
+            self.0,
+            Source::Fixed(_) | Source::Drawn(_) | Source::DrawnRef(_)
+        )
+    }
+
+    fn has_explicit_viewport(&self) -> bool {
+        match &self.0 {
+            Source::Element(snap) => match snap.as_ref() {
+                crate::elements::ElementSnapshot::Element(el) => el.viewport.is_some(),
+                crate::elements::ElementSnapshot::Layer(layer) => matches!(
+                    &layer.declaration,
+                    crate::elements::LayerDeclaration::Authored(al)
+                        if al.elements.len() == 1 && al.elements[0].viewport.is_some()
+                ),
+            },
+            _ => false,
+        }
     }
 
     fn is_image(&self) -> bool {
@@ -162,6 +283,7 @@ pub struct Placement {
     pub(super) requested: [Option<f64>; 2],
     pub(super) rendering: Option<ImageRendering>,
     pub(super) boundary: Option<BoundaryRef>,
+    pub(super) projection_from: Option<crate::layout::PanelPath>,
 }
 
 impl Placement {
@@ -175,6 +297,7 @@ impl Placement {
             requested: [None, None],
             rendering: None,
             boundary: None,
+            projection_from: None,
         }
     }
 
@@ -250,6 +373,13 @@ impl Placement {
         self
     }
 
+    /// Borrow the frozen projection of one native base panel when preparing a
+    /// standalone declaration (or narrow a multi-facet [`crate::elements::ElementRef`] shorthand) (`01a`).
+    pub fn projection_from(mut self, panel: crate::layout::PanelPath) -> Self {
+        self.projection_from = Some(panel);
+        self
+    }
+
     pub(crate) fn boundary(&self) -> Option<&BoundaryRef> {
         self.boundary.as_ref()
     }
@@ -309,16 +439,20 @@ impl Placement {
         self,
         resolve: impl Fn(&RectRef) -> Result<Rect>,
         parent_theme: Option<&crate::Theme>,
+        base_registry: Option<&crate::elements::drawn::DrawnRegistry>,
     ) -> Result<PlacedContent> {
         self.validate()?;
-        let fixed = self.source.is_fixed();
+        let fixed = self.source.is_fixed() || self.source.has_explicit_viewport();
         let rendering = self.rendering.unwrap_or_default();
+        let proj_from = self.projection_from.as_ref();
         let placed = match self.target {
             Target::Box(target) => {
                 let frame = target.resolve(&resolve)?;
                 let request = (!fixed && self.fit.is_none())
                     .then(|| RootRequest::size(frame.width(), frame.height()));
-                let source = self.source.prepare(request, parent_theme)?;
+                let source =
+                    self.source
+                        .prepare(request, parent_theme, proj_from, base_registry)?;
                 PlacedContent::boxed(
                     source,
                     frame,
@@ -339,13 +473,21 @@ impl Placement {
                     [None, Some(h)] => Some(RootRequest::height(h)),
                     [None, None] => None,
                 };
-                let source = self
-                    .source
-                    .prepare(if fixed { None } else { request }, parent_theme)?;
+                let is_element = matches!(self.source.0, Source::Element(_));
+                let source = self.source.prepare(
+                    if fixed || is_element { None } else { request },
+                    parent_theme,
+                    proj_from,
+                    base_registry,
+                )?;
                 PlacedContent::at(
                     source,
                     point,
-                    if fixed { self.requested } else { [None, None] },
+                    if fixed || is_element {
+                        self.requested
+                    } else {
+                        [None, None]
+                    },
                     self.anchor.unwrap_or_default(),
                     rendering,
                 )?

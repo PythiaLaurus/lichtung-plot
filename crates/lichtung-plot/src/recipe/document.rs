@@ -40,6 +40,11 @@ const ROOT_FIELDS: &[grammar::Field] = &[
         false,
         |ctx| serde_json::json!({"type":"object","propertyNames":{"minLength":1},"additionalProperties":crate::composition::recipe::definition_schema(ctx)}),
     ),
+    grammar::custom(
+        "sources",
+        false,
+        |ctx| serde_json::json!({"type":"object","propertyNames":{"minLength":1},"additionalProperties":crate::composition::recipe::source_node_schema(ctx)}),
+    ),
     grammar::custom("base", false, crate::composition::recipe::base_schema),
     grammar::custom("placements", false, |ctx| {
         grammar::array(crate::composition::recipe::placement_schema(ctx))
@@ -550,7 +555,7 @@ fn figure_requirements(
     fields: &dyn TableLike,
     registry: &Registry,
 ) -> Result<Vec<super::declaration::BindingRequirement>> {
-    use crate::composition::recipe::{BaseBlueprint, StepBlueprint};
+    use crate::composition::recipe::{BaseBlueprint, SourceGraphBlueprint, StepBlueprint};
     let mut requirements = Vec::new();
     if let Some(plot) = fields
         .get("plot")
@@ -566,8 +571,16 @@ fn figure_requirements(
     }
     let fallback = registry.default.as_deref();
     FigureBlueprint::read(fields, fallback, &mut requirements)?;
+    let sources = SourceGraphBlueprint::read(fields, fallback, &mut requirements)?;
     let base = BaseBlueprint::read(fields, native_root(fields), fallback, &mut requirements)?;
     let steps = StepBlueprint::read(fields, fallback, &mut requirements)?;
+    let ext: Vec<String> = steps
+        .iter()
+        .flat_map(StepBlueprint::drawn_dependencies)
+        .map(str::to_owned)
+        .collect();
+    let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
+    let _ = sources.validate_acyclic(&ext_refs)?;
     if base.is_none()
         && steps.is_empty()
         && !["plot", "canvas", "theme"]

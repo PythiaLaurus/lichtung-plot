@@ -48,6 +48,20 @@ impl PlotDescription {
         let y_scale = self.y_axis_spec().scale.clone();
         let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
         for (index, guide) in self.guides().iter().enumerate() {
+            if let Some(key) = guide.get_facet() {
+                if let Some(spec) = self.facet_spec() {
+                    crate::elements::overlay::validate_facet_cell_exists(
+                        spec,
+                        &crate::layout::FacetCell::single(key.clone()),
+                        &format!("guide {index}"),
+                    )?;
+                } else {
+                    return Err(Error::Data(
+                        format!("guide {index}: facet key {key:?} requires a faceted host plot")
+                            .into(),
+                    ));
+                }
+            }
             match guide.geometry() {
                 GuideGeometry::Horizontal { .. } | GuideGeometry::YBand { .. } if !numeric_y => {
                     return Err(Error::Data(
