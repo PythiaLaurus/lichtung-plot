@@ -971,7 +971,9 @@ impl PyCanvasOwner {
             .into_iter()
             .map(|panel| values::data::access::panel_selector(&panel))
             .collect::<PyResult<Vec<_>>>()?;
-        Self::update(slf, |canvas| canvas.scale_group_channel_with(share, ch, panels))
+        Self::update(slf, |canvas| {
+            canvas.scale_group_channel_with(share, ch, panels)
+        })
     }
 
     #[pyo3(signature = (members, *, mode="full"))]

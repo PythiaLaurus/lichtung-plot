@@ -55,6 +55,13 @@ impl BaseBlueprint {
             .map(Some)
     }
 
+    pub(crate) fn drawn_dependency(&self) -> Option<&str> {
+        match self {
+            Self::NativeRoot => None,
+            Self::Content(source) => source.drawn_dependency(),
+        }
+    }
+
     pub(crate) fn build(
         self,
         root: Option<CompositionSource>,
@@ -65,6 +72,20 @@ impl BaseBlueprint {
                 root.ok_or_else(|| invalid("composition requires its declared native root"))
             }
             Self::Content(source) => source.build(resolver),
+        }
+    }
+
+    pub(crate) fn build_with_drawn(
+        self,
+        root: Option<CompositionSource>,
+        resolver: &mut Resolver<'_>,
+        frozen: &std::collections::HashMap<String, crate::Output>,
+    ) -> Result<CompositionSource> {
+        match self {
+            Self::NativeRoot => {
+                root.ok_or_else(|| invalid("composition requires its declared native root"))
+            }
+            Self::Content(source) => source.build_with_drawn(resolver, frozen),
         }
     }
 }
@@ -249,7 +270,19 @@ impl SourceGraphBlueprint {
             if name.is_empty() {
                 return Err(invalid("sources keys must be nonempty"));
             }
-            let node_path = format!("sources.{name}");
+            if name == "base" {
+                return Err(invalid(
+                    "sources key \"base\" is reserved for the composition base",
+                ));
+            }
+            let node_path = if name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+            {
+                format!("sources.{name}")
+            } else {
+                format!("sources.{name:?}")
+            };
             let tbl = node_item
                 .as_table_like()
                 .ok_or_else(|| invalid(format!("{node_path}: source node must be a table")))?;
@@ -371,6 +404,12 @@ impl SourceGraphBlueprint {
         Ok(order)
     }
 
+    pub(crate) fn depends_on_base(&self) -> bool {
+        self.nodes
+            .iter()
+            .any(|(_, n)| Self::deps_of(n).contains(&"base"))
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
@@ -442,6 +481,35 @@ fn freeze_composition_source(source: CompositionSource) -> Result<crate::Output>
     }
 }
 
+pub(crate) fn build_plan_from_frozen(
+    base: CompositionSource,
+    steps: Vec<StepBlueprint>,
+    mut frozen: std::collections::HashMap<String, crate::Output>,
+    resolver: &mut Resolver<'_>,
+) -> Result<CompositionPlan> {
+    let steps_need_base = steps
+        .iter()
+        .any(|step| step.drawn_dependencies().any(|d| d == "base"));
+    if steps_need_base && !frozen.contains_key("base") {
+        frozen.insert("base".to_owned(), freeze_composition_source(base.clone())?);
+    }
+    let effective_base = frozen
+        .get("base")
+        .cloned()
+        .map_or(base, CompositionSource::from);
+    let steps = steps
+        .into_iter()
+        .map(|step| {
+            let options = step.options;
+            Ok(PlanStep {
+                items: step.placements_with_drawn(resolver, &frozen)?,
+                options,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(CompositionPlan::from_parts(effective_base, steps))
+}
+
 pub(crate) fn build_plan_with_sources(
     base: CompositionSource,
     steps: Vec<StepBlueprint>,
@@ -459,21 +527,7 @@ pub(crate) fn build_plan_with_sources(
     } else {
         std::collections::HashMap::new()
     };
-    let effective_base = frozen
-        .get("base")
-        .cloned()
-        .map_or(base, CompositionSource::from);
-    let steps = steps
-        .into_iter()
-        .map(|step| {
-            let options = step.options;
-            Ok(PlanStep {
-                items: step.placements_with_drawn(resolver, &frozen)?,
-                options,
-            })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(CompositionPlan::from_parts(effective_base, steps))
+    build_plan_from_frozen(base, steps, frozen, resolver)
 }
 
 fn capture_placements(

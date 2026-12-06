@@ -97,6 +97,11 @@ fn canvas_sites(item: &Item, path: &str, sites: &mut Vec<UseSite>) -> Result<()>
 
 fn document_sites(document: &DocumentMut) -> Result<Vec<UseSite>> {
     let mut sites = Vec::new();
+    if let Some(sources) = document.get("sources").and_then(Item::as_table_like) {
+        for (name, node) in sources.iter() {
+            content_sites(node, &format!("sources.{name}"), &mut sites)?;
+        }
+    }
     if let Some(canvas) = document.get("canvas") {
         canvas_sites(canvas, "canvas", &mut sites)?;
     }

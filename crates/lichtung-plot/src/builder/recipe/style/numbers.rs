@@ -49,7 +49,7 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
         let mut value = InlineTable::new();
         // Exact ticks are the actual authored coordinates and labels, and
         // suppress both the generator and numeric formatter for this axis.
-        if axis.exact_ticks.is_none() {
+        if axis.exact_ticks.is_none() && axis.temporal_exact_ticks.is_none() {
             if !axis.generation.is_automatic() {
                 value.insert(
                     "generation",

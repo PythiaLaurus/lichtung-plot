@@ -1088,6 +1088,10 @@ pub(crate) struct ClosedElementEnv {
     pub(crate) properties: crate::elements::ElementProperties,
     pub(crate) authored_layer: Option<AuthoredLayer>,
     pub(crate) role_override: Option<crate::elements::ElementRole>,
+    /// When `Some`, this snapshot is a coupled/statistically derived scientific part that
+    /// cannot be attached independently; attaching via `add`/`Canvas`/`compose`/`replace_element`
+    /// returns this explicit dependency diagnostic.
+    pub(crate) dependency_error: Option<String>,
 }
 
 impl std::fmt::Debug for ClosedElementEnv {

@@ -227,9 +227,9 @@ pub(crate) fn active_primary_children_in(
             let has_intervals = match p.input.as_ref() {
                 PlotInput::Bar { input, .. } => {
                     input.bounds().is_some()
-                        || input
-                            .error_bar()
-                            .is_some_and(|eb| !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden))
+                        || input.error_bar().is_some_and(|eb| {
+                            !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden)
+                        })
                 }
                 _ => false,
             };
@@ -246,9 +246,9 @@ pub(crate) fn active_primary_children_in(
             let has_intervals = match p.input.as_ref() {
                 PlotInput::HorizontalBar { input, .. } => {
                     input.bounds().is_some()
-                        || input
-                            .error_bar()
-                            .is_some_and(|eb| !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden))
+                        || input.error_bar().is_some_and(|eb| {
+                            !matches!(eb.kind(), crate::spec::ErrorBarKind::Hidden)
+                        })
                 }
                 _ => false,
             };
@@ -324,34 +324,30 @@ pub(crate) fn active_primary_children_in(
                 out.push((R::Band, None, 0));
             }
         }
-        PlotKind::Marginal => {
-            match rel_panel_steps.last() {
-                Some(PanelStep::Marginal(MarginalRegion::Joint)) => {
-                    out.push((R::Point, None, 0));
-                }
-                Some(PanelStep::Marginal(MarginalRegion::Top | MarginalRegion::Right)) => {
-                    out.push((R::DensityFill, None, 0));
-                }
-                _ => {
-                    out.push((R::Point, None, 0));
-                    out.push((R::DensityFill, None, 0));
-                }
+        PlotKind::Marginal => match rel_panel_steps.last() {
+            Some(PanelStep::Marginal(MarginalRegion::Joint)) => {
+                out.push((R::Point, None, 0));
             }
-        }
-        PlotKind::Matrix => {
-            match rel_panel_steps.last() {
-                Some(PanelStep::Matrix(xv, yv)) if xv == yv => {
-                    out.push((R::DensityFill, None, 0));
-                }
-                Some(PanelStep::Matrix(_, _)) => {
-                    out.push((R::Point, None, 0));
-                }
-                _ => {
-                    out.push((R::Point, None, 0));
-                    out.push((R::DensityFill, None, 0));
-                }
+            Some(PanelStep::Marginal(MarginalRegion::Top | MarginalRegion::Right)) => {
+                out.push((R::DensityFill, None, 0));
             }
-        }
+            _ => {
+                out.push((R::Point, None, 0));
+                out.push((R::DensityFill, None, 0));
+            }
+        },
+        PlotKind::Matrix => match rel_panel_steps.last() {
+            Some(PanelStep::Matrix(xv, yv)) if xv == yv => {
+                out.push((R::DensityFill, None, 0));
+            }
+            Some(PanelStep::Matrix(_, _)) => {
+                out.push((R::Point, None, 0));
+            }
+            _ => {
+                out.push((R::Point, None, 0));
+                out.push((R::DensityFill, None, 0));
+            }
+        },
         PlotKind::Waterfall => {
             out.push((R::Bar, None, 0));
             if desc.row_count() > 1 {
@@ -511,7 +507,13 @@ pub(crate) fn editable_fields_for_role(role: ElementRole) -> Vec<ElementEditFiel
             F::Transform,
             F::Clip,
         ],
-        R::Bin | R::Cell | R::Rectangle | R::Polygon | R::Band | R::DensityFill | R::ReferenceBand => {
+        R::Bin
+        | R::Cell
+        | R::Rectangle
+        | R::Polygon
+        | R::Band
+        | R::DensityFill
+        | R::ReferenceBand => {
             vec![
                 F::Fill,
                 F::FillColor,
@@ -671,7 +673,9 @@ pub(crate) fn editable_fields_for_primary_role(
     // constructor-owned color sources protect declaration-level color replacement.
     if !is_member_selected {
         if desc.kind == PlotKind::Heatmap && role == ElementRole::Cell {
-            fields.retain(|f| !matches!(f, F::Fill | F::FillColor | F::FillPattern | F::HatchSpacing));
+            fields.retain(|f| {
+                !matches!(f, F::Fill | F::FillColor | F::FillPattern | F::HatchSpacing)
+            });
         }
         if desc.kind == PlotKind::Beeswarm
             && role == ElementRole::Point
@@ -725,7 +729,7 @@ fn geometry_kinds_for_role(role: ElementRole) -> Vec<GeometryKind> {
     }
 }
 
-fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec<MemberKind> {
+pub(crate) fn member_kinds_for_primary(kind: PlotKind, role: ElementRole) -> Vec<MemberKind> {
     use ElementRole as R;
     use MemberKind as M;
     match (kind, role) {
@@ -776,7 +780,7 @@ pub(crate) fn primary_obs_revision(desc: &PlotDescription, placement: &InstanceI
         .unwrap_or_else(|| placement.clone())
 }
 
-fn collect_group_keys(
+pub(crate) fn collect_group_keys(
     hue: Option<&CategoryValues>,
     group: Option<&CategoryValues>,
     series: Option<&CategoryValues>,
@@ -827,7 +831,9 @@ fn collect_group_keys(
     (dims, keys)
 }
 
-pub(crate) fn primary_group_keys(desc: &PlotDescription) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
+pub(crate) fn primary_group_keys(
+    desc: &PlotDescription,
+) -> (Vec<GroupDimensionRef>, Vec<GroupKey>) {
     let series = desc
         .payload
         .series
@@ -861,7 +867,22 @@ pub(crate) fn primary_group_keys(desc: &PlotDescription) -> (Vec<GroupDimensionR
     }
 }
 
-fn validate_member_key_payload(
+pub(crate) fn validate_primary_member_key(
+    desc: &PlotDescription,
+    role: ElementRole,
+    row_count: usize,
+    group_keys: &[GroupKey],
+    mk: &crate::elements::MemberKey,
+) -> Result<()> {
+    let dummy = ResolvedTarget::PrimaryChild {
+        role,
+        instance: desc.identity.clone(),
+        order: 0,
+    };
+    validate_member_key_payload(desc, &dummy, row_count, group_keys, mk)
+}
+
+pub(crate) fn validate_member_key_payload(
     desc: &PlotDescription,
     target: &ResolvedTarget,
     row_count: usize,
@@ -907,7 +928,8 @@ fn validate_member_key_payload(
         V::Stage(stage_key) => {
             if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
                 if let PlotInput::Waterfall { labels, .. } = desc.payload.input.as_ref() {
-                    let found = (0..labels.len()).any(|i| labels.key_at(i).as_ref() == Some(stage_key));
+                    let found =
+                        (0..labels.len()).any(|i| labels.key_at(i).as_ref() == Some(stage_key));
                     if !found {
                         return Err(unknown_key_error(format!(
                             "waterfall stage {stage_key:?} is not present in bound labels"
@@ -2421,13 +2443,208 @@ pub(crate) fn element_properties(
     ))
 }
 
-fn build_primary_child_authored_binding(desc: &PlotDescription) -> Option<AuthoredLayer> {
+fn apply_local_record_to_snapshot_element(el: &mut Element, rec: &LocalEditRecord) {
+    if let Some(v) = rec.visible {
+        el.visible = Some(v);
+    }
+    if let Some(ps) = &rec.point_shape {
+        el.point_shape = Some(ps.clone());
+    }
+    if let Some(r) = rec.point_size {
+        el.point_radius = Some(r);
+    }
+    if !matches!(rec.point_outline, StyleOverride::Inherited) {
+        el.point_outline = rec.point_outline.clone();
+    }
+    if !matches!(rec.outline, StyleOverride::Inherited) {
+        el.stroke = rec.outline.clone();
+    }
+    if !matches!(rec.stroke, StyleOverride::Inherited) {
+        el.stroke = rec.stroke.clone();
+    }
+    if rec.line_color.is_some()
+        || rec.line_width.is_some()
+        || rec.line_pattern.is_some()
+        || rec.line_cap.is_some()
+        || rec.line_join.is_some()
+        || rec.miter_limit.is_some()
+    {
+        let mut s = match &el.stroke {
+            StyleOverride::Set(st) => st.clone(),
+            StyleOverride::Inherited | StyleOverride::Disabled => {
+                crate::style::Stroke::new(crate::Color::rgb(20, 40, 60), 1.5)
+                    .expect("valid default stroke")
+            }
+        };
+        if let Some(c) = rec.line_color.as_ref().and_then(ColorChannel::fixed_color) {
+            s = s.paint(c);
+        }
+        if let Some(w) = rec.line_width {
+            if let Ok(updated) = s.clone().width(w) {
+                s = updated;
+            }
+        }
+        if let Some(pat) = &rec.line_pattern {
+            s = s.pattern(pat.clone());
+        }
+        if let Some(cap) = rec.line_cap {
+            s = s.cap(cap);
+        }
+        if let Some(join) = rec.line_join {
+            s = s.join(join);
+        }
+        if let Some(ml) = rec.miter_limit {
+            if let Ok(updated) = s.clone().miter_limit(ml) {
+                s = updated;
+            }
+        }
+        el.stroke = StyleOverride::Set(s);
+    }
+    if rec.edge_color.is_some() || rec.edge_width.is_some() {
+        let mut s = match &el.point_outline {
+            StyleOverride::Set(st) => st.clone(),
+            StyleOverride::Inherited | StyleOverride::Disabled => {
+                crate::style::Stroke::new(crate::Color::rgb(255, 255, 255), 1.0)
+                    .expect("valid default outline")
+            }
+        };
+        if let Some(c) = rec.edge_color.as_ref().and_then(ColorChannel::fixed_color) {
+            s = s.paint(c);
+        }
+        if let Some(w) = rec.edge_width {
+            if let Ok(updated) = s.clone().width(w) {
+                s = updated;
+            }
+        }
+        el.point_outline = StyleOverride::Set(s);
+    }
+    if !matches!(rec.fill, StyleOverride::Inherited) {
+        el.fill = rec.fill.clone();
+    }
+    if let Some(c) = rec
+        .fill_color
+        .as_ref()
+        .or(rec.point_color.as_ref())
+        .and_then(ColorChannel::fixed_color)
+    {
+        el.fill = StyleOverride::Set(crate::style::Paint::solid(c));
+    }
+    if let Some(fp) = &rec.fill_pattern {
+        el.fill = StyleOverride::Set(fp.clone());
+    }
+    if let Some(fr) = rec.fill_rule {
+        el.fill_rule = Some(fr);
+    }
+    if let Some(pe) = &rec.path_effects {
+        el.path_effects.clone_from(pe);
+    }
+    if let Some(op) = rec.opacity {
+        el.opacity = Some(op);
+    }
+    if let Some(bl) = rec.blend {
+        el.blend = Some(bl);
+    }
+    if let Some(iso) = rec.isolation {
+        el.isolation = Some(iso);
+    }
+    if let Some(tf) = &rec.transform {
+        el.transform = Some(tf.clone());
+    }
+    if let Some(cl) = &rec.clip {
+        el.clip = Some(cl.clone());
+    }
+    if let Some(off) = rec.placement_offset {
+        el.offset = Some(off);
+    }
+    if let Some(ar) = rec.arrow {
+        el.arrow = Some(ar);
+    }
+}
+
+fn scope_primary_child_data(
+    kind: PlotKind,
+    role: ElementRole,
+    side: Option<ElementSide>,
+    all: Vec<crate::data::DataValue>,
+) -> Vec<crate::data::DataValue> {
+    use crate::data::DataRole as R;
+    let keep = |r: R| -> bool {
+        match (kind, role) {
+            (PlotKind::Line, ElementRole::Band) => matches!(
+                r,
+                R::X | R::Lower
+                    | R::Upper
+                    | R::Hue
+                    | R::Series
+                    | R::Group
+                    | R::FacetRow
+                    | R::FacetColumn
+            ),
+            (PlotKind::Dumbbell, ElementRole::Endpoint) => match side {
+                Some(ElementSide::Left) => {
+                    matches!(r, R::Category | R::Left | R::FacetRow | R::FacetColumn)
+                }
+                Some(ElementSide::Right) => {
+                    matches!(r, R::Category | R::Right | R::FacetRow | R::FacetColumn)
+                }
+                _ => true,
+            },
+            (
+                PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest,
+                ElementRole::Point,
+            ) => matches!(
+                r,
+                R::Estimate
+                    | R::Category
+                    | R::Term
+                    | R::Hue
+                    | R::Group
+                    | R::Series
+                    | R::FacetRow
+                    | R::FacetColumn
+            ),
+            (
+                PlotKind::PointInterval | PlotKind::Coefficient | PlotKind::Forest,
+                ElementRole::ErrorBar | ElementRole::ErrorCap,
+            ) => matches!(
+                r,
+                R::Lower
+                    | R::Upper
+                    | R::Category
+                    | R::Term
+                    | R::Hue
+                    | R::Group
+                    | R::Series
+                    | R::FacetRow
+                    | R::FacetColumn
+            ),
+            _ => true,
+        }
+    };
+    let filtered: Vec<_> = all
+        .iter()
+        .filter(|v| v.info().role().is_none_or(keep))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        all
+    } else {
+        filtered
+    }
+}
+
+/// Build an independently consumable `(Element, AuthoredLayer)` ONLY when the primary child
+/// represents a true closed identity mark with complete raw input bindings. Statistically
+/// derived or layout-coupled parts return `Err(dependency_message)` rather than fabricating
+/// empty templates or re-interpreting raw points as fitted curves.
+fn build_closed_primary_child(
+    desc: &PlotDescription,
+    role: ElementRole,
+    side: Option<ElementSide>,
+) -> std::result::Result<(Element, AuthoredLayer), String> {
     let p = &desc.payload;
-    match p.input.as_ref() {
-        PlotInput::Scatter { x, y, .. }
-        | PlotInput::Line { x, y, .. }
-        | PlotInput::Trajectory { x, y, .. }
-        | PlotInput::LinePath { x, y, .. } => {
+    match (p.input.as_ref(), role) {
+        (PlotInput::Scatter { x, y }, ElementRole::Point) => {
             let mut l = AuthoredLayer::new(Vec::new());
             l.x = Some(x.clone());
             l.y = Some(y.clone());
@@ -2436,10 +2653,86 @@ fn build_primary_child_authored_binding(desc: &PlotDescription) -> Option<Author
             l.source_rows.clone_from(&p.source_rows);
             l.point_color.clone_from(&p.point_color);
             l.point_size.clone_from(&p.point_size);
-            l.line_width.clone_from(&p.line_width);
-            Some(l)
+            let mut el = Element::point();
+            if let Some(sh) = &p.point_shape_override {
+                el.point_shape = Some(sh.clone());
+            }
+            if !matches!(p.point_outline_stroke, StyleOverride::Inherited) {
+                el.point_outline = p.point_outline_stroke.clone();
+            }
+            if !p.primary_path_effects.is_empty() {
+                el.path_effects.clone_from(&p.primary_path_effects);
+            }
+            Ok((el, l))
         }
-        PlotInput::Regression { x, y } => {
+        (PlotInput::Line { x, y }, ElementRole::Line | ElementRole::Point) => {
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x = Some(x.clone());
+            l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group = p.group.clone().or_else(|| p.series.clone());
+            l.source_rows.clone_from(&p.source_rows);
+            l.point_color.clone_from(&p.point_color);
+            l.point_size.clone_from(&p.point_size);
+            l.line_width.clone_from(&p.line_width);
+            let el = if role == ElementRole::Line {
+                Element::line()
+            } else {
+                Element::point()
+            };
+            Ok((el, l))
+        }
+        (PlotInput::Line { x, .. }, ElementRole::Band) => {
+            let Some(band) = p.line_band.as_ref() else {
+                return Err(
+                    "Line::Band has no attached lower/upper band values to form a closed ribbon declaration"
+                        .to_owned(),
+                );
+            };
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x = Some(x.clone());
+            l.lower = Some(band.lower().clone());
+            l.upper = Some(band.upper().clone());
+            l.hue.clone_from(&p.hue);
+            l.group = p.group.clone().or_else(|| p.series.clone());
+            l.source_rows.clone_from(&p.source_rows);
+            Ok((Element::ribbon_template(), l))
+        }
+        (PlotInput::Trajectory { x, y, group }, ElementRole::Line | ElementRole::Point) => {
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x = Some(x.clone());
+            l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group = Some(group.clone());
+            l.source_rows.clone_from(&p.source_rows);
+            l.point_color.clone_from(&p.point_color);
+            l.point_size.clone_from(&p.point_size);
+            l.line_width.clone_from(&p.line_width);
+            let el = if role == ElementRole::Line {
+                Element::line()
+            } else {
+                Element::point()
+            };
+            Ok((el, l))
+        }
+        (PlotInput::LinePath { x, y, group }, ElementRole::Line | ElementRole::Point) => {
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x = Some(x.clone());
+            l.y = Some(y.clone());
+            l.hue.clone_from(&p.hue);
+            l.group.clone_from(group);
+            l.source_rows.clone_from(&p.source_rows);
+            l.point_color.clone_from(&p.point_color);
+            l.point_size.clone_from(&p.point_size);
+            l.line_width.clone_from(&p.line_width);
+            let el = if role == ElementRole::Line {
+                Element::line()
+            } else {
+                Element::point()
+            };
+            Ok((el, l))
+        }
+        (PlotInput::Regression { x, y }, ElementRole::Point) => {
             let mut l = AuthoredLayer::new(Vec::new());
             l.x = Some(x.clone().into());
             l.y = Some(y.clone().into());
@@ -2448,9 +2741,87 @@ fn build_primary_child_authored_binding(desc: &PlotDescription) -> Option<Author
             l.source_rows.clone_from(&p.source_rows);
             l.point_color.clone_from(&p.point_color);
             l.point_size.clone_from(&p.point_size);
-            Some(l)
+            Ok((Element::point(), l))
         }
-        _ => None,
+        (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Connector) => {
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x0 = Some(left.clone().into());
+            l.x1 = Some(right.clone().into());
+            l.y0 = Some(category.clone().into());
+            l.y1 = Some(category.clone().into());
+            l.source_rows.clone_from(&p.source_rows);
+            Ok((Element::segment_template(), l))
+        }
+        (PlotInput::Dumbbell { category, left, right, .. }, ElementRole::Endpoint) => {
+            let vals = match side {
+                Some(ElementSide::Right) => right.clone(),
+                _ => left.clone(),
+            };
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x = Some(vals.into());
+            l.y = Some(category.clone().into());
+            l.source_rows.clone_from(&p.source_rows);
+            Ok((Element::point(), l))
+        }
+        (
+            PlotInput::PointInterval {
+                estimate,
+                category,
+                bounds,
+            }
+            | PlotInput::Forest {
+                estimate,
+                term: category,
+                bounds,
+                ..
+            },
+            ElementRole::Point | ElementRole::ErrorBar,
+        ) => {
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.hue.clone_from(&p.hue);
+            l.source_rows.clone_from(&p.source_rows);
+            if role == ElementRole::Point {
+                l.x = Some(estimate.clone().into());
+                l.y = Some(category.clone().into());
+                Ok((Element::point(), l))
+            } else {
+                l.x0 = Some(bounds.lower().clone().into());
+                l.x1 = Some(bounds.upper().clone().into());
+                l.y0 = Some(category.clone().into());
+                l.y1 = Some(category.clone().into());
+                Ok((Element::segment_template(), l))
+            }
+        }
+        (PlotInput::Coefficient { input, term }, ElementRole::Point) => {
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x = Some(input.values().clone().into());
+            l.y = Some(term.clone().into());
+            l.hue.clone_from(&p.hue);
+            l.source_rows.clone_from(&p.source_rows);
+            Ok((Element::point(), l))
+        }
+        (PlotInput::Coefficient { input, term }, ElementRole::ErrorBar) => {
+            let Some(bounds) = input.bounds() else {
+                return Err(
+                    "Coefficient::ErrorBar has no interval bounds on this point-only coefficient declaration"
+                        .to_owned(),
+                );
+            };
+            let mut l = AuthoredLayer::new(Vec::new());
+            l.x0 = Some(bounds.lower().clone().into());
+            l.x1 = Some(bounds.upper().clone().into());
+            l.y0 = Some(term.clone().into());
+            l.y1 = Some(term.clone().into());
+            l.hue.clone_from(&p.hue);
+            l.source_rows.clone_from(&p.source_rows);
+            Ok((Element::segment_template(), l))
+        }
+        _ => Err(format!(
+            "{}::{} is a derived or layout-coupled scientific sub-element that depends on its owning {} declaration and cannot be attached independently; reuse the owning primary Layer, inspect computed geometry via render_with_results(), or extract frozen vector content via output.drawn_element(ref)",
+            desc.kind().name(),
+            role.as_str(),
+            desc.kind().name()
+        )),
     }
 }
 
@@ -2467,22 +2838,46 @@ pub(crate) fn read_element(
                 .into(),
         ));
     }
-    if reference.is_occurrence_restricted() {
-        return Err(Error::Data(
-            "read_element() requires a declaration-level reference, not a facet occurrence restriction; call .declaration() first"
-                .into(),
-        ));
-    }
     let (target, canonical) = resolve_ref(desc, root, placement, declaring_panel, reference)?;
     match target {
         ResolvedTarget::PrimaryRoot => Ok(ElementSnapshot::Layer(Layer {
             declaration: LayerDeclaration::Primary(desc.clone()),
             reference: canonical,
         })),
-        ResolvedTarget::PointLayer { vec_index, .. } => Ok(ElementSnapshot::Layer(Layer {
-            declaration: LayerDeclaration::Points(desc.payload.point_layers[vec_index].clone()),
-            reference: canonical,
-        })),
+        ResolvedTarget::PointLayer { vec_index, .. } => {
+            let mut pl = desc.payload.point_layers[vec_index].clone();
+            if let Some(rec) = desc.payload.element_overrides.get(&OverrideKey {
+                instance: pl.identity.clone(),
+                occurrence: None,
+                selection: None,
+            }) {
+                if let Some(c) = rec
+                    .point_layer_color
+                    .or_else(|| rec.point_color.as_ref().and_then(ColorChannel::fixed_color))
+                {
+                    pl.color = Some(c);
+                }
+                if let Some(r) = rec.point_layer_radius {
+                    pl.radius = Some(r);
+                } else if let Some(r) = rec.point_size {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "clamped positive point layer radius"
+                    )]
+                    {
+                        pl.radius = Some(r.round().max(1.0) as u32);
+                    }
+                }
+                if let Some(a) = rec.point_layer_alpha.or(rec.opacity) {
+                    pl.alpha = Some(a);
+                }
+            }
+            Ok(ElementSnapshot::Layer(Layer {
+                declaration: LayerDeclaration::Points(pl),
+                reference: canonical,
+            }))
+        }
         ResolvedTarget::BarPointLayer { vec_index, .. } => Ok(ElementSnapshot::Layer(Layer {
             declaration: LayerDeclaration::BarPoints(
                 desc.payload.bar_point_layers[vec_index].clone(),
@@ -2491,6 +2886,33 @@ pub(crate) fn read_element(
         })),
         ResolvedTarget::AuthoredRoot { vec_index, .. } => {
             let mut cloned = desc.payload.added_layers[vec_index].layer.clone();
+            if let Some(rec) = desc.payload.element_overrides.get(&OverrideKey {
+                instance: cloned.id.clone(),
+                occurrence: None,
+                selection: None,
+            }) {
+                if let Some(v) = rec.visible {
+                    cloned.visible = v;
+                }
+                if let Some(tf) = &rec.transform {
+                    cloned.transform = Some(tf.clone());
+                }
+                if let Some(cl) = &rec.clip {
+                    cloned.clip = cl.clone();
+                }
+                for child in &mut cloned.elements {
+                    apply_local_record_to_snapshot_element(child, rec);
+                }
+            }
+            for child in &mut cloned.elements {
+                if let Some(crec) = desc.payload.element_overrides.get(&OverrideKey {
+                    instance: child.id.clone(),
+                    occurrence: None,
+                    selection: None,
+                }) {
+                    apply_local_record_to_snapshot_element(child, crec);
+                }
+            }
             cloned.from_read_element = true;
             Ok(ElementSnapshot::Layer(Layer {
                 declaration: LayerDeclaration::Authored(Box::new(cloned)),
@@ -2500,6 +2922,7 @@ pub(crate) fn read_element(
         ResolvedTarget::PrimaryChild {
             role, ref instance, ..
         } => {
+            let side = canonical.side();
             let owner = ElementRef::layer(
                 root,
                 placement,
@@ -2509,43 +2932,42 @@ pub(crate) fn read_element(
                 declaring_panel,
             )
             .with_domain_revision(Some(primary_obs_revision(desc, placement)));
-            let data_values = desc.primary_layer_data(&owner);
+            let data_values =
+                scope_primary_child_data(desc.kind, role, side, desc.primary_layer_data(&owner));
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let rec = primary_child_record(desc, role, instance);
-            let mut el = match role {
-                ElementRole::Line | ElementRole::FitLine | ElementRole::DensityCurve => {
-                    Element::line()
-                }
-                ElementRole::Segment
-                | ElementRole::Connector
-                | ElementRole::Whisker
-                | ElementRole::WhiskerCap
-                | ElementRole::Median
-                | ElementRole::ErrorBar
-                | ElementRole::ErrorCap
-                | ElementRole::ReferenceLine
-                | ElementRole::Rug => Element::segment_template(),
-                ElementRole::Band | ElementRole::DensityFill => Element::ribbon_template(),
-                _ => Element::point(),
-            };
-            el.visible = rec.visible;
-            el.point_shape = rec.point_shape;
-            el.point_radius = rec.point_size;
-            el.point_outline = rec.point_outline;
-            el.stroke = rec.stroke;
-            el.fill = rec.fill;
-            if let Some(pe) = rec.path_effects {
-                el.path_effects = pe;
-            }
-            el.opacity = rec.opacity;
-            el.blend = rec.blend;
-            el.transform = rec.transform;
-            el.clip = rec.clip;
+            let (mut el, authored_layer, dependency_error) =
+                match build_closed_primary_child(desc, role, side) {
+                    Ok((el, layer)) => (el, Some(layer), None),
+                    Err(dep_msg) => {
+                        let placeholder = match role {
+                            ElementRole::Line
+                            | ElementRole::FitLine
+                            | ElementRole::DensityCurve => Element::line(),
+                            ElementRole::Segment
+                            | ElementRole::Connector
+                            | ElementRole::Whisker
+                            | ElementRole::WhiskerCap
+                            | ElementRole::Median
+                            | ElementRole::ErrorBar
+                            | ElementRole::ErrorCap
+                            | ElementRole::ReferenceLine
+                            | ElementRole::Rug => Element::segment_template(),
+                            ElementRole::Band | ElementRole::DensityFill => {
+                                Element::ribbon_template()
+                            }
+                            _ => Element::point(),
+                        };
+                        (placeholder, None, Some(dep_msg))
+                    }
+                };
+            apply_local_record_to_snapshot_element(&mut el, &rec);
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
-                authored_layer: build_primary_child_authored_binding(desc),
+                authored_layer,
                 role_override: Some(role),
+                dependency_error,
             }));
             Ok(ElementSnapshot::Element(el))
         }
@@ -2559,6 +2981,38 @@ pub(crate) fn read_element(
             let mut el = element_at_path(layer, path)
                 .expect("resolved element")
                 .clone();
+            // Check non-isolated ancestor groups: inherit transform/clip, and detect
+            // isolated multi-sibling blend coupling that prevents lossless extraction.
+            let mut dependency_error = None;
+            for depth in 1..path.len() {
+                if let Some(anc) = element_at_path(layer, &path[..depth]) {
+                    let is_isolated_blend = anc
+                        .blend
+                        .is_some_and(|b| b != crate::style::BlendMode::Normal)
+                        || anc.isolation == Some(crate::style::Isolation::Isolate);
+                    let multi_sibling = matches!(&anc.kind, ElementKind::Group { children: kids } if kids.len() > 1);
+                    if is_isolated_blend && multi_sibling {
+                        dependency_error = Some(
+                            "element belongs to an isolated/blended multi-sibling Group and cannot be extracted independently without breaking compositing; read the owning Group or Layer instead"
+                                .to_owned(),
+                        );
+                        break;
+                    }
+                    if el.transform.is_none() {
+                        el.transform.clone_from(&anc.transform);
+                    }
+                    if el.clip.is_none() {
+                        el.clip.clone_from(&anc.clip);
+                    }
+                }
+            }
+            if let Some(rec) = desc.payload.element_overrides.get(&OverrideKey {
+                instance: el.id.clone(),
+                occurrence: None,
+                selection: None,
+            }) {
+                apply_local_record_to_snapshot_element(&mut el, rec);
+            }
             let owner = ElementRef::layer(
                 root,
                 placement,
@@ -2572,11 +3026,19 @@ pub(crate) fn read_element(
             let props = element_properties_resolved(desc, placement, &target, &canonical);
             let mut closed_layer = layer.clone();
             closed_layer.elements.clear();
+            closed_layer.name = None;
+            closed_layer.facet_target = None;
+            closed_layer.split = None;
+            closed_layer.split_col = None;
+            closed_layer.x_axis = None;
+            closed_layer.y_axis = None;
+            closed_layer.from_read_element = true;
             el.closed_env = Some(Arc::new(ClosedElementEnv {
                 data_values,
                 properties: props,
                 authored_layer: Some(closed_layer),
                 role_override: None,
+                dependency_error,
             }));
             Ok(ElementSnapshot::Element(el))
         }
@@ -3263,12 +3725,11 @@ fn selection_row_slot(
                     desc.payload.source_rows.as_ref()?
                 }
                 ResolvedTarget::AuthoredRoot { vec_index, .. }
-                | ResolvedTarget::AuthoredElement { vec_index, .. } => {
-                    desc.payload.added_layers[*vec_index]
-                        .layer
-                        .source_rows
-                        .as_ref()?
-                }
+                | ResolvedTarget::AuthoredElement { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .layer
+                    .source_rows
+                    .as_ref()?,
                 ResolvedTarget::PointLayer { .. } | ResolvedTarget::BarPointLayer { .. } => {
                     return None;
                 }
@@ -3529,6 +3990,13 @@ pub(crate) fn replace_element(
                     "replacing a child element declaration requires an Element value".into(),
                 ));
             };
+            if let Some(dep_err) = new_el
+                .closed_env
+                .as_ref()
+                .and_then(|env| env.dependency_error.as_deref())
+            {
+                return Err(Error::Data(dep_err.into()));
+            }
             let mut fresh = new_el.with_fresh_identity();
             fresh.closed_env = None;
             let new_id = fresh.id.clone();
@@ -4117,8 +4585,7 @@ pub(crate) fn has_primary_child_overrides(
     let child_id = desc.payload.primary_child_ids.get(role, side, 0);
     desc.payload.element_overrides.keys().any(|k| {
         child_id.is_some_and(|cid| &k.instance == cid)
-            || (k.instance == desc.identity
-                && (k.selection.is_some() || k.occurrence.is_some()))
+            || (k.instance == desc.identity && (k.selection.is_some() || k.occurrence.is_some()))
             || (!is_known_child_or_added(desc, &k.instance)
                 && (k.selection.is_some() || k.occurrence.is_some()))
     })
@@ -4150,7 +4617,11 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
             .primary_child_ids
             .all_ids()
             .any(|c| c == k.instance)
-            || !desc.payload.point_layers.iter().any(|l| l.identity == k.instance)
+            || !desc
+                .payload
+                .point_layers
+                .iter()
+                .any(|l| l.identity == k.instance)
                 && !desc
                     .payload
                     .bar_point_layers

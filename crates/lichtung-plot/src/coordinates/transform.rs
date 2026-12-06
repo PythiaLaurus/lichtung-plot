@@ -875,6 +875,8 @@ impl Coordinates {
     #[must_use]
     pub const fn is_cartesian(&self) -> bool {
         matches!(self.inner, CoordinatesInner::Cartesian)
+            && matches!(self.frame, CoordinateFrame::Panel)
+            && self.projected_window.is_none()
     }
 
     /// Short canonical kind name.

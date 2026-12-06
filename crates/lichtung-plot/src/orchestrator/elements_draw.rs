@@ -670,7 +670,9 @@ fn apply_authored_element_override(
                 *slot = rec.outline.clone();
             }
             if !matches!(slot, StyleOverride::Disabled)
-                && (rec.edge_color.is_some() || rec.edge_width.is_some() || rec.edge_alpha.is_some())
+                && (rec.edge_color.is_some()
+                    || rec.edge_width.is_some()
+                    || rec.edge_alpha.is_some())
             {
                 let mut st = match &*slot {
                     StyleOverride::Set(s) => s.clone(),
@@ -761,7 +763,9 @@ fn apply_authored_element_override(
                     .get_style()
                     .cloned()
                     .unwrap_or_else(|| theme.typography.axes.tick_label.clone());
-                text.edit_style(crate::elements::primary_emit::apply_text_theme_override(&base, &rec));
+                text.edit_style(crate::elements::primary_emit::apply_text_theme_override(
+                    &base, &rec,
+                ));
             }
             if let Some(tl) = &rec.text_layout {
                 text.edit_layout(tl.clone());

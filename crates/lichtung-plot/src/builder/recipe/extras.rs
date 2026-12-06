@@ -234,7 +234,27 @@ impl Codec for crate::scales::Normalization {
                 "right_closed",
             ],
         )?;
-        match field::<String>(fields, "kind", None)?.as_str() {
+        let kind: String = field(fields, "kind", None)?;
+        let allowed: &[&str] = match kind.as_str() {
+            "linear" => &["kind"],
+            "log" => &["kind", "base"],
+            "symlog" => &["kind", "linthresh", "linscale", "base"],
+            "asinh" => &["kind", "linear_width"],
+            "power" => &["kind", "gamma"],
+            "two_slope" => &["kind", "vcenter"],
+            "control_points" => &["kind", "values", "positions"],
+            "cyclic" => &["kind", "start", "period"],
+            "binned" => &["kind", "boundaries", "right_closed"],
+            other => return Err(invalid(format!("unknown normalization kind {other:?}"))),
+        };
+        for (k, _) in fields.iter() {
+            if !allowed.contains(&k) {
+                return Err(invalid(format!(
+                    "unexpected field {k:?} for normalization kind {kind:?}"
+                )));
+            }
+        }
+        match kind.as_str() {
             "linear" => Ok(Self::Linear),
             "log" => Self::log(field(fields, "base", Some(10.0))?),
             "symlog" => Self::symlog(
@@ -263,7 +283,7 @@ impl Codec for crate::scales::Normalization {
                 field::<Vec<f64>>(fields, "boundaries", None)?,
                 field(fields, "right_closed", Some(false))?,
             ),
-            other => Err(invalid(format!("unknown normalization kind {other:?}"))),
+            _ => unreachable!("checked above"),
         }
     }
 }
@@ -1272,6 +1292,10 @@ fn read_alpha(
     Ok(alpha)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "reads extra plot collections and allocates stable layer slots in declaration order"
+)]
 pub(super) fn read(
     kind: crate::spec::PlotKind,
     mode: Option<CollectionMode>,
@@ -1358,14 +1382,32 @@ pub(super) fn read(
         if let Some(histogram) = histogram {
             payload.histogram_composite = Arc::new(histogram(resolver)?);
         }
-        payload.point_layers = points
+        let built_points: Vec<PointLayer> = points
             .into_iter()
             .map(|build| build(resolver))
             .collect::<Result<_>>()?;
-        payload.bar_point_layers = bar_points
+        let built_bar_points: Vec<BarPointLayer> = bar_points
             .into_iter()
             .map(|build| build(resolver))
             .collect::<Result<_>>()?;
+        for pl in built_points {
+            let slot = payload.next_added_slot;
+            payload.next_added_slot += 1;
+            payload.point_layers.push(pl);
+            payload.point_layer_slots.push(slot);
+            payload
+                .layer_draw_order
+                .push(crate::elements::LayerSlot::Added(slot));
+        }
+        for bpl in built_bar_points {
+            let slot = payload.next_added_slot;
+            payload.next_added_slot += 1;
+            payload.bar_point_layers.push(bpl);
+            payload.bar_point_layer_slots.push(slot);
+            payload
+                .layer_draw_order
+                .push(crate::elements::LayerSlot::Added(slot));
+        }
         Ok(())
     }))
 }

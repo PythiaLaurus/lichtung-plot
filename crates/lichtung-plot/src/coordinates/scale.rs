@@ -777,6 +777,23 @@ impl AxisScale {
                 )))
             }
         };
+        let allowed: &[&str] = match kind {
+            "log" => &["kind", "base"],
+            "symlog" => &["kind", "linthresh", "linscale", "base"],
+            "asinh" => &["kind", "linear_width"],
+            other => {
+                return Err(Error::Data(
+                    format!("unknown axis scale kind {other:?}").into(),
+                ));
+            }
+        };
+        for (k, _) in table.iter() {
+            if !allowed.contains(&k) {
+                return Err(Error::Data(
+                    format!("unexpected field {k:?} for axis scale kind {kind:?}").into(),
+                ));
+            }
+        }
         match kind {
             "log" => {
                 let base = num("base")
@@ -795,9 +812,7 @@ impl AxisScale {
                     .ok_or_else(|| Error::Data("asinh scale requires `linear_width`".into()))??;
                 Self::asinh(linear_width)
             }
-            other => Err(Error::Data(
-                format!("unknown axis scale kind {other:?}").into(),
-            )),
+            _ => unreachable!("checked above"),
         }
     }
 }

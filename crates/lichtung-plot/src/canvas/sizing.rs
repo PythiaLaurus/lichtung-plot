@@ -522,8 +522,7 @@ pub(super) fn axis_inputs(
                 let r = round
                     .feedback_domain(&member.scope.address, FeedbackKind::AutomaticDomainY)
                     .map_or(mb, |range| (mb.0.min(range.0), mb.1.max(range.1)));
-                shared =
-                    Some(shared.map_or(r, |prior| (prior.0.min(r.0), prior.1.max(r.1))));
+                shared = Some(shared.map_or(r, |prior| (prior.0.min(r.0), prior.1.max(r.1))));
             }
             if let Some(s) = shared {
                 ranges[1] = s;

@@ -346,9 +346,11 @@ impl DensityPayload {
         with_clip(backend, self.clip, |backend| {
             for curve in &self.curves {
                 if curve.fill.len() >= 3 {
-                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::DensityFill), |b| {
-                        b.draw_polygon(&curve.fill, &curve.fill_style)
-                    })?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::DensityFill),
+                        |b| b.draw_polygon(&curve.fill, &curve.fill_style),
+                    )?;
                 }
                 with_mark_tag(
                     backend,

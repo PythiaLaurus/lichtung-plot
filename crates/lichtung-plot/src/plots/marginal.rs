@@ -416,13 +416,13 @@ impl MarginalPayload {
         owner: &layout::PanelPath,
         backend: &mut dyn Backend,
     ) -> Result<(), Error> {
+        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
+        use crate::elements::ElementRole;
         use crate::{
             elements::LayerSlot,
             layout::{MarginalRegion, PaintRole},
             render::backend::with_paint,
         };
-        use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
-        use crate::elements::ElementRole;
         if let Some(style) = &self.tick_style {
             with_mark_tag(backend, &PrimaryMarkTag::chrome(), |backend| {
                 with_paint(backend, owner, PaintRole::Axes, None, |backend| {

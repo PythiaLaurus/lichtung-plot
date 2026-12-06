@@ -453,10 +453,14 @@ impl GuideSpec {
         color: Option<Color>,
         width: Option<f32>,
         pattern: Option<LinePattern>,
+        fill: Option<Color>,
+        alpha: Option<f64>,
     ) {
         self.color = color;
         self.width = width;
         self.pattern = pattern;
+        self.fill = fill;
+        self.alpha = alpha;
     }
 
     pub(crate) fn line_style(&self, theme: &crate::Theme) -> crate::render::backend::LineStyle {

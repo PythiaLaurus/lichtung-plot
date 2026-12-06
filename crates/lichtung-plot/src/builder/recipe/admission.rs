@@ -109,6 +109,10 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
         (kind == PlotKind::LinePath, &["line_path_style"]),
         (kind == PlotKind::Matrix, &[super::matrix_numbers::FIELD]),
         (
+            kind == PlotKind::Drawing,
+            &["drawing_axes", "drawing_editable"][..],
+        ),
+        (
             kind == PlotKind::Interaction,
             &["interaction_connectors", "interaction_styles"],
         ),

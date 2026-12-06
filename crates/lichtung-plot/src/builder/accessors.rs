@@ -1356,10 +1356,11 @@ impl PlotDescription {
     ) -> Option<(f64, f64)> {
         let resolved = crate::scales::resolve::resolve_plot_scale(self, reference, true).ok()?;
         if !self.payload.scale_groups.is_empty() {
-            if let Ok(reconciled) = crate::scales::resolve::reconcile_scale_groups(
-                &self.payload.scale_groups,
-                |sref| crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r)),
-            ) {
+            if let Ok(reconciled) =
+                crate::scales::resolve::reconcile_scale_groups(&self.payload.scale_groups, |sref| {
+                    crate::scales::resolve::resolve_plot_scale(self, sref, true).map(|r| (0, r))
+                })
+            {
                 if let Some(&dom) = reconciled.numeric_domains.get(&(0, resolved.key)) {
                     return Some(dom);
                 }

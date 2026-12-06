@@ -603,6 +603,35 @@ impl DurationUnit {
             Self::Week => 604_800 * 1_000_000_000,
         }
     }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Nanosecond => "ns",
+            Self::Microsecond => "us",
+            Self::Millisecond => "ms",
+            Self::Second => "s",
+            Self::Minute => "min",
+            Self::Hour => "h",
+            Self::Day => "d",
+            Self::Week => "w",
+        }
+    }
+
+    pub(crate) fn parse_str(value: &str) -> Result<Self> {
+        match value {
+            "ns" | "nanosecond" => Ok(Self::Nanosecond),
+            "us" | "microsecond" => Ok(Self::Microsecond),
+            "ms" | "millisecond" => Ok(Self::Millisecond),
+            "s" | "second" => Ok(Self::Second),
+            "min" | "minute" => Ok(Self::Minute),
+            "h" | "hour" => Ok(Self::Hour),
+            "d" | "day" => Ok(Self::Day),
+            "w" | "week" => Ok(Self::Week),
+            other => Err(Error::Data(
+                format!("unknown duration unit {other:?}").into(),
+            )),
+        }
+    }
 }
 
 impl Duration {

@@ -23,8 +23,8 @@ use super::{
 };
 mod plan;
 pub(crate) use plan::{
-    build_plan_with_sources, schema as plan_schema, BaseBlueprint, SourceGraphBlueprint,
-    StepBlueprint,
+    build_plan_from_frozen, build_plan_with_sources, schema as plan_schema, BaseBlueprint,
+    SourceGraphBlueprint, StepBlueprint,
 };
 
 pub(crate) const CONTENT_FIELDS: &[&str] = &[
@@ -572,6 +572,26 @@ impl CompositionSource {
                     crate::recipe::CanvasRecipeScope::Full,
                 )?,
             ),
+            Source::DrawnRef(_) => {
+                return Err(invalid(
+                    "process-local ElementRef shorthand cannot be serialized directly in a portable recipe",
+                ));
+            }
+            Source::Element(snapshot) => {
+                let has_cb = match snapshot.as_ref() {
+                    crate::elements::ElementSnapshot::Element(el) => el.has_custom_callback(),
+                    crate::elements::ElementSnapshot::Layer(layer) => matches!(
+                        &layer.declaration,
+                        crate::elements::LayerDeclaration::Authored(al) if al.has_custom_callback()
+                    ),
+                };
+                if has_cb {
+                    return Err(invalid(
+                        "non-portable Element.custom build callback cannot be exported in a portable recipe",
+                    ));
+                }
+                return Ok(());
+            }
             _ => return Ok(()),
         };
         let recipe = crate::recipe::Recipe::from_capture(root, value, context)?;

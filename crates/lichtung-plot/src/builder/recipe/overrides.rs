@@ -1,0 +1,4430 @@
+#![allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::cast_precision_loss,
+    clippy::type_complexity,
+    clippy::single_match_else,
+    clippy::needless_borrows_for_generic_args,
+    reason = "portable TOML serialization, schema, and validated rebinding for 0.4.0 object model, layers, channels, and scale groups"
+)]
+//! Portable TOML codecs and validated rebind routines for `0.4.0` plot declarations:
+//! - `element_overrides` (Full and Style, using logical portable addresses & original keys;
+//!   never `InstanceId` birth tokens or private command logs)
+//! - `scale_groups` (`ScaleRef` + `ScaleShare`, shared with `canvas::recipe`)
+//! - `point_size`, `point_color` (including `22a` `ComponentColorScale`), `line_width`
+//! - `point_shape_override`, `point_outline_stroke`, `primary_path_effects`, `scale_color_formats`
+//! - `added_layers`, `layer_draw_order`, `primary_present`, `primary_visible`, `drawing_editable`
+//! - `coordinate_grids`, `floating_axes`, `local_axis_overrides` (`axis_in`)
+//! - Reusable `Paint`, `Stroke`, `Path2D`, `PathEffect`, `Transform2D`, `DataClip` codecs.
+
+use std::sync::Arc;
+
+use toml_edit::{Array, InlineTable, Item, TableLike, Value};
+
+use crate::alpha::AlphaEncoding;
+use crate::builder::{AddedLayerEntry, PlotDescription};
+use crate::coordinates::space::Affine2D;
+use crate::coordinates::{
+    AxisOptions, AxisRef, AxisScale, CoordinateFrame, CoordinateGrid, Coordinates, DataClip,
+    FloatingAxis, Transform2D,
+};
+use crate::data::{AxisValues, GroupKey, InstanceId, RawKey};
+use crate::elements::model::{
+    ElementEditField, ElementRole, ElementSelection, ElementSide, LocalEditRecord, MemberKey,
+    MemberKeyValue, OverrideKey,
+};
+use crate::elements::overlay::{DomainUse, ViewTarget};
+use crate::elements::path::{AngleUnit, ArcEnd, CurveShape, Geometry2D, Path2D, PathCommand};
+use crate::elements::scene::{AuthoredLayer, Element, ElementKind};
+use crate::elements::{LayerSlot, SignificanceMarkStyle};
+use crate::layout::{Anchor, FacetCell, PanelPath};
+use crate::numeric::format::NumericFormat;
+use crate::recipe::capture::{portable_key, Capture};
+use crate::recipe::codec::{array_items, field, invalid, table, table_checked, Codec};
+use crate::recipe::declaration::{BindingRequirement, BindingValueType, Group};
+use crate::recipe::resolve::Resolver;
+use crate::recipe::schema::{self as grammar, Schema};
+use crate::scales::{
+    ColorChannel, ColorCombination, ColorDomain, ColorLut, ColorSpace, ComponentColorScale,
+    ContinuousColorScale, GamutPolicy, HueDirection, Normalization, OutsidePolicy, ScaleChannel,
+    ScaleGroup, ScaleRef, ScaleShare, SizeMode, SizeScale, TableSampling, TableShape, WidthScale,
+};
+use crate::spec::TextWeight;
+use crate::style::{
+    ArrowEnds, ArrowHead, ArrowStyle, BlendMode, ColorStop, FillRule, HatchPaint, Isolation,
+    LineCap, LineJoin, LinePattern, LinearPaint, Paint, PaintSpace, PathEffect, PointShape,
+    RadialPaint, SpreadMode, Stroke, StrokeSpace, StyleOverride,
+};
+use crate::text::{FontStack, TextLayout};
+use crate::theme::TextTheme;
+use crate::{CategoryValues, Color, Error, NumericValues, Result, Text};
+
+fn num(item: &Item, label: &str) -> Result<f64> {
+    item.as_float()
+        .or_else(|| item.as_integer().map(|i| i as f64))
+        .filter(|v| v.is_finite())
+        .ok_or_else(|| invalid(format!("{label} must be a finite number")))
+}
+
+fn items_vec(item: &Item) -> Result<Vec<&Item>> {
+    Ok(array_items(item)?.collect())
+}
+
+fn pair_f64_encode(p: (f64, f64)) -> Value {
+    let mut arr = Array::new();
+    arr.push(p.0.encode());
+    arr.push(p.1.encode());
+    Value::from(arr)
+}
+
+fn pair_f64_decode(item: &Item, label: &str) -> Result<(f64, f64)> {
+    let items = items_vec(item)?;
+    if items.len() != 2 {
+        return Err(invalid(format!(
+            "{label} must be a 2-element numeric array"
+        )));
+    }
+    Ok((num(items[0], label)?, num(items[1], label)?))
+}
+
+fn vec_f64_encode(v: &[f64]) -> Value {
+    let mut arr = Array::new();
+    for &x in v {
+        arr.push(x.encode());
+    }
+    Value::from(arr)
+}
+
+fn vec_f64_decode(item: &Item, label: &str) -> Result<Vec<f64>> {
+    array_items(item)?.map(|it| num(it, label)).collect()
+}
+
+fn str_field<'a>(t: &'a dyn TableLike, key: &str) -> Result<&'a str> {
+    t.get(key)
+        .and_then(Item::as_str)
+        .ok_or_else(|| invalid(format!("missing string field {key:?}")))
+}
+
+fn parse_str_item<T>(item: &Item, label: &str, f: impl FnOnce(&str) -> Result<T>) -> Result<T> {
+    let s = item
+        .as_str()
+        .ok_or_else(|| invalid(format!("{label} must be a string")))?;
+    f(s)
+}
+
+// ── Path2D / Geometry2D ──────────────────────────────────────────────────────
+
+pub(crate) fn encode_path2d(path: &Path2D) -> Value {
+    let mut t = InlineTable::new();
+    let mut cmds = Array::new();
+    for cmd in path.commands() {
+        let mut c = InlineTable::new();
+        match *cmd {
+            PathCommand::MoveTo(x, y) => {
+                c.insert("op", Value::from("M"));
+                c.insert("x", x.encode());
+                c.insert("y", y.encode());
+            }
+            PathCommand::LineTo(x, y) => {
+                c.insert("op", Value::from("L"));
+                c.insert("x", x.encode());
+                c.insert("y", y.encode());
+            }
+            PathCommand::QuadTo(cx, cy, x, y) => {
+                c.insert("op", Value::from("Q"));
+                c.insert("cx", cx.encode());
+                c.insert("cy", cy.encode());
+                c.insert("x", x.encode());
+                c.insert("y", y.encode());
+            }
+            PathCommand::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                c.insert("op", Value::from("C"));
+                c.insert("c1x", c1x.encode());
+                c.insert("c1y", c1y.encode());
+                c.insert("c2x", c2x.encode());
+                c.insert("c2y", c2y.encode());
+                c.insert("x", x.encode());
+                c.insert("y", y.encode());
+            }
+            PathCommand::Arc(seg) => {
+                c.insert("op", Value::from("A"));
+                c.insert("cx", seg.center().0.encode());
+                c.insert("cy", seg.center().1.encode());
+                c.insert("r", seg.radius().encode());
+                c.insert("start", seg.start().encode());
+                c.insert("stop", seg.stop().encode());
+                c.insert("unit", Value::from(seg.unit().as_str()));
+            }
+            PathCommand::Close => {
+                c.insert("op", Value::from("Z"));
+            }
+        }
+        cmds.push(Value::from(c));
+    }
+    t.insert("commands", Value::from(cmds));
+    if path.get_fill_rule() != FillRule::NonZero {
+        t.insert("fill_rule", Value::from(path.get_fill_rule().as_str()));
+    }
+    if let Some(area) = path.get_reference_area() {
+        t.insert("reference_area", area.encode());
+    }
+    Value::from(t)
+}
+
+pub(crate) fn decode_path2d(item: &Item) -> Result<Path2D> {
+    let t = table(item, &["commands", "fill_rule", "reference_area"])?;
+    let mut path = Path2D::new();
+    let cmds = t
+        .get("commands")
+        .ok_or_else(|| invalid("path requires 'commands'"))?;
+    for c_item in array_items(cmds)? {
+        let ct = table_checked(c_item, |k| {
+            matches!(
+                k,
+                "op" | "x"
+                    | "y"
+                    | "cx"
+                    | "cy"
+                    | "c1x"
+                    | "c1y"
+                    | "c2x"
+                    | "c2y"
+                    | "r"
+                    | "start"
+                    | "stop"
+                    | "unit"
+            )
+        })?;
+        match str_field(ct, "op")? {
+            "M" => {
+                path = path.move_to(
+                    num(ct.get("x").ok_or_else(|| invalid("missing x"))?, "x")?,
+                    num(ct.get("y").ok_or_else(|| invalid("missing y"))?, "y")?,
+                )?;
+            }
+            "L" => {
+                path = path.line_to(
+                    num(ct.get("x").ok_or_else(|| invalid("missing x"))?, "x")?,
+                    num(ct.get("y").ok_or_else(|| invalid("missing y"))?, "y")?,
+                )?;
+            }
+            "Q" => {
+                path = path.quad_to(
+                    num(ct.get("cx").ok_or_else(|| invalid("missing cx"))?, "cx")?,
+                    num(ct.get("cy").ok_or_else(|| invalid("missing cy"))?, "cy")?,
+                    num(ct.get("x").ok_or_else(|| invalid("missing x"))?, "x")?,
+                    num(ct.get("y").ok_or_else(|| invalid("missing y"))?, "y")?,
+                )?;
+            }
+            "C" => {
+                path = path.cubic_to(
+                    num(ct.get("c1x").ok_or_else(|| invalid("missing c1x"))?, "c1x")?,
+                    num(ct.get("c1y").ok_or_else(|| invalid("missing c1y"))?, "c1y")?,
+                    num(ct.get("c2x").ok_or_else(|| invalid("missing c2x"))?, "c2x")?,
+                    num(ct.get("c2y").ok_or_else(|| invalid("missing c2y"))?, "c2y")?,
+                    num(ct.get("x").ok_or_else(|| invalid("missing x"))?, "x")?,
+                    num(ct.get("y").ok_or_else(|| invalid("missing y"))?, "y")?,
+                )?;
+            }
+            "A" => {
+                let cx = num(ct.get("cx").ok_or_else(|| invalid("missing cx"))?, "cx")?;
+                let cy = num(ct.get("cy").ok_or_else(|| invalid("missing cy"))?, "cy")?;
+                let r = num(ct.get("r").ok_or_else(|| invalid("missing r"))?, "r")?;
+                let start = num(
+                    ct.get("start").ok_or_else(|| invalid("missing start"))?,
+                    "start",
+                )?;
+                let stop = num(
+                    ct.get("stop").ok_or_else(|| invalid("missing stop"))?,
+                    "stop",
+                )?;
+                let unit = ct
+                    .get("unit")
+                    .and_then(Item::as_str)
+                    .map(AngleUnit::parse_str)
+                    .transpose()?
+                    .unwrap_or(AngleUnit::Degree);
+                path = path.append_arc((cx, cy), r, start, ArcEnd::Stop(stop), unit)?;
+            }
+            "Z" => {
+                path = path.close();
+            }
+            other => return Err(invalid(format!("unknown path command op {other:?}"))),
+        }
+    }
+    if let Some(fr) = t.get("fill_rule") {
+        path = path.fill_rule(parse_str_item(fr, "fill_rule", FillRule::parse_str)?);
+    }
+    if let Some(area) = t.get("reference_area") {
+        path = path.reference_area(num(area, "reference_area")?)?;
+    }
+    Ok(path)
+}
+
+// ── Transform2D / Affine2D / DataClip ────────────────────────────────────────
+
+fn encode_affine(a: Affine2D) -> Value {
+    vec_f64_encode(&a.coeffs())
+}
+
+fn decode_affine(item: &Item) -> Result<Affine2D> {
+    let v = vec_f64_decode(item, "affine")?;
+    if v.len() != 6 {
+        return Err(invalid("affine matrix must have 6 finite numbers"));
+    }
+    Affine2D::matrix(v[0], v[1], v[2], v[3], v[4], v[5])
+}
+
+pub(crate) fn encode_transform(tf: &Transform2D) -> Value {
+    let mut t = InlineTable::new();
+    if let Some(space) = tf.base_space() {
+        t.insert("space", Value::from(space.as_str()));
+    } else if let Some((tx, ty)) = tf.blended_parts() {
+        t.insert("blend_x", encode_transform(tx));
+        t.insert("blend_y", encode_transform(ty));
+    }
+    if !tf.before_affines().is_empty() {
+        let mut arr = Array::new();
+        for &a in tf.before_affines() {
+            arr.push(encode_affine(a));
+        }
+        t.insert("before", Value::from(arr));
+    }
+    if !tf.after_affines().is_empty() {
+        let mut arr = Array::new();
+        for &a in tf.after_affines() {
+            arr.push(encode_affine(a));
+        }
+        t.insert("after", Value::from(arr));
+    }
+    if let Some(xa) = tf.get_x_axis() {
+        t.insert("x_axis", xa.encode());
+    }
+    if let Some(ya) = tf.get_y_axis() {
+        t.insert("y_axis", ya.encode());
+    }
+    Value::from(t)
+}
+
+pub(crate) fn decode_transform(item: &Item) -> Result<Transform2D> {
+    if let Some(s) = item.as_str() {
+        return Transform2D::from_name(s);
+    }
+    let t = table(
+        item,
+        &[
+            "space", "blend_x", "blend_y", "before", "after", "x_axis", "y_axis",
+        ],
+    )?;
+    let mut tf = if let Some(s) = t.get("space") {
+        parse_str_item(s, "space", Transform2D::from_name)?
+    } else if let (Some(bx), Some(by)) = (t.get("blend_x"), t.get("blend_y")) {
+        Transform2D::blend(decode_transform(bx)?, decode_transform(by)?)?
+    } else {
+        return Err(invalid(
+            "transform requires 'space' or ('blend_x', 'blend_y')",
+        ));
+    };
+    if let Some(bef) = t.get("before") {
+        for a in array_items(bef)? {
+            tf = tf.before(decode_affine(a)?);
+        }
+    }
+    if let Some(aft) = t.get("after") {
+        for a in array_items(aft)? {
+            tf = tf.after(decode_affine(a)?);
+        }
+    }
+    if let Some(xa) = t.get("x_axis") {
+        tf = tf.x_axis(AxisRef::decode(xa, None)?);
+    }
+    if let Some(ya) = t.get("y_axis") {
+        tf = tf.y_axis(AxisRef::decode(ya, None)?);
+    }
+    Ok(tf)
+}
+
+pub(crate) fn encode_clip(clip: &DataClip) -> Value {
+    match clip {
+        DataClip::Panel => Value::from("panel"),
+        DataClip::Visible => Value::from("visible"),
+        DataClip::Path { shape, transform } => {
+            let mut t = InlineTable::new();
+            t.insert("kind", Value::from("path"));
+            t.insert("path", encode_path2d(&shape.to_path2d()));
+            if let Some(tf) = transform {
+                t.insert("transform", encode_transform(tf));
+            }
+            Value::from(t)
+        }
+    }
+}
+
+pub(crate) fn decode_clip(item: &Item) -> Result<DataClip> {
+    if let Some(s) = item.as_str() {
+        return match s {
+            "panel" => Ok(DataClip::Panel),
+            "visible" => Ok(DataClip::Visible),
+            other => Err(invalid(format!(
+                "unknown clip mode {other:?}; expected 'panel' or 'visible'"
+            ))),
+        };
+    }
+    let t = table(item, &["kind", "path", "transform"])?;
+    if str_field(t, "kind")? != "path" {
+        return Err(invalid("clip table kind must be 'path'"));
+    }
+    let p = decode_path2d(
+        t.get("path")
+            .ok_or_else(|| invalid("clip requires 'path'"))?,
+    )?;
+    let mut clip = DataClip::path(p)?;
+    if let Some(tf) = t.get("transform") {
+        clip = clip.transform(decode_transform(tf)?)?;
+    }
+    Ok(clip)
+}
+
+// ── Paint / Stroke / PathEffect / ArrowStyle ─────────────────────────────────
+
+fn encode_stops(stops: &[ColorStop]) -> Value {
+    let mut arr = Array::new();
+    for s in stops {
+        let mut st = InlineTable::new();
+        st.insert("offset", s.offset().encode());
+        st.insert("color", s.color().encode());
+        arr.push(Value::from(st));
+    }
+    Value::from(arr)
+}
+
+fn decode_stops(item: &Item) -> Result<Vec<ColorStop>> {
+    array_items(item)?
+        .map(|s| {
+            let t = table(s, &["offset", "color"])?;
+            let off = num(
+                t.get("offset")
+                    .ok_or_else(|| invalid("stop missing offset"))?,
+                "offset",
+            )?;
+            let col = Color::decode(
+                t.get("color")
+                    .ok_or_else(|| invalid("stop missing color"))?,
+                None,
+            )?;
+            ColorStop::new(off, col)
+        })
+        .collect()
+}
+
+pub(crate) fn encode_paint(paint: &Paint) -> Result<Value> {
+    match paint {
+        Paint::Solid(c) => Ok(c.encode()),
+        Paint::Linear(LinearPaint {
+            start,
+            end,
+            stops,
+            spread,
+            space,
+            transform,
+        }) => {
+            let mut t = InlineTable::new();
+            t.insert("kind", Value::from("linear"));
+            t.insert("start", pair_f64_encode(*start));
+            t.insert("end", pair_f64_encode(*end));
+            t.insert("stops", encode_stops(stops));
+            if *spread != SpreadMode::Pad {
+                t.insert("spread", Value::from(spread.as_str()));
+            }
+            if let PaintSpace::Coordinates(tf) = space {
+                t.insert("space", encode_transform(tf));
+            }
+            if let Some(a) = transform {
+                t.insert("transform", encode_affine(*a));
+            }
+            Ok(Value::from(t))
+        }
+        Paint::Radial(RadialPaint {
+            center,
+            radius,
+            focal,
+            stops,
+            spread,
+            space,
+            transform,
+        }) => {
+            let mut t = InlineTable::new();
+            t.insert("kind", Value::from("radial"));
+            t.insert("center", pair_f64_encode(*center));
+            t.insert("radius", radius.encode());
+            if let Some(f) = focal {
+                t.insert("focal", pair_f64_encode(*f));
+            }
+            t.insert("stops", encode_stops(stops));
+            if *spread != SpreadMode::Pad {
+                t.insert("spread", Value::from(spread.as_str()));
+            }
+            if let PaintSpace::Coordinates(tf) = space {
+                t.insert("space", encode_transform(tf));
+            }
+            if let Some(a) = transform {
+                t.insert("transform", encode_affine(*a));
+            }
+            Ok(Value::from(t))
+        }
+        Paint::Hatch(HatchPaint {
+            angle,
+            spacing,
+            width,
+            color,
+            background,
+            origin,
+        }) => {
+            let mut t = InlineTable::new();
+            t.insert("kind", Value::from("hatch"));
+            t.insert("angle", angle.encode());
+            t.insert("spacing", spacing.encode());
+            t.insert("width", width.encode());
+            t.insert("color", color.encode());
+            if let Some(bg) = background {
+                t.insert("background", bg.encode());
+            }
+            if origin.0 != 0.0 || origin.1 != 0.0 {
+                t.insert("origin", pair_f64_encode(*origin));
+            }
+            Ok(Value::from(t))
+        }
+        Paint::Tile(_) => Err(invalid(
+            "Paint::Tile cannot be encoded inline in a portable recipe without an asset reference",
+        )),
+    }
+}
+
+pub(crate) fn decode_paint(item: &Item) -> Result<Paint> {
+    if item.as_str().is_some() {
+        return Ok(Paint::Solid(Color::decode(item, None)?));
+    }
+    let Some(tbl) = item.as_table_like() else {
+        return Err(invalid("paint must be a color or paint table"));
+    };
+    if !tbl.contains_key("kind") {
+        return Ok(Paint::Solid(Color::decode(item, None)?));
+    }
+    match str_field(tbl, "kind")? {
+        "solid" => {
+            let t = table(item, &["kind", "color"])?;
+            Ok(Paint::Solid(field(t, "color", None)?))
+        }
+        "linear" => {
+            let t = table(
+                item,
+                &[
+                    "kind",
+                    "start",
+                    "end",
+                    "stops",
+                    "spread",
+                    "space",
+                    "transform",
+                ],
+            )?;
+            let start = pair_f64_decode(
+                t.get("start")
+                    .ok_or_else(|| invalid("linear missing start"))?,
+                "start",
+            )?;
+            let end = pair_f64_decode(
+                t.get("end").ok_or_else(|| invalid("linear missing end"))?,
+                "end",
+            )?;
+            let stops = decode_stops(
+                t.get("stops")
+                    .ok_or_else(|| invalid("linear missing stops"))?,
+            )?;
+            let mut p = Paint::linear(start, end, stops)?;
+            if let Paint::Linear(ref mut lp) = p {
+                if let Some(sp) = t.get("spread") {
+                    lp.spread = parse_str_item(sp, "spread", SpreadMode::parse_str)?;
+                }
+                if let Some(sc) = t.get("space") {
+                    lp.space = PaintSpace::Coordinates(Box::new(decode_transform(sc)?));
+                }
+                if let Some(af) = t.get("transform") {
+                    lp.transform = Some(decode_affine(af)?);
+                }
+            }
+            Ok(p)
+        }
+        "radial" => {
+            let t = table(
+                item,
+                &[
+                    "kind",
+                    "center",
+                    "radius",
+                    "focal",
+                    "stops",
+                    "spread",
+                    "space",
+                    "transform",
+                ],
+            )?;
+            let center = pair_f64_decode(
+                t.get("center")
+                    .ok_or_else(|| invalid("radial missing center"))?,
+                "center",
+            )?;
+            let radius = num(
+                t.get("radius")
+                    .ok_or_else(|| invalid("radial missing radius"))?,
+                "radius",
+            )?;
+            let stops = decode_stops(
+                t.get("stops")
+                    .ok_or_else(|| invalid("radial missing stops"))?,
+            )?;
+            let mut p = Paint::radial(center, radius, stops)?;
+            if let Paint::Radial(ref mut rp) = p {
+                if let Some(f) = t.get("focal") {
+                    rp.focal = Some(pair_f64_decode(f, "focal")?);
+                }
+                if let Some(sp) = t.get("spread") {
+                    rp.spread = parse_str_item(sp, "spread", SpreadMode::parse_str)?;
+                }
+                if let Some(sc) = t.get("space") {
+                    rp.space = PaintSpace::Coordinates(Box::new(decode_transform(sc)?));
+                }
+                if let Some(af) = t.get("transform") {
+                    rp.transform = Some(decode_affine(af)?);
+                }
+            }
+            Ok(p)
+        }
+        "hatch" => {
+            let t = table(
+                item,
+                &[
+                    "kind",
+                    "angle",
+                    "spacing",
+                    "width",
+                    "color",
+                    "background",
+                    "origin",
+                ],
+            )?;
+            let angle = num(
+                t.get("angle")
+                    .ok_or_else(|| invalid("hatch missing angle"))?,
+                "angle",
+            )?;
+            let spacing = num(
+                t.get("spacing")
+                    .ok_or_else(|| invalid("hatch missing spacing"))?,
+                "spacing",
+            )?;
+            let width = num(
+                t.get("width")
+                    .ok_or_else(|| invalid("hatch missing width"))?,
+                "width",
+            )?;
+            let color: Color = field(t, "color", None)?;
+            let mut p = Paint::hatch(angle, spacing, width, color)?;
+            if let Paint::Hatch(ref mut hp) = p {
+                if let Some(bg) = t.get("background") {
+                    hp.background = Some(Color::decode(bg, None)?);
+                }
+                if let Some(orig) = t.get("origin") {
+                    hp.origin = pair_f64_decode(orig, "origin")?;
+                }
+            }
+            Ok(p)
+        }
+        other => Err(invalid(format!("unknown paint kind {other:?}"))),
+    }
+}
+
+pub(crate) fn encode_stroke(s: &Stroke) -> Result<Value> {
+    let mut t = InlineTable::new();
+    t.insert("paint", encode_paint(s.get_paint())?);
+    t.insert("width", s.get_width().encode());
+    if *s.get_pattern() != LinePattern::Solid {
+        t.insert("pattern", s.get_pattern().encode());
+    }
+    if s.get_cap() != LineCap::Butt {
+        t.insert("cap", Value::from(s.get_cap().as_str()));
+    }
+    if s.get_join() != LineJoin::Miter {
+        t.insert("join", Value::from(s.get_join().as_str()));
+    }
+    if (s.get_miter_limit() - 4.0).abs() > f64::EPSILON {
+        t.insert("miter_limit", s.get_miter_limit().encode());
+    }
+    if s.get_space() != StrokeSpace::Screen {
+        let sp = match s.get_space() {
+            StrokeSpace::Screen => "screen",
+            StrokeSpace::Local => "local",
+        };
+        t.insert("space", Value::from(sp));
+    }
+    Ok(Value::from(t))
+}
+
+pub(crate) fn decode_stroke(item: &Item) -> Result<Stroke> {
+    let t = table(
+        item,
+        &[
+            "paint",
+            "width",
+            "pattern",
+            "cap",
+            "join",
+            "miter_limit",
+            "space",
+        ],
+    )?;
+    let paint = decode_paint(
+        t.get("paint")
+            .ok_or_else(|| invalid("stroke missing paint"))?,
+    )?;
+    let width = num(
+        t.get("width")
+            .ok_or_else(|| invalid("stroke missing width"))?,
+        "width",
+    )?;
+    let mut s = Stroke::new(paint, width)?;
+    if let Some(pat) = t.get("pattern") {
+        s = s.pattern(LinePattern::decode(pat, None)?);
+    }
+    if let Some(cap) = t.get("cap") {
+        s = s.cap(parse_str_item(cap, "cap", LineCap::parse_str)?);
+    }
+    if let Some(join) = t.get("join") {
+        s = s.join(parse_str_item(join, "join", LineJoin::parse_str)?);
+    }
+    if let Some(ml) = t.get("miter_limit") {
+        s = s.miter_limit(num(ml, "miter_limit")?)?;
+    }
+    if let Some(sp) = t.get("space") {
+        let parsed = match sp.as_str() {
+            Some("screen") => StrokeSpace::Screen,
+            Some("local") => StrokeSpace::Local,
+            _ => return Err(invalid("stroke space must be 'screen' or 'local'")),
+        };
+        s = s.space(parsed);
+    }
+    Ok(s)
+}
+
+pub(crate) fn encode_path_effects(effects: &[PathEffect]) -> Result<Value> {
+    let mut arr = Array::new();
+    for eff in effects {
+        let mut t = InlineTable::new();
+        match eff {
+            PathEffect::Normal => {
+                t.insert("kind", Value::from("normal"));
+            }
+            PathEffect::Shadow { color, offset } => {
+                t.insert("kind", Value::from("shadow"));
+                t.insert("color", color.encode());
+                t.insert("offset", pair_f64_encode(*offset));
+            }
+            PathEffect::Stroke { stroke, offset } => {
+                t.insert("kind", Value::from("stroke"));
+                t.insert("stroke", encode_stroke(stroke)?);
+                if offset.0 != 0.0 || offset.1 != 0.0 {
+                    t.insert("offset", pair_f64_encode(*offset));
+                }
+            }
+            PathEffect::Paint {
+                fill,
+                stroke,
+                offset,
+            } => {
+                t.insert("kind", Value::from("paint"));
+                if let Some(f) = fill {
+                    t.insert("fill", encode_paint(f)?);
+                }
+                if let Some(s) = stroke {
+                    t.insert("stroke", encode_stroke(s)?);
+                }
+                if offset.0 != 0.0 || offset.1 != 0.0 {
+                    t.insert("offset", pair_f64_encode(*offset));
+                }
+            }
+        }
+        arr.push(Value::from(t));
+    }
+    Ok(Value::from(arr))
+}
+
+pub(crate) fn decode_path_effects(item: &Item) -> Result<Vec<PathEffect>> {
+    let mut out = Vec::new();
+    for it in array_items(item)? {
+        let t = table_checked(it, |k| {
+            matches!(k, "kind" | "color" | "offset" | "stroke" | "fill")
+        })?;
+        match str_field(t, "kind")? {
+            "normal" => out.push(PathEffect::Normal),
+            "shadow" => {
+                let color: Color = field(t, "color", None)?;
+                let offset = pair_f64_decode(
+                    t.get("offset")
+                        .ok_or_else(|| invalid("shadow effect missing offset"))?,
+                    "offset",
+                )?;
+                out.push(PathEffect::shadow(color, offset)?);
+            }
+            "stroke" => {
+                let stroke = decode_stroke(
+                    t.get("stroke")
+                        .ok_or_else(|| invalid("stroke effect missing stroke"))?,
+                )?;
+                let offset = t
+                    .get("offset")
+                    .map(|o| pair_f64_decode(o, "offset"))
+                    .transpose()?
+                    .unwrap_or((0.0, 0.0));
+                out.push(PathEffect::Stroke { stroke, offset });
+            }
+            "paint" => {
+                let fill = t.get("fill").map(decode_paint).transpose()?;
+                let stroke = t.get("stroke").map(decode_stroke).transpose()?;
+                let offset = t
+                    .get("offset")
+                    .map(|o| pair_f64_decode(o, "offset"))
+                    .transpose()?
+                    .unwrap_or((0.0, 0.0));
+                out.push(PathEffect::Paint {
+                    fill,
+                    stroke,
+                    offset,
+                });
+            }
+            other => return Err(invalid(format!("unknown path effect kind {other:?}"))),
+        }
+    }
+    Ok(out)
+}
+
+fn encode_arrow(a: ArrowStyle) -> Value {
+    let mut t = InlineTable::new();
+    t.insert("ends", Value::from(a.get_ends().as_str()));
+    t.insert("head", Value::from(a.get_head().as_str()));
+    t.insert("length", a.get_length_px().encode());
+    t.insert("width", a.get_width_px().encode());
+    Value::from(t)
+}
+
+fn decode_arrow(item: &Item) -> Result<ArrowStyle> {
+    let t = table(item, &["ends", "head", "length", "width"])?;
+    let ends = ArrowEnds::parse_str(str_field(t, "ends")?)?;
+    let head = ArrowHead::parse_str(str_field(t, "head")?)?;
+    let length = num(
+        t.get("length")
+            .ok_or_else(|| invalid("arrow missing length"))?,
+        "length",
+    )?;
+    let width = num(
+        t.get("width")
+            .ok_or_else(|| invalid("arrow missing width"))?,
+        "width",
+    )?;
+    ArrowStyle::new(head, ends, length, width)
+}
+
+// ── ScaleRef & ScaleGroup (shared between Plot and Canvas recipes) ───────────
+
+pub(crate) fn encode_scale_ref(sref: &ScaleRef) -> Value {
+    let mut t = InlineTable::new();
+    if !sref.panel().is_root() {
+        t.insert("panel", sref.panel().encode());
+    }
+    if sref.slot() != LayerSlot::Primary {
+        t.insert("layer", sref.slot().encode());
+    }
+    t.insert("channel", Value::from(sref.channel().as_str()));
+    if let Some(idx) = sref.component_index() {
+        t.insert("component", idx.encode());
+    }
+    Value::from(t)
+}
+
+pub(crate) fn decode_scale_ref(item: &Item) -> Result<ScaleRef> {
+    let t = table(item, &["panel", "layer", "channel", "component"])?;
+    let panel: PanelPath = field(t, "panel", Some(PanelPath::root()))?;
+    let slot: LayerSlot = field(t, "layer", Some(LayerSlot::Primary))?;
+    let ch = ScaleChannel::parse(str_field(t, "channel")?)?;
+    let mut sref = ScaleRef::at(panel, slot, ch);
+    if let Some(c) = t.get("component") {
+        sref = sref.component(usize::decode(c, None)?);
+    }
+    Ok(sref)
+}
+
+pub(crate) fn scale_ref_schema(ctx: &mut Schema) -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["channel"],
+        "properties": {
+            "panel": ctx.reference::<PanelPath>(),
+            "layer": ctx.reference::<LayerSlot>(),
+            "channel": grammar::choices(&[
+                "color", "point_color", "line_color", "fill_color", "edge_color", "text_color",
+                "size", "point_size", "width", "line_width",
+                "point_alpha", "line_alpha", "fill_alpha"
+            ]),
+            "component": { "type": "integer", "minimum": 0 }
+        }
+    })
+}
+
+pub(crate) fn encode_scale_groups(groups: &[ScaleGroup]) -> Value {
+    let mut arr = Array::new();
+    for g in groups {
+        let mut t = InlineTable::new();
+        t.insert("mode", Value::from(g.share.as_str()));
+        let mut members = Array::new();
+        for m in &g.members {
+            members.push(encode_scale_ref(m));
+        }
+        t.insert("members", Value::from(members));
+        arr.push(Value::from(t));
+    }
+    Value::from(arr)
+}
+
+pub(crate) fn decode_scale_groups(item: &Item) -> Result<Vec<ScaleGroup>> {
+    let mut out = Vec::new();
+    for it in array_items(item)? {
+        let t = table(it, &["mode", "members"])?;
+        let share = t
+            .get("mode")
+            .map(|m| parse_str_item(m, "mode", ScaleShare::parse))
+            .transpose()?
+            .unwrap_or(ScaleShare::Full);
+        let members_it = t
+            .get("members")
+            .ok_or_else(|| invalid("scale_group missing 'members'"))?;
+        let members = array_items(members_it)?
+            .map(decode_scale_ref)
+            .collect::<Result<Vec<_>>>()?;
+        out.push(ScaleGroup { share, members });
+    }
+    Ok(out)
+}
+
+pub(crate) fn scale_groups_schema(ctx: &mut Schema) -> serde_json::Value {
+    grammar::array(serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["members"],
+        "properties": {
+            "mode": grammar::choices(&["full", "domain"]),
+            "members": grammar::array(scale_ref_schema(ctx))
+        }
+    }))
+}
+
+// ── SizeScale / WidthScale / ComponentColorScale / ColorChannel ──────────────
+
+fn encode_size_scale(s: &SizeScale) -> Value {
+    let mut t = InlineTable::new();
+    t.insert(
+        "mode",
+        Value::from(match s.mode() {
+            SizeMode::Area => "area",
+            SizeMode::Radius => "radius",
+        }),
+    );
+    t.insert("range", pair_f64_encode(s.radius_range()));
+    if let Some(dom) = s.get_domain() {
+        t.insert("domain", pair_f64_encode(dom));
+    }
+    Value::from(t)
+}
+
+fn decode_size_scale(item: &Item) -> Result<SizeScale> {
+    let t = table(item, &["mode", "range", "domain"])?;
+    let (r0, r1) = t
+        .get("range")
+        .map(|it| pair_f64_decode(it, "range"))
+        .transpose()?
+        .unwrap_or((2.0, 9.0));
+    let mut s = match t.get("mode").and_then(Item::as_str).unwrap_or("area") {
+        "area" => SizeScale::area(r0, r1)?,
+        "radius" => SizeScale::radius(r0, r1)?,
+        other => return Err(invalid(format!("unknown size scale mode {other:?}"))),
+    };
+    if let Some(d) = t.get("domain") {
+        let (d0, d1) = pair_f64_decode(d, "domain")?;
+        s = s.domain(d0, d1)?;
+    }
+    Ok(s)
+}
+
+fn encode_width_scale(s: &WidthScale) -> Value {
+    let mut t = InlineTable::new();
+    t.insert("range", pair_f64_encode(s.width_range()));
+    if let Some(dom) = s.get_domain() {
+        t.insert("domain", pair_f64_encode(dom));
+    }
+    Value::from(t)
+}
+
+fn decode_width_scale(item: &Item) -> Result<WidthScale> {
+    let t = table(item, &["range", "domain"])?;
+    let (w0, w1) = t
+        .get("range")
+        .map(|it| pair_f64_decode(it, "range"))
+        .transpose()?
+        .unwrap_or((1.0, 5.0));
+    let mut s = WidthScale::linear(w0, w1)?;
+    if let Some(d) = t.get("domain") {
+        let (d0, d1) = pair_f64_decode(d, "domain")?;
+        s = s.domain(d0, d1)?;
+    }
+    Ok(s)
+}
+
+fn parse_color_space_str(s: &str) -> Result<ColorSpace> {
+    match s {
+        "srgb" => Ok(ColorSpace::Srgb),
+        "srgb_linear" => Ok(ColorSpace::SrgbLinear),
+        "hsl" => Ok(ColorSpace::Hsl),
+        "hsv" => Ok(ColorSpace::Hsv),
+        "hsluv" => Ok(ColorSpace::Hsluv),
+        "oklab" => Ok(ColorSpace::Oklab),
+        "oklch" => Ok(ColorSpace::Oklch),
+        other => Err(invalid(format!("unknown color space {other:?}"))),
+    }
+}
+
+fn encode_component_scale(scale: &ComponentColorScale) -> Result<Value> {
+    let mut t = InlineTable::new();
+    if let Some(lut) = scale.get_lut() {
+        t.insert("kind", Value::from("table"));
+        t.insert("rows", lut.rows().encode());
+        t.insert("cols", lut.cols().encode());
+        let mut entries = Array::new();
+        for c in lut.entries() {
+            entries.push(c.encode());
+        }
+        t.insert("entries", Value::from(entries));
+        if let Some(samp) = scale.get_sampling() {
+            t.insert("sampling", Value::from(samp.as_str()));
+        }
+        if let Some(sp) = scale.get_space() {
+            t.insert("space", Value::from(sp.as_str()));
+        }
+        if let Some(hd) = scale.get_hue_direction() {
+            t.insert("hue_direction", Value::from(hd.as_str()));
+        }
+        if let Some(gp) = scale.get_gamut() {
+            t.insert("gamut", Value::from(gp.as_str()));
+        }
+        if let Some(sh) = scale.get_shape() {
+            t.insert("shape", Value::from(sh.as_str()));
+        }
+        if let Some(out) = scale.get_outside() {
+            let v = match out {
+                OutsidePolicy::Clamp => Value::from("clamp"),
+                OutsidePolicy::Color(c) => c.encode(),
+            };
+            t.insert("outside", v);
+        }
+        if let Some(m) = scale.get_missing() {
+            t.insert("missing", m.encode());
+        }
+        let mut doms = InlineTable::new();
+        for i in 0..2 {
+            if let Some(d) = scale.get_component_domain(i) {
+                doms.insert(&i.to_string(), d.encode());
+            }
+        }
+        if !doms.is_empty() {
+            t.insert("domains", Value::from(doms));
+        }
+        let mut norms = Array::new();
+        for i in 0..2 {
+            let n = scale
+                .get_component_normalization(i)
+                .cloned()
+                .unwrap_or(Normalization::Linear);
+            if !n.is_portable() {
+                return Err(invalid(
+                    "ComponentColorScale with non-portable custom normalization function cannot be exported in a portable recipe",
+                ));
+            }
+            norms.push(n.encode());
+        }
+        t.insert("normalizations", Value::from(norms));
+    } else if let Some(scales) = scale.get_scales() {
+        t.insert("kind", Value::from("combine"));
+        let mut arr = Array::new();
+        for sc in scales {
+            if !sc.is_portable() {
+                return Err(invalid(
+                    "ComponentColorScale combine member with non-portable normalization cannot be exported in a portable recipe",
+                ));
+            }
+            arr.push(sc.encode());
+        }
+        t.insert("scales", Value::from(arr));
+        if let Some(mode) = scale.get_combination() {
+            t.insert("mode", Value::from(mode.as_str()));
+        }
+        if let Some(m) = scale.get_missing() {
+            t.insert("missing", m.encode());
+        }
+    }
+    let labels = scale.get_labels();
+    if labels.iter().any(Option::is_some) {
+        let mut arr = Array::new();
+        for l in labels {
+            arr.push(Value::from(l.as_deref().unwrap_or("")));
+        }
+        t.insert("labels", Value::from(arr));
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_component_scale(item: &Item) -> Result<ComponentColorScale> {
+    let t = table_checked(item, |k| {
+        matches!(
+            k,
+            "kind"
+                | "rows"
+                | "cols"
+                | "entries"
+                | "sampling"
+                | "space"
+                | "hue_direction"
+                | "gamut"
+                | "shape"
+                | "outside"
+                | "missing"
+                | "domains"
+                | "normalizations"
+                | "scales"
+                | "mode"
+                | "labels"
+        )
+    })?;
+    let mut scale = match str_field(t, "kind")? {
+        "table" => {
+            let rows: usize = field(t, "rows", None)?;
+            let cols: usize = field(t, "cols", None)?;
+            let entries_it = t
+                .get("entries")
+                .ok_or_else(|| invalid("table scale missing entries"))?;
+            let entries = array_items(entries_it)?
+                .map(|c| Color::decode(c, None))
+                .collect::<Result<Vec<_>>>()?;
+            let lut = ColorLut::new(rows, cols, entries)?;
+            let mut sc = ComponentColorScale::table(lut)?;
+            if let Some(samp) = t.get("sampling").and_then(Item::as_str) {
+                sc = sc.sampling(match samp {
+                    "cells" => TableSampling::Cells,
+                    "bilinear" => TableSampling::Bilinear,
+                    other => return Err(invalid(format!("unknown table sampling {other:?}"))),
+                })?;
+            }
+            if let Some(sp) = t.get("space").and_then(Item::as_str) {
+                sc = sc.space(parse_color_space_str(sp)?)?;
+            }
+            if let Some(hd) = t.get("hue_direction").and_then(Item::as_str) {
+                sc = sc.hue_direction(match hd {
+                    "shorter" => HueDirection::Shorter,
+                    "longer" => HueDirection::Longer,
+                    "increasing" => HueDirection::Increasing,
+                    "decreasing" => HueDirection::Decreasing,
+                    other => return Err(invalid(format!("unknown hue_direction {other:?}"))),
+                })?;
+            }
+            if let Some(gp) = t.get("gamut").and_then(Item::as_str) {
+                sc = sc.gamut(match gp {
+                    "reduce_chroma" => GamutPolicy::ReduceChroma,
+                    "clip_rgb" => GamutPolicy::ClipRgb,
+                    "error" => GamutPolicy::Error,
+                    other => return Err(invalid(format!("unknown gamut policy {other:?}"))),
+                })?;
+            }
+            if let Some(sh) = t.get("shape").and_then(Item::as_str) {
+                sc = sc.shape(match sh {
+                    "square" => TableShape::Square,
+                    "circle" => TableShape::Circle,
+                    other => return Err(invalid(format!("unknown table shape {other:?}"))),
+                })?;
+            }
+            if let Some(out) = t.get("outside") {
+                let pol = match out.as_str() {
+                    Some("clamp") => OutsidePolicy::Clamp,
+                    _ => OutsidePolicy::Color(Color::decode(out, None)?),
+                };
+                sc = sc.outside(pol)?;
+            }
+            if let Some(doms) = t.get("domains").and_then(Item::as_table_like) {
+                let d0 = doms
+                    .get("0")
+                    .map(|it| ColorDomain::decode(it, None))
+                    .transpose()?;
+                let d1 = doms
+                    .get("1")
+                    .map(|it| ColorDomain::decode(it, None))
+                    .transpose()?;
+                sc = sc.table_domains([d0, d1])?;
+            }
+            if let Some(norms) = t.get("normalizations") {
+                let items = items_vec(norms)?;
+                if items.len() != 2 {
+                    return Err(invalid("table scale normalizations requires 2 elements"));
+                }
+                let n0 = Normalization::decode(items[0], None)?;
+                let n1 = Normalization::decode(items[1], None)?;
+                sc = sc.table_normalizations([n0, n1])?;
+            }
+            sc
+        }
+        "combine" => {
+            let scales_it = t
+                .get("scales")
+                .ok_or_else(|| invalid("combine scale missing scales"))?;
+            let scales = array_items(scales_it)?
+                .map(|it| ContinuousColorScale::decode(it, None))
+                .collect::<Result<Vec<_>>>()?;
+            let mode = match t.get("mode").and_then(Item::as_str).unwrap_or("srgb_add") {
+                "srgb_add" => ColorCombination::SrgbAdd,
+                "srgb_sub" => ColorCombination::SrgbSub,
+                other => return Err(invalid(format!("unknown combination mode {other:?}"))),
+            };
+            ComponentColorScale::combine(scales, mode)?
+        }
+        other => return Err(invalid(format!("unknown component scale kind {other:?}"))),
+    };
+    if let Some(m) = t.get("missing") {
+        scale = scale.missing(Some(Color::decode(m, None)?));
+    }
+    if let Some(labs) = t.get("labels") {
+        let vec = array_items(labs)?
+            .map(|it| {
+                let s = it
+                    .as_str()
+                    .ok_or_else(|| invalid("component scale label must be a string"))?;
+                Ok((!s.is_empty()).then(|| s.to_owned()))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        scale = scale.labels(vec)?;
+    }
+    Ok(scale)
+}
+
+fn capture_color_channel(ch: &ColorChannel, capture: &mut Capture, path: &str) -> Result<Value> {
+    let mut t = InlineTable::new();
+    match ch {
+        ColorChannel::Fixed(c) => {
+            t.insert("kind", Value::from("fixed"));
+            t.insert("color", c.encode());
+        }
+        ColorChannel::Literal(cols) => {
+            t.insert("kind", Value::from("literal"));
+            let mut arr = Array::new();
+            for c in cols {
+                arr.push(c.encode());
+            }
+            t.insert("colors", Value::from(arr));
+        }
+        ColorChannel::Numeric { values, unit } => {
+            t.insert("kind", Value::from("numeric"));
+            t.insert(
+                "values",
+                capture.numeric(values, "point_color", &format!("{path}.values"))?,
+            );
+            if let Some(u) = unit {
+                t.insert("unit", Value::from(u.as_str()));
+            }
+        }
+        ColorChannel::Categorical(cats) => {
+            t.insert("kind", Value::from("categorical"));
+            t.insert(
+                "values",
+                capture.category(cats, "point_color", &format!("{path}.values"))?,
+            );
+        }
+        ColorChannel::Components {
+            values,
+            scale,
+            units,
+        } => {
+            t.insert("kind", Value::from("components"));
+            let mut arr = Array::new();
+            for (i, col) in values.iter().enumerate() {
+                arr.push(capture.numeric(
+                    col,
+                    &format!("point_color_{i}"),
+                    &format!("{path}.values[{i}]"),
+                )?);
+            }
+            t.insert("values", Value::from(arr));
+            t.insert("scale", encode_component_scale(scale)?);
+            if units.iter().any(Option::is_some) {
+                let mut uarr = Array::new();
+                for u in units {
+                    uarr.push(Value::from(u.as_deref().unwrap_or("")));
+                }
+                t.insert("units", Value::from(uarr));
+            }
+        }
+    }
+    Ok(Value::from(t))
+}
+
+type BuildColorChannel = Box<dyn FnOnce(&mut Resolver<'_>) -> Result<ColorChannel>>;
+
+fn read_color_channel(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<BuildColorChannel> {
+    let t = table_checked(item, |k| {
+        matches!(
+            k,
+            "kind" | "color" | "colors" | "values" | "unit" | "scale" | "units" | "binding"
+        )
+    })?;
+    match str_field(t, "kind")? {
+        "fixed" => {
+            let c: Color = field(t, "color", None)?;
+            Ok(Box::new(move |_| Ok(ColorChannel::Fixed(c))))
+        }
+        "literal" => {
+            let cols = array_items(
+                t.get("colors")
+                    .ok_or_else(|| invalid("literal color channel missing colors"))?,
+            )?
+            .map(|c| Color::decode(c, None))
+            .collect::<Result<Vec<_>>>()?;
+            Ok(Box::new(move |_| Ok(ColorChannel::Literal(cols))))
+        }
+        "numeric" => {
+            let mut group = Group::new(
+                item,
+                &["kind", "values", "unit", "binding"],
+                path,
+                format!("{path}.rows"),
+                fallback,
+                requirements,
+            )?;
+            let req = group.required("values", BindingValueType::Numeric)?;
+            let unit: Option<String> =
+                t.get("unit").map(|u| String::decode(u, None)).transpose()?;
+            Ok(Box::new(move |r| {
+                let nv = req.numeric(r)?;
+                let mut ch = ColorChannel::numeric(nv);
+                if let Some(u) = unit {
+                    ch = ch.unit(u);
+                }
+                Ok(ch)
+            }))
+        }
+        "categorical" => {
+            let mut group = Group::new(
+                item,
+                &["kind", "values", "binding"],
+                path,
+                format!("{path}.rows"),
+                fallback,
+                requirements,
+            )?;
+            let req = group.required("values", BindingValueType::Category)?;
+            Ok(Box::new(move |r| {
+                Ok(ColorChannel::categorical(req.category(r)?))
+            }))
+        }
+        "components" => {
+            let scale = decode_component_scale(
+                t.get("scale")
+                    .ok_or_else(|| invalid("components color channel missing scale"))?,
+            )?;
+            let units: Option<Vec<Option<String>>> = t
+                .get("units")
+                .map(|u| {
+                    array_items(u)?
+                        .map(|s| {
+                            let st = s
+                                .as_str()
+                                .ok_or_else(|| invalid("component unit must be a string"))?;
+                            Ok((!st.is_empty()).then(|| st.to_owned()))
+                        })
+                        .collect::<Result<Vec<_>>>()
+                })
+                .transpose()?;
+            let vals_it = t
+                .get("values")
+                .ok_or_else(|| invalid("components color channel missing values"))?;
+            let items = items_vec(vals_it)?;
+            let mut reqs = Vec::with_capacity(items.len());
+            for (i, vi) in items.into_iter().enumerate() {
+                let mut wrap = InlineTable::new();
+                wrap.insert(
+                    "v",
+                    vi.as_value()
+                        .cloned()
+                        .ok_or_else(|| invalid("component value binding must be inline"))?,
+                );
+                let wrap_item = Item::Value(Value::from(wrap));
+                let mut group = Group::new(
+                    &wrap_item,
+                    &["v"],
+                    &format!("{path}.values[{i}]"),
+                    format!("{path}.rows"),
+                    fallback,
+                    requirements,
+                )?;
+                reqs.push(group.required("v", BindingValueType::Numeric)?);
+            }
+            Ok(Box::new(move |r| {
+                let cols = reqs
+                    .into_iter()
+                    .map(|q| q.numeric(r))
+                    .collect::<Result<Vec<_>>>()?;
+                let mut ch = ColorChannel::components(cols, scale)?;
+                if let Some(u) = units {
+                    ch = ch.component_units(u)?;
+                }
+                Ok(ch)
+            }))
+        }
+        other => Err(invalid(format!("unknown color channel kind {other:?}"))),
+    }
+}
+
+// ── Inline AxisValues / NumericValues / CategoryValues for authored layers ──
+
+fn encode_inline_numeric(nv: &NumericValues) -> Value {
+    let mut t = InlineTable::new();
+    t.insert("name", Value::from(nv.name()));
+    let mut vals = Array::new();
+    for i in 0..nv.len() {
+        match nv.get(i).flatten() {
+            Some(v) => vals.push(v.encode()),
+            None => vals.push(Value::from("null")),
+        }
+    }
+    t.insert("values", Value::from(vals));
+    Value::from(t)
+}
+
+fn decode_inline_numeric(item: &Item) -> Result<NumericValues> {
+    let t = table(item, &["name", "values"])?;
+    let name: String = field(t, "name", Some("value".to_owned()))?;
+    let mut out = Vec::new();
+    for it in array_items(
+        t.get("values")
+            .ok_or_else(|| invalid("numeric column missing values"))?,
+    )? {
+        if it.as_str() == Some("null") {
+            out.push(None);
+        } else {
+            out.push(Some(num(it, "numeric value")?));
+        }
+    }
+    Ok(NumericValues::nullable(name, out))
+}
+
+fn encode_inline_category(cv: &CategoryValues) -> Result<Value> {
+    let mut t = InlineTable::new();
+    t.insert("name", Value::from(cv.name()));
+    let mut keys = Array::new();
+    let kv = cv.key_values();
+    for i in 0..cv.len() {
+        match kv.key_at(i) {
+            Some(k) => keys.push(portable_key(&k)?),
+            None => {
+                let mut null_t = InlineTable::new();
+                null_t.insert("null", Value::from(true));
+                keys.push(Value::from(null_t));
+            }
+        }
+    }
+    t.insert("keys", Value::from(keys));
+    Ok(Value::from(t))
+}
+
+fn decode_inline_category(item: &Item) -> Result<CategoryValues> {
+    let t = table(item, &["name", "keys"])?;
+    let name: String = field(t, "name", Some("category".to_owned()))?;
+    let mut out: Vec<Option<RawKey>> = Vec::new();
+    for it in array_items(
+        t.get("keys")
+            .ok_or_else(|| invalid("category column missing keys"))?,
+    )? {
+        if it.as_table_like().is_some_and(|tbl| {
+            tbl.len() == 1 && tbl.get("null").and_then(Item::as_bool) == Some(true)
+        }) {
+            out.push(None);
+        } else {
+            out.push(Some(RawKey::decode(it, None)?));
+        }
+    }
+    let strs: Vec<Option<String>> = out
+        .iter()
+        .map(|k| match k {
+            Some(RawKey::String(s)) => Some(s.clone()),
+            Some(other) => Some(format!("{other:?}")),
+            None => None,
+        })
+        .collect();
+    let cv = CategoryValues::nullable(name.clone(), strs)?;
+    if out.iter().all(Option::is_some) && !out.iter().all(|k| matches!(k, Some(RawKey::String(_))))
+    {
+        let raw: Vec<RawKey> = out.into_iter().map(Option::unwrap).collect();
+        let rk = crate::data::RawKeyValues::new(name, raw)?;
+        return cv.with_key_values(crate::data::KeyValues::Raw(rk));
+    }
+    Ok(cv)
+}
+
+fn encode_inline_axis(av: &AxisValues) -> Result<Value> {
+    let mut t = InlineTable::new();
+    if let Some(nv) = av.as_numeric() {
+        t.insert("kind", Value::from("numeric"));
+        t.insert("data", encode_inline_numeric(nv));
+    } else if let Some(cv) = av.as_category() {
+        t.insert("kind", Value::from("category"));
+        t.insert("data", encode_inline_category(cv)?);
+    } else {
+        return Err(invalid(
+            "temporal inline authored layer columns cannot be exported inline yet",
+        ));
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_inline_axis(item: &Item) -> Result<AxisValues> {
+    let t = table(item, &["kind", "data"])?;
+    let data = t
+        .get("data")
+        .ok_or_else(|| invalid("axis column missing data"))?;
+    match str_field(t, "kind")? {
+        "numeric" => Ok(AxisValues::from(decode_inline_numeric(data)?)),
+        "category" => Ok(AxisValues::from(decode_inline_category(data)?)),
+        other => Err(invalid(format!("unknown axis column kind {other:?}"))),
+    }
+}
+
+// ── Element & AuthoredLayer portable codecs ──────────────────────────────────
+
+fn encode_element(el: &Element) -> Result<Value> {
+    let mut t = InlineTable::new();
+    match &el.kind {
+        ElementKind::Point { x, y } => {
+            t.insert("kind", Value::from("point"));
+            if let Some(xs) = x {
+                t.insert("x", vec_f64_encode(xs));
+            }
+            if let Some(ys) = y {
+                t.insert("y", vec_f64_encode(ys));
+            }
+        }
+        ElementKind::Line { x, y } => {
+            t.insert("kind", Value::from("line"));
+            if let Some(xs) = x {
+                t.insert("x", vec_f64_encode(xs));
+            }
+            if let Some(ys) = y {
+                t.insert("y", vec_f64_encode(ys));
+            }
+        }
+        ElementKind::Segment { x0, y0, x1, y1 } => {
+            t.insert("kind", Value::from("segment"));
+            if let Some(v) = x0 {
+                t.insert("x0", vec_f64_encode(v));
+            }
+            if let Some(v) = y0 {
+                t.insert("y0", vec_f64_encode(v));
+            }
+            if let Some(v) = x1 {
+                t.insert("x1", vec_f64_encode(v));
+            }
+            if let Some(v) = y1 {
+                t.insert("y1", vec_f64_encode(v));
+            }
+        }
+        ElementKind::Path { path } => {
+            t.insert("kind", Value::from("path"));
+            t.insert("path", encode_path2d(path));
+        }
+        ElementKind::Arc {
+            cx,
+            cy,
+            radius,
+            start,
+            end,
+            is_sweep,
+            unit,
+        } => {
+            t.insert("kind", Value::from("arc"));
+            if let Some(v) = cx {
+                t.insert("cx", vec_f64_encode(v));
+            }
+            if let Some(v) = cy {
+                t.insert("cy", vec_f64_encode(v));
+            }
+            if let Some(v) = radius {
+                t.insert("radius", vec_f64_encode(v));
+            }
+            if let Some(v) = start {
+                t.insert("start", vec_f64_encode(v));
+            }
+            if let Some(v) = end {
+                t.insert("end", vec_f64_encode(v));
+            }
+            t.insert("is_sweep", Value::from(*is_sweep));
+            t.insert("unit", Value::from(unit.as_str()));
+        }
+        ElementKind::Curve {
+            x0,
+            y0,
+            x1,
+            y1,
+            shape,
+        } => {
+            t.insert("kind", Value::from("curve"));
+            if let Some(v) = x0 {
+                t.insert("x0", vec_f64_encode(v));
+            }
+            if let Some(v) = y0 {
+                t.insert("y0", vec_f64_encode(v));
+            }
+            if let Some(v) = x1 {
+                t.insert("x1", vec_f64_encode(v));
+            }
+            if let Some(v) = y1 {
+                t.insert("y1", vec_f64_encode(v));
+            }
+            t.insert("curvature", shape.get_curvature().encode());
+            t.insert("angle", shape.get_angle().encode());
+            t.insert("control_points", shape.get_control_point_count().encode());
+        }
+        ElementKind::Rect {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            t.insert("kind", Value::from("rect"));
+            t.insert("x", x.encode());
+            t.insert("y", y.encode());
+            t.insert("width", width.encode());
+            t.insert("height", height.encode());
+        }
+        ElementKind::Polygon { geometry } => {
+            t.insert("kind", Value::from("polygon"));
+            t.insert("path", encode_path2d(&geometry.to_path2d()));
+        }
+        ElementKind::Ribbon { x, lower, upper } => {
+            t.insert("kind", Value::from("ribbon"));
+            if let Some(v) = x {
+                t.insert("x", vec_f64_encode(v));
+            }
+            if let Some(v) = lower {
+                t.insert("lower", vec_f64_encode(v));
+            }
+            if let Some(v) = upper {
+                t.insert("upper", vec_f64_encode(v));
+            }
+        }
+        ElementKind::Text { text } => {
+            t.insert("kind", Value::from("text"));
+            t.insert("text", text.encode());
+        }
+        ElementKind::Group { children } => {
+            t.insert("kind", Value::from("group"));
+            let mut arr = Array::new();
+            for ch in children {
+                arr.push(encode_element(ch)?);
+            }
+            t.insert("children", Value::from(arr));
+        }
+        ElementKind::Markers {
+            x,
+            y,
+            source_rows,
+            symbol,
+        } => {
+            t.insert("kind", Value::from("markers"));
+            t.insert("x", encode_inline_axis(x)?);
+            t.insert("y", encode_inline_axis(y)?);
+            if let Some(sr) = source_rows {
+                let mut arr = Array::new();
+                for &id in sr.as_slice() {
+                    arr.push(id.encode());
+                }
+                t.insert("source_rows", Value::from(arr));
+            }
+            t.insert("symbol", encode_element(symbol)?);
+        }
+        ElementKind::Custom { .. } => {
+            return Err(invalid(
+                "non-portable Element.custom callback cannot be exported in a portable recipe",
+            ));
+        }
+        ElementKind::ImageAsset { .. }
+        | ElementKind::PixelImage { .. }
+        | ElementKind::Frozen { .. } => {
+            return Err(invalid(
+                "non-portable embedded image/pixel/frozen element inside added_layers cannot be exported inline in a portable recipe",
+            ));
+        }
+    }
+    if let Some(name) = &el.name {
+        t.insert("name", Value::from(name.as_str()));
+    }
+    if let Some(vis) = el.visible {
+        t.insert("visible", Value::from(vis));
+    }
+    match &el.fill {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("fill", Value::from(false));
+        }
+        StyleOverride::Set(p) => {
+            t.insert("fill", encode_paint(p)?);
+        }
+    }
+    match &el.stroke {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("stroke", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("stroke", encode_stroke(s)?);
+        }
+    }
+    if let Some(fr) = el.fill_rule {
+        t.insert("fill_rule", Value::from(fr.as_str()));
+    }
+    if let Some(ps) = &el.point_shape {
+        t.insert("point_shape", ps.encode());
+    }
+    if let Some(pr) = el.point_radius {
+        t.insert("point_radius", pr.encode());
+    }
+    match &el.point_outline {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("point_outline", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("point_outline", encode_stroke(s)?);
+        }
+    }
+    if !el.path_effects.is_empty() {
+        t.insert("path_effects", encode_path_effects(&el.path_effects)?);
+    }
+    if let Some(ar) = el.arrow {
+        t.insert("arrow", encode_arrow(ar));
+    }
+    if let Some(op) = el.opacity {
+        t.insert("opacity", op.encode());
+    }
+    if let Some(bl) = el.blend {
+        t.insert("blend", Value::from(bl.svg_name()));
+    }
+    if let Some(iso) = el.isolation {
+        t.insert("isolation", Value::from(iso.as_str()));
+    }
+    if let Some(tf) = &el.transform {
+        t.insert("transform", encode_transform(tf));
+    }
+    if let Some(cl) = &el.clip {
+        t.insert("clip", encode_clip(cl));
+    }
+    if let Some((pt, ref tf)) = el.at {
+        let mut at_t = InlineTable::new();
+        at_t.insert("point", pair_f64_encode(pt));
+        at_t.insert("transform", encode_transform(tf));
+        t.insert("at", Value::from(at_t));
+    }
+    if let Some(anc) = el.anchor {
+        t.insert("anchor", anc.encode());
+    }
+    if let Some(off) = el.offset {
+        t.insert("offset", pair_f64_encode(off));
+    }
+    if let Some(vp) = el.viewport {
+        t.insert("viewport", vp.encode());
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_element(item: &Item) -> Result<Element> {
+    let t = table_checked(item, |k| {
+        matches!(
+            k,
+            "kind"
+                | "name"
+                | "visible"
+                | "x"
+                | "y"
+                | "x0"
+                | "y0"
+                | "x1"
+                | "y1"
+                | "path"
+                | "cx"
+                | "cy"
+                | "radius"
+                | "start"
+                | "end"
+                | "is_sweep"
+                | "unit"
+                | "curvature"
+                | "angle"
+                | "control_points"
+                | "width"
+                | "height"
+                | "lower"
+                | "upper"
+                | "text"
+                | "children"
+                | "source_rows"
+                | "symbol"
+                | "fill"
+                | "stroke"
+                | "fill_rule"
+                | "point_shape"
+                | "point_radius"
+                | "point_outline"
+                | "path_effects"
+                | "arrow"
+                | "opacity"
+                | "blend"
+                | "isolation"
+                | "transform"
+                | "clip"
+                | "at"
+                | "anchor"
+                | "offset"
+                | "viewport"
+        )
+    })?;
+    let mut el = match str_field(t, "kind")? {
+        "point" => {
+            let mut e = Element::point();
+            e.kind = ElementKind::Point {
+                x: t.get("x").map(|v| vec_f64_decode(v, "x")).transpose()?,
+                y: t.get("y").map(|v| vec_f64_decode(v, "y")).transpose()?,
+            };
+            e
+        }
+        "line" => {
+            let mut e = Element::line();
+            e.kind = ElementKind::Line {
+                x: t.get("x").map(|v| vec_f64_decode(v, "x")).transpose()?,
+                y: t.get("y").map(|v| vec_f64_decode(v, "y")).transpose()?,
+            };
+            e
+        }
+        "segment" => {
+            let mut e = Element::segment_template();
+            e.kind = ElementKind::Segment {
+                x0: t.get("x0").map(|v| vec_f64_decode(v, "x0")).transpose()?,
+                y0: t.get("y0").map(|v| vec_f64_decode(v, "y0")).transpose()?,
+                x1: t.get("x1").map(|v| vec_f64_decode(v, "x1")).transpose()?,
+                y1: t.get("y1").map(|v| vec_f64_decode(v, "y1")).transpose()?,
+            };
+            e
+        }
+        "path" => Element::path(decode_path2d(
+            t.get("path")
+                .ok_or_else(|| invalid("path element missing path"))?,
+        )?),
+        "arc" => {
+            let unit = t
+                .get("unit")
+                .and_then(Item::as_str)
+                .map(AngleUnit::parse_str)
+                .transpose()?
+                .unwrap_or(AngleUnit::Degree);
+            let is_sweep: bool = field(t, "is_sweep", Some(false))?;
+            let mut e = Element::point();
+            e.kind = ElementKind::Arc {
+                cx: t.get("cx").map(|v| vec_f64_decode(v, "cx")).transpose()?,
+                cy: t.get("cy").map(|v| vec_f64_decode(v, "cy")).transpose()?,
+                radius: t
+                    .get("radius")
+                    .map(|v| vec_f64_decode(v, "radius"))
+                    .transpose()?,
+                start: t
+                    .get("start")
+                    .map(|v| vec_f64_decode(v, "start"))
+                    .transpose()?,
+                end: t.get("end").map(|v| vec_f64_decode(v, "end")).transpose()?,
+                is_sweep,
+                unit,
+            };
+            e
+        }
+        "curve" => {
+            let curv = t
+                .get("curvature")
+                .map(|v| num(v, "curvature"))
+                .transpose()?
+                .unwrap_or(0.5);
+            let angle = t
+                .get("angle")
+                .map(|v| num(v, "angle"))
+                .transpose()?
+                .unwrap_or(90.0);
+            let ncp: usize = field(t, "control_points", Some(5))?;
+            let shape = CurveShape::new(curv, angle, ncp)?;
+            let mut e = Element::segment_template();
+            e.kind = ElementKind::Curve {
+                x0: t.get("x0").map(|v| vec_f64_decode(v, "x0")).transpose()?,
+                y0: t.get("y0").map(|v| vec_f64_decode(v, "y0")).transpose()?,
+                x1: t.get("x1").map(|v| vec_f64_decode(v, "x1")).transpose()?,
+                y1: t.get("y1").map(|v| vec_f64_decode(v, "y1")).transpose()?,
+                shape,
+            };
+            e
+        }
+        "rect" => Element::rect(
+            num(t.get("x").ok_or_else(|| invalid("rect missing x"))?, "x")?,
+            num(t.get("y").ok_or_else(|| invalid("rect missing y"))?, "y")?,
+            num(
+                t.get("width")
+                    .ok_or_else(|| invalid("rect missing width"))?,
+                "width",
+            )?,
+            num(
+                t.get("height")
+                    .ok_or_else(|| invalid("rect missing height"))?,
+                "height",
+            )?,
+        )?,
+        "polygon" => {
+            let p = decode_path2d(
+                t.get("path")
+                    .ok_or_else(|| invalid("polygon element missing path"))?,
+            )?;
+            let mut e = Element::path(p.clone());
+            e.kind = ElementKind::Polygon {
+                geometry: Geometry2D::from(p),
+            };
+            e
+        }
+        "ribbon" => {
+            let mut e = Element::ribbon_template();
+            e.kind = ElementKind::Ribbon {
+                x: t.get("x").map(|v| vec_f64_decode(v, "x")).transpose()?,
+                lower: t
+                    .get("lower")
+                    .map(|v| vec_f64_decode(v, "lower"))
+                    .transpose()?,
+                upper: t
+                    .get("upper")
+                    .map(|v| vec_f64_decode(v, "upper"))
+                    .transpose()?,
+            };
+            e
+        }
+        "text" => Element::text(field::<Text>(t, "text", None)?),
+        "group" => {
+            let kids = array_items(
+                t.get("children")
+                    .ok_or_else(|| invalid("group element missing children"))?,
+            )?
+            .map(decode_element)
+            .collect::<Result<Vec<_>>>()?;
+            Element::group(kids)
+        }
+        "markers" => {
+            let x = decode_inline_axis(t.get("x").ok_or_else(|| invalid("markers missing x"))?)?;
+            let y = decode_inline_axis(t.get("y").ok_or_else(|| invalid("markers missing y"))?)?;
+            let sr = t
+                .get("source_rows")
+                .map(|it| {
+                    let ids = array_items(it)?
+                        .map(|v| usize::decode(v, None))
+                        .collect::<Result<Vec<_>>>()?;
+                    crate::data::SourceRows::new(ids)
+                })
+                .transpose()?;
+            let sym = decode_element(
+                t.get("symbol")
+                    .ok_or_else(|| invalid("markers missing symbol"))?,
+            )?;
+            let mut e = Element::markers(x, y, sym)?;
+            if let ElementKind::Markers {
+                ref mut source_rows,
+                ..
+            } = e.kind
+            {
+                *source_rows = sr;
+            }
+            e
+        }
+        other => return Err(invalid(format!("unknown element kind {other:?}"))),
+    };
+    if let Some(n) = t.get("name") {
+        el.name = Some(String::decode(n, None)?);
+    }
+    if let Some(v) = t.get("visible") {
+        el.visible = Some(bool::decode(v, None)?);
+    }
+    if let Some(f) = t.get("fill") {
+        el.fill = if f.as_bool() == Some(false) {
+            StyleOverride::Disabled
+        } else {
+            StyleOverride::Set(decode_paint(f)?)
+        };
+    }
+    if let Some(s) = t.get("stroke") {
+        el.stroke = if s.as_bool() == Some(false) {
+            StyleOverride::Disabled
+        } else {
+            StyleOverride::Set(decode_stroke(s)?)
+        };
+    }
+    if let Some(fr) = t.get("fill_rule") {
+        el.fill_rule = Some(parse_str_item(fr, "fill_rule", FillRule::parse_str)?);
+    }
+    if let Some(ps) = t.get("point_shape") {
+        el.point_shape = Some(PointShape::decode(ps, None)?);
+    }
+    if let Some(pr) = t.get("point_radius") {
+        el.point_radius = Some(num(pr, "point_radius")?);
+    }
+    if let Some(po) = t.get("point_outline") {
+        el.point_outline = if po.as_bool() == Some(false) {
+            StyleOverride::Disabled
+        } else {
+            StyleOverride::Set(decode_stroke(po)?)
+        };
+    }
+    if let Some(pe) = t.get("path_effects") {
+        el.path_effects = decode_path_effects(pe)?;
+    }
+    if let Some(ar) = t.get("arrow") {
+        el.arrow = Some(decode_arrow(ar)?);
+    }
+    if let Some(op) = t.get("opacity") {
+        el.opacity = Some(num(op, "opacity")?);
+    }
+    if let Some(bl) = t.get("blend") {
+        el.blend = Some(parse_str_item(bl, "blend", BlendMode::parse_str)?);
+    }
+    if let Some(iso) = t.get("isolation") {
+        el.isolation = Some(parse_str_item(iso, "isolation", Isolation::parse_str)?);
+    }
+    if let Some(tf) = t.get("transform") {
+        el.transform = Some(decode_transform(tf)?);
+    }
+    if let Some(cl) = t.get("clip") {
+        el.clip = Some(decode_clip(cl)?);
+    }
+    if let Some(at) = t.get("at") {
+        let at_t = table(at, &["point", "transform"])?;
+        let pt = pair_f64_decode(
+            at_t.get("point")
+                .ok_or_else(|| invalid("at missing point"))?,
+            "point",
+        )?;
+        let tf = at_t
+            .get("transform")
+            .map(decode_transform)
+            .transpose()?
+            .unwrap_or_else(Transform2D::data);
+        el.at = Some((pt, tf));
+    }
+    if let Some(anc) = t.get("anchor") {
+        el.anchor = Some(Anchor::decode(anc, None)?);
+    }
+    if let Some(off) = t.get("offset") {
+        el.offset = Some(pair_f64_decode(off, "offset")?);
+    }
+    if let Some(vp) = t.get("viewport") {
+        el.viewport = Some(crate::layout::Rect::decode(vp, None)?);
+    }
+    Ok(el)
+}
+
+fn encode_facet_cell(cell: &FacetCell) -> Result<Value> {
+    let mut t = InlineTable::new();
+    if let Some((r, c)) = cell.get_grid() {
+        t.insert("row", portable_key(r)?);
+        t.insert("column", portable_key(c)?);
+    } else if let Some(single) = cell.get_single() {
+        t.insert("level", portable_key(single)?);
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_facet_cell(item: &Item) -> Result<FacetCell> {
+    let t = table(item, &["level", "row", "column"])?;
+    if let Some(lvl) = t.get("level") {
+        Ok(FacetCell::single(RawKey::decode(lvl, None)?))
+    } else if let (Some(r), Some(c)) = (t.get("row"), t.get("column")) {
+        Ok(FacetCell::grid(
+            RawKey::decode(r, None)?,
+            RawKey::decode(c, None)?,
+        ))
+    } else {
+        Err(invalid("facet cell requires 'level' or ('row', 'column')"))
+    }
+}
+
+fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
+    let mut t = InlineTable::new();
+    match vt {
+        ViewTarget::Each => {
+            t.insert("kind", Value::from("each"));
+        }
+        ViewTarget::Facet(cell) => {
+            t.insert("kind", Value::from("facet"));
+            t.insert("cell", encode_facet_cell(cell)?);
+        }
+        ViewTarget::Members(panels) => {
+            t.insert("kind", Value::from("members"));
+            t.insert("panels", panels.encode());
+        }
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_view_target(item: &Item) -> Result<ViewTarget> {
+    let t = table(item, &["kind", "cell", "panels"])?;
+    match str_field(t, "kind")? {
+        "each" => Ok(ViewTarget::Each),
+        "facet" => Ok(ViewTarget::Facet(decode_facet_cell(
+            t.get("cell")
+                .ok_or_else(|| invalid("view target missing cell"))?,
+        )?)),
+        "members" => Ok(ViewTarget::Members(field(t, "panels", None)?)),
+        other => Err(invalid(format!("unknown view target kind {other:?}"))),
+    }
+}
+
+fn encode_inline_color_channel(ch: &ColorChannel) -> Result<Value> {
+    let mut t = InlineTable::new();
+    match ch {
+        ColorChannel::Fixed(c) => {
+            t.insert("kind", Value::from("fixed"));
+            t.insert("color", c.encode());
+        }
+        ColorChannel::Literal(cols) => {
+            t.insert("kind", Value::from("literal"));
+            let mut arr = Array::new();
+            for c in cols {
+                arr.push(c.encode());
+            }
+            t.insert("colors", Value::from(arr));
+        }
+        ColorChannel::Numeric { values, unit } => {
+            t.insert("kind", Value::from("numeric"));
+            t.insert("values", encode_inline_numeric(values));
+            if let Some(u) = unit {
+                t.insert("unit", Value::from(u.as_str()));
+            }
+        }
+        ColorChannel::Categorical(cv) => {
+            t.insert("kind", Value::from("categorical"));
+            t.insert("values", encode_inline_category(cv)?);
+        }
+        ColorChannel::Components {
+            values,
+            scale,
+            units,
+        } => {
+            t.insert("kind", Value::from("components"));
+            let mut arr = Array::new();
+            for v in values {
+                arr.push(encode_inline_numeric(v));
+            }
+            t.insert("values", Value::from(arr));
+            t.insert("scale", encode_component_scale(scale)?);
+            if units.iter().any(Option::is_some) {
+                let mut uarr = Array::new();
+                for u in units {
+                    uarr.push(Value::from(u.as_deref().unwrap_or("")));
+                }
+                t.insert("units", Value::from(uarr));
+            }
+        }
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_inline_color_channel(item: &Item) -> Result<ColorChannel> {
+    let t = table_checked(item, |k| {
+        matches!(
+            k,
+            "kind" | "color" | "colors" | "values" | "unit" | "scale" | "units"
+        )
+    })?;
+    match str_field(t, "kind")? {
+        "fixed" => Ok(ColorChannel::Fixed(field(t, "color", None)?)),
+        "literal" => {
+            let cols = array_items(
+                t.get("colors")
+                    .ok_or_else(|| invalid("literal color missing colors"))?,
+            )?
+            .map(|c| Color::decode(c, None))
+            .collect::<Result<Vec<_>>>()?;
+            Ok(ColorChannel::Literal(cols))
+        }
+        "numeric" => {
+            let nv = decode_inline_numeric(
+                t.get("values")
+                    .ok_or_else(|| invalid("numeric color missing values"))?,
+            )?;
+            let mut ch = ColorChannel::numeric(nv);
+            if let Some(u) = t.get("unit") {
+                ch = ch.unit(String::decode(u, None)?);
+            }
+            Ok(ch)
+        }
+        "categorical" => Ok(ColorChannel::categorical(decode_inline_category(
+            t.get("values")
+                .ok_or_else(|| invalid("categorical color missing values"))?,
+        )?)),
+        "components" => {
+            let cols = array_items(
+                t.get("values")
+                    .ok_or_else(|| invalid("components color missing values"))?,
+            )?
+            .map(decode_inline_numeric)
+            .collect::<Result<Vec<_>>>()?;
+            let scale = decode_component_scale(
+                t.get("scale")
+                    .ok_or_else(|| invalid("components color missing scale"))?,
+            )?;
+            let mut ch = ColorChannel::components(cols, scale)?;
+            if let Some(u) = t.get("units") {
+                let uvec = array_items(u)?
+                    .map(|s| {
+                        let st = s.as_str().ok_or_else(|| invalid("unit must be string"))?;
+                        Ok((!st.is_empty()).then(|| st.to_owned()))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                ch = ch.component_units(uvec)?;
+            }
+            Ok(ch)
+        }
+        other => Err(invalid(format!("unknown color channel kind {other:?}"))),
+    }
+}
+
+fn encode_added_layer(entry: &AddedLayerEntry) -> Result<Value> {
+    let l = &entry.layer;
+    let mut t = InlineTable::new();
+    t.insert("slot", entry.slot.encode());
+    if let Some(n) = &l.name {
+        t.insert("name", Value::from(n.as_str()));
+    }
+    let mut els = Array::new();
+    for e in &l.elements {
+        els.push(encode_element(e)?);
+    }
+    t.insert("elements", Value::from(els));
+    if let Some(v) = &l.x {
+        t.insert("x", encode_inline_axis(v)?);
+    }
+    if let Some(v) = &l.y {
+        t.insert("y", encode_inline_axis(v)?);
+    }
+    if let Some(v) = &l.hue {
+        t.insert("hue", encode_inline_category(v)?);
+    }
+    if let Some(v) = &l.group {
+        t.insert("group", encode_inline_category(v)?);
+    }
+    if let Some(sr) = &l.source_rows {
+        let mut arr = Array::new();
+        for &id in sr.as_slice() {
+            arr.push(id.encode());
+        }
+        t.insert("source_rows", Value::from(arr));
+    }
+    if let Some(v) = &l.x0 {
+        t.insert("x0", encode_inline_axis(v)?);
+    }
+    if let Some(v) = &l.y0 {
+        t.insert("y0", encode_inline_axis(v)?);
+    }
+    if let Some(v) = &l.x1 {
+        t.insert("x1", encode_inline_axis(v)?);
+    }
+    if let Some(v) = &l.y1 {
+        t.insert("y1", encode_inline_axis(v)?);
+    }
+    if let Some(v) = &l.lower {
+        t.insert("lower", encode_inline_numeric(v));
+    }
+    if let Some(v) = &l.upper {
+        t.insert("upper", encode_inline_numeric(v));
+    }
+    if let Some(v) = &l.text {
+        t.insert("text", encode_inline_category(v)?);
+    }
+    if let Some(v) = &l.arc_radius {
+        t.insert("arc_radius", encode_inline_numeric(v));
+    }
+    if let Some(v) = &l.arc_start {
+        t.insert("arc_start", encode_inline_numeric(v));
+    }
+    if let Some(v) = &l.arc_end {
+        t.insert("arc_end", encode_inline_numeric(v));
+        t.insert("arc_is_sweep", Value::from(l.arc_is_sweep));
+        t.insert("arc_unit", Value::from(l.arc_unit.as_str()));
+    }
+    if let Some(ch) = &l.point_color {
+        t.insert("point_color", encode_inline_color_channel(ch)?);
+    }
+    if let Some((vals, sc)) = &l.point_size {
+        let mut pt = InlineTable::new();
+        pt.insert("values", encode_inline_numeric(vals));
+        pt.insert("scale", encode_size_scale(sc));
+        t.insert("point_size", Value::from(pt));
+    }
+    if let Some((vals, sc)) = &l.line_width {
+        let mut wt = InlineTable::new();
+        wt.insert("values", encode_inline_numeric(vals));
+        wt.insert("scale", encode_width_scale(sc));
+        t.insert("line_width", Value::from(wt));
+    }
+    if l.clip != DataClip::Panel {
+        t.insert("clip", encode_clip(&l.clip));
+    }
+    if let Some(xa) = &l.x_axis {
+        t.insert("x_axis", xa.encode());
+    }
+    if let Some(ya) = &l.y_axis {
+        t.insert("y_axis", ya.encode());
+    }
+    if let Some(tf) = &l.transform {
+        t.insert("transform", encode_transform(tf));
+    }
+    if !l.visible {
+        t.insert("visible", Value::from(false));
+    }
+    if let Some(ft) = &l.facet_target {
+        t.insert("facet_target", encode_view_target(ft)?);
+    }
+    if let Some(sp) = &l.split {
+        t.insert("split", encode_inline_category(sp)?);
+    }
+    if let Some(spc) = &l.split_col {
+        t.insert("split_col", encode_inline_category(spc)?);
+    }
+    if l.domain_use != DomainUse::Include {
+        t.insert(
+            "domain_use",
+            Value::from(match l.domain_use {
+                DomainUse::Include => "include",
+                DomainUse::Ignore => "ignore",
+                DomainUse::XOnly => "x_only",
+                DomainUse::YOnly => "y_only",
+            }),
+        );
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_added_layer(item: &Item) -> Result<AddedLayerEntry> {
+    let t = table_checked(item, |k| {
+        matches!(
+            k,
+            "slot"
+                | "name"
+                | "elements"
+                | "x"
+                | "y"
+                | "hue"
+                | "group"
+                | "source_rows"
+                | "x0"
+                | "y0"
+                | "x1"
+                | "y1"
+                | "lower"
+                | "upper"
+                | "text"
+                | "arc_radius"
+                | "arc_start"
+                | "arc_end"
+                | "arc_is_sweep"
+                | "arc_unit"
+                | "point_color"
+                | "point_size"
+                | "line_width"
+                | "clip"
+                | "x_axis"
+                | "y_axis"
+                | "transform"
+                | "visible"
+                | "facet_target"
+                | "split"
+                | "split_col"
+                | "domain_use"
+        )
+    })?;
+    let slot: usize = field(t, "slot", None)?;
+    let els = array_items(
+        t.get("elements")
+            .ok_or_else(|| invalid("added_layer missing elements"))?,
+    )?
+    .map(decode_element)
+    .collect::<Result<Vec<_>>>()?;
+    let mut layer = AuthoredLayer::new(els);
+    if let Some(n) = t.get("name") {
+        layer.name = Some(String::decode(n, None)?);
+    }
+    if let Some(v) = t.get("x") {
+        layer.x = Some(decode_inline_axis(v)?);
+    }
+    if let Some(v) = t.get("y") {
+        layer.y = Some(decode_inline_axis(v)?);
+    }
+    if let Some(v) = t.get("hue") {
+        layer.hue = Some(decode_inline_category(v)?);
+    }
+    if let Some(v) = t.get("group") {
+        layer.group = Some(decode_inline_category(v)?);
+    }
+    if let Some(sr) = t.get("source_rows") {
+        let ids = array_items(sr)?
+            .map(|v| usize::decode(v, None))
+            .collect::<Result<Vec<_>>>()?;
+        layer.source_rows = Some(crate::data::SourceRows::new(ids)?);
+    }
+    if let Some(v) = t.get("x0") {
+        layer.x0 = Some(decode_inline_axis(v)?);
+    }
+    if let Some(v) = t.get("y0") {
+        layer.y0 = Some(decode_inline_axis(v)?);
+    }
+    if let Some(v) = t.get("x1") {
+        layer.x1 = Some(decode_inline_axis(v)?);
+    }
+    if let Some(v) = t.get("y1") {
+        layer.y1 = Some(decode_inline_axis(v)?);
+    }
+    if let Some(v) = t.get("lower") {
+        layer.lower = Some(decode_inline_numeric(v)?);
+    }
+    if let Some(v) = t.get("upper") {
+        layer.upper = Some(decode_inline_numeric(v)?);
+    }
+    if let Some(v) = t.get("text") {
+        layer.text = Some(decode_inline_category(v)?);
+    }
+    if let Some(v) = t.get("arc_radius") {
+        layer.arc_radius = Some(decode_inline_numeric(v)?);
+    }
+    if let Some(v) = t.get("arc_start") {
+        layer.arc_start = Some(decode_inline_numeric(v)?);
+    }
+    if let Some(v) = t.get("arc_end") {
+        layer.arc_end = Some(decode_inline_numeric(v)?);
+    }
+    if let Some(v) = t.get("arc_is_sweep") {
+        layer.arc_is_sweep = bool::decode(v, None)?;
+    }
+    if let Some(v) = t.get("arc_unit").and_then(Item::as_str) {
+        layer.arc_unit = AngleUnit::parse_str(v)?;
+    }
+    if let Some(v) = t.get("point_color") {
+        layer.point_color = Some(decode_inline_color_channel(v)?);
+    }
+    if let Some(v) = t.get("point_size") {
+        let pt = table(v, &["values", "scale"])?;
+        let vals = decode_inline_numeric(
+            pt.get("values")
+                .ok_or_else(|| invalid("layer point_size missing values"))?,
+        )?;
+        let sc = pt
+            .get("scale")
+            .map(decode_size_scale)
+            .transpose()?
+            .unwrap_or_default();
+        layer.point_size = Some((vals, sc));
+    }
+    if let Some(v) = t.get("line_width") {
+        let wt = table(v, &["values", "scale"])?;
+        let vals = decode_inline_numeric(
+            wt.get("values")
+                .ok_or_else(|| invalid("layer line_width missing values"))?,
+        )?;
+        let sc = wt
+            .get("scale")
+            .map(decode_width_scale)
+            .transpose()?
+            .unwrap_or_default();
+        layer.line_width = Some((vals, sc));
+    }
+    if let Some(v) = t.get("clip") {
+        layer.clip = decode_clip(v)?;
+    }
+    if let Some(v) = t.get("x_axis") {
+        layer.x_axis = Some(AxisRef::decode(v, None)?);
+    }
+    if let Some(v) = t.get("y_axis") {
+        layer.y_axis = Some(AxisRef::decode(v, None)?);
+    }
+    if let Some(v) = t.get("transform") {
+        layer.transform = Some(decode_transform(v)?);
+    }
+    if let Some(v) = t.get("visible") {
+        layer.visible = bool::decode(v, None)?;
+    }
+    if let Some(v) = t.get("facet_target") {
+        layer.facet_target = Some(decode_view_target(v)?);
+    }
+    if let Some(v) = t.get("split") {
+        layer.split = Some(decode_inline_category(v)?);
+    }
+    if let Some(v) = t.get("split_col") {
+        layer.split_col = Some(decode_inline_category(v)?);
+    }
+    if let Some(v) = t.get("domain_use").and_then(Item::as_str) {
+        layer.domain_use = match v {
+            "include" => DomainUse::Include,
+            "ignore" => DomainUse::Ignore,
+            "x_only" => DomainUse::XOnly,
+            "y_only" => DomainUse::YOnly,
+            other => return Err(invalid(format!("unknown domain_use {other:?}"))),
+        };
+    }
+    Ok(AddedLayerEntry { slot, layer })
+}
+
+// ── Portable `element_overrides` (NEVER persists InstanceId birth tokens) ────
+
+#[derive(Debug, Clone)]
+enum LayerAddress {
+    Primary,
+    AddedSlot(usize),
+    AddedName(String),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PortableSelector {
+    layer: LayerAddress,
+    role: Option<ElementRole>,
+    side: Option<ElementSide>,
+    element_path: Vec<usize>,
+    panel: Option<PanelPath>,
+    selection: Option<ElementSelection>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PortableOverrideEntry {
+    selector: PortableSelector,
+    record: LocalEditRecord,
+    set_fields: Vec<ElementEditField>,
+}
+
+fn find_element_path(elements: &[Element], target: &InstanceId, out: &mut Vec<usize>) -> bool {
+    for (i, el) in elements.iter().enumerate() {
+        out.push(i);
+        if &el.id == target {
+            return true;
+        }
+        if let ElementKind::Group { children } = &el.kind {
+            if find_element_path(children, target, out) {
+                return true;
+            }
+        }
+        out.pop();
+    }
+    false
+}
+
+fn instance_to_portable_target(
+    desc: &PlotDescription,
+    instance: &InstanceId,
+) -> Option<(
+    LayerAddress,
+    Option<ElementRole>,
+    Option<ElementSide>,
+    Vec<usize>,
+)> {
+    if instance == &desc.identity {
+        return Some((LayerAddress::Primary, None, None, Vec::new()));
+    }
+    for (role, side, cid) in desc.payload.primary_child_ids.iter_all() {
+        if cid == instance {
+            return Some((LayerAddress::Primary, Some(role), side, Vec::new()));
+        }
+    }
+    for (i, pl) in desc.payload.point_layers.iter().enumerate() {
+        if &pl.identity == instance {
+            let slot = desc.payload.point_layer_slots.get(i).copied().unwrap_or(i);
+            return Some((LayerAddress::AddedSlot(slot), None, None, Vec::new()));
+        }
+    }
+    for (i, bpl) in desc.payload.bar_point_layers.iter().enumerate() {
+        if &bpl.identity == instance {
+            let slot = desc
+                .payload
+                .bar_point_layer_slots
+                .get(i)
+                .copied()
+                .unwrap_or(desc.payload.point_layers.len() + i);
+            return Some((LayerAddress::AddedSlot(slot), None, None, Vec::new()));
+        }
+    }
+    for entry in &desc.payload.added_layers {
+        if &entry.layer.id == instance {
+            return Some((LayerAddress::AddedSlot(entry.slot), None, None, Vec::new()));
+        }
+        let mut path = Vec::new();
+        if find_element_path(&entry.layer.elements, instance, &mut path) {
+            return Some((LayerAddress::AddedSlot(entry.slot), None, None, path));
+        }
+    }
+    None
+}
+
+fn encode_group_key(gk: &GroupKey) -> Result<Value> {
+    let mut arr = Array::new();
+    for k in gk.keys() {
+        arr.push(portable_key(k)?);
+    }
+    Ok(Value::from(arr))
+}
+
+fn decode_group_key(item: &Item) -> Result<GroupKey> {
+    let keys = array_items(item)?
+        .map(|it| RawKey::decode(it, None))
+        .collect::<Result<Vec<_>>>()?;
+    if keys.is_empty() {
+        return Err(invalid("group selector key must be non-empty"));
+    }
+    if keys.len() == 1 {
+        Ok(GroupKey::single(keys.into_iter().next().unwrap()))
+    } else {
+        Ok(GroupKey::tuple(keys))
+    }
+}
+
+fn encode_member_key(mk: &MemberKey) -> Result<Value> {
+    let mut t = InlineTable::new();
+    match mk.value() {
+        MemberKeyValue::Cell(r, c) => {
+            t.insert("kind", Value::from("cell"));
+            t.insert("row", portable_key(r)?);
+            t.insert("column", portable_key(c)?);
+        }
+        MemberKeyValue::Aggregate(g) => {
+            t.insert("kind", Value::from("aggregate"));
+            t.insert("keys", encode_group_key(g)?);
+        }
+        MemberKeyValue::Bin(lo, hi) => {
+            t.insert("kind", Value::from("bin"));
+            t.insert("lower", portable_key(lo)?);
+            t.insert("upper", portable_key(hi)?);
+        }
+        MemberKeyValue::Interval(lo, hi) => {
+            t.insert("kind", Value::from("interval"));
+            t.insert("lower", portable_key(lo)?);
+            t.insert("upper", portable_key(hi)?);
+        }
+        MemberKeyValue::Index(indices) => {
+            t.insert("kind", Value::from("index"));
+            let mut arr = Array::new();
+            for &i in indices {
+                arr.push(i.encode());
+            }
+            t.insert("indices", Value::from(arr));
+        }
+        MemberKeyValue::Segment(a, b) => {
+            t.insert("kind", Value::from("segment"));
+            t.insert("start", portable_key(a)?);
+            t.insert("end", portable_key(b)?);
+        }
+        MemberKeyValue::Path(p) => {
+            t.insert("kind", Value::from("path"));
+            t.insert("key", portable_key(p)?);
+        }
+        MemberKeyValue::Stage(s) => {
+            t.insert("kind", Value::from("stage"));
+            t.insert("key", portable_key(s)?);
+        }
+        MemberKeyValue::Level(lv) => {
+            t.insert("kind", Value::from("level"));
+            t.insert("key", portable_key(lv)?);
+        }
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_member_key(item: &Item) -> Result<MemberKey> {
+    let t = table_checked(item, |k| {
+        matches!(
+            k,
+            "kind"
+                | "row"
+                | "column"
+                | "keys"
+                | "lower"
+                | "upper"
+                | "indices"
+                | "start"
+                | "end"
+                | "key"
+        )
+    })?;
+    match str_field(t, "kind")? {
+        "cell" => MemberKey::cell(
+            RawKey::decode(
+                t.get("row").ok_or_else(|| invalid("cell missing row"))?,
+                None,
+            )?,
+            RawKey::decode(
+                t.get("column")
+                    .ok_or_else(|| invalid("cell missing column"))?,
+                None,
+            )?,
+        ),
+        "aggregate" => MemberKey::aggregate(decode_group_key(
+            t.get("keys")
+                .ok_or_else(|| invalid("aggregate missing keys"))?,
+        )?),
+        "bin" => MemberKey::bin(
+            RawKey::decode(
+                t.get("lower").ok_or_else(|| invalid("bin missing lower"))?,
+                None,
+            )?,
+            RawKey::decode(
+                t.get("upper").ok_or_else(|| invalid("bin missing upper"))?,
+                None,
+            )?,
+        ),
+        "interval" => MemberKey::interval(
+            RawKey::decode(
+                t.get("lower")
+                    .ok_or_else(|| invalid("interval missing lower"))?,
+                None,
+            )?,
+            RawKey::decode(
+                t.get("upper")
+                    .ok_or_else(|| invalid("interval missing upper"))?,
+                None,
+            )?,
+        ),
+        "index" => {
+            let indices = array_items(
+                t.get("indices")
+                    .ok_or_else(|| invalid("index member missing indices"))?,
+            )?
+            .map(|v| usize::decode(v, None))
+            .collect::<Result<Vec<_>>>()?;
+            MemberKey::index(indices)
+        }
+        "segment" => MemberKey::segment(
+            RawKey::decode(
+                t.get("start")
+                    .ok_or_else(|| invalid("segment missing start"))?,
+                None,
+            )?,
+            RawKey::decode(
+                t.get("end").ok_or_else(|| invalid("segment missing end"))?,
+                None,
+            )?,
+        ),
+        "path" => MemberKey::path(RawKey::decode(
+            t.get("key").ok_or_else(|| invalid("path missing key"))?,
+            None,
+        )?),
+        "stage" => MemberKey::stage(RawKey::decode(
+            t.get("key").ok_or_else(|| invalid("stage missing key"))?,
+            None,
+        )?),
+        "level" => MemberKey::level(RawKey::decode(
+            t.get("key").ok_or_else(|| invalid("level missing key"))?,
+            None,
+        )?),
+        other => Err(invalid(format!("unknown member key kind {other:?}"))),
+    }
+}
+
+fn encode_local_record(rec: &LocalEditRecord, style_only: bool) -> Result<InlineTable> {
+    let mut t = InlineTable::new();
+    let enc_cc = |key: &str, ch: &Option<ColorChannel>, tbl: &mut InlineTable| -> Result<()> {
+        if let Some(c) = ch {
+            if let Some(fixed) = c.fixed_color() {
+                tbl.insert(key, fixed.encode());
+            } else if !style_only {
+                tbl.insert(key, encode_inline_color_channel(c)?);
+            }
+        }
+        Ok(())
+    };
+    enc_cc("point_color", &rec.point_color, &mut t)?;
+    if let Some(v) = rec.point_size {
+        t.insert("point_size", v.encode());
+    }
+    if let Some(ps) = &rec.point_shape {
+        t.insert("point_shape", ps.encode());
+    }
+    if let Some(a) = rec.point_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
+        t.insert("point_alpha", a.encode());
+    }
+    match &rec.point_outline {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("point_outline", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("point_outline", encode_stroke(s)?);
+        }
+    }
+    match &rec.stroke {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("stroke", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("stroke", encode_stroke(s)?);
+        }
+    }
+    enc_cc("line_color", &rec.line_color, &mut t)?;
+    if let Some(v) = rec.line_width {
+        t.insert("line_width", v.encode());
+    }
+    if let Some(lp) = &rec.line_pattern {
+        t.insert("line_pattern", lp.encode());
+    }
+    if let Some(a) = rec.line_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
+        t.insert("line_alpha", a.encode());
+    }
+    match &rec.fill {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("fill", Value::from(false));
+        }
+        StyleOverride::Set(p) => {
+            t.insert("fill", encode_paint(p)?);
+        }
+    }
+    enc_cc("fill_color", &rec.fill_color, &mut t)?;
+    if let Some(fp) = &rec.fill_pattern {
+        t.insert("fill_pattern", encode_paint(fp)?);
+    }
+    if let Some(a) = rec.fill_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
+        t.insert("fill_alpha", a.encode());
+    }
+    match &rec.outline {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            t.insert("outline", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            t.insert("outline", encode_stroke(s)?);
+        }
+    }
+    enc_cc("edge_color", &rec.edge_color, &mut t)?;
+    if let Some(v) = rec.edge_width {
+        t.insert("edge_width", v.encode());
+    }
+    if let Some(a) = rec.edge_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
+        t.insert("edge_alpha", a.encode());
+    }
+    enc_cc("text_color", &rec.text_color, &mut t)?;
+    if let Some(a) = rec.text_alpha.as_ref().and_then(AlphaEncoding::get_fixed) {
+        t.insert("text_alpha", a.encode());
+    }
+    if let Some(v) = rec.font_size {
+        t.insert("font_size", v.encode());
+    }
+    if let Some(v) = rec.rotation {
+        t.insert("rotation", v.encode());
+    }
+    if let Some(v) = rec.hatch_spacing {
+        t.insert("hatch_spacing", v.encode());
+    }
+    if let Some(v) = rec.visible {
+        t.insert("visible", Value::from(v));
+    }
+    if let Some(c) = rec.line_cap {
+        t.insert("line_cap", Value::from(c.as_str()));
+    }
+    if let Some(j) = rec.line_join {
+        t.insert("line_join", Value::from(j.as_str()));
+    }
+    if let Some(v) = rec.miter_limit {
+        t.insert("miter_limit", v.encode());
+    }
+    if let Some(fr) = rec.fill_rule {
+        t.insert("fill_rule", Value::from(fr.as_str()));
+    }
+    if let Some(pe) = &rec.path_effects {
+        t.insert("path_effects", encode_path_effects(pe)?);
+    }
+    if let Some(v) = rec.opacity {
+        t.insert("opacity", v.encode());
+    }
+    if let Some(b) = rec.blend {
+        t.insert("blend", Value::from(b.svg_name()));
+    }
+    if let Some(i) = rec.isolation {
+        t.insert("isolation", Value::from(i.as_str()));
+    }
+    if let Some(ts) = &rec.text_style {
+        t.insert("text_style", ts.encode());
+    }
+    if let Some(fam) = &rec.family {
+        t.insert("family", fam.encode());
+    }
+    if let Some(w) = rec.weight {
+        t.insert("weight", w.encode());
+    }
+    if let Some(lh) = rec.line_height {
+        t.insert("line_height", lh.encode());
+    }
+    if let Some(tl) = &rec.text_layout {
+        t.insert("text_layout", tl.encode());
+    }
+    if let Some(c) = rec.point_layer_color {
+        t.insert("point_layer_color", c.encode());
+    }
+    if let Some(r) = rec.point_layer_radius {
+        t.insert("point_layer_radius", r.encode());
+    }
+    if let Some(a) = rec.point_layer_alpha {
+        t.insert("point_layer_alpha", a.encode());
+    }
+    if let Some(sms) = &rec.significance_mark_style {
+        t.insert("significance_mark_style", sms.encode());
+    }
+    if let Some(v) = rec.bar_width {
+        t.insert("bar_width", v.encode());
+    }
+    if let Some(v) = rec.body_width {
+        t.insert("body_width", v.encode());
+    }
+    if let Some(ar) = rec.arrow {
+        t.insert("arrow", encode_arrow(ar));
+    }
+    if let Some(v) = rec.bracket_depth_px {
+        t.insert("bracket_depth_px", v.encode());
+    }
+    if let Some(v) = rec.bracket_offset_px {
+        t.insert("bracket_offset_px", v.encode());
+    }
+    if !style_only {
+        if let Some(txt) = &rec.text {
+            t.insert("text", txt.encode());
+        }
+        if let Some(tf) = &rec.transform {
+            t.insert("transform", encode_transform(tf));
+        }
+        if let Some(pa) = rec.placement_anchor {
+            t.insert("placement_anchor", pa.encode());
+        }
+        if let Some(po) = rec.placement_offset {
+            t.insert("placement_offset", pair_f64_encode(po));
+        }
+        if let Some(cl) = &rec.clip {
+            t.insert("clip", encode_clip(cl));
+        }
+    }
+    if let Some(ta) = rec.text_anchor {
+        t.insert("text_anchor", ta.encode());
+    }
+    if let Some(to) = rec.text_offset {
+        t.insert("text_offset", pair_f64_encode(to));
+    }
+    Ok(t)
+}
+
+fn decode_color_or_channel(item: &Item, style_only: bool) -> Result<ColorChannel> {
+    if item.as_table_like().is_some_and(|t| t.contains_key("kind")) {
+        if style_only {
+            return Err(invalid(
+                "style recipe element_overrides only admit fixed colors, not data-mapped channels",
+            ));
+        }
+        return decode_inline_color_channel(item);
+    }
+    Ok(ColorChannel::Fixed(Color::decode(item, None)?))
+}
+
+fn decode_local_record(
+    item: &Item,
+    style_only: bool,
+) -> Result<(LocalEditRecord, Vec<ElementEditField>)> {
+    use ElementEditField as F;
+    let t = item
+        .as_table_like()
+        .ok_or_else(|| invalid("element_overrides.properties must be a TOML table"))?;
+    let mut rec = LocalEditRecord::default();
+    let mut fields = Vec::new();
+    for (k, v) in t.iter() {
+        match k {
+            "point_color" => {
+                rec.point_color = Some(decode_color_or_channel(v, style_only)?);
+                fields.push(F::PointColor);
+            }
+            "point_size" => {
+                let sz = num(v, "point_size")?;
+                if sz < 0.0 {
+                    return Err(invalid("point_size must be >= 0"));
+                }
+                rec.point_size = Some(sz);
+                fields.push(F::PointSize);
+            }
+            "point_shape" => {
+                rec.point_shape = Some(PointShape::decode(v, None)?);
+                fields.push(F::PointShape);
+            }
+            "point_alpha" => {
+                rec.point_alpha = Some(AlphaEncoding::fixed(num(v, "point_alpha")?)?);
+                fields.push(F::PointAlpha);
+            }
+            "point_outline" => {
+                rec.point_outline = if v.as_bool() == Some(false) {
+                    StyleOverride::Disabled
+                } else {
+                    StyleOverride::Set(decode_stroke(v)?)
+                };
+                fields.push(F::PointOutline);
+            }
+            "stroke" => {
+                rec.stroke = if v.as_bool() == Some(false) {
+                    StyleOverride::Disabled
+                } else {
+                    StyleOverride::Set(decode_stroke(v)?)
+                };
+                fields.push(F::Stroke);
+            }
+            "line_color" => {
+                rec.line_color = Some(decode_color_or_channel(v, style_only)?);
+                fields.push(F::LineColor);
+            }
+            "line_width" => {
+                let w = num(v, "line_width")?;
+                if w <= 0.0 {
+                    return Err(invalid("line_width must be > 0"));
+                }
+                rec.line_width = Some(w);
+                fields.push(F::LineWidth);
+            }
+            "line_pattern" => {
+                rec.line_pattern = Some(LinePattern::decode(v, None)?);
+                fields.push(F::LinePattern);
+            }
+            "line_alpha" => {
+                rec.line_alpha = Some(AlphaEncoding::fixed(num(v, "line_alpha")?)?);
+                fields.push(F::LineAlpha);
+            }
+            "fill" => {
+                rec.fill = if v.as_bool() == Some(false) {
+                    StyleOverride::Disabled
+                } else {
+                    StyleOverride::Set(decode_paint(v)?)
+                };
+                fields.push(F::Fill);
+            }
+            "fill_color" => {
+                rec.fill_color = Some(decode_color_or_channel(v, style_only)?);
+                fields.push(F::FillColor);
+            }
+            "fill_pattern" => {
+                let p = decode_paint(v)?;
+                if !matches!(p, Paint::Hatch(_)) {
+                    return Err(invalid("fill_pattern requires a Paint::hatch value"));
+                }
+                rec.fill_pattern = Some(p);
+                fields.push(F::FillPattern);
+            }
+            "fill_alpha" => {
+                rec.fill_alpha = Some(AlphaEncoding::fixed(num(v, "fill_alpha")?)?);
+                fields.push(F::FillAlpha);
+            }
+            "outline" => {
+                rec.outline = if v.as_bool() == Some(false) {
+                    StyleOverride::Disabled
+                } else {
+                    StyleOverride::Set(decode_stroke(v)?)
+                };
+                fields.push(F::Outline);
+            }
+            "edge_color" => {
+                rec.edge_color = Some(decode_color_or_channel(v, style_only)?);
+                fields.push(F::EdgeColor);
+            }
+            "edge_width" => {
+                let w = num(v, "edge_width")?;
+                if w <= 0.0 {
+                    return Err(invalid("edge_width must be > 0"));
+                }
+                rec.edge_width = Some(w);
+                fields.push(F::EdgeWidth);
+            }
+            "edge_alpha" => {
+                rec.edge_alpha = Some(AlphaEncoding::fixed(num(v, "edge_alpha")?)?);
+                fields.push(F::EdgeAlpha);
+            }
+            "text_color" => {
+                rec.text_color = Some(decode_color_or_channel(v, style_only)?);
+                fields.push(F::TextColor);
+            }
+            "text_alpha" => {
+                rec.text_alpha = Some(AlphaEncoding::fixed(num(v, "text_alpha")?)?);
+                fields.push(F::TextAlpha);
+            }
+            "font_size" => {
+                let fs = num(v, "font_size")?;
+                if fs <= 0.0 {
+                    return Err(invalid("font_size must be > 0"));
+                }
+                rec.font_size = Some(fs);
+                fields.push(F::FontSize);
+            }
+            "rotation" => {
+                let mut deg = num(v, "rotation")?.rem_euclid(360.0);
+                if deg >= 180.0 {
+                    deg -= 360.0;
+                }
+                rec.rotation = Some(deg);
+                fields.push(F::Rotation);
+            }
+            "hatch_spacing" => {
+                let hs = num(v, "hatch_spacing")?;
+                if hs <= 0.0 {
+                    return Err(invalid("hatch_spacing must be > 0"));
+                }
+                rec.hatch_spacing = Some(hs);
+                fields.push(F::HatchSpacing);
+            }
+            "visible" => {
+                rec.visible = Some(bool::decode(v, None)?);
+                fields.push(F::Visible);
+            }
+            "line_cap" => {
+                rec.line_cap = Some(parse_str_item(v, "line_cap", LineCap::parse_str)?);
+                fields.push(F::LineCap);
+            }
+            "line_join" => {
+                rec.line_join = Some(parse_str_item(v, "line_join", LineJoin::parse_str)?);
+                fields.push(F::LineJoin);
+            }
+            "miter_limit" => {
+                let ml = num(v, "miter_limit")?;
+                if ml < 1.0 {
+                    return Err(invalid("miter_limit must be >= 1.0"));
+                }
+                rec.miter_limit = Some(ml);
+                fields.push(F::MiterLimit);
+            }
+            "fill_rule" => {
+                rec.fill_rule = Some(parse_str_item(v, "fill_rule", FillRule::parse_str)?);
+                fields.push(F::FillRule);
+            }
+            "path_effects" => {
+                rec.path_effects = Some(decode_path_effects(v)?);
+                fields.push(F::PathEffects);
+            }
+            "opacity" => {
+                let op = num(v, "opacity")?;
+                if !(0.0..=1.0).contains(&op) {
+                    return Err(invalid("opacity must be in [0, 1]"));
+                }
+                rec.opacity = Some(op);
+                fields.push(F::Opacity);
+            }
+            "blend" => {
+                rec.blend = Some(parse_str_item(v, "blend", BlendMode::parse_str)?);
+                fields.push(F::Blend);
+            }
+            "isolation" => {
+                rec.isolation = Some(parse_str_item(v, "isolation", Isolation::parse_str)?);
+                fields.push(F::Isolation);
+            }
+            "text_style" => {
+                rec.text_style = Some(TextTheme::decode(v, None)?);
+                fields.push(F::TextStyle);
+            }
+            "family" => {
+                rec.family = Some(FontStack::decode(v, None)?);
+                fields.push(F::Family);
+            }
+            "weight" => {
+                rec.weight = Some(TextWeight::decode(v, None)?);
+                fields.push(F::Weight);
+            }
+            "line_height" => {
+                let lh = num(v, "line_height")?;
+                if lh <= 0.0 {
+                    return Err(invalid("line_height must be > 0"));
+                }
+                rec.line_height = Some(lh);
+                fields.push(F::LineHeight);
+            }
+            "text_layout" => {
+                rec.text_layout = Some(TextLayout::decode(v, None)?);
+                fields.push(F::TextLayout);
+            }
+            "point_layer_color" => {
+                rec.point_layer_color = Some(Color::decode(v, None)?);
+                fields.push(F::PointLayerColor);
+            }
+            "point_layer_radius" => {
+                rec.point_layer_radius = Some(u32::decode(v, None)?);
+                fields.push(F::PointLayerRadius);
+            }
+            "point_layer_alpha" => {
+                let a = num(v, "point_layer_alpha")?;
+                if !(0.0..=1.0).contains(&a) {
+                    return Err(invalid("point_layer_alpha must be in [0, 1]"));
+                }
+                rec.point_layer_alpha = Some(a);
+                fields.push(F::PointLayerAlpha);
+            }
+            "significance_mark_style" => {
+                rec.significance_mark_style = Some(SignificanceMarkStyle::decode(v, None)?);
+                fields.push(F::SignificanceMarkStyle);
+            }
+            "bar_width" => {
+                let bw = num(v, "bar_width")?;
+                if !(0.0..=1.0).contains(&bw) || bw == 0.0 {
+                    return Err(invalid("bar_width must be in (0, 1]"));
+                }
+                rec.bar_width = Some(bw);
+                fields.push(F::BarWidth);
+            }
+            "body_width" => {
+                let bw = num(v, "body_width")?;
+                if !(0.0..=1.0).contains(&bw) || bw == 0.0 {
+                    return Err(invalid("body_width must be in (0, 1]"));
+                }
+                rec.body_width = Some(bw);
+                fields.push(F::BodyWidth);
+            }
+            "arrow" => {
+                rec.arrow = Some(decode_arrow(v)?);
+                fields.push(F::Arrow);
+            }
+            "bracket_depth_px" => {
+                let bd = num(v, "bracket_depth_px")?;
+                if bd < 0.0 {
+                    return Err(invalid("bracket_depth_px must be >= 0"));
+                }
+                rec.bracket_depth_px = Some(bd);
+                fields.push(F::BracketDepthPx);
+            }
+            "bracket_offset_px" => {
+                rec.bracket_offset_px = Some(num(v, "bracket_offset_px")?);
+                fields.push(F::BracketOffsetPx);
+            }
+            "text" if !style_only => {
+                rec.text = Some(Text::decode(v, None)?);
+                fields.push(F::Text);
+            }
+            "text_anchor" => {
+                rec.text_anchor = Some(Anchor::decode(v, None)?);
+                fields.push(F::TextAnchor);
+            }
+            "text_offset" => {
+                rec.text_offset = Some(pair_f64_decode(v, "text_offset")?);
+                fields.push(F::TextOffset);
+            }
+            "transform" if !style_only => {
+                rec.transform = Some(decode_transform(v)?);
+                fields.push(F::Transform);
+            }
+            "placement_anchor" if !style_only => {
+                rec.placement_anchor = Some(Anchor::decode(v, None)?);
+                fields.push(F::PlacementAnchor);
+            }
+            "placement_offset" if !style_only => {
+                rec.placement_offset = Some(pair_f64_decode(v, "placement_offset")?);
+                fields.push(F::PlacementOffset);
+            }
+            "clip" if !style_only => {
+                rec.clip = Some(decode_clip(v)?);
+                fields.push(F::Clip);
+            }
+            other => {
+                return Err(invalid(format!(
+                    "unknown or disallowed element_overrides property {other:?}"
+                )));
+            }
+        }
+    }
+    if fields.is_empty() {
+        return Err(invalid(
+            "element_overrides entry must set at least one property",
+        ));
+    }
+    Ok((rec, fields))
+}
+
+pub(crate) fn capture_element_overrides(
+    desc: &PlotDescription,
+    style_only: bool,
+) -> Result<Option<Value>> {
+    if desc.payload.element_overrides.is_empty() {
+        return Ok(None);
+    }
+    let mut rows: Vec<(String, Value)> = Vec::new();
+    for (key, rec) in &desc.payload.element_overrides {
+        if rec.is_empty() {
+            continue;
+        }
+        if style_only && (key.selection.is_some() || key.occurrence.is_some()) {
+            continue;
+        }
+        let Some((layer_addr, role, side, elem_path)) =
+            instance_to_portable_target(desc, &key.instance)
+        else {
+            continue;
+        };
+        let props = encode_local_record(rec, style_only)?;
+        if props.is_empty() {
+            continue;
+        }
+        let mut sel = InlineTable::new();
+        match layer_addr {
+            LayerAddress::Primary => {
+                sel.insert("layer", Value::from("primary"));
+            }
+            LayerAddress::AddedSlot(slot) => {
+                sel.insert("layer", slot.encode());
+            }
+            LayerAddress::AddedName(name) => {
+                let mut nt = InlineTable::new();
+                nt.insert("name", Value::from(name));
+                sel.insert("layer", Value::from(nt));
+            }
+        }
+        if let Some(r) = role {
+            sel.insert("role", Value::from(r.as_str()));
+        }
+        if let Some(s) = side {
+            sel.insert("side", Value::from(s.as_str()));
+        }
+        if !elem_path.is_empty() {
+            let mut pa = Array::new();
+            for &idx in &elem_path {
+                pa.push(idx.encode());
+            }
+            sel.insert("element_path", Value::from(pa));
+        }
+        if let Some(occ) = &key.occurrence {
+            sel.insert("panel", occ.encode());
+        }
+        if let Some(selection) = &key.selection {
+            match selection {
+                ElementSelection::RowId(id) => {
+                    sel.insert("row_id", id.encode());
+                }
+                ElementSelection::RowSlot(slot) => {
+                    sel.insert("row_slot", slot.encode());
+                }
+                ElementSelection::Group(gk) => {
+                    sel.insert("group", encode_group_key(gk)?);
+                }
+                ElementSelection::Member(mk) => {
+                    sel.insert("member", encode_member_key(mk)?);
+                }
+            }
+        }
+        let sort_key = sel.to_string();
+        let mut entry = InlineTable::new();
+        entry.insert("selector", Value::from(sel));
+        entry.insert("properties", Value::from(props));
+        rows.push((sort_key, Value::from(entry)));
+    }
+    if rows.is_empty() {
+        return Ok(None);
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut arr = Array::new();
+    for (_, v) in rows {
+        arr.push(v);
+    }
+    Ok(Some(Value::from(arr)))
+}
+
+pub(crate) fn decode_element_overrides(
+    item: &Item,
+    style_only: bool,
+) -> Result<Vec<PortableOverrideEntry>> {
+    let mut out = Vec::new();
+    for it in array_items(item)? {
+        let entry = table(it, &["selector", "properties"])?;
+        let sel_item = entry
+            .get("selector")
+            .ok_or_else(|| invalid("element_overrides entry missing 'selector'"))?;
+        let props_item = entry
+            .get("properties")
+            .ok_or_else(|| invalid("element_overrides entry missing 'properties'"))?;
+        let st = table(
+            sel_item,
+            &[
+                "layer",
+                "role",
+                "side",
+                "element_path",
+                "panel",
+                "row_id",
+                "row_slot",
+                "group",
+                "member",
+            ],
+        )?;
+        let layer = match st.get("layer") {
+            None => LayerAddress::Primary,
+            Some(li) if li.as_str() == Some("primary") => LayerAddress::Primary,
+            Some(li) if li.as_integer().is_some() => {
+                LayerAddress::AddedSlot(usize::decode(li, None)?)
+            }
+            Some(li) if li.as_table_like().is_some() => {
+                let nt = table(li, &["name"])?;
+                LayerAddress::AddedName(field(nt, "name", None)?)
+            }
+            Some(_) => {
+                return Err(invalid(
+                    "element_overrides selector 'layer' must be 'primary', an integer slot, or { name = '...' }",
+                ));
+            }
+        };
+        let role = st
+            .get("role")
+            .map(|r| {
+                let s = r
+                    .as_str()
+                    .ok_or_else(|| invalid("selector 'role' must be a string"))?;
+                ElementRole::from_name(s)
+                    .ok_or_else(|| invalid(format!("unknown element role {s:?}")))
+            })
+            .transpose()?;
+        let side = st
+            .get("side")
+            .map(|s| {
+                let nm = s
+                    .as_str()
+                    .ok_or_else(|| invalid("selector 'side' must be a string"))?;
+                ElementSide::from_name(nm)
+                    .ok_or_else(|| invalid(format!("unknown element side {nm:?}")))
+            })
+            .transpose()?;
+        let element_path = st
+            .get("element_path")
+            .map(|p| {
+                array_items(p)?
+                    .map(|v| usize::decode(v, None))
+                    .collect::<Result<Vec<_>>>()
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let panel = st
+            .get("panel")
+            .map(|p| PanelPath::decode(p, None))
+            .transpose()?;
+
+        let mut sel_count = 0_u8;
+        let mut selection = None;
+        if let Some(rid) = st.get("row_id") {
+            sel_count += 1;
+            selection = Some(ElementSelection::RowId(usize::decode(rid, None)?));
+        }
+        if let Some(rs) = st.get("row_slot") {
+            sel_count += 1;
+            selection = Some(ElementSelection::RowSlot(usize::decode(rs, None)?));
+        }
+        if let Some(gk) = st.get("group") {
+            sel_count += 1;
+            selection = Some(ElementSelection::Group(decode_group_key(gk)?));
+        }
+        if let Some(mk) = st.get("member") {
+            sel_count += 1;
+            selection = Some(ElementSelection::Member(decode_member_key(mk)?));
+        }
+        if sel_count > 1 {
+            return Err(invalid(
+                "element_overrides selector may specify at most one of row_id, row_slot, group, or member",
+            ));
+        }
+        if style_only && (selection.is_some() || panel.is_some()) {
+            return Err(invalid(
+                "style recipe element_overrides may not target row_id, row_slot, group, member, or panel occurrences",
+            ));
+        }
+        let (record, set_fields) = decode_local_record(props_item, style_only)?;
+        out.push(PortableOverrideEntry {
+            selector: PortableSelector {
+                layer,
+                role,
+                side,
+                element_path,
+                panel,
+                selection,
+            },
+            record,
+            set_fields,
+        });
+    }
+    Ok(out)
+}
+
+fn resolve_element_at_path<'a>(elements: &'a [Element], path: &[usize]) -> Option<&'a Element> {
+    let (&first, rest) = path.split_first()?;
+    let el = elements.get(first)?;
+    if rest.is_empty() {
+        return Some(el);
+    }
+    if let ElementKind::Group { children } = &el.kind {
+        resolve_element_at_path(children, rest)
+    } else {
+        None
+    }
+}
+
+/// Validate and atomically install portable `element_overrides` onto a rebuilt or style-targeted
+/// [`PlotDescription`].
+pub(crate) fn apply_element_overrides(
+    desc: &mut PlotDescription,
+    entries: Vec<PortableOverrideEntry>,
+) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut staged = desc.payload.element_overrides.clone();
+    let mut sync_sig_style = None;
+    for entry in entries {
+        let sel = &entry.selector;
+        if let Some(panel) = &sel.panel {
+            desc.check_panel(panel.steps())?;
+        }
+        let is_selected = sel.selection.is_some();
+        let (instance, allowed_fields, row_count, source_rows, group_keys, member_kind_target) =
+            match &sel.layer {
+                LayerAddress::Primary => {
+                    if !desc.payload.primary_present {
+                        return Err(Error::Data(
+                            "element_overrides selector targets removed primary layer".into(),
+                        ));
+                    }
+                    let rc = desc.payload.input.len();
+                    let sr = desc.payload.source_rows.as_ref();
+                    let (_, gkeys) = crate::elements::ops::primary_group_keys(desc);
+                    if let Some(role) = sel.role {
+                        let rel = sel.panel.as_ref().map_or(&[][..], PanelPath::steps);
+                        let active = crate::elements::ops::active_primary_children_in(desc, rel);
+                        if !active.iter().any(|&(r, s, _)| r == role && s == sel.side) {
+                            return Err(Error::Data(
+                                format!(
+                                    "element_overrides selector role '{}' (side {:?}) is not active on this {} plot",
+                                    role.as_str(),
+                                    sel.side,
+                                    desc.kind().name()
+                                )
+                                .into(),
+                            ));
+                        }
+                        let cid = desc
+                            .payload
+                            .primary_child_ids
+                            .get(role, sel.side, 0)
+                            .ok_or_else(|| {
+                                Error::Data(
+                                    format!(
+                                        "element_overrides selector role '{}' (side {:?}) has no primary slot",
+                                        role.as_str(),
+                                        sel.side
+                                    )
+                                    .into(),
+                                )
+                            })?
+                            .clone();
+                        let allowed = crate::elements::ops::editable_fields_for_primary_role(
+                            desc,
+                            role,
+                            is_selected,
+                        );
+                        (cid, allowed, rc, sr, gkeys, Some(role))
+                    } else {
+                        if sel.side.is_some() {
+                            return Err(Error::Data(
+                                "element_overrides selector 'side' requires a child 'role'".into(),
+                            ));
+                        }
+                        let allowed = crate::elements::ops::editable_fields_for_primary_role(
+                            desc,
+                            ElementRole::Layer,
+                            is_selected,
+                        );
+                        (desc.identity.clone(), allowed, rc, sr, gkeys, None)
+                    }
+                }
+                LayerAddress::AddedSlot(slot) => {
+                    if let Some(ae) = desc.payload.added_layers.iter().find(|e| e.slot == *slot) {
+                        let layer = &ae.layer;
+                        let rc = layer.row_count().unwrap_or(0);
+                        let sr = layer.source_rows.as_ref();
+                        let (_, gkeys) = crate::elements::ops::collect_group_keys(
+                            layer.hue.as_ref(),
+                            layer.group.as_ref(),
+                            None,
+                        );
+                        if sel.element_path.is_empty() {
+                            let allowed =
+                                crate::elements::ops::editable_fields_for_role(ElementRole::Layer);
+                            (layer.id.clone(), allowed, rc, sr, gkeys, None)
+                        } else {
+                            let el = resolve_element_at_path(&layer.elements, &sel.element_path)
+                                .ok_or_else(|| {
+                                    Error::Data(
+                                        format!(
+                                            "element_overrides selector element_path {:?} does not exist in layer slot {slot}",
+                                            sel.element_path
+                                        )
+                                        .into(),
+                                    )
+                                })?;
+                            let allowed = crate::elements::ops::editable_fields_for_role(el.role());
+                            (el.id.clone(), allowed, rc, sr, gkeys, None)
+                        }
+                    } else if let Some(pos) = desc
+                        .payload
+                        .point_layer_slots
+                        .iter()
+                        .position(|&s| s == *slot)
+                    {
+                        let pl = &desc.payload.point_layers[pos];
+                        let allowed = vec![
+                            ElementEditField::Visible,
+                            ElementEditField::PointLayerColor,
+                            ElementEditField::PointLayerRadius,
+                            ElementEditField::PointLayerAlpha,
+                            ElementEditField::PointColor,
+                            ElementEditField::PointSize,
+                            ElementEditField::Opacity,
+                        ];
+                        (
+                            pl.identity.clone(),
+                            allowed,
+                            pl.x.len(),
+                            None,
+                            Vec::new(),
+                            None,
+                        )
+                    } else if let Some(pos) = desc
+                        .payload
+                        .bar_point_layer_slots
+                        .iter()
+                        .position(|&s| s == *slot)
+                    {
+                        let bpl = &desc.payload.bar_point_layers[pos];
+                        let (_, gkeys) = crate::elements::ops::collect_group_keys(
+                            None,
+                            None,
+                            bpl.series_values(),
+                        );
+                        let allowed = vec![
+                            ElementEditField::Visible,
+                            ElementEditField::PointLayerColor,
+                            ElementEditField::PointLayerRadius,
+                            ElementEditField::PointColor,
+                            ElementEditField::PointSize,
+                            ElementEditField::Opacity,
+                        ];
+                        (
+                            bpl.identity.clone(),
+                            allowed,
+                            bpl.values().len(),
+                            None,
+                            gkeys,
+                            None,
+                        )
+                    } else {
+                        return Err(Error::Data(
+                            format!("element_overrides selector layer slot {slot} does not exist")
+                                .into(),
+                        ));
+                    }
+                }
+                LayerAddress::AddedName(name) => {
+                    let ae = desc
+                        .payload
+                        .added_layers
+                        .iter()
+                        .find(|e| e.layer.name.as_deref() == Some(name.as_str()))
+                        .ok_or_else(|| {
+                            Error::Data(
+                                format!(
+                                    "element_overrides selector named layer {name:?} does not exist"
+                                )
+                                .into(),
+                            )
+                        })?;
+                    let layer = &ae.layer;
+                    let rc = layer.row_count().unwrap_or(0);
+                    let sr = layer.source_rows.as_ref();
+                    let (_, gkeys) = crate::elements::ops::collect_group_keys(
+                        layer.hue.as_ref(),
+                        layer.group.as_ref(),
+                        None,
+                    );
+                    if sel.element_path.is_empty() {
+                        let allowed =
+                            crate::elements::ops::editable_fields_for_role(ElementRole::Layer);
+                        (layer.id.clone(), allowed, rc, sr, gkeys, None)
+                    } else {
+                        let el = resolve_element_at_path(&layer.elements, &sel.element_path)
+                            .ok_or_else(|| {
+                                Error::Data(
+                                    format!(
+                                        "element_overrides selector element_path {:?} does not exist in layer {name:?}",
+                                        sel.element_path
+                                    )
+                                    .into(),
+                                )
+                            })?;
+                        let allowed = crate::elements::ops::editable_fields_for_role(el.role());
+                        (el.id.clone(), allowed, rc, sr, gkeys, None)
+                    }
+                }
+            };
+
+        if let Some(selection) = &sel.selection {
+            match selection {
+                ElementSelection::RowId(id) => {
+                    let Some(sr) = source_rows else {
+                        return Err(Error::Data(
+                            format!(
+                                "element_overrides selector row_id {id} requires bound source_rows on the target layer"
+                            )
+                            .into(),
+                        ));
+                    };
+                    if !sr.as_slice().contains(id) {
+                        return Err(Error::Data(
+                            format!(
+                                "element_overrides selector row_id {id} does not exist in rebound source_rows"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                ElementSelection::RowSlot(slot) => {
+                    if *slot >= row_count {
+                        return Err(Error::Data(
+                            format!(
+                                "element_overrides selector row_slot {slot} out of bounds for {row_count} rows"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                ElementSelection::Group(gk) => {
+                    if group_keys.is_empty() {
+                        return Err(Error::Data(
+                            "element_overrides selector group requires a grouped layer".into(),
+                        ));
+                    }
+                    if !group_keys.contains(gk) {
+                        return Err(Error::Data(
+                            format!(
+                                "element_overrides selector group key {gk:?} does not exist in rebound group domain"
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                ElementSelection::Member(mk) => {
+                    let allowed_kinds = member_kind_target.map_or_else(
+                        || vec![crate::elements::MemberKind::Index],
+                        |r| crate::elements::ops::member_kinds_for_primary(desc.kind(), r),
+                    );
+                    if !allowed_kinds.contains(&mk.kind()) {
+                        return Err(Error::Data(
+                            format!(
+                                "element_overrides selector member kind {:?} is not supported on this target",
+                                mk.kind()
+                            )
+                            .into(),
+                        ));
+                    }
+                    if let Some(r) = member_kind_target {
+                        crate::elements::ops::validate_primary_member_key(
+                            desc,
+                            r,
+                            row_count,
+                            &group_keys,
+                            mk,
+                        )?;
+                    }
+                }
+            }
+        }
+
+        for f in &entry.set_fields {
+            if !allowed_fields.contains(f) {
+                return Err(Error::Data(
+                    format!(
+                        "element_overrides property '{}' is not editable on this target",
+                        f.as_str()
+                    )
+                    .into(),
+                ));
+            }
+        }
+
+        if sel.role == Some(ElementRole::Significance) {
+            if let Some(ref sms) = entry.record.significance_mark_style {
+                sync_sig_style = Some(*sms);
+            }
+        }
+
+        let okey = OverrideKey {
+            instance,
+            occurrence: sel.panel.clone(),
+            selection: sel.selection.clone(),
+        };
+        staged.entry(okey).or_default().merge_from(&entry.record);
+    }
+
+    desc.payload_mut().element_overrides = staged;
+    if let Some(sms) = sync_sig_style {
+        desc.significance_mark_style = Some(sms);
+    }
+    Ok(())
+}
+
+pub(crate) fn element_overrides_schema(_ctx: &mut Schema) -> serde_json::Value {
+    grammar::array(serde_json::json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["selector", "properties"],
+        "properties": {
+            "selector": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                    "layer": {
+                        "oneOf": [
+                            { "const": "primary" },
+                            { "type": "integer", "minimum": 0 },
+                            {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": ["name"],
+                                "properties": { "name": { "type": "string", "minLength": 1 } }
+                            }
+                        ]
+                    },
+                    "role": { "type": "string", "minLength": 1 },
+                    "side": grammar::choices(&["lower", "upper", "left", "right"]),
+                    "element_path": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+                    "panel": {},
+                    "row_id": { "type": "integer", "minimum": 0 },
+                    "row_slot": { "type": "integer", "minimum": 0 },
+                    "group": { "type": "array", "minItems": 1 },
+                    "member": { "type": "object" }
+                }
+            },
+            "properties": {
+                "type": "object",
+                "minProperties": 1
+            }
+        }
+    }))
+}
+
+/// Project a full-recipe `element_overrides` array into style-only declaration overrides.
+pub(crate) fn project_style_overrides(item: &Item) -> Result<Option<Value>> {
+    let entries = decode_element_overrides(item, false)?;
+    let mut arr = Array::new();
+    for entry in entries {
+        if entry.selector.selection.is_some() || entry.selector.panel.is_some() {
+            continue;
+        }
+        let props = encode_local_record(&entry.record, true)?;
+        if props.is_empty() {
+            continue;
+        }
+        let mut sel = InlineTable::new();
+        match entry.selector.layer {
+            LayerAddress::Primary => {
+                sel.insert("layer", Value::from("primary"));
+            }
+            LayerAddress::AddedSlot(slot) => {
+                sel.insert("layer", slot.encode());
+            }
+            LayerAddress::AddedName(name) => {
+                let mut nt = InlineTable::new();
+                nt.insert("name", Value::from(name));
+                sel.insert("layer", Value::from(nt));
+            }
+        }
+        if let Some(r) = entry.selector.role {
+            sel.insert("role", Value::from(r.as_str()));
+        }
+        if let Some(s) = entry.selector.side {
+            sel.insert("side", Value::from(s.as_str()));
+        }
+        if !entry.selector.element_path.is_empty() {
+            let mut pa = Array::new();
+            for idx in entry.selector.element_path {
+                pa.push(idx.encode());
+            }
+            sel.insert("element_path", Value::from(pa));
+        }
+        let mut row = InlineTable::new();
+        row.insert("selector", Value::from(sel));
+        row.insert("properties", Value::from(props));
+        arr.push(Value::from(row));
+    }
+    Ok((!arr.is_empty()).then(|| Value::from(arr)))
+}
+
+// ── AxisOptions portable helper (FloatingAxis + `axis_in`) ───────────────────
+
+fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
+    let mut t = InlineTable::new();
+    if let Some(l) = &opts.label {
+        t.insert("label", l.encode());
+    }
+    if let Some(w) = opts.window {
+        t.insert("window", pair_f64_encode(w));
+    }
+    if opts.scale != AxisScale::Linear {
+        t.insert("scale", opts.scale.recipe_value()?);
+    }
+    if opts.reversed {
+        t.insert("reversed", Value::from(true));
+    }
+    if !opts.breaks.is_empty() {
+        let mut arr = Array::new();
+        for b in &opts.breaks {
+            arr.push(pair_f64_encode((b.lower(), b.upper())));
+        }
+        t.insert("breaks", Value::from(arr));
+    }
+    if let Some(fmt) = &opts.format {
+        t.insert("format", fmt.recipe_value()?);
+    }
+    if !opts.visible {
+        t.insert("visible", Value::from(false));
+    }
+    if let Some(u) = &opts.result_unit {
+        t.insert("result_unit", Value::from(u.as_str()));
+    }
+    Ok(Value::from(t))
+}
+
+fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
+    let t = table(
+        item,
+        &[
+            "label",
+            "window",
+            "scale",
+            "reversed",
+            "breaks",
+            "format",
+            "visible",
+            "result_unit",
+        ],
+    )?;
+    let mut opts = AxisOptions::default();
+    if let Some(l) = t.get("label") {
+        opts.label = Some(Text::decode(l, None)?);
+    }
+    if let Some(w) = t.get("window") {
+        opts.window = Some(pair_f64_decode(w, "window")?);
+    }
+    if let Some(sc) = t.get("scale") {
+        opts.scale = AxisScale::from_recipe_item(sc)?;
+    }
+    if let Some(r) = t.get("reversed") {
+        opts.reversed = bool::decode(r, None)?;
+    }
+    if let Some(br) = t.get("breaks") {
+        let mut vec = Vec::new();
+        for b in array_items(br)? {
+            let (lo, hi) = pair_f64_decode(b, "break")?;
+            vec.push(crate::coordinates::AxisInterval::open(lo, hi)?);
+        }
+        opts.breaks = vec;
+    }
+    if let Some(fmt) = t.get("format") {
+        opts.format = Some(Arc::new(NumericFormat::from_recipe_value(fmt)?));
+    }
+    if let Some(v) = t.get("visible") {
+        opts.visible = bool::decode(v, None)?;
+    }
+    if let Some(u) = t.get("result_unit") {
+        opts.result_unit = Some(String::decode(u, None)?);
+    }
+    Ok(opts)
+}
+
+// ── Top-level Plot `0.4.0` extensions capture & read ─────────────────────────
+
+pub(crate) fn capture_plot_v04(
+    desc: &PlotDescription,
+    capture: &mut Capture,
+    path: &str,
+    fields: &mut InlineTable,
+) -> Result<()> {
+    let p = &desc.payload;
+    if !p.primary_present {
+        fields.insert("primary_present", Value::from(false));
+    }
+    if !p.primary_visible {
+        fields.insert("primary_visible", Value::from(false));
+    }
+    if p.drawing_editable {
+        fields.insert("drawing_editable", Value::from(true));
+    }
+    if !p.added_layers.is_empty() {
+        let mut arr = Array::new();
+        for entry in &p.added_layers {
+            arr.push(
+                encode_added_layer(entry)
+                    .map_err(|e| e.with_prefix(&format!("added_layers[{}]", entry.slot)))?,
+            );
+        }
+        fields.insert("added_layers", Value::from(arr));
+    }
+    let default_order_only_primary =
+        p.layer_draw_order.is_empty() || p.layer_draw_order == [LayerSlot::Primary];
+    if !default_order_only_primary {
+        fields.insert("layer_draw_order", p.layer_draw_order.encode());
+    }
+    if let Some(ch) = &p.point_color {
+        fields.insert(
+            "point_color",
+            capture_color_channel(ch, capture, &format!("{path}.point_color"))?,
+        );
+    }
+    if let Some((vals, sc)) = &p.point_size {
+        let mut pt = InlineTable::new();
+        pt.insert(
+            "values",
+            capture.numeric(vals, "point_size", &format!("{path}.point_size.values"))?,
+        );
+        pt.insert("scale", encode_size_scale(sc));
+        fields.insert("point_size", Value::from(pt));
+    }
+    if !p.point_size_legend {
+        fields.insert("point_size_legend", Value::from(false));
+    }
+    if p.point_size_label != Text::UNSET {
+        fields.insert("point_size_label", p.point_size_label.encode());
+    }
+    if let Some(fmt) = &p.point_size_label_format {
+        fields.insert(
+            "point_size_label_format",
+            fmt.recipe_value()
+                .map_err(|e| e.with_prefix("point_size_label_format"))?,
+        );
+    }
+    if let Some((vals, sc)) = &p.line_width {
+        let mut wt = InlineTable::new();
+        wt.insert(
+            "values",
+            capture.numeric(vals, "line_width", &format!("{path}.line_width.values"))?,
+        );
+        wt.insert("scale", encode_width_scale(sc));
+        fields.insert("line_width", Value::from(wt));
+    }
+    if !p.line_width_legend {
+        fields.insert("line_width_legend", Value::from(false));
+    }
+    if p.line_width_label != Text::UNSET {
+        fields.insert("line_width_label", p.line_width_label.encode());
+    }
+    if let Some(fmt) = &p.line_width_label_format {
+        fields.insert(
+            "line_width_label_format",
+            fmt.recipe_value()
+                .map_err(|e| e.with_prefix("line_width_label_format"))?,
+        );
+    }
+    if let Some(sh) = &p.point_shape_override {
+        fields.insert("point_shape_override", sh.encode());
+    }
+    match &p.point_outline_stroke {
+        StyleOverride::Inherited => {}
+        StyleOverride::Disabled => {
+            fields.insert("point_outline_stroke", Value::from(false));
+        }
+        StyleOverride::Set(s) => {
+            fields.insert("point_outline_stroke", encode_stroke(s)?);
+        }
+    }
+    if !p.primary_path_effects.is_empty() {
+        fields.insert(
+            "primary_path_effects",
+            encode_path_effects(&p.primary_path_effects)?,
+        );
+    }
+    if !p.scale_color_formats.is_empty() {
+        let mut pairs: Vec<(String, Value)> = Vec::new();
+        for (sref, fmt) in &p.scale_color_formats {
+            let rv = encode_scale_ref(sref);
+            let key = rv.to_string();
+            let mut it = InlineTable::new();
+            it.insert("scale", rv);
+            it.insert("format", fmt.recipe_value()?);
+            pairs.push((key, Value::from(it)));
+        }
+        pairs.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut arr = Array::new();
+        for (_, v) in pairs {
+            arr.push(v);
+        }
+        fields.insert("scale_color_formats", Value::from(arr));
+    }
+    if !p.coordinate_grids.is_empty() {
+        let mut arr = Array::new();
+        for g in &p.coordinate_grids {
+            let mut gt = InlineTable::new();
+            gt.insert("coordinates", g.coordinates.recipe_value()?);
+            if let Some(n) = &g.name {
+                gt.insert("name", Value::from(n.as_str()));
+            }
+            gt.insert(
+                "frame",
+                Value::from(match g.frame {
+                    CoordinateFrame::Panel => "panel",
+                    CoordinateFrame::Domain => "domain",
+                }),
+            );
+            gt.insert("u_count", g.u_count.encode());
+            gt.insert("v_count", g.v_count.encode());
+            if !g.visible {
+                gt.insert("visible", Value::from(false));
+            }
+            arr.push(Value::from(gt));
+        }
+        fields.insert("coordinate_grids", Value::from(arr));
+    }
+    if !p.floating_axes.is_empty() {
+        let mut arr = Array::new();
+        for fa in &p.floating_axes {
+            let mut ft = InlineTable::new();
+            ft.insert("fixed", fa.fixed.encode());
+            ft.insert("at", fa.at.encode());
+            if let Some(n) = &fa.name {
+                ft.insert("name", Value::from(n.as_str()));
+            }
+            if let Some(g) = &fa.grid {
+                ft.insert("grid", Value::from(g.as_str()));
+            }
+            if let Some(ext) = fa.extent {
+                ft.insert("extent", pair_f64_encode(ext));
+            }
+            ft.insert("options", encode_axis_options_portable(&fa.options)?);
+            arr.push(Value::from(ft));
+        }
+        fields.insert("floating_axes", Value::from(arr));
+    }
+    if !p.local_axis_overrides.is_empty() {
+        let mut arr = Array::new();
+        for (vt, ax, opts) in &p.local_axis_overrides {
+            let mut lt = InlineTable::new();
+            lt.insert("target", encode_view_target(vt)?);
+            lt.insert("axis", ax.encode());
+            lt.insert("options", encode_axis_options_portable(opts)?);
+            arr.push(Value::from(lt));
+        }
+        fields.insert("local_axis_overrides", Value::from(arr));
+    }
+    if !p.scale_groups.is_empty() {
+        fields.insert("scale_groups", encode_scale_groups(&p.scale_groups));
+    }
+    if let Some(ov) = capture_element_overrides(desc, false)? {
+        fields.insert("element_overrides", ov);
+    }
+    Ok(())
+}
+
+pub(crate) type ApplyV04 = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
+
+pub(crate) fn read_plot_v04(
+    fields: &dyn TableLike,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<ApplyV04> {
+    let primary_present = field(fields, "primary_present", Some(true))?;
+    let primary_visible = field(fields, "primary_visible", Some(true))?;
+    let drawing_editable = field(fields, "drawing_editable", Some(false))?;
+    let added_layers = fields
+        .get("added_layers")
+        .map(|it| {
+            array_items(it)?
+                .map(decode_added_layer)
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let layer_draw_order: Option<Vec<LayerSlot>> = fields
+        .get("layer_draw_order")
+        .map(|it| Vec::<LayerSlot>::decode(it, None))
+        .transpose()?;
+    let point_color = fields
+        .get("point_color")
+        .map(|it| read_color_channel(it, &format!("{path}.point_color"), fallback, requirements))
+        .transpose()?;
+    let point_size = fields
+        .get("point_size")
+        .map(|it| {
+            let mut g = Group::new(
+                it,
+                &["values", "scale", "binding"],
+                &format!("{path}.point_size"),
+                format!("{path}.point_size.rows"),
+                fallback,
+                requirements,
+            )?;
+            let req = g.required("values", BindingValueType::Numeric)?;
+            let sc = g
+                .fields
+                .get("scale")
+                .map(decode_size_scale)
+                .transpose()?
+                .unwrap_or_default();
+            Ok::<_, Error>((req, sc))
+        })
+        .transpose()?;
+    let point_size_legend = field(fields, "point_size_legend", Some(true))?;
+    let point_size_label = field(fields, "point_size_label", Some(Text::UNSET))?;
+    let point_size_label_format = fields
+        .get("point_size_label_format")
+        .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
+        .transpose()?;
+    let line_width = fields
+        .get("line_width")
+        .map(|it| {
+            let mut g = Group::new(
+                it,
+                &["values", "scale", "binding"],
+                &format!("{path}.line_width"),
+                format!("{path}.line_width.rows"),
+                fallback,
+                requirements,
+            )?;
+            let req = g.required("values", BindingValueType::Numeric)?;
+            let sc = g
+                .fields
+                .get("scale")
+                .map(decode_width_scale)
+                .transpose()?
+                .unwrap_or_default();
+            Ok::<_, Error>((req, sc))
+        })
+        .transpose()?;
+    let line_width_legend = field(fields, "line_width_legend", Some(true))?;
+    let line_width_label = field(fields, "line_width_label", Some(Text::UNSET))?;
+    let line_width_label_format = fields
+        .get("line_width_label_format")
+        .map(|it| NumericFormat::from_recipe_value(it).map(Arc::new))
+        .transpose()?;
+    let point_shape_override = fields
+        .get("point_shape_override")
+        .map(|it| PointShape::decode(it, None))
+        .transpose()?;
+    let point_outline_stroke = match fields.get("point_outline_stroke") {
+        None => StyleOverride::Inherited,
+        Some(v) if v.as_bool() == Some(false) => StyleOverride::Disabled,
+        Some(v) => StyleOverride::Set(decode_stroke(v)?),
+    };
+    let primary_path_effects = fields
+        .get("primary_path_effects")
+        .map(decode_path_effects)
+        .transpose()?
+        .unwrap_or_default();
+    let scale_color_formats = fields
+        .get("scale_color_formats")
+        .map(|it| {
+            array_items(it)?
+                .map(|row| {
+                    let rt = table(row, &["scale", "format"])?;
+                    let sref = decode_scale_ref(
+                        rt.get("scale")
+                            .ok_or_else(|| invalid("scale_color_formats missing scale"))?,
+                    )?;
+                    let fmt = Arc::new(NumericFormat::from_recipe_value(
+                        rt.get("format")
+                            .ok_or_else(|| invalid("scale_color_formats missing format"))?,
+                    )?);
+                    Ok((sref, fmt))
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let coordinate_grids = fields
+        .get("coordinate_grids")
+        .map(|it| {
+            array_items(it)?
+                .map(|row| {
+                    let gt = table(
+                        row,
+                        &[
+                            "coordinates",
+                            "name",
+                            "frame",
+                            "u_count",
+                            "v_count",
+                            "visible",
+                        ],
+                    )?;
+                    let coordinates = Coordinates::from_recipe_item(
+                        gt.get("coordinates")
+                            .ok_or_else(|| invalid("coordinate_grid missing coordinates"))?,
+                    )?;
+                    let mut grid = CoordinateGrid::new(coordinates);
+                    if let Some(n) = gt.get("name") {
+                        grid.name = Some(String::decode(n, None)?);
+                    }
+                    if let Some(f) = gt.get("frame").and_then(Item::as_str) {
+                        grid.frame = match f {
+                            "panel" => CoordinateFrame::Panel,
+                            "domain" => CoordinateFrame::Domain,
+                            other => return Err(invalid(format!("unknown grid frame {other:?}"))),
+                        };
+                    }
+                    if let Some(u) = gt.get("u_count") {
+                        grid.u_count = usize::decode(u, None)?;
+                    }
+                    if let Some(v) = gt.get("v_count") {
+                        grid.v_count = usize::decode(v, None)?;
+                    }
+                    if let Some(vis) = gt.get("visible") {
+                        grid.visible = bool::decode(vis, None)?;
+                    }
+                    Ok(grid)
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let floating_axes = fields
+        .get("floating_axes")
+        .map(|it| {
+            array_items(it)?
+                .map(|row| {
+                    let ft = table(row, &["fixed", "at", "name", "grid", "extent", "options"])?;
+                    let fixed: AxisRef = field(ft, "fixed", None)?;
+                    let at = num(
+                        ft.get("at")
+                            .ok_or_else(|| invalid("floating_axis missing at"))?,
+                        "at",
+                    )?;
+                    let mut fa = FloatingAxis::at(fixed, at)?;
+                    if let Some(n) = ft.get("name") {
+                        fa.name = Some(String::decode(n, None)?);
+                    }
+                    if let Some(g) = ft.get("grid") {
+                        fa.grid = Some(String::decode(g, None)?);
+                    }
+                    if let Some(ext) = ft.get("extent") {
+                        fa.extent = Some(pair_f64_decode(ext, "extent")?);
+                    }
+                    if let Some(o) = ft.get("options") {
+                        fa.options = decode_axis_options_portable(o)?;
+                    }
+                    Ok(fa)
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let local_axis_overrides = fields
+        .get("local_axis_overrides")
+        .map(|it| {
+            array_items(it)?
+                .map(|row| {
+                    let lt = table(row, &["target", "axis", "options"])?;
+                    let target = decode_view_target(
+                        lt.get("target")
+                            .ok_or_else(|| invalid("local_axis_override missing target"))?,
+                    )?;
+                    let axis: AxisRef = field(lt, "axis", None)?;
+                    let opts = lt
+                        .get("options")
+                        .map(decode_axis_options_portable)
+                        .transpose()?
+                        .unwrap_or_default();
+                    Ok((target, axis, opts))
+                })
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let scale_groups = fields
+        .get("scale_groups")
+        .map(decode_scale_groups)
+        .transpose()?
+        .unwrap_or_default();
+    let overrides = fields
+        .get("element_overrides")
+        .map(|it| decode_element_overrides(it, false))
+        .transpose()?
+        .unwrap_or_default();
+
+    Ok(Box::new(move |desc, resolver| {
+        let pc = point_color.map(|b| b(resolver)).transpose()?;
+        let ps = point_size
+            .map(|(req, sc)| Ok::<_, Error>((req.numeric(resolver)?, sc)))
+            .transpose()?;
+        let lw = line_width
+            .map(|(req, sc)| Ok::<_, Error>((req.numeric(resolver)?, sc)))
+            .transpose()?;
+        {
+            let p = desc.payload_mut();
+            p.primary_present = primary_present;
+            p.primary_visible = primary_visible;
+            p.drawing_editable = drawing_editable;
+            let mut max_slot = p.next_added_slot;
+            for ae in added_layers {
+                max_slot = max_slot.max(ae.slot + 1);
+                if !p.layer_draw_order.contains(&LayerSlot::Added(ae.slot)) {
+                    p.layer_draw_order.push(LayerSlot::Added(ae.slot));
+                }
+                p.added_layers.push(ae);
+            }
+            p.next_added_slot = max_slot;
+            if let Some(order) = layer_draw_order {
+                p.layer_draw_order = order;
+            }
+            p.point_color = pc;
+            p.point_size = ps;
+            p.point_size_legend = point_size_legend;
+            p.point_size_label = point_size_label;
+            p.point_size_label_format = point_size_label_format;
+            p.line_width = lw;
+            p.line_width_legend = line_width_legend;
+            p.line_width_label = line_width_label;
+            p.line_width_label_format = line_width_label_format;
+            p.point_shape_override = point_shape_override;
+            p.point_outline_stroke = point_outline_stroke;
+            p.primary_path_effects = primary_path_effects;
+            for (sr, fmt) in scale_color_formats {
+                p.scale_color_formats.insert(sr, fmt);
+            }
+            p.coordinate_grids = coordinate_grids;
+            p.floating_axes = floating_axes;
+            p.local_axis_overrides = local_axis_overrides;
+            p.scale_groups = scale_groups;
+        }
+        crate::scales::resolve::refresh_plot_scale_groups(desc)?;
+        apply_element_overrides(desc, overrides)?;
+        Ok(())
+    }))
+}

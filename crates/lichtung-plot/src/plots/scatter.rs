@@ -666,10 +666,10 @@ impl PreparedScatter {
                         let base_stroke = match &outline_override {
                             crate::style::StyleOverride::Set(s) => s.clone(),
                             crate::style::StyleOverride::Disabled => crate::style::Stroke::new(
-                                resolved_style.outline.as_ref().map_or(
-                                    crate::Color::rgb(255, 255, 255),
-                                    |o| o.color,
-                                ),
+                                resolved_style
+                                    .outline
+                                    .as_ref()
+                                    .map_or(crate::Color::rgb(255, 255, 255), |o| o.color),
                                 row_override.edge_width.unwrap_or(1.0),
                             )?,
                             crate::style::StyleOverride::Inherited => {

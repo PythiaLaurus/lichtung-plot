@@ -18,11 +18,20 @@ use super::{PlotDescription, StyleEdit};
 
 const STYLE_GUIDE: &[grammar::Field] = &[
     grammar::custom("kind", true, |_| {
-        grammar::choices(&["horizontal", "vertical", "segment"])
+        grammar::choices(&[
+            "horizontal",
+            "vertical",
+            "segment",
+            "line",
+            "x_band",
+            "y_band",
+        ])
     }),
     grammar::optional::<Option<Color>>("color"),
     grammar::optional::<Option<f32>>("width"),
     grammar::optional::<Option<crate::style::LinePattern>>("pattern"),
+    grammar::optional::<Option<Color>>("fill"),
+    grammar::optional::<Option<f64>>("alpha"),
 ];
 
 const STYLE_POINT: &[grammar::Field] = &[
@@ -98,6 +107,8 @@ struct GuideAppearance {
     color: Option<Color>,
     width: Option<f32>,
     pattern: Option<crate::style::LinePattern>,
+    fill: Option<Color>,
+    alpha: Option<f64>,
 }
 impl GuideAppearance {
     fn read(item: &Item) -> Result<Self> {
@@ -113,11 +124,16 @@ impl GuideAppearance {
         if let Some(width) = width {
             crate::layers::validate_guide_width(width)?;
         }
+        let alpha = field::<Option<f64>>(fields, "alpha", Some(None))?
+            .map(crate::alpha::validated_alpha)
+            .transpose()?;
         Ok(Self {
             kind,
             color: field(fields, "color", Some(None))?,
             width,
             pattern: field(fields, "pattern", Some(None))?,
+            fill: field(fields, "fill", Some(None))?,
+            alpha,
         })
     }
     fn capture(guide: &GuideSpec) -> Value {
@@ -126,6 +142,8 @@ impl GuideAppearance {
         optional(&mut fields, "color", guide.get_color().as_ref());
         optional(&mut fields, "width", guide.get_width().as_ref());
         optional(&mut fields, "pattern", guide.get_pattern().as_ref());
+        optional(&mut fields, "fill", guide.get_fill().as_ref());
+        optional(&mut fields, "alpha", guide.get_alpha().as_ref());
         fields.into()
     }
     fn apply(self, guide: &mut GuideSpec) -> Result<()> {
@@ -134,7 +152,7 @@ impl GuideAppearance {
                 "guide style requires the same actual geometry role",
             ));
         }
-        guide.replace_visual(self.color, self.width, self.pattern);
+        guide.replace_visual(self.color, self.width, self.pattern, self.fill, self.alpha);
         Ok(())
     }
 }

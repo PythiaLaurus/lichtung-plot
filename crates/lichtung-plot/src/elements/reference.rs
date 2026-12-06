@@ -568,16 +568,57 @@ impl Layer {
 
     pub(crate) fn into_authored(self) -> Result<super::AuthoredLayer> {
         match self.declaration {
-            LayerDeclaration::Authored(a) => Ok(*a),
+            LayerDeclaration::Authored(mut a) => {
+                if a.from_read_element {
+                    a.name = None;
+                    a.facet_target = None;
+                    a.split = None;
+                    a.split_col = None;
+                    a.x_axis = None;
+                    a.y_axis = None;
+                }
+                Ok(*a)
+            }
+            LayerDeclaration::Primary(desc) => {
+                let mut layer = crate::elements::overlay::plot_to_authored_layer(&desc, None, 0)
+                    .map_err(|err| {
+                        crate::Error::Data(
+                            format!(
+                                "primary {} layer cannot be attached directly as an overlay layer ({err}); place it on a Canvas panel, use overlay_with(..., source_view) for faceted plots, or extract frozen output.drawn_element(ref)",
+                                desc.kind().name()
+                            )
+                            .into(),
+                        )
+                    })?;
+                layer.visible = desc.payload.primary_visible;
+                layer.name = None;
+                layer.from_read_element = true;
+                Ok(layer)
+            }
             LayerDeclaration::Points(pl) => {
-                let mut layer = super::AuthoredLayer::new(vec![super::Element::point()]);
+                let mut pt = super::Element::point();
+                if let Some(col) = pl.color {
+                    let c = match pl.alpha {
+                        Some(a) => col.with_alpha((col.get_alpha() * a).clamp(0.0, 1.0)),
+                        None => col,
+                    };
+                    pt = pt.fill(crate::style::Paint::solid(c));
+                } else if let Some(a) = pl.alpha {
+                    pt.opacity = Some(a);
+                }
+                if let Some(r) = pl.radius {
+                    pt.point_radius = Some(f64::from(r));
+                }
+                let mut layer = super::AuthoredLayer::new(vec![pt]);
                 layer.x = Some(pl.x.clone().into());
                 layer.y = Some(pl.y.clone().into());
                 layer.text.clone_from(&pl.labels);
+                layer.from_read_element = true;
                 Ok(layer)
             }
-            _ => Err(crate::Error::Data(
-                "only authored layers can be attached directly via add()".into(),
+            LayerDeclaration::BarPoints(_) => Err(crate::Error::Data(
+                "BarPointLayer depends on its parent bar plot's category slot positions and series dodge geometry and cannot be attached independently; reuse the owning primary Layer on a Canvas or extract frozen output.drawn_element(ref)"
+                    .into(),
             )),
         }
     }
@@ -729,18 +770,30 @@ impl ElementSnapshot {
             Self::Layer(layer) => layer.into_authored(),
             Self::Element(mut el) => {
                 let closed = el.closed_env.take();
-                let name = el.name.clone();
                 let mut layer = if let Some(env) = closed {
+                    if let Some(dep_err) = &env.dependency_error {
+                        return Err(crate::Error::Data(dep_err.clone().into()));
+                    }
+                    // Strip host attachment metadata when reusing a read_element snapshot so
+                    // attaching back onto the same host never collides on sibling names or leaks routing.
+                    el.name = None;
                     if let Some(mut base) = env.authored_layer.clone() {
                         base.elements = vec![el];
-                        base.name = name;
+                        base.name = None;
+                        base.facet_target = None;
+                        base.split = None;
+                        base.split_col = None;
+                        base.x_axis = None;
+                        base.y_axis = None;
+                        base.from_read_element = true;
                         base
                     } else {
                         let mut l = super::AuthoredLayer::new(vec![el]);
-                        l.name = name;
+                        l.from_read_element = true;
                         l
                     }
                 } else {
+                    let name = el.name.clone();
                     let mut l = super::AuthoredLayer::new(vec![el]);
                     l.name = name;
                     l

@@ -39,9 +39,7 @@ use crate::render::backend::{
     PlannedSignificanceCall, PlannedTextPlacement, Point2D, PointStyle, SignificanceBracket,
     SurfaceRole, TextStyle,
 };
-use crate::render::coordinates::{
-    CanonicalBox, CanonicalPoint, CanonicalRoundedBox,
-};
+use crate::render::coordinates::{CanonicalBox, CanonicalPoint, CanonicalRoundedBox};
 use crate::render::primitives::{
     CanonicalFillStyle, CanonicalGradientFill, CanonicalLineStyle, CanonicalPlannedBracket,
     CanonicalPlannedText, CanonicalScatter,
@@ -118,7 +116,10 @@ impl PrimaryMarkTag {
     }
 
     #[must_use]
-    #[allow(dead_code, reason = "used by composite families carrying sub-panel paths")]
+    #[allow(
+        dead_code,
+        reason = "used by composite families carrying sub-panel paths"
+    )]
     pub(crate) fn with_panel(mut self, panel: PanelPath) -> Self {
         self.panel_override = Some(panel);
         self
@@ -193,15 +194,7 @@ pub(crate) fn resolve_body_width_override(
     role: ElementRole,
 ) -> Option<f64> {
     crate::elements::ops::resolve_primary_mark_override(
-        desc,
-        None,
-        role,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
+        desc, None, role, None, None, None, None, None, None,
     )
     .body_width
 }
@@ -223,17 +216,16 @@ pub(crate) fn resolve_aux_layer_visible(desc: &PlotDescription, identity: &Insta
 /// Apply a local text override record (`text_style`, `text_color`, `text_alpha`,
 /// `font_size`, `family`, `weight`, `line_height`) to a `TextTheme`.
 #[must_use]
-#[allow(dead_code, reason = "shared helper for primary text role shaping overrides")]
+#[allow(
+    dead_code,
+    reason = "shared helper for primary text role shaping overrides"
+)]
 pub(crate) fn apply_text_theme_override(
     base: &crate::theme::TextTheme,
     rec: &LocalEditRecord,
 ) -> crate::theme::TextTheme {
     let mut out = rec.text_style.clone().unwrap_or_else(|| base.clone());
-    if let Some(c) = rec
-        .text_color
-        .as_ref()
-        .and_then(ColorChannel::fixed_color)
-    {
+    if let Some(c) = rec.text_color.as_ref().and_then(ColorChannel::fixed_color) {
         out.paint = c;
     }
     if let Some(a) = rec
@@ -655,7 +647,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
             .unwrap_or_else(|| self.ctx.panel_path.clone());
         push_with_clip(&mut self.primary_root_ops, op.clone());
         push_with_clip(
-            self.child_ops.entry((tag.role, tag.side, panel)).or_default(),
+            self.child_ops
+                .entry((tag.role, tag.side, panel))
+                .or_default(),
             op,
         );
     }
@@ -870,7 +864,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         };
                         self.inner.draw_vector_path(&vp)?;
                         self.record_drawn_op(DrawOp::Path(vp));
-                        pick_shapes.push((shifted, fill.is_some(), stroke.as_ref().map(|s| s.width)));
+                        pick_shapes.push((
+                            shifted,
+                            fill.is_some(),
+                            stroke.as_ref().map(|s| s.width),
+                        ));
                     }
                     PathEffect::Shadow { color, .. } => {
                         if color.get_alpha() <= 0.0 {
@@ -878,9 +876,21 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         }
                         let shadow_opaque = color.with_alpha(1.0);
                         let shadow_alpha = color.get_alpha();
-                        let sf = fill.as_ref().map(|_| CanonicalSvgPaint::Solid(if shadow_alpha < 1.0 && stroke.is_some() { shadow_opaque } else { *color }));
+                        let sf = fill.as_ref().map(|_| {
+                            CanonicalSvgPaint::Solid(if shadow_alpha < 1.0 && stroke.is_some() {
+                                shadow_opaque
+                            } else {
+                                *color
+                            })
+                        });
                         let ss = stroke.as_ref().map(|st| CanonicalSvgStroke {
-                            paint: CanonicalSvgPaint::Solid(if shadow_alpha < 1.0 && fill.is_some() { shadow_opaque } else { *color }),
+                            paint: CanonicalSvgPaint::Solid(
+                                if shadow_alpha < 1.0 && fill.is_some() {
+                                    shadow_opaque
+                                } else {
+                                    *color
+                                },
+                            ),
                             width: st.width,
                             dasharray: st.dasharray.clone(),
                             dashoffset: st.dashoffset,
@@ -914,7 +924,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     }
                     PathEffect::Stroke { stroke: fx_st, .. } => {
                         if !fx_st.is_invisible() {
-                            let st = stroke_to_canonical(fx_st, &self.ctx.projection, self.ctx.root_size);
+                            let st = stroke_to_canonical(
+                                fx_st,
+                                &self.ctx.projection,
+                                self.ctx.root_size,
+                            );
                             let vp = CanonicalVectorPath {
                                 svg_d: shifted.to_svg_d(),
                                 fill: None,
@@ -934,11 +948,12 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         let f = fx_fill
                             .as_ref()
                             .filter(|p| !p.is_fully_transparent())
-                            .map(|p| paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size));
-                        let st = fx_st
-                            .as_ref()
-                            .filter(|s| !s.is_invisible())
-                            .map(|s| stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size));
+                            .map(|p| {
+                                paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size)
+                            });
+                        let st = fx_st.as_ref().filter(|s| !s.is_invisible()).map(|s| {
+                            stroke_to_canonical(s, &self.ctx.projection, self.ctx.root_size)
+                        });
                         if f.is_some() || st.is_some() {
                             let vp = CanonicalVectorPath {
                                 svg_d: shifted.to_svg_d(),
@@ -985,12 +1000,13 @@ impl<'a> PrimaryOverrideBackend<'a> {
     }
 }
 
-fn paint_to_canonical(paint: &Paint, proj: &Projection, root_size: (f64, f64)) -> CanonicalSvgPaint {
-    let frame = crate::coordinates::space::FrameContext::from_projection(
-        proj,
-        root_size.0,
-        root_size.1,
-    );
+fn paint_to_canonical(
+    paint: &Paint,
+    proj: &Projection,
+    root_size: (f64, f64),
+) -> CanonicalSvgPaint {
+    let frame =
+        crate::coordinates::space::FrameContext::from_projection(proj, root_size.0, root_size.1);
     match paint {
         Paint::Solid(c) => CanonicalSvgPaint::Solid(*c),
         Paint::Linear(g) => {
@@ -1135,7 +1151,13 @@ fn needs_vector_wrapper(rec: &LocalEditRecord) -> bool {
         || matches!(rec.clip, Some(DataClip::Path { .. }))
 }
 
-fn build_marker_css(shape: &PointShape, cx: f64, cy: f64, r: f64, rot_deg: Option<f64>) -> Result<Path2D> {
+fn build_marker_css(
+    shape: &PointShape,
+    cx: f64,
+    cy: f64,
+    r: f64,
+    rot_deg: Option<f64>,
+) -> Result<Path2D> {
     let mut path = match shape {
         PointShape::Circle => Path2D::circle(cx, cy, r)?,
         PointShape::TriangleUp => {
@@ -1409,8 +1431,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             {
                 modified.color = modified.color.with_alpha(a);
             }
-            let css_pts: Vec<(f64, f64)> =
-                points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, false) {
                 let vp = CanonicalVectorPath {
                     svg_d: path.to_svg_d(),
@@ -1437,8 +1458,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
 
         // Unedited fast path: forward verbatim + passively capture drawn/pick shapes.
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            let css_pts: Vec<(f64, f64)> =
-                points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, false) {
                 let vp = CanonicalVectorPath {
                     svg_d: path.to_svg_d(),
@@ -1485,9 +1505,11 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if use_vector {
                 let mut fill_opt = match &r.fill {
                     StyleOverride::Disabled => None,
-                    StyleOverride::Set(p) => {
-                        Some(paint_to_canonical(p, &self.ctx.projection, self.ctx.root_size))
-                    }
+                    StyleOverride::Set(p) => Some(paint_to_canonical(
+                        p,
+                        &self.ctx.projection,
+                        self.ctx.root_size,
+                    )),
                     StyleOverride::Inherited => (style.color.get_alpha() > 0.0)
                         .then_some(CanonicalSvgPaint::Solid(style.color)),
                 };
@@ -1515,13 +1537,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 }
                 let mut stroke_opt = match &r.outline {
                     StyleOverride::Disabled => None,
-                    StyleOverride::Set(st) => {
-                        (!st.is_invisible()).then(|| {
-                            stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size)
-                        })
-                    }
-                    StyleOverride::Inherited => (style.stroke_width > 0.0).then_some(
-                        CanonicalSvgStroke {
+                    StyleOverride::Set(st) => (!st.is_invisible())
+                        .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size)),
+                    StyleOverride::Inherited => {
+                        (style.stroke_width > 0.0).then_some(CanonicalSvgStroke {
                             paint: CanonicalSvgPaint::Solid(style.stroke),
                             width: f64::from(style.stroke_width),
                             dasharray: None,
@@ -1530,8 +1549,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
                             cap: LineCap::Butt,
                             join: LineJoin::Miter,
                             miter_limit: 4.0,
-                        },
-                    ),
+                        })
+                    }
                 };
                 if let Some(st) = stroke_opt.as_mut() {
                     if let Some(c) = r.edge_color.as_ref().and_then(ColorChannel::fixed_color) {
@@ -1605,8 +1624,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
                 }
             }
             let modified = FillStyle::new(color, stroke, sw);
-            let css_pts: Vec<(f64, f64)> =
-                points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, true) {
                 let vp = CanonicalVectorPath {
                     svg_d: path.to_svg_d(),
@@ -1637,8 +1655,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
         }
 
         if self.current_tag().is_some_and(|t| !t.is_chrome) {
-            let css_pts: Vec<(f64, f64)> =
-                points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
+            let css_pts: Vec<(f64, f64)> = points.iter().map(|p| (p.x, self.y_css(p.y))).collect();
             if let Ok(path) = Path2D::from_points(css_pts, true) {
                 let vp = CanonicalVectorPath {
                     svg_d: path.to_svg_d(),
@@ -1682,10 +1699,7 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if radius_f <= 0.0 {
                 return Ok(());
             }
-            let shape = r
-                .point_shape
-                .clone()
-                .unwrap_or_else(|| style.shape.clone());
+            let shape = r.point_shape.clone().unwrap_or_else(|| style.shape.clone());
             let mut fill_col = r
                 .point_color
                 .as_ref()
@@ -1709,9 +1723,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
             if use_vector {
                 let mut stroke_opt = match &r.point_outline {
                     StyleOverride::Disabled => None,
-                    StyleOverride::Set(st) => (!st.is_invisible()).then(|| {
-                        stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size)
-                    }),
+                    StyleOverride::Set(st) => (!st.is_invisible())
+                        .then(|| stroke_to_canonical(st, &self.ctx.projection, self.ctx.root_size)),
                     StyleOverride::Inherited => style.outline.as_ref().and_then(|o| {
                         let w = o
                             .width_for_radius(radius_f.round().max(1.0) as u32)
@@ -1792,7 +1805,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         fill_rule: FillRule::NonZero,
                         stroke: st,
                     }));
-                    self.record_pick_shape(marker, true, FillRule::NonZero, sw, GeometryKind::Point);
+                    self.record_pick_shape(
+                        marker,
+                        true,
+                        FillRule::NonZero,
+                        sw,
+                        GeometryKind::Point,
+                    );
                 }
             }
             return self.inner.draw_scatter(points, &modified);
@@ -1824,7 +1843,13 @@ impl Backend for PrimaryOverrideBackend<'_> {
                         fill_rule: FillRule::NonZero,
                         stroke: st.clone(),
                     }));
-                    self.record_pick_shape(marker, true, FillRule::NonZero, sw, GeometryKind::Point);
+                    self.record_pick_shape(
+                        marker,
+                        true,
+                        FillRule::NonZero,
+                        sw,
+                        GeometryKind::Point,
+                    );
                 }
             }
         }
@@ -1979,7 +2004,8 @@ impl Backend for PrimaryOverrideBackend<'_> {
                     placement,
                     plan: plan.clone(),
                 }));
-                self.inner.draw_text(placement.position, &plan.source, &modified)
+                self.inner
+                    .draw_text(placement.position, &plan.source, &modified)
             } else {
                 self.record_drawn_op(DrawOp::Text(PlacedText {
                     placement,

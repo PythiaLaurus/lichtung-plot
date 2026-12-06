@@ -549,7 +549,11 @@ pub(crate) fn plot_to_authored_layer(
 
     let mut layer = match other.input_ref() {
         PlotInput::Scatter { x, y } => {
-            let mut pt = Element::point().fill(crate::style::Paint::solid(default_color));
+            let mut pt = if other.point_color_spec().is_none() && other.hue_col().is_none() {
+                Element::point().fill(crate::style::Paint::solid(default_color))
+            } else {
+                Element::point()
+            };
             if let Some(shape) = other.point_shape_override_spec() {
                 pt = pt.point_shape(shape.clone());
             }

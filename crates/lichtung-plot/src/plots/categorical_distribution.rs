@@ -344,7 +344,10 @@ impl DistributionPayload {
         Ok(())
     }
 
-    #[allow(dead_code, reason = "untagged helper retained for callers without custom tag")]
+    #[allow(
+        dead_code,
+        reason = "untagged helper retained for callers without custom tag"
+    )]
     pub(crate) fn polygon(&mut self, points: Vec<Point2D>, style: FillStyle) -> Result<(), Error> {
         crate::data::source::reserve_source(&mut self.marks, 1)?;
         self.marks.push(Mark::Polygon(points, style));
@@ -352,7 +355,10 @@ impl DistributionPayload {
         Ok(())
     }
 
-    #[allow(dead_code, reason = "untagged helper retained for callers without custom tag")]
+    #[allow(
+        dead_code,
+        reason = "untagged helper retained for callers without custom tag"
+    )]
     pub(crate) fn line(&mut self, points: &[Point2D], style: &LineStyle) -> Result<(), Error> {
         let points = crate::data::source::collect_source(points.iter().copied().map(Ok))?;
         crate::data::source::reserve_source(&mut self.marks, 1)?;
@@ -361,7 +367,10 @@ impl DistributionPayload {
         Ok(())
     }
 
-    #[allow(dead_code, reason = "untagged helper retained for callers without custom tag")]
+    #[allow(
+        dead_code,
+        reason = "untagged helper retained for callers without custom tag"
+    )]
     pub(crate) fn scatter(
         &mut self,
         points: Vec<Point2D>,

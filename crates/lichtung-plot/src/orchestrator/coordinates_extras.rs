@@ -809,9 +809,13 @@ fn emit_secondary_axis(
             exact.iter().map(|t| t.label.clone()).collect(),
         )
     } else {
-        let eff_span = shared_sec
-            .and_then(|(_, span)| span)
-            .unwrap_or_else(|| if horiz { (x1 - x0).abs() } else { (y1 - y0).abs() });
+        let eff_span = shared_sec.and_then(|(_, span)| span).unwrap_or_else(|| {
+            if horiz {
+                (x1 - x0).abs()
+            } else {
+                (y1 - y0).abs()
+            }
+        });
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,

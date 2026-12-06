@@ -288,9 +288,7 @@ fn alpha_descriptor(
     if semantics == AlphaSemantics::Undeclared {
         return Ok(None);
     }
-    let domain = values
-        .get_numeric_source()
-        .and_then(finite_numeric_domain);
+    let domain = values.get_numeric_source().and_then(finite_numeric_domain);
     Ok(Some(ScaleDescriptor::Alpha {
         domain,
         explicit: false,
@@ -635,10 +633,7 @@ fn check_optional_unit_compat(a: Option<&str>, b: Option<&str>, ctx: &str) -> Re
 
 fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()> {
     match (a, b) {
-        (
-            ScaleDescriptor::Size { scale: sa, .. },
-            ScaleDescriptor::Size { scale: sb, .. },
-        ) => {
+        (ScaleDescriptor::Size { scale: sa, .. }, ScaleDescriptor::Size { scale: sb, .. }) => {
             if sa.mode() != sb.mode() {
                 return Err(Error::Data(
                     format!(
@@ -661,10 +656,7 @@ fn check_full_pair_compat(a: &ScaleDescriptor, b: &ScaleDescriptor) -> Result<()
             }
             Ok(())
         }
-        (
-            ScaleDescriptor::Width { scale: wa, .. },
-            ScaleDescriptor::Width { scale: wb, .. },
-        ) => {
+        (ScaleDescriptor::Width { scale: wa, .. }, ScaleDescriptor::Width { scale: wb, .. }) => {
             if !pair_numeric_eq(wa.width_range(), wb.width_range()) {
                 return Err(Error::Data(
                     format!(
@@ -1044,9 +1036,8 @@ where
                         }
                         explicit_dom = Some(dom);
                     }
-                    auto_union = Some(
-                        auto_union.map_or(dom, |acc| (acc.0.min(dom.0), acc.1.max(dom.1))),
-                    );
+                    auto_union =
+                        Some(auto_union.map_or(dom, |acc| (acc.0.min(dom.0), acc.1.max(dom.1))));
                 }
             }
             if let Some(resolved) = explicit_dom.or(auto_union) {
@@ -1118,8 +1109,10 @@ pub(crate) fn validate_primary_ticks_compatible(
 ) -> Result<()> {
     if a.scale != b.scale {
         return Err(Error::Data(
-            format!("canvas {axis_label}-range group with mode='ticks' requires identical axis scales")
-                .into(),
+            format!(
+                "canvas {axis_label}-range group with mode='ticks' requires identical axis scales"
+            )
+            .into(),
         ));
     }
     if a.breaks != b.breaks {

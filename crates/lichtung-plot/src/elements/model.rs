@@ -2071,6 +2071,14 @@ impl PrimaryChildIds {
         }
     }
 
+    pub(crate) fn iter_all(
+        &self,
+    ) -> impl Iterator<Item = (ElementRole, Option<ElementSide>, &InstanceId)> {
+        self.ids
+            .iter()
+            .map(|(&(role, side, _), id)| (role, side, id))
+    }
+
     pub(crate) fn ensure_role(
         &mut self,
         role: ElementRole,

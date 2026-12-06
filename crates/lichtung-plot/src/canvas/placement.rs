@@ -91,6 +91,11 @@ fixed_content!(
 fn panel_content_from_snapshot(
     snapshot: crate::elements::ElementSnapshot,
 ) -> crate::Result<PanelContent> {
+    if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
+        if let crate::elements::LayerDeclaration::Primary(desc) = &layer.declaration {
+            return Ok(PanelContent(Payload::Plot(desc.clone())));
+        }
+    }
     let mut layer = snapshot.into_authored_layer()?;
     let has_data = layer.row_count().is_some()
         || layer.has_custom_callback()

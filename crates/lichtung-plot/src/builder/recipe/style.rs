@@ -79,6 +79,7 @@ const FIELDS: &[&str] = &[
     "fill_alpha",
     "endpoints",
     "fixed_color",
+    "element_overrides",
 ];
 
 pub(crate) struct PlotStyle {
@@ -88,6 +89,7 @@ pub(crate) struct PlotStyle {
     numbers: StyleEdit,
     layers: StyleEdit,
     alpha: Vec<(AlphaTarget, AlphaStyle)>,
+    overrides: Vec<super::overrides::PortableOverrideEntry>,
 }
 
 fn capture_prose(description: &PlotDescription, fields: &mut InlineTable) {
@@ -456,6 +458,11 @@ impl PlotStyle {
                 ));
             }
         }
+        let overrides = fields
+            .get("element_overrides")
+            .map(|it| super::overrides::decode_element_overrides(it, true))
+            .transpose()?
+            .unwrap_or_default();
         Ok(Self {
             kind,
             theme,
@@ -463,6 +470,7 @@ impl PlotStyle {
             numbers,
             layers,
             alpha,
+            overrides,
         })
     }
 
@@ -486,6 +494,7 @@ impl PlotStyle {
                 description.replace_alpha(target, next);
             }
         }
+        super::overrides::apply_element_overrides(description, self.overrides)?;
         description.validate_configuration(description.kind())
     }
 }
@@ -515,6 +524,9 @@ impl PlotDescription {
         numbers::capture(self, &mut fields)?;
         layers::capture(self, &mut fields);
         capture_alpha(self.kind(), &self.payload.alpha, &mut fields)?;
+        if let Some(ov) = super::overrides::capture_element_overrides(self, true)? {
+            fields.insert("element_overrides", ov);
+        }
         Ok(fields.into())
     }
 }
@@ -599,6 +611,11 @@ pub(crate) fn project(item: &Item, parent: Option<&Theme>, root: bool) -> Result
     for (name, _) in TARGETS {
         if let Some(item) = source.get(name) {
             style.insert(name, super::opacity::project_style(item)?);
+        }
+    }
+    if let Some(ov) = source.get("element_overrides") {
+        if let Some(projected) = super::overrides::project_style_overrides(ov)? {
+            style.insert("element_overrides", projected);
         }
     }
     Ok(style.into())

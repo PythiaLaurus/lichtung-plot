@@ -454,11 +454,7 @@ impl PlotInput {
             | Self::Violin { category: x, .. }
             | Self::Beeswarm { category: x, .. } => x.len(),
             Self::Raincloud { input } => input.samples_input().map_or_else(
-                || {
-                    input
-                        .geometry_input()
-                        .map_or(0, |g| g.data.point_y.len())
-                },
+                || input.geometry_input().map_or(0, |g| g.data.point_y.len()),
                 |(category, _)| category.len(),
             ),
             Self::Matrix { variables } => variables

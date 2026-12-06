@@ -1178,32 +1178,33 @@ fn project(
                 .unwrap_or((0.0, 1.0));
             (vals, scale, dom)
         });
-        let push_line_marks = |marks: &mut Vec<LineMark>, pts: Vec<Point2D>, base: &LineStyle| -> Result<(), Error> {
-            if let Some((vals, scale, dom)) = line_width_spec {
-                if pts.len() >= 2 {
-                    crate::data::source::reserve_source(marks, pts.len() - 1)?;
-                    for (seg_pts, src_pair) in pts.windows(2).zip(group.points.windows(2)) {
-                        let mut seg_style = base.clone();
-                        if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
-                            if wv.is_finite() {
-                                #[expect(
-                                    clippy::cast_possible_truncation,
-                                    reason = "CSS pixel stroke width"
-                                )]
-                                {
-                                    seg_style.width = scale.map(wv, dom) as f32;
+        let push_line_marks =
+            |marks: &mut Vec<LineMark>, pts: Vec<Point2D>, base: &LineStyle| -> Result<(), Error> {
+                if let Some((vals, scale, dom)) = line_width_spec {
+                    if pts.len() >= 2 {
+                        crate::data::source::reserve_source(marks, pts.len() - 1)?;
+                        for (seg_pts, src_pair) in pts.windows(2).zip(group.points.windows(2)) {
+                            let mut seg_style = base.clone();
+                            if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
+                                if wv.is_finite() {
+                                    #[expect(
+                                        clippy::cast_possible_truncation,
+                                        reason = "CSS pixel stroke width"
+                                    )]
+                                    {
+                                        seg_style.width = scale.map(wv, dom) as f32;
+                                    }
                                 }
                             }
+                            marks.push(LineMark::Line(vec![seg_pts[0], seg_pts[1]], seg_style));
                         }
-                        marks.push(LineMark::Line(vec![seg_pts[0], seg_pts[1]], seg_style));
+                        return Ok(());
                     }
-                    return Ok(());
                 }
-            }
-            crate::data::source::reserve_source(marks, 1)?;
-            marks.push(LineMark::Line(pts, base.clone()));
-            Ok(())
-        };
+                crate::data::source::reserve_source(marks, 1)?;
+                marks.push(LineMark::Line(pts, base.clone()));
+                Ok(())
+            };
         if chart.kind() == PlotKind::Line && chart.markers_visible() {
             let mut markers = Vec::new();
             for (point, source) in points.iter().zip(&group.points) {
@@ -1497,19 +1498,25 @@ impl LinePayload {
                     for mark in &self.marks {
                         match mark {
                             LineMark::Ribbon(points, style) => {
-                                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Band), |b| {
-                                    b.draw_polygon(points, style)
-                                })?;
+                                with_mark_tag(
+                                    backend,
+                                    &PrimaryMarkTag::role(ElementRole::Band),
+                                    |b| b.draw_polygon(points, style),
+                                )?;
                             }
                             LineMark::Line(points, style) => {
-                                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Line), |b| {
-                                    b.draw_line(points, style)
-                                })?;
+                                with_mark_tag(
+                                    backend,
+                                    &PrimaryMarkTag::role(ElementRole::Line),
+                                    |b| b.draw_line(points, style),
+                                )?;
                             }
                             LineMark::Points(points, style) => {
-                                with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
-                                    b.draw_scatter(points, style)
-                                })?;
+                                with_mark_tag(
+                                    backend,
+                                    &PrimaryMarkTag::role(ElementRole::Point),
+                                    |b| b.draw_scatter(points, style),
+                                )?;
                             }
                         }
                     }

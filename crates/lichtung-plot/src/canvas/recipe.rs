@@ -96,20 +96,17 @@ pub(crate) struct Blueprint {
     canvas: Canvas,
     panels: Vec<PanelBuild>,
     floating: Vec<crate::composition::recipe::SupplyPlacement>,
+    scale_groups: Vec<crate::scales::ScaleGroup>,
 }
 
 fn read_range_groups(item: &Item, canvas: &mut Canvas) -> Result<()> {
     for item in array_items(item)? {
         let fields = grammar::record_fields(item, RANGE_GROUP_FIELDS)?;
-        if field::<String>(fields, "axis", Some("x".to_owned()))? != "x"
-            || field::<String>(fields, "mode", Some("domain".to_owned()))? != "domain"
-        {
-            return Err(invalid(
-                "Canvas range groups currently require x and domain",
-            ));
-        }
+        let axis: AxisRef = field(fields, "axis", Some(AxisRef::X))?;
+        let mode_str: String = field(fields, "mode", Some("domain".to_owned()))?;
+        let share = crate::scales::RangeShare::parse(&mode_str)?;
         let paths: Vec<PanelPath> = field(fields, "panels", None)?;
-        *canvas = canvas.clone().range_group(AxisRef::X, paths)?;
+        *canvas = canvas.clone().range_group_with(axis, share, paths)?;
     }
     Ok(())
 }
@@ -141,6 +138,11 @@ const FIELDS: &[grammar::Field] = &[
     grammar::custom("range_groups", false, |ctx| {
         grammar::array(grammar::record(ctx, RANGE_GROUP_FIELDS))
     }),
+    grammar::custom(
+        "scale_groups",
+        false,
+        crate::builder::recipe::overrides::scale_groups_schema,
+    ),
     grammar::custom("panels", false, |_| grammar::primitive("array")),
 ];
 
@@ -160,8 +162,8 @@ const PANEL_FIELDS: &[grammar::Field] = &[
 ];
 
 const RANGE_GROUP_FIELDS: &[grammar::Field] = &[
-    grammar::custom("axis", false, |_| grammar::literal("x")),
-    grammar::custom("mode", false, |_| grammar::literal("domain")),
+    grammar::optional::<AxisRef>("axis"),
+    grammar::custom("mode", false, |_| grammar::choices(&["domain", "ticks"])),
     grammar::mandatory::<Vec<PanelPath>>("panels"),
 ];
 
@@ -316,13 +318,22 @@ impl Blueprint {
         if let Some(groups) = fields.get("range_groups") {
             read_range_groups(groups, &mut canvas)?;
         }
+        let scale_groups = fields
+            .get("scale_groups")
+            .map(crate::builder::recipe::overrides::decode_scale_groups)
+            .transpose()?
+            .unwrap_or_default();
         for panel in &panels {
             let index = panel.footprint.row * canvas.columns + panel.footprint.column;
             let shared = canvas.category_labels == CanvasCategoryLabels::FirstColumnPerRow
                 || canvas
                     .x_range_groups
                     .iter()
-                    .any(|group| group.contains(&index));
+                    .any(|group| group.contains(&index))
+                || canvas
+                    .extra_range_groups
+                    .iter()
+                    .any(|(_, _, group)| group.contains(&index));
             if shared && !panel.source.permits_plot() {
                 return Err(invalid(format!(
                     "{}: shared scientific axes require Plot content",
@@ -348,6 +359,7 @@ impl Blueprint {
             canvas,
             panels,
             floating,
+            scale_groups,
         })
     }
 
@@ -393,6 +405,9 @@ impl Blueprint {
         }
         for placement in self.floating {
             canvas.place_panel_placement(placement.build(resolver)?)?;
+        }
+        for sg in self.scale_groups {
+            canvas = canvas.scale_group_with(sg.share, sg.members)?;
         }
         canvas.validate_recipe_topology()?;
         Ok(canvas)
@@ -641,6 +656,10 @@ impl Canvas {
         Ok(fields.into())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "serializes complete canvas layout, headers, range_groups (x/y/secondary), and scale_groups"
+    )]
     fn capture_recipe_configuration(
         &self,
         context: &mut Capture,
@@ -704,30 +723,48 @@ impl Canvas {
                 }
             }
         }
-        if !self.x_range_groups.is_empty() {
-            let groups: toml_edit::Array = self
-                .x_range_groups
-                .iter()
-                .map(|group| {
-                    let mut fields = InlineTable::new();
-                    fields.insert("axis", "x".into());
-                    fields.insert("mode", "domain".into());
-                    let paths = group
-                        .iter()
-                        .map(|&index| {
-                            self.placements
-                                .slot(index)
-                                .and_then(|slot| slot.name().map(PanelPath::from))
-                                .unwrap_or_else(|| {
-                                    PanelPath::from((index / self.columns, index % self.columns))
-                                })
-                        })
-                        .collect::<Vec<_>>();
-                    fields.insert("panels", paths.encode());
-                    Value::from(fields)
-                })
-                .collect();
+        if !self.x_range_groups.is_empty() || !self.extra_range_groups.is_empty() {
+            let encode_paths = |group: &[usize]| -> Value {
+                let paths = group
+                    .iter()
+                    .map(|&index| {
+                        self.placements
+                            .slot(index)
+                            .and_then(|slot| slot.name().map(PanelPath::from))
+                            .unwrap_or_else(|| {
+                                PanelPath::from((index / self.columns, index % self.columns))
+                            })
+                    })
+                    .collect::<Vec<_>>();
+                paths.encode()
+            };
+            let mut groups = toml_edit::Array::new();
+            for (group, share) in self.x_range_groups.iter().zip(
+                self.x_range_shares
+                    .iter()
+                    .copied()
+                    .chain(std::iter::repeat(crate::scales::RangeShare::Domain)),
+            ) {
+                let mut f = InlineTable::new();
+                f.insert("axis", AxisRef::X.encode());
+                f.insert("mode", Value::from(share.as_str()));
+                f.insert("panels", encode_paths(group));
+                groups.push(Value::from(f));
+            }
+            for (axis, share, group) in &self.extra_range_groups {
+                let mut f = InlineTable::new();
+                f.insert("axis", axis.encode());
+                f.insert("mode", Value::from(share.as_str()));
+                f.insert("panels", encode_paths(group));
+                groups.push(Value::from(f));
+            }
             fields.insert("range_groups", groups.into());
+        }
+        if !self.scale_groups.is_empty() {
+            fields.insert(
+                "scale_groups",
+                crate::builder::recipe::overrides::encode_scale_groups(&self.scale_groups),
+            );
         }
         Ok(fields)
     }

@@ -904,11 +904,7 @@ impl Canvas {
         let idx = self.placements.resolve_step(first)?;
         if self.placements.vacant(idx) {
             return Err(Error::Data(
-                format!(
-                    "Canvas ScaleRef addresses vacant panel {:?}",
-                    sref.panel()
-                )
-                .into(),
+                format!("Canvas ScaleRef addresses vacant panel {:?}", sref.panel()).into(),
             ));
         }
         let plot = self.placements.plot(idx).ok_or_else(|| {
@@ -976,10 +972,11 @@ impl Canvas {
     pub fn get_scale(&self, reference: &crate::scales::ScaleRef) -> Option<(f64, f64)> {
         let (idx, resolved) = self.resolve_canvas_scale_ref(reference).ok()?;
         if !self.scale_groups.is_empty() {
-            if let Ok(reconciled) = crate::scales::resolve::reconcile_scale_groups(
-                &self.scale_groups,
-                |sref| self.resolve_canvas_scale_ref(sref),
-            ) {
+            if let Ok(reconciled) =
+                crate::scales::resolve::reconcile_scale_groups(&self.scale_groups, |sref| {
+                    self.resolve_canvas_scale_ref(sref)
+                })
+            {
                 if let Some(&dom) = reconciled.numeric_domains.get(&(idx, resolved.key)) {
                     return Some(dom);
                 }
@@ -990,11 +987,8 @@ impl Canvas {
             .and_then(|plot| {
                 let local_steps = &reference.panel().steps()[1..];
                 let local_panel = PanelPath::from_steps(local_steps);
-                let mut local_ref = crate::scales::ScaleRef::at(
-                    local_panel,
-                    reference.slot(),
-                    reference.channel(),
-                );
+                let mut local_ref =
+                    crate::scales::ScaleRef::at(local_panel, reference.slot(), reference.channel());
                 if let Some(c) = reference.component_index() {
                     local_ref = local_ref.component(c);
                 }
@@ -2072,7 +2066,8 @@ impl Canvas {
             std::collections::HashMap::new();
         for (axis, share, group) in &self.extra_range_groups {
             if *axis == AxisRef::Y {
-                let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> = Vec::new();
+                let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> =
+                    Vec::new();
                 let mut shared_y: Option<(f64, f64)> = None;
                 let mut first_scale: Option<crate::coordinates::AxisScale> = None;
                 let mut ref_spec: Option<(&crate::layout::AuthoredAxisSpec, Option<String>)> = None;
@@ -2155,16 +2150,18 @@ impl Canvas {
                                 }
                             }
                             let bounds = temporal.exact_bounds();
-                            exact_union = Some(exact_union.map_or(bounds, |acc| {
-                                (acc.0.min(bounds.0), acc.1.max(bounds.1))
-                            }));
+                            exact_union =
+                                Some(exact_union.map_or(bounds, |acc| {
+                                    (acc.0.min(bounds.0), acc.1.max(bounds.1))
+                                }));
                         } else {
                             any_non_temporal = true;
                             if let Some(seed) = y_src.and_then(|s| s.base_seed) {
                                 let pair = seed.pair();
-                                shared_y = Some(shared_y.map_or(pair, |acc| {
-                                    (acc.0.min(pair.0), acc.1.max(pair.1))
-                                }));
+                                shared_y =
+                                    Some(shared_y.map_or(pair, |acc| {
+                                        (acc.0.min(pair.0), acc.1.max(pair.1))
+                                    }));
                             }
                         }
                     }
@@ -2230,7 +2227,8 @@ impl Canvas {
             } = axis
             {
                 let horiz = sec_side.is_horizontal();
-                let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> = Vec::new();
+                let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> =
+                    Vec::new();
                 let mut ref_sec: Option<&crate::coordinates::SecondaryAxis> = None;
                 let mut explicit_win: Option<(f64, f64)> = None;
                 let mut auto_union: Option<(f64, f64)> = None;
@@ -2275,18 +2273,20 @@ impl Canvas {
                             crate::coordinates::SecondaryAxisKind::Independent => {
                                 if let Some(w) = sec.get_options().window {
                                     explicit_win = Some(w);
-                                    auto_union = Some(auto_union.map_or(w, |acc| {
-                                        (acc.0.min(w.0), acc.1.max(w.1))
-                                    }));
+                                    auto_union = Some(
+                                        auto_union
+                                            .map_or(w, |acc| (acc.0.min(w.0), acc.1.max(w.1))),
+                                    );
                                 } else if let Some(b) =
                                     crate::elements::overlay::independent_secondary_auto_bounds(
                                         plot, *sec_side, *sec_idx, horiz,
                                     )
                                     .or(base_pair)
                                 {
-                                    auto_union = Some(auto_union.map_or(b, |acc| {
-                                        (acc.0.min(b.0), acc.1.max(b.1))
-                                    }));
+                                    auto_union = Some(
+                                        auto_union
+                                            .map_or(b, |acc| (acc.0.min(b.0), acc.1.max(b.1))),
+                                    );
                                 }
                             }
                             crate::coordinates::SecondaryAxisKind::Converted(tf) => {
@@ -2333,7 +2333,8 @@ impl Canvas {
                 continue;
             }
             let mut ref_spec: Option<(&crate::layout::AuthoredAxisSpec, Option<String>)> = None;
-            let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> = Vec::new();
+            let mut member_ids: Vec<crate::orchestrator::registration::PlotOccurrenceId> =
+                Vec::new();
             for &index in group {
                 if self.placements.vacant(index) {
                     continue;

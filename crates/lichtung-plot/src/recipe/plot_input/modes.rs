@@ -72,6 +72,7 @@ const fn geometry(fields: &'static [Field]) -> Mode {
     }
 }
 
+const DURATION_UNITS: &[&str] = &["ns", "us", "ms", "s", "min", "h", "d", "w"];
 const XY: &[Field] = &[numeric("x", true), numeric("y", true)];
 const SCATTER_XY: &[Field] = &[
     numeric("x", true),
@@ -81,6 +82,12 @@ const SCATTER_XY: &[Field] = &[
     }),
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("y_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
     }),
 ];
 const SAMPLES: &[Field] = &[numeric("values", true)];
@@ -105,6 +112,12 @@ const LINE: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("y_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
 ];
 const TRAJECTORY: &[Field] = &[
     numeric("x", true),
@@ -116,6 +129,12 @@ const TRAJECTORY: &[Field] = &[
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
     }),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("y_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
     category("group", true),
 ];
 const LINE_PATH: &[Field] = &[
@@ -126,6 +145,12 @@ const LINE_PATH: &[Field] = &[
     }),
     custom("y_type", false, |_| {
         grammar::choices(&["numeric", "date", "instant", "duration"])
+    }),
+    custom("x_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
+    }),
+    custom("y_duration_unit", false, |_| {
+        grammar::choices(DURATION_UNITS)
     }),
     category("group", false),
 ];

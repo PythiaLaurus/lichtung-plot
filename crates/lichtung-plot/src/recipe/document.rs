@@ -652,6 +652,14 @@ fn rebase_document_assets(document: &mut DocumentMut, base: &Path) -> Result<()>
             rebase_content_assets(definition, base)?;
         }
     }
+    if let Some(sources) = document
+        .get_mut("sources")
+        .and_then(Item::as_table_like_mut)
+    {
+        for (_, node) in sources.iter_mut() {
+            rebase_content_assets(node, base)?;
+        }
+    }
     if let Some(canvas) = document.get_mut("canvas") {
         rebase_canvas_assets(canvas, base)?;
     }

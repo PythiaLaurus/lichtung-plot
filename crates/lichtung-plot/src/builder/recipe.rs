@@ -30,6 +30,7 @@ mod admission;
 mod extras;
 mod matrix_numbers;
 mod opacity;
+pub(crate) mod overrides;
 mod significance;
 pub(crate) mod style;
 
@@ -369,6 +370,39 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("line_alpha", false, opacity::schema),
     grammar::custom("fill_alpha", false, opacity::schema),
     grammar::custom("significance", false, |_| grammar::primitive("array")),
+    grammar::custom(
+        "element_overrides",
+        false,
+        overrides::element_overrides_schema,
+    ),
+    grammar::custom("scale_groups", false, overrides::scale_groups_schema),
+    grammar::custom("added_layers", false, |_| grammar::primitive("array")),
+    grammar::optional::<Vec<crate::elements::LayerSlot>>("layer_draw_order"),
+    grammar::optional::<bool>("primary_present"),
+    grammar::optional::<bool>("primary_visible"),
+    grammar::optional::<bool>("drawing_editable"),
+    grammar::custom("point_color", false, |_| grammar::primitive("object")),
+    grammar::custom("point_size", false, |_| grammar::primitive("object")),
+    grammar::optional::<bool>("point_size_legend"),
+    grammar::optional::<Text>("point_size_label"),
+    grammar::custom("point_size_label_format", false, NumericFormat::schema),
+    grammar::custom("line_width", false, |_| grammar::primitive("object")),
+    grammar::optional::<bool>("line_width_legend"),
+    grammar::optional::<Text>("line_width_label"),
+    grammar::custom("line_width_label_format", false, NumericFormat::schema),
+    grammar::optional::<crate::style::PointShape>("point_shape_override"),
+    grammar::custom("point_outline_stroke", false, |_| serde_json::json!({})),
+    grammar::custom("primary_path_effects", false, |_| {
+        grammar::primitive("array")
+    }),
+    grammar::custom("scale_color_formats", false, |_| {
+        grammar::primitive("array")
+    }),
+    grammar::custom("coordinate_grids", false, |_| grammar::primitive("array")),
+    grammar::custom("floating_axes", false, |_| grammar::primitive("array")),
+    grammar::custom("local_axis_overrides", false, |_| {
+        grammar::primitive("array")
+    }),
 ];
 
 type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
@@ -613,6 +647,8 @@ impl Blueprint {
             fallback,
             requirements,
         )?;
+        let apply_v04 =
+            overrides::read_plot_v04(fields, path, binding.as_deref().or(fallback), requirements)?;
         let configure = Box::new(
             move |description: &mut PlotDescription, resolver: &mut Resolver<'_>| {
                 description.title = title;
@@ -695,7 +731,8 @@ impl Blueprint {
                         ))
                     })
                     .transpose()?;
-                additional(description, resolver)
+                additional(description, resolver)?;
+                apply_v04(description, resolver)
             },
         );
         Ok(Self {
@@ -1208,6 +1245,15 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
                         .collect(),
                 );
             } else {
+                let first_kind = std::mem::discriminant(&decoded[0].0);
+                if decoded
+                    .iter()
+                    .any(|(pos, _)| std::mem::discriminant(pos) != first_kind)
+                {
+                    return Err(invalid(format!(
+                        "axes.{key}.ticks: cannot mix numeric and different temporal exact tick kinds"
+                    )));
+                }
                 axis.temporal_exact_ticks = Some(
                     decoded
                         .into_iter()
@@ -1649,6 +1695,7 @@ impl PlotDescription {
             &false,
         );
         extras::capture(self, context, path, &mut fields)?;
+        overrides::capture_plot_v04(self, context, path, &mut fields)?;
         let axes = encode_axes(&payload.axes)?;
         if axes
             .as_inline_table()

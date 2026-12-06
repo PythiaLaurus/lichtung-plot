@@ -116,14 +116,16 @@ pub(crate) fn read(
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
             let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
             let x_bt = axis_binding_type(&x_type, false)?;
             let y_bt = axis_binding_type(&y_type, false)?;
             let x = group.required("x", x_bt)?;
             let y = group.required("y", y_bt)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::Scatter {
-                    x: resolve_axis(&x, &x_type, resolver)?,
-                    y: resolve_axis(&y, &y_type, resolver)?,
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                 })
             }))
         }
@@ -150,6 +152,8 @@ pub(crate) fn read(
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
             let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
             let x_bt = axis_binding_type(&x_type, true)?;
             let y_bt = axis_binding_type(&y_type, false)?;
             let x = group.required("x", x_bt)?;
@@ -163,8 +167,8 @@ pub(crate) fn read(
                 None
             };
             Ok(Box::new(move |resolver| {
-                let x = resolve_axis(&x, &x_type, resolver)?;
-                let y = resolve_axis(&y, &y_type, resolver)?;
+                let x = resolve_axis(&x, &x_type, x_dur, resolver)?;
+                let y = resolve_axis(&y, &y_type, y_dur, resolver)?;
                 Ok(if let Some(group) = groups {
                     PlotInput::Trajectory {
                         x,
@@ -180,6 +184,8 @@ pub(crate) fn read(
             let mut group = group!()?;
             let x_type: String = field(group.fields, "x_type", Some("numeric".to_owned()))?;
             let y_type: String = field(group.fields, "y_type", Some("numeric".to_owned()))?;
+            let x_dur = read_duration_unit(group.fields, "x_duration_unit", &x_type)?;
+            let y_dur = read_duration_unit(group.fields, "y_duration_unit", &y_type)?;
             let x_bt = axis_binding_type(&x_type, false)?;
             let y_bt = axis_binding_type(&y_type, false)?;
             let x = group.required("x", x_bt)?;
@@ -187,8 +193,8 @@ pub(crate) fn read(
             let group = group.optional("group", Category)?;
             Ok(Box::new(move |resolver| {
                 Ok(PlotInput::LinePath {
-                    x: resolve_axis(&x, &x_type, resolver)?,
-                    y: resolve_axis(&y, &y_type, resolver)?,
+                    x: resolve_axis(&x, &x_type, x_dur, resolver)?,
+                    y: resolve_axis(&y, &y_type, y_dur, resolver)?,
                     group: group
                         .as_ref()
                         .map(|value| value.category(resolver))
@@ -1107,9 +1113,25 @@ fn axis_binding_type(axis_type: &str, allow_category: bool) -> Result<BindingVal
     }
 }
 
+fn read_duration_unit(
+    fields: &dyn toml_edit::TableLike,
+    unit_field: &str,
+    axis_type: &str,
+) -> Result<crate::data::DurationUnit> {
+    let raw: Option<String> = field(fields, unit_field, Some(None))?;
+    match raw {
+        None => Ok(crate::data::DurationUnit::Nanosecond),
+        Some(unit) if axis_type == "duration" => crate::data::DurationUnit::parse_str(&unit),
+        Some(_) => Err(invalid(format!(
+            "{unit_field} is only valid when axis type is \"duration\""
+        ))),
+    }
+}
+
 fn resolve_axis(
     role: &crate::recipe::declaration::BindingRequirement,
     axis_type: &str,
+    duration_unit: crate::data::DurationUnit,
     resolver: &mut Resolver<'_>,
 ) -> Result<AxisValues> {
     match axis_type {
@@ -1170,11 +1192,7 @@ fn resolve_axis(
                     }
                 }
             }
-            let values = crate::data::DurationValues::nullable(
-                name,
-                crate::data::DurationUnit::Nanosecond,
-                out,
-            )?;
+            let values = crate::data::DurationValues::nullable(name, duration_unit, out)?;
             Ok(AxisValues::Duration(
                 values.with_source(category.vector_source().clone()),
             ))
@@ -1211,6 +1229,12 @@ fn capture_axis(
         AxisValues::Duration(values) => {
             fields.insert(name, context.temporal_durations(values, name, &field_path)?);
             fields.insert(type_field, Value::from("duration"));
+            if values.unit() != crate::data::DurationUnit::Nanosecond {
+                fields.insert(
+                    format!("{name}_duration_unit"),
+                    Value::from(values.unit().as_str()),
+                );
+            }
         }
         AxisValues::Keys(_) => {
             return Err(invalid("direct raw-key axis is not a valid native figure"));

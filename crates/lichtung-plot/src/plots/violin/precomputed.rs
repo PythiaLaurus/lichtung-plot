@@ -433,9 +433,9 @@ fn project_cloud_and_summary(
     )?;
     cloud.push(Point2D::new(baseline_high_x, baseline_high_y));
     cloud.push(Point2D::new(baseline_low_x, baseline_low_y));
-    let gk = Some(crate::data::GroupKey::single(
-        crate::data::RawKey::from(group.hue.as_deref().unwrap_or(&group.category)),
-    ));
+    let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
+        group.hue.as_deref().unwrap_or(&group.category),
+    )));
     payload.polygon_tagged(
         cloud,
         fill_style(
@@ -556,9 +556,9 @@ fn project_strip(
         let (_, y) = layout.projection.project(center, point.0);
         Ok(Point2D::new(x, y))
     }))?;
-    let gk = Some(crate::data::GroupKey::single(
-        crate::data::RawKey::from(group.hue.as_deref().unwrap_or(&group.category)),
-    ));
+    let gk = Some(crate::data::GroupKey::single(crate::data::RawKey::from(
+        group.hue.as_deref().unwrap_or(&group.category),
+    )));
     Ok(payload.scatter_tagged(
         points,
         style,

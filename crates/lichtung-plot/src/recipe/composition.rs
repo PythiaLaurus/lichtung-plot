@@ -2,7 +2,10 @@
 
 use crate::{
     composition::{
-        recipe::{build_plan_with_sources, BaseBlueprint, SourceGraphBlueprint, StepBlueprint},
+        recipe::{
+            build_plan_from_frozen, build_plan_with_sources, BaseBlueprint, SourceGraphBlueprint,
+            StepBlueprint,
+        },
         CompositionPlan, CompositionSource, Placement,
     },
     operation::{self, OperationOptions},
@@ -116,11 +119,25 @@ impl Recipe {
         let sources =
             SourceGraphBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
         let steps = StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
-        let ext: Vec<String> = steps
+        let mut ext: Vec<String> = steps
             .iter()
             .flat_map(StepBlueprint::drawn_dependencies)
             .map(str::to_owned)
             .collect();
+        let base_drawn_dep = base.drawn_dependency().map(str::to_owned);
+        if let Some(ref dep) = base_drawn_dep {
+            if dep == "base" {
+                return Err(invalid(
+                    "drawn source dependency cycle detected: base -> base",
+                ));
+            }
+            if sources.depends_on_base() {
+                return Err(invalid(format!(
+                    "drawn source dependency cycle detected: base -> {dep} -> ... -> base"
+                )));
+            }
+            ext.push(dep.clone());
+        }
         let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
         let _ = sources.validate_acyclic(&ext_refs)?;
         let root = if matches!(base, BaseBlueprint::NativeRoot) {
@@ -136,6 +153,12 @@ impl Recipe {
             .as_ref()
             .map(CompositionSource::try_from)
             .transpose()?;
+        if base_drawn_dep.is_some() {
+            let src_refs: Vec<&str> = ext_refs.iter().copied().filter(|&d| d != "base").collect();
+            let frozen = sources.evaluate(None, &src_refs, &mut resolver)?;
+            let base = base.build_with_drawn(root, &mut resolver, &frozen)?;
+            return build_plan_from_frozen(base, steps, frozen, &mut resolver);
+        }
         let base = base.build(root, &mut resolver)?;
         build_plan_with_sources(base, steps, sources, &mut resolver)
     }
@@ -170,6 +193,11 @@ impl Recipe {
                 }
                 registry.validate_in_memory(bindings)?;
                 let mut requirements = Vec::new();
+                let sources = SourceGraphBlueprint::read(
+                    fields,
+                    registry.default.as_deref(),
+                    &mut requirements,
+                )?;
                 let mut steps =
                     StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
                 if steps.len() != 1 {
@@ -177,9 +205,19 @@ impl Recipe {
                         "a chained composition has separate placement steps; use composition()",
                     ));
                 }
+                let ext: Vec<String> = steps[0].drawn_dependencies().map(str::to_owned).collect();
+                let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
+                let _ = sources.validate_acyclic(&ext_refs)?;
                 let mut resolver = Resolver::new(&registry, bindings, &self.base)?;
                 resolver.reserve_tokens(&requirements)?;
-                steps.remove(0).placements(&mut resolver)
+                if !sources.is_empty() || !ext_refs.is_empty() {
+                    let frozen = sources.evaluate(None, &ext_refs, &mut resolver)?;
+                    steps
+                        .remove(0)
+                        .placements_with_drawn(&mut resolver, &frozen)
+                } else {
+                    steps.remove(0).placements(&mut resolver)
+                }
             })
         })
     }
@@ -209,11 +247,28 @@ pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result
     let sources =
         SourceGraphBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
     let steps = StepBlueprint::read(fields, registry.default.as_deref(), &mut requirements)?;
-    let ext: Vec<String> = steps
+    let mut ext: Vec<String> = steps
         .iter()
         .flat_map(StepBlueprint::drawn_dependencies)
         .map(str::to_owned)
         .collect();
+    let base_drawn_dep = base
+        .as_ref()
+        .and_then(BaseBlueprint::drawn_dependency)
+        .map(str::to_owned);
+    if let Some(ref dep) = base_drawn_dep {
+        if dep == "base" {
+            return Err(invalid(
+                "drawn source dependency cycle detected: base -> base",
+            ));
+        }
+        if sources.depends_on_base() {
+            return Err(invalid(format!(
+                "drawn source dependency cycle detected: base -> {dep} -> ... -> base"
+            )));
+        }
+        ext.push(dep.clone());
+    }
     let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
     let _ = sources.validate_acyclic(&ext_refs)?;
     let mut resolver = Resolver::new(&registry, bindings, &recipe.base)?;
@@ -236,8 +291,23 @@ pub(super) fn check_document(recipe: &Recipe, bindings: &Bindings<'_>) -> Result
         figure.check_science()?;
     }
     if let Some(base) = base {
-        let base = base.build(None, &mut resolver)?;
-        build_plan_with_sources(base, steps, sources, &mut resolver)?.check_recipe_science()
+        if base_drawn_dep.is_some() {
+            let src_refs: Vec<&str> = ext_refs.iter().copied().filter(|&d| d != "base").collect();
+            let frozen = sources.evaluate(None, &src_refs, &mut resolver)?;
+            let base = base.build_with_drawn(None, &mut resolver, &frozen)?;
+            build_plan_from_frozen(base, steps, frozen, &mut resolver)?.check_recipe_science()
+        } else {
+            let base = base.build(None, &mut resolver)?;
+            build_plan_with_sources(base, steps, sources, &mut resolver)?.check_recipe_science()
+        }
+    } else if !sources.is_empty() || !ext_refs.is_empty() {
+        let frozen = sources.evaluate(None, &ext_refs, &mut resolver)?;
+        for step in steps {
+            for item in step.placements_with_drawn(&mut resolver, &frozen)? {
+                item.check_recipe_science(None)?;
+            }
+        }
+        Ok(())
     } else {
         for step in steps {
             step.check(&mut resolver)?;

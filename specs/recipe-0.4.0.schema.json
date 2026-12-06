@@ -2048,10 +2048,13 @@
                 "additionalProperties": false,
                 "properties": {
                   "axis": {
-                    "const": "x"
+                    "$ref": "#/$defs/AxisRef"
                   },
                   "mode": {
-                    "const": "domain"
+                    "enum": [
+                      "domain",
+                      "ticks"
+                    ]
                   },
                   "panels": {
                     "$ref": "#/$defs/Vec_PanelPath"
@@ -2072,6 +2075,63 @@
             },
             "rows": {
               "$ref": "#/$defs/usize"
+            },
+            "scale_groups": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "members": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "channel": {
+                          "enum": [
+                            "color",
+                            "point_color",
+                            "line_color",
+                            "fill_color",
+                            "edge_color",
+                            "text_color",
+                            "size",
+                            "point_size",
+                            "width",
+                            "line_width",
+                            "point_alpha",
+                            "line_alpha",
+                            "fill_alpha"
+                          ]
+                        },
+                        "component": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "layer": {
+                          "$ref": "#/$defs/LayerSlot"
+                        },
+                        "panel": {
+                          "$ref": "#/$defs/PanelPath"
+                        }
+                      },
+                      "required": [
+                        "channel"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "mode": {
+                    "enum": [
+                      "full",
+                      "domain"
+                    ]
+                  }
+                },
+                "required": [
+                  "members"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "scope": {
               "const": "full"
@@ -2193,10 +2253,13 @@
                 "additionalProperties": false,
                 "properties": {
                   "axis": {
-                    "const": "x"
+                    "$ref": "#/$defs/AxisRef"
                   },
                   "mode": {
-                    "const": "domain"
+                    "enum": [
+                      "domain",
+                      "ticks"
+                    ]
                   },
                   "panels": {
                     "$ref": "#/$defs/Vec_PanelPath"
@@ -2211,6 +2274,63 @@
             },
             "rows": {
               "$ref": "#/$defs/usize"
+            },
+            "scale_groups": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "members": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "channel": {
+                          "enum": [
+                            "color",
+                            "point_color",
+                            "line_color",
+                            "fill_color",
+                            "edge_color",
+                            "text_color",
+                            "size",
+                            "point_size",
+                            "width",
+                            "line_width",
+                            "point_alpha",
+                            "line_alpha",
+                            "fill_alpha"
+                          ]
+                        },
+                        "component": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "layer": {
+                          "$ref": "#/$defs/LayerSlot"
+                        },
+                        "panel": {
+                          "$ref": "#/$defs/PanelPath"
+                        }
+                      },
+                      "required": [
+                        "channel"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "mode": {
+                    "enum": [
+                      "full",
+                      "domain"
+                    ]
+                  }
+                },
+                "required": [
+                  "members"
+                ],
+                "type": "object"
+              },
+              "type": "array"
             },
             "scope": {
               "const": "layout"
@@ -6664,6 +6784,16 @@
               },
               "type": "array"
             },
+            "gap_paint": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            },
             "offset": {
               "type": "number"
             },
@@ -9072,6 +9202,11 @@
               "required": [
                 "frozen"
               ]
+            },
+            {
+              "required": [
+                "native"
+              ]
             }
           ]
         },
@@ -9116,6 +9251,12 @@
         },
         "image_rendering": {
           "$ref": "#/$defs/Option_ImageRendering"
+        },
+        "native": {
+          "additionalProperties": false,
+          "properties": {},
+          "required": [],
+          "type": "object"
         },
         "plot": {
           "$ref": "#/$defs/PlotStyleChild"
@@ -9171,6 +9312,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -9190,7 +9332,8 @@
                         "estimate_status",
                         "line_alpha",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -9882,6 +10025,18 @@
                             "x": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "x_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
                             "x_type": {
                               "enum": [
                                 "numeric",
@@ -9892,6 +10047,18 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
                             },
                             "y_type": {
                               "enum": [
@@ -10055,6 +10222,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -10074,7 +10242,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -10952,6 +11121,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -10971,7 +11141,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -11758,6 +11929,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -11778,7 +11950,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -12564,6 +12737,7 @@
                         "color_by_sign",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -12583,7 +12757,8 @@
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -13065,6 +13240,7 @@
                         "color_by_sign",
                         "zero_line",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
                         "color_label_format",
@@ -13080,7 +13256,8 @@
                         "histogram_composite",
                         "bar_point_layers",
                         "estimate_status",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -13772,6 +13949,18 @@
                             "x": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "x_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
                             "x_type": {
                               "enum": [
                                 "numeric",
@@ -13783,6 +13972,18 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
                             },
                             "y_type": {
                               "enum": [
@@ -13946,6 +14147,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -13965,7 +14167,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -14663,6 +14866,18 @@
                             "x": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "x_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
                             "x_type": {
                               "enum": [
                                 "numeric",
@@ -14674,6 +14889,18 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
                             },
                             "y_type": {
                               "enum": [
@@ -14778,6 +15005,7 @@
                         "color_by_sign",
                         "zero_line",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -14797,7 +15025,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -15492,6 +15721,18 @@
                             "x": {
                               "$ref": "#/$defs/VectorReference"
                             },
+                            "x_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
+                            },
                             "x_type": {
                               "enum": [
                                 "numeric",
@@ -15502,6 +15743,18 @@
                             },
                             "y": {
                               "$ref": "#/$defs/VectorReference"
+                            },
+                            "y_duration_unit": {
+                              "enum": [
+                                "ns",
+                                "us",
+                                "ms",
+                                "s",
+                                "min",
+                                "h",
+                                "d",
+                                "w"
+                              ]
                             },
                             "y_type": {
                               "enum": [
@@ -15605,6 +15858,7 @@
                         "color_by_sign",
                         "zero_line",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -15623,7 +15877,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -16116,6 +16371,7 @@
                         "color_by_sign",
                         "zero_line",
                         "markers_visible",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -16131,7 +16387,8 @@
                         "histogram_composite",
                         "point_layers",
                         "bar_point_layers",
-                        "fill_alpha"
+                        "fill_alpha",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -16642,6 +16899,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -16661,7 +16919,8 @@
                         "point_layers",
                         "bar_point_layers",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -17148,6 +17407,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -17168,7 +17428,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -17654,6 +17915,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "waterfall_labels",
                         "estimate_labels",
@@ -17672,7 +17934,8 @@
                         "estimate_status",
                         "point_alpha",
                         "line_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -17853,6 +18116,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -17869,7 +18133,8 @@
                         "histogram_composite",
                         "point_layers",
                         "estimate_status",
-                        "point_alpha"
+                        "point_alpha",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -18385,6 +18650,7 @@
                         "y_order",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -18401,7 +18667,8 @@
                         "histogram_composite",
                         "point_layers",
                         "estimate_status",
-                        "point_alpha"
+                        "point_alpha",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -18921,6 +19188,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -18940,7 +19208,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "line_alpha"
+                        "line_alpha",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -19411,6 +19680,7 @@
                         "color_by_sign",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -19430,7 +19700,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "point_alpha",
-                        "line_alpha"
+                        "line_alpha",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -19900,6 +20171,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -19915,7 +20187,8 @@
                         "histogram_composite",
                         "point_layers",
                         "bar_point_layers",
-                        "estimate_status"
+                        "estimate_status",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -20439,6 +20712,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -20454,7 +20728,8 @@
                         "histogram_composite",
                         "point_layers",
                         "bar_point_layers",
-                        "estimate_status"
+                        "estimate_status",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -20978,6 +21253,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -20993,7 +21269,8 @@
                         "histogram_composite",
                         "point_layers",
                         "bar_point_layers",
-                        "estimate_status"
+                        "estimate_status",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -21631,6 +21908,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -21649,7 +21927,8 @@
                         "point_layers",
                         "bar_point_layers",
                         "estimate_status",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -22439,6 +22718,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -22459,7 +22739,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "line_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -23259,6 +23540,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "panel_text_annotations",
                         "heatmap_null_row_annotations",
@@ -23280,7 +23562,8 @@
                         "bar_point_layers",
                         "estimate_status",
                         "line_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -23414,6 +23697,7 @@
                         "color_by_sign",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "waterfall_labels",
@@ -23434,7 +23718,8 @@
                         "estimate_status",
                         "line_alpha",
                         "fill_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -23928,6 +24213,7 @@
                         "zero_line",
                         "markers_visible",
                         "coefficient_reference_line",
+                        "drawing_axes",
                         "band",
                         "heatmap_null_row_annotations",
                         "color_label_format",
@@ -23948,7 +24234,8 @@
                         "estimate_status",
                         "point_alpha",
                         "line_alpha",
-                        "significance"
+                        "significance",
+                        "drawing_editable"
                       ]
                     }
                   }
@@ -25189,6 +25476,9 @@
         }
       ],
       "properties": {
+        "added_layers": {
+          "type": "array"
+        },
         "aspect": {
           "oneOf": [
             {
@@ -25936,6 +26226,9 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "coordinate_grids": {
+          "type": "array"
+        },
         "coordinates": {
           "oneOf": [
             {
@@ -26208,6 +26501,91 @@
         "drawing_axes": {
           "$ref": "#/$defs/Vec_AxisRef"
         },
+        "drawing_editable": {
+          "$ref": "#/$defs/bool"
+        },
+        "element_overrides": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "properties": {
+                "minProperties": 1,
+                "type": "object"
+              },
+              "selector": {
+                "additionalProperties": false,
+                "properties": {
+                  "element_path": {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "group": {
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "layer": {
+                    "oneOf": [
+                      {
+                        "const": "primary"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "member": {
+                    "type": "object"
+                  },
+                  "panel": {},
+                  "role": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "row_id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "row_slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "side": {
+                    "enum": [
+                      "lower",
+                      "upper",
+                      "left",
+                      "right"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "selector",
+              "properties"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "estimate_label_format": {
           "$ref": "#/$defs/NumericFormat"
         },
@@ -26225,6 +26603,9 @@
         },
         "fill_alpha_label_format": {
           "$ref": "#/$defs/NumericFormat"
+        },
+        "floating_axes": {
+          "type": "array"
         },
         "group": {
           "$ref": "#/$defs/CategoryReference"
@@ -26298,6 +26679,9 @@
         "labels": {
           "$ref": "#/$defs/Labels"
         },
+        "layer_draw_order": {
+          "$ref": "#/$defs/Vec_LayerSlot"
+        },
         "legend": {
           "$ref": "#/$defs/LegendPolicy"
         },
@@ -26312,6 +26696,21 @@
         },
         "line_path_style": {
           "$ref": "#/$defs/LinePathStyle"
+        },
+        "line_width": {
+          "type": "object"
+        },
+        "line_width_label": {
+          "$ref": "#/$defs/Text"
+        },
+        "line_width_label_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
+        "line_width_legend": {
+          "$ref": "#/$defs/bool"
+        },
+        "local_axis_overrides": {
+          "type": "array"
         },
         "markers_visible": {
           "$ref": "#/$defs/bool"
@@ -26344,10 +26743,38 @@
         "point_alpha_label_format": {
           "$ref": "#/$defs/NumericFormat"
         },
+        "point_color": {
+          "type": "object"
+        },
         "point_layers": {
           "$ref": "#/$defs/PointLayerDeclarations"
         },
+        "point_outline_stroke": {},
         "point_outline_visible": {
+          "$ref": "#/$defs/bool"
+        },
+        "point_shape_override": {
+          "$ref": "#/$defs/PointShape"
+        },
+        "point_size": {
+          "type": "object"
+        },
+        "point_size_label": {
+          "$ref": "#/$defs/Text"
+        },
+        "point_size_label_format": {
+          "$ref": "#/$defs/NumericFormat"
+        },
+        "point_size_legend": {
+          "$ref": "#/$defs/bool"
+        },
+        "primary_path_effects": {
+          "type": "array"
+        },
+        "primary_present": {
+          "$ref": "#/$defs/bool"
+        },
+        "primary_visible": {
           "$ref": "#/$defs/bool"
         },
         "qq_line": {
@@ -26361,6 +26788,66 @@
         },
         "regression_band": {
           "$ref": "#/$defs/RegressionBand"
+        },
+        "scale_color_formats": {
+          "type": "array"
+        },
+        "scale_groups": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "members": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "channel": {
+                      "enum": [
+                        "color",
+                        "point_color",
+                        "line_color",
+                        "fill_color",
+                        "edge_color",
+                        "text_color",
+                        "size",
+                        "point_size",
+                        "width",
+                        "line_width",
+                        "point_alpha",
+                        "line_alpha",
+                        "fill_alpha"
+                      ]
+                    },
+                    "component": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "layer": {
+                      "$ref": "#/$defs/LayerSlot"
+                    },
+                    "panel": {
+                      "$ref": "#/$defs/PanelPath"
+                    }
+                  },
+                  "required": [
+                    "channel"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "enum": [
+                  "full",
+                  "domain"
+                ]
+              }
+            },
+            "required": [
+              "members"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "scope": {
           "const": "full"
@@ -29656,6 +30143,88 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "element_overrides": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "properties": {
+                "minProperties": 1,
+                "type": "object"
+              },
+              "selector": {
+                "additionalProperties": false,
+                "properties": {
+                  "element_path": {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "group": {
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "layer": {
+                    "oneOf": [
+                      {
+                        "const": "primary"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "member": {
+                    "type": "object"
+                  },
+                  "panel": {},
+                  "role": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "row_id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "row_slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "side": {
+                    "enum": [
+                      "lower",
+                      "upper",
+                      "left",
+                      "right"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "selector",
+              "properties"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "endpoints": {
           "additionalProperties": false,
           "properties": {
@@ -29691,14 +30260,23 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "alpha": {
+                "$ref": "#/$defs/Option_f64"
+              },
               "color": {
+                "$ref": "#/$defs/Option_Color"
+              },
+              "fill": {
                 "$ref": "#/$defs/Option_Color"
               },
               "kind": {
                 "enum": [
                   "horizontal",
                   "vertical",
-                  "segment"
+                  "segment",
+                  "line",
+                  "x_band",
+                  "y_band"
                 ]
               },
               "pattern": {
@@ -32932,6 +33510,88 @@
         "continuous_color_scale": {
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
+        "element_overrides": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "properties": {
+                "minProperties": 1,
+                "type": "object"
+              },
+              "selector": {
+                "additionalProperties": false,
+                "properties": {
+                  "element_path": {
+                    "items": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
+                  "group": {
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "layer": {
+                    "oneOf": [
+                      {
+                        "const": "primary"
+                      },
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "minLength": 1,
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "member": {
+                    "type": "object"
+                  },
+                  "panel": {},
+                  "role": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "row_id": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "row_slot": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "side": {
+                    "enum": [
+                      "lower",
+                      "upper",
+                      "left",
+                      "right"
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "selector",
+              "properties"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
         "endpoints": {
           "additionalProperties": false,
           "properties": {
@@ -32967,14 +33627,23 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "alpha": {
+                "$ref": "#/$defs/Option_f64"
+              },
               "color": {
+                "$ref": "#/$defs/Option_Color"
+              },
+              "fill": {
                 "$ref": "#/$defs/Option_Color"
               },
               "kind": {
                 "enum": [
                   "horizontal",
                   "vertical",
-                  "segment"
+                  "segment",
+                  "line",
+                  "x_band",
+                  "y_band"
                 ]
               },
               "pattern": {
@@ -33300,9 +33969,25 @@
       "type": "array"
     },
     "PointShape": {
-      "enum": [
-        "circle",
-        "triangle_up"
+      "anyOf": [
+        {
+          "enum": [
+            "circle",
+            "triangle_up"
+          ]
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        }
       ]
     },
     "PositionComponent": {
@@ -36151,6 +36836,12 @@
     "Vec_InteractionStyle": {
       "items": {
         "$ref": "#/$defs/InteractionStyle"
+      },
+      "type": "array"
+    },
+    "Vec_LayerSlot": {
+      "items": {
+        "$ref": "#/$defs/LayerSlot"
       },
       "type": "array"
     },

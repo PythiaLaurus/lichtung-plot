@@ -35,7 +35,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
                 "plot"=>crate::builder::recipe::style::schema(ctx,false),
                 "canvas"=>crate::canvas::style::schema(ctx,false),
                 "text"=>crate::canvas::style::text_panel_schema(ctx),
-                "asset"|"frozen"=>grammar::object([], &[]),
+                "asset"|"frozen"|"native"=>grammar::object([], &[]),
                 _=>unreachable!("current style content"),
             };
             (name,shape)
@@ -50,7 +50,7 @@ pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-pub(crate) const CONTENT: &[&str] = &["plot", "canvas", "text", "asset", "frozen"];
+pub(crate) const CONTENT: &[&str] = &["plot", "canvas", "text", "asset", "frozen", "native"];
 
 pub(crate) struct FixedAppearance {
     frozen: bool,
@@ -93,6 +93,7 @@ enum SourceAppearance {
     Canvas(Box<CanvasStyle>),
     Text(TextPanelStyle),
     Fixed { frozen: bool },
+    Native,
 }
 impl SourceAppearance {
     fn read(fields: &dyn TableLike, path: &str) -> Result<Self> {
@@ -118,6 +119,10 @@ impl SourceAppearance {
                 Ok(Self::Fixed {
                     frozen: kind == "frozen",
                 })
+            }
+            "native" => {
+                table(item, &[])?;
+                Ok(Self::Native)
             }
             _ => unreachable!("closed style source roles"),
         }
@@ -151,6 +156,8 @@ impl SourceAppearance {
             (Self::Fixed { frozen }, Source::Fixed(target)) if frozen == target.is_frozen() => {
                 return Ok(())
             }
+            (Self::Fixed { frozen: true }, Source::Drawn(_))
+            | (Self::Native, Source::Element(_) | Source::DrawnRef(_)) => return Ok(()),
             _ => return Err(invalid("incompatible placement style content role")),
         }
         // The edited native snapshot is now its own declaration rather than

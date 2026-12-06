@@ -349,7 +349,8 @@ impl Codec for LinePattern {
                 "properties": {
                     "dashes": { "type": "array", "items": { "type": "number", "minimum": 0.0 } },
                     "offset": { "type": "number" },
-                    "unit": { "type": "string", "enum": ["px", "line_width"] }
+                    "unit": { "type": "string", "enum": ["px", "line_width"] },
+                    "gap_paint": { "anyOf": [{ "type": "string" }, { "type": "object" }] }
                 }
             }),
         ])
@@ -374,6 +375,11 @@ impl Codec for LinePattern {
                 if dp.unit() != crate::style::DashUnit::Px {
                     t.insert("unit", Value::from(dp.unit().as_str()));
                 }
+                if let Some(gp) = dp.gap_paint() {
+                    if let Ok(encoded) = crate::builder::recipe::overrides::encode_paint(gp) {
+                        t.insert("gap_paint", encoded);
+                    }
+                }
                 Value::InlineTable(t)
             }
         }
@@ -395,7 +401,7 @@ impl Codec for LinePattern {
             .as_table_like()
             .ok_or_else(|| invalid("expected line pattern string or dashes table"))?;
         for (k, _) in table.iter() {
-            if !matches!(k, "dashes" | "offset" | "unit") {
+            if !matches!(k, "dashes" | "offset" | "unit" | "gap_paint") {
                 return Err(invalid(format!("unknown line pattern field {k:?}")));
             }
         }
@@ -437,20 +443,40 @@ impl Codec for LinePattern {
             })
             .transpose()?
             .unwrap_or(crate::style::DashUnit::Px);
-        Ok(Self::dashes(lengths, offset)?.dash_unit(unit))
+        let gap_paint = table
+            .get("gap_paint")
+            .map(crate::builder::recipe::overrides::decode_paint)
+            .transpose()?;
+        let pat = Self::dashes(lengths, offset)?.dash_unit(unit);
+        Ok(match (pat, gap_paint) {
+            (Self::Dashes(dp), Some(gp)) => Self::Dashes(Box::new(dp.with_gap_paint(gp))),
+            (other, _) => other,
+        })
     }
 }
 
 impl Codec for PointShape {
     fn schema(_: &mut Schema) -> serde_json::Value {
-        crate::recipe::schema::choices(&["circle", "triangle_up"])
+        grammar::any_of([
+            crate::recipe::schema::choices(&["circle", "triangle_up"]),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path"],
+                "properties": { "path": { "type": "object" } }
+            }),
+        ])
     }
 
     fn encode(&self) -> Value {
         match self {
             Self::Circle => Value::from("circle"),
             Self::TriangleUp => Value::from("triangle_up"),
-            Self::Path(_) => Value::from("path"),
+            Self::Path(p) => {
+                let mut t = InlineTable::new();
+                t.insert("path", crate::builder::recipe::overrides::encode_path2d(p));
+                Value::from(t)
+            }
         }
     }
 
@@ -458,7 +484,17 @@ impl Codec for PointShape {
         match item.as_str() {
             Some("circle") => Ok(Self::Circle),
             Some("triangle_up") => Ok(Self::TriangleUp),
-            _ => Err(invalid("expected one of: circle, triangle_up")),
+            None if item.as_table_like().is_some() => {
+                let t = crate::recipe::codec::table(item, &["path"])?;
+                let p = crate::builder::recipe::overrides::decode_path2d(
+                    t.get("path")
+                        .ok_or_else(|| invalid("point_shape table requires 'path'"))?,
+                )?;
+                Self::path(p)
+            }
+            _ => Err(invalid(
+                "expected one of: circle, triangle_up, or { path = ... }",
+            )),
         }
     }
 }

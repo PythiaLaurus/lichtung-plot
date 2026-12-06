@@ -896,8 +896,9 @@ impl PlotRenderResult {
                 .as_ref()
                 .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?;
             if let Some(pctx) = &self.primary_context {
-                let mut wrapped =
-                    crate::elements::primary_emit::PrimaryOverrideBackend::new(backend, source, pctx);
+                let mut wrapped = crate::elements::primary_emit::PrimaryOverrideBackend::new(
+                    backend, source, pctx,
+                );
                 wrapped.begin_primary_root_effects()?;
                 let drawn = marks.draw(owner, source, &mut wrapped);
                 let finished = wrapped.finish();
