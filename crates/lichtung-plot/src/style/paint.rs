@@ -1,5 +1,5 @@
 //! Complete vector stroke, fill paint, custom dash pattern, W3C blend mode,
-//! multi-pass `PathEffect` (`03a`), and `ArrowStyle` types.
+//! multi-pass `PathEffect`, and `ArrowStyle` types.
 
 use std::fmt::Write as _;
 
@@ -10,7 +10,7 @@ use crate::elements::Element;
 use crate::theme::paint::{Color, OpaqueColor};
 use crate::{Error, Result};
 
-/// Unit of lengths in a custom [`LinePattern::Dashes`] declaration.
+/// Unit of lengths in a custom [`crate::style::LinePattern::Dashes`] declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum DashUnit {

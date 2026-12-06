@@ -556,40 +556,41 @@ pub(super) fn try_temporal_axis(
         return Ok(None);
     }
 
-    let selected = source
-        .map(|source| source.resolve(value))
-        .transpose()?
-        .flatten();
-    if let Some(selected) = &selected {
-        if selected.collection {
-            return Ok(None);
-        }
-        let py = value.py();
-        if let Some(Source::Polars { .. }) = source {
-            if let Some(frame) = roots.source.as_ref() {
-                let series = frame
-                    .bind(py)
-                    .call_method1("to_series", (selected.indices[0],))?;
-                if let Some(axis) = try_polars_temporal_series(&series, role)? {
-                    return finish(axis);
+    // 2D NumPy tables never carry timezone-aware temporal columns; avoid calling
+    // `Source::resolve` (and user `__index__` hooks) before numeric preparation.
+    if let Some(source @ (Source::Polars { .. } | Source::Pandas(_))) = source {
+        if let Some(selected) = source.resolve(value)? {
+            if selected.collection {
+                return Ok(None);
+            }
+            let py = value.py();
+            match source {
+                Source::Polars { .. } => {
+                    if let Some(frame) = roots.source.as_ref() {
+                        let series = frame
+                            .bind(py)
+                            .call_method1("to_series", (selected.indices[0],))?;
+                        if let Some(axis) = try_polars_temporal_series(&series, role)? {
+                            return finish(axis);
+                        }
+                    }
                 }
+                Source::Pandas(_) => {
+                    if let Some(frame) = roots.source.as_ref() {
+                        let slice_all = pyo3::types::PySlice::new(py, 0, isize::MAX, 1);
+                        let series = frame
+                            .bind(py)
+                            .getattr("iloc")?
+                            .get_item((slice_all, selected.indices[0]))?;
+                        if let Some(axis) = try_pandas_temporal_series(&series, role)? {
+                            return finish(axis);
+                        }
+                    }
+                }
+                Source::Numpy { .. } => unreachable!("filtered out above"),
             }
             return Ok(None);
         }
-        if let Some(Source::Pandas(_)) = source {
-            if let Some(frame) = roots.source.as_ref() {
-                let slice_all = pyo3::types::PySlice::new(py, 0, isize::MAX, 1);
-                let series = frame
-                    .bind(py)
-                    .getattr("iloc")?
-                    .get_item((slice_all, selected.indices[0]))?;
-                if let Some(axis) = try_pandas_temporal_series(&series, role)? {
-                    return finish(axis);
-                }
-            }
-            return Ok(None);
-        }
-        return Ok(None);
     }
 
     if super::instance(value, "polars", "Series")? {

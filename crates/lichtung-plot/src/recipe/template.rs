@@ -290,8 +290,13 @@ mod tests {
                 assert!(template.contains('#'));
                 std::fs::write(&path, template).unwrap();
                 let recipe = Recipe::read(&path).unwrap();
-                assert!(!recipe.bindings().is_empty(), "{name} {}", mode.name);
-                assert!(recipe.check().is_err(), "{name} {}", mode.name);
+                if mode.fields.is_empty() && !mode.grouped {
+                    assert!(recipe.bindings().is_empty(), "{name} {}", mode.name);
+                    recipe.check().unwrap();
+                } else {
+                    assert!(!recipe.bindings().is_empty(), "{name} {}", mode.name);
+                    assert!(recipe.check().is_err(), "{name} {}", mode.name);
+                }
             }
             let style = Recipe::template(&format!("{name}_style")).unwrap();
             std::fs::write(&path, style).unwrap();

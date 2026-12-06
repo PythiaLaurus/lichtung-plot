@@ -223,7 +223,7 @@ impl Default for PaletteHueOptions {
 
 /// Named options for [`crate::scales::SequentialGradient::cubehelix`] (`22`).
 ///
-/// Defaults match DF16 §22 / Seaborn 0.13.2: `start=0.0, rot=0.4, gamma=1.0,
+/// Defaults match Seaborn 0.13.2: `start=0.0, rot=0.4, gamma=1.0,
 /// hue=0.8, light=0.85, dark=0.15, reverse=false, stops=16`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CubehelixOptions {
@@ -1076,7 +1076,7 @@ pub(crate) fn mix_color(
     Color::from(rgb).alpha(alpha)
 }
 
-/// Scale HLS saturation by `proportion` in `[0, 1]` (Seaborn `desaturate`, DF16 §22).
+/// Scale HLS saturation by `proportion` in `[0, 1]` (Seaborn `desaturate`).
 pub(crate) fn desaturate_opaque(color: OpaqueColor, proportion: f64) -> Result<OpaqueColor> {
     if !proportion.is_finite() || !(0.0..=1.0).contains(&proportion) {
         return Err(Error::Data(

@@ -527,8 +527,8 @@ impl Plot<crate::kind::Any> {
     /// Construct a scatter plot accepting numeric or exact temporal axes.
     #[must_use]
     pub fn scatter(
-        x: impl Into<AxisValues>,
-        y: impl Into<AxisValues>,
+        x: impl crate::data::QuantitativeAxis,
+        y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::Scatter> {
         Self::new(
             PlotInput::Scatter {
@@ -576,7 +576,10 @@ impl Plot<crate::kind::Any> {
 
     /// Construct an ordered line plot accepting numeric or exact temporal axes.
     #[must_use]
-    pub fn line(x: impl Into<AxisValues>, y: impl Into<AxisValues>) -> Plot<crate::kind::Line> {
+    pub fn line(
+        x: impl crate::data::QuantitativeAxis,
+        y: impl crate::data::QuantitativeAxis,
+    ) -> Plot<crate::kind::Line> {
         Self::new(
             PlotInput::Line {
                 x: x.into(),
@@ -590,7 +593,7 @@ impl Plot<crate::kind::Any> {
     #[must_use]
     pub fn trajectory(
         x: impl Into<AxisValues>,
-        y: impl Into<AxisValues>,
+        y: impl crate::data::QuantitativeAxis,
         group: CategoryValues,
     ) -> Plot<crate::kind::Trajectory> {
         Self::new(
@@ -606,8 +609,8 @@ impl Plot<crate::kind::Any> {
     /// Construct a single path in source-row order, with no group key.
     #[must_use]
     pub fn line_path(
-        x: impl Into<AxisValues>,
-        y: impl Into<AxisValues>,
+        x: impl crate::data::QuantitativeAxis,
+        y: impl crate::data::QuantitativeAxis,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(
             PlotInput::LinePath {
@@ -622,8 +625,8 @@ impl Plot<crate::kind::Any> {
     /// Construct separately connected paths using explicit group keys.
     #[must_use]
     pub fn line_path_grouped(
-        x: impl Into<AxisValues>,
-        y: impl Into<AxisValues>,
+        x: impl crate::data::QuantitativeAxis,
+        y: impl crate::data::QuantitativeAxis,
         group: CategoryValues,
     ) -> Plot<crate::kind::LinePath> {
         Self::new(

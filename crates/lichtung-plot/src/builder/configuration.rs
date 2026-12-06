@@ -1427,7 +1427,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         Ok(self.with_numeric_format(target, format.into()))
     }
 
-    /// Declare an intra-plot scale sharing group across layers or channels (DF16 topic 08).
+    /// Declare an intra-plot scale sharing group across layers or channels.
     pub fn scale_group_with(
         mut self,
         share: crate::scales::ScaleShare,

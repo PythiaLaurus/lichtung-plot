@@ -13,7 +13,7 @@ use crate::recipe::codec::{field, invalid, table, Codec};
 use crate::recipe::schema::{self as grammar, Schema};
 use crate::{Color, Error, Result, Text};
 
-/// Five-outcome inverse query result for arbitrary joint 2D projections (DF16 topic 07).
+/// Five-outcome inverse query result for arbitrary joint 2D projections.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Inverse2D {
     /// One unique valid source coordinate inside the declared domain.

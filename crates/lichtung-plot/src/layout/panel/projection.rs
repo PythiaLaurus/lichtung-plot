@@ -151,7 +151,7 @@ impl Projection {
     }
 
     /// Invert a math-style canvas pixel position `(px, py)` through joint 2D coordinates
-    /// and 1D scales, rejecting candidates inside open break intervals (DF16 topic 07).
+    /// and 1D scales, rejecting candidates inside open break intervals.
     #[allow(
         dead_code,
         reason = "shared 2D coordinate inverse consumed by Plot/PickFrame unproject"

@@ -56,6 +56,14 @@ const fn group(name: &'static str, fields: &'static [Field]) -> Mode {
     }
 }
 
+const fn empty(name: &'static str) -> Mode {
+    Mode {
+        name,
+        fields: &[],
+        grouped: false,
+    }
+}
+
 const fn geometry(fields: &'static [Field]) -> Mode {
     Mode {
         name: "geometry",
@@ -322,7 +330,7 @@ pub(in crate::recipe) fn modes(kind: PlotKind) -> Vec<Mode> {
         K::Matrix => vec![group("columns", MATRIX)],
         K::Beeswarm => vec![group("samples", BEESWARM)],
         K::Waterfall => vec![group("deltas", WATERFALL)],
-        K::Drawing => vec![group("blank", &[])],
+        K::Drawing => vec![empty("blank")],
     }
 }
 

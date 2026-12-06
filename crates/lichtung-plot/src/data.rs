@@ -1,6 +1,6 @@
 //! Private semantic value access shared by plot renderers.
 
-pub use crate::input::AxisValues;
+pub use crate::input::{AxisValues, QuantitativeAxis};
 pub use crate::spec::{Bounds, EstimateStatus};
 pub use crate::values::SourceRows;
 pub use arrays::{ArrayElementType, ArrayValueType, ArrayValues, NdArray};

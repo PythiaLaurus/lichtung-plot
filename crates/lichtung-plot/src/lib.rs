@@ -44,7 +44,7 @@
 //! ```
 //! use lichtung_plot::{Color, elements::GuideStyle, style::LinePattern, theme::StrokeTheme};
 //! let pattern = LinePattern::MediumDash;
-//! let stroke = StrokeTheme::new(Color::rgb(80, 120, 140), 1.5, pattern)?;
+//! let stroke = StrokeTheme::new(Color::rgb(80, 120, 140), 1.5, pattern.clone())?;
 //! let guide = GuideStyle::new(stroke.get_color(), stroke.get_width(), stroke.get_pattern())?;
 //! assert_eq!(guide.get_pattern(), pattern);
 //! # Ok::<(), lichtung_plot::Error>(())

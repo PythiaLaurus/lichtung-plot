@@ -554,7 +554,7 @@ impl LayerOrder {
     }
 }
 
-/// Complete read-only enum of the 53 editable keywords (`DF16_ELEMENT_EDITS.md` §2.3).
+/// Complete read-only enum of the 53 editable element fields.
 ///
 /// Exact variant ordering is normative for [`ElementInfo::editable_fields`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -669,7 +669,7 @@ pub enum ElementEditField {
 }
 
 impl ElementEditField {
-    /// All 53 fields in normative `DF16_ELEMENT_EDITS.md` §2.3 order.
+    /// All 53 editable element fields in canonical order.
     pub(crate) const ALL: [Self; 53] = [
         Self::PointColor,
         Self::PointSize,

@@ -140,6 +140,32 @@ impl AxisValues {
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// Sealed trait for ordered quantitative axis values (numeric or exact temporal).
+///
+/// Rejects [`CategoryValues`] at compile time on plot constructors whose axes
+/// must be numeric or temporal, while still admitting pre-constructed
+/// [`AxisValues`] for dynamic frontends.
+pub trait QuantitativeAxis: sealed::Sealed + Into<AxisValues> {}
+
+impl sealed::Sealed for NumericValues {}
+impl QuantitativeAxis for NumericValues {}
+
+impl sealed::Sealed for crate::data::DateValues {}
+impl QuantitativeAxis for crate::data::DateValues {}
+
+impl sealed::Sealed for crate::data::TimeValues {}
+impl QuantitativeAxis for crate::data::TimeValues {}
+
+impl sealed::Sealed for crate::data::DurationValues {}
+impl QuantitativeAxis for crate::data::DurationValues {}
+
+impl sealed::Sealed for AxisValues {}
+impl QuantitativeAxis for AxisValues {}
+
 impl From<NumericValues> for AxisValues {
     fn from(values: NumericValues) -> Self {
         Self::Numeric(values)

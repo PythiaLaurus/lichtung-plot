@@ -25119,11 +25119,7 @@
                       "properties": {
                         "blank": {
                           "additionalProperties": false,
-                          "properties": {
-                            "binding": {
-                              "$ref": "#/$defs/String"
-                            }
-                          },
+                          "properties": {},
                           "required": [],
                           "type": "object"
                         }
