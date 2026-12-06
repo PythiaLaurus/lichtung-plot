@@ -29,16 +29,15 @@ share the full executable gallery and equivalent code walkthroughs.
 
 ## Install
 
-This checkout describes the upcoming 0.3.0 API. The published
-[0.2.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.2.0)
-is available on [crates.io](https://crates.io/crates/lichtung-plot) and
-[PyPI](https://pypi.org/project/lichtung-plot/0.2.0/). Use a matching version
-when running the examples below. The renderer and two adapters are separate
-Rust packages; a core-only dependency needs neither adapter nor the command package.
+These examples use the [0.3.0 release](https://github.com/PythiaLaurus/lichtung-plot/releases/tag/v0.3.0).
+Install the matching version from [crates.io](https://crates.io/crates/lichtung-plot/0.3.0)
+or [PyPI](https://pypi.org/project/lichtung-plot/0.3.0/).
+The renderer and two adapters are separate Rust packages; a core-only
+dependency needs neither adapter nor the command package.
 
 ```sh
-cargo add lichtung-plot
-python -m pip install lichtung-plot
+cargo add lichtung-plot@0.3.0
+python -m pip install lichtung-plot==0.3.0
 ```
 
 The `lichtung-plot` command is included in the ordinary Python distribution
@@ -46,19 +45,18 @@ starting with 0.3.0. Install it as an isolated uv tool, use it inside a uv
 project, or build the native command from Rust source:
 
 ```sh
-uv tool install lichtung-plot
+uv tool install lichtung-plot==0.3.0
 # Inside a uv project:
-uv add lichtung-plot
+uv add lichtung-plot==0.3.0
 uv run lichtung-plot --help
 # Native Rust installation:
-cargo install lichtung-plot-cli
+cargo install lichtung-plot-cli --version 0.3.0 --locked
 ```
 
 See [releases](https://github.com/PythiaLaurus/lichtung-plot/releases) for exact
 version availability, independently runnable command distributions, platform
-verification and checksums. Before a matching version is published, point Rust
-dependencies at their workspace members, install a matching local wheel, or
-run `cargo install --locked --path crates/lichtung-plot-cli` from this checkout.
+verification and checksums. To build directly from this checkout, run
+`cargo install --locked --path crates/lichtung-plot-cli`.
 
 Rust uses 1.96; compatible Python wheels use CPython's stable ABI starting at
 3.10. Only optional input providers need a separate installation. Generation
