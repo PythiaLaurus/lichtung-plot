@@ -2017,23 +2017,49 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature=(*,cancel=None))]
-    fn get_recipe(slf:&Bound<'_,Self>,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
-        let (native,pins)=slf.borrow().snapshot(slf.py())?;
+    #[pyo3(signature=(*,scope="full",cancel=None))]
+    fn get_recipe(slf:&Bound<'_,Self>,scope:&str,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
+        let scope=crate::recipe::plot_scope(scope)?;
+        let (native,pins)=slf.try_borrow()?.snapshot(slf.py())?;
         let declaration=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
-            all_families!(call_configs,native.as_ref(),config=>config.native.get_recipe_with_operation(operation))
+            all_families!(call_configs,native.as_ref(),config=>config.native.get_recipe_with_scope_and_operation(scope,operation))
         })?;
         crate::recipe::PyRecipe::extracted(slf.py(),declaration)
     }
 
-    #[pyo3(signature=(path,*,cancel=None))]
-    fn recipe(slf:&Bound<'_,Self>,path:&Bound<'_,PyAny>,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
+    #[pyo3(signature=(path,*,scope="full",cancel=None))]
+    fn recipe(slf:&Bound<'_,Self>,path:&Bound<'_,PyAny>,scope:&str,cancel:Option<PyRef<'_,PyCancelToken>>)->PyResult<crate::recipe::PyRecipe> {
+        let scope=crate::recipe::plot_scope(scope)?;
         let path=path.extract::<std::path::PathBuf>()?;
-        let (native,pins)=slf.borrow().snapshot(slf.py())?;
+        let (native,pins)=slf.try_borrow()?.snapshot(slf.py())?;
         let declaration=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
-            all_families!(call_configs,native.as_ref(),config=>config.native.recipe_with_operation(&path,operation))
+            all_families!(call_configs,native.as_ref(),config=>config.native.recipe_with_scope_and_operation(&path,scope,operation))
         })?;
         crate::recipe::PyRecipe::extracted(slf.py(),declaration)
+    }
+
+    #[pyo3(signature=(source,*,cancel=None))]
+    fn apply_style(slf: &Bound<'_,Self>, source: &Bound<'_,PyAny>, cancel: Option<PyRef<'_,PyCancelToken>>) -> PyResult<()> {
+        let source=crate::recipe::StyleArgument::parse(source)?;
+        let (expected,pins)=slf.try_borrow()?.snapshot(slf.py())?;
+        let snapshot=Arc::clone(&expected);
+        let prepared=callbacks::with_operation(slf.py(),pins,None,operation::options(cancel),move |operation|{
+            Ok(all_families!(map_configs,snapshot.as_ref().clone(),config=>{
+                let mut config=config;
+                config.native=config.native.apply_style_with_operation(source.source(),operation)?;
+                config
+            }))
+        })?;
+        let retired={
+            let mut owner=slf.try_borrow_mut()?;
+            let current=native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current,&expected){
+                return Err(PyRuntimeError::new_err("plot changed during style preparation; the stale edit was not committed"));
+            }
+            (owner.native.replace(Arc::new(prepared)),std::mem::take(&mut owner.roots))
+        };
+        drop(retired);
+        Ok(())
     }
 
     #[pyo3(signature = (*, cancel = None))]

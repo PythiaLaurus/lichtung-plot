@@ -125,7 +125,7 @@ impl FixedSource {
         }
     }
 
-    fn is_frozen(&self) -> bool {
+    pub(super) fn is_frozen(&self) -> bool {
         matches!(self, Self::Frozen(_))
     }
 }

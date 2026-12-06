@@ -38,6 +38,51 @@ choice!(NumericPromotion {KeepThreshold=>"keep_threshold",PromoteOnRounding=>"pr
 choice!(NumericUnitPlacement {PerLabel=>"per_label",Shared=>"shared"});
 
 impl NumericFormat {
+    pub(crate) fn style_recipe_value(&self, retain_unit_reference: bool) -> Result<Value> {
+        let mut style = self.clone();
+        let units = Arc::make_mut(&mut style.units);
+        if !retain_unit_reference {
+            units.unit = None;
+        }
+        units.explanation = units.explanation.appearance_only();
+        style.recipe_value()
+    }
+
+    pub(crate) fn from_style_value(item: &Item) -> Result<Self> {
+        if let Some(explanation) = item.get("explanation") {
+            crate::recipe::style::read_text(explanation)?;
+        }
+        Self::from_recipe_value(item)
+    }
+
+    // Literal presentation units are not scientific conversion policies. A
+    // style preserves the receiving owner's unit and authored explanation.
+    pub(crate) fn unit_reference(&self) -> Option<&str> {
+        self.units.unit.as_ref().map(NumericUnit::text)
+    }
+
+    pub(crate) fn apply_recipe_style(
+        style: Option<Self>,
+        target: Option<&Self>,
+    ) -> Result<Option<Self>> {
+        let Some(mut style) = style else {
+            if target.is_some_and(|format| {
+                format.units.unit.is_some() || format.units.explanation.has_authored_content()
+            }) {
+                return Err(invalid(
+                    "omitted numeric format cannot retain the target's explicit unit or explanation",
+                ));
+            }
+            return Ok(None);
+        };
+        let appearance = style.units.explanation.clone();
+        let mut units = target.map_or_else(UnitPolicy::default, |value| (*value.units).clone());
+        units.explanation.apply_appearance(&appearance);
+        style.units = Arc::new(units);
+        style.validate()?;
+        Ok(Some(style))
+    }
+
     pub(crate) fn recipe_value(&self) -> Result<Value> {
         if !self.emitter.is_builtin() {
             return Err(invalid(

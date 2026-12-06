@@ -251,6 +251,13 @@ impl Placements {
         self.owners.get(index)?.as_ref().map(|owner| &owner.payload)
     }
 
+    pub(super) fn payload_mut(&mut self, index: usize) -> Option<&mut Payload> {
+        self.owners
+            .get_mut(index)?
+            .as_mut()
+            .map(|owner| &mut owner.payload)
+    }
+
     pub(super) fn content_origin(&self, index: usize) -> Option<&crate::data::DataSourceInfo> {
         self.owners.get(index)?.as_ref()?.content_origin.as_ref()
     }

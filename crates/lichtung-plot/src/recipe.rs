@@ -13,6 +13,7 @@ pub(crate) mod plot_input;
 mod readers;
 pub(crate) mod resolve;
 mod source;
+pub(crate) mod style;
 mod text;
 mod theme;
 
@@ -25,6 +26,7 @@ pub use bindings::{
 pub use declaration::{BindingRequirement, BindingValueType};
 pub use figure::RecipeFigure;
 pub use source::{BindingSource, BindingSourceInput};
+pub use style::StyleSource;
 
 use toml_edit::{DocumentMut, InlineTable, Item, Table, Value};
 
@@ -39,12 +41,24 @@ use codec::{invalid, Codec};
 /// do not depend on the package's patch version.
 pub const RECIPE_VERSION: &str = "0.3.0";
 
+/// The authored range of a Plot recipe.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PlotRecipeScope {
+    /// Complete editable native declaration.
+    #[default]
+    Full,
+    /// The complete effective visual requests for a compatible target.
+    Style,
+}
+
 /// The authored range of a Canvas recipe.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CanvasRecipeScope {
     /// Complete editable content and composition.
     #[default]
     Full,
+    /// The effective root appearance and actual child visual requests.
+    Style,
     /// The actual fillable grid and independent reservations.
     Layout,
 }
@@ -135,26 +149,27 @@ impl Recipe {
 
     /// Read and validate declarations under one cancellable operation.
     pub fn read_with_operation(path: impl AsRef<Path>, options: &OperationOptions) -> Result<Self> {
-        operation::run(options, || {
-            let path = path.as_ref();
-            let source = operation::external(|| std::fs::read_to_string(path))?;
-            operation::checkpoint()?;
-            let document = source
-                .parse::<DocumentMut>()
-                .map_err(|error| invalid(format!("recipe {}: {error}", path.display())))?;
-            let (bindings, warnings) = Self::inventory(&document)
-                .map_err(|error| error.with_prefix(&format!("recipe {}", path.display())))?;
-            let absolute = std::path::absolute(path)?;
-            let base = absolute
-                .parent()
-                .ok_or_else(|| invalid("recipe path has no directory"))?
-                .to_owned();
-            Ok(Self {
-                document,
-                base,
-                bindings,
-                warnings,
-            })
+        operation::run(options, || Self::read_document(path.as_ref()))
+    }
+
+    pub(crate) fn read_document(path: &Path) -> Result<Self> {
+        let source = operation::external(|| std::fs::read_to_string(path))?;
+        operation::checkpoint()?;
+        let document = source
+            .parse::<DocumentMut>()
+            .map_err(|error| invalid(format!("recipe {}: {error}", path.display())))?;
+        let (bindings, warnings) = Self::inventory(&document)
+            .map_err(|error| error.with_prefix(&format!("recipe {}", path.display())))?;
+        let absolute = std::path::absolute(path)?;
+        let base = absolute
+            .parent()
+            .ok_or_else(|| invalid("recipe path has no directory"))?
+            .to_owned();
+        Ok(Self {
+            document,
+            base,
+            bindings,
+            warnings,
         })
     }
 

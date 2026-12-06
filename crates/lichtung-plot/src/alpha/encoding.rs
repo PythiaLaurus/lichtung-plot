@@ -361,6 +361,23 @@ impl AlphaEncoding {
         }
     }
 
+    pub(crate) fn replace_mapped_values(mut self, incoming: AlphaValues) -> Result<Self> {
+        let (Binding::Observations(values)
+        | Binding::Single(values)
+        | Binding::Keyed(_, values)
+        | Binding::Bins(_, values)) = &mut self.binding
+        else {
+            return Err(Error::Data("opacity style requires a bound target".into()));
+        };
+        if values.len() != incoming.len() {
+            return Err(Error::Data(
+                "opacity style changed the original value domain".into(),
+            ));
+        }
+        *values = incoming;
+        Ok(self)
+    }
+
     /// Validate even absent optional components' binding kind/schema before fonts.
     /// Actual producers resolve every consumed unit through the returned value.
     pub(crate) fn prepare(

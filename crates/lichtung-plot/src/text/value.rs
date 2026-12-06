@@ -173,6 +173,19 @@ impl Text {
         layout: None,
     };
 
+    pub(crate) fn appearance_only(&self) -> Self {
+        Self {
+            source: None,
+            style: self.style.clone(),
+            layout: self.layout.clone(),
+        }
+    }
+
+    pub(crate) fn apply_appearance(&mut self, appearance: Self) {
+        self.style = appearance.style;
+        self.layout = appearance.layout;
+    }
+
     pub(crate) const fn is_provided(&self) -> bool {
         self.source.is_some()
     }

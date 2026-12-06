@@ -72,6 +72,18 @@ impl NumericUnit {
 pub struct NumericExplanation(Arc<Text>);
 
 impl NumericExplanation {
+    pub(crate) fn appearance_only(&self) -> Self {
+        Self(Arc::new(self.0.appearance_only()))
+    }
+
+    pub(crate) fn has_authored_content(&self) -> bool {
+        self.0.is_provided()
+    }
+
+    pub(crate) fn apply_appearance(&mut self, source: &Self) {
+        Arc::make_mut(&mut self.0).apply_appearance(source.0.as_ref().clone());
+    }
+
     pub(super) fn replace_callback(&self, current: Option<Text>, incoming: Text) -> Result<Text> {
         let mut slot = self.0.try_copy()?;
         if let Some(current) = current {

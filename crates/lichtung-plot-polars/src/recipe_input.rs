@@ -182,6 +182,44 @@ mod tests {
     use polars_core::prelude::df;
 
     #[test]
+    fn style_application_keeps_the_adapter_lookup_context() {
+        use crate::{recipe::PlotRecipeScope, Theme};
+        let january = df!("day"=>[0.,1.],"mean"=>[20.,21.]).unwrap();
+        let february = df!("day"=>[4.,5.],"mean"=>[24.,26.],"record"=>[101_u64,102]).unwrap();
+        let source = Line::from_data(&january, "day", "mean").unwrap();
+        let target = Line::from_data(&february, "day", "mean").unwrap();
+        let id = "record";
+        let style = source
+            .theme(Theme::nature())
+            .get_recipe_with_scope(PlotRecipeScope::Style)
+            .unwrap();
+        let updated = target
+            .default_theme(Theme::chi())
+            .apply_style(&style)
+            .unwrap()
+            .source_rows(id)
+            .unwrap();
+        assert_eq!(updated.get_theme(), Some(&Theme::nature()));
+        assert_eq!(updated.get_default_theme(), Some(&Theme::chi()));
+        assert_eq!(
+            updated
+                .data(DataRole::Y)
+                .unwrap()
+                .numeric()
+                .unwrap()
+                .iter()
+                .collect::<Vec<_>>(),
+            [Some(24.), Some(26.)]
+        );
+        let recipe = updated.get_recipe().unwrap();
+        assert_eq!(recipe.bindings().len(), 1);
+        assert!(recipe.bindings()[0]
+            .requirements()
+            .iter()
+            .any(|role| role.role() == "plot.source_rows"));
+    }
+
+    #[test]
     fn borrowed_polars_recipe_arguments_keep_named_selection() {
         let original = df!("day"=>[0.,2.],"mean"=>[20.,23.]).unwrap();
         let mut recipe = Line::from_data(&original, "day", "mean")

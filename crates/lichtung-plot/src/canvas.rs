@@ -47,6 +47,7 @@ mod plot_text;
 pub(crate) mod recipe;
 mod report;
 mod sizing;
+pub(crate) mod style;
 pub(crate) use sizing::HeightMeasurements;
 mod text_clear;
 pub(crate) mod text_panel;

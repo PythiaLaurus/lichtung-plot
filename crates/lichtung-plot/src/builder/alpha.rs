@@ -201,18 +201,25 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 
     pub(crate) fn with_alpha(mut self, target: AlphaTarget, encoding: AlphaEncoding) -> Self {
-        self.description.payload_mut().alpha.set(target, encoding);
+        self.description.replace_alpha(target, encoding);
+        self
+    }
+}
+
+impl PlotDescription {
+    pub(super) fn replace_alpha(&mut self, target: AlphaTarget, encoding: AlphaEncoding) {
+        self.payload_mut().alpha.set(target, encoding);
         let role = match target {
             AlphaTarget::Point => crate::data::DataRole::PointAlpha,
             AlphaTarget::Line => crate::data::DataRole::LineAlpha,
             AlphaTarget::Fill => crate::data::DataRole::FillAlpha,
         };
-        self.description.renew_role(role);
-        self.description
-            .renew_domain(crate::data::DomainSlot::Alpha(role));
-        self
+        self.renew_role(role);
+        self.renew_domain(crate::data::DomainSlot::Alpha(role));
     }
+}
 
+impl<K: crate::kind::Marker> Plot<K> {
     /// Inspect the authored point-fill encoding. An absent target has Theme
     /// as its default declaration and no bound values.
     #[must_use]

@@ -9,7 +9,7 @@ use lichtung_plot::{
     layout::{PanelContent, ReservedSlot},
     Canvas, Text,
 };
-use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
@@ -309,6 +309,45 @@ impl PyCanvasOwner {
                 canvas.recipe_with_scope_and_operation(path, scope, options)
             })?;
         crate::recipe::PyRecipe::extracted(slf.py(), declaration)
+    }
+
+    #[pyo3(signature=(source,*,cancel=None))]
+    fn apply_style(
+        slf: &Bound<'_, Self>,
+        source: &Bound<'_, PyAny>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<()> {
+        let source = crate::recipe::StyleArgument::parse(source)?;
+        let (expected, pins) = slf.try_borrow()?.snapshot(slf.py())?;
+        let snapshot = Arc::clone(&expected);
+        let prepared = callbacks::with_operation(
+            slf.py(),
+            pins,
+            None,
+            operation::options(cancel),
+            move |operation| {
+                snapshot
+                    .as_ref()
+                    .clone()
+                    .apply_style_with_operation(source.source(), operation)
+            },
+        )?;
+        let retired = {
+            let mut owner = slf.try_borrow_mut()?;
+            let current = native_snapshot(owner.native.as_ref())?;
+            if !Arc::ptr_eq(&current, &expected) {
+                return Err(PyRuntimeError::new_err(
+                    "Canvas changed during style preparation; the stale edit was not committed",
+                ));
+            }
+            (
+                owner.native.replace(Arc::new(prepared)),
+                std::mem::take(&mut owner.roots),
+                std::mem::take(&mut owner.slot_roots),
+            )
+        };
+        drop(retired);
+        Ok(())
     }
 
     fn copy(slf: &Bound<'_, Self>) -> PyResult<Self> {

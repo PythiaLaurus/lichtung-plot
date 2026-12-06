@@ -1,0 +1,574 @@
+use lichtung_plot::{
+    coordinates::{TickGeneration, TickSpace},
+    data::DataRole,
+    elements::{GuideSpec, PointLayer},
+    formatting::{
+        NumericExplanation, NumericNotation, NumericPrecision, NumericUnit, NumericUnitPlacement,
+    },
+    guides::{LegendPolicy, LegendPosition},
+    output::Format,
+    recipe::{CanvasRecipeScope, PlotRecipeScope},
+    scales::{AlphaEncoding, AlphaValues},
+    style::LinePattern,
+    text::TextAlignment,
+    Canvas, Color, NumericFormat, NumericValues, Plot, Text, Theme,
+};
+
+fn series(name: &str, values: [f64; 3]) -> NumericValues {
+    NumericValues::new(name, values)
+}
+
+fn title(text: &str, size: f64, color: Color) -> Text {
+    Text::new(text)
+        .style(
+            Theme::publication()
+                .typography()
+                .get_root()
+                .get_title()
+                .clone()
+                .font_size(size)
+                .unwrap()
+                .color(color)
+                .unwrap(),
+        )
+        .alignment(TextAlignment::Start)
+}
+
+fn format(digits: u8, unit: &str, explanation: &str) -> NumericFormat {
+    NumericFormat::new(
+        NumericNotation::Decimal,
+        NumericPrecision::Fractional(digits),
+    )
+    .unwrap()
+    .unit(Some(NumericUnit::new(unit, NumericUnitPlacement::PerLabel)))
+    .unwrap()
+    .explanation(NumericExplanation::text(explanation))
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "compare every authored visual override against the independently constructed February plot"
+)]
+fn style_application_keeps_target_values_prose_units_windows_and_layer_geometry() {
+    let january = Plot::line(series("day", [1., 2., 3.]), series("rain", [2., 4., 1.]))
+        .default_theme(Theme::nature())
+        .title(title("January rainfall", 16., Color::rgb(180, 30, 20)))
+        .x_tick_format(format(1, "mm", "January scale"))
+        .x_tick_generation(TickGeneration::exact_count(4, TickSpace::Data))
+        .line_alpha(0.5)
+        .unwrap()
+        .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
+        .guide(
+            GuideSpec::horizontal(2.5)
+                .color(Color::rgb(20, 30, 50))
+                .width(2.5)
+                .unwrap()
+                .pattern(LinePattern::Dashed),
+        )
+        .point_layer(
+            PointLayer::new(
+                NumericValues::new("extra_x", [2.]),
+                NumericValues::new("extra_y", [3.]),
+            )
+            .radius(7)
+            .unwrap()
+            .legend_label("January point"),
+        );
+    let february = Plot::line(series("day", [4., 5., 6.]), series("rain", [3., 6., 4.]))
+        .default_theme(Theme::chi())
+        .title(title("February rainfall", 12., Color::rgb(0, 0, 0)))
+        .x_limits(3., 7.)
+        .y_limits(0., 8.)
+        .size(1100, 650)
+        .x_tick_format(format(2, "day", "February scale"))
+        .guide(GuideSpec::horizontal(5.))
+        .point_layer(
+            PointLayer::new(
+                NumericValues::new("extra_x", [5.]),
+                NumericValues::new("extra_y", [4.]),
+            )
+            .legend_label("February point"),
+        );
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("paper.toml");
+    let style = january
+        .recipe_with_scope(&path, PlotRecipeScope::Style)
+        .unwrap();
+    assert!(style.bindings().is_empty());
+    style.check().unwrap();
+    assert!(style.build().is_err());
+    let document = std::fs::read_to_string(&path).unwrap();
+    for text in [
+        "January rainfall",
+        "January point",
+        "January scale",
+        "input",
+        "window",
+    ] {
+        assert!(!document.contains(text), "{text}");
+    }
+    let applied = february.clone().apply_style(&style).unwrap();
+    let from_path = february.clone().apply_style(&path).unwrap();
+    let projection = january.get_recipe().unwrap().style().unwrap();
+    let projected = february.clone().apply_style(&projection).unwrap();
+    assert_eq!(applied.get_theme(), Some(&Theme::nature()));
+    assert_eq!(applied.get_default_theme(), Some(&Theme::chi()));
+    let expected = Plot::line(series("day", [4., 5., 6.]), series("rain", [3., 6., 4.]))
+        .default_theme(Theme::chi())
+        .theme(Theme::nature())
+        .title(title("February rainfall", 16., Color::rgb(180, 30, 20)))
+        .x_limits(3., 7.)
+        .y_limits(0., 8.)
+        .size(1100, 650)
+        .x_tick_format(format(1, "day", "February scale"))
+        .x_tick_generation(TickGeneration::exact_count(4, TickSpace::Data))
+        .line_alpha(0.5)
+        .unwrap()
+        .legend(LegendPolicy::Visible(LegendPosition::OutsideRight))
+        .guide(
+            GuideSpec::horizontal(5.)
+                .color(Color::rgb(20, 30, 50))
+                .width(2.5)
+                .unwrap()
+                .pattern(LinePattern::Dashed),
+        )
+        .point_layer(
+            PointLayer::new(
+                NumericValues::new("extra_x", [5.]),
+                NumericValues::new("extra_y", [4.]),
+            )
+            .radius(7)
+            .unwrap()
+            .legend_label("February point"),
+        );
+    let output = Format::svg().preserve_text(true);
+    assert_eq!(
+        applied.encode(output.clone()).unwrap(),
+        expected.encode(output.clone()).unwrap()
+    );
+    assert_eq!(
+        applied.encode(output.clone()).unwrap(),
+        from_path.encode(output.clone()).unwrap()
+    );
+    assert_eq!(
+        projected.encode(output.clone()).unwrap(),
+        applied.encode(output).unwrap()
+    );
+    assert_eq!(
+        applied
+            .data(DataRole::X)
+            .unwrap()
+            .numeric()
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>(),
+        [Some(4.), Some(5.), Some(6.)]
+    );
+    assert!(february
+        .apply_style(&january.get_recipe().unwrap())
+        .is_err());
+}
+
+#[test]
+fn style_uses_the_target_opacity_values_and_rejects_unrelated_domains() {
+    let source = Plot::scatter(series("x", [1., 2., 3.]), series("y", [1., 3., 2.]))
+        .point_alpha(AlphaEncoding::observations(
+            AlphaValues::linear(series("confidence", [0., 5., 10.]), (0., 10.), (0.2, 1.)).unwrap(),
+        ))
+        .unwrap();
+    let target = Plot::scatter(series("x", [1., 2., 3.]), series("y", [2., 1., 4.]));
+    let style = source
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    assert!(target.clone().apply_style(&style).is_err());
+    let target = target
+        .point_alpha(AlphaEncoding::observations(
+            AlphaValues::linear(series("confidence", [2., 4., 8.]), (0., 10.), (0., 0.5)).unwrap(),
+        ))
+        .unwrap();
+    let applied = target.apply_style(&style).unwrap();
+    let expected =
+        AlphaValues::linear(series("confidence", [2., 4., 8.]), (0., 10.), (0.2, 1.)).unwrap();
+    assert_eq!(applied.get_point_alpha().values().unwrap(), &expected);
+}
+
+#[test]
+fn style_ignores_inactive_programs_and_rejects_effective_formatters() {
+    use lichtung_plot::coordinates::AxisTick;
+    let plot = Plot::line(series("x", [1., 2., 3.]), series("y", [2., 3., 4.]))
+        .x_tick_format(NumericFormat::default().value_function(|_| Ok("custom".into())));
+    assert!(plot.get_recipe_with_scope(PlotRecipeScope::Style).is_err());
+    let inactive = plot.x_ticks(vec![AxisTick::new(1., "one"), AxisTick::new(3., "three")]);
+    assert!(inactive
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .is_ok());
+}
+
+#[test]
+fn canvas_style_restores_child_inheritance_by_real_names_without_replacing_grid() {
+    let line = || Plot::line(series("x", [1., 2., 3.]), series("y", [2., 3., 4.]));
+    let source = Canvas::grid(1, 2)
+        .unwrap()
+        .default_theme(Theme::science())
+        .panel(
+            0,
+            0,
+            line().default_theme(Theme::chi()).title(title(
+                "January",
+                16.,
+                Color::rgb(180, 20, 20),
+            )),
+        )
+        .unwrap()
+        .name_panel(0, 0, "main")
+        .unwrap()
+        .panel(0, 1, line().theme(Theme::nature()))
+        .unwrap()
+        .name_panel(0, 1, "detail")
+        .unwrap();
+    let target = Canvas::grid(2, 1)
+        .unwrap()
+        .theme(Theme::chi())
+        .default_theme(Theme::publication())
+        .size(1000, 1200)
+        .panel(0, 0, line().theme(Theme::chi()).title("February detail"))
+        .unwrap()
+        .name_panel(0, 0, "detail")
+        .unwrap()
+        .panel(
+            1,
+            0,
+            line()
+                .theme(Theme::publication())
+                .title(title("February", 12., Color::rgb(0, 0, 0))),
+        )
+        .unwrap()
+        .name_panel(1, 0, "main")
+        .unwrap();
+    let recipe = source
+        .get_recipe_with_scope(CanvasRecipeScope::Style)
+        .unwrap();
+    let full = source.get_recipe().unwrap();
+    let selected = full.style_in("main").unwrap();
+    let standalone = line()
+        .default_theme(Theme::nature())
+        .apply_style(&selected)
+        .unwrap();
+    assert_eq!(standalone.get_theme(), Some(&Theme::science()));
+    assert_eq!(standalone.get_default_theme(), Some(&Theme::nature()));
+    let selected_alias = recipe.style_in((0, 0)).unwrap();
+    assert_eq!(
+        line().apply_style(&selected_alias).unwrap().get_theme(),
+        Some(&Theme::science())
+    );
+    let projected = target.clone().apply_style(&full.style().unwrap()).unwrap();
+    recipe.check().unwrap();
+    let applied = target.clone().apply_style(&recipe).unwrap();
+    assert_eq!(applied.slots(), target.slots());
+    assert_eq!(applied.get_theme(), Some(&Theme::science()));
+    assert_eq!(applied.get_default_theme(), Some(&Theme::publication()));
+    let expected = Canvas::grid(2, 1)
+        .unwrap()
+        .theme(Theme::science())
+        .default_theme(Theme::publication())
+        .size(1000, 1200)
+        .panel(0, 0, line().theme(Theme::nature()).title("February detail"))
+        .unwrap()
+        .name_panel(0, 0, "detail")
+        .unwrap()
+        .panel(
+            1,
+            0,
+            line().title(title("February", 16., Color::rgb(180, 20, 20))),
+        )
+        .unwrap()
+        .name_panel(1, 0, "main")
+        .unwrap();
+    assert_eq!(
+        applied.encode(Format::svg()).unwrap(),
+        expected.encode(Format::svg()).unwrap()
+    );
+    assert_eq!(
+        projected.encode(Format::svg()).unwrap(),
+        target
+            .clone()
+            .apply_style(&recipe)
+            .unwrap()
+            .encode(Format::svg())
+            .unwrap()
+    );
+    let layout = source
+        .get_recipe_with_scope(CanvasRecipeScope::Layout)
+        .unwrap();
+    assert!(target.apply_style(&layout).is_err());
+}
+
+#[test]
+fn style_preserves_the_explicit_color_domain_and_requires_compatible_literal_units() {
+    use lichtung_plot::{
+        scales::{ColorDomain, ContinuousColorScale},
+        CategoryValues,
+    };
+    let heatmap = |values| {
+        Plot::heatmap(
+            CategoryValues::new("x", ["a", "b", "a", "b"]).unwrap(),
+            CategoryValues::new("y", ["one", "one", "two", "two"]).unwrap(),
+            NumericValues::new("rain", values),
+        )
+        .size(850, 630)
+    };
+    let scale =
+        ContinuousColorScale::sequential(None, Some(ColorDomain::exact(0., 20.).unwrap())).unwrap();
+    let source = heatmap([2., 3., 4., 8.])
+        .continuous_color_scale(scale.clone())
+        .color_label_format(format(1, "mm", "January"));
+    let style = source
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    assert!(heatmap([8., 4., 15., 12.])
+        .color_label_format(format(2, "cm", "February"))
+        .apply_style(&style)
+        .is_err());
+    let target = heatmap([8., 4., 15., 12.]).color_label_format(format(2, "mm", "February"));
+    let applied = target.apply_style(&style).unwrap();
+    let expected = heatmap([8., 4., 15., 12.])
+        .continuous_color_scale(scale)
+        .color_label_format(format(1, "mm", "February"))
+        .theme(Theme::publication());
+    assert_eq!(
+        applied.encode(Format::svg()).unwrap(),
+        expected.encode(Format::svg()).unwrap()
+    );
+}
+
+#[test]
+fn omitted_waterfall_total_style_restores_the_native_default_policy() {
+    use lichtung_plot::CategoryValues;
+    let plot = |base, deltas| {
+        Plot::waterfall(
+            CategoryValues::new("step", ["A", "B", "C"]).unwrap(),
+            NumericValues::new("deltas", deltas),
+            base,
+        )
+        .size(850, 630)
+    };
+    let source = plot(1.2345, [2.1234, -1.05, 8.876]);
+    let target = plot(5.4567, [1.1234, -2.3456, 2.3456]);
+    let style = source
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let updated = target
+        .clone()
+        .total_format(NumericFormat::default())
+        .apply_style(&style)
+        .unwrap();
+    let output = Format::svg().preserve_text(true);
+    assert_eq!(
+        updated.encode(output.clone()).unwrap(),
+        target.encode(output.clone()).unwrap()
+    );
+    let explicit = source
+        .total_format(NumericFormat::default())
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let changed = target.clone().apply_style(&explicit).unwrap();
+    assert_ne!(
+        changed.encode(output.clone()).unwrap(),
+        target.encode(output).unwrap()
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "compare the complete fixed frame, text and borrowed native content with independent target declarations"
+)]
+fn canvas_style_preserves_actual_fixed_frames_and_borrowed_native_content() {
+    use lichtung_plot::{
+        composition::{ImageAsset, ObjectFit, ObjectPosition, PanelImage, Placement},
+        layout::{ReservedSlot, TextPanel},
+    };
+    let image=ImageAsset::from_svg_bytes(b"<svg xmlns='http://www.w3.org/2000/svg' width='24' height='12'><rect width='24' height='12' fill='red'/></svg>").unwrap();
+    let line = || Plot::line(series("x", [1., 2., 3.]), series("y", [2., 3., 4.])).size(700, 400);
+    let source = Canvas::grid(2, 2)
+        .unwrap()
+        .theme(Theme::science())
+        .panel(
+            0,
+            0,
+            PanelImage::from(&image)
+                .width(120.)
+                .fit(ObjectFit::Cover)
+                .position(ObjectPosition::bottom()),
+        )
+        .unwrap()
+        .panel(
+            1,
+            0,
+            TextPanel::new(
+                title("January", 16., Color::rgb(180, 20, 20)),
+                "January notes",
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .reserve(
+            0,
+            1,
+            ReservedSlot::at_least(300., 300.)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .panel_placement(
+            Placement::in_slot(line().theme(Theme::nature()), 0, 1)
+                .unwrap()
+                .fit(ObjectFit::Contain),
+        )
+        .unwrap();
+    let target = Canvas::grid(2, 2)
+        .unwrap()
+        .theme(Theme::chi())
+        .size(1200, 800)
+        .panel(
+            0,
+            0,
+            PanelImage::from(&image)
+                .width(180.)
+                .height(80.)
+                .fit(ObjectFit::Fill),
+        )
+        .unwrap()
+        .panel(1, 0, TextPanel::new("February", "February notes").unwrap())
+        .unwrap()
+        .reserve(
+            0,
+            1,
+            ReservedSlot::at_least(300., 300.)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .panel_placement(Placement::in_slot(line().theme(Theme::chi()), 0, 1).unwrap())
+        .unwrap();
+    let expected = Canvas::grid(2, 2)
+        .unwrap()
+        .theme(Theme::science())
+        .size(1200, 800)
+        .panel(
+            0,
+            0,
+            PanelImage::from(&image)
+                .width(180.)
+                .height(80.)
+                .fit(ObjectFit::Cover)
+                .position(ObjectPosition::bottom()),
+        )
+        .unwrap()
+        .panel(
+            1,
+            0,
+            TextPanel::new(
+                title("February", 16., Color::rgb(180, 20, 20)),
+                "February notes",
+            )
+            .unwrap(),
+        )
+        .unwrap()
+        .reserve(
+            0,
+            1,
+            ReservedSlot::at_least(300., 300.)
+                .unwrap()
+                .span(2, 1)
+                .unwrap(),
+        )
+        .unwrap()
+        .panel_placement(
+            Placement::in_slot(line().theme(Theme::nature()), 0, 1)
+                .unwrap()
+                .fit(ObjectFit::Contain),
+        )
+        .unwrap();
+    let native = source
+        .get_recipe_with_scope(CanvasRecipeScope::Style)
+        .unwrap();
+    let projected = source.get_recipe().unwrap().style().unwrap();
+    let output = Format::svg();
+    assert_eq!(
+        target
+            .clone()
+            .apply_style(&native)
+            .unwrap()
+            .encode(output.clone())
+            .unwrap(),
+        expected.encode(output.clone()).unwrap()
+    );
+    assert_eq!(
+        target
+            .apply_style(&projected)
+            .unwrap()
+            .encode(output.clone())
+            .unwrap(),
+        expected.encode(output).unwrap()
+    );
+}
+
+#[test]
+fn keyed_opacity_style_retains_target_selector_members_and_order() {
+    use lichtung_plot::CategoryValues;
+    let plot = |groups: [&str; 4]| {
+        Plot::line(
+            NumericValues::new("x", [0., 1., 0., 1.]),
+            NumericValues::new("y", [1., 2., 3., 4.]),
+        )
+        .group(CategoryValues::new("arm", groups).unwrap())
+    };
+    let source = plot(["a", "a", "b", "b"])
+        .line_alpha(
+            AlphaEncoding::keyed(
+                [CategoryValues::new("arm", ["a", "b"]).unwrap()],
+                AlphaValues::linear(
+                    NumericValues::new("confidence", [1., 3.]),
+                    (0., 10.),
+                    (0.2, 1.),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let target_keys = CategoryValues::new("arm", ["c", "a"]).unwrap();
+    let target = plot(["a", "a", "c", "c"])
+        .line_alpha(
+            AlphaEncoding::keyed(
+                [target_keys.clone()],
+                AlphaValues::linear(
+                    NumericValues::new("confidence", [8., 2.]),
+                    (0., 10.),
+                    (0., 0.6),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let recipe = source
+        .get_recipe_with_scope(PlotRecipeScope::Style)
+        .unwrap();
+    let updated = target.apply_style(&recipe).unwrap();
+    let (keys, alpha) = updated.get_line_alpha().get_keyed().unwrap();
+    assert_eq!(keys.columns()[0].values, target_keys.key_values());
+    assert_eq!(
+        alpha,
+        &AlphaValues::linear(
+            NumericValues::new("confidence", [8., 2.]),
+            (0., 10.),
+            (0.2, 1.)
+        )
+        .unwrap()
+    );
+}

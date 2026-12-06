@@ -6,6 +6,7 @@ mod fixed;
 mod ink;
 mod placement;
 pub(crate) mod recipe;
+pub(crate) mod style;
 pub(crate) use composite::{
     append_slot_placements, FrozenBase, FrozenComposition, FrozenPlacement,
 };

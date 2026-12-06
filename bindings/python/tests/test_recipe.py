@@ -688,3 +688,122 @@ def test_canvas_recipe_native_content_and_explicit_binding_owner_names(tmp_path)
     assert [binding.name for binding in built.get_recipe().bindings()] == ["model"]
     with pytest.raises(DataError):
         Recipe.read(path).build({"model": source})
+
+def test_style_transfers_actual_appearance_and_preserves_target_inputs(tmp_path):
+    import lichtung_plot as lp
+    import pandas as pd
+    from lichtung_plot.data import DataRole
+    from lichtung_plot.text import TextLayout
+
+    jan_data = pd.DataFrame({"day": [1., 2., 3.], "rain": [2., 4., 3.]})
+    feb_data = pd.DataFrame({"day": [4., 5., 6.], "rain": [3., 7., 4.]})
+    style = Theme.nature().typography.root.title.copy_with(
+        font_size=16., color=Color(180, 30, 20),
+    )
+    first = (lp.line(jan_data, x="day", y="rain")
+             .default_theme(Theme.nature())
+             .title(lp.Text("January rainfall", style=style, layout=TextLayout(alignment="start")))
+             .line_alpha(fixed=0.5))
+    black = style.copy_with(font_size=12., color=Color(0, 0, 0))
+    feb = (lp.line(feb_data, x="day", y="rain").default_theme(Theme.chi())
+           .title(lp.Text("February rainfall", style=black))
+           .x_limits(3., 7.).size(950, 630))
+    path = tmp_path / "paper.toml"
+    recipe = first.recipe(path, scope="style")
+    assert recipe.bindings() == []
+    recipe.check()
+    assert "January rainfall" not in path.read_text()
+    assert "default_theme" not in path.read_text()
+    with pytest.raises(DataError):
+        recipe.build()
+    expected = (lp.line(feb_data, x="day", y="rain")
+                .default_theme(Theme.chi()).theme(Theme.nature())
+                .title(lp.Text("February rainfall", style=style, layout=TextLayout(alignment="start")))
+                .line_alpha(fixed=0.5).x_limits(3., 7.).size(950, 630))
+    expected_svg = expected.render().encode("svg", preserve_text=True)
+    full_projection = first.get_recipe().style()
+    for source in (recipe, path, Recipe.read(path), full_projection):
+        target = feb.copy()
+        assert target.apply_style(source) is target
+        assert target.get_default_theme() == Theme.chi()
+        assert target.get_theme() == Theme.nature()
+        assert list(target.data(DataRole.Y)) == [3., 7., 4.]
+        assert target.render().encode("svg", preserve_text=True) == expected_svg
+
+    original = feb.render().encode("svg")
+    with pytest.raises(DataError):
+        feb.apply_style(lp.scatter(x=[1., 2.], y=[2., 1.]).get_recipe(scope="style"))
+    with pytest.raises(DataError):
+        feb.apply_style(first.get_recipe())
+    assert feb.render().encode("svg") == original
+    with pytest.raises(CancelledError):
+        cancel = CancelToken()
+        cancel.cancel()
+        feb.apply_style(recipe, cancel=cancel)
+    assert feb.render().encode("svg") == original
+
+
+def test_project_selected_canvas_style_without_adopting_observations(tmp_path):
+    import lichtung_plot as lp
+
+    path = tmp_path / "plate.toml"
+    path.write_text(
+        'recipe_version="0.3.0"\n[bindings.obs]\npath="missing.csv"\n'
+        '[canvas]\nrows=1\ncolumns=2\ndefault_theme.preset="nature"\n'
+        '[[canvas.panels]]\nname="left"\nrow=0\ncolumn=0\nplot.kind="line"\n'
+        'plot.default_theme.preset="science"\nplot.input.xy={binding="obs",x="day",y="rain"}\n'
+        '[[canvas.panels]]\nname="right"\nrow=0\ncolumn=1\nplot.kind="line"\n'
+        'plot.theme.preset="chi"\nplot.input.xy={binding="obs",x="day",y="rain"}\n'
+    )
+    full = Recipe.read(path)
+    target = lp.line(x=[1., 2., 3.], y=[3., 2., 4.]).default_theme(Theme.chi())
+    for owner in ("left", (0, 0)):
+        style = full.style(owner=owner)
+        assert style.bindings() == []
+        assert target.copy().apply_style(style).get_theme() == Theme.nature()
+    assert target.copy().apply_style(full.style(owner="right")).get_theme() == Theme.chi()
+    canvas = (lp.Canvas.grid(2, 1)
+              .panel(0, 0, target.copy().theme(Theme.science())).name_panel(0, 0, "right")
+              .panel(1, 0, target.copy().theme(Theme.publication())).name_panel(1, 0, "left")
+              .size(900, 1100))
+    style = full.style()
+    assert canvas.apply_style(style) is canvas
+    assert canvas.get_theme() == Theme.nature()
+    layout = canvas.get_recipe(scope="layout")
+    with pytest.raises(DataError):
+        canvas.apply_style(layout)
+    assert canvas.render().width == 900
+    assert canvas.get_recipe(scope="style").bindings() == []
+
+
+def test_style_application_releases_replaced_callback_roots_and_keeps_failed_edits_atomic():
+    import gc
+    import weakref
+    import lichtung_plot as lp
+
+    class Formatter:
+        def __call__(self, context):
+            return context.format_builtin()
+
+    callback = Formatter()
+    reference = weakref.ref(callback)
+    target = (lp.line(x=[1., 2., 3.], y=[3., 2., 4.]).size(900, 600)
+              .x_tick_format(lp.NumericFormat.value_function(callback)))
+    del callback
+    source = lp.line(x=[1., 2.], y=[2., 3.]).get_recipe(scope="style")
+    wrong = lp.scatter(x=[1., 2.], y=[2., 3.]).get_recipe(scope="style")
+    with pytest.raises(DataError):
+        target.get_recipe(scope="style")
+    with pytest.raises(DataError):
+        target.apply_style(wrong)
+    assert reference() is not None
+    target.render()
+    copied = target.copy()
+    target.apply_style(source)
+    gc.collect()
+    assert reference() is not None
+    copied.render()
+    del copied
+    gc.collect()
+    assert reference() is None
+    assert target.get_recipe().bindings()

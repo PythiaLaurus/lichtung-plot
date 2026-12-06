@@ -185,26 +185,30 @@ fn read_values(
         } else {
             resolver.row_positions()?
         };
-        match mapping {
-            AlphaMapping::Undeclared => AlphaValues::try_from(source),
-            AlphaMapping::Linear {
-                domain: [a, b],
-                range: [c, d],
-            } => AlphaValues::linear(source, (a, b), (c, d)),
-            AlphaMapping::Log10 {
-                domain: [a, b],
-                range: [c, d],
-            } => AlphaValues::log10(source, (a, b), (c, d)),
-            AlphaMapping::Threshold { boundaries, alphas } => {
-                AlphaValues::threshold(source, boundaries, alphas)
-            }
-            AlphaMapping::Continuous {
-                domain: [a, b],
-                evaluated,
-            } => AlphaValues::from_declared_continuous(&source, (a, b), &evaluated),
-            AlphaMapping::Categorical(_) => unreachable!("categorical mapping handled above"),
-        }
+        numeric_mapping(source, mapping)
     }))
+}
+
+fn numeric_mapping(source: crate::NumericValues, mapping: AlphaMapping) -> Result<AlphaValues> {
+    match mapping {
+        AlphaMapping::Undeclared => AlphaValues::try_from(source),
+        AlphaMapping::Linear {
+            domain: [a, b],
+            range: [c, d],
+        } => AlphaValues::linear(source, (a, b), (c, d)),
+        AlphaMapping::Log10 {
+            domain: [a, b],
+            range: [c, d],
+        } => AlphaValues::log10(source, (a, b), (c, d)),
+        AlphaMapping::Threshold { boundaries, alphas } => {
+            AlphaValues::threshold(source, boundaries, alphas)
+        }
+        AlphaMapping::Continuous {
+            domain: [a, b],
+            evaluated,
+        } => AlphaValues::from_declared_continuous(&source, (a, b), &evaluated),
+        AlphaMapping::Categorical(_) => Err(invalid("categorical alpha requires category values")),
+    }
 }
 
 fn read_keys(
@@ -436,4 +440,184 @@ pub(super) fn capture(
         }
         Ok(fields.into())
     })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum MappedKind {
+    Observations,
+    Single,
+    Keyed,
+    Bins,
+}
+crate::recipe::codec::choice!(MappedKind {
+    Observations=>"observations",Single=>"single",Keyed=>"keyed",Bins=>"bins"
+});
+
+pub(super) enum AlphaStyle {
+    Scalar(AlphaEncoding),
+    Mapped {
+        kind: MappedKind,
+        fields: Vec<RawKey>,
+        mapping: AlphaMapping,
+    },
+}
+
+fn mapped_shape(encoding: &AlphaEncoding) -> Option<(MappedKind, Vec<RawKey>)> {
+    let collect = |keys: &KeyColumns| {
+        keys.columns()
+            .iter()
+            .map(|column| column.key.clone())
+            .collect()
+    };
+    if encoding.get_observations().is_some() {
+        Some((MappedKind::Observations, Vec::new()))
+    } else if encoding.get_single().is_some() {
+        Some((MappedKind::Single, Vec::new()))
+    } else if let Some((keys, _)) = encoding.get_keyed() {
+        Some((MappedKind::Keyed, collect(keys)))
+    } else {
+        encoding
+            .get_bins()
+            .map(|(_, keys, _)| (MappedKind::Bins, collect(keys)))
+    }
+}
+
+impl AlphaStyle {
+    pub(super) fn capture(encoding: &AlphaEncoding) -> Result<Value> {
+        if let Some((kind, keys)) = mapped_shape(encoding) {
+            let mut fields = InlineTable::new();
+            fields.insert("kind", kind.encode());
+            if !keys.is_empty() {
+                let keys = keys
+                    .iter()
+                    .map(crate::recipe::capture::portable_key)
+                    .collect::<Result<toml_edit::Array>>()?;
+                fields.insert("fields", keys.into());
+            }
+            fields.insert(
+                "mapping",
+                encoding
+                    .values()
+                    .expect("bound opacity")
+                    .get_mapping()
+                    .encode(),
+            );
+            Ok(fields.into())
+        } else {
+            Ok(encoding
+                .get_fixed()
+                .map_or_else(|| "theme".into(), |value| value.encode()))
+        }
+    }
+
+    pub(super) fn read(item: Option<&Item>) -> Result<Self> {
+        let Some(item) = item else {
+            return Ok(Self::Scalar(AlphaEncoding::theme()));
+        };
+        if item.as_str() == Some("theme") {
+            return Ok(Self::Scalar(AlphaEncoding::theme()));
+        }
+        if item.as_integer().is_some() || item.as_float().is_some() {
+            return Ok(Self::Scalar(AlphaEncoding::fixed(f64::decode(
+                item, None,
+            )?)?));
+        }
+        let fields = table(item, &["kind", "fields", "mapping"])?;
+        let kind = field(fields, "kind", None)?;
+        let keys: Vec<RawKey> = field(fields, "fields", Some(Vec::new()))?;
+        let mapping: AlphaMapping = field(fields, "mapping", Some(AlphaMapping::Undeclared))?;
+        if (kind == MappedKind::Keyed && keys.is_empty())
+            || (matches!(kind, MappedKind::Observations | MappedKind::Single) && !keys.is_empty())
+        {
+            return Err(invalid("incompatible opacity style key roles"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for key in &keys {
+            crate::recipe::capture::portable_key(key)?;
+            if !seen.insert(key) {
+                return Err(invalid("duplicate opacity style key role"));
+            }
+        }
+        mapping.validate_declaration()?;
+        Ok(Self::Mapped {
+            kind,
+            fields: keys,
+            mapping,
+        })
+    }
+
+    pub(super) fn apply(self, target: &AlphaEncoding) -> Result<AlphaEncoding> {
+        match self {
+            Self::Scalar(style) => {
+                if target.values().is_some() {
+                    return Err(invalid(
+                        "scalar opacity style would replace a bound target domain",
+                    ));
+                }
+                Ok(style)
+            }
+            Self::Mapped {
+                kind,
+                fields,
+                mapping,
+            } => {
+                let Some((target_kind, target_fields)) = mapped_shape(target) else {
+                    return Err(invalid(
+                        "mapped opacity style requires a compatible bound target",
+                    ));
+                };
+                if kind != target_kind
+                    || fields.len() != target_fields.len()
+                    || fields.iter().any(|field| !target_fields.contains(field))
+                {
+                    return Err(invalid(
+                        "incompatible opacity style relationship or key roles",
+                    ));
+                }
+                let original = target.values().expect("validated target relationship");
+                let values = match mapping {
+                    AlphaMapping::Categorical(entries) => {
+                        let source = original
+                            .get_category_source()
+                            .and_then(crate::data::KeyValues::get_strings)
+                            .ok_or_else(|| {
+                                invalid("opacity style requires the target's categorical source")
+                            })?;
+                        AlphaValues::from_declared_categories(source, entries)?
+                    }
+                    mapping => {
+                        let source = original.get_numeric_source().ok_or_else(|| {
+                            invalid("opacity style requires the target's numeric source")
+                        })?;
+                        numeric_mapping(source.clone(), mapping)?
+                    }
+                };
+                target.clone().replace_mapped_values(values)
+            }
+        }
+    }
+}
+
+pub(super) fn project_style(item: &Item) -> Result<Value> {
+    use crate::recipe::style::copy_fields;
+    if let Some(fields) = item.as_table_like() {
+        let mut style = InlineTable::new();
+        copy_fields(fields, &mut style, &["kind", "mapping"])?;
+        if let Some(keys) = fields.get("keys") {
+            let keys = array_items(keys)?
+                .map(|item| {
+                    let key = item
+                        .get("field")
+                        .ok_or_else(|| invalid("missing opacity key field"))?;
+                    crate::recipe::capture::portable_key(&RawKey::decode(key, None)?)
+                })
+                .collect::<Result<toml_edit::Array>>()?;
+            style.insert("fields", keys.into());
+        }
+        Ok(style.into())
+    } else {
+        item.clone()
+            .into_value()
+            .map_err(|_| invalid("invalid opacity style"))
+    }
 }

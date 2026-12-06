@@ -13,7 +13,7 @@ use super::{
     keys,
     resolve::{Registry, Resolver},
     section, source, BindingArguments, BindingInfo, BindingSource, BindingSourceInput, Bindings,
-    Recipe, RecipeFigure, RecipeWarning, RECIPE_VERSION,
+    PlotRecipeScope, Recipe, RecipeFigure, RecipeWarning, RECIPE_VERSION,
 };
 
 impl Recipe {
@@ -49,6 +49,11 @@ impl Recipe {
     }
 
     fn build_inner(&self, bindings: &Bindings<'_>) -> Result<RecipeFigure> {
+        if self.has_style_root() {
+            return Err(invalid(
+                "a style recipe must be applied to an existing figure",
+            ));
+        }
         let registry = Registry::read(self.document.get("bindings"))?;
         registry.validate_in_memory(bindings)?;
         if let Some(plot) = self.document.get("plot") {
@@ -96,7 +101,13 @@ impl Recipe {
     ) -> Result<()> {
         operation::run(options, || {
             self.check_warnings()?;
-            bindings.with_bindings(|bindings| self.build_inner(bindings)?.check_science())
+            bindings.with_bindings(|bindings| {
+                if self.has_style_root() {
+                    Registry::read(self.document.get("bindings"))?.validate_in_memory(bindings)
+                } else {
+                    self.build_inner(bindings)?.check_science()
+                }
+            })
         })
     }
 
@@ -286,26 +297,7 @@ impl Recipe {
             ));
         }
         let registry = Registry::read(fields.get("bindings"))?;
-        let mut requirements = Vec::new();
-        if let Some(plot) = fields.get("plot") {
-            crate::builder::recipe::Blueprint::read(
-                plot,
-                "plot",
-                registry.default.as_deref(),
-                &mut requirements,
-            )?;
-        } else if let Some(canvas) = fields.get("canvas") {
-            crate::canvas::recipe::Blueprint::read(
-                canvas,
-                "canvas",
-                registry.default.as_deref(),
-                &mut requirements,
-            )?;
-        } else if !fields.contains_key("theme") {
-            return Err(invalid(
-                "recipe requires a native Plot, Canvas or independent theme",
-            ));
-        }
+        let requirements = figure_requirements(fields, &registry)?;
         let mut bindings: Vec<_> = registry
             .entries
             .into_iter()
@@ -361,9 +353,15 @@ impl Recipe {
         Ok((bindings, warnings))
     }
 
-    pub(crate) fn from_plot(description: &crate::builder::PlotDescription) -> Result<Self> {
+    pub(crate) fn from_plot(
+        description: &crate::builder::PlotDescription,
+        scope: PlotRecipeScope,
+    ) -> Result<Self> {
         let mut context = Capture::new();
-        let plot = description.capture_recipe(&mut context, "plot")?;
+        let plot = match scope {
+            PlotRecipeScope::Full => description.capture_recipe(&mut context, "plot")?,
+            PlotRecipeScope::Style => description.capture_style(true)?,
+        };
         Self::from_capture("plot", plot, context)
     }
 
@@ -373,7 +371,10 @@ impl Recipe {
         };
         let mut document = DocumentMut::new();
         document["recipe_version"] = toml_edit::value(RECIPE_VERSION);
-        document["bindings"] = Item::Table(context.bindings());
+        let declarations = context.bindings();
+        if !declarations.is_empty() {
+            document["bindings"] = Item::Table(declarations);
+        }
         document[root] = Item::Table(section(value));
         let (bindings, _) = Self::inventory(&document)?;
         let names = context.final_names();
@@ -413,6 +414,42 @@ impl Recipe {
             warnings: context.warnings,
         })
     }
+}
+
+fn figure_requirements(
+    fields: &dyn toml_edit::TableLike,
+    registry: &Registry,
+) -> Result<Vec<super::declaration::BindingRequirement>> {
+    let mut requirements = Vec::new();
+    if let Some(plot) = fields.get("plot") {
+        if super::style::is_style(plot) {
+            crate::builder::recipe::style::PlotStyle::read(plot, "plot", true)?;
+        } else {
+            crate::builder::recipe::Blueprint::read(
+                plot,
+                "plot",
+                registry.default.as_deref(),
+                &mut requirements,
+            )?;
+        }
+    } else if let Some(canvas) = fields.get("canvas") {
+        if super::style::is_style(canvas) {
+            crate::canvas::style::CanvasStyle::read(canvas, "canvas", true)?;
+        } else {
+            crate::canvas::recipe::Blueprint::read(
+                canvas,
+                "canvas",
+                registry.default.as_deref(),
+                &mut requirements,
+            )?;
+        }
+    } else if !fields.contains_key("theme") {
+        return Err(invalid(
+            "recipe requires a native Plot, Canvas or independent theme",
+        ));
+    }
+
+    Ok(requirements)
 }
 
 fn rebase_canvas_assets(item: &mut Item, base: &Path) -> Result<()> {
@@ -566,7 +603,21 @@ impl<K: crate::kind::Marker> crate::Plot<K> {
 
     /// Extract the declaration under one cancellable operation.
     pub fn get_recipe_with_operation(&self, options: &OperationOptions) -> Result<Recipe> {
-        operation::run(options, || Recipe::from_plot(self.description()))
+        self.get_recipe_with_scope_and_operation(PlotRecipeScope::Full, options)
+    }
+
+    /// Capture the requested full or visual declaration.
+    pub fn get_recipe_with_scope(&self, scope: PlotRecipeScope) -> Result<Recipe> {
+        self.get_recipe_with_scope_and_operation(scope, &OperationOptions::default())
+    }
+
+    /// Capture a selected declaration under one cancellable operation.
+    pub fn get_recipe_with_scope_and_operation(
+        &self,
+        scope: PlotRecipeScope,
+        options: &OperationOptions,
+    ) -> Result<Recipe> {
+        operation::run(options, || Recipe::from_plot(self.description(), scope))
     }
 
     /// Write the declaration and return that same independent Recipe.
@@ -580,8 +631,27 @@ impl<K: crate::kind::Marker> crate::Plot<K> {
         path: impl AsRef<Path>,
         options: &OperationOptions,
     ) -> Result<Recipe> {
+        self.recipe_with_scope_and_operation(path, PlotRecipeScope::Full, options)
+    }
+
+    /// Write the chosen declaration and return that same independent Recipe.
+    pub fn recipe_with_scope(
+        &self,
+        path: impl AsRef<Path>,
+        scope: PlotRecipeScope,
+    ) -> Result<Recipe> {
+        self.recipe_with_scope_and_operation(path, scope, &OperationOptions::default())
+    }
+
+    /// Extract and atomically write a selected declaration under one operation.
+    pub fn recipe_with_scope_and_operation(
+        &self,
+        path: impl AsRef<Path>,
+        scope: PlotRecipeScope,
+        options: &OperationOptions,
+    ) -> Result<Recipe> {
         operation::run(options, || {
-            let recipe = Recipe::from_plot(self.description())?;
+            let recipe = Recipe::from_plot(self.description(), scope)?;
             recipe.write_document(path.as_ref())?;
             Ok(recipe)
         })

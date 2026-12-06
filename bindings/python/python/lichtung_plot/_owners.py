@@ -234,12 +234,21 @@ class Plot(_Handle):
         instance._owner = owner
         return instance
 
-    def get_recipe(self, *, cancel: CancelToken | None = None) -> _native.Recipe:
-        return self._owner.get_recipe(cancel=cancel)
+    def get_recipe(self, *, scope: Literal["full", "style"] = "full",
+                   cancel: CancelToken | None = None) -> _native.Recipe:
+        """Extract the complete declaration or visual requests."""
+        return self._owner.get_recipe(scope=scope, cancel=cancel)
 
     def recipe(self, path: str | PathLike[str] | PathLike[bytes], *,
+               scope: Literal["full", "style"] = "full",
                cancel: CancelToken | None = None) -> _native.Recipe:
-        return self._owner.recipe(path, cancel=cancel)
+        return self._owner.recipe(path, scope=scope, cancel=cancel)
+
+    def apply_style(self: _P, source: _native.Recipe | str | PathLike[str] | PathLike[bytes], *,
+                    cancel: CancelToken | None = None) -> _P:
+        """Apply compatible visual requests while retaining this plot's data and text."""
+        self._owner.apply_style(source, cancel=cancel)
+        return self
 
     def copy(self: _P) -> _P:
         return type(self)._from_owner(self._owner.copy())
@@ -2490,16 +2499,22 @@ class Canvas:
     def grid(rows: int, columns: int) -> Canvas:
         return Canvas._from_owner(_native._CanvasOwner.grid(rows, columns))
 
-    def get_recipe(self, *, scope: Literal["full", "layout"] = "full",
+    def get_recipe(self, *, scope: Literal["full", "style", "layout"] = "full",
                    cancel: CancelToken | None = None) -> _native.Recipe:
-        """Extract this complete grid or a fillable layout."""
+        """Extract this complete grid, visual requests or a fillable layout."""
         return self._owner.get_recipe(scope=scope, cancel=cancel)
 
     def recipe(self, path: str | PathLike[str] | PathLike[bytes], *,
-               scope: Literal["full", "layout"] = "full",
+               scope: Literal["full", "style", "layout"] = "full",
                cancel: CancelToken | None = None) -> _native.Recipe:
         """Write a native declaration and return that same recipe."""
         return self._owner.recipe(path, scope=scope, cancel=cancel)
+
+    def apply_style(self, source: _native.Recipe | str | PathLike[str] | PathLike[bytes], *,
+                    cancel: CancelToken | None = None) -> Canvas:
+        """Apply visual requests to the corresponding populated content owners."""
+        self._owner.apply_style(source, cancel=cancel)
+        return self
 
     def copy(self) -> Canvas:
         return Canvas._from_owner(self._owner.copy())

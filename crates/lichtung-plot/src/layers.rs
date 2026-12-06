@@ -77,7 +77,7 @@ impl GuideStyle {
     }
 }
 
-fn validate_guide_width(width: f32) -> Result<(), Error> {
+pub(crate) fn validate_guide_width(width: f32) -> Result<(), Error> {
     if !width.is_finite() || width <= 0.0 {
         return Err(Error::Data(
             format!("guide width must be finite and strictly positive; got {width}").into(),
@@ -203,6 +203,17 @@ impl GuideSpec {
     /// The explicitly supplied pattern, if any.
     pub const fn get_pattern(&self) -> Option<LinePattern> {
         self.pattern
+    }
+
+    pub(crate) fn replace_visual(
+        &mut self,
+        color: Option<Color>,
+        width: Option<f32>,
+        pattern: Option<LinePattern>,
+    ) {
+        self.color = color;
+        self.width = width;
+        self.pattern = pattern;
     }
 
     pub(crate) fn line_style(&self, theme: &crate::Theme) -> crate::render::backend::LineStyle {
@@ -349,6 +360,11 @@ impl BarPointLayer {
         self.radius
     }
 
+    pub(crate) fn replace_visual(&mut self, color: Option<Color>, radius: Option<u32>) {
+        self.color = color;
+        self.radius = radius;
+    }
+
     pub(crate) fn point_style(&self, theme: &crate::Theme) -> crate::render::backend::PointStyle {
         let defaults = theme.marks.get_points().get_supplemental();
         let color = self.color.unwrap_or_else(|| {
@@ -490,6 +506,21 @@ impl PointLayer {
         self.legend_label.provided()
     }
 
+    pub(crate) fn replace_visual(
+        &mut self,
+        color: Option<Color>,
+        radius: Option<u32>,
+        alpha: Option<f64>,
+        legend: crate::Text,
+        layout: Option<crate::text::TextLayout>,
+    ) {
+        self.color = color;
+        self.radius = radius;
+        self.alpha = alpha;
+        self.legend_label.apply_appearance(legend);
+        self.label_layout = layout;
+    }
+
     pub(crate) fn point_style(
         &self,
         automatic_color: (u8, u8, u8),
@@ -516,7 +547,7 @@ impl PointLayer {
     }
 }
 
-fn validate_point_radius(role: &str, radius: u32) -> Result<(), Error> {
+pub(crate) fn validate_point_radius(role: &str, radius: u32) -> Result<(), Error> {
     if radius == 0 {
         return Err(Error::Data(
             format!("{role} radius must be greater than zero").into(),

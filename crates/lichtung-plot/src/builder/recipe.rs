@@ -28,6 +28,7 @@ mod admission;
 mod extras;
 mod opacity;
 mod significance;
+pub(crate) mod style;
 
 choice!(AxisScale {Linear=>"linear",Log10=>"log10"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
@@ -209,6 +210,7 @@ fn authored<T: Codec + PartialEq>(fields: &mut InlineTable, name: &str, value: &
 }
 
 const CONFIG_FIELDS: &[&str] = &[
+    "scope",
     "kind",
     "input",
     "binding",
@@ -302,6 +304,9 @@ impl Blueprint {
             requirements,
         )?;
         let fields = group.fields;
+        if field::<String>(fields, "scope", Some("full".to_owned()))? != "full" {
+            return Err(invalid("Plot construction requires full scope"));
+        }
         let binding = group.binding().map(str::to_owned);
         let kind = plot_kind(&field::<String>(fields, "kind", None)?)?;
         admission::validate_family(fields, kind, path)?;

@@ -419,6 +419,9 @@ impl Canvas {
         path: &str,
         scope: CanvasRecipeScope,
     ) -> Result<Value> {
+        if scope == CanvasRecipeScope::Style {
+            return self.capture_style(true);
+        }
         let layout = scope == CanvasRecipeScope::Layout;
         let mut fields = self.capture_recipe_configuration(context, path, layout)?;
         if layout {

@@ -211,10 +211,43 @@ pub(crate) fn canvas_scope(scope: &str) -> PyResult<lichtung_plot::recipe::Canva
     use lichtung_plot::recipe::CanvasRecipeScope;
     match scope {
         "full" => Ok(CanvasRecipeScope::Full),
+        "style" => Ok(CanvasRecipeScope::Style),
         "layout" => Ok(CanvasRecipeScope::Layout),
         _ => Err(crate::data_error(format!(
             "unknown Canvas recipe scope {scope:?}"
         ))),
+    }
+}
+
+pub(crate) fn plot_scope(scope: &str) -> PyResult<lichtung_plot::recipe::PlotRecipeScope> {
+    use lichtung_plot::recipe::PlotRecipeScope;
+    match scope {
+        "full" => Ok(PlotRecipeScope::Full),
+        "style" => Ok(PlotRecipeScope::Style),
+        _ => Err(crate::data_error(format!(
+            "unknown Plot recipe scope {scope:?}"
+        ))),
+    }
+}
+
+pub(crate) enum StyleArgument {
+    Recipe(Box<Recipe>),
+    Path(PathBuf),
+}
+
+impl StyleArgument {
+    pub(crate) fn parse(value: &Bound<'_, PyAny>) -> PyResult<Self> {
+        if let Ok(recipe) = value.extract::<PyRef<'_, PyRecipe>>() {
+            return Ok(Self::Recipe(Box::new(recipe.native.clone())));
+        }
+        value.extract::<PathBuf>().map(Self::Path)
+    }
+
+    pub(crate) fn source(&self) -> lichtung_plot::recipe::StyleSource<'_> {
+        match self {
+            Self::Recipe(recipe) => recipe.as_ref().into(),
+            Self::Path(path) => path.into(),
+        }
     }
 }
 
@@ -240,6 +273,32 @@ impl PyRecipe {
             .theme()
             .map(|native| PyTheme { native })
             .map_err(crate::native_error)
+    }
+
+    #[pyo3(signature=(*,owner=None,cancel=None))]
+    fn style(
+        slf: &Bound<'_, Self>,
+        owner: Option<&Bound<'_, PyAny>>,
+        cancel: Option<PyRef<'_, PyCancelToken>>,
+    ) -> PyResult<Self> {
+        let owner = owner
+            .map(crate::values::data::access::panel_selector)
+            .transpose()?;
+        let recipe = slf.try_borrow()?.native.clone();
+        let native = callbacks::with_operation(
+            slf.py(),
+            Vec::new(),
+            None,
+            operation::options(cancel),
+            move |options| {
+                if let Some(owner) = owner {
+                    recipe.style_in_with_operation(owner, options)
+                } else {
+                    recipe.style_with_operation(options)
+                }
+            },
+        )?;
+        Ok(Self { native })
     }
 
     #[pyo3(signature=(bindings=None,*,cancel=None))]

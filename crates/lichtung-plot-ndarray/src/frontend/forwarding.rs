@@ -628,4 +628,29 @@ impl<K: kind::Marker> PlotAdapter<'_, K> {
     pub fn recipe(&self, path: impl AsRef<Path>) -> crate::Result<crate::recipe::Recipe> {
         self.plot.recipe(path)
     }
+    /// Capture the selected full or visual native declaration.
+    pub fn get_recipe_with_scope(
+        &self,
+        scope: crate::recipe::PlotRecipeScope,
+    ) -> crate::Result<crate::recipe::Recipe> {
+        self.plot.get_recipe_with_scope(scope)
+    }
+
+    /// Write the selected native declaration and return that same Recipe.
+    pub fn recipe_with_scope(
+        &self,
+        path: impl AsRef<Path>,
+        scope: crate::recipe::PlotRecipeScope,
+    ) -> crate::Result<crate::recipe::Recipe> {
+        self.plot.recipe_with_scope(path, scope)
+    }
+
+    /// Apply visual requests to this native plot, preserving its source context.
+    pub fn apply_style<'a>(
+        mut self,
+        source: impl Into<crate::recipe::StyleSource<'a>>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.apply_style(source)?;
+        Ok(self)
+    }
 }

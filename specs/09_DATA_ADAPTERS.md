@@ -841,3 +841,43 @@ that footprint. Range groups retain their declared members and coordinate only
 actual filled scientific peers. A complete declaration can retain a partially
 filled template through explicit vacant slots; missing content in an ordinary
 full panel remains an error. No measured layout is serialized.
+
+### Style Scope
+
+`PlotRecipeScope::Style` and `CanvasRecipeScope::Style` extract native
+visual requests without source observations. The selected root records its
+effective complete Theme; descendant native owners retain their explicit
+theme requests and inheritance. The style document has no construction-default
+theme slots. A complete or already scoped declaration can also be projected
+with `Recipe::style`, including an independently declared named grid Plot
+selected with `style_in`. This projection requires neither the old files
+nor fonts.
+
+Applying a style to an existing owner retains its input snapshots, scientific
+windows, exact ticks, category membership and order, statistical policies,
+authored text, and local construction default. Local text appearance and
+layout, numeric presentation, guide paints, color maps and scale policies,
+and actual layer visual requests are restored together. Ordered layer slots,
+raw key roles and populated Canvas owners must have compatible targets.
+Named panels can move to other anchors without changing their style identity;
+the receiving grid's dimensions and footprints remain its own.
+Bound opacity styles use the receiving encoding's original values and
+selector relationship, with the declared mapping reapplied to that domain.
+A scalar style cannot take the place of a bound value source.
+
+Numeric presentation preserves the receiving literal unit and authored
+explanation. Explicit color domains and centers require a compatible literal
+unit reference; the style engine does not infer conversions from display
+text. An omitted numeric presentation restores the native omitted policy.
+If that policy cannot be represented while retaining an explicit unit or
+explanation of the target, applying it reports the incompatible request.
+Effective arbitrary formatting callbacks are not portable; generated tick
+and format instructions superseded by actual exact ticks are not needed
+for the visual projection.
+
+A style is applied by the same native configuration transaction from a
+borrowed Recipe or local file. Target role compatibility and scientific
+preparation are checked before installation. Failure cannot install partial
+visual edits, and a successful Python edit returns the original owner while
+retiring its replaced callback roots. Data adapter lookup context remains
+available for subsequent input edits.
