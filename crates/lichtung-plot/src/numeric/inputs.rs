@@ -10,7 +10,9 @@ use crate::orchestrator::registration::PlotRegistration;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NumericInputs {
     scale: crate::coordinates::AxisScale,
+    y_scale: crate::coordinates::AxisScale,
     axes: [Option<Arc<NumericFormat>>; 2],
+    minor_axes: [Option<Arc<NumericFormat>>; 2],
     color: Option<Arc<NumericFormat>>,
     cells: (bool, Option<Arc<NumericFormat>>),
     estimates: (bool, Option<Arc<NumericFormat>>),
@@ -32,9 +34,14 @@ impl NumericInputs {
         let source = registered.source;
         Self {
             scale: source.axis_scale_spec(),
+            y_scale: source.y_axis_spec().scale.clone(),
             axes: [
                 source.x_axis_spec().format.clone(),
                 source.y_axis_spec().format.clone(),
+            ],
+            minor_axes: [
+                source.x_axis_spec().minor_ticks.format.clone(),
+                source.y_axis_spec().minor_ticks.format.clone(),
             ],
             color: source.color_label_format_spec().cloned(),
             cells: (

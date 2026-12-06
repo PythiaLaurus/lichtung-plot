@@ -20,6 +20,29 @@ impl PlotDescription {
         self.validate_display_text()?;
         self.x_axis_spec().validate("x-axis")?;
         self.y_axis_spec().validate("y-axis")?;
+        self.x_axis_spec().scale.validate()?;
+        self.y_axis_spec().scale.validate()?;
+        let _ = crate::coordinates::scale::normalize_breaks(&self.x_axis_spec().breaks, "x-axis")?;
+        let _ = crate::coordinates::scale::normalize_breaks(&self.y_axis_spec().breaks, "y-axis")?;
+        if self.temporal_axis_kind(true).is_some() && self.x_axis_spec().scale.is_nonlinear() {
+            return Err(Error::Data(
+                "x-axis: nonlinear numeric AxisScale cannot be applied to a temporal axis".into(),
+            ));
+        }
+        if self.temporal_axis_kind(false).is_some() && self.y_axis_spec().scale.is_nonlinear() {
+            return Err(Error::Data(
+                "y-axis: nonlinear numeric AxisScale cannot be applied to a temporal axis".into(),
+            ));
+        }
+        if kind == PlotKind::Forest
+            && !matches!(
+                self.axis_scale_spec(),
+                crate::spec::AxisScale::Linear | crate::spec::AxisScale::Log10
+            )
+        {
+            // Other nonlinear scales project through Projection while Forest's log10 keeps exact exponent rules.
+            self.axis_scale_spec().validate()?;
+        }
         for (spec, logarithmic) in [
             (
                 self.x_axis_spec(),

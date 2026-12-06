@@ -374,6 +374,22 @@ use="second"
          NAMED + LINE
          + '[plot.axes.x.time_generation]\nkind = "calendar"\nunit = "fortnight"\n',
          False, False, False),
+        ("nonlinear-scale-breaks-minor-and-guides",
+         NAMED + '\n[plot]\nkind = "line"\ninput.xy = {binding="data", x="day", y="rain_mm"}\naspect = "equal"\n'
+         + '[plot.axes.x]\nscale = { kind = "symlog", linthresh = 1.0, linscale = 1.0, base = 10.0 }\n'
+         + 'reversed = true\nbreaks = [[1.2, 1.5]]\n'
+         + 'minor_ticks = { kind = "subdivisions", count = 2, show_labels = true }\n'
+         + '[[plot.guides]]\nline = { anchor = [1.0, 3.0], slope = 1.0, space = "data" }\n'
+         + '[[plot.guides]]\nx_band = [1.0, 2.0]\nalpha = 0.2\n',
+         True, True, True),
+        ("invalid-scale-kind",
+         NAMED + LINE
+         + '[plot.axes.x]\nscale = { kind = "cubic" }\n',
+         False, False, False),
+        ("guide-conflicting-facet-and-target",
+         NAMED + LINE
+         + '[[plot.guides]]\nhorizontal = 3.0\nfacet = "A"\ntarget = "all"\n',
+         True, False, False),
     ]
 
 

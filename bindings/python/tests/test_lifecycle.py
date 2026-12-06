@@ -179,7 +179,7 @@ def test_range_group_rejects_incompatible_members_at_preflight() -> None:
         (plot.copy().x_limits(0, 1), "explicit x limits"),
         (bar(category=["A", "B"], estimate=[1., 2.]), "categorical x axis"),
         (forest(term=["A"], estimate=[2.], lower=[1.], upper=[4.],
-                reference=1.).scale("log10"), "incompatible x-axis scale"),
+                reference=1.).x_scale("log10"), "incompatible x-axis scale"),
     ]:
         page = base.copy().panel(0, 1, incompatible)
         with pytest.raises(DataError, match=reason):

@@ -223,11 +223,18 @@ struct FrozenTick {
     label: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
 }
 
+type FrozenMinorTick = (
+    [Point2D; 2],
+    Option<(ResolvedTextPlan, PlannedTextPlacement)>,
+);
+
 #[derive(Debug, Clone)]
 struct FrozenAxisPlan {
     source: TickSource,
     eligible_labels: Vec<usize>,
     ticks: Vec<FrozenTick>,
+    minor_ticks: Vec<FrozenMinorTick>,
+    break_marks: Vec<[Point2D; 2]>,
     title: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     explanation: Option<(ResolvedTextPlan, PlannedTextPlacement)>,
     numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
@@ -254,6 +261,19 @@ impl AxisSystemPlan {
                 }
                 if let Some((plan, placement)) = &tick.label {
                     geometry.text(*placement, plan, None)?;
+                }
+            }
+            for (seg, label) in &axis.minor_ticks {
+                if let Some(style) = &axis.tick_style {
+                    geometry.line(seg, style, None)?;
+                }
+                if let Some((plan, placement)) = label {
+                    geometry.text(*placement, plan, None)?;
+                }
+            }
+            if let Some(style) = &axis.tick_style {
+                for mark in &axis.break_marks {
+                    geometry.line(mark, style, None)?;
                 }
             }
             if let Some((plan, placement)) = &axis.title {
@@ -291,6 +311,19 @@ impl AxisSystemPlan {
                 }
                 if let Some((plan, placement)) = &tick.label {
                     backend.draw_planned_text(*placement, plan)?;
+                }
+            }
+            for (seg, label) in &axis.minor_ticks {
+                if let Some(style) = &axis.tick_style {
+                    backend.draw_line(seg, style)?;
+                }
+                if let Some((plan, placement)) = label {
+                    backend.draw_planned_text(*placement, plan)?;
+                }
+            }
+            if let Some(style) = &axis.tick_style {
+                for mark in &axis.break_marks {
+                    backend.draw_line(mark, style)?;
                 }
             }
             if let Some((plan, placement)) = &axis.title {
@@ -1170,10 +1203,124 @@ impl Axis {
                 end_overhang = end_overhang.max(high - end);
             }
         }
+        let mut minor_ticks = Vec::new();
+        if !self.minor_ticks.is_empty() {
+            let (x0, x1, y0, y1) = projection.pixel_box();
+            let base_len = ticks.first().map_or(4.0, |t| {
+                (t.segment[1].x - t.segment[0].x).hypot(t.segment[1].y - t.segment[0].y)
+            });
+            let minor_len = (base_len * 0.6).max(2.0);
+            for minor in &self.minor_ticks {
+                let (px, py) = match side {
+                    AxisSide::Bottom => projection.project(minor.position, projection.y_range().0),
+                    AxisSide::Left => projection.project(projection.x_range().0, minor.position),
+                };
+                if !px.is_finite() || !py.is_finite() {
+                    continue;
+                }
+                let seg = match side {
+                    AxisSide::Bottom => {
+                        if px < x0 - 0.5 || px > x1 + 0.5 {
+                            continue;
+                        }
+                        [Point2D::new(px, y0), Point2D::new(px, y0 - minor_len)]
+                    }
+                    AxisSide::Left => {
+                        if py < y0 - 0.5 || py > y1 + 0.5 {
+                            continue;
+                        }
+                        [Point2D::new(x0, py), Point2D::new(x0 - minor_len, py)]
+                    }
+                };
+                let label = if !minor.label.is_empty() && self.tick_labels_visible {
+                    let mut minor_style = standard.tick_label.clone();
+                    minor_style.font_size = (minor_style.font_size * 0.8).max(6.0);
+                    let align = match side {
+                        AxisSide::Bottom => crate::text::TextAlignment::Center,
+                        AxisSide::Left => crate::text::TextAlignment::End,
+                    };
+                    let max_minor_width = match side {
+                        AxisSide::Bottom => (x1 - x0).max(200.0),
+                        AxisSide::Left => (y1 - y0).max(200.0),
+                    };
+                    if let Ok(plan) = fit::measured(fit::text(
+                        theme,
+                        &minor.label,
+                        &minor_style,
+                        max_minor_width,
+                        align.into(),
+                        "minor axis tick label",
+                        scope,
+                    )) {
+                        let placement = match side {
+                            AxisSide::Bottom => PlannedTextPlacement::middle(
+                                Point2D::new(px, y0 - minor_len - 2.0 - plan.height() / 2.0),
+                                TextAnchor::Middle,
+                                0.0,
+                            ),
+                            AxisSide::Left => PlannedTextPlacement::middle(
+                                Point2D::new(x0 - minor_len - 2.0, py),
+                                TextAnchor::End,
+                                0.0,
+                            ),
+                        };
+                        Some((plan, placement))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                minor_ticks.push((seg, label));
+            }
+        }
+        let mut break_marks = Vec::new();
+        {
+            let (x0, x1, y0, y1) = projection.pixel_box();
+            let half = 4.0;
+            match side {
+                AxisSide::Bottom => {
+                    let span = x1 - x0;
+                    for &(glo, ghi) in projection.x_gap_fractions() {
+                        let (a, b) = if projection.x_reversed() {
+                            (1.0 - ghi, 1.0 - glo)
+                        } else {
+                            (glo, ghi)
+                        };
+                        for frac in [a, b] {
+                            let gx = x0 + frac * span;
+                            break_marks.push([
+                                Point2D::new(gx - 2.0, y0 - half),
+                                Point2D::new(gx + 2.0, y0 + half),
+                            ]);
+                        }
+                    }
+                }
+                AxisSide::Left => {
+                    let span = y1 - y0;
+                    for &(glo, ghi) in projection.y_gap_fractions() {
+                        let (a, b) = if projection.y_reversed() {
+                            (1.0 - ghi, 1.0 - glo)
+                        } else {
+                            (glo, ghi)
+                        };
+                        for frac in [a, b] {
+                            let gy = y0 + frac * span;
+                            break_marks.push([
+                                Point2D::new(x0 - half, gy - 2.0),
+                                Point2D::new(x0 + half, gy + 2.0),
+                            ]);
+                        }
+                    }
+                }
+            }
+        }
         Ok(FrozenAxisPlan {
             source: self.source,
             eligible_labels,
             ticks,
+            minor_ticks,
+            break_marks,
             title,
             explanation,
             numeric: self.numeric.clone(),

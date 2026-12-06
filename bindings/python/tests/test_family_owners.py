@@ -98,7 +98,7 @@ def test_reference_guides_resolve_independent_theme_fields_and_exact_window(tmp_
 
     forest = lp.forest(
         term=["A", "B"], estimate=[2., 20.], lower=[1., 10.], upper=[3., 30.], reference=1.,
-    ).scale("log10").x_limits(1., 100.).size(800, 600).legend("hidden")
+    ).x_scale("log10").x_limits(1., 100.).size(800, 600).legend("hidden")
     with pytest.raises(lp.DataError, match="strictly positive"):
         forest.copy().guide_vertical(0.).preflight()
     forest.guide_vertical(10., color=lp.Color(87, 65, 43)).svg(path, preserve_text=True)

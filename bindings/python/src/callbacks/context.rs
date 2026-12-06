@@ -190,6 +190,11 @@ fn domain(value: &core::formatting::NumericDomain<'_>) -> core::Result<OwnedDoma
         scale: match value.scale() {
             core::coordinates::AxisScale::Linear => "linear",
             core::coordinates::AxisScale::Log10 => "log10",
+            core::coordinates::AxisScale::Log { .. } => "log",
+            core::coordinates::AxisScale::SymLog { .. } => "symlog",
+            core::coordinates::AxisScale::Asinh { .. } => "asinh",
+            core::coordinates::AxisScale::Logit => "logit",
+            core::coordinates::AxisScale::Function(_) => "function",
             _ => return Err(unsupported_view("axis scale")),
         },
         origin: match value.origin() {

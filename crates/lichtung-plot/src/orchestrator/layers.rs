@@ -1,12 +1,13 @@
-//! Validation and rendering for supplemental numeric geometry.
-
-use crate::Error;
+//! Validation and rendering for supplemental numeric geometry, infinite reference lines and shaded bands.
 
 use crate::builder::PlotDescription;
-use crate::elements::{GuideGeometry, GuideSpec};
-use crate::layout::AxisTick;
-use crate::render::backend::{with_clip, Backend, Point2D};
-use crate::spec::{AxisScale, PlotKind, PlotRenderResult};
+use crate::coordinates::scale::split_segment_by_breaks;
+use crate::coordinates::AxisScale;
+use crate::elements::{GuideGeometry, GuideSpec, InfiniteLineSpec, LineSpace};
+use crate::layout::{AxisTick, FacetCell, Projection};
+use crate::render::backend::{with_clip, Backend, FillStyle, LineStyle, Point2D};
+use crate::spec::{PlotKind, PlotRenderResult};
+use crate::{Color, Error};
 use num_bigint::BigInt;
 
 impl PlotDescription {
@@ -15,15 +16,19 @@ impl PlotDescription {
             .map(|ticks| projected_x_ticks(self, ticks))
             .transpose()
     }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates supplemental ticks, point layers, and all six guide geometry kinds together"
+    )]
     pub(crate) fn validate_supplemental_configuration(&self, kind: PlotKind) -> Result<(), Error> {
-        let configured = self.explicit_x_ticks().is_some()
+        let non_guide_configured = self.explicit_x_ticks().is_some()
             || self.explicit_y_ticks().is_some()
-            || !self.guides().is_empty()
             || !self.point_layers().is_empty()
             || !self.bar_point_layers().is_empty();
-        if configured && self.has_facets() {
+        if non_guide_configured && self.has_facets() {
             return Err(Error::Data(
-                "explicit numeric ticks, guides, and point layers are not supported with faceting in this focused phase"
+                "explicit numeric ticks and point layers are not supported with faceting in this focused phase"
                     .into(),
             ));
         }
@@ -39,23 +44,71 @@ impl PlotDescription {
                 format!("{kind:?}: explicit numeric y ticks require a numeric y axis").into(),
             ));
         }
-        for guide in self.guides() {
+        let x_scale = self.x_axis_spec().scale.clone();
+        let y_scale = self.y_axis_spec().scale.clone();
+        let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
+        for (index, guide) in self.guides().iter().enumerate() {
             match guide.geometry() {
-                GuideGeometry::Horizontal { .. } if !numeric_y => {
+                GuideGeometry::Horizontal { .. } | GuideGeometry::YBand { .. } if !numeric_y => {
                     return Err(Error::Data(
-                        format!("{kind:?}: a horizontal guide requires a numeric y axis").into(),
-                    ));
-                }
-                GuideGeometry::Vertical { .. } if !numeric_x => {
-                    return Err(Error::Data(
-                        format!("{kind:?}: a vertical guide requires a numeric x axis").into(),
-                    ));
-                }
-                GuideGeometry::Segment { .. } if !numeric_x || !numeric_y => {
-                    return Err(Error::Data(
-                        format!("{kind:?}: a finite segment guide requires numeric x and y axes")
+                        format!("{kind:?}: a horizontal guide or y-band requires a numeric y axis")
                             .into(),
                     ));
+                }
+                GuideGeometry::Vertical { .. } | GuideGeometry::XBand { .. } if !numeric_x => {
+                    return Err(Error::Data(
+                        format!("{kind:?}: a vertical guide or x-band requires a numeric x axis")
+                            .into(),
+                    ));
+                }
+                GuideGeometry::Segment { .. } | GuideGeometry::Infinite { .. }
+                    if !numeric_x || !numeric_y =>
+                {
+                    return Err(Error::Data(
+                        format!(
+                            "{kind:?}: a segment or infinite guide requires numeric x and y axes"
+                        )
+                        .into(),
+                    ));
+                }
+                GuideGeometry::Infinite {
+                    anchor,
+                    definition,
+                    space,
+                } => {
+                    if !anchor.0.is_finite() || !anchor.1.is_finite() {
+                        return Err(Error::Data(
+                            format!("guide {index}: infinite line anchor must be finite").into(),
+                        ));
+                    }
+                    if matches!(definition, InfiniteLineSpec::Slope(_))
+                        && space.is_none()
+                        && nonlinear
+                    {
+                        return Err(Error::Data(
+                            format!(
+                                "guide {index}: bare slope on a nonlinear axis is ambiguous; specify space='data' or space='projected'"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let effective_space = space.unwrap_or(LineSpace::Projected);
+                    if effective_space == LineSpace::Projected {
+                        let _ = x_scale.forward(anchor.0).map_err(|e| {
+                            Error::Data(format!("guide {index} anchor x: {e}").into())
+                        })?;
+                        let _ = y_scale.forward(anchor.1).map_err(|e| {
+                            Error::Data(format!("guide {index} anchor y: {e}").into())
+                        })?;
+                        if let InfiniteLineSpec::Through(other) = definition {
+                            let _ = x_scale.forward(other.0).map_err(|e| {
+                                Error::Data(format!("guide {index} second point x: {e}").into())
+                            })?;
+                            let _ = y_scale.forward(other.1).map_err(|e| {
+                                Error::Data(format!("guide {index} second point y: {e}").into())
+                            })?;
+                        }
+                    }
                 }
                 _ => {}
             }
@@ -71,8 +124,8 @@ impl PlotDescription {
         {
             return Err(Error::Data(
                 format!(
-                "{kind:?}: bar point layers are supported only by ordinary Bar and HorizontalBar"
-            )
+                    "{kind:?}: bar point layers are supported only by ordinary Bar and HorizontalBar"
+                )
                 .into(),
             ));
         }
@@ -83,7 +136,27 @@ impl PlotDescription {
 #[derive(Debug)]
 pub(crate) struct GuideSnapshot {
     clip: crate::layout::PixelRect,
-    lines: Vec<([Point2D; 2], crate::render::backend::LineStyle)>,
+    bands: Vec<([Point2D; 4], FillStyle)>,
+    polylines: Vec<(Vec<Point2D>, LineStyle)>,
+}
+
+fn guide_matches_facet(guide: &GuideSpec, facet: Option<&FacetCell>) -> bool {
+    let Some(target) = guide.get_facet() else {
+        return true;
+    };
+    let Some(cell) = facet else {
+        return false;
+    };
+    if let Some(single) = cell.get_single() {
+        return single == target;
+    }
+    if let Some((r, c)) = cell.get_grid() {
+        return matches!(
+            target,
+            crate::data::RawKey::Tuple(parts) if parts.len() == 2 && &parts[0] == r && &parts[1] == c
+        );
+    }
+    false
 }
 
 impl GuideSnapshot {
@@ -92,15 +165,17 @@ impl GuideSnapshot {
         ranges: [(f64, f64); 2],
     ) -> Result<(), Error> {
         for (index, guide) in chart.guides().iter().enumerate() {
-            guide_endpoints(chart, guide, index, ranges[0], ranges[1])?;
+            validate_guide_source(chart, guide, index, ranges[0], ranges[1])?;
         }
         Ok(())
     }
+
     pub(crate) fn measure(
         chart: &PlotDescription,
         result: &PlotRenderResult,
         theme: &crate::Theme,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
+        facet: Option<&FacetCell>,
     ) -> Result<Self, Error> {
         let projection = &result.layout.projection;
         if chart.explicit_x_ticks().is_some() {
@@ -119,22 +194,44 @@ impl GuideSnapshot {
         }
         let clip = projection.panel_box();
         let canonical_clip = crate::render::backend::validate_clip_region(clip)?.panel();
-        let lines =
-            crate::data::source::collect_source(chart.guides().iter().enumerate().filter_map(
-                |(index, guide)| project_guide(chart, guide, index, projection, theme).transpose(),
-            ))?;
-        for (points, style) in &lines {
+        let mut bands = Vec::new();
+        let mut polylines = Vec::new();
+        for (index, guide) in chart.guides().iter().enumerate() {
+            if !guide_matches_facet(guide, facet) {
+                continue;
+            }
+            project_guide(
+                chart,
+                guide,
+                index,
+                projection,
+                theme,
+                &mut bands,
+                &mut polylines,
+            )?;
+        }
+        for (quad, style) in &bands {
+            geometry.polygon(quad, style, Some(canonical_clip))?;
+        }
+        for (points, style) in &polylines {
             geometry.line(points, style, Some(canonical_clip))?;
         }
-        Ok(Self { clip, lines })
+        Ok(Self {
+            clip,
+            bands,
+            polylines,
+        })
     }
 
     pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<(), Error> {
-        if self.lines.is_empty() {
+        if self.bands.is_empty() && self.polylines.is_empty() {
             return Ok(());
         }
         with_clip(backend, self.clip, |backend| {
-            for (points, style) in &self.lines {
+            for (quad, style) in &self.bands {
+                backend.draw_polygon(quad, style)?;
+            }
+            for (points, style) in &self.polylines {
                 backend.draw_line(points, style)?;
             }
             Ok(())
@@ -143,106 +240,518 @@ impl GuideSnapshot {
 }
 
 fn projected_x_ticks(chart: &PlotDescription, ticks: &[AxisTick]) -> Result<Vec<f64>, Error> {
-    crate::data::source::collect_source(ticks
-        .iter()
-        .enumerate()
-        .map(|(index, tick)| {
-            let position = if chart.axis_scale_spec() == AxisScale::Linear {
-                tick.position
-            } else {
-                if tick.position <= 0.0 {
-                return Err(Error::Data(format!(
-                    "x-axis explicit tick {index} position must be strictly positive on a logarithmic scale; got {}",
-                    tick.position
-                ).into()));
-                }
-                crate::numeric::log10(tick.position)?
-            };
-            Ok(position)
-        }))
+    let forest_log10 =
+        chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10;
+    crate::data::source::collect_source(ticks.iter().enumerate().map(|(index, tick)| {
+        let position = if forest_log10 {
+            if tick.position <= 0.0 {
+                return Err(Error::Data(
+                    format!(
+                        "x-axis explicit tick {index} position must be strictly positive on a logarithmic scale; got {}",
+                        tick.position
+                    )
+                    .into(),
+                ));
+            }
+            crate::numeric::log10(tick.position)?
+        } else {
+            let _ = chart.x_axis_spec().scale.forward(tick.position).map_err(|e| {
+                Error::Data(format!("x-axis explicit tick {index}: {e}").into())
+            })?;
+            tick.position
+        };
+        Ok(position)
+    }))
 }
 
 type Segment = [(f64, f64); 2];
 
+fn forest_x_transform(chart: &PlotDescription, x: f64, index: usize) -> Result<f64, Error> {
+    if !x.is_finite() {
+        return Err(Error::Data(
+            format!("guide {index} requires finite x coordinates").into(),
+        ));
+    }
+    if chart.kind() == PlotKind::Forest && chart.axis_scale_spec() == AxisScale::Log10 {
+        if x <= 0.0 {
+            return Err(Error::Data(
+                format!(
+                    "guide {index} x coordinate must be strictly positive on a logarithmic scale"
+                )
+                .into(),
+            ));
+        }
+        crate::numeric::log10(x)
+    } else {
+        let _ = chart
+            .x_axis_spec()
+            .scale
+            .forward(x)
+            .map_err(|e| Error::Data(format!("guide {index} x coordinate: {e}").into()))?;
+        Ok(x)
+    }
+}
+
+fn validate_guide_source(
+    chart: &PlotDescription,
+    guide: &GuideSpec,
+    index: usize,
+    _x_range: (f64, f64),
+    _y_range: (f64, f64),
+) -> Result<(), Error> {
+    let y_scale = &chart.y_axis_spec().scale;
+    match *guide.geometry() {
+        GuideGeometry::Horizontal { y } => {
+            if !y.is_finite() {
+                return Err(Error::Data(
+                    format!("guide {index} requires finite y coordinate").into(),
+                ));
+            }
+            let _ = y_scale
+                .forward(y)
+                .map_err(|e| Error::Data(format!("guide {index} y coordinate: {e}").into()))?;
+        }
+        GuideGeometry::Vertical { x } => {
+            let _ = forest_x_transform(chart, x, index)?;
+        }
+        GuideGeometry::Segment { start, end } => {
+            let x0 = forest_x_transform(chart, start.0, index)?;
+            let x1 = forest_x_transform(chart, end.0, index)?;
+            if !start.1.is_finite() || !end.1.is_finite() {
+                return Err(Error::Data(
+                    format!("guide {index} endpoints must contain finite coordinates").into(),
+                ));
+            }
+            let _ = y_scale
+                .forward(start.1)
+                .map_err(|e| Error::Data(format!("guide {index} y coordinate: {e}").into()))?;
+            let _ = y_scale
+                .forward(end.1)
+                .map_err(|e| Error::Data(format!("guide {index} y coordinate: {e}").into()))?;
+            if same_coordinate(x0, x1) && same_coordinate(start.1, end.1) {
+                return Err(Error::Data(
+                    format!("guide {index} endpoints must be distinct").into(),
+                ));
+            }
+        }
+        GuideGeometry::XBand { lower, upper } => {
+            let a = forest_x_transform(chart, lower, index)?;
+            let b = forest_x_transform(chart, upper, index)?;
+            if a >= b {
+                return Err(Error::Data(
+                    format!("guide {index} x_band requires lower < upper").into(),
+                ));
+            }
+        }
+        GuideGeometry::YBand { lower, upper } => {
+            if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+                return Err(Error::Data(
+                    format!("guide {index} y_band requires finite lower < upper").into(),
+                ));
+            }
+            let _ = y_scale.forward(lower)?;
+            let _ = y_scale.forward(upper)?;
+        }
+        GuideGeometry::Infinite {
+            anchor,
+            definition,
+            space,
+        } => {
+            let x_scale = &chart.x_axis_spec().scale;
+            let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
+            if matches!(definition, InfiniteLineSpec::Slope(_)) && space.is_none() && nonlinear {
+                return Err(Error::Data(
+                    format!(
+                        "guide {index}: bare slope on a nonlinear axis is ambiguous; specify space='data' or space='projected'"
+                    )
+                    .into(),
+                ));
+            }
+            if !anchor.0.is_finite() || !anchor.1.is_finite() {
+                return Err(Error::Data(
+                    format!("guide {index} anchor must be finite").into(),
+                ));
+            }
+            if space.unwrap_or(LineSpace::Projected) == LineSpace::Projected {
+                let _ = forest_x_transform(chart, anchor.0, index)?;
+                let _ = y_scale
+                    .forward(anchor.1)
+                    .map_err(|e| Error::Data(format!("guide {index} anchor y: {e}").into()))?;
+                if let InfiniteLineSpec::Through(other) = definition {
+                    let _ = forest_x_transform(chart, other.0, index)?;
+                    let _ = y_scale.forward(other.1).map_err(|e| {
+                        Error::Data(format!("guide {index} second point y: {e}").into())
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolved_line_style(guide: &GuideSpec, theme: &crate::Theme) -> LineStyle {
+    let mut style = guide.line_style(theme);
+    if let Some(alpha) = guide.get_alpha() {
+        let base = style.color;
+        if let Ok(updated) = Color::rgba(
+            base.red(),
+            base.green(),
+            base.blue(),
+            base.get_alpha() * alpha,
+        ) {
+            style.color = updated;
+        }
+    }
+    style
+}
+
+fn resolved_band_style(guide: &GuideSpec, theme: &crate::Theme) -> FillStyle {
+    let base = guide
+        .get_fill()
+        .or_else(|| guide.get_color())
+        .unwrap_or_else(|| {
+            theme
+                .marks
+                .get_strokes()
+                .get_references()
+                .get_estimate_reference()
+                .get_color()
+        });
+    let alpha = guide.get_alpha().unwrap_or(0.15);
+    let fill = Color::rgba(
+        base.red(),
+        base.green(),
+        base.blue(),
+        (base.get_alpha() * alpha).clamp(0.0, 1.0),
+    )
+    .unwrap_or(base);
+    let stroke = guide.get_color().unwrap_or(fill);
+    let stroke_width = guide.get_width().unwrap_or(0.0);
+    FillStyle::new(fill, stroke, stroke_width)
+}
+
+fn subdivide_data_segment(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    projection: &Projection,
+    depth: u8,
+    out: &mut Vec<Point2D>,
+) {
+    let q0 = projection.project(p0.0, p0.1);
+    let q1 = projection.project(p1.0, p1.1);
+    if depth >= 9 {
+        if q1.0.is_finite() && q1.1.is_finite() {
+            out.push(Point2D::new(q1.0, q1.1));
+        }
+        return;
+    }
+    let mid = (0.5 * (p0.0 + p1.0), 0.5 * (p0.1 + p1.1));
+    let qm = projection.project(mid.0, mid.1);
+    if !qm.0.is_finite() || !qm.1.is_finite() {
+        return;
+    }
+    let lin_m = (0.5 * (q0.0 + q1.0), 0.5 * (q0.1 + q1.1));
+    let err = (qm.0 - lin_m.0).hypot(qm.1 - lin_m.1);
+    if err <= 0.2 {
+        out.push(Point2D::new(q1.0, q1.1));
+    } else {
+        subdivide_data_segment(p0, mid, projection, depth + 1, out);
+        subdivide_data_segment(mid, p1, projection, depth + 1, out);
+    }
+}
+
+fn emit_data_segment(
+    seg: Segment,
+    projection: &Projection,
+    style: &LineStyle,
+    nonlinear: bool,
+    polylines: &mut Vec<(Vec<Point2D>, LineStyle)>,
+) {
+    for piece in
+        split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())
+    {
+        let start = projection.project(piece[0].0, piece[0].1);
+        let end = projection.project(piece[1].0, piece[1].1);
+        if !start.0.is_finite() || !start.1.is_finite() || !end.0.is_finite() || !end.1.is_finite()
+        {
+            continue;
+        }
+        if same_coordinate(start.0, end.0) && same_coordinate(start.1, end.1) {
+            continue;
+        }
+        if nonlinear {
+            let mut pts = Vec::with_capacity(17);
+            pts.push(Point2D::new(start.0, start.1));
+            subdivide_data_segment(piece[0], piece[1], projection, 0, &mut pts);
+            if pts.len() >= 2 {
+                polylines.push((pts, style.clone()));
+            }
+        } else {
+            polylines.push((
+                vec![Point2D::new(start.0, start.1), Point2D::new(end.0, end.1)],
+                style.clone(),
+            ));
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single projection dispatch across horizontal, vertical, finite segment, infinite line and band guides"
+)]
 fn project_guide(
     chart: &PlotDescription,
     guide: &GuideSpec,
     index: usize,
-    projection: &crate::layout::Projection,
+    projection: &Projection,
     theme: &crate::Theme,
-) -> Result<Option<([Point2D; 2], crate::render::backend::LineStyle)>, Error> {
+    bands: &mut Vec<([Point2D; 4], FillStyle)>,
+    polylines: &mut Vec<(Vec<Point2D>, LineStyle)>,
+) -> Result<(), Error> {
     let x_range = projection.x_range();
     let y_range = projection.y_range();
-    let endpoints = guide_endpoints(chart, guide, index, x_range, y_range)?;
-    let Some(clipped) = clip_segment(endpoints, [x_range, y_range])? else {
-        return Ok(None);
-    };
-    let points = clipped.map(|(x, y)| {
-        let point = projection.project(x, y);
-        Point2D::new(point.0, point.1)
-    });
-    if same_coordinate(points[0].x, points[1].x) && same_coordinate(points[0].y, points[1].y) {
-        return Err(Error::Render(
-            format!("guide {index}: nonzero clipped segment collapses at 1/1024 CSS-pixel coordinate precision").into(),
-        ));
-    }
-    Ok(Some((points, guide.line_style(theme))))
-}
+    let x_scale = projection.x_scale();
+    let y_scale = projection.y_scale();
+    let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
+    let style = resolved_line_style(guide, theme);
 
-fn guide_endpoints(
-    chart: &PlotDescription,
-    guide: &GuideSpec,
-    index: usize,
-    x_range: (f64, f64),
-    y_range: (f64, f64),
-) -> Result<Segment, Error> {
-    let transform_x = |x: f64| {
-        if !x.is_finite() {
-            return Err(Error::Data(
-                format!("guide {index} requires finite x coordinates").into(),
-            ));
+    match *guide.geometry() {
+        GuideGeometry::Horizontal { y } => {
+            if y < y_range.0
+                || y > y_range.1
+                || projection.y_breaks().iter().any(|b| b.contains_open(y))
+            {
+                return Ok(());
+            }
+            emit_data_segment(
+                [(x_range.0, y), (x_range.1, y)],
+                projection,
+                &style,
+                false,
+                polylines,
+            );
         }
-        if chart.axis_scale_spec() == AxisScale::Log10 {
-            if x <= 0.0 {
+        GuideGeometry::Vertical { x } => {
+            let x = forest_x_transform(chart, x, index)?;
+            if x < x_range.0
+                || x > x_range.1
+                || projection.x_breaks().iter().any(|b| b.contains_open(x))
+            {
+                return Ok(());
+            }
+            emit_data_segment(
+                [(x, y_range.0), (x, y_range.1)],
+                projection,
+                &style,
+                false,
+                polylines,
+            );
+        }
+        GuideGeometry::Segment { start, end } => {
+            let s0 = (forest_x_transform(chart, start.0, index)?, start.1);
+            let s1 = (forest_x_transform(chart, end.0, index)?, end.1);
+            if same_coordinate(s0.0, s1.0) && same_coordinate(s0.1, s1.1) {
                 return Err(Error::Data(
+                    format!("guide {index} endpoints must be distinct").into(),
+                ));
+            }
+            let Some(clipped) = clip_segment([s0, s1], [x_range, y_range])? else {
+                return Ok(());
+            };
+            let prev_len = polylines.len();
+            emit_data_segment(clipped, projection, &style, nonlinear, polylines);
+            if polylines.len() == prev_len
+                && projection.x_breaks().is_empty()
+                && projection.y_breaks().is_empty()
+            {
+                return Err(Error::Render(
                     format!(
-                    "guide {index} x coordinate must be strictly positive on a logarithmic scale"
-                )
+                        "guide {index}: nonzero clipped segment collapses at 1/1024 CSS-pixel coordinate precision"
+                    )
                     .into(),
                 ));
             }
-            crate::numeric::log10(x)
-        } else {
-            Ok(x)
         }
-    };
-    let endpoints = match *guide.geometry() {
-        GuideGeometry::Horizontal { y } => [(x_range.0, y), (x_range.1, y)],
-        GuideGeometry::Vertical { x } => {
-            let x = transform_x(x)?;
-            [(x, y_range.0), (x, y_range.1)]
+        GuideGeometry::XBand { lower, upper } => {
+            let lo = forest_x_transform(chart, lower, index)?.max(x_range.0);
+            let hi = forest_x_transform(chart, upper, index)?.min(x_range.1);
+            if lo >= hi {
+                return Ok(());
+            }
+            let fill_style = resolved_band_style(guide, theme);
+            let y_mid = 0.5 * (y_range.0 + y_range.1);
+            for piece in
+                split_segment_by_breaks((lo, y_mid), (hi, y_mid), projection.x_breaks(), &[])
+            {
+                let x_lo = piece[0].0;
+                let x_hi = piece[1].0;
+                let p00 = projection.project(x_lo, y_range.0);
+                let p11 = projection.project(x_hi, y_range.1);
+                if p00.0.is_finite() && p11.0.is_finite() && p00.1.is_finite() && p11.1.is_finite()
+                {
+                    let (left, right) = if p00.0 <= p11.0 {
+                        (p00.0, p11.0)
+                    } else {
+                        (p11.0, p00.0)
+                    };
+                    let (bot, top) = if p00.1 <= p11.1 {
+                        (p00.1, p11.1)
+                    } else {
+                        (p11.1, p00.1)
+                    };
+                    if right > left && top > bot {
+                        bands.push((
+                            [
+                                Point2D::new(left, bot),
+                                Point2D::new(right, bot),
+                                Point2D::new(right, top),
+                                Point2D::new(left, top),
+                            ],
+                            fill_style.clone(),
+                        ));
+                    }
+                }
+            }
         }
-        GuideGeometry::Segment { start, end } => [
-            (transform_x(start.0)?, start.1),
-            (transform_x(end.0)?, end.1),
-        ],
-    };
-    if endpoints
-        .iter()
-        .any(|&(x, y)| !x.is_finite() || !y.is_finite())
-    {
-        return Err(Error::Data(
-            format!("guide {index} endpoints must contain finite coordinates").into(),
-        ));
+        GuideGeometry::YBand { lower, upper } => {
+            let lo = lower.max(y_range.0);
+            let hi = upper.min(y_range.1);
+            if lo >= hi {
+                return Ok(());
+            }
+            let fill_style = resolved_band_style(guide, theme);
+            let x_mid = 0.5 * (x_range.0 + x_range.1);
+            for piece in
+                split_segment_by_breaks((x_mid, lo), (x_mid, hi), &[], projection.y_breaks())
+            {
+                let y_lo = piece[0].1;
+                let y_hi = piece[1].1;
+                let p00 = projection.project(x_range.0, y_lo);
+                let p11 = projection.project(x_range.1, y_hi);
+                if p00.0.is_finite() && p11.0.is_finite() && p00.1.is_finite() && p11.1.is_finite()
+                {
+                    let (left, right) = if p00.0 <= p11.0 {
+                        (p00.0, p11.0)
+                    } else {
+                        (p11.0, p00.0)
+                    };
+                    let (bot, top) = if p00.1 <= p11.1 {
+                        (p00.1, p11.1)
+                    } else {
+                        (p11.1, p00.1)
+                    };
+                    if right > left && top > bot {
+                        bands.push((
+                            [
+                                Point2D::new(left, bot),
+                                Point2D::new(right, bot),
+                                Point2D::new(right, top),
+                                Point2D::new(left, top),
+                            ],
+                            fill_style.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        GuideGeometry::Infinite {
+            anchor,
+            definition,
+            space,
+        } => {
+            let effective_space = space.unwrap_or(LineSpace::Projected);
+            if matches!(definition, InfiniteLineSpec::Slope(_)) && space.is_none() && nonlinear {
+                return Err(Error::Data(
+                    format!(
+                        "guide {index}: bare slope on a nonlinear axis is ambiguous; specify space='data' or space='projected'"
+                    )
+                    .into(),
+                ));
+            }
+            match effective_space {
+                LineSpace::Data => {
+                    let anchor_x = forest_x_transform(chart, anchor.0, index)?;
+                    let Some(clipped) = clip_infinite_line(
+                        (anchor_x, anchor.1),
+                        match definition {
+                            InfiniteLineSpec::Through(other) => InfiniteLineSpec::Through((
+                                forest_x_transform(chart, other.0, index)?,
+                                other.1,
+                            )),
+                            other => other,
+                        },
+                        [x_range, y_range],
+                    )?
+                    else {
+                        return Ok(());
+                    };
+                    emit_data_segment(clipped, projection, &style, nonlinear, polylines);
+                }
+                LineSpace::Projected => {
+                    let x_scaled_range = (x_scale.forward(x_range.0)?, x_scale.forward(x_range.1)?);
+                    let y_scaled_range = (y_scale.forward(y_range.0)?, y_scale.forward(y_range.1)?);
+                    let ax = x_scale.forward(forest_x_transform(chart, anchor.0, index)?)?;
+                    let ay = y_scale.forward(anchor.1)?;
+                    let proj_def = match definition {
+                        InfiniteLineSpec::Through(other) => {
+                            let bx = x_scale.forward(forest_x_transform(chart, other.0, index)?)?;
+                            let by = y_scale.forward(other.1)?;
+                            InfiniteLineSpec::Through((bx, by))
+                        }
+                        InfiniteLineSpec::Slope(m) => InfiniteLineSpec::Slope(m),
+                        InfiniteLineSpec::Direction(d) => InfiniteLineSpec::Direction(d),
+                    };
+                    let Some(clipped_s) =
+                        clip_infinite_line((ax, ay), proj_def, [x_scaled_range, y_scaled_range])?
+                    else {
+                        return Ok(());
+                    };
+                    // Convert scale-space breaks so straight projected segments split cleanly at exact gap bounds.
+                    let x_scaled_breaks = projection
+                        .x_breaks()
+                        .iter()
+                        .filter_map(|b| {
+                            let lo = x_scale.forward(b.lower()).ok()?;
+                            let hi = x_scale.forward(b.upper()).ok()?;
+                            crate::coordinates::AxisInterval::open(lo, hi).ok()
+                        })
+                        .collect::<Vec<_>>();
+                    let y_scaled_breaks = projection
+                        .y_breaks()
+                        .iter()
+                        .filter_map(|b| {
+                            let lo = y_scale.forward(b.lower()).ok()?;
+                            let hi = y_scale.forward(b.upper()).ok()?;
+                            crate::coordinates::AxisInterval::open(lo, hi).ok()
+                        })
+                        .collect::<Vec<_>>();
+                    for piece in split_segment_by_breaks(
+                        clipped_s[0],
+                        clipped_s[1],
+                        &x_scaled_breaks,
+                        &y_scaled_breaks,
+                    ) {
+                        let d0 = (x_scale.inverse(piece[0].0)?, y_scale.inverse(piece[0].1)?);
+                        let d1 = (x_scale.inverse(piece[1].0)?, y_scale.inverse(piece[1].1)?);
+                        let p0 = projection.project(d0.0, d0.1);
+                        let p1 = projection.project(d1.0, d1.1);
+                        if p0.0.is_finite()
+                            && p0.1.is_finite()
+                            && p1.0.is_finite()
+                            && p1.1.is_finite()
+                            && !(same_coordinate(p0.0, p1.0) && same_coordinate(p0.1, p1.1))
+                        {
+                            polylines.push((
+                                vec![Point2D::new(p0.0, p0.1), Point2D::new(p1.0, p1.1)],
+                                style.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
     }
-    if same_coordinate(endpoints[0].0, endpoints[1].0)
-        && same_coordinate(endpoints[0].1, endpoints[1].1)
-    {
-        return Err(Error::Data(
-            format!("guide {index} endpoints must be distinct").into(),
-        ));
-    }
-    Ok(endpoints)
+    Ok(())
 }
 
 struct SegmentParameter {
@@ -267,11 +776,77 @@ impl SegmentParameter {
     }
 
     fn interpolate(&self, first: &BigInt, delta: &BigInt) -> Result<f64, Error> {
-        // All input coordinates are exact units of 2^-1074. Interpolate in
-        // that same lattice, then round the resulting scientific coordinate once.
         let numerator = first * &self.denominator + delta * &self.numerator;
         crate::numeric::binary::signed_ratio(numerator, self.denominator.magnitude() << 1074_usize)
     }
+}
+
+/// Exact overflow-safe clipping of an unbounded line `anchor + t * dir` against `[x_range, y_range]`.
+pub(crate) fn clip_infinite_line(
+    anchor: (f64, f64),
+    definition: InfiniteLineSpec,
+    ranges: [(f64, f64); 2],
+) -> Result<Option<Segment>, Error> {
+    let ax = crate::numeric::binary::units(anchor.0)?;
+    let ay = crate::numeric::binary::units(anchor.1)?;
+    let (dx, dy) = match definition {
+        InfiniteLineSpec::Through(other) => (
+            crate::numeric::binary::units(other.0)? - &ax,
+            crate::numeric::binary::units(other.1)? - &ay,
+        ),
+        InfiniteLineSpec::Slope(slope) => (
+            crate::numeric::binary::units(1.0)?,
+            crate::numeric::binary::units(slope)?,
+        ),
+        InfiniteLineSpec::Direction((vx, vy)) => (
+            crate::numeric::binary::units(vx)?,
+            crate::numeric::binary::units(vy)?,
+        ),
+    };
+    if dx == BigInt::ZERO && dy == BigInt::ZERO {
+        return Err(Error::Data("guide infinite line direction is zero".into()));
+    }
+    let axes = [(ax, dx), (ay, dy)];
+    let mut start: Option<SegmentParameter> = None;
+    let mut end: Option<SegmentParameter> = None;
+    for ((first, delta), (low, high)) in axes.iter().zip(ranges) {
+        let lo = crate::numeric::binary::units(low)?;
+        let hi = crate::numeric::binary::units(high)?;
+        if *delta == BigInt::ZERO {
+            if first < &lo || first > &hi {
+                return Ok(None);
+            }
+            continue;
+        }
+        let mut t_lo = SegmentParameter::new(lo - first, delta.clone());
+        let mut t_hi = SegmentParameter::new(hi - first, delta.clone());
+        if t_lo.compare(&t_hi).is_gt() {
+            std::mem::swap(&mut t_lo, &mut t_hi);
+        }
+        start = Some(match start {
+            Some(prev) if prev.compare(&t_lo).is_ge() => prev,
+            _ => t_lo,
+        });
+        end = Some(match end {
+            Some(prev) if prev.compare(&t_hi).is_le() => prev,
+            _ => t_hi,
+        });
+    }
+    let (Some(start), Some(end)) = (start, end) else {
+        return Ok(None);
+    };
+    if start.compare(&end).is_ge() {
+        return Ok(None);
+    }
+    let p0 = (
+        start.interpolate(&axes[0].0, &axes[0].1)?,
+        start.interpolate(&axes[1].0, &axes[1].1)?,
+    );
+    let p1 = (
+        end.interpolate(&axes[0].0, &axes[0].1)?,
+        end.interpolate(&axes[1].0, &axes[1].1)?,
+    );
+    Ok(Some([p0, p1]))
 }
 
 fn clip_segment(endpoints: Segment, ranges: [(f64, f64); 2]) -> Result<Option<Segment>, Error> {
@@ -292,8 +867,6 @@ fn clip_segment(endpoints: Segment, ranges: [(f64, f64); 2]) -> Result<Option<Se
         return Ok(Some(endpoints));
     }
 
-    // Exact parameter clipping avoids overflowing extrapolations or losing
-    // the intersection of a very long finite segment with a small exact window.
     let mut start = SegmentParameter::new(0.into(), 1.into());
     let mut end = SegmentParameter::new(1.into(), 1.into());
     let mut axes = Vec::with_capacity(2);
@@ -373,7 +946,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exact_guide_clipping_handles_finite_extreme_endpoints() {
+    fn exact_guide_clipping_handles_finite_extreme_endpoints_and_infinite_lines() {
         let diagonal = clip_segment(
             [(-f64::MAX, -f64::MAX), (f64::MAX, f64::MAX)],
             [(-1., 1.), (-2., 2.)],
@@ -392,6 +965,26 @@ mod tests {
         assert!(clip_segment([(-1., 2.), (2., 5.)], [(0., 1.), (0., 1.)])
             .unwrap()
             .is_none());
+
+        // Spec 21 counterexample: window [0,4]x[0,5], anchor (-1,-1), slope 2 -> (0,1)->(2,5).
+        let inf = clip_infinite_line(
+            (-1.0, -1.0),
+            InfiniteLineSpec::Slope(2.0),
+            [(0., 4.), (0., 5.)],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(inf, [(0.0, 1.0), (2.0, 5.0)]);
+
+        // Extreme opposite anchors never overflow intermediate differences.
+        let huge = clip_infinite_line(
+            (-f64::MAX, -f64::MAX),
+            InfiniteLineSpec::Through((f64::MAX, f64::MAX)),
+            [(-2., 3.), (-1., 4.)],
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(huge, [(-1.0, -1.0), (3.0, 3.0)]);
     }
 
     #[test]

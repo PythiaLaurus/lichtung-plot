@@ -31,6 +31,9 @@ pub(crate) struct AxisSemanticInputs {
     pub(crate) policy: RangePolicy,
     pub(crate) generation: crate::coordinates::TickGeneration,
     pub(crate) time_generation: Option<crate::coordinates::TimeTicks>,
+    pub(crate) reversed: bool,
+    pub(crate) breaks: Vec<crate::coordinates::AxisInterval>,
+    pub(crate) minor_ticks: crate::coordinates::MinorTicks,
     pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
 }
@@ -42,33 +45,43 @@ impl AxisSemanticInputs {
         scale: AxisScale,
         policy: RangePolicy,
     ) -> Self {
-        let (generation, time_generation, category_labels, format) = match intent {
-            AxisIntentRef::Authored(spec) => (
-                spec.generation.clone(),
-                spec.time_generation.clone(),
-                spec.category_labels.clone(),
-                if spec.exact_ticks.is_some()
-                    || spec.temporal_exact_ticks.is_some()
-                    || policy == RangePolicy::CategorySlots
-                {
-                    None
-                } else {
-                    spec.format.clone()
-                },
-            ),
-            AxisIntentRef::MatrixVariable { format, .. } => (
-                crate::coordinates::TickGeneration::automatic(),
-                None,
-                crate::coordinates::CategoryLabelSelection::all(),
-                format.cloned(),
-            ),
-            AxisIntentRef::NativeAmplitude => (
-                crate::coordinates::TickGeneration::automatic(),
-                None,
-                crate::coordinates::CategoryLabelSelection::all(),
-                None,
-            ),
-        };
+        let (generation, time_generation, reversed, breaks, minor_ticks, category_labels, format) =
+            match intent {
+                AxisIntentRef::Authored(spec) => (
+                    spec.generation.clone(),
+                    spec.time_generation.clone(),
+                    spec.reversed,
+                    spec.breaks.clone(),
+                    spec.minor_ticks.clone(),
+                    spec.category_labels.clone(),
+                    if spec.exact_ticks.is_some()
+                        || spec.temporal_exact_ticks.is_some()
+                        || policy == RangePolicy::CategorySlots
+                    {
+                        None
+                    } else {
+                        spec.format.clone()
+                    },
+                ),
+                AxisIntentRef::MatrixVariable { format, .. } => (
+                    crate::coordinates::TickGeneration::automatic(),
+                    None,
+                    false,
+                    Vec::new(),
+                    crate::coordinates::MinorTicks::none(),
+                    crate::coordinates::CategoryLabelSelection::all(),
+                    format.cloned(),
+                ),
+                AxisIntentRef::NativeAmplitude => (
+                    crate::coordinates::TickGeneration::automatic(),
+                    None,
+                    false,
+                    Vec::new(),
+                    crate::coordinates::MinorTicks::none(),
+                    crate::coordinates::CategoryLabelSelection::all(),
+                    None,
+                ),
+            };
         Self {
             text_layout: None,
             provenance,
@@ -76,6 +89,9 @@ impl AxisSemanticInputs {
             policy,
             generation,
             time_generation,
+            reversed,
+            breaks,
+            minor_ticks,
             category_labels,
             format,
         }
@@ -86,7 +102,20 @@ impl AxisSemanticInputs {
         round: &mut crate::layout::kernel::FeedbackRound,
     ) -> Result<(), crate::Error> {
         round.observe_count(self.provenance as usize)?;
-        round.observe_count(self.scale as usize)?;
+        self.scale.observe_feedback(round)?;
+        round.observe_count(usize::from(self.reversed))?;
+        round.observe_count(self.breaks.len())?;
+        for brk in &self.breaks {
+            round.observe_number(brk.lower())?;
+            round.observe_number(brk.upper())?;
+        }
+        self.minor_ticks.observe_feedback(round)?;
+        if let Some(format) = &self.minor_ticks.format {
+            round.observe_count(1)?;
+            format.observe_feedback(round)?;
+        } else {
+            round.observe_count(0)?;
+        }
         round.observe_count(self.policy as usize)?;
         round.observe_count(usize::from(self.format.is_some()))?;
         if let Some(format) = &self.format {

@@ -3,7 +3,8 @@
 from typing import Literal as _Literal, TypeAlias as _TypeAlias
 
 _FixedNumericTarget: _TypeAlias = _Literal[
-    "x_tick", "y_tick", "color_label", "cell_value", "estimate_label", "total",
+    "x_tick", "y_tick", "x_minor_tick", "y_minor_tick",
+    "color_label", "cell_value", "estimate_label", "total",
     "point_alpha_label", "line_alpha_label", "fill_alpha_label",
 ]
 NumericTarget: _TypeAlias = _FixedNumericTarget | _Literal["matrix_tick"]

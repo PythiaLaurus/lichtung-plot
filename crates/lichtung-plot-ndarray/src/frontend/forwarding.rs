@@ -1,7 +1,10 @@
 //! Local inventory of native configuration; scientific behavior stays in core.
 use super::PlotAdapter;
 use crate::{
-    coordinates::{AxisScale, AxisTick, CategoryLabelSelection, CategoryOrder},
+    coordinates::{
+        Aspect, AxisInterval, AxisScale, AxisTick, CategoryLabelSelection, CategoryOrder,
+        MinorTicks,
+    },
     data::EstimateStatus,
     elements::{
         BarPointLayer, GuideSpec, PlotTextAnnotation, PointLayer, Significance,
@@ -117,6 +120,58 @@ impl<K: kind::NumericY> PlotAdapter<'_, K> {
 }
 forward!(x_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericX);
 forward!(y_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericY);
+forward!(x_scale(scale: AxisScale)=>NumericX);
+forward!(y_scale(scale: AxisScale)=>NumericY);
+forward!(x_reversed(reversed: bool)=>NumericX);
+forward!(y_reversed(reversed: bool)=>NumericY);
+forward!(x_minor_ticks(minor: MinorTicks)=>NumericX);
+forward!(y_minor_ticks(minor: MinorTicks)=>NumericY);
+forward!(x_minor_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericX);
+forward!(y_minor_tick_format(format: impl Into<Option<NumericFormat>>)=>NumericY);
+forward!(aspect(aspect: Aspect));
+impl<K: kind::NumericX> PlotAdapter<'_, K> {
+    /// Forward native `x_breaks` configuration.
+    pub fn x_breaks(
+        mut self,
+        breaks: impl IntoIterator<Item = AxisInterval>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.x_breaks(breaks)?;
+        Ok(self)
+    }
+}
+impl<K: kind::NumericY> PlotAdapter<'_, K> {
+    /// Forward native `y_breaks` configuration.
+    pub fn y_breaks(
+        mut self,
+        breaks: impl IntoIterator<Item = AxisInterval>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.y_breaks(breaks)?;
+        Ok(self)
+    }
+}
+impl<K: kind::Guides> PlotAdapter<'_, K> {
+    /// Forward native `guide_line` configuration.
+    pub fn guide_line(
+        mut self,
+        anchor: (f64, f64),
+        definition: impl Into<crate::elements::InfiniteLineSpec>,
+    ) -> crate::Result<Self> {
+        self.plot = self.plot.guide_line(anchor, definition)?;
+        Ok(self)
+    }
+
+    /// Forward native `guide_x_band` configuration.
+    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+        self.plot = self.plot.guide_x_band(lower, upper)?;
+        Ok(self)
+    }
+
+    /// Forward native `guide_y_band` configuration.
+    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self> {
+        self.plot = self.plot.guide_y_band(lower, upper)?;
+        Ok(self)
+    }
+}
 forward!(guide(guide:GuideSpec)=>Guides);
 forward!(categorical_color_scale(scale:CategoricalColorScale)=>CategoricalScale);
 forward!(continuous_color_scale(scale:ContinuousColorScale)=>ContinuousColor);
@@ -149,7 +204,6 @@ family_forward!(Heatmap, annotations(visible: bool));
 family_forward!(Heatmap, cell_value_format(format: impl Into<Option<NumericFormat>>));
 family_forward!(Heatmap,value_text_layout(layout:TextLayout));
 family_forward!(Heatmap,null_row_text_layout(layout:TextLayout));
-family_forward!(Forest,scale(scale:AxisScale));
 family_forward!(Bar,spacing(spacing:BarSpacing));
 family_forward!(HorizontalBar,spacing(spacing:BarSpacing));
 family_forward!(Histogram,bins(bins:HistogramBins));

@@ -92,7 +92,7 @@ fn main() -> lichtung_plot::Result<()> {
         ),
         1.0,
     )
-    .scale(AxisScale::Log10)
+    .x_scale(AxisScale::Log10)
     .x_tick_format(scientific)
     .title("Certified mathematical powers");
     // ANCHOR: numeric-composition

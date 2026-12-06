@@ -315,7 +315,7 @@ fn numeric_functions_materialize_semantic_contexts_once_and_never_run_during_pub
         ),
         1.0,
     )
-    .scale(crate::coordinates::AxisScale::Log10)
+    .x_scale(crate::coordinates::AxisScale::Log10)
     .x_limits(0.1, 10.0)
     .x_tick_generation(
         crate::coordinates::TickGeneration::multiplicative(

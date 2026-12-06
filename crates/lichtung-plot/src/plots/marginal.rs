@@ -735,6 +735,7 @@ pub(crate) fn measure(
     let make_axis = |spec: &AuthoredAxisSpec, label, ticks: layout::NumericTickPlan| layout::Axis {
         label,
         ticks: ticks.ticks,
+        minor_ticks: Vec::new(),
         tick_labels_visible: true,
         category_labels: spec.category_labels.clone(),
         explicit_ticks: spec.exact_ticks.is_some(),

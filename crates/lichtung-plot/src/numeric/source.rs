@@ -189,12 +189,13 @@ impl<'v> AxisRequest<'v> {
             return Ok(None);
         };
         let range = axis.extent()?.pair();
-        let scale = match axis.witness().space {
+        let scale = match &axis.witness().space {
             crate::orchestrator::registration::AxisSpace::Categorical => {
                 crate::coordinates::AxisScale::Linear
             }
-            crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale,
+            crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale.clone(),
         };
+        let is_log10 = scale.is_log10();
         Ok(Some(Self {
             binding: NumericBinding {
                 plot_id: Some(&axis.witness().plot_id),
@@ -210,7 +211,7 @@ impl<'v> AxisRequest<'v> {
                 range,
                 scale,
                 axis.provenance(),
-                if scale == crate::coordinates::AxisScale::Log10 {
+                if is_log10 {
                     axis.raw_window().map(|window| window.pair())
                 } else {
                     Some(range)
@@ -235,12 +236,13 @@ impl<'v> AxisRequest<'v> {
             return Ok(None);
         };
         let range = axis.domain.extent.pair();
-        let scale = match axis.base.witness().space {
+        let scale = match &axis.base.witness().space {
             crate::orchestrator::registration::AxisSpace::Categorical => {
                 crate::coordinates::AxisScale::Linear
             }
-            crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale,
+            crate::orchestrator::registration::AxisSpace::Continuous(scale) => scale.clone(),
         };
+        let is_log10 = scale.is_log10();
         Ok(Some(Self {
             binding: NumericBinding {
                 plot_id: Some(&axis.base.witness().plot_id),
@@ -263,7 +265,7 @@ impl<'v> AxisRequest<'v> {
                     }
                     _ => axis.base.provenance(),
                 },
-                if scale == crate::coordinates::AxisScale::Log10 {
+                if is_log10 {
                     axis.base.raw_window().map(|window| window.pair())
                 } else {
                     Some(range)
@@ -383,6 +385,45 @@ pub(crate) fn empty_fixed_source(
         return crate::layout::fixed_interval_is_empty(range, raw, log, parameters, maximum);
     }
     Ok(false)
+}
+
+/// Format nonlinear major or minor axis tick values through the full `NumericFormat` engine.
+pub(crate) fn format_minor_axis_ticks(
+    binding: NumericBinding<'_>,
+    axis: AxisRef,
+    range: (f64, f64),
+    scale: &crate::coordinates::AxisScale,
+    format: &super::format::NumericFormat,
+    values: &[f64],
+) -> Result<Vec<String>> {
+    if values.is_empty() {
+        return Ok(Vec::new());
+    }
+    let operands = crate::data::source::collect_source(
+        values
+            .iter()
+            .map(|&v| Ok(super::operand::Operand::number(v, false))),
+    )?;
+    let role = match axis {
+        AxisRef::X => crate::formatting::NumericRole::XAxis,
+        AxisRef::Y => crate::formatting::NumericRole::YAxis,
+    };
+    let domain = DomainInfo {
+        limits: (range.0.to_bits(), range.1.to_bits()),
+        data: Some((range.0.to_bits(), range.1.to_bits())),
+        scale: scale.clone(),
+        origin: crate::formatting::NumericRangeOrigin::Automatic,
+    };
+    let info = binding.indexed(
+        &operands,
+        role,
+        crate::formatting::NumericPurpose::ActualSet,
+        Some(domain),
+    )?;
+    let resolved = format
+        .materialize(binding.operation, info, false)?
+        .ok_or_else(|| Error::Data("axis tick labels could not be formatted".into()))?;
+    Ok(resolved.labels)
 }
 
 pub(crate) fn collect_values(

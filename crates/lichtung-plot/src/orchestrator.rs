@@ -124,7 +124,25 @@ pub(crate) fn measure_probe(
                 context.axis_range(crate::layout::AxisSide::Left)?,
             ]
         };
-        frame.projection = crate::layout::Projection::new(x, y, entry.body.as_tuple());
+        let is_forest_log10 = source.kind() == crate::plots::PlotKind::Forest
+            && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
+        let x_scale = if is_forest_log10 {
+            crate::coordinates::AxisScale::Linear
+        } else {
+            source.x_axis_spec().scale.clone()
+        };
+        let y_scale = source.y_axis_spec().scale.clone();
+        frame.projection = crate::layout::Projection::new(x, y, entry.body.as_tuple())
+            .with_axis_transforms(
+                x_scale,
+                y_scale,
+                source.x_axis_spec().reversed,
+                source.y_axis_spec().reversed,
+                source.x_axis_spec().breaks.clone(),
+                source.y_axis_spec().breaks.clone(),
+                source.aspect_spec(),
+            )
+            .unwrap_or_else(|_| crate::layout::Projection::new(x, y, entry.body.as_tuple()));
     }
     let appearance = factory.registered.appearance.clone();
     let request = crate::text::TextRequestContext::new(&appearance, factory.text);
@@ -189,6 +207,12 @@ fn finish_selected_interior(
         &result,
         &context.registered.appearance,
         &mut geometry,
+        context
+            .registered
+            .scope
+            .numeric_owner
+            .original_facet
+            .as_ref(),
     )?;
     validate_frozen_axes_and_guides(Some(context.registered), &mut result)?;
     result.panel_text = crate::decorations::panel_text::measure_plans(

@@ -26,6 +26,18 @@
   generation, exact temporal shared `range_group` reconciliation, native
   Polars/ndarray/Python admissions (rejecting naive datetimes), and typed
   recipe/schema round-trips.
+- Add continuous nonlinear axis scales (`AxisScale::Log`, `SymLog`, `Asinh`,
+  `Logit`, `Function`), visual axis reversal (`x_reversed`, `y_reversed`),
+  open-interval axis breaks (`AxisInterval`, `x_breaks`, `y_breaks`) with spine
+  slash marks and polyline/guide splitting, minor ticks (`MinorTicks`,
+  `x_minor_ticks`, `y_minor_ticks`, `x_minor_tick_format`, `y_minor_tick_format`,
+  `NumericTarget::X_MINOR_TICK` / `Y_MINOR_TICK`), aspect ratio constraints
+  (`Aspect::Auto`, `Equal`, `Ratio`), and infinite reference lines & shaded
+  reference bands (`GuideSpec::line`, `x_band`, `y_band`, `LineSpace::Data` /
+  `Projected`, `GuideRangeEffect`, overflow-safe exact clipping, facet targeting
+  and `target="all"` broadcast). Replaced `Forest::scale` / `plot.axis_scale`
+  with unified `x_scale` / `[plot.axes.x].scale` across Rust, adapters, Python,
+  and recipes.
 
 ### Breaking changes
 

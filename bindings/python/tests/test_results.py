@@ -1037,7 +1037,7 @@ def test_supplied_estimate_results_retain_original_values_order_and_unknown_rows
     assert list(point.render_with_results().results[0].value.values(F.ESTIMATE)) == [None, 2.]
 
     forest = lp.forest(term=["effect", "missing"], estimate=[2., None],
-                       lower=[1., None], upper=[4., None], reference=1.).scale("log10")
+                       lower=[1., None], upper=[4., None], reference=1.).x_scale("log10")
     forest.estimate_status(["estimated", "not_estimable"])
     r = forest.render_with_results().results[0].value
     assert list(r.values(F.ESTIMATE)) == [2., None]

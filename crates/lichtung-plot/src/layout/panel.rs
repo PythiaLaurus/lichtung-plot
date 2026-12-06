@@ -63,6 +63,14 @@ pub(crate) struct AuthoredAxisSpec {
     pub(crate) time_generation: Option<crate::coordinates::TimeTicks>,
     pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
     pub(crate) format: Option<std::sync::Arc<crate::numeric::format::NumericFormat>>,
+    /// Continuous scale transform along this axis (default `Linear`).
+    pub(crate) scale: crate::coordinates::AxisScale,
+    /// Reversed visual direction along this axis (`max -> min`).
+    pub(crate) reversed: bool,
+    /// Open-interval axis breaks removed from the continuous range.
+    pub(crate) breaks: Vec<crate::coordinates::AxisInterval>,
+    /// Minor tick placement and optional label presentation (shares `*_minor_tick_format` slot).
+    pub(crate) minor_ticks: crate::coordinates::MinorTicks,
 }
 
 /// Authored raw-data endpoints, distinct from a prepared display extent.
@@ -118,6 +126,8 @@ pub struct Axis {
     pub label: Option<crate::Text>,
     /// Tick positions + labels in data space.
     pub ticks: Vec<AxisTick>,
+    /// Computed minor tick positions and optional formatted labels in data space.
+    pub(crate) minor_ticks: Vec<AxisTick>,
     /// Owner-level suppression, separate from an explicitly empty display label.
     pub(crate) tick_labels_visible: bool,
     pub(crate) category_labels: crate::coordinates::CategoryLabelSelection,
@@ -127,6 +137,22 @@ pub struct Axis {
     pub(crate) assigned_cells: Option<Vec<(f64, f64)>>,
     pub(crate) source: TickSource,
     pub(crate) numeric: Option<std::sync::Arc<crate::numeric::set::FormattedSet>>,
+}
+
+/// Non-default scale, direction and open-interval break transforms attached to a [`Projection`].
+#[derive(Debug, Clone)]
+pub(crate) struct ProjectionTransforms {
+    pub(crate) x_scale: crate::coordinates::AxisScale,
+    pub(crate) y_scale: crate::coordinates::AxisScale,
+    pub(crate) x_scaled_range: (f64, f64),
+    pub(crate) y_scaled_range: (f64, f64),
+    pub(crate) x_reversed: bool,
+    pub(crate) y_reversed: bool,
+    pub(crate) x_breaks: Vec<crate::coordinates::AxisInterval>,
+    pub(crate) y_breaks: Vec<crate::coordinates::AxisInterval>,
+    pub(crate) x_break_map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
+    pub(crate) y_break_map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
+    pub(crate) aspect: crate::coordinates::Aspect,
 }
 
 /// A 2D data-to-pixel projection.
@@ -139,6 +165,7 @@ pub struct Projection {
     /// `y0 < y1`, with `y0` at the panel bottom and `y1` at the top.
     pixel_box: (f64, f64, f64, f64),
     category_counts: [Option<usize>; 2],
+    transforms: Option<std::sync::Arc<ProjectionTransforms>>,
 }
 
 /// A complete plot layout: scales, projection, frame, grid, axes.

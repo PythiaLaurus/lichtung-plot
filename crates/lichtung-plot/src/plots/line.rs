@@ -989,12 +989,84 @@ fn project(
             crate::data::source::reserve_source(&mut payload.marks, 1)?;
             payload.marks.push(LineMark::Ribbon(polygon, fill.clone()));
         }
-        let points = crate::data::source::collect_source(
-            group
-                .points
-                .iter()
-                .map(|point| Ok(project(point.x, point.y))),
-        )?;
+        let has_breaks =
+            !layout.projection.x_breaks().is_empty() || !layout.projection.y_breaks().is_empty();
+        let points = if has_breaks {
+            Vec::new()
+        } else {
+            crate::data::source::collect_source(
+                group
+                    .points
+                    .iter()
+                    .map(|point| Ok(project(point.x, point.y))),
+            )?
+        };
+        if has_breaks {
+            let line = if chart.kind() == PlotKind::Line {
+                theme.marks.get_data_lines().get_series_line()
+            } else {
+                theme.marks.get_data_lines().get_path_line()
+            }
+            .backend_style(color);
+            let line = line_style(group.line_alpha, line);
+            let point_style = chart.point_style(
+                theme,
+                color,
+                if chart.kind() == PlotKind::Line {
+                    theme.marks.get_points().get_radii().get_path()
+                } else {
+                    theme.marks.get_points().get_radii().get_trajectory()
+                },
+            );
+            for pair in group.points.windows(2) {
+                let pieces = crate::coordinates::scale::split_segment_by_breaks(
+                    (pair[0].x, pair[0].y),
+                    (pair[1].x, pair[1].y),
+                    layout.projection.x_breaks(),
+                    layout.projection.y_breaks(),
+                );
+                for seg in pieces {
+                    let p0 = project(seg[0].0, seg[0].1);
+                    let p1 = project(seg[1].0, seg[1].1);
+                    if p0.x.is_finite() && p0.y.is_finite() && p1.x.is_finite() && p1.y.is_finite()
+                    {
+                        crate::data::source::reserve_source(&mut payload.marks, 1)?;
+                        payload
+                            .marks
+                            .push(LineMark::Line(vec![p0, p1], line.clone()));
+                    }
+                }
+            }
+            if chart.kind() == PlotKind::Line && chart.markers_visible() {
+                let mut markers = Vec::new();
+                for source in &group.points {
+                    if layout
+                        .projection
+                        .x_breaks()
+                        .iter()
+                        .any(|b| b.contains_open(source.x))
+                        || layout
+                            .projection
+                            .y_breaks()
+                            .iter()
+                            .any(|b| b.contains_open(source.y))
+                    {
+                        continue;
+                    }
+                    let pt = project(source.x, source.y);
+                    if pt.x.is_finite() && pt.y.is_finite() {
+                        push_point(&mut markers, pt, source.alpha.point(point_style.clone()))?;
+                    }
+                }
+                crate::data::source::reserve_source(&mut payload.marks, markers.len())?;
+                payload.marks.extend(
+                    markers
+                        .into_iter()
+                        .map(|(pts, style)| LineMark::Points(pts, style)),
+                );
+            }
+            continue;
+        }
         if points.len() >= 2 {
             // Match canonical_line_points' global distinction rule, not just
             // adjacent segments. Keep source order and normalize signed zeros.

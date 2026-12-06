@@ -62,6 +62,10 @@ enum CallbackSlot {
     PointAlphaFormat,
     LineAlphaFormat,
     FillAlphaFormat,
+    XMinorFormat,
+    YMinorFormat,
+    XScale,
+    YScale,
     MatrixFormat(RawKey),
 }
 
@@ -79,6 +83,10 @@ impl CallbackSlot {
             Self::PointAlphaFormat => 8,
             Self::LineAlphaFormat => 9,
             Self::FillAlphaFormat => 10,
+            Self::XMinorFormat => 11,
+            Self::YMinorFormat => 12,
+            Self::XScale => 13,
+            Self::YScale => 14,
             Self::MatrixFormat(_) => unreachable!("matrix formats use raw variable keys"),
         }
     }
@@ -86,7 +94,7 @@ impl CallbackSlot {
 
 #[derive(Default)]
 struct PlotRoots {
-    slots: [CallbackRoots; 11],
+    slots: [CallbackRoots; 15],
     matrix: HashMap<RawKey, CallbackRoots>,
 }
 

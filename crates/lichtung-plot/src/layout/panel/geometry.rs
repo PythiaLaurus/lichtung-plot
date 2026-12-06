@@ -9,6 +9,7 @@ impl Layout {
             x_axis: Axis {
                 label: None,
                 ticks: Vec::new(),
+                minor_ticks: Vec::new(),
                 tick_labels_visible: true,
                 category_labels: crate::coordinates::CategoryLabelSelection::all(),
                 explicit_ticks: false,
@@ -20,6 +21,7 @@ impl Layout {
             y_axis: Axis {
                 label: None,
                 ticks: Vec::new(),
+                minor_ticks: Vec::new(),
                 tick_labels_visible: true,
                 category_labels: crate::coordinates::CategoryLabelSelection::all(),
                 explicit_ticks: false,

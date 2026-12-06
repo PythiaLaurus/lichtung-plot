@@ -30,6 +30,8 @@ from .output import BinaryWriter, FormatName, PixelBuffer, PixelFormat, PngCompr
 from .style import OpaqueColor
 from .scales import Alpha, AlphaValues
 from ._native import (
+    AxisInterval,
+    AxisScale,
     CategoricalColorScale,
     Color,
     ColumnSelector,
@@ -48,6 +50,7 @@ from ._native import (
     RenderWithResults,
     InteractionStyle,
     Labels,
+    MinorTicks,
     NumericFormat,
     Output,
     PercentileInterval,
@@ -411,6 +414,10 @@ class Plot(_Handle):
         self._owner.max_width(maximum)
         return self
 
+    def aspect(self: _P, aspect: Literal["auto", "equal"] | float) -> _P:
+        self._owner.aspect(aspect)
+        return self
+
     @overload
     def size(
         self: _P, width: int, height: int, *, unit: Literal["px"] = "px",
@@ -670,6 +677,26 @@ class _NumericX(_Handle):
         self._owner.x_tick_generation(generation)
         return self
 
+    def x_scale(self: _H, scale: Literal["linear", "log10", "logit"] | AxisScale) -> _H:
+        self._owner.x_scale(scale)
+        return self
+
+    def x_reversed(self: _H, reversed: bool = True) -> _H:
+        self._owner.x_reversed(reversed)
+        return self
+
+    def x_breaks(self: _H, breaks: Sequence[AxisInterval]) -> _H:
+        self._owner.x_breaks(breaks)
+        return self
+
+    def x_minor_ticks(self: _H, minor: MinorTicks) -> _H:
+        self._owner.x_minor_ticks(minor)
+        return self
+
+    def x_minor_tick_format(self: _H, format: NumericFormat | None) -> _H:
+        self._owner.x_minor_tick_format(format)
+        return self
+
 
 class _NumericY(_Handle):
     __slots__ = ()
@@ -688,6 +715,26 @@ class _NumericY(_Handle):
 
     def y_tick_generation(self: _H, generation: TickGeneration | TimeTicks) -> _H:
         self._owner.y_tick_generation(generation)
+        return self
+
+    def y_scale(self: _H, scale: Literal["linear", "log10", "logit"] | AxisScale) -> _H:
+        self._owner.y_scale(scale)
+        return self
+
+    def y_reversed(self: _H, reversed: bool = True) -> _H:
+        self._owner.y_reversed(reversed)
+        return self
+
+    def y_breaks(self: _H, breaks: Sequence[AxisInterval]) -> _H:
+        self._owner.y_breaks(breaks)
+        return self
+
+    def y_minor_ticks(self: _H, minor: MinorTicks) -> _H:
+        self._owner.y_minor_ticks(minor)
+        return self
+
+    def y_minor_tick_format(self: _H, format: NumericFormat | None) -> _H:
+        self._owner.y_minor_tick_format(format)
         return self
 
 
@@ -804,24 +851,96 @@ class _Guides(_Handle):
     def guide_horizontal(
         self: _H, y: float, *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: RawKey | None = None,
+        target: Literal["all"] | None = None,
     ) -> _H:
-        self._owner.guide_horizontal(y, color, width, pattern)
+        self._owner.guide_horizontal(y, color, width, pattern, alpha, range_effect, facet, target)
         return self
 
     def guide_vertical(
         self: _H, x: float, *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: RawKey | None = None,
+        target: Literal["all"] | None = None,
     ) -> _H:
-        self._owner.guide_vertical(x, color, width, pattern)
+        self._owner.guide_vertical(x, color, width, pattern, alpha, range_effect, facet, target)
         return self
 
     def guide_segment(
         self: _H, x_start: float, y_start: float, x_end: float, y_end: float,
         *, color: Color | None = None, width: float | None = None,
         pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: RawKey | None = None,
+        target: Literal["all"] | None = None,
     ) -> _H:
         self._owner.guide_segment(
-            x_start, y_start, x_end, y_end, color, width, pattern
+            x_start, y_start, x_end, y_end, color, width, pattern, alpha, range_effect, facet, target
+        )
+        return self
+
+    def guide_line(
+        self: _H,
+        anchor: tuple[float, float],
+        second: tuple[float, float] | None = None,
+        *,
+        slope: float | None = None,
+        direction: tuple[float, float] | None = None,
+        space: Literal["data", "projected"] | None = None,
+        color: Color | None = None,
+        width: float | None = None,
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: RawKey | None = None,
+        target: Literal["all"] | None = None,
+    ) -> _H:
+        self._owner.guide_line(
+            anchor, second, slope, direction, space, color, width, pattern,
+            alpha, range_effect, facet, target,
+        )
+        return self
+
+    def guide_x_band(
+        self: _H,
+        lower: float,
+        upper: float,
+        *,
+        fill: Color | None = None,
+        color: Color | None = None,
+        width: float | None = None,
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: RawKey | None = None,
+        target: Literal["all"] | None = None,
+    ) -> _H:
+        self._owner.guide_x_band(
+            lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
+        )
+        return self
+
+    def guide_y_band(
+        self: _H,
+        lower: float,
+        upper: float,
+        *,
+        fill: Color | None = None,
+        color: Color | None = None,
+        width: float | None = None,
+        pattern: Literal["solid", "short_dash", "medium_dash", "dashed"] | None = None,
+        alpha: float | None = None,
+        range_effect: Literal["exclude", "include"] | None = None,
+        facet: RawKey | None = None,
+        target: Literal["all"] | None = None,
+    ) -> _H:
+        self._owner.guide_y_band(
+            lower, upper, fill, color, width, pattern, alpha, range_effect, facet, target,
         )
         return self
 
@@ -1687,10 +1806,6 @@ class Forest(
 ):
     __module__ = "lichtung_plot.plots"
     __slots__ = ()
-
-    def scale(self, scale: Literal["linear", "log10"]) -> Forest:
-        self._owner.scale(scale)
-        return self
 
 
 class Dumbbell(

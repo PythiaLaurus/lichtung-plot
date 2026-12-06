@@ -271,6 +271,44 @@ pub(crate) fn time_tick_function(
     Ok((native, roots))
 }
 
+pub(crate) fn scale_functions(
+    py: Python<'_>,
+    forward: &Bound<'_, PyAny>,
+    inverse: &Bound<'_, PyAny>,
+) -> PyResult<(core::coordinates::AxisScale, CallbackRoots)> {
+    let (fwd_target, mut roots) = gc::holder(py, forward)?;
+    let (inv_target, inv_roots) = gc::holder(py, inverse)?;
+    roots
+        .try_reserve(inv_roots.len())
+        .map_err(|error| PyMemoryError::new_err(error.to_string()))?;
+    roots.extend(inv_roots);
+    let native = core::coordinates::AxisScale::function(
+        move |value| {
+            invoke(
+                &fwd_target,
+                CallbackKind::Scale,
+                CallbackSite::scale("forward"),
+                |_py, callable| {
+                    let result = callable.call1((value,))?;
+                    crate::input::numeric_argument::<f64>(&result)
+                },
+            )
+        },
+        move |value| {
+            invoke(
+                &inv_target,
+                CallbackKind::Scale,
+                CallbackSite::scale("inverse"),
+                |_py, callable| {
+                    let result = callable.call1((value,))?;
+                    crate::input::numeric_argument::<f64>(&result)
+                },
+            )
+        },
+    );
+    Ok((native, roots))
+}
+
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<CallbackHolder>()?;
     context::register(module)

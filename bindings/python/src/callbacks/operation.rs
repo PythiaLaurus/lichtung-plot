@@ -30,6 +30,7 @@ pub(super) enum CallbackKind {
     NumericSet,
     Tick,
     TimeTick,
+    Scale,
 }
 
 pub(super) struct CallbackSite(String);
@@ -64,6 +65,10 @@ impl CallbackSite {
             owner.plot_kind(),
             owner.canvas_cell()
         ))
+    }
+
+    pub(super) fn scale(direction: &'static str) -> Self {
+        Self(format!("custom axis scale {direction}"))
     }
 }
 

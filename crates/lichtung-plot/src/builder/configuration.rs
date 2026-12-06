@@ -60,6 +60,8 @@ impl<K: crate::kind::Marker> Plot<K> {
         let slot = match target.0 {
             Target::XTick => &mut payload.axes[0].format,
             Target::YTick => &mut payload.axes[1].format,
+            Target::XMinorTick => &mut payload.axes[0].minor_ticks.format,
+            Target::YMinorTick => &mut payload.axes[1].minor_ticks.format,
             Target::ColorLabel => &mut payload.color_label_format,
             Target::CellValue => &mut payload.cell_value_format,
             Target::EstimateLabel => &mut payload.estimate_label_format,
@@ -764,7 +766,7 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// ```compile_fail
     /// use lichtung_plot::{kind, Plot, scales::ContinuousColorScale};
     /// fn old_selector(plot: Plot<kind::Heatmap>, scale: ContinuousColorScale) {
-    ///     let _ = plot.scale(scale);
+    ///     let _ = plot.x_scale(scale);
     /// }
     /// ```
     pub fn continuous_color_scale(mut self, scale: crate::scales::ContinuousColorScale) -> Self
@@ -1021,12 +1023,193 @@ impl Plot<crate::kind::Heatmap> {
     }
 }
 
-impl Plot<crate::kind::Forest> {
-    /// Set the numeric axis scale used by a forest plot.
+impl<K: crate::kind::NumericX> Plot<K> {
+    /// Set the continuous numeric scale along the horizontal axis.
+    ///
+    /// On `Forest`, [`AxisScale::Log10`] retains exact base-10 exponent display rules.
     #[must_use]
-    pub fn scale(mut self, scale: AxisScale) -> Self {
-        self.description.payload_mut().axis_scale = scale;
+    pub fn x_scale(mut self, scale: AxisScale) -> Self {
+        self.description.payload_mut().axes[0].scale = scale;
         self
+    }
+
+    /// Borrow the configured horizontal axis scale.
+    #[must_use]
+    pub fn get_x_scale(&self) -> &AxisScale {
+        &self.description.x_axis_spec().scale
+    }
+
+    /// Reverse the visual direction of the horizontal axis (`max -> min`).
+    #[must_use]
+    pub fn x_reversed(mut self, reversed: bool) -> Self {
+        self.description.payload_mut().axes[0].reversed = reversed;
+        self
+    }
+
+    /// Whether the horizontal axis is visually reversed.
+    #[must_use]
+    pub fn is_x_reversed(&self) -> bool {
+        self.description.x_axis_spec().reversed
+    }
+
+    /// Remove disjoint open finite intervals from the horizontal axis.
+    pub fn x_breaks(
+        mut self,
+        breaks: impl IntoIterator<Item = crate::coordinates::AxisInterval>,
+    ) -> crate::Result<Self> {
+        let raw: Vec<_> = breaks.into_iter().collect();
+        let normalized = crate::coordinates::scale::normalize_breaks(&raw, "x-axis")?;
+        self.description.payload_mut().axes[0].breaks = normalized;
+        Ok(self)
+    }
+
+    /// Borrow the configured open horizontal axis breaks in ascending order.
+    #[must_use]
+    pub fn get_x_breaks(&self) -> &[crate::coordinates::AxisInterval] {
+        &self.description.x_axis_spec().breaks
+    }
+
+    /// Configure horizontal minor ticks and optional label visibility/format.
+    ///
+    /// When `minor` omits an explicit format override, any existing `x_minor_tick_format`
+    /// override on the plot is preserved; providing a format updates the shared slot.
+    #[must_use]
+    pub fn x_minor_ticks(mut self, mut minor: crate::coordinates::MinorTicks) -> Self {
+        let slot = &mut self.description.payload_mut().axes[0].minor_ticks;
+        if minor.format.is_none() {
+            minor.format.clone_from(&slot.format);
+        }
+        *slot = minor;
+        self
+    }
+
+    /// Borrow the configured horizontal minor tick specification.
+    #[must_use]
+    pub fn get_x_minor_ticks(&self) -> &crate::coordinates::MinorTicks {
+        &self.description.x_axis_spec().minor_ticks
+    }
+
+    /// Set or clear the numeric format applied to visible horizontal minor tick labels.
+    #[must_use]
+    pub fn x_minor_tick_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::X_MINOR_TICK, format.into())
+    }
+}
+
+impl<K: crate::kind::NumericY> Plot<K> {
+    /// Set the continuous numeric scale along the vertical axis.
+    #[must_use]
+    pub fn y_scale(mut self, scale: AxisScale) -> Self {
+        self.description.payload_mut().axes[1].scale = scale;
+        self
+    }
+
+    /// Borrow the configured vertical axis scale.
+    #[must_use]
+    pub fn get_y_scale(&self) -> &AxisScale {
+        &self.description.y_axis_spec().scale
+    }
+
+    /// Reverse the visual direction of the vertical axis (`max -> min`).
+    #[must_use]
+    pub fn y_reversed(mut self, reversed: bool) -> Self {
+        self.description.payload_mut().axes[1].reversed = reversed;
+        self
+    }
+
+    /// Whether the vertical axis is visually reversed.
+    #[must_use]
+    pub fn is_y_reversed(&self) -> bool {
+        self.description.y_axis_spec().reversed
+    }
+
+    /// Remove disjoint open finite intervals from the vertical axis.
+    pub fn y_breaks(
+        mut self,
+        breaks: impl IntoIterator<Item = crate::coordinates::AxisInterval>,
+    ) -> crate::Result<Self> {
+        let raw: Vec<_> = breaks.into_iter().collect();
+        let normalized = crate::coordinates::scale::normalize_breaks(&raw, "y-axis")?;
+        self.description.payload_mut().axes[1].breaks = normalized;
+        Ok(self)
+    }
+
+    /// Borrow the configured open vertical axis breaks in ascending order.
+    #[must_use]
+    pub fn get_y_breaks(&self) -> &[crate::coordinates::AxisInterval] {
+        &self.description.y_axis_spec().breaks
+    }
+
+    /// Configure vertical minor ticks and optional label visibility/format.
+    #[must_use]
+    pub fn y_minor_ticks(mut self, mut minor: crate::coordinates::MinorTicks) -> Self {
+        let slot = &mut self.description.payload_mut().axes[1].minor_ticks;
+        if minor.format.is_none() {
+            minor.format.clone_from(&slot.format);
+        }
+        *slot = minor;
+        self
+    }
+
+    /// Borrow the configured vertical minor tick specification.
+    #[must_use]
+    pub fn get_y_minor_ticks(&self) -> &crate::coordinates::MinorTicks {
+        &self.description.y_axis_spec().minor_ticks
+    }
+
+    /// Set or clear the numeric format applied to visible vertical minor tick labels.
+    #[must_use]
+    pub fn y_minor_tick_format(self, format: impl Into<Option<NumericFormat>>) -> Self {
+        self.with_numeric_format(NumericTarget::Y_MINOR_TICK, format.into())
+    }
+}
+
+impl<K: crate::kind::Marker> Plot<K> {
+    /// Set the data-to-pixel aspect ratio constraint (`Auto`, `Equal`, or positive `Ratio`).
+    #[must_use]
+    pub fn aspect(mut self, aspect: crate::coordinates::Aspect) -> Self {
+        self.description.payload_mut().aspect = aspect;
+        self
+    }
+
+    /// Read the configured aspect ratio constraint.
+    #[must_use]
+    pub fn get_aspect(&self) -> crate::coordinates::Aspect {
+        self.description.aspect_spec()
+    }
+
+    /// Append an unbounded reference line clipped dynamically against the resolved window and breaks.
+    pub fn guide_line(
+        mut self,
+        anchor: (f64, f64),
+        definition: impl Into<crate::elements::InfiniteLineSpec>,
+    ) -> crate::Result<Self>
+    where
+        K: crate::kind::Guides,
+    {
+        let spec = crate::elements::GuideSpec::line(anchor, definition)?;
+        self.description.payload_mut().guides.push(spec);
+        Ok(self)
+    }
+
+    /// Append a shaded vertical reference band spanning `[lower, upper]` in x.
+    pub fn guide_x_band(mut self, lower: f64, upper: f64) -> crate::Result<Self>
+    where
+        K: crate::kind::Guides,
+    {
+        let spec = crate::elements::GuideSpec::x_band(lower, upper)?;
+        self.description.payload_mut().guides.push(spec);
+        Ok(self)
+    }
+
+    /// Append a shaded horizontal reference band spanning `[lower, upper]` in y.
+    pub fn guide_y_band(mut self, lower: f64, upper: f64) -> crate::Result<Self>
+    where
+        K: crate::kind::Guides,
+    {
+        let spec = crate::elements::GuideSpec::y_band(lower, upper)?;
+        self.description.payload_mut().guides.push(spec);
+        Ok(self)
     }
 }
 

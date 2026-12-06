@@ -223,20 +223,60 @@ const GUIDE_SEGMENT: &[grammar::Field] = &[
     grammar::custom("end", true, |ctx| grammar::pair(ctx.reference::<f64>())),
 ];
 
+const GUIDE_LINE: &[grammar::Field] = &[
+    grammar::custom("anchor", true, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("through", false, |ctx| {
+        grammar::pair(ctx.reference::<f64>())
+    }),
+    grammar::optional::<f64>("slope"),
+    grammar::custom("direction", false, |ctx| {
+        grammar::pair(ctx.reference::<f64>())
+    }),
+    grammar::custom(
+        "space",
+        false,
+        |_| serde_json::json!({ "type": "string", "enum": ["data", "projected"] }),
+    ),
+];
+
 const GUIDE_FIELDS: &[grammar::Field] = &[
     grammar::optional::<f64>("horizontal"),
     grammar::optional::<f64>("vertical"),
     grammar::custom("segment", false, |ctx| grammar::record(ctx, GUIDE_SEGMENT)),
+    grammar::custom("line", false, |ctx| {
+        grammar::with(
+            grammar::record(ctx, GUIDE_LINE),
+            grammar::exclusive(&["through", "slope", "direction"]),
+        )
+    }),
+    grammar::custom("x_band", false, |ctx| grammar::pair(ctx.reference::<f64>())),
+    grammar::custom("y_band", false, |ctx| grammar::pair(ctx.reference::<f64>())),
     grammar::optional::<crate::Color>("color"),
+    grammar::optional::<crate::Color>("fill"),
+    grammar::optional::<f64>("alpha"),
     grammar::optional::<f64>("width"),
     grammar::optional::<crate::style::LinePattern>("pattern"),
+    grammar::custom(
+        "range_effect",
+        false,
+        |_| serde_json::json!({ "type": "string", "enum": ["exclude", "include"] }),
+    ),
+    grammar::optional::<crate::data::RawKey>("facet"),
+    grammar::custom("target", false, |_| serde_json::json!({ "const": "all" })),
 ];
 
 impl Codec for GuideSpec {
     fn schema(ctx: &mut Schema) -> serde_json::Value {
         grammar::with(
             grammar::record(ctx, GUIDE_FIELDS),
-            grammar::exclusive(&["horizontal", "vertical", "segment"]),
+            grammar::exclusive(&[
+                "horizontal",
+                "vertical",
+                "segment",
+                "line",
+                "x_band",
+                "y_band",
+            ]),
         )
     }
 
@@ -251,9 +291,51 @@ impl Codec for GuideSpec {
                 segment.insert("end", vec![end.0, end.1].encode());
                 fields.insert("segment", segment.into())
             }
+            GuideGeometry::Infinite {
+                anchor,
+                definition,
+                space,
+            } => {
+                let mut line = InlineTable::new();
+                line.insert("anchor", vec![anchor.0, anchor.1].encode());
+                match definition {
+                    crate::elements::InfiniteLineSpec::Through(other) => {
+                        line.insert("through", vec![other.0, other.1].encode());
+                    }
+                    crate::elements::InfiniteLineSpec::Slope(slope) => {
+                        line.insert("slope", slope.encode());
+                    }
+                    crate::elements::InfiniteLineSpec::Direction((dx, dy)) => {
+                        line.insert("direction", vec![dx, dy].encode());
+                    }
+                }
+                if let Some(space) = space {
+                    line.insert(
+                        "space",
+                        match space {
+                            crate::elements::LineSpace::Data => "data",
+                            crate::elements::LineSpace::Projected => "projected",
+                        }
+                        .into(),
+                    );
+                }
+                fields.insert("line", line.into())
+            }
+            GuideGeometry::XBand { lower, upper } => {
+                fields.insert("x_band", vec![lower, upper].encode())
+            }
+            GuideGeometry::YBand { lower, upper } => {
+                fields.insert("y_band", vec![lower, upper].encode())
+            }
         };
         if let Some(color) = self.get_color() {
             fields.insert("color", color.encode());
+        }
+        if let Some(fill) = self.get_fill() {
+            fields.insert("fill", fill.encode());
+        }
+        if let Some(alpha) = self.get_alpha() {
+            fields.insert("alpha", alpha.encode());
         }
         if let Some(width) = self.get_width() {
             fields.insert("width", width.encode());
@@ -261,14 +343,35 @@ impl Codec for GuideSpec {
         if let Some(pattern) = self.get_pattern() {
             fields.insert("pattern", pattern.encode());
         }
+        if self.get_range_effect() == crate::elements::GuideRangeEffect::Include {
+            fields.insert("range_effect", "include".into());
+        }
+        if let Some(key) = self.get_facet() {
+            if let Ok(encoded) = crate::recipe::capture::portable_key(key) {
+                fields.insert("facet", encoded);
+            }
+        } else if self.is_target_all() {
+            fields.insert("target", "all".into());
+        }
         fields.into()
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "decodes all six closed guide geometry variants and optional modifiers"
+    )]
     fn decode(item: &Item, _: Option<Self>) -> Result<Self> {
         let fields = grammar::record_fields(item, GUIDE_FIELDS)?;
-        let geometry = ["horizontal", "vertical", "segment"]
-            .into_iter()
-            .filter(|name| fields.contains_key(name))
-            .collect::<Vec<_>>();
+        let geometry = [
+            "horizontal",
+            "vertical",
+            "segment",
+            "line",
+            "x_band",
+            "y_band",
+        ]
+        .into_iter()
+        .filter(|name| fields.contains_key(name))
+        .collect::<Vec<_>>();
         let [geometry] = geometry.as_slice() else {
             return Err(invalid("guide requires exactly one geometry"));
         };
@@ -292,16 +395,88 @@ impl Codec for GuideSpec {
                 )?;
                 Self::segment(x, y, u, v)
             }
+            "line" => {
+                let line = grammar::record_fields(
+                    fields.get("line").expect("validated geometry"),
+                    GUIDE_LINE,
+                )?;
+                let anchor = point_pair(
+                    line.get("anchor")
+                        .ok_or_else(|| invalid("missing line anchor"))?,
+                )?;
+                let defs = ["through", "slope", "direction"]
+                    .into_iter()
+                    .filter(|name| line.contains_key(name))
+                    .collect::<Vec<_>>();
+                let [def_name] = defs.as_slice() else {
+                    return Err(invalid(
+                        "guide line requires exactly one of through, slope, or direction",
+                    ));
+                };
+                let mut spec = match *def_name {
+                    "through" => {
+                        Self::line(anchor, point_pair(line.get("through").expect("present"))?)?
+                    }
+                    "slope" => Self::line(anchor, field::<f64>(line, "slope", None)?)?,
+                    "direction" => Self::line_direction(
+                        anchor,
+                        point_pair(line.get("direction").expect("present"))?,
+                    )?,
+                    _ => unreachable!("validated line definition"),
+                };
+                if let Some(space_item) = line.get("space") {
+                    let space = match space_item.as_str() {
+                        Some("data") => crate::elements::LineSpace::Data,
+                        Some("projected") => crate::elements::LineSpace::Projected,
+                        _ => return Err(invalid("guide line space must be 'data' or 'projected'")),
+                    };
+                    spec = spec.space(space);
+                }
+                spec
+            }
+            "x_band" => {
+                let (lo, hi) = point_pair(fields.get("x_band").expect("validated geometry"))?;
+                Self::x_band(lo, hi)?
+            }
+            "y_band" => {
+                let (lo, hi) = point_pair(fields.get("y_band").expect("validated geometry"))?;
+                Self::y_band(lo, hi)?
+            }
             _ => unreachable!("guide geometry"),
         };
         if let Some(color) = fields.get("color") {
             value = value.color(Codec::decode(color, None)?);
+        }
+        if let Some(fill) = fields.get("fill") {
+            value = value.fill(Codec::decode(fill, None)?);
+        }
+        if let Some(alpha) = fields.get("alpha") {
+            value = value.alpha(Codec::decode(alpha, None)?)?;
         }
         if let Some(width) = fields.get("width") {
             value = value.width(Codec::decode(width, None)?)?;
         }
         if let Some(pattern) = fields.get("pattern") {
             value = value.pattern(Codec::decode(pattern, None)?);
+        }
+        if let Some(effect) = fields.get("range_effect") {
+            value = match effect.as_str() {
+                Some("exclude") => value.range_effect(crate::elements::GuideRangeEffect::Exclude),
+                Some("include") => value.range_effect(crate::elements::GuideRangeEffect::Include),
+                _ => return Err(invalid("guide range_effect must be 'exclude' or 'include'")),
+            };
+        }
+        if fields.contains_key("facet") && fields.contains_key("target") {
+            return Err(invalid("guide cannot specify both facet and target"));
+        }
+        if let Some(facet_item) = fields.get("facet") {
+            let key: crate::data::RawKey = Codec::decode(facet_item, None)?;
+            value = value.facet(key);
+        } else if let Some(target_item) = fields.get("target") {
+            if target_item.as_str() != Some("all") {
+                return Err(invalid("guide target must be 'all'"));
+            }
+            value = value.target_all();
         }
         Ok(value)
     }

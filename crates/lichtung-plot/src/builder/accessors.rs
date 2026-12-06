@@ -923,6 +923,8 @@ impl PlotDescription {
         let slot = match &target.0 {
             Target::XTick => &payload.axes[0].format,
             Target::YTick => &payload.axes[1].format,
+            Target::XMinorTick => &payload.axes[0].minor_ticks.format,
+            Target::YMinorTick => &payload.axes[1].minor_ticks.format,
             Target::ColorLabel => &payload.color_label_format,
             Target::CellValue => &payload.cell_value_format,
             Target::EstimateLabel => &payload.estimate_label_format,
@@ -942,12 +944,12 @@ impl PlotDescription {
         use crate::{kind::Capability, numeric::target::Target};
         let kind = self.kind();
         let supported = match &target.0 {
-            Target::XTick => {
+            Target::XTick | Target::XMinorTick => {
                 Capability::NumericX.admits(kind)
                     && self.automatic_axis_category_values(kind, true).is_none()
                     && self.temporal_axis_kind(true).is_none()
             }
-            Target::YTick => {
+            Target::YTick | Target::YMinorTick => {
                 Capability::NumericY.admits(kind)
                     && self.automatic_axis_category_values(kind, false).is_none()
                     && self.temporal_axis_kind(false).is_none()
@@ -1147,7 +1149,11 @@ impl PlotDescription {
     }
 
     pub(crate) fn axis_scale_spec(&self) -> AxisScale {
-        self.payload.axis_scale
+        self.payload.axes[0].scale.clone()
+    }
+
+    pub(crate) fn aspect_spec(&self) -> crate::coordinates::Aspect {
+        self.payload.aspect
     }
 
     pub(crate) const fn interaction_connectors_spec(&self) -> Option<bool> {

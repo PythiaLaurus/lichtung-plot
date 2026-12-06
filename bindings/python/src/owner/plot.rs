@@ -18,7 +18,10 @@ use crate::input::{
     ResultScopeArgs, ResultSourceArgs, ResultTargetArgs,
 };
 use crate::output::PyOutput;
-use crate::values::numeric::{PyNumericFormat, PyTickGeneration, PyTimeTicks};
+use crate::values::numeric::scale::{extract_aspect, extract_axis_scale};
+use crate::values::numeric::{
+    PyAxisInterval, PyMinorTicks, PyNumericFormat, PyTickGeneration, PyTimeTicks,
+};
 use crate::values::{
     self, PyAlphaEncoding, PyCategoricalColorScale, PyColor, PyContinuousColorScale,
     PyHistogramGeometry, PyInteractionStyle, PyLabels, PyRaincloudGeometry,
@@ -48,6 +51,8 @@ fn numeric_target(
     Ok(match name {
         "x_tick" => (Target::X_TICK, CallbackSlot::XFormat),
         "y_tick" => (Target::Y_TICK, CallbackSlot::YFormat),
+        "x_minor_tick" => (Target::X_MINOR_TICK, CallbackSlot::XMinorFormat),
+        "y_minor_tick" => (Target::Y_MINOR_TICK, CallbackSlot::YMinorFormat),
         "color_label" => (Target::COLOR_LABEL, CallbackSlot::ColorFormat),
         "cell_value" => (Target::CELL_VALUE, CallbackSlot::HeatmapValues),
         "estimate_label" => (Target::ESTIMATE_LABEL, CallbackSlot::EstimateLabels),
@@ -1180,6 +1185,8 @@ owner_api! {
     format {
         x_tick_format: NumericX => XFormat;
         y_tick_format: NumericY => YFormat;
+        x_minor_tick_format: NumericX => XMinorFormat;
+        y_minor_tick_format: NumericY => YMinorFormat;
         color_label_format: ContinuousColor => ColorFormat;
         estimate_label_format: Coefficient => EstimateLabels;
         cell_value_format: Heatmap => HeatmapValues;
@@ -1194,6 +1201,8 @@ owner_api! {
     }
     flag {
         show_markers: Markers;
+        x_reversed: NumericX;
+        y_reversed: NumericY;
         connectors: Interaction;
         annotations: Heatmap;
         estimate_labels: Coefficient;
@@ -1978,10 +1987,74 @@ owner_api! {
         })
     }
 
-    fn scale(slf: &Bound<'_, Self>, scale: &str) -> PyResult<()> {
-        let scale = policy::axis_scale(scale)?;
+    fn x_scale(slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>) -> PyResult<()> {
+        let (scale, roots) = extract_axis_scale(slf.py(), scale)?;
+        Self::update_callback(slf, CallbackSlot::XScale, roots, |native| {
+            map_capability!(NumericX, native, plot => plot.x_scale(scale))
+        })
+    }
+
+    fn y_scale(slf: &Bound<'_, Self>, scale: &Bound<'_, PyAny>) -> PyResult<()> {
+        let (scale, roots) = extract_axis_scale(slf.py(), scale)?;
+        Self::update_callback(slf, CallbackSlot::YScale, roots, |native| {
+            map_capability!(NumericY, native, plot => plot.y_scale(scale))
+        })
+    }
+
+    fn x_breaks(slf: &Bound<'_, Self>, breaks: &Bound<'_, PyAny>) -> PyResult<()> {
+        let items = callbacks::sequence_with_messages::<Py<PyAxisInterval>>(
+            breaks,
+            "axis breaks must not be str",
+            "axis breaks must be an indexable sequence of AxisInterval",
+        )?;
+        let intervals: Vec<_> = items.iter().map(|item| item.get().native).collect();
         Self::update(slf, |native| {
-            map_capability!(Forest, native, plot => plot.scale(scale))
+            try_map_capability!(NumericX, native, plot => plot.x_breaks(intervals))
+        })
+    }
+
+    fn y_breaks(slf: &Bound<'_, Self>, breaks: &Bound<'_, PyAny>) -> PyResult<()> {
+        let items = callbacks::sequence_with_messages::<Py<PyAxisInterval>>(
+            breaks,
+            "axis breaks must not be str",
+            "axis breaks must be an indexable sequence of AxisInterval",
+        )?;
+        let intervals: Vec<_> = items.iter().map(|item| item.get().native).collect();
+        Self::update(slf, |native| {
+            try_map_capability!(NumericY, native, plot => plot.y_breaks(intervals))
+        })
+    }
+
+    fn x_minor_ticks(slf: &Bound<'_, Self>, minor: &PyMinorTicks) -> PyResult<()> {
+        let (minor_native, roots) = minor.snapshot(slf.py())?;
+        if minor_native.get_format().is_some() {
+            Self::update_callback(slf, CallbackSlot::XMinorFormat, roots, |native| {
+                map_capability!(NumericX, native, plot => plot.x_minor_ticks(minor_native))
+            })
+        } else {
+            Self::update(slf, |native| {
+                map_capability!(NumericX, native, plot => plot.x_minor_ticks(minor_native))
+            })
+        }
+    }
+
+    fn y_minor_ticks(slf: &Bound<'_, Self>, minor: &PyMinorTicks) -> PyResult<()> {
+        let (minor_native, roots) = minor.snapshot(slf.py())?;
+        if minor_native.get_format().is_some() {
+            Self::update_callback(slf, CallbackSlot::YMinorFormat, roots, |native| {
+                map_capability!(NumericY, native, plot => plot.y_minor_ticks(minor_native))
+            })
+        } else {
+            Self::update(slf, |native| {
+                map_capability!(NumericY, native, plot => plot.y_minor_ticks(minor_native))
+            })
+        }
+    }
+
+    fn aspect(slf: &Bound<'_, Self>, aspect: &Bound<'_, PyAny>) -> PyResult<()> {
+        let aspect = extract_aspect(aspect)?;
+        Self::update(slf, |native| {
+            map_capability!(All, native, plot => plot.aspect(aspect))
         })
     }
 
@@ -2035,27 +2108,57 @@ owner_api! {
         })
     }
 
+    #[allow(clippy::too_many_arguments, reason = "scientific guide geometry, styling and facet targeting")]
     fn guide_horizontal(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] y: f64,
         color: Option<PyRef<'_, PyColor>>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
         pattern: Option<&str>,
+        alpha: Option<f64>,
+        range_effect: Option<&str>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
     ) -> PyResult<()> {
-        let guide = guide_style(core::elements::GuideSpec::horizontal(y), color, width, pattern)?;
+        let guide = guide_style(
+            core::elements::GuideSpec::horizontal(y),
+            color,
+            None,
+            width,
+            pattern,
+            alpha,
+            range_effect,
+            facet,
+            target,
+        )?;
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
     }
 
+    #[allow(clippy::too_many_arguments, reason = "scientific guide geometry, styling and facet targeting")]
     fn guide_vertical(
         slf: &Bound<'_, Self>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] x: f64,
         color: Option<PyRef<'_, PyColor>>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
         pattern: Option<&str>,
+        alpha: Option<f64>,
+        range_effect: Option<&str>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
     ) -> PyResult<()> {
-        let guide = guide_style(core::elements::GuideSpec::vertical(x), color, width, pattern)?;
+        let guide = guide_style(
+            core::elements::GuideSpec::vertical(x),
+            color,
+            None,
+            width,
+            pattern,
+            alpha,
+            range_effect,
+            facet,
+            target,
+        )?;
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
@@ -2071,8 +2174,109 @@ owner_api! {
         color: Option<PyRef<'_, PyColor>>,
         #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
         pattern: Option<&str>,
+        alpha: Option<f64>,
+        range_effect: Option<&str>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
     ) -> PyResult<()> {
-        let guide = guide_style(core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end), color, width, pattern)?;
+        let guide = guide_style(
+            core::elements::GuideSpec::segment(x_start, y_start, x_end, y_end),
+            color,
+            None,
+            width,
+            pattern,
+            alpha,
+            range_effect,
+            facet,
+            target,
+        )?;
+        Self::update(slf, |native| {
+            map_capability!(Guides, native, plot => plot.guide(guide))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "infinite reference line definition, space, styling and facet targeting")]
+    fn guide_line(
+        slf: &Bound<'_, Self>,
+        anchor: (f64, f64),
+        second: Option<(f64, f64)>,
+        slope: Option<f64>,
+        direction: Option<(f64, f64)>,
+        space: Option<&str>,
+        color: Option<PyRef<'_, PyColor>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
+        pattern: Option<&str>,
+        alpha: Option<f64>,
+        range_effect: Option<&str>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
+    ) -> PyResult<()> {
+        let definition = match (second, slope, direction) {
+            (Some(pt), None, None) => core::elements::InfiniteLineSpec::Through(pt),
+            (None, Some(m), None) => core::elements::InfiniteLineSpec::Slope(m),
+            (None, None, Some(dir)) => core::elements::InfiniteLineSpec::Direction(dir),
+            _ => {
+                return Err(PyTypeError::new_err(
+                    "guide_line requires exactly one of second point, slope, or direction",
+                ));
+            }
+        };
+        let mut spec =
+            core::elements::GuideSpec::line(anchor, definition).map_err(crate::native_error)?;
+        if let Some(space) = space {
+            spec = spec.space(match space {
+                "data" => core::elements::LineSpace::Data,
+                "projected" => core::elements::LineSpace::Projected,
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "guide_line space must be 'data' or 'projected'; got {other:?}"
+                    )));
+                }
+            });
+        }
+        let guide = guide_style(spec, color, None, width, pattern, alpha, range_effect, facet, target)?;
+        Self::update(slf, |native| {
+            map_capability!(Guides, native, plot => plot.guide(guide))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "shaded reference band geometry, styling and facet targeting")]
+    fn guide_x_band(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] lower: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] upper: f64,
+        fill: Option<PyRef<'_, PyColor>>,
+        color: Option<PyRef<'_, PyColor>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
+        pattern: Option<&str>,
+        alpha: Option<f64>,
+        range_effect: Option<&str>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
+    ) -> PyResult<()> {
+        let spec = core::elements::GuideSpec::x_band(lower, upper).map_err(crate::native_error)?;
+        let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
+        Self::update(slf, |native| {
+            map_capability!(Guides, native, plot => plot.guide(guide))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "shaded reference band geometry, styling and facet targeting")]
+    fn guide_y_band(
+        slf: &Bound<'_, Self>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] lower: f64,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] upper: f64,
+        fill: Option<PyRef<'_, PyColor>>,
+        color: Option<PyRef<'_, PyColor>>,
+        #[pyo3(from_py_with = crate::input::numeric_argument)] width: Option<f32>,
+        pattern: Option<&str>,
+        alpha: Option<f64>,
+        range_effect: Option<&str>,
+        facet: Option<&Bound<'_, PyAny>>,
+        target: Option<&str>,
+    ) -> PyResult<()> {
+        let spec = core::elements::GuideSpec::y_band(lower, upper).map_err(crate::native_error)?;
+        let guide = guide_style(spec, color, fill, width, pattern, alpha, range_effect, facet, target)?;
         Self::update(slf, |native| {
             map_capability!(Guides, native, plot => plot.guide(guide))
         })
@@ -2289,20 +2493,61 @@ owner_api! {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "independent optional guide styling and targeting modifiers"
+)]
 fn guide_style(
     mut guide: core::elements::GuideSpec,
     color: Option<PyRef<'_, PyColor>>,
+    fill: Option<PyRef<'_, PyColor>>,
     width: Option<f32>,
     pattern: Option<&str>,
+    alpha: Option<f64>,
+    range_effect: Option<&str>,
+    facet: Option<&Bound<'_, PyAny>>,
+    target: Option<&str>,
 ) -> PyResult<core::elements::GuideSpec> {
     if let Some(color) = color {
         guide = guide.color(color.native);
+    }
+    if let Some(fill) = fill {
+        guide = guide.fill(fill.native);
     }
     if let Some(width) = width {
         guide = guide.width(width).map_err(crate::native_error)?;
     }
     if let Some(pattern) = pattern {
         guide = guide.pattern(policy::line_pattern(pattern)?);
+    }
+    if let Some(alpha) = alpha {
+        guide = guide.alpha(alpha).map_err(crate::native_error)?;
+    }
+    if let Some(effect) = range_effect {
+        guide = guide.range_effect(match effect {
+            "exclude" => core::elements::GuideRangeEffect::Exclude,
+            "include" => core::elements::GuideRangeEffect::Include,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "guide range_effect must be 'exclude' or 'include'; got {other:?}"
+                )));
+            }
+        });
+    }
+    if facet.is_some() && target.is_some() {
+        return Err(PyValueError::new_err(
+            "guide cannot specify both facet and target",
+        ));
+    }
+    if let Some(facet) = facet {
+        guide = guide.facet(values::data::capture_key(facet)?);
+    } else if let Some(target) = target {
+        if target != "all" {
+            return Err(PyValueError::new_err(format!(
+                "guide target must be 'all'; got {target:?}"
+            )));
+        }
+        guide = guide.target_all();
     }
     Ok(guide)
 }

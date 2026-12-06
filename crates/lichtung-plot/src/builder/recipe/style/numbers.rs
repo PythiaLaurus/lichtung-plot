@@ -60,6 +60,15 @@ pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Res
             }
             capture_format(&mut value, "format", axis.format.as_deref(), false)?;
         }
+        capture_format(
+            &mut value,
+            "minor_format",
+            axis.minor_ticks
+                .format
+                .as_deref()
+                .filter(|format| axis.minor_ticks.show_labels || format.is_declarative()),
+            false,
+        )?;
         axis_fields.insert(key, value.into());
     }
     if !axis_fields.is_empty() {
@@ -133,6 +142,7 @@ fn read_format(fields: &dyn TableLike, key: &str) -> Result<Option<NumericFormat
 const STYLE_AXIS_FIELDS: &[grammar::Field] = &[
     grammar::custom("generation", false, TickGeneration::schema),
     grammar::custom("format", false, NumericFormat::style_schema),
+    grammar::custom("minor_format", false, NumericFormat::style_schema),
 ];
 pub(super) fn schema(ctx: &mut Schema, kind: crate::spec::PlotKind) -> serde_json::Value {
     grammar::object(
@@ -149,6 +159,7 @@ struct AxisStyle {
     present: bool,
     generation: TickGeneration,
     format: Option<NumericFormat>,
+    minor_format: Option<NumericFormat>,
 }
 
 fn read_axes(item: Option<&Item>) -> Result<[AxisStyle; 2]> {
@@ -162,6 +173,7 @@ fn read_axes(item: Option<&Item>) -> Result<[AxisStyle; 2]> {
             let fields = grammar::record_fields(item, STYLE_AXIS_FIELDS)?;
             axis.present = true;
             axis.format = read_format(fields, "format")?;
+            axis.minor_format = read_format(fields, "minor_format")?;
             if let Some(item) = fields.get("generation") {
                 axis.generation = TickGeneration::from_recipe_value(item)
                     .map_err(|error| error.with_prefix(&format!("axes.{key}.generation")))?;
@@ -192,6 +204,12 @@ fn apply_axes(source: &mut PlotDescription, styles: [AxisStyle; 2]) -> Result<()
             style.format,
             axis.format.as_deref(),
             &format!("axes.{key}.format"),
+        )?
+        .map(Arc::new);
+        axis.minor_ticks.format = apply_format(
+            style.minor_format,
+            axis.minor_ticks.format.as_deref(),
+            &format!("axes.{key}.minor_format"),
         )?
         .map(Arc::new);
         axis.generation = style.generation;
@@ -289,6 +307,11 @@ pub(super) fn project(
                     .transpose()?;
                 capture_format(&mut style, "format", format.as_ref(), false)?;
             }
+            let minor_format = axis
+                .get("minor_format")
+                .map(NumericFormat::from_recipe_value)
+                .transpose()?;
+            capture_format(&mut style, "minor_format", minor_format.as_ref(), false)?;
         }
         axis_fields.insert(key, style.into());
     }

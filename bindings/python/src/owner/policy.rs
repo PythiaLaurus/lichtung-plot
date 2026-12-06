@@ -92,10 +92,6 @@ choice!(line_path_style, core::plots::LinePathStyle, {
     "neutral" => core::plots::LinePathStyle::Neutral,
     "hue" => core::plots::LinePathStyle::Hue,
 });
-choice!(axis_scale, core::coordinates::AxisScale, {
-    "linear" => core::coordinates::AxisScale::Linear,
-    "log10" => core::coordinates::AxisScale::Log10,
-});
 choice!(endpoints, core::plots::LabelEndpoints, {
     "none" => core::plots::LabelEndpoints::None,
     "first" => core::plots::LabelEndpoints::First,

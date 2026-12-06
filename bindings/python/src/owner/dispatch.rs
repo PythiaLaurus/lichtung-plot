@@ -38,6 +38,35 @@ macro_rules! map_kinds {
     };
 }
 
+macro_rules! try_map_kinds {
+    ($native:expr, [$($kind:ident),+], $plot:ident => $body:expr) => {
+        match $native {
+            $(NativePlot::$kind(mut config) => {
+                let $plot = config.native;
+                config.native = $body.map_err(crate::native_error)?;
+                Ok(NativePlot::$kind(config))
+            }),+,
+            _ => Err(pyo3::exceptions::PyTypeError::new_err(
+                "this exact plot family does not support that operation",
+            )),
+        }
+    };
+}
+
+macro_rules! try_map_capability {
+    (NumericX, $native:expr, $plot:ident => $body:expr) => {
+        try_map_kinds!($native, [Scatter, Histogram, Density, Qq, PointInterval, Line,
+            Trajectory, LinePath, Coefficient, Forest, Dumbbell, HorizontalBar,
+            StackedHorizontalBar, Regression, Marginal, Beeswarm, Waterfall],
+            $plot => $body)
+    };
+    (NumericY, $native:expr, $plot:ident => $body:expr) => {
+        try_map_kinds!($native, [Scatter, Histogram, Density, Qq, Line, Trajectory,
+            LinePath, Interaction, Bar, StackedBar, Boxplot, Violin, Raincloud,
+            Regression, Marginal], $plot => $body)
+    };
+}
+
 // These are the sealed sets in core kind.rs, not inferred visual similarities.
 macro_rules! map_capability {
     (All, $native:expr, $plot:ident => $body:expr) => {

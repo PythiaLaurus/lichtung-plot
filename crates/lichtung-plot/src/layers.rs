@@ -86,7 +86,49 @@ pub(crate) fn validate_guide_width(width: f32) -> Result<(), Error> {
     Ok(())
 }
 
-/// The scientific geometry of a supplemental reference line.
+/// Coordinate space in which an infinite reference line extends straight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineSpace {
+    /// Straight in raw scientific units `P + t * D`, then projected (may curve on nonlinear scales).
+    Data,
+    /// Straight in transformed scale / projected plane coordinates (default for two-point lines).
+    Projected,
+}
+
+/// Second operand defining an infinite reference line through an anchor point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InfiniteLineSpec {
+    /// Passes through a second distinct finite point `(x2, y2)`.
+    Through((f64, f64)),
+    /// Passes through the anchor with finite slope `dy / dx`.
+    Slope(f64),
+    /// Passes through the anchor along non-zero finite direction vector `(dx, dy)`.
+    Direction((f64, f64)),
+}
+
+impl From<(f64, f64)> for InfiniteLineSpec {
+    fn from(point: (f64, f64)) -> Self {
+        Self::Through(point)
+    }
+}
+
+impl From<f64> for InfiniteLineSpec {
+    fn from(slope: f64) -> Self {
+        Self::Slope(slope)
+    }
+}
+
+/// Whether finite guide anchor coordinates participate in automatic axis range calculation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
+pub enum GuideRangeEffect {
+    /// Never expand the automatic scientific window (default).
+    #[default]
+    Exclude,
+    /// Include explicitly authored finite anchors (never infinity or clipped intersections).
+    Include,
+}
+
+/// The scientific geometry of a supplemental reference line or shaded band.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum GuideGeometry {
@@ -107,19 +149,48 @@ pub enum GuideGeometry {
         /// Second endpoint.
         end: (f64, f64),
     },
+    /// An unbounded reference line clipped dynamically against the resolved window and breaks.
+    Infinite {
+        /// Finite anchor point `(x, y)`.
+        anchor: (f64, f64),
+        /// Second point, slope, or direction vector.
+        definition: InfiniteLineSpec,
+        /// Explicit extension space; `None` selects `Projected` for two-point lines and
+        /// linear axes, and errors on ambiguous bare slope under nonlinear scales.
+        space: Option<LineSpace>,
+    },
+    /// Shaded vertical band spanning `[lower, upper]` in x across the full y window.
+    XBand {
+        /// Lower x coordinate (`lower < upper`).
+        lower: f64,
+        /// Upper x coordinate.
+        upper: f64,
+    },
+    /// Shaded horizontal band spanning `[lower, upper]` in y across the full x window.
+    YBand {
+        /// Lower y coordinate (`lower < upper`).
+        lower: f64,
+        /// Upper y coordinate.
+        upper: f64,
+    },
 }
 
 /// An authored numeric guide, independent of its owner's effective theme.
 ///
-/// Geometry never expands the scientific window. Finite off-window portions
-/// are clipped; omitted visual fields resolve at preparation against the
-/// effective theme's estimate-reference stroke.
+/// By default (`GuideRangeEffect::Exclude`), geometry never expands the scientific
+/// window. Finite off-window portions are clipped without error; omitted visual fields
+/// resolve at preparation against the effective theme's estimate-reference stroke.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GuideSpec {
     geometry: GuideGeometry,
     color: Option<Color>,
     width: Option<f32>,
     pattern: Option<LinePattern>,
+    fill: Option<Color>,
+    alpha: Option<f64>,
+    range_effect: GuideRangeEffect,
+    facet: Option<crate::data::RawKey>,
+    target_all: bool,
 }
 
 impl GuideSpec {
@@ -129,6 +200,11 @@ impl GuideSpec {
             color: None,
             width: None,
             pattern: None,
+            fill: None,
+            alpha: None,
+            range_effect: GuideRangeEffect::Exclude,
+            facet: None,
+            target_all: false,
         }
     }
 
@@ -153,20 +229,187 @@ impl GuideSpec {
         })
     }
 
+    /// Construct an infinite reference line through `anchor`, passing through a second point
+    /// `(x2, y2)`, with slope `m: f64`, or along [`InfiniteLineSpec::Direction`].
+    pub fn line(
+        anchor: (f64, f64),
+        definition: impl Into<InfiniteLineSpec>,
+    ) -> Result<Self, Error> {
+        if !anchor.0.is_finite() || !anchor.1.is_finite() {
+            return Err(Error::Data(
+                format!(
+                    "guide line anchor must be finite; got ({}, {})",
+                    anchor.0, anchor.1
+                )
+                .into(),
+            ));
+        }
+        let definition = definition.into();
+        match definition {
+            InfiniteLineSpec::Through(other) => {
+                if !other.0.is_finite() || !other.1.is_finite() {
+                    return Err(Error::Data(
+                        format!(
+                            "guide line second point must be finite; got ({}, {})",
+                            other.0, other.1
+                        )
+                        .into(),
+                    ));
+                }
+                if (other.0 - anchor.0).abs() == 0.0 && (other.1 - anchor.1).abs() == 0.0 {
+                    return Err(Error::Data("guide line endpoints must be distinct".into()));
+                }
+            }
+            InfiniteLineSpec::Slope(slope) => {
+                if !slope.is_finite() {
+                    return Err(Error::Data(
+                        format!("guide line slope must be finite; got {slope}").into(),
+                    ));
+                }
+            }
+            InfiniteLineSpec::Direction((dx, dy)) => {
+                if !dx.is_finite() || !dy.is_finite() {
+                    return Err(Error::Data(
+                        format!("guide line direction must be finite; got ({dx}, {dy})").into(),
+                    ));
+                }
+                if dx == 0.0 && dy == 0.0 {
+                    return Err(Error::Data(
+                        "guide line direction vector must be non-zero".into(),
+                    ));
+                }
+            }
+        }
+        Ok(Self::new(GuideGeometry::Infinite {
+            anchor,
+            definition,
+            space: None,
+        }))
+    }
+
+    /// Construct an infinite reference line with an explicit non-zero direction vector `(dx, dy)`.
+    pub fn line_direction(anchor: (f64, f64), direction: (f64, f64)) -> Result<Self, Error> {
+        Self::line(anchor, InfiniteLineSpec::Direction(direction))
+    }
+
+    /// Construct a shaded vertical band spanning `[lower, upper]` in x.
+    pub fn x_band(lower: f64, upper: f64) -> Result<Self, Error> {
+        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+            return Err(Error::Data(
+                format!("guide x_band requires finite lower < upper; got ({lower}, {upper})")
+                    .into(),
+            ));
+        }
+        Ok(Self::new(GuideGeometry::XBand { lower, upper }))
+    }
+
+    /// Construct a shaded horizontal band spanning `[lower, upper]` in y.
+    pub fn y_band(lower: f64, upper: f64) -> Result<Self, Error> {
+        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+            return Err(Error::Data(
+                format!("guide y_band requires finite lower < upper; got ({lower}, {upper})")
+                    .into(),
+            ));
+        }
+        Ok(Self::new(GuideGeometry::YBand { lower, upper }))
+    }
+
     /// Borrow the original scientific geometry.
     pub const fn geometry(&self) -> &GuideGeometry {
         &self.geometry
     }
 
+    /// Set the explicit extension space (`Data` vs `Projected`) for an infinite reference line.
+    #[must_use]
+    pub fn space(mut self, space: LineSpace) -> Self {
+        if let GuideGeometry::Infinite {
+            space: ref mut slot,
+            ..
+        } = self.geometry
+        {
+            *slot = Some(space);
+        }
+        self
+    }
+
+    /// Control whether finite guide anchors expand automatic axis ranges.
+    #[must_use]
+    pub const fn range_effect(mut self, effect: GuideRangeEffect) -> Self {
+        self.range_effect = effect;
+        self
+    }
+
+    /// Return the configured range effect.
+    #[must_use]
+    pub const fn get_range_effect(&self) -> GuideRangeEffect {
+        self.range_effect
+    }
+
+    /// Override fill paint for a shaded `x_band` or `y_band`.
+    #[must_use]
+    pub const fn fill(mut self, color: Color) -> Self {
+        self.fill = Some(color);
+        self
+    }
+
+    /// Override opacity (`0.0..=1.0`) for a shaded band or guide stroke.
+    pub fn alpha(mut self, alpha: f64) -> Result<Self, Error> {
+        if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) {
+            return Err(Error::Data(
+                format!("guide alpha must be in 0.0..=1.0; got {alpha}").into(),
+            ));
+        }
+        self.alpha = Some(alpha);
+        Ok(self)
+    }
+
+    /// Target one original facet key (distinct from broadcasting via [`Self::target_all`]).
+    #[must_use]
+    pub fn facet(mut self, key: impl Into<crate::data::RawKey>) -> Self {
+        self.facet = Some(key.into());
+        self.target_all = false;
+        self
+    }
+
+    /// Broadcast this guide to every facet panel explicitly (`target="all"`).
+    #[must_use]
+    pub fn target_all(mut self) -> Self {
+        self.facet = None;
+        self.target_all = true;
+        self
+    }
+
+    /// Borrow the literal target facet key, if restricted to one facet panel.
+    #[must_use]
+    pub const fn get_facet(&self) -> Option<&crate::data::RawKey> {
+        self.facet.as_ref()
+    }
+
+    /// Whether this guide explicitly broadcasts to all facet panels.
+    #[must_use]
+    pub const fn is_target_all(&self) -> bool {
+        self.target_all
+    }
+
+    /// The explicitly supplied band fill color, if any.
+    #[must_use]
+    pub const fn get_fill(&self) -> Option<Color> {
+        self.fill
+    }
+
+    /// The explicitly supplied opacity multiplier, if any.
+    #[must_use]
+    pub const fn get_alpha(&self) -> Option<f64> {
+        self.alpha
+    }
+
     /// Supply all three exact visual overrides.
     #[must_use]
-    pub fn style(self, style: GuideStyle) -> Self {
-        Self {
-            geometry: self.geometry,
-            color: Some(style.color),
-            width: Some(style.width),
-            pattern: Some(style.pattern),
-        }
+    pub fn style(mut self, style: GuideStyle) -> Self {
+        self.color = Some(style.color);
+        self.width = Some(style.width);
+        self.pattern = Some(style.pattern);
+        self
     }
 
     /// Override only the complete reference paint.

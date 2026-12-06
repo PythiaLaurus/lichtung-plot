@@ -81,7 +81,7 @@ fn geometric(ratio: f64) -> lichtung_plot::Result<Plot<lichtung_plot::kind::Fore
         ),
         1.0,
     )
-    .scale(lichtung_plot::coordinates::AxisScale::Log10)
+    .x_scale(lichtung_plot::coordinates::AxisScale::Log10)
     .x_limits(1.0, 64.0)
     .x_tick_generation(TickGeneration::multiplicative(
         1.0,

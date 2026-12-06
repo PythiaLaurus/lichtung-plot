@@ -40,7 +40,7 @@ def main(directory: Path) -> None:
             reference=1.0,
         )
         .estimate_status(["estimated", "estimated", "not_estimable"])
-        .scale("log10")
+        .x_scale("log10")
         .title("Explicitly unavailable estimate")
         .x_label("Ratio (logarithmic scale)")
         .y_label("Outcome")

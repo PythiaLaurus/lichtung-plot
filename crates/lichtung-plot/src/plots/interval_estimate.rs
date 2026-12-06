@@ -916,12 +916,15 @@ fn prepare_model<'a>(
     }
     let scale = chart.axis_scale_spec();
     let transform = |value: f64| -> Result<f64, Error> {
-        match scale {
-            AxisScale::Linear => Ok(value),
+        match &scale {
             AxisScale::Log10 if value > 0.0 => crate::numeric::log10(value),
             AxisScale::Log10 => Err(Error::Data(format!(
                 "{family}: logarithmic scale requires strictly positive estimates, bounds, and reference values"
             ).into())),
+            _ => {
+                let _ = scale.forward(value)?;
+                Ok(value)
+            }
         }
     };
     let transformed_estimates =

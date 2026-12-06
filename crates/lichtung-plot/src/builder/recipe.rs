@@ -33,7 +33,6 @@ mod opacity;
 mod significance;
 pub(crate) mod style;
 
-choice!(AxisScale {Linear=>"linear",Log10=>"log10"});
 choice!(BarSpacing {Comfort=>"comfort",Compact=>"compact"});
 choice!(RegressionBand {PointwiseMean95=>"pointwise_mean95",Hidden=>"hidden"});
 choice!(QqLine {Quartiles=>"quartiles",Identity=>"identity",Hidden=>"hidden"});
@@ -329,7 +328,7 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::optional::<bool>("zero_line"),
     grammar::optional::<bool>("markers_visible"),
     grammar::optional::<Option<f64>>("coefficient_reference_line"),
-    grammar::optional::<AxisScale>("axis_scale"),
+    grammar::custom("aspect", false, |_| crate::coordinates::Aspect::schema()),
     grammar::custom("labels", false, labels_schema),
     grammar::custom("band", false, |ctx| grammar::group(ctx, BAND_FIELDS)),
     grammar::custom("axes", false, axes_schema),
@@ -500,7 +499,11 @@ impl Blueprint {
         let zero_line = field(fields, "zero_line", Some(false))?;
         let markers_visible = field(fields, "markers_visible", Some(true))?;
         let coefficient_reference_line = field(fields, "coefficient_reference_line", Some(None))?;
-        let axis_scale = field(fields, "axis_scale", Some(AxisScale::Linear))?;
+        let aspect = fields
+            .get("aspect")
+            .map(crate::coordinates::Aspect::from_recipe_item)
+            .transpose()?
+            .unwrap_or(crate::coordinates::Aspect::Auto);
         let (labels, grid_rows) = if let Some(item) = fields.get("labels") {
             read_labels(
                 item,
@@ -611,7 +614,7 @@ impl Blueprint {
                 payload.zero_line = zero_line;
                 payload.markers_visible = markers_visible;
                 payload.coefficient_reference_line = coefficient_reference_line;
-                payload.axis_scale = axis_scale;
+                payload.aspect = aspect;
                 payload.labels = labels;
                 if let Some(rows) = grid_rows {
                     let (values, displays) = resolver
@@ -790,6 +793,15 @@ const AXIS_FIELDS: &[grammar::Field] = &[
         crate::coordinates::TimeTicks::schema,
     ),
     grammar::custom("format", false, NumericFormat::schema),
+    grammar::custom("scale", false, |_| AxisScale::schema()),
+    grammar::optional::<bool>("reversed"),
+    grammar::custom("breaks", false, |ctx| {
+        grammar::array(grammar::pair(ctx.reference::<f64>()))
+    }),
+    grammar::custom("minor_ticks", false, |_| {
+        crate::coordinates::MinorTicks::schema()
+    }),
+    grammar::custom("minor_format", false, NumericFormat::schema),
     grammar::optional::<crate::coordinates::CategoryLabelSelection>("category_labels"),
 ];
 
@@ -1177,6 +1189,36 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
             );
         }
         axis.format = read_format(fields, "format")?.map(std::sync::Arc::new);
+        if let Some(scale_item) = fields.get("scale") {
+            axis.scale = AxisScale::from_recipe_item(scale_item)
+                .map_err(|error| error.with_prefix(&format!("axes.{key}.scale")))?;
+        }
+        axis.reversed = field(fields, "reversed", Some(false))?;
+        if let Some(breaks_item) = fields.get("breaks") {
+            let arr = breaks_item
+                .as_array()
+                .ok_or_else(|| invalid("axis breaks must be an array of [lower, upper] pairs"))?;
+            let mut decoded = Vec::with_capacity(arr.len());
+            for entry in arr {
+                let pair = entry
+                    .as_array()
+                    .ok_or_else(|| invalid("each axis break must be a [lower, upper] pair"))?;
+                if pair.len() != 2 {
+                    return Err(invalid("each axis break requires two finite endpoints"));
+                }
+                let lo = f64::decode(&Item::Value(pair.get(0).expect("len 2").clone()), None)?;
+                let hi = f64::decode(&Item::Value(pair.get(1).expect("len 2").clone()), None)?;
+                decoded.push(crate::coordinates::AxisInterval::open(lo, hi)?);
+            }
+            axis.breaks = crate::coordinates::scale::normalize_breaks(&decoded, key)?;
+        }
+        if let Some(minor_item) = fields.get("minor_ticks") {
+            axis.minor_ticks = crate::coordinates::MinorTicks::from_recipe_item(minor_item)
+                .map_err(|error| error.with_prefix(&format!("axes.{key}.minor_ticks")))?;
+        }
+        if let Some(minor_fmt) = read_format(fields, "minor_format")? {
+            axis.minor_ticks.format = Some(std::sync::Arc::new(minor_fmt));
+        }
         axis.category_labels = field(
             fields,
             "category_labels",
@@ -1187,6 +1229,10 @@ fn read_axes(item: &Item) -> Result<[AuthoredAxisSpec; 2]> {
     Ok(axes)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "serializes numeric and temporal axis windows, ticks, scale, reversal, breaks, and minor ticks"
+)]
 fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
     let mut fields = InlineTable::new();
     for (axis, key) in axes.iter().zip(["x", "y"]) {
@@ -1257,6 +1303,35 @@ fn encode_axes(axes: &[AuthoredAxisSpec; 2]) -> Result<Value> {
                 format
                     .recipe_value()
                     .map_err(|error| error.with_prefix(&format!("axes.{key}.format")))?,
+            );
+        }
+        if !axis.scale.is_linear() {
+            value.insert(
+                "scale",
+                axis.scale
+                    .recipe_value()
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.scale")))?,
+            );
+        }
+        if axis.reversed {
+            value.insert("reversed", true.into());
+        }
+        if !axis.breaks.is_empty() {
+            let mut arr = toml_edit::Array::new();
+            for brk in &axis.breaks {
+                arr.push(vec![brk.lower(), brk.upper()].encode());
+            }
+            value.insert("breaks", Value::from(arr));
+        }
+        if axis.minor_ticks.is_enabled() || axis.minor_ticks.labels_visible() {
+            value.insert("minor_ticks", axis.minor_ticks.recipe_value());
+        }
+        if let Some(minor_fmt) = &axis.minor_ticks.format {
+            value.insert(
+                "minor_format",
+                minor_fmt
+                    .recipe_value()
+                    .map_err(|error| error.with_prefix(&format!("axes.{key}.minor_format")))?,
             );
         }
         if !axis.category_labels.is_all() {
@@ -1426,12 +1501,9 @@ impl PlotDescription {
         if let Some(value) = payload.coefficient_reference_line {
             fields.insert("coefficient_reference_line", value.encode());
         }
-        authored(
-            &mut fields,
-            "axis_scale",
-            &payload.axis_scale,
-            &AxisScale::Linear,
-        );
+        if payload.aspect != crate::coordinates::Aspect::Auto {
+            fields.insert("aspect", payload.aspect.recipe_value());
+        }
         if payload.labels != crate::formatting::Labels::default() {
             fields.insert("labels", encode_labels(&payload.labels, context, path)?);
         }

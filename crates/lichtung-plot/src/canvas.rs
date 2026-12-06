@@ -1233,7 +1233,7 @@ impl Canvas {
                 // display coordinate space. A raw union across different
                 // transformations requires the later general axis-sharing path.
                 let scale = plot.axis_scale_spec();
-                if shared_scale.get_or_insert(scale) != &scale {
+                if shared_scale.get_or_insert_with(|| scale.clone()) != &scale {
                     return Err(Error::Data(
                         format!(
                             "canvas x-range group panel {index} has an incompatible x-axis scale"

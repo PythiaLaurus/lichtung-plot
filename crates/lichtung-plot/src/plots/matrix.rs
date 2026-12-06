@@ -882,6 +882,7 @@ pub(crate) fn measure(
             let axis = |ticks: &layout::NumericTickPlan, label: Option<&str>, role: usize| {
                 Ok::<_, Error>(layout::Axis {
                     source: ticks.source,
+                    minor_ticks: Vec::new(),
                     // Inner cells reuse the complete tick positions but do not
                     // consume a number label or a numeric explanation.
                     numeric: if label.is_some() {

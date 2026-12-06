@@ -328,13 +328,4 @@ pub enum EstimateStatus {
     NotEstimable,
 }
 
-/// Numeric scale used by interval-estimate plot families.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum AxisScale {
-    /// Untransformed additive scale.
-    #[default]
-    Linear,
-    /// Base-10 logarithmic scale for strictly positive multiplicative estimates.
-    Log10,
-}
+pub use crate::coordinates::AxisScale;

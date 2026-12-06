@@ -1,0 +1,1634 @@
+//! Continuous axis scales, open-interval axis breaks, minor ticks and aspect ratio.
+
+use std::fmt;
+use std::sync::Arc;
+
+use crate::numeric::format::NumericFormat;
+use crate::{Error, Result};
+
+type ScaleFn = dyn Fn(f64) -> Result<f64> + Send + Sync + 'static;
+
+/// Opaque custom forward/inverse scalar scale callback pair, compared by identity.
+#[derive(Clone)]
+pub struct ScaleFunction {
+    forward: Arc<ScaleFn>,
+    inverse: Arc<ScaleFn>,
+}
+
+impl ScaleFunction {
+    /// Construct a custom forward/inverse scale pair.
+    pub fn new<F, I>(forward: F, inverse: I) -> Self
+    where
+        F: Fn(f64) -> Result<f64> + Send + Sync + 'static,
+        I: Fn(f64) -> Result<f64> + Send + Sync + 'static,
+    {
+        Self {
+            forward: Arc::new(forward),
+            inverse: Arc::new(inverse),
+        }
+    }
+
+    /// Evaluate the forward transform `data -> scale`.
+    pub(crate) fn forward(&self, value: f64) -> Result<f64> {
+        let out = (self.forward)(value)?;
+        if !out.is_finite() {
+            return Err(Error::Data(
+                format!("custom axis scale forward({value}) returned non-finite value {out}")
+                    .into(),
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Evaluate the inverse transform `scale -> data`.
+    pub(crate) fn inverse(&self, value: f64) -> Result<f64> {
+        let out = (self.inverse)(value)?;
+        if !out.is_finite() {
+            return Err(Error::Data(
+                format!("custom axis scale inverse({value}) returned non-finite value {out}")
+                    .into(),
+            ));
+        }
+        Ok(out)
+    }
+
+    fn identity_usize(&self) -> usize {
+        Arc::as_ptr(&self.forward).cast::<()>() as usize
+    }
+}
+
+impl PartialEq for ScaleFunction {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.forward, &other.forward) && Arc::ptr_eq(&self.inverse, &other.inverse)
+    }
+}
+
+impl fmt::Debug for ScaleFunction {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("ScaleFunction(..)")
+    }
+}
+
+/// Monotonic 1D continuous scale transforming scientific data into projected axis units.
+///
+/// `AxisScale::Log10` preserves exact power-of-10 exponent semantics (including
+/// Forest exact `log10` display rules). Real singularities (e.g. `x <= 0` on
+/// logarithmic scales, `x <= 0` or `x >= 1` on `Logit`) always fail cleanly and
+/// are never silently clamped.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub enum AxisScale {
+    /// Untransformed additive scale.
+    #[default]
+    Linear,
+    /// Base-10 logarithmic scale for strictly positive values.
+    Log10,
+    /// General logarithmic scale for strictly positive values (`base > 0`, `base != 1`).
+    Log {
+        /// Logarithm base (`> 0`, `!= 1`).
+        base: f64,
+    },
+    /// Symmetric logarithmic scale: linear inside `[-linthresh, linthresh]`,
+    /// logarithmic outside with smooth scale factor `linscale`.
+    SymLog {
+        /// Positive half-width of the central linear region.
+        linthresh: f64,
+        /// Relative visual stretch of the linear region (Matplotlib convention, default `1.0`).
+        linscale: f64,
+        /// Logarithm base outside `[-linthresh, linthresh]` (`> 0`, `!= 1`).
+        base: f64,
+    },
+    /// Inverse hyperbolic sine scale `asinh(x / linear_width)`.
+    Asinh {
+        /// Positive linear transition scale near zero.
+        linear_width: f64,
+    },
+    /// Log-odds scale `ln(p / (1 - p))` on the strictly open interval `(0, 1)`.
+    Logit,
+    /// Application-supplied monotonic forward/inverse transform pair (non-portable in recipes).
+    Function(ScaleFunction),
+}
+
+impl PartialEq for AxisScale {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Linear, Self::Linear)
+            | (Self::Log10, Self::Log10)
+            | (Self::Logit, Self::Logit) => true,
+            (Self::Log { base: a }, Self::Log { base: b }) => a.to_bits() == b.to_bits(),
+            (
+                Self::SymLog {
+                    linthresh: la,
+                    linscale: sa,
+                    base: ba,
+                },
+                Self::SymLog {
+                    linthresh: lb,
+                    linscale: sb,
+                    base: bb,
+                },
+            ) => {
+                la.to_bits() == lb.to_bits()
+                    && sa.to_bits() == sb.to_bits()
+                    && ba.to_bits() == bb.to_bits()
+            }
+            (Self::Asinh { linear_width: a }, Self::Asinh { linear_width: b }) => {
+                a.to_bits() == b.to_bits()
+            }
+            (Self::Function(a), Self::Function(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for AxisScale {}
+
+fn validate_log_base(base: f64) -> Result<f64> {
+    if !base.is_finite() || base <= 0.0 || (base - 1.0).abs() == 0.0 {
+        return Err(Error::Data(
+            format!("logarithmic base must be finite, strictly positive, and not 1; got {base}")
+                .into(),
+        ));
+    }
+    Ok(base)
+}
+
+impl AxisScale {
+    /// Linear untransformed scale.
+    #[must_use]
+    pub const fn linear() -> Self {
+        Self::Linear
+    }
+
+    /// Exact base-10 logarithmic scale.
+    #[must_use]
+    pub const fn log10() -> Self {
+        Self::Log10
+    }
+
+    /// Logarithmic scale with explicit base (`base > 0`, `base != 1`).
+    ///
+    /// Passing exact `10.0` returns [`Self::Log10`] so a single canonical
+    /// representation handles base-10 logarithmic axes.
+    pub fn log(base: f64) -> Result<Self> {
+        let base = validate_log_base(base)?;
+        if base.to_bits() == 10.0_f64.to_bits() {
+            Ok(Self::Log10)
+        } else {
+            Ok(Self::Log { base })
+        }
+    }
+
+    /// Symmetric logarithmic scale (`linthresh > 0`, `linscale > 0`, `base > 0`, `base != 1`).
+    pub fn symlog(linthresh: f64, linscale: f64, base: f64) -> Result<Self> {
+        if !linthresh.is_finite() || linthresh <= 0.0 {
+            return Err(Error::Data(
+                format!("symlog linthresh must be finite and > 0; got {linthresh}").into(),
+            ));
+        }
+        if !linscale.is_finite() || linscale <= 0.0 {
+            return Err(Error::Data(
+                format!("symlog linscale must be finite and > 0; got {linscale}").into(),
+            ));
+        }
+        let base = validate_log_base(base)?;
+        Ok(Self::SymLog {
+            linthresh,
+            linscale,
+            base,
+        })
+    }
+
+    /// Inverse hyperbolic sine scale (`linear_width > 0`).
+    pub fn asinh(linear_width: f64) -> Result<Self> {
+        if !linear_width.is_finite() || linear_width <= 0.0 {
+            return Err(Error::Data(
+                format!("asinh linear_width must be finite and > 0; got {linear_width}").into(),
+            ));
+        }
+        Ok(Self::Asinh { linear_width })
+    }
+
+    /// Logit scale `ln(p / (1 - p))` on the open interval `(0, 1)`.
+    #[must_use]
+    pub const fn logit() -> Self {
+        Self::Logit
+    }
+
+    /// Custom forward/inverse function scale (non-portable for recipes).
+    pub fn function<F, I>(forward: F, inverse: I) -> Self
+    where
+        F: Fn(f64) -> Result<f64> + Send + Sync + 'static,
+        I: Fn(f64) -> Result<f64> + Send + Sync + 'static,
+    {
+        Self::Function(ScaleFunction::new(forward, inverse))
+    }
+
+    /// Validate parameters of a directly constructed variant.
+    pub fn validate(&self) -> Result<()> {
+        match *self {
+            Self::Linear | Self::Log10 | Self::Logit | Self::Function(_) => Ok(()),
+            Self::Log { base } => validate_log_base(base).map(|_| ()),
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => Self::symlog(linthresh, linscale, base).map(|_| ()),
+            Self::Asinh { linear_width } => Self::asinh(linear_width).map(|_| ()),
+        }
+    }
+
+    /// Short canonical scale kind label.
+    #[must_use]
+    pub const fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::Log10 => "log10",
+            Self::Log { .. } => "log",
+            Self::SymLog { .. } => "symlog",
+            Self::Asinh { .. } => "asinh",
+            Self::Logit => "logit",
+            Self::Function(_) => "function",
+        }
+    }
+
+    /// Whether this scale is the identity linear scale.
+    #[must_use]
+    pub const fn is_linear(&self) -> bool {
+        matches!(self, Self::Linear)
+    }
+
+    /// Whether this scale is strictly `Log10`.
+    #[must_use]
+    pub const fn is_log10(&self) -> bool {
+        matches!(self, Self::Log10)
+    }
+
+    /// Whether this scale applies any nonlinear transformation.
+    #[must_use]
+    pub const fn is_nonlinear(&self) -> bool {
+        !self.is_linear()
+    }
+
+    /// Whether this scale uses an application callback (non-portable).
+    #[must_use]
+    pub const fn is_function(&self) -> bool {
+        matches!(self, Self::Function(_))
+    }
+
+    /// Return the logarithmic base if this scale is `Log10` or `Log`.
+    #[must_use]
+    pub const fn log_base(&self) -> Option<f64> {
+        match *self {
+            Self::Log10 => Some(10.0),
+            Self::Log { base } => Some(base),
+            _ => None,
+        }
+    }
+
+    /// Transform a raw scientific coordinate into projected scale space.
+    pub fn forward(&self, value: f64) -> Result<f64> {
+        if !value.is_finite() {
+            return Err(Error::Data(
+                format!(
+                    "{} scale requires finite coordinates; got {value}",
+                    self.kind_name()
+                )
+                .into(),
+            ));
+        }
+        match self {
+            Self::Linear => Ok(value),
+            Self::Log10 => {
+                if value <= 0.0 {
+                    return Err(Error::Data(
+                        format!("log10 scale requires strictly positive coordinates; got {value}")
+                            .into(),
+                    ));
+                }
+                crate::numeric::log10(value)
+            }
+            Self::Log { base } => {
+                let base = validate_log_base(*base)?;
+                if value <= 0.0 {
+                    return Err(Error::Data(
+                        format!(
+                            "log({base}) scale requires strictly positive coordinates; got {value}"
+                        )
+                        .into(),
+                    ));
+                }
+                let out = value.log(base);
+                if !out.is_finite() {
+                    return Err(Error::Data(
+                        format!("log({base}) overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                Self::symlog(*linthresh, *linscale, *base)?;
+                let abs = value.abs();
+                let sign = if value < 0.0 { -1.0 } else { 1.0 };
+                let lin_adj = *linscale / (1.0 - base.recip());
+                let out = if abs <= *linthresh {
+                    value * (lin_adj / *linthresh)
+                } else {
+                    sign * (lin_adj + (abs / *linthresh).log(*base))
+                };
+                if !out.is_finite() {
+                    return Err(Error::Data(
+                        format!("symlog scale overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Asinh { linear_width } => {
+                Self::asinh(*linear_width)?;
+                let out = (value / *linear_width).asinh();
+                if !out.is_finite() {
+                    return Err(Error::Data(
+                        format!("asinh scale overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Logit => {
+                if value <= 0.0 || value >= 1.0 {
+                    return Err(Error::Data(
+                        format!(
+                            "logit scale requires coordinates strictly inside (0, 1); got {value}"
+                        )
+                        .into(),
+                    ));
+                }
+                let out = (value / (1.0 - value)).ln();
+                if !out.is_finite() {
+                    return Err(Error::Data(
+                        format!("logit scale overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Function(func) => func.forward(value),
+        }
+    }
+
+    /// Transform a projected scale coordinate back into raw scientific units.
+    pub fn inverse(&self, value: f64) -> Result<f64> {
+        if !value.is_finite() {
+            return Err(Error::Data(
+                format!(
+                    "{} scale inverse requires finite input; got {value}",
+                    self.kind_name()
+                )
+                .into(),
+            ));
+        }
+        match self {
+            Self::Linear => Ok(value),
+            Self::Log10 => {
+                let out = 10.0_f64.powf(value);
+                if !out.is_finite() || out <= 0.0 {
+                    return Err(Error::Data(
+                        format!("log10 inverse overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Log { base } => {
+                let base = validate_log_base(*base)?;
+                let out = base.powf(value);
+                if !out.is_finite() || out <= 0.0 {
+                    return Err(Error::Data(
+                        format!("log({base}) inverse overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                Self::symlog(*linthresh, *linscale, *base)?;
+                let abs = value.abs();
+                let sign = if value < 0.0 { -1.0 } else { 1.0 };
+                let lin_adj = *linscale / (1.0 - base.recip());
+                let out = if abs <= lin_adj {
+                    value * (*linthresh / lin_adj)
+                } else {
+                    sign * (*linthresh) * base.powf(abs - lin_adj)
+                };
+                if !out.is_finite() {
+                    return Err(Error::Data(
+                        format!("symlog inverse overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Asinh { linear_width } => {
+                Self::asinh(*linear_width)?;
+                let out = *linear_width * value.sinh();
+                if !out.is_finite() {
+                    return Err(Error::Data(
+                        format!("asinh inverse overflowed at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Logit => {
+                let out = if value >= 0.0 {
+                    let e = (-value).exp();
+                    1.0 / (1.0 + e)
+                } else {
+                    let e = value.exp();
+                    e / (1.0 + e)
+                };
+                if !out.is_finite() || out <= 0.0 || out >= 1.0 {
+                    return Err(Error::Data(
+                        format!("logit inverse underflowed/saturated at {value}").into(),
+                    ));
+                }
+                Ok(out)
+            }
+            Self::Function(func) => func.inverse(value),
+        }
+    }
+
+    /// Check domain validity and monotonicity across `(lo, hi)` (for custom functions,
+    /// verifies finite increasing values and approximate round-trip consistency at endpoints & midpoint).
+    pub(crate) fn validate_range(&self, range: (f64, f64), axis: &str) -> Result<(f64, f64)> {
+        self.validate()?;
+        let (lo, hi) = range;
+        if !lo.is_finite() || !hi.is_finite() || lo > hi {
+            return Err(Error::Data(
+                format!("{axis}: invalid coordinate range ({lo}, {hi})").into(),
+            ));
+        }
+        let flo = self
+            .forward(lo)
+            .map_err(|e| Error::Data(format!("{axis}: {e}").into()))?;
+        let fhi = self
+            .forward(hi)
+            .map_err(|e| Error::Data(format!("{axis}: {e}").into()))?;
+        if lo < hi && flo >= fhi {
+            return Err(Error::Data(
+                format!(
+                    "{axis}: {} scale must be strictly increasing on [{lo}, {hi}] (got [{flo}, {fhi}])",
+                    self.kind_name()
+                )
+                .into(),
+            ));
+        }
+        if matches!(self, Self::Function(_)) && lo < hi {
+            let mid = 0.5 * (lo + hi);
+            let fmid = self.forward(mid)?;
+            if !(flo < fmid && fmid < fhi) {
+                return Err(Error::Data(
+                    format!("{axis}: custom scale is not strictly increasing at midpoint {mid}")
+                        .into(),
+                ));
+            }
+            for &(raw, mapped) in &[(lo, flo), (mid, fmid), (hi, fhi)] {
+                let back = self.inverse(mapped)?;
+                let tol = 1e-4 * raw.abs().max(1.0);
+                if (back - raw).abs() > tol {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis}: custom scale inverse({mapped}) returned {back}, inconsistent with {raw}"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        Ok((flo, fhi))
+    }
+
+    /// Compute padded auto-range in raw data units by applying a 5% margin in scale space,
+    /// guaranteeing logarithmic/logit bounds remain strictly inside the valid domain.
+    pub(crate) fn auto_range(&self, observed: (f64, f64), axis: &str) -> Result<(f64, f64)> {
+        if self.is_linear() {
+            return crate::layout::continuous_auto_range(observed, None);
+        }
+        let (flo, fhi) = self.validate_range(observed, axis)?;
+        let span = fhi - flo;
+        let pad = if span.abs() == 0.0 { 0.5 } else { span * 0.05 };
+        let lo = self.inverse(flo - pad).unwrap_or(observed.0);
+        let hi = self.inverse(fhi + pad).unwrap_or(observed.1);
+        if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+            return Err(Error::Data(
+                format!(
+                    "{axis}: unable to expand singleton domain on {} scale",
+                    self.kind_name()
+                )
+                .into(),
+            ));
+        }
+        Ok((lo, hi))
+    }
+
+    /// Generate clean automatic tick positions in raw scientific units for a nonlinear axis.
+    pub(crate) fn automatic_ticks(&self, range: (f64, f64), max_ticks: usize) -> Result<Vec<f64>> {
+        let max_ticks = max_ticks.clamp(2, 10);
+        let (lo, hi) = range;
+        if let Some(base) = self.log_base() {
+            let flo = self.forward(lo)?;
+            let fhi = self.forward(hi)?;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "bounded float log exponent fits i32"
+            )]
+            let k_min = flo.ceil() as i32;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "bounded float log exponent fits i32"
+            )]
+            let k_max = fhi.floor() as i32;
+            let mut ticks = Vec::new();
+            if k_max >= k_min {
+                let count = i64::from(k_max) - i64::from(k_min) + 1;
+                let max_i64 = i64::try_from(max_ticks).unwrap_or(i64::MAX).max(1);
+                let step = ((count + max_i64 - 1) / max_i64).max(1);
+                let mut k = i64::from(k_min);
+                while k <= i64::from(k_max) {
+                    #[expect(clippy::cast_possible_truncation, reason = "within k_min..=k_max")]
+                    let val = base.powi(k as i32);
+                    if val.is_finite() && val >= lo * (1.0 - 1e-12) && val <= hi * (1.0 + 1e-12) {
+                        ticks.push(val.clamp(lo, hi));
+                    }
+                    k += step;
+                }
+            }
+            if ticks.len() < 2 && base.to_bits() == 10.0_f64.to_bits() {
+                ticks.clear();
+                for k in (k_min - 1)..=(k_max + 1) {
+                    let decade = 10.0_f64.powi(k);
+                    for m in [1.0, 2.0, 5.0] {
+                        let v = m * decade;
+                        if v >= lo && v <= hi && v.is_finite() {
+                            ticks.push(v);
+                        }
+                    }
+                }
+            }
+            if ticks.len() >= 2 {
+                return Ok(ticks);
+            }
+        }
+        if matches!(self, Self::Logit) {
+            let candidates = [
+                0.0001, 0.001, 0.01, 0.05, 0.1, 0.2, 0.25, 0.5, 0.75, 0.8, 0.9, 0.95, 0.99, 0.999,
+                0.9999,
+            ];
+            let mut ticks: Vec<f64> = candidates
+                .into_iter()
+                .filter(|&v| v >= lo && v <= hi)
+                .collect();
+            if ticks.len() > max_ticks {
+                let stride = ticks.len().div_ceil(max_ticks);
+                ticks = ticks.into_iter().step_by(stride).collect();
+            }
+            if ticks.len() >= 2 {
+                return Ok(ticks);
+            }
+        }
+        if let Self::SymLog {
+            linthresh, base, ..
+        } = *self
+        {
+            let mut ticks = Vec::new();
+            if lo <= 0.0 && hi >= 0.0 {
+                ticks.push(0.0);
+            }
+            for sign in [-1.0_f64, 1.0_f64] {
+                for exp in 0..=16 {
+                    let v = sign * linthresh * base.powi(exp);
+                    if v.is_finite() && v >= lo && v <= hi {
+                        ticks.push(v);
+                    }
+                }
+            }
+            ticks.sort_by(f64::total_cmp);
+            ticks.dedup_by(|a, b| (*a - *b).abs() == 0.0);
+            if ticks.len() > max_ticks {
+                let stride = ticks.len().div_ceil(max_ticks);
+                ticks = ticks.into_iter().step_by(stride).collect();
+            }
+            if ticks.len() >= 2 {
+                return Ok(ticks);
+            }
+        }
+        let flo = self.forward(lo)?;
+        let fhi = self.forward(hi)?;
+        let n = max_ticks.clamp(2, 6);
+        let mut ticks = Vec::with_capacity(n);
+        for i in 0..n {
+            #[expect(clippy::cast_precision_loss, reason = "n <= 6")]
+            let frac = i as f64 / (n - 1) as f64;
+            let raw = self.inverse(flo + frac * (fhi - flo))?;
+            ticks.push(raw.clamp(lo, hi));
+        }
+        Ok(ticks)
+    }
+
+    pub(crate) fn observe_feedback(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<()> {
+        match *self {
+            Self::Linear => round.observe_count(0),
+            Self::Log10 => round.observe_count(1),
+            Self::Log { base } => {
+                round.observe_count(2)?;
+                round.observe_number(base)
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                round.observe_count(3)?;
+                round.observe_number(linthresh)?;
+                round.observe_number(linscale)?;
+                round.observe_number(base)
+            }
+            Self::Asinh { linear_width } => {
+                round.observe_count(4)?;
+                round.observe_number(linear_width)
+            }
+            Self::Logit => round.observe_count(5),
+            Self::Function(ref func) => {
+                round.observe_count(6)?;
+                round.observe_count(func.identity_usize())
+            }
+        }
+    }
+
+    pub(crate) fn schema() -> serde_json::Value {
+        serde_json::json!({
+            "oneOf": [
+                { "type": "string", "enum": ["linear", "log10", "logit"] },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "base"],
+                    "properties": {
+                        "kind": { "const": "log" },
+                        "base": { "type": "number", "exclusiveMinimum": 0.0 }
+                    }
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "linthresh"],
+                    "properties": {
+                        "kind": { "const": "symlog" },
+                        "linthresh": { "type": "number", "exclusiveMinimum": 0.0 },
+                        "linscale": { "type": "number", "exclusiveMinimum": 0.0 },
+                        "base": { "type": "number", "exclusiveMinimum": 0.0 }
+                    }
+                },
+                {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["kind", "linear_width"],
+                    "properties": {
+                        "kind": { "const": "asinh" },
+                        "linear_width": { "type": "number", "exclusiveMinimum": 0.0 }
+                    }
+                }
+            ]
+        })
+    }
+
+    pub(crate) fn recipe_value(&self) -> Result<toml_edit::Value> {
+        match *self {
+            Self::Linear => Ok("linear".into()),
+            Self::Log10 => Ok("log10".into()),
+            Self::Logit => Ok("logit".into()),
+            Self::Log { base } => {
+                let mut table = toml_edit::InlineTable::new();
+                table.insert("kind", "log".into());
+                table.insert("base", base.into());
+                Ok(toml_edit::Value::InlineTable(table))
+            }
+            Self::SymLog {
+                linthresh,
+                linscale,
+                base,
+            } => {
+                let mut table = toml_edit::InlineTable::new();
+                table.insert("kind", "symlog".into());
+                table.insert("linthresh", linthresh.into());
+                if linscale.to_bits() != 1.0_f64.to_bits() {
+                    table.insert("linscale", linscale.into());
+                }
+                if base.to_bits() != 10.0_f64.to_bits() {
+                    table.insert("base", base.into());
+                }
+                Ok(toml_edit::Value::InlineTable(table))
+            }
+            Self::Asinh { linear_width } => {
+                let mut table = toml_edit::InlineTable::new();
+                table.insert("kind", "asinh".into());
+                table.insert("linear_width", linear_width.into());
+                Ok(toml_edit::Value::InlineTable(table))
+            }
+            Self::Function(_) => Err(Error::Data(
+                "AxisScale::function cannot be exported to a portable recipe".into(),
+            )),
+        }
+    }
+
+    pub(crate) fn from_recipe_item(item: &toml_edit::Item) -> Result<Self> {
+        if let Some(name) = item.as_str() {
+            return match name {
+                "linear" => Ok(Self::Linear),
+                "log10" => Ok(Self::Log10),
+                "logit" => Ok(Self::Logit),
+                other => Err(Error::Data(
+                    format!("unknown axis scale name {other:?}").into(),
+                )),
+            };
+        }
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| Error::Data("axis scale must be a string or table".into()))?;
+        let kind = table
+            .get("kind")
+            .and_then(toml_edit::Item::as_str)
+            .ok_or_else(|| Error::Data("axis scale table requires string field `kind`".into()))?;
+        let num = |key: &str| -> Option<Result<f64>> {
+            let entry = table.get(key)?;
+            if let Some(v) = entry.as_float() {
+                Some(Ok(v))
+            } else if let Some(v) = entry.as_integer() {
+                #[expect(clippy::cast_precision_loss, reason = "TOML integer parameter to f64")]
+                Some(Ok(v as f64))
+            } else {
+                Some(Err(Error::Data(
+                    format!("axis scale field {key:?} must be numeric").into(),
+                )))
+            }
+        };
+        match kind {
+            "log" => {
+                let base = num("base")
+                    .ok_or_else(|| Error::Data("log scale requires `base`".into()))??;
+                Self::log(base)
+            }
+            "symlog" => {
+                let linthresh = num("linthresh")
+                    .ok_or_else(|| Error::Data("symlog scale requires `linthresh`".into()))??;
+                let linscale = num("linscale").transpose()?.unwrap_or(1.0);
+                let base = num("base").transpose()?.unwrap_or(10.0);
+                Self::symlog(linthresh, linscale, base)
+            }
+            "asinh" => {
+                let linear_width = num("linear_width")
+                    .ok_or_else(|| Error::Data("asinh scale requires `linear_width`".into()))??;
+                Self::asinh(linear_width)
+            }
+            other => Err(Error::Data(
+                format!("unknown axis scale kind {other:?}").into(),
+            )),
+        }
+    }
+}
+
+/// Strictly open finite interval `(lower, upper)` removed from a continuous axis.
+#[derive(Debug, Clone, Copy)]
+pub struct AxisInterval {
+    lower: f64,
+    upper: f64,
+}
+
+impl PartialEq for AxisInterval {
+    fn eq(&self, other: &Self) -> bool {
+        self.lower.to_bits() == other.lower.to_bits()
+            && self.upper.to_bits() == other.upper.to_bits()
+    }
+}
+
+impl AxisInterval {
+    /// Construct a finite open interval `(lower, upper)` with `lower < upper`.
+    pub fn open(lower: f64, upper: f64) -> Result<Self> {
+        if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+            return Err(Error::Data(
+                format!(
+                    "axis break interval must be finite with lower < upper; got ({lower}, {upper})"
+                )
+                .into(),
+            ));
+        }
+        Ok(Self { lower, upper })
+    }
+
+    /// Open lower endpoint.
+    #[must_use]
+    pub const fn lower(self) -> f64 {
+        self.lower
+    }
+
+    /// Open upper endpoint.
+    #[must_use]
+    pub const fn upper(self) -> f64 {
+        self.upper
+    }
+
+    /// Whether `value` lies strictly inside the open interval `(lower, upper)`.
+    #[must_use]
+    pub fn contains_open(self, value: f64) -> bool {
+        value > self.lower && value < self.upper
+    }
+}
+
+/// Validate, sort and check disjointness of open axis break intervals.
+pub(crate) fn normalize_breaks(breaks: &[AxisInterval], axis: &str) -> Result<Vec<AxisInterval>> {
+    if breaks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sorted = Vec::new();
+    crate::data::source::reserve_source(&mut sorted, breaks.len())?;
+    for interval in breaks {
+        let _ = AxisInterval::open(interval.lower, interval.upper)?;
+        sorted.push(*interval);
+    }
+    sorted.sort_by(|a, b| {
+        a.lower
+            .total_cmp(&b.lower)
+            .then(a.upper.total_cmp(&b.upper))
+    });
+    for pair in sorted.windows(2) {
+        if pair[1].lower < pair[0].upper {
+            return Err(Error::Data(
+                format!(
+                    "{axis}: overlapping axis breaks ({}, {}) and ({}, {})",
+                    pair[0].lower, pair[0].upper, pair[1].lower, pair[1].upper
+                )
+                .into(),
+            ));
+        }
+    }
+    Ok(sorted)
+}
+
+/// Visible segment decomposition for one axis after removing open break intervals.
+#[derive(Debug, Clone)]
+pub(crate) struct PiecewiseBreakMap {
+    /// Scaled `(s_lo, s_hi)` and unit output fraction `(f_lo, f_hi)` for each visible piece.
+    segments: Vec<((f64, f64), (f64, f64))>,
+    /// Output unit fraction `(gap_lo, gap_hi)` for each visual gap between pieces.
+    gaps: Vec<(f64, f64)>,
+}
+
+impl PiecewiseBreakMap {
+    /// Build a compressed piecewise-linear map in scaled space over `[range.0, range.1]`.
+    pub(crate) fn build(
+        range: (f64, f64),
+        scale: &AxisScale,
+        breaks: &[AxisInterval],
+    ) -> Result<Option<Self>> {
+        if breaks.is_empty() {
+            return Ok(None);
+        }
+        let mut active: Vec<(f64, f64)> = Vec::new();
+        for b in breaks {
+            if b.upper <= range.0 || b.lower >= range.1 {
+                continue;
+            }
+            active.push((b.lower.max(range.0), b.upper.min(range.1)));
+        }
+        if active.is_empty() {
+            return Ok(None);
+        }
+        active.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut raw_pieces: Vec<(f64, f64)> = Vec::new();
+        let mut cursor = range.0;
+        for (blo, bhi) in active {
+            if blo > cursor {
+                raw_pieces.push((cursor, blo));
+            }
+            cursor = cursor.max(bhi);
+        }
+        if cursor < range.1 {
+            raw_pieces.push((cursor, range.1));
+        }
+        if raw_pieces.is_empty() {
+            return Err(Error::Data(
+                "axis breaks remove the entire visible domain".into(),
+            ));
+        }
+        let mut scaled_pieces = Vec::with_capacity(raw_pieces.len());
+        let mut total_scaled = 0.0;
+        for (lo, hi) in raw_pieces {
+            let slo = scale.forward(lo)?;
+            let shi = scale.forward(hi)?;
+            let len = (shi - slo).max(0.0);
+            if len > 0.0 {
+                scaled_pieces.push((slo, shi));
+                total_scaled += len;
+            }
+        }
+        if scaled_pieces.is_empty() || total_scaled <= 0.0 {
+            return Err(Error::Data(
+                "axis breaks leave zero positive scaled length".into(),
+            ));
+        }
+        let gap_count = scaled_pieces.len().saturating_sub(1);
+        #[expect(clippy::cast_precision_loss, reason = "small number of axis breaks")]
+        let total_gap = (gap_count as f64 * 0.04).min(0.35);
+        #[expect(clippy::cast_precision_loss, reason = "small number of axis breaks")]
+        let each_gap = if gap_count == 0 {
+            0.0
+        } else {
+            total_gap / gap_count as f64
+        };
+        let usable = 1.0 - total_gap;
+        let mut segments = Vec::with_capacity(scaled_pieces.len());
+        let mut gaps = Vec::with_capacity(gap_count);
+        let mut f_cursor = 0.0;
+        for (idx, (slo, shi)) in scaled_pieces.into_iter().enumerate() {
+            let width = usable * ((shi - slo) / total_scaled);
+            let f_end = if idx == gap_count {
+                1.0
+            } else {
+                f_cursor + width
+            };
+            segments.push(((slo, shi), (f_cursor, f_end)));
+            if idx < gap_count {
+                gaps.push((f_end, f_end + each_gap));
+                f_cursor = f_end + each_gap;
+            }
+        }
+        Ok(Some(Self { segments, gaps }))
+    }
+
+    /// Map a scaled value into `[0.0, 1.0]`, returning `None` inside an open gap.
+    pub(crate) fn project_scaled(&self, scaled: f64) -> Option<f64> {
+        let first = self.segments.first()?;
+        if scaled < first.0 .0 {
+            let span = (first.0 .1 - first.0 .0).max(f64::MIN_POSITIVE);
+            let fspan = first.1 .1 - first.1 .0;
+            return Some(first.1 .0 + ((scaled - first.0 .0) / span) * fspan);
+        }
+        let last = self.segments.last()?;
+        if scaled > last.0 .1 {
+            let span = (last.0 .1 - last.0 .0).max(f64::MIN_POSITIVE);
+            let fspan = last.1 .1 - last.1 .0;
+            return Some(last.1 .1 + ((scaled - last.0 .1) / span) * fspan);
+        }
+        for &((slo, shi), (flo, fhi)) in &self.segments {
+            if scaled >= slo && scaled <= shi {
+                let t = if (shi - slo).abs() == 0.0 {
+                    0.0
+                } else {
+                    (scaled - slo) / (shi - slo)
+                };
+                return Some(flo + t * (fhi - flo));
+            }
+        }
+        None
+    }
+
+    /// Invert a unit fraction `[0.0, 1.0]` into scaled space, returning `None` inside a visual gap.
+    pub(crate) fn unproject_fraction(&self, frac: f64) -> Option<f64> {
+        for &((slo, shi), (flo, fhi)) in &self.segments {
+            if frac >= flo && frac <= fhi {
+                let t = if (fhi - flo).abs() == 0.0 {
+                    0.0
+                } else {
+                    (frac - flo) / (fhi - flo)
+                };
+                return Some(slo + t * (shi - slo));
+            }
+        }
+        None
+    }
+
+    /// Visual gap fractions `(gap_lo, gap_hi)` in `[0, 1]` along the axis.
+    pub(crate) fn gaps(&self) -> &[(f64, f64)] {
+        &self.gaps
+    }
+}
+
+/// Split a parametric 2D segment `p0 -> p1` (`t in [0, 1]`) by removing every open interval
+/// where `x(t) in (b.lower, b.upper)` or `y(t) in (b.lower, b.upper)`.
+pub(crate) fn split_segment_by_breaks(
+    p0: (f64, f64),
+    p1: (f64, f64),
+    x_breaks: &[AxisInterval],
+    y_breaks: &[AxisInterval],
+) -> Vec<[(f64, f64); 2]> {
+    if x_breaks.is_empty() && y_breaks.is_empty() {
+        return vec![[p0, p1]];
+    }
+    let mut intervals: Vec<(f64, f64)> = vec![(0.0, 1.0)];
+    let subtract_axis = |intervals: Vec<(f64, f64)>, a: f64, b: f64, breaks: &[AxisInterval]| {
+        let mut current = intervals;
+        let d = b - a;
+        for brk in breaks {
+            let mut next = Vec::new();
+            for (t0, t1) in current {
+                if d.abs() == 0.0 {
+                    if !brk.contains_open(a) {
+                        next.push((t0, t1));
+                    }
+                    continue;
+                }
+                let r0 = (brk.lower - a) / d;
+                let r1 = (brk.upper - a) / d;
+                let (glo, ghi) = if r0 <= r1 { (r0, r1) } else { (r1, r0) };
+                if ghi <= t0 || glo >= t1 {
+                    next.push((t0, t1));
+                } else {
+                    if glo > t0 {
+                        next.push((t0, glo));
+                    }
+                    if ghi < t1 {
+                        next.push((ghi, t1));
+                    }
+                }
+            }
+            current = next;
+        }
+        current
+    };
+    intervals = subtract_axis(intervals, p0.0, p1.0, x_breaks);
+    intervals = subtract_axis(intervals, p0.1, p1.1, y_breaks);
+    intervals
+        .into_iter()
+        .filter(|&(t0, t1)| t1 > t0)
+        .map(|(t0, t1)| {
+            let lerp = |t: f64| (p0.0 + t * (p1.0 - p0.0), p0.1 + t * (p1.1 - p0.1));
+            [lerp(t0), lerp(t1)]
+        })
+        .collect()
+}
+
+/// Strategy for positioning minor ticks on a continuous axis.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) enum MinorTickKind {
+    /// No minor ticks (default; preserves established 0.3 theme appearance).
+    #[default]
+    None,
+    /// Renderer-chosen default minor ticks (log subdivisions on log scales, 2 subdivisions otherwise).
+    Automatic,
+    /// Equal subdivisions between adjacent major ticks (`n >= 2` produces `n - 1` interior minor ticks).
+    Subdivisions(u32),
+    /// Logarithmic interior subdivisions (`2..base-1` per decade/power).
+    LogSubdivisions,
+    /// Explicit minor tick positions in raw scientific units.
+    Positions(Vec<f64>),
+}
+
+/// Configuration for axis minor ticks and optional minor tick labels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MinorTicks {
+    pub(crate) kind: MinorTickKind,
+    pub(crate) show_labels: bool,
+    pub(crate) format: Option<Arc<NumericFormat>>,
+}
+
+impl MinorTicks {
+    /// Disable minor ticks.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            kind: MinorTickKind::None,
+            show_labels: false,
+            format: None,
+        }
+    }
+
+    /// Enable automatic minor ticks (`log_subdivisions` on logarithmic scales, `2` subdivisions otherwise).
+    #[must_use]
+    pub const fn automatic() -> Self {
+        Self {
+            kind: MinorTickKind::Automatic,
+            show_labels: false,
+            format: None,
+        }
+    }
+
+    /// Divide each adjacent major-tick interval into `count` equal sub-intervals (`count >= 2`).
+    pub fn subdivisions(count: u32) -> Result<Self> {
+        if !(2..=20).contains(&count) {
+            return Err(Error::Data(
+                format!("minor tick subdivisions must be in 2..=20; got {count}").into(),
+            ));
+        }
+        Ok(Self {
+            kind: MinorTickKind::Subdivisions(count),
+            show_labels: false,
+            format: None,
+        })
+    }
+
+    /// Place logarithmic minor subdivisions between consecutive powers of the axis base.
+    #[must_use]
+    pub const fn log_subdivisions() -> Self {
+        Self {
+            kind: MinorTickKind::LogSubdivisions,
+            show_labels: false,
+            format: None,
+        }
+    }
+
+    /// Place explicit finite minor tick positions in raw scientific coordinates.
+    pub fn positions(values: impl IntoIterator<Item = f64>) -> Result<Self> {
+        let positions: Vec<f64> = values.into_iter().collect();
+        for &v in &positions {
+            if !v.is_finite() {
+                return Err(Error::Data(
+                    format!("minor tick positions must be finite; got {v}").into(),
+                ));
+            }
+        }
+        Ok(Self {
+            kind: MinorTickKind::Positions(positions),
+            show_labels: false,
+            format: None,
+        })
+    }
+
+    /// Toggle whether minor ticks display formatted numeric labels.
+    #[must_use]
+    pub const fn show_labels(mut self, visible: bool) -> Self {
+        self.show_labels = visible;
+        self
+    }
+
+    /// Attach or clear an explicit [`NumericFormat`] (shares the same slot as `*_minor_tick_format`).
+    #[must_use]
+    pub fn format(mut self, format: Option<NumericFormat>) -> Self {
+        self.format = format.map(Arc::new);
+        self
+    }
+
+    /// Whether minor ticks are enabled.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        !matches!(self.kind, MinorTickKind::None)
+    }
+
+    /// Whether minor tick labels are shown.
+    #[must_use]
+    pub const fn labels_visible(&self) -> bool {
+        self.show_labels
+    }
+
+    /// Borrow the explicit numeric format, if set.
+    #[must_use]
+    pub fn get_format(&self) -> Option<&NumericFormat> {
+        self.format.as_deref()
+    }
+
+    /// Compute minor tick coordinates inside `[range.0, range.1]`, excluding major ticks and open breaks.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles automatic, uniform subdivision, log subdivision, and explicit minor ticks together"
+    )]
+    pub(crate) fn generate(
+        &self,
+        majors: &[f64],
+        range: (f64, f64),
+        scale: &AxisScale,
+        breaks: &[AxisInterval],
+    ) -> Result<Vec<f64>> {
+        let (lo, hi) = range;
+        if lo >= hi || matches!(self.kind, MinorTickKind::None) {
+            return Ok(Vec::new());
+        }
+        let mut raw = Vec::new();
+        let mode = match &self.kind {
+            MinorTickKind::None => return Ok(Vec::new()),
+            MinorTickKind::Automatic => {
+                if scale.log_base().is_some() {
+                    MinorTickKind::LogSubdivisions
+                } else {
+                    MinorTickKind::Subdivisions(2)
+                }
+            }
+            other => other.clone(),
+        };
+        match mode {
+            MinorTickKind::None | MinorTickKind::Automatic => {}
+            MinorTickKind::Positions(values) => {
+                for v in values {
+                    if v >= lo && v <= hi && !breaks.iter().any(|b| b.contains_open(v)) {
+                        raw.push(v);
+                    }
+                }
+            }
+            MinorTickKind::LogSubdivisions => {
+                let base = scale.log_base().ok_or_else(|| {
+                    Error::Data(
+                        "MinorTicks::log_subdivisions requires a logarithmic axis scale".into(),
+                    )
+                })?;
+                let flo = scale.forward(lo)?;
+                let fhi = scale.forward(hi)?;
+                #[expect(clippy::cast_possible_truncation, reason = "bounded log exponent")]
+                let k_min = flo.floor() as i32;
+                #[expect(clippy::cast_possible_truncation, reason = "bounded log exponent")]
+                let k_max = fhi.ceil() as i32;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "clamped integer minor subdivision base"
+                )]
+                let max_sub = (base.floor() as usize).clamp(2, 16);
+                for k in k_min..=k_max {
+                    let power = base.powi(k);
+                    for m in 2..max_sub {
+                        #[expect(clippy::cast_precision_loss, reason = "m < 16")]
+                        let v = (m as f64) * power;
+                        if v.is_finite()
+                            && v > lo
+                            && v < hi
+                            && !breaks.iter().any(|b| b.contains_open(v))
+                        {
+                            raw.push(v);
+                        }
+                    }
+                }
+            }
+            MinorTickKind::Subdivisions(count) => {
+                let mut sorted: Vec<f64> =
+                    majors.iter().copied().filter(|v| v.is_finite()).collect();
+                sorted.sort_by(f64::total_cmp);
+                sorted.dedup_by(|a, b| (*a - *b).abs() == 0.0);
+                if sorted.len() >= 2 {
+                    let step_f = scale.forward(sorted[1])? - scale.forward(sorted[0])?;
+                    // Extend one interval below first and above last major tick so edges get minor ticks too.
+                    let mut anchors = Vec::with_capacity(sorted.len() + 2);
+                    if let Ok(prev) = scale.inverse(scale.forward(sorted[0])? - step_f) {
+                        anchors.push(prev);
+                    }
+                    anchors.extend_from_slice(&sorted);
+                    if let Some(&last) = sorted.last() {
+                        if let Ok(next) = scale.inverse(scale.forward(last)? + step_f) {
+                            anchors.push(next);
+                        }
+                    }
+                    for pair in anchors.windows(2) {
+                        let Ok(a) = scale.forward(pair[0]) else {
+                            continue;
+                        };
+                        let Ok(b) = scale.forward(pair[1]) else {
+                            continue;
+                        };
+                        for i in 1..count {
+                            let f = a + (b - a) * (f64::from(i) / f64::from(count));
+                            if let Ok(v) = scale.inverse(f) {
+                                if v >= lo
+                                    && v <= hi
+                                    && !breaks.iter().any(|brk| brk.contains_open(v))
+                                {
+                                    raw.push(v);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let tol = (hi - lo).abs() * 1e-9;
+        raw.retain(|v| {
+            !majors
+                .iter()
+                .any(|m| (*v - *m).abs() <= tol.max(1e-12 * m.abs()))
+        });
+        raw.sort_by(f64::total_cmp);
+        raw.dedup_by(|a, b| (*a - *b).abs() <= tol.max(1e-12 * b.abs()));
+        if raw.len() > 256 {
+            return Err(Error::Data(
+                format!(
+                    "minor tick generation produced {} ticks, exceeding limit 256",
+                    raw.len()
+                )
+                .into(),
+            ));
+        }
+        Ok(raw)
+    }
+
+    pub(crate) fn observe_feedback(
+        &self,
+        round: &mut crate::layout::kernel::FeedbackRound,
+    ) -> Result<()> {
+        match &self.kind {
+            MinorTickKind::None => round.observe_count(0)?,
+            MinorTickKind::Automatic => round.observe_count(1)?,
+            MinorTickKind::Subdivisions(n) => {
+                round.observe_count(2)?;
+                round.observe_count(*n as usize)?;
+            }
+            MinorTickKind::LogSubdivisions => round.observe_count(3)?,
+            MinorTickKind::Positions(vals) => {
+                round.observe_count(4)?;
+                round.observe_count(vals.len())?;
+                for &v in vals {
+                    round.observe_number(v)?;
+                }
+            }
+        }
+        round.observe_count(usize::from(self.show_labels))
+    }
+
+    pub(crate) fn schema() -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "kind": { "type": "string", "enum": ["none", "automatic", "subdivisions", "log_subdivisions", "positions"] },
+                "count": { "type": "integer", "minimum": 2, "maximum": 20 },
+                "positions": { "type": "array", "items": { "type": "number" } },
+                "show_labels": { "type": "boolean" }
+            }
+        })
+    }
+
+    pub(crate) fn recipe_value(&self) -> toml_edit::Value {
+        let mut table = toml_edit::InlineTable::new();
+        match &self.kind {
+            MinorTickKind::None => {
+                table.insert("kind", "none".into());
+            }
+            MinorTickKind::Automatic => {
+                table.insert("kind", "automatic".into());
+            }
+            MinorTickKind::Subdivisions(count) => {
+                table.insert("kind", "subdivisions".into());
+                table.insert("count", i64::from(*count).into());
+            }
+            MinorTickKind::LogSubdivisions => {
+                table.insert("kind", "log_subdivisions".into());
+            }
+            MinorTickKind::Positions(vals) => {
+                table.insert("kind", "positions".into());
+                let mut arr = toml_edit::Array::new();
+                for &v in vals {
+                    arr.push(v);
+                }
+                table.insert("positions", toml_edit::Value::Array(arr));
+            }
+        }
+        if self.show_labels {
+            table.insert("show_labels", true.into());
+        }
+        toml_edit::Value::InlineTable(table)
+    }
+
+    pub(crate) fn from_recipe_item(item: &toml_edit::Item) -> Result<Self> {
+        let table = item
+            .as_table_like()
+            .ok_or_else(|| Error::Data("minor_ticks must be a table".into()))?;
+        let kind = table
+            .get("kind")
+            .and_then(toml_edit::Item::as_str)
+            .unwrap_or("automatic");
+        let mut out = match kind {
+            "none" => Self::none(),
+            "automatic" => Self::automatic(),
+            "log_subdivisions" => Self::log_subdivisions(),
+            "subdivisions" => {
+                let count = table
+                    .get("count")
+                    .and_then(toml_edit::Item::as_integer)
+                    .ok_or_else(|| {
+                        Error::Data("subdivisions minor_ticks requires integer `count`".into())
+                    })?;
+                let count = u32::try_from(count)
+                    .map_err(|_| Error::Data("minor_ticks count out of range".into()))?;
+                Self::subdivisions(count)?
+            }
+            "positions" => {
+                let arr = table
+                    .get("positions")
+                    .and_then(toml_edit::Item::as_array)
+                    .ok_or_else(|| {
+                        Error::Data("positions minor_ticks requires array `positions`".into())
+                    })?;
+                let mut vals = Vec::with_capacity(arr.len());
+                for v in arr {
+                    if let Some(f) = v.as_float() {
+                        vals.push(f);
+                    } else if let Some(i) = v.as_integer() {
+                        #[expect(clippy::cast_precision_loss, reason = "TOML integer tick to f64")]
+                        vals.push(i as f64);
+                    } else {
+                        return Err(Error::Data("minor_ticks positions must be numeric".into()));
+                    }
+                }
+                Self::positions(vals)?
+            }
+            other => {
+                return Err(Error::Data(
+                    format!("unknown minor_ticks kind {other:?}").into(),
+                ));
+            }
+        };
+        if let Some(show) = table.get("show_labels").and_then(toml_edit::Item::as_bool) {
+            out.show_labels = show;
+        }
+        Ok(out)
+    }
+}
+
+/// Data-to-pixel aspect ratio constraint for a 2D plot panel.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub enum Aspect {
+    /// Fill the allocated panel rectangle freely (default).
+    #[default]
+    Auto,
+    /// One scaled y unit occupies the exact same CSS pixel length as one scaled x unit (`ratio = 1.0`).
+    Equal,
+    /// One scaled y unit occupies `ratio` times the CSS pixel length of one scaled x unit (`ratio > 0`).
+    Ratio(f64),
+}
+
+impl PartialEq for Aspect {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Auto, Self::Auto) | (Self::Equal, Self::Equal) => true,
+            (Self::Ratio(a), Self::Ratio(b)) => a.to_bits() == b.to_bits(),
+            _ => false,
+        }
+    }
+}
+
+impl Aspect {
+    /// Construct a finite strictly positive explicit aspect ratio (`y_px_per_unit / x_px_per_unit`).
+    pub fn ratio(value: f64) -> Result<Self> {
+        if !value.is_finite() || value <= 0.0 {
+            return Err(Error::Data(
+                format!("aspect ratio must be finite and strictly positive; got {value}").into(),
+            ));
+        }
+        if value.to_bits() == 1.0_f64.to_bits() {
+            Ok(Self::Equal)
+        } else {
+            Ok(Self::Ratio(value))
+        }
+    }
+
+    /// Return the numeric ratio `y_scale / x_scale`, or `None` for [`Self::Auto`].
+    #[must_use]
+    pub const fn numeric_ratio(self) -> Option<f64> {
+        match self {
+            Self::Auto => None,
+            Self::Equal => Some(1.0),
+            Self::Ratio(r) => Some(r),
+        }
+    }
+
+    /// Constrain and center `pixel_box = (x0, x1, y0, y1)` within the allocated area
+    /// so `(height / dy) / (width / dx) == ratio`.
+    #[must_use]
+    pub(crate) fn apply_to_box(
+        self,
+        pixel_box: (f64, f64, f64, f64),
+        dx: f64,
+        dy: f64,
+    ) -> (f64, f64, f64, f64) {
+        let Some(ratio) = self.numeric_ratio() else {
+            return pixel_box;
+        };
+        if !dx.is_finite() || !dy.is_finite() || dx <= 0.0 || dy <= 0.0 {
+            return pixel_box;
+        }
+        let (x0, x1, y0, y1) = pixel_box;
+        let width = x1 - x0;
+        let height = y1 - y0;
+        if width <= 0.0 || height <= 0.0 {
+            return pixel_box;
+        }
+        let desired_h_over_w = ratio * (dy / dx);
+        let (new_w, new_h) = if height / width > desired_h_over_w {
+            (width, width * desired_h_over_w)
+        } else {
+            (height / desired_h_over_w, height)
+        };
+        let cx = 0.5 * (x0 + x1);
+        let cy = 0.5 * (y0 + y1);
+        (
+            cx - 0.5 * new_w,
+            cx + 0.5 * new_w,
+            cy - 0.5 * new_h,
+            cy + 0.5 * new_h,
+        )
+    }
+
+    pub(crate) fn schema() -> serde_json::Value {
+        serde_json::json!({
+            "oneOf": [
+                { "type": "string", "enum": ["auto", "equal"] },
+                { "type": "number", "exclusiveMinimum": 0.0 }
+            ]
+        })
+    }
+
+    pub(crate) fn recipe_value(self) -> toml_edit::Value {
+        match self {
+            Self::Auto => "auto".into(),
+            Self::Equal => "equal".into(),
+            Self::Ratio(r) => r.into(),
+        }
+    }
+
+    pub(crate) fn from_recipe_item(item: &toml_edit::Item) -> Result<Self> {
+        if let Some(s) = item.as_str() {
+            return match s {
+                "auto" => Ok(Self::Auto),
+                "equal" => Ok(Self::Equal),
+                other => Err(Error::Data(format!("unknown aspect {other:?}").into())),
+            };
+        }
+        if let Some(f) = item.as_float() {
+            return Self::ratio(f);
+        }
+        if let Some(i) = item.as_integer() {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "TOML integer aspect ratio to f64"
+            )]
+            return Self::ratio(i as f64);
+        }
+        Err(Error::Data(
+            "aspect must be 'auto', 'equal', or a positive number".into(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonlinear_scales_invert_accurately_and_reject_singularities() {
+        let log2 = AxisScale::log(2.0).unwrap();
+        assert!((log2.forward(8.0).unwrap() - 3.0).abs() < 1e-12);
+        assert!((log2.inverse(3.0).unwrap() - 8.0).abs() < 1e-12);
+        assert!(log2.forward(0.0).is_err());
+        assert!(log2.forward(-1.0).is_err());
+        assert!(AxisScale::log(1.0).is_err());
+        assert_eq!(AxisScale::log(10.0).unwrap(), AxisScale::Log10);
+
+        let symlog = AxisScale::symlog(1.0, 1.0, 10.0).unwrap();
+        for x in [-100.0, -10.0, -1.0, -0.25, 0.0, 0.25, 1.0, 10.0, 100.0] {
+            let y = symlog.forward(x).unwrap();
+            let back = symlog.inverse(y).unwrap();
+            assert!((back - x).abs() < 1e-10, "symlog mismatch for {x}: {back}");
+        }
+
+        let asinh = AxisScale::asinh(2.0).unwrap();
+        for x in [-50.0, -1.0, 0.0, 1.0, 50.0] {
+            let back = asinh.inverse(asinh.forward(x).unwrap()).unwrap();
+            assert!((back - x).abs() < 1e-10);
+        }
+
+        let logit = AxisScale::logit();
+        for p in [0.001, 0.1, 0.5, 0.9, 0.999] {
+            let back = logit.inverse(logit.forward(p).unwrap()).unwrap();
+            assert!((back - p).abs() < 1e-12);
+        }
+        assert!(logit.forward(0.0).is_err());
+        assert!(logit.forward(1.0).is_err());
+        assert!(logit.forward(-0.1).is_err());
+        assert!(logit.forward(1.1).is_err());
+
+        let sqrt = AxisScale::function(|x| Ok(x.sqrt()), |y| Ok(y * y));
+        assert!((sqrt.forward(9.0).unwrap() - 3.0).abs() < 1e-12);
+        assert!((sqrt.inverse(3.0).unwrap() - 9.0).abs() < 1e-12);
+        assert!(sqrt.recipe_value().is_err());
+    }
+
+    #[test]
+    fn break_splitting_matches_spec_counterexample() {
+        let brk = AxisInterval::open(0.5, 1.5).unwrap();
+        let parts = split_segment_by_breaks((0.0, 1.0), (2.0, 5.0), &[brk], &[]);
+        assert_eq!(parts.len(), 2);
+        assert!((parts[0][0].0 - 0.0).abs() < 1e-12 && (parts[0][0].1 - 1.0).abs() < 1e-12);
+        assert!((parts[0][1].0 - 0.5).abs() < 1e-12 && (parts[0][1].1 - 2.0).abs() < 1e-12);
+        assert!((parts[1][0].0 - 1.5).abs() < 1e-12 && (parts[1][0].1 - 4.0).abs() < 1e-12);
+        assert!((parts[1][1].0 - 2.0).abs() < 1e-12 && (parts[1][1].1 - 5.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn aspect_equal_constrains_and_centers_pixel_box() {
+        let constrained = Aspect::Equal.apply_to_box((0.0, 200.0, 0.0, 100.0), 10.0, 10.0);
+        assert!((constrained.0 - 50.0).abs() < 1e-12);
+        assert!((constrained.1 - 150.0).abs() < 1e-12);
+        assert!((constrained.2 - 0.0).abs() < 1e-12);
+        assert!((constrained.3 - 100.0).abs() < 1e-12);
+    }
+}

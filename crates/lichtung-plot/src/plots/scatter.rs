@@ -367,7 +367,21 @@ impl PreparedScatter {
                 theme.marks.get_points().get_radii().get_scatter(),
             );
             for point in &group.points {
+                if projection
+                    .x_breaks()
+                    .iter()
+                    .any(|b| b.contains_open(point.x))
+                    || projection
+                        .y_breaks()
+                        .iter()
+                        .any(|b| b.contains_open(point.y))
+                {
+                    continue;
+                }
                 let (x, y) = projection.project(point.x, point.y);
+                if !x.is_finite() || !y.is_finite() {
+                    continue;
+                }
                 push_point(
                     &mut groups,
                     Point2D::new(x, y),

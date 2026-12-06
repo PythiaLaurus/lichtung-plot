@@ -14,6 +14,8 @@ pub struct NumericTarget(pub(crate) Target);
 pub(crate) enum Target {
     XTick,
     YTick,
+    XMinorTick,
+    YMinorTick,
     ColorLabel,
     CellValue,
     EstimateLabel,
@@ -27,6 +29,10 @@ impl NumericTarget {
     pub const X_TICK: Self = Self(Target::XTick);
     /// Generated numeric vertical ticks.
     pub const Y_TICK: Self = Self(Target::YTick);
+    /// Generated numeric horizontal minor ticks.
+    pub const X_MINOR_TICK: Self = Self(Target::XMinorTick);
+    /// Generated numeric vertical minor ticks.
+    pub const Y_MINOR_TICK: Self = Self(Target::YMinorTick);
     /// The constructor-owned continuous color guide.
     pub const COLOR_LABEL: Self = Self(Target::ColorLabel);
     /// Heatmap cell value annotations.

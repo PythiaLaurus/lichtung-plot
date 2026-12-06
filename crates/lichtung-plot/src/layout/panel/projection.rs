@@ -22,6 +22,166 @@ impl Projection {
             y_range,
             pixel_box,
             category_counts: [None; 2],
+            transforms: None,
+        }
+    }
+
+    pub(crate) fn with_transforms_from(mut self, other: &Self) -> Self {
+        if let Some(t) = &other.transforms {
+            if let Ok(updated) = self.clone().with_axis_transforms(
+                t.x_scale.clone(),
+                t.y_scale.clone(),
+                t.x_reversed,
+                t.y_reversed,
+                t.x_breaks.clone(),
+                t.y_breaks.clone(),
+                t.aspect,
+            ) {
+                return updated;
+            }
+            self.transforms = Some(std::sync::Arc::clone(t));
+        }
+        self
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "attaches coherent x/y scale, direction, break and aspect state in one pass"
+    )]
+    pub(crate) fn with_axis_transforms(
+        mut self,
+        x_scale: crate::coordinates::AxisScale,
+        y_scale: crate::coordinates::AxisScale,
+        x_reversed: bool,
+        y_reversed: bool,
+        x_breaks: Vec<crate::coordinates::AxisInterval>,
+        y_breaks: Vec<crate::coordinates::AxisInterval>,
+        aspect: crate::coordinates::Aspect,
+    ) -> Result<Self, crate::Error> {
+        let is_default = x_scale.is_linear()
+            && y_scale.is_linear()
+            && !x_reversed
+            && !y_reversed
+            && x_breaks.is_empty()
+            && y_breaks.is_empty()
+            && aspect == crate::coordinates::Aspect::Auto;
+        if is_default {
+            self.transforms = None;
+            return Ok(self);
+        }
+        let x_scaled_range = x_scale.validate_range(self.x_range, "x-axis")?;
+        let y_scaled_range = y_scale.validate_range(self.y_range, "y-axis")?;
+        let x_break_map =
+            crate::coordinates::scale::PiecewiseBreakMap::build(self.x_range, &x_scale, &x_breaks)?;
+        let y_break_map =
+            crate::coordinates::scale::PiecewiseBreakMap::build(self.y_range, &y_scale, &y_breaks)?;
+        self.pixel_box = aspect.apply_to_box(
+            self.pixel_box,
+            x_scaled_range.1 - x_scaled_range.0,
+            y_scaled_range.1 - y_scaled_range.0,
+        );
+        self.transforms = Some(std::sync::Arc::new(super::ProjectionTransforms {
+            x_scale,
+            y_scale,
+            x_scaled_range,
+            y_scaled_range,
+            x_reversed,
+            y_reversed,
+            x_breaks,
+            y_breaks,
+            x_break_map,
+            y_break_map,
+            aspect,
+        }));
+        Ok(self)
+    }
+
+    pub(crate) fn x_scale(&self) -> crate::coordinates::AxisScale {
+        self.transforms
+            .as_ref()
+            .map_or(crate::coordinates::AxisScale::Linear, |t| t.x_scale.clone())
+    }
+
+    pub(crate) fn y_scale(&self) -> crate::coordinates::AxisScale {
+        self.transforms
+            .as_ref()
+            .map_or(crate::coordinates::AxisScale::Linear, |t| t.y_scale.clone())
+    }
+
+    pub(crate) fn x_breaks(&self) -> &[crate::coordinates::AxisInterval] {
+        self.transforms.as_ref().map_or(&[], |t| &t.x_breaks)
+    }
+
+    pub(crate) fn y_breaks(&self) -> &[crate::coordinates::AxisInterval] {
+        self.transforms.as_ref().map_or(&[], |t| &t.y_breaks)
+    }
+
+    pub(crate) fn x_reversed(&self) -> bool {
+        self.transforms.as_ref().is_some_and(|t| t.x_reversed)
+    }
+
+    pub(crate) fn y_reversed(&self) -> bool {
+        self.transforms.as_ref().is_some_and(|t| t.y_reversed)
+    }
+
+    pub(crate) fn x_gap_fractions(&self) -> &[(f64, f64)] {
+        self.transforms
+            .as_ref()
+            .and_then(|t| t.x_break_map.as_ref())
+            .map_or(&[], crate::coordinates::scale::PiecewiseBreakMap::gaps)
+    }
+
+    pub(crate) fn y_gap_fractions(&self) -> &[(f64, f64)] {
+        self.transforms
+            .as_ref()
+            .and_then(|t| t.y_break_map.as_ref())
+            .map_or(&[], crate::coordinates::scale::PiecewiseBreakMap::gaps)
+    }
+
+    /// Invert a math-style canvas pixel position `(px, py)` back into raw scientific `(x, y)`.
+    /// Returns `None` if outside the panel box, inside an open axis break gap, or outside the inverse domain.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "shared projection inverse consumed by custom coordinates and hit-test picking"
+        )
+    )]
+    #[must_use]
+    pub fn unproject(&self, px: f64, py: f64) -> Option<(f64, f64)> {
+        if !px.is_finite() || !py.is_finite() {
+            return None;
+        }
+        let (x0, x1, y0, y1) = self.pixel_box;
+        let w = x1 - x0;
+        let h = y1 - y0;
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        let mut fx = (px - x0) / w;
+        let mut fy = (py - y0) / h;
+        if let Some(t) = &self.transforms {
+            if t.x_reversed {
+                fx = 1.0 - fx;
+            }
+            if t.y_reversed {
+                fy = 1.0 - fy;
+            }
+            let sx = match &t.x_break_map {
+                Some(map) => map.unproject_fraction(fx)?,
+                None => t.x_scaled_range.0 + fx * (t.x_scaled_range.1 - t.x_scaled_range.0),
+            };
+            let sy = match &t.y_break_map {
+                Some(map) => map.unproject_fraction(fy)?,
+                None => t.y_scaled_range.0 + fy * (t.y_scaled_range.1 - t.y_scaled_range.0),
+            };
+            let x = t.x_scale.inverse(sx).ok()?;
+            let y = t.y_scale.inverse(sy).ok()?;
+            Some((x, y))
+        } else {
+            let x = self.x_range.0 + fx * (self.x_range.1 - self.x_range.0);
+            let y = self.y_range.0 + fy * (self.y_range.1 - self.y_range.0);
+            (x.is_finite() && y.is_finite()).then_some((x, y))
         }
     }
 
@@ -46,6 +206,29 @@ impl Projection {
         let (x_min, x_max) = self.x_range;
         let (y_min, y_max) = self.y_range;
         let (x0, x1, y0, y1) = self.pixel_box;
+        if let Some(t) = &self.transforms {
+            let px = project_transformed_axis(
+                x,
+                &t.x_scale,
+                t.x_scaled_range,
+                t.x_reversed,
+                t.x_break_map.as_ref(),
+                x0,
+                x1,
+                self.category_counts[0],
+            );
+            let py = project_transformed_axis(
+                y,
+                &t.y_scale,
+                t.y_scaled_range,
+                t.y_reversed,
+                t.y_break_map.as_ref(),
+                y0,
+                y1,
+                self.category_counts[1],
+            );
+            return (px, py);
+        }
 
         let px = project_axis(x, (x_min, x_max), x0, x1, self.category_counts[0]);
         let py = project_axis(y, (y_min, y_max), y0, y1, self.category_counts[1]);
@@ -142,6 +325,50 @@ fn fraction(value: f64, range: (f64, f64)) -> f64 {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single transformed 1D projection step for nonlinear scales, breaks and reversal"
+)]
+fn project_transformed_axis(
+    value: f64,
+    scale: &crate::coordinates::AxisScale,
+    scaled_range: (f64, f64),
+    reversed: bool,
+    break_map: Option<&crate::coordinates::scale::PiecewiseBreakMap>,
+    start: f64,
+    end: f64,
+    categories: Option<usize>,
+) -> f64 {
+    let Ok(scaled) = scale.forward(value) else {
+        return f64::NAN;
+    };
+    let mut unit = if let Some(map) = break_map {
+        let Some(f) = map.project_scaled(scaled) else {
+            return f64::NAN;
+        };
+        f
+    } else if !reversed && scale.is_linear() {
+        return project_axis(value, scaled_range, start, end, categories);
+    } else {
+        fraction(scaled, scaled_range)
+    };
+    if !unit.is_finite() {
+        return f64::NAN;
+    }
+    if reversed {
+        unit = 1.0 - unit;
+    }
+    if !(0.0..=1.0).contains(&unit) {
+        return start + unit * (end - start);
+    }
+    let position = (|| {
+        let key = projection_key(unit, (0.0, 1.0))?;
+        let (origin, span) = axis_quanta(start, end).ok()?;
+        ratio_position(origin, span, u128::from(key), u128::from(u64::MAX))
+    })();
+    position.map_or(f64::NAN, |pos| pos as f64 / 1024.0)
+}
+
 #[allow(
     clippy::float_cmp,
     reason = "exact semantic band-edge and midpoint identity"
@@ -232,4 +459,34 @@ pub(super) fn ratio_position(
             + i128::from(remainder > complement || (remainder == complement && position % 2 != 0)),
     )
     .ok()
+}
+
+#[cfg(test)]
+mod unproject_tests {
+    use super::Projection;
+    use crate::coordinates::{Aspect, AxisInterval, AxisScale};
+
+    #[test]
+    fn unproject_inverts_log_reversed_and_breaks() {
+        let base = Projection::new((1.0, 100.0), (0.0, 10.0), (10.0, 210.0, 20.0, 120.0));
+        let proj = base
+            .with_axis_transforms(
+                AxisScale::Log10,
+                AxisScale::Linear,
+                false,
+                true,
+                Vec::new(),
+                vec![AxisInterval::open(4.0, 6.0).expect("open break")],
+                Aspect::Auto,
+            )
+            .expect("valid axis transforms");
+        let (px, py) = proj.project(10.0, 2.0);
+        let (ux, uy) = proj.unproject(px, py).expect("invertible outside break");
+        assert!((ux - 10.0).abs() < 1e-9);
+        assert!((uy - 2.0).abs() < 1e-9);
+        let gap = proj.y_gap_fractions()[0];
+        let mid_gap_frac = 1.0 - f64::midpoint(gap.0, gap.1);
+        let mid_gap_py = 20.0 + 100.0 * mid_gap_frac;
+        assert!(proj.unproject(px, mid_gap_py).is_none());
+    }
 }

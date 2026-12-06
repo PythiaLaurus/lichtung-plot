@@ -1406,6 +1406,7 @@ pub(crate) fn measure(
             x_axis: crate::layout::Axis {
                 label: axes.copy_label(context.registered, 0)?,
                 ticks: x_ticks,
+                minor_ticks: Vec::new(),
                 tick_labels_visible: true,
                 category_labels: axes
                     .axis(context.registered.source, 0)
@@ -1422,6 +1423,7 @@ pub(crate) fn measure(
             y_axis: crate::layout::Axis {
                 label: axes.copy_label(context.registered, 1)?,
                 ticks: y_ticks,
+                minor_ticks: Vec::new(),
                 tick_labels_visible: crate::orchestrator::registration::axis_tick_labels_visible(
                     Some(context.registered),
                     1,

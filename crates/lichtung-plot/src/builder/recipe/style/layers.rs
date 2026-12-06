@@ -87,6 +87,9 @@ fn guide_kind(guide: &GuideSpec) -> &'static str {
         GuideGeometry::Horizontal { .. } => "horizontal",
         GuideGeometry::Vertical { .. } => "vertical",
         GuideGeometry::Segment { .. } => "segment",
+        GuideGeometry::Infinite { .. } => "line",
+        GuideGeometry::XBand { .. } => "x_band",
+        GuideGeometry::YBand { .. } => "y_band",
     }
 }
 
@@ -100,7 +103,10 @@ impl GuideAppearance {
     fn read(item: &Item) -> Result<Self> {
         let fields = grammar::record_fields(item, STYLE_GUIDE)?;
         let kind: String = field(fields, "kind", None)?;
-        if !matches!(kind.as_str(), "horizontal" | "vertical" | "segment") {
+        if !matches!(
+            kind.as_str(),
+            "horizontal" | "vertical" | "segment" | "line" | "x_band" | "y_band"
+        ) {
             return Err(invalid("unknown guide style role"));
         }
         let width = field(fields, "width", Some(None))?;

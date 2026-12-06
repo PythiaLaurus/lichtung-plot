@@ -1,11 +1,11 @@
 //! Owned native inputs and authored configuration, separate from an operation.
 
 use super::{
-    Arc, AuthoredAxisSpec, AxisScale, BarPointLayer, BarSpacing, BooleanValues, Bounds,
-    CategoryOrders, CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation,
-    HistogramBins, HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle,
-    NumericFormat, PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay,
-    RegressionBand, SourceRows, Theme, WaterfallLabels,
+    Arc, AuthoredAxisSpec, BarPointLayer, BarSpacing, BooleanValues, Bounds, CategoryOrders,
+    CategoryValues, FacetSpec, GuideSpec, HeatmapLayout, HeatmapNullRowAnnotation, HistogramBins,
+    HistogramComposite, HistogramStat, Labels, LegendPolicy, LinePathStyle, NumericFormat,
+    PlotInput, PlotKind, PlotTextAnnotation, PointLayer, QqLine, RawOverlay, RegressionBand,
+    SourceRows, Theme, WaterfallLabels,
 };
 
 #[derive(Clone)]
@@ -77,7 +77,7 @@ pub(super) struct SharedPayload {
     pub(super) estimate_status: Option<crate::data::EstimateStatusBinding>,
     pub(super) markers_visible: bool,
     pub(super) coefficient_reference_line: Option<f64>,
-    pub(super) axis_scale: AxisScale,
+    pub(super) aspect: crate::coordinates::Aspect,
     pub(super) facet: Option<FacetSpec>,
     pub(super) interaction_styles: Option<Vec<crate::plots::InteractionStyle>>,
     pub(super) categorical_color_scale: Option<crate::theme::CategoricalColorScale>,
@@ -152,7 +152,7 @@ impl PlotDescription {
                 estimate_status: None,
                 markers_visible: true,
                 coefficient_reference_line: None,
-                axis_scale: AxisScale::Linear,
+                aspect: crate::coordinates::Aspect::Auto,
                 facet: None,
                 interaction_styles: None,
                 categorical_color_scale: None,

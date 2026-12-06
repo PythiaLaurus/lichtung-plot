@@ -1542,22 +1542,38 @@ fn prepare(
         PlotKind::Scatter => {
             marks!(family, PreparedFamily::Scatter(marks) => marks, "Scatter axis inputs require prepared semantics");
             let axes = prepared_axes.as_ref().expect("prepared Scatter axes");
-            let ranges = axes.ranges();
+            let mut ranges = axes.ranges();
             let temporal_x = axes.sources()[0].temporal.is_some();
             let temporal_y = axes.sources()[1].temporal.is_some();
+            if !temporal_x {
+                extend_range_with_guides(chart, true, &mut ranges[0]);
+            }
+            if !temporal_y {
+                extend_range_with_guides(chart, false, &mut ranges[1]);
+            }
+            let x_scale = &chart.x_axis_spec().scale;
+            let y_scale = &chart.y_axis_spec().scale;
+            let y_window = chart.y_axis_spec().window.map(crate::layout::RawWindow::pair);
             [
                 if temporal_x {
                     shared_x_window.unwrap_or(ranges[0])
+                } else if let Some(win) = x_window {
+                    let _ = x_scale.validate_range(win, "x-axis")?;
+                    win
+                } else if x_scale.is_nonlinear() {
+                    x_scale.auto_range(ranges[0], "x-axis")?
                 } else {
-                    crate::layout::continuous_auto_range(ranges[0], x_window)?
+                    crate::layout::continuous_auto_range(ranges[0], None)?
                 },
                 if temporal_y {
                     ranges[1]
+                } else if let Some(win) = y_window {
+                    let _ = y_scale.validate_range(win, "y-axis")?;
+                    win
+                } else if y_scale.is_nonlinear() {
+                    y_scale.auto_range(ranges[1], "y-axis")?
                 } else {
-                    crate::layout::continuous_auto_range(
-                        ranges[1],
-                        chart.y_axis_spec().window.map(crate::layout::RawWindow::pair),
-                    )?
+                    crate::layout::continuous_auto_range(ranges[1], None)?
                 },
             ]
         }
@@ -1579,12 +1595,31 @@ fn prepare(
             marks!(family, PreparedFamily::Line { marks, .. } => marks, "line axis inputs require prepared semantics");
             let axes = prepared_axes.as_mut().expect("prepared line axes");
             categories[0] = axes.sources_mut()[0].categories.take().map(|categories| categories.raw);
-            let ranges = axes.ranges();
+            let mut ranges = axes.ranges();
+            let temporal_x = axes.sources()[0].temporal.is_some();
+            let temporal_y = axes.sources()[1].temporal.is_some();
+            if categories[0].is_none() && !temporal_x {
+                extend_range_with_guides(chart, true, &mut ranges[0]);
+            }
+            if !temporal_y {
+                extend_range_with_guides(chart, false, &mut ranges[1]);
+            }
             [
-                x_window.unwrap_or(ranges[0]),
+                if let Some(win) = x_window {
+                    win
+                } else if categories[0].is_none()
+                    && !temporal_x
+                    && chart.x_axis_spec().scale.is_nonlinear()
+                {
+                    let _ = chart.x_axis_spec().scale.validate_range(ranges[0], "x-axis")?;
+                    ranges[0]
+                } else {
+                    ranges[0]
+                },
                 chart
                     .y_axis_spec()
-                    .window.map_or(ranges[1], crate::layout::RawWindow::pair),
+                    .window
+                    .map_or(ranges[1], crate::layout::RawWindow::pair),
             ]
         }
         PlotKind::Marginal => {
@@ -1751,6 +1786,10 @@ fn prepare(
     let mut prepared_categories = [None, None];
     for side in 0..2 {
         validate_range(ranges[side])?;
+        if categories[side].is_none() && !(logarithmic && side == 0) {
+            let axis_name = if side == 0 { "x-axis" } else { "y-axis" };
+            let _ = specs[side].scale.validate_range(ranges[side], axis_name)?;
+        }
         if categories[side].is_none() && !specs[side].category_labels.is_all() {
             return Err(Error::Data(
                 "category label selection requires an actual categorical axis".into(),
@@ -1895,4 +1934,49 @@ fn prepare(
         }
     }
     Ok(axes)
+}
+
+fn extend_range_with_guides(chart: &PlotDescription, is_x: bool, range: &mut (f64, f64)) {
+    use crate::elements::{GuideGeometry, GuideRangeEffect, InfiniteLineSpec};
+    let mut include = |value: f64| {
+        if value.is_finite() {
+            range.0 = range.0.min(value);
+            range.1 = range.1.max(value);
+        }
+    };
+    for guide in chart.guides() {
+        if guide.get_range_effect() != GuideRangeEffect::Include {
+            continue;
+        }
+        match *guide.geometry() {
+            GuideGeometry::Horizontal { y } if !is_x => include(y),
+            GuideGeometry::Vertical { x } if is_x => include(x),
+            GuideGeometry::Segment { start, end } => {
+                if is_x {
+                    include(start.0);
+                    include(end.0);
+                } else {
+                    include(start.1);
+                    include(end.1);
+                }
+            }
+            GuideGeometry::XBand { lower, upper } if is_x => {
+                include(lower);
+                include(upper);
+            }
+            GuideGeometry::YBand { lower, upper } if !is_x => {
+                include(lower);
+                include(upper);
+            }
+            GuideGeometry::Infinite {
+                anchor, definition, ..
+            } => {
+                include(if is_x { anchor.0 } else { anchor.1 });
+                if let InfiniteLineSpec::Through(other) = definition {
+                    include(if is_x { other.0 } else { other.1 });
+                }
+            }
+            _ => {}
+        }
+    }
 }

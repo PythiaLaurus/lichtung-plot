@@ -98,7 +98,6 @@ fn permissions(kind: PlotKind) -> Vec<(bool, &'static [&'static str])> {
             matches!(kind, PlotKind::Bar | PlotKind::HorizontalBar),
             &["bar_spacing", "bar_point_layers"][..],
         ),
-        (kind == PlotKind::Forest, &["axis_scale"]),
         (
             kind == PlotKind::Histogram,
             &["histogram_bins", "histogram_stat", "histogram_composite"],
@@ -133,7 +132,18 @@ fn axis_permissions(kind: PlotKind, index: usize) -> [(bool, &'static [&'static 
     [
         (
             numeric,
-            &["window", "ticks", "generation", "time_generation", "format"],
+            &[
+                "window",
+                "ticks",
+                "generation",
+                "time_generation",
+                "format",
+                "scale",
+                "reversed",
+                "breaks",
+                "minor_ticks",
+                "minor_format",
+            ],
         ),
         (categorical, &["category_labels"]),
     ]

@@ -14,10 +14,12 @@ mod labels;
 mod locale;
 mod precision;
 mod prefixes;
+pub(crate) mod scale;
 mod ticks;
 pub(crate) mod time;
 mod unit;
 
+pub(crate) use scale::{PyAxisInterval, PyMinorTicks};
 pub(crate) use time::PyTimeTicks;
 
 fn cleared() -> PyErr {
@@ -157,5 +159,6 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<PyTickGeneration>()?;
     module.add_class::<PyTickPositions>()?;
     module.add_class::<PyNumericLabels>()?;
+    scale::register(module)?;
     time::register(module)
 }

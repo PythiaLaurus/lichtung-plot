@@ -215,7 +215,7 @@ pub(crate) fn prepare_axis_labels(
     Ok(labels)
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) enum AxisSpace {
     Categorical,
     Continuous(AxisScale),
@@ -417,14 +417,18 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
         crate::layout::AxisSemanticInputs::new(
             self.base.intent,
             self.domain.provenance,
-            match self.base.source.witness.space {
+            match &self.base.source.witness.space {
                 AxisSpace::Categorical => AxisScale::Linear,
-                AxisSpace::Continuous(scale) => scale,
+                AxisSpace::Continuous(scale) => scale.clone(),
             },
             self.base.source.range_policy,
         )
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "dispatches temporal, nonlinear automatic, and linear axis tick placement with break filtering"
+    )]
     pub(crate) fn layout_ticks(
         self,
         supplied: Vec<AxisTick>,
@@ -479,13 +483,71 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
                 numeric: None,
             });
         }
-        crate::layout::layout_axis_ticks(
+        let authored = self.base.authored().expect("coordinate authored intent");
+        let proj_scale = match side {
+            crate::layout::AxisSide::Bottom => projection.x_scale(),
+            crate::layout::AxisSide::Left => projection.y_scale(),
+        };
+        let proj_breaks = match side {
+            crate::layout::AxisSide::Bottom => projection.x_breaks(),
+            crate::layout::AxisSide::Left => projection.y_breaks(),
+        };
+        if supplied.is_empty()
+            && self.base.exact_ticks()?.is_none()
+            && proj_scale.is_nonlinear()
+            && authored.generation.is_automatic()
+        {
+            let range = self.domain.extent.pair();
+            let span_pixels = match side {
+                crate::layout::AxisSide::Bottom => projection.panel_box().width(),
+                crate::layout::AxisSide::Left => projection.panel_box().height(),
+            };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "bounded positive pixel span hint"
+            )]
+            let max_ticks = ((span_pixels.max(0.0) / 80.0).floor() as usize).clamp(2, 8);
+            let mut positions = proj_scale.automatic_ticks(range, max_ticks)?;
+            positions.retain(|&v| !proj_breaks.iter().any(|b| b.contains_open(v)));
+            if positions.is_empty() {
+                positions.push(range.0);
+                positions.push(range.1);
+            }
+            let axis_ref = match side {
+                crate::layout::AxisSide::Bottom => crate::coordinates::AxisRef::X,
+                crate::layout::AxisSide::Left => crate::coordinates::AxisRef::Y,
+            };
+            let labels = if let Some(fmt) = authored.format.as_deref() {
+                crate::numeric::source::format_minor_axis_ticks(
+                    binding,
+                    axis_ref,
+                    range,
+                    &proj_scale,
+                    fmt,
+                    &positions,
+                )?
+            } else {
+                positions
+                    .iter()
+                    .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            let ticks = positions
+                .into_iter()
+                .zip(labels)
+                .map(|(position, label)| crate::layout::AxisTick::new(position, label))
+                .collect();
+            return Ok(crate::layout::NumericTickPlan {
+                ticks,
+                source: crate::layout::TickSource::SUPPLIED,
+                numeric: None,
+            });
+        }
+        let had_supplied = !supplied.is_empty();
+        let mut plan = crate::layout::layout_axis_ticks(
             self.base.exact_ticks()?,
-            &self
-                .base
-                .authored()
-                .expect("coordinate authored intent")
-                .generation,
+            &authored.generation,
             supplied,
             projection,
             side,
@@ -493,6 +555,11 @@ impl<'a> crate::orchestrator::assignment::AssignedAxisRef<'a> {
             scope,
             self.automatic_tick_frame(theme.axes.get_frame()),
             || crate::numeric::source::AxisRequest::actual(binding, self, projection, side),
-        )
+        )?;
+        if !proj_breaks.is_empty() && !had_supplied && self.base.exact_ticks()?.is_none() {
+            plan.ticks
+                .retain(|t| !proj_breaks.iter().any(|b| b.contains_open(t.position)));
+        }
+        Ok(plan)
     }
 }

@@ -382,10 +382,29 @@ impl InteriorRoute {
                 context.axis_range(side)
             }
         });
-        let projection = Projection::new(x_range?, y_range?, panel.as_tuple()).with_categories(
-            [inputs.categories(0), inputs.categories(1)]
-                .map(|categories| categories.map(|categories| categories.raw.len())),
-        );
+        let source = context.registered.source;
+        let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
+            && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
+        let x_scale = if forest_log10 {
+            crate::coordinates::AxisScale::Linear
+        } else {
+            source.x_axis_spec().scale.clone()
+        };
+        let y_scale = source.y_axis_spec().scale.clone();
+        let projection = Projection::new(x_range?, y_range?, panel.as_tuple())
+            .with_categories(
+                [inputs.categories(0), inputs.categories(1)]
+                    .map(|categories| categories.map(|categories| categories.raw.len())),
+            )
+            .with_axis_transforms(
+                x_scale,
+                y_scale,
+                source.x_axis_spec().reversed,
+                source.y_axis_spec().reversed,
+                source.x_axis_spec().breaks.clone(),
+                source.y_axis_spec().breaks.clone(),
+                source.aspect_spec(),
+            )?;
 
         let mut keys = [None, None];
         let domains = [inputs.categories(0), inputs.categories(1)].map(|categories| {
@@ -449,19 +468,76 @@ impl InteriorRoute {
                         context.registered.axis_numeric_binding(context.operation)?,
                     )?
                 };
+                let authored = base.authored().expect("coordinate authored intent");
+                let minor_ticks = if inputs.categories(side).is_none()
+                    && authored.minor_ticks.is_enabled()
+                    && base.source.temporal.is_none()
+                {
+                    let axis_range = if side == 0 {
+                        projection.x_range()
+                    } else {
+                        projection.y_range()
+                    };
+                    let axis_scale = if side == 0 {
+                        projection.x_scale()
+                    } else {
+                        projection.y_scale()
+                    };
+                    let axis_breaks = if side == 0 {
+                        projection.x_breaks()
+                    } else {
+                        projection.y_breaks()
+                    };
+                    let major_pos: Vec<f64> = ticks.ticks.iter().map(|t| t.position).collect();
+                    let positions = authored.minor_ticks.generate(
+                        &major_pos,
+                        axis_range,
+                        &axis_scale,
+                        axis_breaks,
+                    )?;
+                    let labels: Vec<String> = if authored.minor_ticks.labels_visible() {
+                        if let Some(fmt) = authored.minor_ticks.get_format() {
+                            let binding =
+                                context.registered.axis_numeric_binding(context.operation)?;
+                            crate::numeric::source::format_minor_axis_ticks(
+                                binding,
+                                if side == 0 {
+                                    crate::coordinates::AxisRef::X
+                                } else {
+                                    crate::coordinates::AxisRef::Y
+                                },
+                                axis_range,
+                                &axis_scale,
+                                fmt,
+                                &positions,
+                            )?
+                        } else {
+                            positions
+                                .iter()
+                                .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+                                .collect::<Result<Vec<_>, _>>()?
+                        }
+                    } else {
+                        vec![String::new(); positions.len()]
+                    };
+                    positions
+                        .into_iter()
+                        .zip(labels)
+                        .map(|(position, label)| crate::layout::AxisTick::new(position, label))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 Ok(Axis {
                     label: inputs.copy_label(context.registered, side)?,
                     ticks: ticks.ticks,
+                    minor_ticks,
                     tick_labels_visible: side == 0
                         || crate::orchestrator::registration::axis_tick_labels_visible(
                             Some(context.registered),
                             1,
                         ),
-                    category_labels: base
-                        .authored()
-                        .expect("coordinate authored intent")
-                        .category_labels
-                        .clone(),
+                    category_labels: authored.category_labels.clone(),
                     explicit_ticks: base.exact_ticks()?.is_some(),
                     assigned_tick_width: None,
                     assigned_cells: None,

@@ -234,11 +234,11 @@ pub struct NumericDomain<'a>(pub(crate) &'a DomainInfo);
 impl<'a> NumericDomain<'a> {
     /// Lower mathematical endpoint.
     pub fn lower(&self) -> NumericOperand<'a> {
-        endpoint(self.0.limits.0, self.0.scale)
+        endpoint(self.0.limits.0, &self.0.scale)
     }
     /// Upper mathematical endpoint.
     pub fn upper(&self) -> NumericOperand<'a> {
-        endpoint(self.0.limits.1, self.0.scale)
+        endpoint(self.0.limits.1, &self.0.scale)
     }
     /// Raw bounds only when genuinely retained as finite endpoints.
     pub fn data_limits(&self) -> Option<(f64, f64)> {
@@ -254,16 +254,16 @@ impl<'a> NumericDomain<'a> {
         )
     }
     /// Scientific projection scale.
-    pub const fn scale(&self) -> AxisScale {
-        self.0.scale
+    pub fn scale(&self) -> AxisScale {
+        self.0.scale.clone()
     }
     /// Original domain provenance.
     pub const fn origin(&self) -> NumericRangeOrigin {
         self.0.origin
     }
 }
-fn endpoint<'a>(bits: u64, scale: AxisScale) -> NumericOperand<'a> {
-    if scale == AxisScale::Log10 {
+fn endpoint<'a>(bits: u64, scale: &AxisScale) -> NumericOperand<'a> {
+    if scale.is_log10() {
         NumericOperand::PowerOfTen {
             exponent: f64::from_bits(bits),
         }
