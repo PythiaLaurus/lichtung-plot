@@ -142,15 +142,13 @@ fn validate_ring(ring: &[[f64; 2]], role: &str) -> Result<()> {
     Ok(())
 }
 
-fn point_in_ring(point: [f64; 2], ring: &[[f64; 2]]) -> bool {
+fn point_on_ring_boundary(point: [f64; 2], ring: &[[f64; 2]]) -> bool {
     let [px, py] = point;
     let n = ring.len();
-    let mut inside = false;
     let mut j = n - 1;
     for i in 0..n {
         let [xi, yi] = ring[i];
         let [xj, yj] = ring[j];
-        // Boundary tolerance check.
         let dx = xj - xi;
         let dy = yj - yi;
         let len_sq = dx * dx + dy * dy;
@@ -162,6 +160,22 @@ fn point_in_ring(point: [f64; 2], ring: &[[f64; 2]]) -> bool {
                 return true;
             }
         }
+        j = i;
+    }
+    false
+}
+
+fn point_in_ring(point: [f64; 2], ring: &[[f64; 2]], include_boundary: bool) -> bool {
+    if point_on_ring_boundary(point, ring) {
+        return include_boundary;
+    }
+    let [px, py] = point;
+    let n = ring.len();
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let [xi, yi] = ring[i];
+        let [xj, yj] = ring[j];
         if ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi) {
             inside = !inside;
         }
@@ -225,7 +239,7 @@ impl Domain2D {
                 uv[0] >= u.0 - EPS && uv[0] <= u.1 + EPS && uv[1] >= v.0 - EPS && uv[1] <= v.1 + EPS
             }
             Self::Polygon { outer, holes } => {
-                point_in_ring(uv, outer) && !holes.iter().any(|h| point_in_ring(uv, h))
+                point_in_ring(uv, outer, true) && !holes.iter().any(|h| point_in_ring(uv, h, false))
             }
             Self::Branches(parts) => parts.iter().any(|b| b.contains(uv)),
         }
@@ -299,30 +313,43 @@ impl Domain2D {
 
     pub(crate) fn schema(ctx: &mut Schema) -> serde_json::Value {
         let pair = grammar::pair(ctx.reference::<f64>());
-        serde_json::json!({
-            "oneOf": [
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": { "const": "rect" },
-                        "u": pair,
-                        "v": pair
-                    },
-                    "required": ["kind", "u", "v"],
-                    "additionalProperties": false
+        let leaf_variants = serde_json::json!([
+            {
+                "type": "object",
+                "properties": {
+                    "kind": { "const": "rect" },
+                    "u": pair,
+                    "v": pair
                 },
-                {
-                    "type": "object",
-                    "properties": {
-                        "kind": { "const": "polygon" },
-                        "outer": { "type": "array", "items": pair },
-                        "holes": { "type": "array", "items": { "type": "array", "items": pair } }
-                    },
-                    "required": ["kind", "outer"],
-                    "additionalProperties": false
+                "required": ["kind", "u", "v"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "kind": { "const": "polygon" },
+                    "outer": { "type": "array", "items": pair, "minItems": 3 },
+                    "holes": { "type": "array", "items": { "type": "array", "items": pair, "minItems": 3 } }
+                },
+                "required": ["kind", "outer"],
+                "additionalProperties": false
+            }
+        ]);
+        let mut variants = leaf_variants.as_array().cloned().unwrap_or_default();
+        variants.push(serde_json::json!({
+            "type": "object",
+            "properties": {
+                "kind": { "const": "branches" },
+                "branches": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "object" }
                 }
-            ]
-        })
+            },
+            "required": ["kind", "branches"],
+            "additionalProperties": false
+        }));
+        serde_json::json!({ "oneOf": variants })
     }
 
     pub(crate) fn recipe_value(&self) -> Result<Value> {
@@ -352,20 +379,26 @@ impl Domain2D {
                     out.insert("holes", Value::from(h_arr));
                 }
             }
-            Self::Branches(_) => {
-                return Err(Error::Data(
-                    "multi-branch Domain2D recipe export is not yet encoded in flat TOML".into(),
-                ));
+            Self::Branches(parts) => {
+                out.insert("kind", "branches".into());
+                let mut b_arr = toml_edit::Array::new();
+                for part in parts {
+                    b_arr.push(part.recipe_value()?);
+                }
+                out.insert("branches", Value::from(b_arr));
             }
         }
         Ok(out.into())
     }
 
     pub(crate) fn from_recipe_item(item: &Item) -> Result<Self> {
-        let tbl = table(item, &["kind", "u", "v", "outer", "holes"])?;
-        let kind: String = field(tbl, "kind", None)?;
+        let raw_tbl = item
+            .as_table_like()
+            .ok_or_else(|| invalid("domain must be a table"))?;
+        let kind: String = field(raw_tbl, "kind", None)?;
         match kind.as_str() {
             "rect" => {
+                let tbl = table(item, &["kind", "u", "v"])?;
                 let u: Vec<f64> = field(tbl, "u", None)?;
                 let v: Vec<f64> = field(tbl, "v", None)?;
                 if u.len() != 2 || v.len() != 2 {
@@ -374,6 +407,7 @@ impl Domain2D {
                 Self::rect((u[0], u[1]), (v[0], v[1]))
             }
             "polygon" => {
+                let tbl = table(item, &["kind", "outer", "holes"])?;
                 let outer_arr = tbl
                     .get("outer")
                     .and_then(Item::as_array)
@@ -408,6 +442,18 @@ impl Domain2D {
                 }
                 Self::polygon(outer, holes)
             }
+            "branches" => {
+                let tbl = table(item, &["kind", "branches"])?;
+                let b_arr = tbl
+                    .get("branches")
+                    .and_then(Item::as_array)
+                    .ok_or_else(|| invalid("branches domain requires a `branches` array"))?;
+                let mut parts = Vec::with_capacity(b_arr.len());
+                for entry in b_arr {
+                    parts.push(Self::from_recipe_item(&Item::Value(entry.clone()))?);
+                }
+                Self::branches(parts)
+            }
             other => Err(invalid(format!("unknown domain kind {other:?}"))),
         }
     }
@@ -426,6 +472,16 @@ pub trait CustomProjection: Send + Sync + 'static {
     /// Whether this projection omits an inverse.
     fn is_forward_only(&self) -> bool {
         false
+    }
+    /// Optional certified/conservative projected plane bounds `((xmin, xmax), (ymin, ymax))`.
+    /// When `None`, `Coordinates::projected_bounds` falls back to explicit finite sampling
+    /// over the declared domain (without claiming to prove global extrema for arbitrary closures).
+    fn projected_bounds(&self) -> Option<((f64, f64), (f64, f64))> {
+        None
+    }
+    /// Optional interior/critical source points that must be included when estimating projected bounds.
+    fn must_pass_points(&self) -> Vec<[f64; 2]> {
+        Vec::new()
     }
 }
 
@@ -572,7 +628,8 @@ impl TriangulatedMesh {
         let u_hi = u.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let v_lo = v.iter().copied().fold(f64::INFINITY, f64::min);
         let v_hi = v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let domain = Domain2D::rect((u_lo, u_hi), (v_lo, v_hi))?;
+        let fallback_rect = Domain2D::rect((u_lo, u_hi), (v_lo, v_hi))?;
+        let domain = triangulated_boundary_domain(&u, &v, &triangles).unwrap_or(fallback_rect);
         Ok(Self {
             u,
             v,
@@ -935,13 +992,36 @@ impl Coordinates {
             CoordinatesInner::Affine {
                 matrix,
                 translation,
+                domain,
                 ..
-            } => [
-                matrix[0][0] * uv[0] + matrix[0][1] * uv[1] + translation[0],
-                matrix[1][0] * uv[0] + matrix[1][1] * uv[1] + translation[1],
-            ],
+            } => {
+                if domain.as_ref().is_some_and(|d| !d.contains(uv)) {
+                    return Err(Error::Data(
+                        format!(
+                            "source point ({}, {}) lies outside affine coordinate domain",
+                            uv[0], uv[1]
+                        )
+                        .into(),
+                    ));
+                }
+                [
+                    matrix[0][0] * uv[0] + matrix[0][1] * uv[1] + translation[0],
+                    matrix[1][0] * uv[0] + matrix[1][1] * uv[1] + translation[1],
+                ]
+            }
             CoordinatesInner::Triangulated(mesh) => mesh.forward(uv)?,
-            CoordinatesInner::Custom(proj) => proj.forward(uv)?,
+            CoordinatesInner::Custom(proj) => {
+                if !proj.domain().contains(uv) {
+                    return Err(Error::Data(
+                        format!(
+                            "source point ({}, {}) lies outside custom coordinate domain",
+                            uv[0], uv[1]
+                        )
+                        .into(),
+                    ));
+                }
+                proj.forward(uv)?
+            }
         };
         if !out[0].is_finite() || !out[1].is_finite() {
             return Err(Error::Data(
@@ -1017,8 +1097,20 @@ impl Coordinates {
         })
     }
 
-    /// Estimate projected `(x, y)` bounds over `fallback_source` or the declared domain by sampling
-    /// both dense boundary edges and an interior 21x21 grid so interior extrema are never missed.
+    /// Determine projected `(x, y)` bounds over `fallback_source` or the declared domain.
+    ///
+    /// Exact bounds are returned for explicit `projected_window`, `Cartesian`, `Affine`
+    /// (extrema of polygon/rect vertices), `Triangulated` (extrema of mesh nodes), and
+    /// `CustomProjection` implementations that supply [`CustomProjection::projected_bounds`].
+    /// For black-box custom closures without declared projected bounds, this uses explicit
+    /// finite sampling (boundary loops, a 21×21 interior grid, and any
+    /// [`CustomProjection::must_pass_points`]); finite sampling cannot prove global extrema
+    /// for arbitrary functions — pass `projected_window` or implement `projected_bounds` when
+    /// certified bounds are required.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "computes exact vertex/node bounds for analytic/mesh projections and sampled bounds for custom closures"
+    )]
     pub fn projected_bounds(
         &self,
         fallback_source: ((f64, f64), (f64, f64)),
@@ -1032,7 +1124,51 @@ impl Coordinates {
                 let (xr, yr) = mesh.target_bounds();
                 return Ok(pad_degenerate(xr, yr));
             }
-            _ => {}
+            CoordinatesInner::Affine { domain, .. } => {
+                let loops = domain.as_ref().map_or_else(
+                    || {
+                        let ((u0, u1), (v0, v1)) = fallback_source;
+                        vec![vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]]]
+                    },
+                    Domain2D::boundary_loops,
+                );
+                let mut xmin = f64::INFINITY;
+                let mut xmax = f64::NEG_INFINITY;
+                let mut ymin = f64::INFINITY;
+                let mut ymax = f64::NEG_INFINITY;
+                for ring in loops {
+                    for uv in ring {
+                        let [x, y] = self.forward(uv)?;
+                        xmin = xmin.min(x);
+                        xmax = xmax.max(x);
+                        ymin = ymin.min(y);
+                        ymax = ymax.max(y);
+                    }
+                }
+                if !xmin.is_finite() || !xmax.is_finite() || !ymin.is_finite() || !ymax.is_finite()
+                {
+                    return Err(Error::Data(
+                        "affine coordinate projection yielded non-finite bounds".into(),
+                    ));
+                }
+                return Ok(pad_degenerate((xmin, xmax), (ymin, ymax)));
+            }
+            CoordinatesInner::Custom(proj) => {
+                if let Some((xr, yr)) = proj.projected_bounds() {
+                    if !xr.0.is_finite()
+                        || !xr.1.is_finite()
+                        || xr.0 > xr.1
+                        || !yr.0.is_finite()
+                        || !yr.1.is_finite()
+                        || yr.0 > yr.1
+                    {
+                        return Err(Error::Data(
+                            "custom projection returned invalid projected_bounds".into(),
+                        ));
+                    }
+                    return Ok(pad_degenerate(xr, yr));
+                }
+            }
         }
         let domain_bounds = self.domain().map_or(fallback_source, Domain2D::bounds);
         let ((u0, u1), (v0, v1)) = domain_bounds;
@@ -1048,6 +1184,13 @@ impl Coordinates {
                 ymax = ymax.max(y);
             }
         };
+        if let CoordinatesInner::Custom(proj) = &self.inner {
+            for uv in proj.must_pass_points() {
+                if proj.domain().contains(uv) {
+                    observe(uv);
+                }
+            }
+        }
         let steps = 20_usize;
         for iu in 0..=steps {
             #[expect(clippy::cast_precision_loss, reason = "small fixed 20-step grid")]
@@ -1107,7 +1250,8 @@ impl Coordinates {
                     "type": "object",
                     "properties": {
                         "kind": { "const": "cartesian" },
-                        "frame": frame
+                        "frame": frame,
+                        "projected_window": { "type": "array", "prefixItems": [pair, pair], "minItems": 2, "maxItems": 2, "items": false }
                     },
                     "required": ["kind"],
                     "additionalProperties": false
@@ -1200,14 +1344,27 @@ impl Coordinates {
         Ok(out.into())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "decodes cartesian, affine, and triangulated coordinate variants with strict per-variant field checks"
+    )]
     pub(crate) fn from_recipe_item(item: &Item) -> Result<Self> {
-        let tbl = table(
-            item,
-            &[
+        let raw_tbl = item
+            .as_table_like()
+            .ok_or_else(|| invalid("coordinates must be a table"))?;
+        let kind: String = field(raw_tbl, "kind", None)?;
+        let allowed: &[&str] = match kind.as_str() {
+            "cartesian" => &["kind", "frame", "projected_window"],
+            "affine" => &[
                 "kind",
                 "matrix",
                 "translation",
                 "domain",
+                "frame",
+                "projected_window",
+            ],
+            "triangulated" => &[
+                "kind",
                 "u",
                 "v",
                 "triangles",
@@ -1216,8 +1373,9 @@ impl Coordinates {
                 "frame",
                 "projected_window",
             ],
-        )?;
-        let kind: String = field(tbl, "kind", None)?;
+            other => return Err(invalid(format!("unknown coordinates kind {other:?}"))),
+        };
+        let tbl = table(item, allowed)?;
         let mut coords = match kind.as_str() {
             "cartesian" => Self::cartesian(),
             "affine" => {
@@ -1299,6 +1457,108 @@ impl Coordinates {
             coords = coords.projected_window((xp[0], xp[1]), (yp[0], yp[1]))?;
         }
         Ok(coords)
+    }
+}
+
+fn ring_signed_area(ring: &[[f64; 2]]) -> f64 {
+    let n = ring.len();
+    let mut sum = 0.0;
+    for i in 0..n {
+        let [x0, y0] = ring[i];
+        let [x1, y1] = ring[(i + 1) % n];
+        sum += x0 * y1 - x1 * y0;
+    }
+    0.5 * sum
+}
+
+type PolygonRing = Vec<[f64; 2]>;
+
+fn triangulated_boundary_domain(
+    u: &[f64],
+    v: &[f64],
+    triangles: &[[usize; 3]],
+) -> Option<Domain2D> {
+    use std::collections::HashMap;
+    let mut undirected_counts: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut directed_edges: Vec<(usize, usize)> = Vec::new();
+    for &[i0, i1, i2] in triangles {
+        let area = (u[i1] - u[i0]) * (v[i2] - v[i0]) - (u[i2] - u[i0]) * (v[i1] - v[i0]);
+        let tri = if area >= 0.0 {
+            [i0, i1, i2]
+        } else {
+            [i0, i2, i1]
+        };
+        for &(a, b) in &[(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+            let key = if a < b { (a, b) } else { (b, a) };
+            *undirected_counts.entry(key).or_insert(0) += 1;
+            directed_edges.push((a, b));
+        }
+    }
+    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (a, b) in directed_edges {
+        let key = if a < b { (a, b) } else { (b, a) };
+        if undirected_counts.get(&key).copied() == Some(1) {
+            adj.entry(a).or_default().push(b);
+        }
+    }
+    let mut loops: Vec<Vec<[f64; 2]>> = Vec::new();
+    let mut keys: Vec<usize> = adj.keys().copied().collect();
+    keys.sort_unstable();
+    for start in keys {
+        while let Some(next_v) = adj.get_mut(&start).and_then(Vec::pop) {
+            let mut ring_idx = vec![start];
+            let mut curr = next_v;
+            let mut closed = false;
+            for _ in 0..=u.len() + 1 {
+                if curr == start {
+                    closed = true;
+                    break;
+                }
+                ring_idx.push(curr);
+                let Some(nxt) = adj.get_mut(&curr).and_then(Vec::pop) else {
+                    break;
+                };
+                curr = nxt;
+            }
+            if closed && ring_idx.len() >= 3 {
+                loops.push(ring_idx.into_iter().map(|i| [u[i], v[i]]).collect());
+            }
+        }
+    }
+    if loops.is_empty() {
+        return None;
+    }
+    // Sort by descending absolute area so outer shells precede enclosed holes.
+    loops.sort_by(|a, b| {
+        ring_signed_area(b)
+            .abs()
+            .total_cmp(&ring_signed_area(a).abs())
+    });
+    let mut outers: Vec<(PolygonRing, Vec<PolygonRing>)> = Vec::new();
+    for ring in loops {
+        let area = ring_signed_area(&ring);
+        if area < 0.0 {
+            let probe = ring[0];
+            if let Some(parent) = outers
+                .iter_mut()
+                .rev()
+                .find(|(outer, _)| point_in_ring(probe, outer, false))
+            {
+                parent.1.push(ring);
+                continue;
+            }
+        }
+        outers.push((ring, Vec::new()));
+    }
+    if outers.len() == 1 {
+        let (outer, holes) = outers.pop()?;
+        Domain2D::polygon(outer, holes).ok()
+    } else {
+        let branches: Option<Vec<Domain2D>> = outers
+            .into_iter()
+            .map(|(outer, holes)| Domain2D::polygon(outer, holes).ok())
+            .collect();
+        Domain2D::branches(branches?).ok()
     }
 }
 
@@ -1417,6 +1677,10 @@ pub struct FloatingAxis {
     pub extent: Option<(f64, f64)>,
     /// Tick, label, visibility, minor-tick, and numeric format options.
     pub options: AxisOptions,
+    /// Normal sign for tick strokes (`+1` default positive normal, `-1` opposite side).
+    pub(crate) tick_side: i8,
+    /// Normal sign for tick labels (`+1` default positive normal, `-1` opposite side).
+    pub(crate) label_side: i8,
 }
 
 impl FloatingAxis {
@@ -1439,7 +1703,50 @@ impl FloatingAxis {
             grid: None,
             extent: None,
             options: AxisOptions::default(),
+            tick_side: 1,
+            label_side: 1,
         })
+    }
+
+    /// Flip or set the tick stroke side relative to the curve normal (`true` = positive, `false` = negative).
+    #[must_use]
+    pub const fn tick_side_positive(mut self, positive: bool) -> Self {
+        self.tick_side = if positive { 1 } else { -1 };
+        self
+    }
+
+    /// Flip or set the tick label side relative to the curve normal (`true` = positive, `false` = negative).
+    #[must_use]
+    pub const fn label_side_positive(mut self, positive: bool) -> Self {
+        self.label_side = if positive { 1 } else { -1 };
+        self
+    }
+
+    /// Set continuous axis scale for tick spacing along the varying coordinate.
+    pub fn scale(mut self, scale: crate::coordinates::AxisScale) -> Result<Self> {
+        scale.validate()?;
+        self.options = self.options.scale(scale);
+        Ok(self)
+    }
+
+    /// Reverse visual tick/direction order option on this floating axis.
+    #[must_use]
+    pub fn reversed(mut self, reversed: bool) -> Self {
+        self.options = self.options.reversed(reversed);
+        self
+    }
+
+    /// Set disjoint open-interval breaks along the varying coordinate.
+    pub fn breaks(mut self, breaks: impl IntoIterator<Item = AxisInterval>) -> Result<Self> {
+        self.options = self.options.breaks(breaks)?;
+        Ok(self)
+    }
+
+    /// Replace full `AxisOptions` on this floating axis.
+    #[must_use]
+    pub fn options(mut self, options: AxisOptions) -> Self {
+        self.options = options;
+        self
     }
 
     /// Assign an addressing name for `NumericTarget::floating_tick(name)`.
@@ -1471,28 +1778,28 @@ impl FloatingAxis {
     /// Set axis title.
     #[must_use]
     pub fn label(mut self, label: impl Into<Text>) -> Self {
-        self.options.label = Some(label.into());
+        self.options = self.options.label(label);
         self
     }
 
     /// Set or clear major tick formatter.
     #[must_use]
     pub fn format(mut self, format: Option<NumericFormat>) -> Self {
-        self.options.format = format.map(Arc::new);
+        self.options = self.options.format(format);
         self
     }
 
     /// Set explicit ticks along the varying coordinate.
     #[must_use]
     pub fn ticks(mut self, ticks: Vec<AxisTick>) -> Self {
-        self.options.exact_ticks = Some(ticks);
+        self.options = self.options.ticks(ticks);
         self
     }
 
     /// Set tick generation policy.
     #[must_use]
     pub fn generation(mut self, generation: TickGeneration) -> Self {
-        self.options.generation = generation;
+        self.options = self.options.generation(generation);
         self
     }
 
@@ -1505,8 +1812,8 @@ impl FloatingAxis {
 
     /// Toggle visibility.
     #[must_use]
-    pub const fn visible(mut self, visible: bool) -> Self {
-        self.options.visible = visible;
+    pub fn visible(mut self, visible: bool) -> Self {
+        self.options = self.options.visible(visible);
         self
     }
 

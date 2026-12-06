@@ -78,7 +78,7 @@ impl PyTimeFormat {
 pub(crate) struct PyTimeTickContext {
     active: Arc<AtomicBool>,
     thread: ThreadId,
-    axis: &'static str,
+    axis: String,
     span_pixels: f64,
     display_zone: Option<core::data::TimeZone>,
     lower: core::coordinates::AxisValue,
@@ -93,8 +93,13 @@ impl PyTimeTickContext {
         active: Arc<AtomicBool>,
     ) -> Self {
         let axis = match view.axis() {
-            core::coordinates::AxisRef::Y => "y",
-            core::coordinates::AxisRef::X | _ => "x",
+            core::coordinates::AxisRef::X => "x".to_owned(),
+            core::coordinates::AxisRef::Y => "y".to_owned(),
+            core::coordinates::AxisRef::Secondary { side, index } => {
+                format!("{}:{index}", side.as_str())
+            }
+            core::coordinates::AxisRef::Floating(name) => format!("floating:{name}"),
+            _ => "unknown".to_owned(),
         };
         let (lower, upper) = view.domain();
         let owner = view.owner();
@@ -129,9 +134,9 @@ impl PyTimeTickContext {
 #[pymethods]
 impl PyTimeTickContext {
     #[getter]
-    fn axis(&self) -> PyResult<&'static str> {
+    fn axis(&self) -> PyResult<String> {
         self.check()?;
-        Ok(self.axis)
+        Ok(self.axis.clone())
     }
 
     #[getter]

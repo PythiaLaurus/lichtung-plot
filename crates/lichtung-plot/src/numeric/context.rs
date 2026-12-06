@@ -33,6 +33,22 @@ pub enum NumericRole {
     LineAlphaLabels,
     /// Original representative values or thresholds of a fill-alpha guide.
     FillAlphaLabels,
+    /// Horizontal minor axis ticks.
+    XMinorAxis,
+    /// Vertical minor axis ticks.
+    YMinorAxis,
+    /// Major ticks on a secondary (converted or independent) axis.
+    SecondaryAxis,
+    /// Minor ticks on a secondary axis.
+    SecondaryMinorAxis,
+    /// Major ticks on a floating axis.
+    FloatingAxis,
+    /// Minor ticks on a floating axis.
+    FloatingMinorAxis,
+    /// Representative values of a point-size guide.
+    PointSizeLabels,
+    /// Representative values of a line-width guide.
+    LineWidthLabels,
 }
 /// Whether a set is an intrinsic preference or a reached actual source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

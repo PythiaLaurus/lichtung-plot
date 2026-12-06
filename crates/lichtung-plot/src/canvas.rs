@@ -2279,7 +2279,7 @@ impl Canvas {
                                     );
                                 } else if let Some(b) =
                                     crate::elements::overlay::independent_secondary_auto_bounds(
-                                        plot, *sec_side, *sec_idx, horiz,
+                                        plot, *sec_side, *sec_idx, horiz, None, None,
                                     )
                                     .or(base_pair)
                                 {

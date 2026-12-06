@@ -494,14 +494,15 @@ pub(crate) fn automatic_mark_ink_expansions(
     scope: &crate::layout::fit::FitScope,
 ) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
     let mut expansions = [None; 2];
-    if !automatic.into_iter().any(|axis| axis) {
+    if !automatic.into_iter().any(|axis| axis) || projection.has_custom_coordinates() {
         return Ok(expansions);
     }
 
     let low = projection.project(source[0].0, source[1].0);
     let high = projection.project(source[0].1, source[1].1);
     let panel = projection.panel_box();
-    for (index, (axis, current, pixels, projected, painted)) in [
+    let reversed = [projection.x_reversed(), projection.y_reversed()];
+    for (index, (axis, current, pixels, raw_projected, raw_painted)) in [
         (
             ClearanceAxis::X,
             projection.x_range(),
@@ -521,6 +522,17 @@ pub(crate) fn automatic_mark_ink_expansions(
     .enumerate()
     {
         if automatic[index] {
+            let (projected, painted) = if reversed[index] || raw_projected.0 > raw_projected.1 {
+                (
+                    (
+                        pixels.0 + pixels.1 - raw_projected.0,
+                        pixels.0 + pixels.1 - raw_projected.1,
+                    ),
+                    (-raw_painted.1, -raw_painted.0),
+                )
+            } else {
+                (raw_projected, raw_painted)
+            };
             expansions[index] = automatic_mark_ink_domain(
                 axis,
                 source[index],
@@ -547,33 +559,54 @@ pub(crate) fn automatic_absolute_ink_expansions(
     scope: &crate::layout::fit::FitScope,
 ) -> Result<[Option<DomainExpansion>; 2], crate::layout::fit::PlanError> {
     let mut expansions = [None; 2];
-    if !automatic.into_iter().any(|axis| axis) {
+    if !automatic.into_iter().any(|axis| axis) || projection.has_custom_coordinates() {
         return Ok(expansions);
     }
 
     let low = projection.project(source[0].0, source[1].0);
     let high = projection.project(source[0].1, source[1].1);
     let panel = projection.panel_box();
-    for (index, (axis, current, pixels, projected, painted)) in [
+    let reversed = [projection.x_reversed(), projection.y_reversed()];
+    for (index, (axis, current, pixels, raw_projected, abs_bounds)) in [
         (
             ClearanceAxis::X,
             projection.x_range(),
             (panel.x0, panel.x1),
             (low.0, high.0),
-            (bounds.left - low.0, bounds.right - high.0),
+            (bounds.left, bounds.right),
         ),
         (
             ClearanceAxis::Y,
             projection.y_range(),
             (panel.y0, panel.y1),
             (low.1, high.1),
-            (bounds.bottom - low.1, bounds.top - high.1),
+            (bounds.bottom, bounds.top),
         ),
     ]
     .into_iter()
     .enumerate()
     {
         if automatic[index] {
+            let (projected, painted) = if reversed[index] || raw_projected.0 > raw_projected.1 {
+                (
+                    (
+                        pixels.0 + pixels.1 - raw_projected.0,
+                        pixels.0 + pixels.1 - raw_projected.1,
+                    ),
+                    (
+                        raw_projected.0 - abs_bounds.1,
+                        raw_projected.1 - abs_bounds.0,
+                    ),
+                )
+            } else {
+                (
+                    raw_projected,
+                    (
+                        abs_bounds.0 - raw_projected.0,
+                        abs_bounds.1 - raw_projected.1,
+                    ),
+                )
+            };
             expansions[index] = automatic_mark_ink_domain(
                 axis,
                 source[index],
@@ -714,7 +747,7 @@ impl SelectedAnnotationPlan {
     ) -> Result<(), Error> {
         self.guides.draw(backend)?;
         if let Some(extras) = &self.extras {
-            extras.draw(backend)?;
+            extras.draw_decorations(backend)?;
         }
         if let Some(authored) = &self.authored {
             authored.draw_after(backend)?;

@@ -153,6 +153,7 @@ pub(crate) struct ProjectionTransforms {
     pub(crate) x_break_map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
     pub(crate) y_break_map: Option<crate::coordinates::scale::PiecewiseBreakMap>,
     pub(crate) aspect: crate::coordinates::Aspect,
+    pub(crate) base_pixel_box: (f64, f64, f64, f64),
     pub(crate) coordinates: Option<std::sync::Arc<crate::coordinates::Coordinates>>,
     pub(crate) coord_projected_ranges: Option<((f64, f64), (f64, f64))>,
 }

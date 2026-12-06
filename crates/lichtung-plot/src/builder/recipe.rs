@@ -398,11 +398,17 @@ const CONFIG_FIELDS: &[grammar::Field] = &[
     grammar::custom("scale_color_formats", false, |_| {
         grammar::primitive("array")
     }),
-    grammar::custom("coordinate_grids", false, |_| grammar::primitive("array")),
-    grammar::custom("floating_axes", false, |_| grammar::primitive("array")),
-    grammar::custom("local_axis_overrides", false, |_| {
-        grammar::primitive("array")
-    }),
+    grammar::custom(
+        "coordinate_grids",
+        false,
+        overrides::coordinate_grids_schema,
+    ),
+    grammar::custom("floating_axes", false, overrides::floating_axes_schema),
+    grammar::custom(
+        "local_axis_overrides",
+        false,
+        overrides::local_axis_overrides_schema,
+    ),
 ];
 
 type ConfigurePlot = Box<dyn FnOnce(&mut PlotDescription, &mut Resolver<'_>) -> Result<()>>;
@@ -820,7 +826,7 @@ fn axis_bound_schema(ctx: &mut Schema) -> serde_json::Value {
     })
 }
 
-fn decode_axis_value(item: &Item) -> Result<crate::coordinates::AxisValue> {
+pub(crate) fn decode_axis_value(item: &Item) -> Result<crate::coordinates::AxisValue> {
     if item.as_table_like().is_some() {
         let key = crate::data::RawKey::decode(item, None)?;
         return match key {
@@ -837,7 +843,7 @@ fn decode_axis_value(item: &Item) -> Result<crate::coordinates::AxisValue> {
     )?))
 }
 
-fn encode_axis_value(value: &crate::coordinates::AxisValue) -> Result<Value> {
+pub(crate) fn encode_axis_value(value: &crate::coordinates::AxisValue) -> Result<Value> {
     match value {
         crate::coordinates::AxisValue::Numeric(v) => Ok(v.encode()),
         crate::coordinates::AxisValue::Date(d) => {

@@ -9452,7 +9452,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -9469,7 +9469,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -9784,7 +9784,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -9801,7 +9801,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -10362,7 +10362,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -10379,7 +10379,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -10694,7 +10694,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -10711,7 +10711,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -11261,7 +11261,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -11278,7 +11278,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -11593,7 +11593,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -11610,7 +11610,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -12070,7 +12070,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -12087,7 +12087,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -12402,7 +12402,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -12419,7 +12419,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -12877,7 +12877,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -12894,7 +12894,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -13376,7 +13376,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -13393,7 +13393,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -13708,7 +13708,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -13725,7 +13725,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -14290,7 +14290,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -14307,7 +14307,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -14622,7 +14622,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -14639,7 +14639,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -15145,7 +15145,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -15162,7 +15162,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -15477,7 +15477,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -15494,7 +15494,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -16007,7 +16007,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -16024,7 +16024,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -16507,7 +16507,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -16524,7 +16524,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -17039,7 +17039,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -17056,7 +17056,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -17548,7 +17548,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -17565,7 +17565,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -18263,7 +18263,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -18280,7 +18280,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -18787,7 +18787,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -18804,7 +18804,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -19338,7 +19338,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -19355,7 +19355,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -19820,7 +19820,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -19837,7 +19837,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -20317,7 +20317,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -20334,7 +20334,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -20858,7 +20858,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -20875,7 +20875,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -21399,7 +21399,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -21416,7 +21416,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -22047,7 +22047,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -22064,7 +22064,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -22379,7 +22379,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -22396,7 +22396,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -22859,7 +22859,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -22876,7 +22876,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -23191,7 +23191,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -23208,7 +23208,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -23838,7 +23838,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -23855,7 +23855,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -24354,7 +24354,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -24371,7 +24371,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -24837,7 +24837,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -24854,7 +24854,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -25172,7 +25172,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -25189,7 +25189,7 @@
                               "additionalProperties": false,
                               "properties": {
                                 "base": {
-                                  "exclusiveMinimum": 0.0,
+                                  "exclusiveMinimum": 1.0,
                                   "type": "number"
                                 },
                                 "kind": {
@@ -25609,7 +25609,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "base": {
-                          "exclusiveMinimum": 0.0,
+                          "exclusiveMinimum": 1.0,
                           "type": "number"
                         },
                         "kind": {
@@ -25626,7 +25626,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "base": {
-                          "exclusiveMinimum": 0.0,
+                          "exclusiveMinimum": 1.0,
                           "type": "number"
                         },
                         "kind": {
@@ -25944,7 +25944,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "base": {
-                          "exclusiveMinimum": 0.0,
+                          "exclusiveMinimum": 1.0,
                           "type": "number"
                         },
                         "kind": {
@@ -25961,7 +25961,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "base": {
-                          "exclusiveMinimum": 0.0,
+                          "exclusiveMinimum": 1.0,
                           "type": "number"
                         },
                         "kind": {
@@ -26266,6 +26266,355 @@
           "$ref": "#/$defs/Option_ContinuousColorScale"
         },
         "coordinate_grids": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "color": {
+                "$ref": "#/$defs/Color"
+              },
+              "coordinates": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "frame": {
+                        "enum": [
+                          "panel",
+                          "domain"
+                        ],
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "cartesian"
+                      },
+                      "projected_window": {
+                        "items": false,
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        ],
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "domain": {
+                        "oneOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "kind": {
+                                "const": "rect"
+                              },
+                              "u": {
+                                "items": {
+                                  "$ref": "#/$defs/f64"
+                                },
+                                "maxItems": 2,
+                                "minItems": 2,
+                                "type": "array"
+                              },
+                              "v": {
+                                "items": {
+                                  "$ref": "#/$defs/f64"
+                                },
+                                "maxItems": 2,
+                                "minItems": 2,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "u",
+                              "v"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "holes": {
+                                "items": {
+                                  "items": {
+                                    "items": {
+                                      "$ref": "#/$defs/f64"
+                                    },
+                                    "maxItems": 2,
+                                    "minItems": 2,
+                                    "type": "array"
+                                  },
+                                  "minItems": 3,
+                                  "type": "array"
+                                },
+                                "type": "array"
+                              },
+                              "kind": {
+                                "const": "polygon"
+                              },
+                              "outer": {
+                                "items": {
+                                  "items": {
+                                    "$ref": "#/$defs/f64"
+                                  },
+                                  "maxItems": 2,
+                                  "minItems": 2,
+                                  "type": "array"
+                                },
+                                "minItems": 3,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "outer"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "branches": {
+                                "items": {
+                                  "type": "object"
+                                },
+                                "minItems": 1,
+                                "type": "array"
+                              },
+                              "kind": {
+                                "const": "branches"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "branches"
+                            ],
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "frame": {
+                        "enum": [
+                          "panel",
+                          "domain"
+                        ],
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "affine"
+                      },
+                      "matrix": {
+                        "items": false,
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "projected_window": {
+                        "items": false,
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "translation": {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "matrix"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "frame": {
+                        "enum": [
+                          "panel",
+                          "domain"
+                        ],
+                        "type": "string"
+                      },
+                      "kind": {
+                        "const": "triangulated"
+                      },
+                      "projected_window": {
+                        "items": false,
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          },
+                          {
+                            "items": {
+                              "$ref": "#/$defs/f64"
+                            },
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      "triangles": {
+                        "items": {
+                          "items": false,
+                          "maxItems": 3,
+                          "minItems": 3,
+                          "prefixItems": [
+                            {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          ],
+                          "type": "array"
+                        },
+                        "type": "array"
+                      },
+                      "u": {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "type": "array"
+                      },
+                      "v": {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "type": "array"
+                      },
+                      "x": {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "type": "array"
+                      },
+                      "y": {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "u",
+                      "v",
+                      "triangles",
+                      "x",
+                      "y"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "frame": {
+                "enum": [
+                  "panel",
+                  "domain"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "u_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "v_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "visible": {
+                "type": "boolean"
+              },
+              "width": {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "coordinates"
+            ],
+            "type": "object"
+          },
           "type": "array"
         },
         "coordinates": {
@@ -26282,6 +26631,30 @@
                 },
                 "kind": {
                   "const": "cartesian"
+                },
+                "projected_window": {
+                  "items": false,
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "prefixItems": [
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    }
+                  ],
+                  "type": "array"
                 }
               },
               "required": [
@@ -26337,6 +26710,7 @@
                               "minItems": 2,
                               "type": "array"
                             },
+                            "minItems": 3,
                             "type": "array"
                           },
                           "type": "array"
@@ -26353,12 +26727,33 @@
                             "minItems": 2,
                             "type": "array"
                           },
+                          "minItems": 3,
                           "type": "array"
                         }
                       },
                       "required": [
                         "kind",
                         "outer"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "branches": {
+                          "items": {
+                            "type": "object"
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "kind": {
+                          "const": "branches"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "branches"
                       ],
                       "type": "object"
                     }
@@ -26644,6 +27039,345 @@
           "$ref": "#/$defs/NumericFormat"
         },
         "floating_axes": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "$ref": "#/$defs/f64"
+              },
+              "extent": {
+                "items": {
+                  "$ref": "#/$defs/f64"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              "fixed": {
+                "$ref": "#/$defs/AxisRef"
+              },
+              "grid": {
+                "type": "string"
+              },
+              "label_side": {
+                "enum": [
+                  "positive",
+                  "negative"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "options": {
+                "additionalProperties": false,
+                "properties": {
+                  "breaks": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "type": "array"
+                  },
+                  "exact_ticks": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "position": {
+                              "oneOf": [
+                                {
+                                  "$ref": "#/$defs/f64"
+                                },
+                                {
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "position",
+                            "label"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "format": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "$ref": "#/$defs/NumericFormat"
+                      }
+                    ]
+                  },
+                  "generation": {
+                    "$ref": "#/$defs/TickGeneration"
+                  },
+                  "label": {
+                    "$ref": "#/$defs/Text"
+                  },
+                  "minor_format": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "$ref": "#/$defs/NumericFormat"
+                      }
+                    ]
+                  },
+                  "minor_ticks": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "maximum": 20,
+                        "minimum": 2,
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "enum": [
+                          "none",
+                          "automatic",
+                          "subdivisions",
+                          "log_subdivisions",
+                          "positions"
+                        ],
+                        "type": "string"
+                      },
+                      "positions": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "type": "array"
+                      },
+                      "show_labels": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "result_unit": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "scale": {
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "linear",
+                          "log10",
+                          "logit"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "base": {
+                            "exclusiveMinimum": 1.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "log"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "base"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "base": {
+                            "exclusiveMinimum": 1.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "symlog"
+                          },
+                          "linscale": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          },
+                          "linthresh": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "linthresh"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "asinh"
+                          },
+                          "linear_width": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "linear_width"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "time_generation": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "elapsed_ns": {
+                            "pattern": "^[1-9][0-9]*$",
+                            "type": "string"
+                          },
+                          "format": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "automatic",
+                              "calendar",
+                              "elapsed"
+                            ],
+                            "type": "string"
+                          },
+                          "step": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "unit": {
+                            "enum": [
+                              "year",
+                              "quarter",
+                              "month",
+                              "week",
+                              "day",
+                              "hour",
+                              "minute",
+                              "second"
+                            ],
+                            "type": "string"
+                          },
+                          "zone": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "maximum": 86399,
+                                "minimum": -86399,
+                                "type": "integer"
+                              }
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  },
+                  "window": {
+                    "oneOf": [
+                      {
+                        "const": "auto"
+                      },
+                      {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      {
+                        "items": false,
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        ],
+                        "type": "array"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "tick_side": {
+                "enum": [
+                  "positive",
+                  "negative"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "fixed",
+              "at"
+            ],
+            "type": "object"
+          },
           "type": "array"
         },
         "group": {
@@ -26749,6 +27483,366 @@
           "$ref": "#/$defs/bool"
         },
         "local_axis_overrides": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "axis": {
+                "$ref": "#/$defs/AxisRef"
+              },
+              "options": {
+                "additionalProperties": false,
+                "properties": {
+                  "breaks": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/$defs/f64"
+                      },
+                      "maxItems": 2,
+                      "minItems": 2,
+                      "type": "array"
+                    },
+                    "type": "array"
+                  },
+                  "exact_ticks": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "position": {
+                              "oneOf": [
+                                {
+                                  "$ref": "#/$defs/f64"
+                                },
+                                {
+                                  "type": "object"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "position",
+                            "label"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    ]
+                  },
+                  "format": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "$ref": "#/$defs/NumericFormat"
+                      }
+                    ]
+                  },
+                  "generation": {
+                    "$ref": "#/$defs/TickGeneration"
+                  },
+                  "label": {
+                    "$ref": "#/$defs/Text"
+                  },
+                  "minor_format": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "$ref": "#/$defs/NumericFormat"
+                      }
+                    ]
+                  },
+                  "minor_ticks": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "count": {
+                        "maximum": 20,
+                        "minimum": 2,
+                        "type": "integer"
+                      },
+                      "kind": {
+                        "enum": [
+                          "none",
+                          "automatic",
+                          "subdivisions",
+                          "log_subdivisions",
+                          "positions"
+                        ],
+                        "type": "string"
+                      },
+                      "positions": {
+                        "items": {
+                          "type": "number"
+                        },
+                        "type": "array"
+                      },
+                      "show_labels": {
+                        "type": "boolean"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "result_unit": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "reversed": {
+                    "type": "boolean"
+                  },
+                  "scale": {
+                    "oneOf": [
+                      {
+                        "enum": [
+                          "linear",
+                          "log10",
+                          "logit"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "base": {
+                            "exclusiveMinimum": 1.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "log"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "base"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "base": {
+                            "exclusiveMinimum": 1.0,
+                            "type": "number"
+                          },
+                          "kind": {
+                            "const": "symlog"
+                          },
+                          "linscale": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          },
+                          "linthresh": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "linthresh"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "const": "asinh"
+                          },
+                          "linear_width": {
+                            "exclusiveMinimum": 0.0,
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "linear_width"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "time_generation": {
+                    "oneOf": [
+                      {
+                        "const": false
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "elapsed_ns": {
+                            "pattern": "^[1-9][0-9]*$",
+                            "type": "string"
+                          },
+                          "format": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "kind": {
+                            "enum": [
+                              "automatic",
+                              "calendar",
+                              "elapsed"
+                            ],
+                            "type": "string"
+                          },
+                          "step": {
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "unit": {
+                            "enum": [
+                              "year",
+                              "quarter",
+                              "month",
+                              "week",
+                              "day",
+                              "hour",
+                              "minute",
+                              "second"
+                            ],
+                            "type": "string"
+                          },
+                          "zone": {
+                            "oneOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "maximum": 86399,
+                                "minimum": -86399,
+                                "type": "integer"
+                              }
+                            ]
+                          }
+                        },
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "visible": {
+                    "type": "boolean"
+                  },
+                  "window": {
+                    "oneOf": [
+                      {
+                        "const": "auto"
+                      },
+                      {
+                        "items": {
+                          "$ref": "#/$defs/f64"
+                        },
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "type": "array"
+                      },
+                      {
+                        "items": false,
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "type": "object"
+                              }
+                            ]
+                          },
+                          {
+                            "oneOf": [
+                              {
+                                "$ref": "#/$defs/f64"
+                              },
+                              {
+                                "type": "object"
+                              }
+                            ]
+                          }
+                        ],
+                        "type": "array"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              "target": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "each"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cell": {
+                        "type": "object"
+                      },
+                      "kind": {
+                        "const": "facet"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "cell"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "const": "members"
+                      },
+                      "panels": {
+                        "items": {
+                          "$ref": "#/$defs/PanelPath"
+                        },
+                        "minItems": 1,
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "panels"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "target",
+              "axis"
+            ],
+            "type": "object"
+          },
           "type": "array"
         },
         "markers_visible": {
@@ -26906,6 +28000,25 @@
                 },
                 "type": "array"
               },
+              "exact_ticks": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "position": {
+                      "$ref": "#/$defs/f64"
+                    }
+                  },
+                  "required": [
+                    "position",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "format": {
                 "$ref": "#/$defs/NumericFormat"
               },
@@ -26920,7 +28033,7 @@
                 "type": "string"
               },
               "label": {
-                "$ref": "#/$defs/String"
+                "$ref": "#/$defs/Text"
               },
               "minor_format": {
                 "$ref": "#/$defs/NumericFormat"
@@ -26975,7 +28088,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "base": {
-                        "exclusiveMinimum": 0.0,
+                        "exclusiveMinimum": 1.0,
                         "type": "number"
                       },
                       "kind": {
@@ -26992,7 +28105,7 @@
                     "additionalProperties": false,
                     "properties": {
                       "base": {
-                        "exclusiveMinimum": 0.0,
+                        "exclusiveMinimum": 1.0,
                         "type": "number"
                       },
                       "kind": {

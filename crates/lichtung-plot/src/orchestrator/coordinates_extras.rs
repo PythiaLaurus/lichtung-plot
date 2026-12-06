@@ -7,8 +7,11 @@ use crate::coordinates::{
     AxisRef, AxisScale, AxisSide, CoordinateFrame, CoordinateGrid, Coordinates, FloatingAxis,
     SecondaryAxis, SecondaryAxisKind,
 };
-use crate::layout::{fit, PixelRect, Projection};
-use crate::numeric::source::{format_minor_axis_ticks, NumericBinding};
+use crate::layout::{fit, FacetCell, PanelPath, PixelRect, Projection, RangeProvenance};
+use crate::numeric::context::{NumericRangeOrigin, NumericRole};
+use crate::numeric::source::{
+    format_axis_tick_set, format_minor_axis_ticks, AxisRequest, NumericBinding,
+};
 use crate::render::backend::{
     with_clip, Backend, FillStyle, LineStyle, PlacedText, PlannedTextPlacement, Point2D,
     PointStyle, TextAnchor,
@@ -28,13 +31,31 @@ const CHANNEL_GUIDE_WIDTH_PX: f64 = 112.0;
 /// Returns `(0.0, 0.0, 0.0, 0.0)` when none are active so existing `0.3.0` plots
 /// remain byte-identical.
 #[must_use]
-pub(crate) fn extra_gutters(source: &PlotDescription) -> (f64, f64, f64, f64) {
+pub(crate) fn extra_gutters_for_panel(
+    source: &PlotDescription,
+    original_facet: Option<&FacetCell>,
+    panel_path: Option<&PanelPath>,
+) -> (f64, f64, f64, f64) {
     let mut left = 0.0_f64;
     let mut right = 0.0_f64;
     let mut bottom = 0.0_f64;
     let mut top = 0.0_f64;
+    let mut decl_counts = [0_usize; 4];
+    let default_path = PanelPath::root();
+    let eff_path = panel_path.unwrap_or(&default_path);
     for sec in source.secondary_axes_spec() {
-        if !sec.get_options().visible {
+        let slot = match sec.side() {
+            AxisSide::Top => 0,
+            AxisSide::Right => 1,
+            AxisSide::Bottom => 2,
+            AxisSide::Left => 3,
+        };
+        let axis_idx = decl_counts[slot];
+        decl_counts[slot] += 1;
+        let visible = source
+            .effective_secondary_axis(sec, axis_idx, original_facet, eff_path)
+            .map_or(sec.get_options().visible, |s| s.get_options().visible);
+        if !visible {
             continue;
         }
         match sec.side() {
@@ -70,11 +91,13 @@ pub(crate) fn has_visible_channel_guide(source: &PlotDescription) -> bool {
 
 /// Apply secondary-axis / channel-guide insets while ensuring the remaining panel box stays positive.
 #[must_use]
-pub(crate) fn inset_panel_box(
+pub(crate) fn inset_panel_box_for_panel(
     panel: (f64, f64, f64, f64),
     source: &PlotDescription,
+    original_facet: Option<&FacetCell>,
+    panel_path: Option<&PanelPath>,
 ) -> (f64, f64, f64, f64) {
-    let (dl, dr, db, dt) = extra_gutters(source);
+    let (dl, dr, db, dt) = extra_gutters_for_panel(source, original_facet, panel_path);
     if dl == 0.0 && dr == 0.0 && db == 0.0 && dt == 0.0 {
         return panel;
     }
@@ -98,11 +121,282 @@ pub(crate) fn inset_panel_box(
     (nx0, nx1, ny0, ny1)
 }
 
+/// Build a top-down SVG clip path `d` (`FillRule::EvenOdd`) representing the projected
+/// boundary loops (including interior holes) of a host `Coordinates` when
+/// `coords.get_frame() == CoordinateFrame::Domain`.
+pub(crate) fn host_domain_clip_svg_d(projection: &Projection, root_height: f64) -> Option<String> {
+    let coords = projection.coordinates()?;
+    if coords.get_frame() != CoordinateFrame::Domain {
+        return None;
+    }
+    let dom = coords.domain()?;
+    projected_rings_svg_d(
+        dom,
+        |uv| {
+            let [cx, cy] = coords.forward(uv).ok()?;
+            let (px, py) = projection.project_plane_point(cx, cy)?;
+            (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+        },
+        root_height,
+    )
+}
+
+fn projected_rings_svg_d(
+    dom: &crate::coordinates::Domain2D,
+    map_math: impl Fn([f64; 2]) -> Option<Point2D>,
+    root_height: f64,
+) -> Option<String> {
+    use std::fmt::Write as _;
+    let mut d = String::new();
+    let mut any_ring = false;
+    for ring in dom.boundary_loops() {
+        let mut pts: Vec<Point2D> = Vec::new();
+        for seg in ring.windows(2) {
+            let [u0, v0] = seg[0];
+            let [u1, v1] = seg[1];
+            let pieces = sample_curve_split(
+                0.0,
+                1.0,
+                |t| map_math([u0 + t * (u1 - u0), v0 + t * (v1 - v0)]),
+                0.25,
+            );
+            for piece in pieces {
+                for p in piece {
+                    if pts
+                        .last()
+                        .is_none_or(|prev| (prev.x - p.x).hypot(prev.y - p.y) > 1e-6)
+                    {
+                        pts.push(p);
+                    }
+                }
+            }
+        }
+        if pts.len() >= 3 {
+            any_ring = true;
+            for (idx, p) in pts.iter().enumerate() {
+                let sy = root_height - p.y;
+                if idx == 0 {
+                    let _ = write!(d, "M {:.4} {:.4}", p.x, sy);
+                } else {
+                    let _ = write!(d, " L {:.4} {:.4}", p.x, sy);
+                }
+            }
+            d.push_str(" Z ");
+        }
+    }
+    any_ring.then(|| d.trim_end().to_owned())
+}
+
+type StyledPolyline = (Vec<Point2D>, LineStyle);
+type OverlayGridBatch = (Option<String>, Vec<StyledPolyline>);
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "recursive adaptive curve splitter"
+)]
+fn subdivide_curve_segment(
+    ta: f64,
+    pa: Point2D,
+    tb: f64,
+    pb: Point2D,
+    depth: u8,
+    tol: f64,
+    map_pt: &impl Fn(f64) -> Option<Point2D>,
+    current: &mut Vec<Point2D>,
+    out: &mut Vec<Vec<Point2D>>,
+) {
+    if depth >= 7 || (tb - ta).abs() <= 1e-12 * ta.abs().max(tb.abs()).max(1.0) {
+        current.push(pb);
+        return;
+    }
+    let tm = 0.5 * (ta + tb);
+    let Some(pm) = map_pt(tm) else {
+        // Narrow hole discovered at midpoint: bisect both edges and split polyline.
+        let (mut l_in, mut lp, mut l_out) = (ta, pa, tm);
+        for _ in 0..10 {
+            let m = 0.5 * (l_in + l_out);
+            if let Some(p) = map_pt(m) {
+                l_in = m;
+                lp = p;
+            } else {
+                l_out = m;
+            }
+        }
+        if current
+            .last()
+            .is_none_or(|prev| (prev.x - lp.x).hypot(prev.y - lp.y) > 1e-6)
+        {
+            current.push(lp);
+        }
+        if current.len() >= 2 {
+            out.push(std::mem::take(current));
+        } else {
+            current.clear();
+        }
+        let (mut r_out, mut r_in, mut rp) = (tm, tb, pb);
+        for _ in 0..10 {
+            let m = 0.5 * (r_out + r_in);
+            if let Some(p) = map_pt(m) {
+                r_in = m;
+                rp = p;
+            } else {
+                r_out = m;
+            }
+        }
+        current.push(rp);
+        if (rp.x - pb.x).hypot(rp.y - pb.y) > 1e-6 {
+            current.push(pb);
+        }
+        return;
+    };
+    let mx = 0.5 * (pa.x + pb.x);
+    let my = 0.5 * (pa.y + pb.y);
+    if (pm.x - mx).hypot(pm.y - my) <= tol {
+        current.push(pb);
+    } else {
+        subdivide_curve_segment(ta, pa, tm, pm, depth + 1, tol, map_pt, current, out);
+        subdivide_curve_segment(tm, pm, tb, pb, depth + 1, tol, map_pt, current, out);
+    }
+}
+
+/// Adaptively sample a parametric curve over `[t0, t1]`, splitting cleanly across invalid
+/// domain holes / non-finite gaps (with bisection boundary refinement) so visible curves
+/// never bridge chords across holes or breaks.
+pub(crate) fn sample_curve_split(
+    t0: f64,
+    t1: f64,
+    map_pt: impl Fn(f64) -> Option<Point2D>,
+    err_tol_px: f64,
+) -> Vec<Vec<Point2D>> {
+    if !t0.is_finite() || !t1.is_finite() || t0 >= t1 {
+        return Vec::new();
+    }
+    let base_steps = 64_usize;
+    let mut out: Vec<Vec<Point2D>> = Vec::new();
+    let mut current: Vec<Point2D> = Vec::new();
+
+    let refine_edge = |mut t_in: f64, mut p_in: Point2D, mut t_out: f64| -> (f64, Point2D) {
+        for _ in 0..12 {
+            let tm = 0.5 * (t_in + t_out);
+            if let Some(pm) = map_pt(tm) {
+                t_in = tm;
+                p_in = pm;
+            } else {
+                t_out = tm;
+            }
+        }
+        (t_in, p_in)
+    };
+
+    let mut prev_t = t0;
+    let mut prev_p = map_pt(t0);
+    if let Some(p) = prev_p {
+        current.push(p);
+    }
+    for k in 1..=base_steps {
+        #[expect(clippy::cast_precision_loss, reason = "fixed 64-step initial grid")]
+        let t = if k == base_steps {
+            t1
+        } else {
+            t0 + (k as f64 / base_steps as f64) * (t1 - t0)
+        };
+        let curr_p = map_pt(t);
+        match (prev_p, curr_p) {
+            (Some(pa), Some(pb)) => {
+                subdivide_curve_segment(
+                    prev_t,
+                    pa,
+                    t,
+                    pb,
+                    0,
+                    err_tol_px,
+                    &map_pt,
+                    &mut current,
+                    &mut out,
+                );
+            }
+            (Some(pa), None) => {
+                let (te, pe) = refine_edge(prev_t, pa, t);
+                if te > prev_t {
+                    subdivide_curve_segment(
+                        prev_t,
+                        pa,
+                        te,
+                        pe,
+                        0,
+                        err_tol_px,
+                        &map_pt,
+                        &mut current,
+                        &mut out,
+                    );
+                }
+                if current.len() >= 2 {
+                    out.push(std::mem::take(&mut current));
+                } else {
+                    current.clear();
+                }
+            }
+            (None, Some(pb)) => {
+                let (ts, ps) = refine_edge(t, pb, prev_t);
+                current.clear();
+                current.push(ps);
+                if t > ts {
+                    subdivide_curve_segment(
+                        ts,
+                        ps,
+                        t,
+                        pb,
+                        0,
+                        err_tol_px,
+                        &map_pt,
+                        &mut current,
+                        &mut out,
+                    );
+                }
+            }
+            (None, None) => {}
+        }
+        prev_t = t;
+        prev_p = curr_p;
+    }
+    if current.len() >= 2 {
+        out.push(current);
+    }
+    out
+}
+
+/// Choose a finite value in `range` outside any open break interval for perpendicular reference.
+pub(crate) fn safe_axis_reference(
+    range: (f64, f64),
+    breaks: &[crate::coordinates::AxisInterval],
+) -> f64 {
+    let mid = f64::midpoint(range.0, range.1);
+    if !breaks.iter().any(|b| b.contains_open(range.0)) {
+        return range.0;
+    }
+    if !breaks.iter().any(|b| b.contains_open(mid)) {
+        return mid;
+    }
+    if !breaks.iter().any(|b| b.contains_open(range.1)) {
+        return range.1;
+    }
+    if let Some((s0, s1)) = FloatingAxis::sample_varying_segments(range, breaks)
+        .into_iter()
+        .next()
+    {
+        return f64::midpoint(s0, s1);
+    }
+    range.0
+}
+
 #[derive(Debug)]
 pub(crate) struct CoordinateExtrasSnapshot {
     panel_clip: PixelRect,
-    clipped_lines: Vec<(Vec<Point2D>, LineStyle)>,
-    unclipped_lines: Vec<(Vec<Point2D>, LineStyle)>,
+    host_domain_clip_d: Option<String>,
+    grid_lines: Vec<StyledPolyline>,
+    overlay_grid_batches: Vec<OverlayGridBatch>,
+    clipped_lines: Vec<StyledPolyline>,
+    unclipped_lines: Vec<StyledPolyline>,
     unclipped_polygons: Vec<(Vec<Point2D>, FillStyle)>,
     unclipped_points: Vec<(Point2D, PointStyle)>,
     texts: Vec<PlacedText>,
@@ -123,6 +417,8 @@ impl CoordinateExtrasSnapshot {
         scope: &fit::FitScope,
         binding: NumericBinding<'_>,
         shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+        original_facet: Option<&FacetCell>,
+        panel_path: &PanelPath,
         geometry: &mut GeometrySnapshot,
     ) -> Result<Option<Self>> {
         let coords = source.coordinates_spec();
@@ -135,8 +431,14 @@ impl CoordinateExtrasSnapshot {
             return Ok(None);
         }
 
+        let root_height = root_box.height();
+        let host_domain_clip_d = host_domain_clip_svg_d(projection, root_height);
+
         let mut snap = Self {
             panel_clip: projection.panel_box(),
+            host_domain_clip_d,
+            grid_lines: Vec::new(),
+            overlay_grid_batches: Vec::new(),
             clipped_lines: Vec::new(),
             unclipped_lines: Vec::new(),
             unclipped_polygons: Vec::new(),
@@ -147,7 +449,7 @@ impl CoordinateExtrasSnapshot {
         let spine_color = Color::rgb(60, 60, 60);
         let grid_color = Color::rgba(140, 140, 140, 0.45)?;
 
-        // 1. Host custom 2D coordinate isolines & domain boundary frame.
+        // 1. Host custom 2D coordinate isolines (under data) & domain boundary frame (above data).
         if has_coords {
             emit_host_coordinate_lines(
                 source,
@@ -159,34 +461,45 @@ impl CoordinateExtrasSnapshot {
             );
         }
 
-        // 2. Overlay readable coordinate grids (output lies in host scientific plane; host data untouched).
+        // 2. Overlay readable coordinate grids (under data; output lies in host scientific plane).
         for grid in source.coordinate_grids_spec() {
             if !grid.visible {
                 continue;
             }
-            emit_overlay_grid(grid, projection, grid_color, &mut snap);
+            emit_overlay_grid(
+                grid,
+                projection,
+                root_height,
+                grid_color,
+                spine_color,
+                &mut snap,
+            );
         }
 
         // 3. Floating curved axes (host Coordinates or named CoordinateGrid).
+        // Validate even when hidden so invalid grid references or ticks never silently pass.
         for floating in source.floating_axes_spec() {
-            if !floating.options.visible {
-                continue;
-            }
+            let eff = source.effective_floating_axis(floating, original_facet, panel_path);
             emit_floating_axis(
                 source,
-                floating,
+                &eff,
                 projection,
                 theme,
                 request,
                 scope,
                 binding,
+                original_facet,
+                panel_path,
                 spine_color,
                 &mut snap,
             )?;
         }
 
         // 4. Secondary axes (Converted and Independent) stacked cleanly per physical edge.
-        let mut counts = [0_usize; 4];
+        // Separate declaration index (AxisRef identity) from visible stack slot (gutter offset),
+        // and validate hidden axes before skipping rendering.
+        let mut decl_counts = [0_usize; 4];
+        let mut visible_counts = [0_usize; 4];
         for sec in source.secondary_axes_spec() {
             let slot = match sec.side() {
                 AxisSide::Top => 0,
@@ -194,35 +507,47 @@ impl CoordinateExtrasSnapshot {
                 AxisSide::Bottom => 2,
                 AxisSide::Left => 3,
             };
-            let idx = counts[slot];
-            counts[slot] += 1;
-            if !sec.get_options().visible {
-                continue;
+            let axis_index = decl_counts[slot];
+            decl_counts[slot] += 1;
+            let eff_sec =
+                source.effective_secondary_axis(sec, axis_index, original_facet, panel_path)?;
+            let vis_slot = visible_counts[slot];
+            if eff_sec.get_options().visible {
+                visible_counts[slot] += 1;
             }
             emit_secondary_axis(
                 source,
-                sec,
-                idx,
+                &eff_sec,
+                axis_index,
+                vis_slot,
                 projection,
                 theme,
                 request,
                 scope,
                 binding,
                 shared_secondary,
+                original_facet,
+                panel_path,
                 spine_color,
                 &mut snap,
             )?;
         }
 
-        // 5. Channel guides (point_size, line_width, Scatter point_color).
+        // 5. Channel guides (point_size, line_width, Scatter point_color), offset only by *visible* right axes.
         if has_guides {
             emit_channel_guides(
-                source, counts[1], projection, theme, request, scope, binding, &mut snap,
+                source,
+                visible_counts[1],
+                projection,
+                theme,
+                request,
+                scope,
+                binding,
+                &mut snap,
             )?;
         }
 
-        // Clamp every placed label strictly within the root box so formatted
-        // edge ticks or tight trial rounds never spill outside `[0, width] x [0, height]`.
+        // Clamp placed labels within root box so edge ticks never spill outside `[0, width] x [0, height]`.
         let safe_root = PixelRect::new(
             root_box.x0 + 1.0,
             (root_box.x1 - 1.0).max(root_box.x0 + 1.0),
@@ -235,6 +560,18 @@ impl CoordinateExtrasSnapshot {
 
         // Register all frozen geometry into GeometrySnapshot.
         let clip_rect = crate::render::backend::validate_clip_region(snap.panel_clip)?.panel();
+        for (pts, style) in &snap.grid_lines {
+            if pts.len() >= 2 {
+                geometry.line(pts, style, Some(clip_rect))?;
+            }
+        }
+        for (_, lines) in &snap.overlay_grid_batches {
+            for (pts, style) in lines {
+                if pts.len() >= 2 {
+                    geometry.line(pts, style, Some(clip_rect))?;
+                }
+            }
+        }
         for (pts, style) in &snap.clipped_lines {
             if pts.len() >= 2 {
                 geometry.line(pts, style, Some(clip_rect))?;
@@ -259,12 +596,101 @@ impl CoordinateExtrasSnapshot {
         Ok(Some(snap))
     }
 
-    pub(crate) fn draw(&self, backend: &mut dyn Backend) -> Result<()> {
+    /// Projected host domain clip SVG `d` (`FillRule::EvenOdd`), when `frame == Domain`.
+    #[must_use]
+    pub(crate) fn host_domain_clip(&self) -> Option<&str> {
+        self.host_domain_clip_d.as_deref()
+    }
+
+    /// Whether there are coordinate gridlines to draw beneath primary data marks.
+    #[must_use]
+    pub(crate) fn has_grids(&self) -> bool {
+        !self.grid_lines.is_empty()
+            || self
+                .overlay_grid_batches
+                .iter()
+                .any(|(_, lines)| !lines.is_empty())
+    }
+
+    /// Draw host and overlay coordinate gridlines underneath data marks (`DF16 §07`).
+    pub(crate) fn draw_grids(&self, backend: &mut dyn Backend) -> Result<()> {
+        if !self.has_grids() {
+            return Ok(());
+        }
+        with_clip(backend, self.panel_clip, |backend| {
+            if !self.grid_lines.is_empty() {
+                if let Some(d) = &self.host_domain_clip_d {
+                    backend.begin_path_clip(d, crate::style::FillRule::EvenOdd)?;
+                    let res: Result<()> = (|| {
+                        for (pts, style) in &self.grid_lines {
+                            if pts.len() >= 2 {
+                                backend.draw_line(pts, style)?;
+                            }
+                        }
+                        Ok(())
+                    })();
+                    let end = backend.end_clip();
+                    res?;
+                    end?;
+                } else {
+                    for (pts, style) in &self.grid_lines {
+                        if pts.len() >= 2 {
+                            backend.draw_line(pts, style)?;
+                        }
+                    }
+                }
+            }
+            for (clip_d, lines) in &self.overlay_grid_batches {
+                if lines.is_empty() {
+                    continue;
+                }
+                if let Some(d) = clip_d {
+                    backend.begin_path_clip(d, crate::style::FillRule::EvenOdd)?;
+                    let res: Result<()> = (|| {
+                        for (pts, style) in lines {
+                            if pts.len() >= 2 {
+                                backend.draw_line(pts, style)?;
+                            }
+                        }
+                        Ok(())
+                    })();
+                    let end = backend.end_clip();
+                    res?;
+                    end?;
+                } else {
+                    for (pts, style) in lines {
+                        if pts.len() >= 2 {
+                            backend.draw_line(pts, style)?;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Draw domain frames, floating axes, secondary axes, and channel guides above data marks.
+    pub(crate) fn draw_decorations(&self, backend: &mut dyn Backend) -> Result<()> {
         if !self.clipped_lines.is_empty() {
             with_clip(backend, self.panel_clip, |backend| {
-                for (pts, style) in &self.clipped_lines {
-                    if pts.len() >= 2 {
-                        backend.draw_line(pts, style)?;
+                if let Some(d) = &self.host_domain_clip_d {
+                    backend.begin_path_clip(d, crate::style::FillRule::EvenOdd)?;
+                    let res: Result<()> = (|| {
+                        for (pts, style) in &self.clipped_lines {
+                            if pts.len() >= 2 {
+                                backend.draw_line(pts, style)?;
+                            }
+                        }
+                        Ok(())
+                    })();
+                    let end = backend.end_clip();
+                    res?;
+                    end?;
+                } else {
+                    for (pts, style) in &self.clipped_lines {
+                        if pts.len() >= 2 {
+                            backend.draw_line(pts, style)?;
+                        }
                     }
                 }
                 Ok(())
@@ -366,21 +792,58 @@ fn plan_label(
 }
 
 fn emit_host_coordinate_lines(
-    source: &PlotDescription,
+    _source: &PlotDescription,
     coords: &Coordinates,
     projection: &Projection,
     grid_color: Color,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
 ) {
+    let x_scale = projection.x_scale();
+    let y_scale = projection.y_scale();
+    let x_breaks = projection.x_breaks();
+    let y_breaks = projection.y_breaks();
+    // Convert raw open breaks into scaled source (u, v) space matching `coords.domain()`.
+    let u_breaks: Vec<crate::coordinates::AxisInterval> = x_breaks
+        .iter()
+        .filter_map(|b| {
+            let lo = x_scale.forward(b.lower()).ok()?;
+            let hi = x_scale.forward(b.upper()).ok()?;
+            crate::coordinates::AxisInterval::open(lo, hi).ok()
+        })
+        .collect();
+    let v_breaks: Vec<crate::coordinates::AxisInterval> = y_breaks
+        .iter()
+        .filter_map(|b| {
+            let lo = y_scale.forward(b.lower()).ok()?;
+            let hi = y_scale.forward(b.upper()).ok()?;
+            crate::coordinates::AxisInterval::open(lo, hi).ok()
+        })
+        .collect();
+    let fallback_u = x_scale
+        .validate_range(projection.x_range(), "x-axis")
+        .unwrap_or_else(|_| projection.x_range());
+    let fallback_v = y_scale
+        .validate_range(projection.y_range(), "y-axis")
+        .unwrap_or_else(|_| projection.y_range());
     let ((u0, u1), (v0, v1)) = coords.domain().map_or(
-        (projection.x_range(), projection.y_range()),
+        (fallback_u, fallback_v),
         crate::coordinates::Domain2D::bounds,
     );
-    let x_breaks = &source.x_axis_spec().breaks;
-    let y_breaks = &source.y_axis_spec().breaks;
+    let map_scaled = |u: f64, v: f64| -> Option<Point2D> {
+        if u_breaks.iter().any(|b| b.contains_open(u))
+            || v_breaks.iter().any(|b| b.contains_open(v))
+        {
+            return None;
+        }
+        if coords.domain().is_some_and(|d| !d.contains([u, v])) {
+            return None;
+        }
+        let [cx, cy] = coords.forward([u, v]).ok()?;
+        let (px, py) = projection.project_plane_point(cx, cy)?;
+        (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+    };
     let grid_style = solid_line(grid_color, 0.75);
-    let samples = 48_usize;
     for i in 0..=4_usize {
         #[expect(
             clippy::cast_precision_loss,
@@ -388,38 +851,18 @@ fn emit_host_coordinate_lines(
         )]
         let t = i as f64 / 4.0;
         let u = u0 + t * (u1 - u0);
-        if !x_breaks.iter().any(|b| b.contains_open(u)) {
-            for (s0, s1) in FloatingAxis::sample_varying_segments((v0, v1), y_breaks) {
-                let mut pts = Vec::new();
-                for k in 0..=samples {
-                    #[expect(clippy::cast_precision_loss, reason = "fixed sample count")]
-                    let f = k as f64 / samples as f64;
-                    let v = s0 + f * (s1 - s0);
-                    let (px, py) = projection.project(u, v);
-                    if px.is_finite() && py.is_finite() {
-                        pts.push(Point2D::new(px, py));
-                    }
-                }
-                if pts.len() >= 2 {
-                    snap.clipped_lines.push((pts, grid_style.clone()));
+        if !u_breaks.iter().any(|b| b.contains_open(u)) {
+            for (s0, s1) in FloatingAxis::sample_varying_segments((v0, v1), &v_breaks) {
+                for pts in sample_curve_split(s0, s1, |v| map_scaled(u, v), 0.25) {
+                    snap.grid_lines.push((pts, grid_style.clone()));
                 }
             }
         }
         let v = v0 + t * (v1 - v0);
-        if !y_breaks.iter().any(|b| b.contains_open(v)) {
-            for (s0, s1) in FloatingAxis::sample_varying_segments((u0, u1), x_breaks) {
-                let mut pts = Vec::new();
-                for k in 0..=samples {
-                    #[expect(clippy::cast_precision_loss, reason = "fixed sample count")]
-                    let f = k as f64 / samples as f64;
-                    let uu = s0 + f * (s1 - s0);
-                    let (px, py) = projection.project(uu, v);
-                    if px.is_finite() && py.is_finite() {
-                        pts.push(Point2D::new(px, py));
-                    }
-                }
-                if pts.len() >= 2 {
-                    snap.clipped_lines.push((pts, grid_style.clone()));
+        if !v_breaks.iter().any(|b| b.contains_open(v)) {
+            for (s0, s1) in FloatingAxis::sample_varying_segments((u0, u1), &u_breaks) {
+                for pts in sample_curve_split(s0, s1, |uu| map_scaled(uu, v), 0.25) {
+                    snap.grid_lines.push((pts, grid_style.clone()));
                 }
             }
         }
@@ -428,21 +871,23 @@ fn emit_host_coordinate_lines(
         if let Some(dom) = coords.domain() {
             let border = solid_line(spine_color, 1.2);
             for ring in dom.boundary_loops() {
-                let mut pts = Vec::new();
                 for seg in ring.windows(2) {
-                    for k in 0..=24_usize {
-                        #[expect(clippy::cast_precision_loss, reason = "fixed sample count")]
-                        let f = k as f64 / 24.0;
-                        let u = seg[0][0] + f * (seg[1][0] - seg[0][0]);
-                        let v = seg[0][1] + f * (seg[1][1] - seg[0][1]);
-                        let (px, py) = projection.project(u, v);
-                        if px.is_finite() && py.is_finite() {
-                            pts.push(Point2D::new(px, py));
-                        }
+                    let [a0, a1] = seg[0];
+                    let [b0, b1] = seg[1];
+                    for pts in sample_curve_split(
+                        0.0,
+                        1.0,
+                        |f| {
+                            let u = a0 + f * (b0 - a0);
+                            let v = a1 + f * (b1 - a1);
+                            let [cx, cy] = coords.forward([u, v]).ok()?;
+                            let (px, py) = projection.project_plane_point(cx, cy)?;
+                            (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+                        },
+                        0.25,
+                    ) {
+                        snap.unclipped_lines.push((pts, border.clone()));
                     }
-                }
-                if pts.len() >= 2 {
-                    snap.unclipped_lines.push((pts, border.clone()));
                 }
             }
         }
@@ -452,7 +897,9 @@ fn emit_host_coordinate_lines(
 fn emit_overlay_grid(
     grid: &CoordinateGrid,
     projection: &Projection,
+    root_height: f64,
     default_color: Color,
+    spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
 ) {
     let ((u0, u1), (v0, v1)) = grid.coordinates.domain().map_or(
@@ -463,51 +910,227 @@ fn emit_overlay_grid(
         grid.color.unwrap_or(default_color),
         grid.width.unwrap_or(0.8),
     );
-    let samples = 48_usize;
+    let map_uv = |uv: [f64; 2]| -> Option<Point2D> {
+        if grid.coordinates.domain().is_some_and(|d| !d.contains(uv)) {
+            return None;
+        }
+        let [hx, hy] = grid.coordinates.forward(uv).ok()?;
+        let (px, py) = projection.project(hx, hy);
+        (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+    };
+    let mut lines: Vec<(Vec<Point2D>, LineStyle)> = Vec::new();
     let nu = grid.u_count.max(2);
     let nv = grid.v_count.max(2);
     for iu in 0..nu {
         #[expect(clippy::cast_precision_loss, reason = "small isoline count")]
         let u = u0 + (iu as f64 / (nu - 1) as f64) * (u1 - u0);
-        let mut pts = Vec::new();
-        for k in 0..=samples {
-            #[expect(clippy::cast_precision_loss, reason = "fixed sample count")]
-            let v = v0 + (k as f64 / samples as f64) * (v1 - v0);
-            if let Ok([hx, hy]) = grid.coordinates.forward([u, v]) {
-                let (px, py) = projection.project(hx, hy);
-                if px.is_finite() && py.is_finite() {
-                    pts.push(Point2D::new(px, py));
-                }
-            }
-        }
-        if pts.len() >= 2 {
-            snap.clipped_lines.push((pts, style.clone()));
+        for pts in sample_curve_split(v0, v1, |v| map_uv([u, v]), 0.25) {
+            lines.push((pts, style.clone()));
         }
     }
     for iv in 0..nv {
         #[expect(clippy::cast_precision_loss, reason = "small isoline count")]
         let v = v0 + (iv as f64 / (nv - 1) as f64) * (v1 - v0);
-        let mut pts = Vec::new();
-        for k in 0..=samples {
-            #[expect(clippy::cast_precision_loss, reason = "fixed sample count")]
-            let u = u0 + (k as f64 / samples as f64) * (u1 - u0);
-            if let Ok([hx, hy]) = grid.coordinates.forward([u, v]) {
-                let (px, py) = projection.project(hx, hy);
-                if px.is_finite() && py.is_finite() {
-                    pts.push(Point2D::new(px, py));
+        for pts in sample_curve_split(u0, u1, |u| map_uv([u, v]), 0.25) {
+            lines.push((pts, style.clone()));
+        }
+    }
+    let clip_d = if grid.frame == CoordinateFrame::Domain {
+        if let Some(dom) = grid.coordinates.domain() {
+            let border = solid_line(
+                grid.color.unwrap_or(spine_color),
+                (grid.width.unwrap_or(0.8) * 1.25).max(1.0),
+            );
+            for ring in dom.boundary_loops() {
+                for seg in ring.windows(2) {
+                    let [a0, a1] = seg[0];
+                    let [b0, b1] = seg[1];
+                    for pts in sample_curve_split(
+                        0.0,
+                        1.0,
+                        |f| map_uv([a0 + f * (b0 - a0), a1 + f * (b1 - a1)]),
+                        0.25,
+                    ) {
+                        snap.clipped_lines.push((pts, border.clone()));
+                    }
+                }
+            }
+            projected_rings_svg_d(dom, map_uv, root_height)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    snap.overlay_grid_batches.push((clip_d, lines));
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "runs the unified TickGeneration + NumericFormat program for secondary and floating axes"
+)]
+fn generate_major_ticks_for_axis(
+    axis_ref: &AxisRef,
+    role: NumericRole,
+    range: (f64, f64),
+    scale: &AxisScale,
+    generation: &crate::coordinates::TickGeneration,
+    format: Option<&crate::NumericFormat>,
+    breaks: &[crate::coordinates::AxisInterval],
+    provenance: RangeProvenance,
+    span_px: f64,
+    horizontal: bool,
+    request: &TextRequestContext<'_, '_>,
+    scope: &fit::FitScope,
+    binding: NumericBinding<'_>,
+) -> Result<(Vec<f64>, Vec<String>, Option<crate::Text>)> {
+    let origin = match provenance {
+        RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
+        RangeProvenance::Configured => NumericRangeOrigin::Explicit,
+        RangeProvenance::Shared => NumericRangeOrigin::ParentResolved,
+    };
+    let span = span_px.max(40.0);
+    let layout_side = if horizontal {
+        crate::layout::AxisSide::Bottom
+    } else {
+        crate::layout::AxisSide::Left
+    };
+    let use_log10_plan = scale.is_log10() && range.0 > 0.0 && range.1 > 0.0;
+    let use_plan = scale.is_linear()
+        || use_log10_plan
+        || generation.position_function().is_some()
+        || generation.interval_parameters().is_some()
+        || generation.multiplicative_parameters().is_some()
+        || generation.exact_parameters().is_some();
+    if use_plan {
+        let (plan_range, is_log, raw_opt) = if use_log10_plan {
+            (
+                (
+                    crate::numeric::log10(range.0)?,
+                    crate::numeric::log10(range.1)?,
+                ),
+                true,
+                Some(range),
+            )
+        } else {
+            (range, false, Some(range))
+        };
+        let dummy_box = if horizontal {
+            (0.0, span, 0.0, 100.0)
+        } else {
+            (0.0, 100.0, 0.0, span)
+        };
+        let dummy_proj = if horizontal {
+            Projection::new(plan_range, (0.0, 1.0), dummy_box)
+        } else {
+            Projection::new((0.0, 1.0), plan_range, dummy_box)
+        };
+        let tick_request = AxisRequest::for_axis(
+            binding,
+            axis_ref.clone(),
+            format,
+            generation,
+            plan_range,
+            scale.clone(),
+            provenance,
+            raw_opt,
+            span,
+        );
+        let mut scaled_appearance = request.theme.clone();
+        scaled_appearance.typography.axes.tick_label.font_size =
+            (scaled_appearance.typography.axes.tick_label.font_size * 0.78).max(6.0);
+        let scaled_request = TextRequestContext {
+            theme: &scaled_appearance,
+            ..*request
+        };
+        let format_arg =
+            (format.is_some() || generation.position_function().is_some()).then_some(&tick_request);
+        match crate::layout::panel::numeric_tick_plan(
+            plan_range,
+            generation.clone(),
+            is_log,
+            &dummy_proj,
+            layout_side,
+            &scaled_request,
+            format_arg,
+            scope,
+            None,
+        ) {
+            Ok(plan) => {
+                let mut pos = Vec::with_capacity(plan.ticks.len());
+                let mut labs = Vec::with_capacity(plan.ticks.len());
+                for tick in plan.ticks {
+                    let raw_pos = if is_log {
+                        10.0_f64.powf(tick.position).clamp(range.0, range.1)
+                    } else {
+                        tick.position
+                    };
+                    if !breaks.iter().any(|b| b.contains_open(raw_pos)) {
+                        pos.push(raw_pos);
+                        labs.push(tick.label);
+                    }
+                }
+                let explanation = plan.numeric.as_ref().and_then(|s| s.explanation.clone());
+                return Ok((pos, labs, explanation));
+            }
+            Err(crate::layout::fit::PlanError::Fatal(err)) => return Err(err),
+            Err(_) => {
+                // Tight span: fall through only for automatic generation; non-automatic fails cleanly.
+                if !generation.is_automatic()
+                    && generation.target_count().is_none()
+                    && generation.get_maximum_count().is_none()
+                {
+                    return Err(Error::Render(
+                        format!("axis {axis_ref:?} ticks did not fit within {span:.1} px").into(),
+                    ));
                 }
             }
         }
-        if pts.len() >= 2 {
-            snap.clipped_lines.push((pts, style.clone()));
-        }
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "bounded positive tick hint from CSS pixel span"
+    )]
+    let default_hint = ((span / 80.0).floor() as usize).clamp(2, 8);
+    let max_ticks = generation
+        .target_count()
+        .or_else(|| generation.get_maximum_count())
+        .unwrap_or(default_hint)
+        .clamp(2, 10);
+    let mut pos = scale.automatic_ticks(range, max_ticks)?;
+    pos.retain(|&v| !breaks.iter().any(|b| b.contains_open(v)));
+    if pos.is_empty() {
+        pos.push(range.0);
+        pos.push(range.1);
+    }
+    if let Some(fmt) = format {
+        let set = format_axis_tick_set(
+            binding,
+            role,
+            Some(axis_ref),
+            range,
+            scale,
+            origin,
+            fmt,
+            &pos,
+            true,
+        )?;
+        Ok((pos, set.labels, set.explanation))
+    } else {
+        let labs = pos
+            .iter()
+            .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+            .collect::<Result<Vec<_>>>()?;
+        Ok((pos, labs, None))
     }
 }
 
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "projects a single floating isoline axis with breaks, normal ticks, and formatted labels"
+    reason = "projects a single floating isoline axis with full AxisOptions inheritance, minor ticks, breaks, normal ticks, and formatted labels"
 )]
 fn emit_floating_axis(
     source: &PlotDescription,
@@ -517,6 +1140,8 @@ fn emit_floating_axis(
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
+    original_facet: Option<&FacetCell>,
+    panel_path: &PanelPath,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> Result<()> {
@@ -536,101 +1161,217 @@ fn emit_floating_axis(
         None
     };
     let coords = overlay_grid.map_or_else(|| source.coordinates_spec(), |g| &g.coordinates);
+    let fix_x = floating.fixed == AxisRef::X;
+    let varying_side = usize::from(fix_x);
+    let (host_spec, _, _, _) =
+        source.effective_primary_axis_spec(varying_side, original_facet, panel_path);
+
+    // Resolve effective options: inherit unset fields from the host varying axis when attached
+    // to host coordinates (`DF16 §07`).
+    let opts = &floating.options;
+    let eff_scale = if opts.patch.scale || opts.scale.is_nonlinear() {
+        opts.scale.clone()
+    } else if overlay_grid.is_none() {
+        host_spec.scale.clone()
+    } else {
+        AxisScale::Linear
+    };
+    eff_scale.validate()?;
+    let eff_reversed = if opts.patch.reversed || opts.reversed {
+        opts.reversed
+    } else if overlay_grid.is_none() {
+        host_spec.reversed
+    } else {
+        false
+    };
+    let eff_breaks: Vec<crate::coordinates::AxisInterval> =
+        if opts.patch.breaks || !opts.breaks.is_empty() {
+            crate::coordinates::scale::normalize_breaks(&opts.breaks, "floating axis")?
+        } else if overlay_grid.is_none() {
+            host_spec.breaks.clone()
+        } else {
+            Vec::new()
+        };
+    let eff_generation = if opts.patch.generation || !opts.generation.is_automatic() {
+        opts.generation.clone()
+    } else if overlay_grid.is_none() {
+        host_spec.generation.clone()
+    } else {
+        crate::coordinates::TickGeneration::automatic()
+    };
+    let eff_format = if opts.patch.format_clear {
+        None
+    } else if opts.format.is_some() {
+        opts.format.as_deref()
+    } else if overlay_grid.is_none() {
+        host_spec.format.as_deref()
+    } else {
+        None
+    };
+    let eff_minor =
+        if opts.patch.minor_ticks || opts.minor_ticks != crate::coordinates::MinorTicks::none() {
+            let mut m = opts.minor_ticks.clone();
+            if m.format.is_none() && !opts.patch.minor_format_clear && overlay_grid.is_none() {
+                m.format.clone_from(&host_spec.minor_ticks.format);
+            }
+            m
+        } else if overlay_grid.is_none() {
+            let mut m = host_spec.minor_ticks.clone();
+            if opts.patch.minor_format_clear {
+                m.format = None;
+            } else if let Some(mf) = &opts.minor_ticks.format {
+                m.format = Some(std::sync::Arc::clone(mf));
+            }
+            m
+        } else {
+            opts.minor_ticks.clone()
+        };
+
     let ((u0, u1), (v0, v1)) = coords.domain().map_or(
         (projection.x_range(), projection.y_range()),
         crate::coordinates::Domain2D::bounds,
     );
-    let fix_x = floating.fixed == AxisRef::X;
-    let extent = floating
-        .extent
-        .unwrap_or(if fix_x { (v0, v1) } else { (u0, u1) });
-    let breaks = if overlay_grid.is_some() {
-        &[][..]
-    } else if fix_x {
-        &source.y_axis_spec().breaks
+    let default_extent = if fix_x { (v0, v1) } else { (u0, u1) };
+    let extent = opts.window.or(floating.extent).unwrap_or(default_extent);
+    if !extent.0.is_finite() || !extent.1.is_finite() || extent.0 >= extent.1 {
+        return Err(Error::Data(
+            format!(
+                "floating axis extent must be finite with min < max; got ({}, {})",
+                extent.0, extent.1
+            )
+            .into(),
+        ));
+    }
+    let _ = eff_scale.validate_range(extent, "floating axis")?;
+    let provenance = if opts.window.is_some() || floating.extent.is_some() {
+        RangeProvenance::Configured
     } else {
-        &source.x_axis_spec().breaks
+        RangeProvenance::Automatic
     };
+    let ctx_name = floating.name.as_deref().map_or_else(
+        || "floating axis".to_owned(),
+        |n| format!("floating axis {n:?}"),
+    );
+    if let Some(exact) = &opts.exact_ticks {
+        crate::coordinates::secondary::validate_exact_numeric_ticks(exact, extent, &ctx_name)?;
+    }
 
-    let map_pt = |t: f64| -> Option<Point2D> {
+    // Hidden floating axes retain full validation above, but emit no geometry.
+    if !opts.visible {
+        return Ok(());
+    }
+
+    let axis_ref = AxisRef::Floating(floating.name.clone().unwrap_or_else(|| {
+        format!(
+            "unnamed:{}:{}",
+            if fix_x { "x" } else { "y" },
+            floating.at.to_bits()
+        )
+    }));
+
+    let map_pt = |raw_t: f64| -> Option<Point2D> {
+        if eff_breaks.iter().any(|b| b.contains_open(raw_t)) {
+            return None;
+        }
+        // Apply optional local reversal relative to the host varying direction when overridden.
+        let t = if opts.patch.reversed && overlay_grid.is_some() && eff_reversed {
+            extent.0 + (extent.1 - raw_t)
+        } else {
+            raw_t
+        };
         let uv = if fix_x {
             [floating.at, t]
         } else {
             [t, floating.at]
         };
-        let (px, py) = if let Some(grid) = overlay_grid {
+        if let Some(grid) = overlay_grid {
+            if grid.coordinates.domain().is_some_and(|d| !d.contains(uv)) {
+                return None;
+            }
             let [hx, hy] = grid.coordinates.forward(uv).ok()?;
-            projection.project(hx, hy)
+            let (px, py) = projection.project(hx, hy);
+            (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
         } else {
-            projection.project(uv[0], uv[1])
-        };
-        (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+            let (px, py) = projection.project(uv[0], uv[1]);
+            (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+        }
     };
 
     let style = solid_line(spine_color, 1.1);
-    let pieces = FloatingAxis::sample_varying_segments(extent, breaks);
+    let pieces = FloatingAxis::sample_varying_segments(extent, &eff_breaks);
+    let mut approx_arc_px = 0.0_f64;
     for &(s0, s1) in &pieces {
-        let mut pts = Vec::new();
-        for k in 0..=48_usize {
-            #[expect(clippy::cast_precision_loss, reason = "fixed isoline sample count")]
-            let t = s0 + (k as f64 / 48.0) * (s1 - s0);
-            if let Some(pt) = map_pt(t) {
-                pts.push(pt);
+        for pts in sample_curve_split(s0, s1, map_pt, 0.25) {
+            for seg in pts.windows(2) {
+                approx_arc_px += (seg[1].x - seg[0].x).hypot(seg[1].y - seg[0].y);
             }
-        }
-        if pts.len() >= 2 {
             snap.clipped_lines.push((pts, style.clone()));
         }
     }
+    let eff_span = if approx_arc_px > 10.0 {
+        approx_arc_px
+    } else if fix_x {
+        projection.panel_box().height()
+    } else {
+        projection.panel_box().width()
+    };
 
-    // Generate tick positions & labels along the varying coordinate.
-    let (positions, labels): (Vec<f64>, Vec<String>) =
-        if let Some(exact) = &floating.options.exact_ticks {
+    // Generate major tick positions & labels along the varying coordinate.
+    let (positions, labels, explanation): (Vec<f64>, Vec<String>, Option<crate::Text>) =
+        if let Some(exact) = &opts.exact_ticks {
             let filtered: Vec<_> = exact
                 .iter()
-                .filter(|t| {
-                    t.position >= extent.0
-                        && t.position <= extent.1
-                        && !breaks.iter().any(|b| b.contains_open(t.position))
-                })
+                .filter(|t| !eff_breaks.iter().any(|b| b.contains_open(t.position)))
                 .collect();
             (
                 filtered.iter().map(|t| t.position).collect(),
                 filtered.iter().map(|t| t.label.clone()).collect(),
+                None,
             )
         } else {
-            let mut pos = crate::coordinates::AxisScale::Linear.automatic_ticks(extent, 5)?;
-            pos.retain(|&v| !breaks.iter().any(|b| b.contains_open(v)));
-            let labs = format_axis_values(
-                binding,
-                if fix_x { &AxisRef::Y } else { &AxisRef::X },
+            generate_major_ticks_for_axis(
+                &axis_ref,
+                NumericRole::FloatingAxis,
                 extent,
-                &AxisScale::Linear,
-                floating.options.format.as_deref(),
-                &pos,
-            )?;
-            (pos, labs)
+                &eff_scale,
+                &eff_generation,
+                eff_format,
+                &eff_breaks,
+                provenance,
+                eff_span,
+                !fix_x,
+                request,
+                scope,
+                binding,
+            )?
         };
 
+    let tick_sign = f64::from(if floating.tick_side < 0 { -1 } else { 1 });
+    let label_sign = f64::from(if floating.label_side < 0 { -1 } else { 1 });
     let eps = ((extent.1 - extent.0) * 1e-4).max(1e-7);
-    for (&val, label) in positions.iter().zip(&labels) {
-        let Some(pt) = map_pt(val) else { continue };
+    let local_normal = |val: f64, pt: Point2D| -> (f64, f64) {
         let p_prev = map_pt((val - eps).max(extent.0)).unwrap_or(pt);
         let p_next = map_pt((val + eps).min(extent.1)).unwrap_or(pt);
         let tx = p_next.x - p_prev.x;
         let ty = p_next.y - p_prev.y;
         let len = tx.hypot(ty);
-        let (nx, ny) = if len > 1e-9 {
+        if len > 1e-9 {
             (ty / len, -tx / len)
         } else if fix_x {
             (-1.0, 0.0)
         } else {
             (0.0, -1.0)
-        };
-        let tick_end = Point2D::new(pt.x + nx * 4.5, pt.y + ny * 4.5);
-        snap.clipped_lines.push((vec![pt, tick_end], style.clone()));
-        let label_pt = Point2D::new(pt.x + nx * 12.0, pt.y + ny * 12.0);
-        if let Some(mut placed) = plan_label(
+        }
+    };
+
+    for (&val, label) in positions.iter().zip(&labels) {
+        let Some(pt) = map_pt(val) else { continue };
+        let (nx, ny) = local_normal(val, pt);
+        let tick_end = Point2D::new(pt.x + nx * 4.5 * tick_sign, pt.y + ny * 4.5 * tick_sign);
+        snap.unclipped_lines
+            .push((vec![pt, tick_end], style.clone()));
+        let label_pt = Point2D::new(pt.x + nx * 12.0 * label_sign, pt.y + ny * 12.0 * label_sign);
+        if let Some(placed) = plan_label(
             request,
             theme,
             scope,
@@ -640,18 +1381,72 @@ fn emit_floating_axis(
             TextAnchor::Middle,
             0.0,
         ) {
-            clamp_placed_text(&mut placed, snap.panel_clip);
             snap.texts.push(placed);
         }
     }
 
-    if let Some(title) = floating
-        .options
-        .label
-        .as_ref()
-        .map(crate::Text::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    // Optional minor ticks & formatted minor labels on floating axis.
+    if eff_minor.is_enabled() {
+        let mpos = eff_minor.generate(&positions, extent, &eff_scale, &eff_breaks)?;
+        let origin = match provenance {
+            RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
+            RangeProvenance::Configured => NumericRangeOrigin::Explicit,
+            RangeProvenance::Shared => NumericRangeOrigin::ParentResolved,
+        };
+        let mlabs = if eff_minor.labels_visible() {
+            if let Some(mfmt) = eff_minor.get_format() {
+                format_minor_axis_ticks(
+                    binding, &axis_ref, extent, &eff_scale, origin, mfmt, &mpos,
+                )?
+            } else {
+                mpos.iter()
+                    .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+                    .collect::<Result<Vec<_>>>()?
+            }
+        } else {
+            vec![String::new(); mpos.len()]
+        };
+        for (&val, label) in mpos.iter().zip(&mlabs) {
+            let Some(pt) = map_pt(val) else { continue };
+            let (nx, ny) = local_normal(val, pt);
+            let tick_end = Point2D::new(pt.x + nx * 2.8 * tick_sign, pt.y + ny * 2.8 * tick_sign);
+            snap.unclipped_lines
+                .push((vec![pt, tick_end], style.clone()));
+            if !label.is_empty() {
+                let label_pt =
+                    Point2D::new(pt.x + nx * 10.0 * label_sign, pt.y + ny * 10.0 * label_sign);
+                if let Some(placed) = plan_label(
+                    request,
+                    theme,
+                    scope,
+                    label,
+                    0.72,
+                    label_pt,
+                    TextAnchor::Middle,
+                    0.0,
+                ) {
+                    snap.texts.push(placed);
+                }
+            }
+        }
+    }
+
+    let title_owned: Option<String> = match (
+        opts.label
+            .as_ref()
+            .map(crate::Text::as_str)
+            .filter(|s| !s.is_empty()),
+        explanation
+            .as_ref()
+            .map(crate::Text::as_str)
+            .filter(|s| !s.is_empty()),
+    ) {
+        (Some(t), Some(e)) => Some(format!("{t} ({e})")),
+        (Some(t), None) => Some(t.to_owned()),
+        (None, Some(e)) => Some(e.to_owned()),
+        (None, None) => None,
+    };
+    if let Some(title) = title_owned.as_deref() {
         let mid = f64::midpoint(extent.0, extent.1);
         let anchor_pt = map_pt(mid).or_else(|| {
             pieces
@@ -660,17 +1455,19 @@ fn emit_floating_axis(
                 .and_then(|&(s0, s1)| map_pt(f64::midpoint(s0, s1)))
         });
         if let Some(pt) = anchor_pt {
-            if let Some(mut placed) = plan_label(
+            let (nx, ny) = local_normal(mid, pt);
+            let title_pt =
+                Point2D::new(pt.x + nx * 24.0 * label_sign, pt.y + ny * 24.0 * label_sign);
+            if let Some(placed) = plan_label(
                 request,
                 theme,
                 scope,
                 title,
                 0.95,
-                Point2D::new(pt.x, pt.y - 22.0),
+                title_pt,
                 TextAnchor::Middle,
                 0.0,
             ) {
-                clamp_placed_text(&mut placed, snap.panel_clip);
                 snap.texts.push(placed);
             }
         }
@@ -681,18 +1478,21 @@ fn emit_floating_axis(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "measures and emits spine, major/minor ticks, labels and title for one secondary axis"
+    reason = "validates, measures, and emits spine, break marks, major/minor ticks, labels, and title for one secondary axis"
 )]
 fn emit_secondary_axis(
     source: &PlotDescription,
     sec: &SecondaryAxis,
-    stack_index: usize,
+    axis_index: usize,
+    visible_slot: usize,
     projection: &Projection,
     theme: &ResolvedTheme,
     request: &TextRequestContext<'_, '_>,
     scope: &fit::FitScope,
     binding: NumericBinding<'_>,
     shared_secondary: &std::collections::HashMap<AxisRef, ((f64, f64), Option<f64>)>,
+    original_facet: Option<&FacetCell>,
+    panel_path: &PanelPath,
     spine_color: Color,
     snap: &mut CoordinateExtrasSnapshot,
 ) -> Result<()> {
@@ -701,7 +1501,7 @@ fn emit_secondary_axis(
         clippy::cast_precision_loss,
         reason = "small number of stacked secondary axes"
     )]
-    let offset = stack_index as f64 * SECONDARY_AXIS_STRIDE_PX;
+    let offset = visible_slot as f64 * SECONDARY_AXIS_STRIDE_PX;
     let horiz = sec.side().is_horizontal();
     let opts = sec.get_options();
     let base_range = if horiz {
@@ -709,54 +1509,101 @@ fn emit_secondary_axis(
     } else {
         projection.y_range()
     };
+    let primary_scale = if horiz {
+        projection.x_scale()
+    } else {
+        projection.y_scale()
+    };
 
     let sec_axis_ref = AxisRef::Secondary {
         side: sec.side(),
-        index: stack_index,
+        index: axis_index,
     };
     let shared_sec = shared_secondary
         .get(&sec_axis_ref)
         .copied()
         .or_else(|| source.shared_secondary_range(&sec_axis_ref));
-    // Determine secondary value range and mapping from secondary value -> pixel coordinate.
-    let (sec_range, scale_used) = match sec.kind() {
+
+    // Determine secondary value range, effective spacing scale, and provenance.
+    let (sec_range, scale_used, provenance) = match sec.kind() {
         SecondaryAxisKind::Converted(transform) => {
-            let scale_choice = opts.scale.clone();
-            if let Some((sr, _)) = shared_sec {
-                (sr, scale_choice)
+            transform.validate_domain(base_range, &[])?;
+            let (pair, prov) = if let Some((sr, _)) = shared_sec {
+                (sr, RangeProvenance::Shared)
             } else {
                 let a = transform.forward(base_range.0)?;
                 let b = transform.forward(base_range.1)?;
-                let pair = if a <= b { (a, b) } else { (b, a) };
-                (pair, scale_choice)
-            }
+                let p = if a <= b { (a, b) } else { (b, a) };
+                (p, RangeProvenance::Automatic)
+            };
+            // On a nonlinear primary axis (e.g. Log10), derive tick spacing from the primary
+            // scale when the converted range lies cleanly inside its valid domain.
+            let scale_choice = if opts.scale.is_nonlinear() {
+                opts.scale.clone()
+            } else if primary_scale.is_nonlinear()
+                && primary_scale.validate_range(pair, "secondary axis").is_ok()
+            {
+                primary_scale
+            } else {
+                AxisScale::Linear
+            };
+            (pair, scale_choice, prov)
         }
         SecondaryAxisKind::Independent => {
-            let r = shared_sec
-                .map(|(sr, _)| sr)
-                .or(opts.window)
-                .or_else(|| {
-                    crate::elements::overlay::independent_secondary_auto_bounds(
-                        source,
-                        sec.side(),
-                        stack_index,
-                        horiz,
-                    )
-                })
+            let (r, prov) = if let Some((sr, _)) = shared_sec {
+                (sr, RangeProvenance::Shared)
+            } else if let Some(w) = opts.window {
+                (w, RangeProvenance::Configured)
+            } else {
+                let auto = crate::elements::overlay::independent_secondary_auto_bounds(
+                    source,
+                    sec.side(),
+                    axis_index,
+                    horiz,
+                    original_facet,
+                    Some(panel_path),
+                )
                 .unwrap_or(base_range);
+                (auto, RangeProvenance::Automatic)
+            };
             let _ = opts.scale.validate_range(r, "secondary axis")?;
-            (r, opts.scale.clone())
+            (r, opts.scale.clone(), prov)
         }
     };
 
+    let break_map = if matches!(sec.kind(), SecondaryAxisKind::Independent) {
+        crate::coordinates::scale::PiecewiseBreakMap::build(sec_range, &scale_used, &opts.breaks)?
+    } else {
+        None
+    };
+
+    let ctx_name = format!("secondary axis {:?}[{axis_index}]", sec.side());
+    if let Some(exact) = &opts.exact_ticks {
+        crate::coordinates::secondary::validate_exact_numeric_ticks(exact, sec_range, &ctx_name)?;
+        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+            let vals: Vec<f64> = exact.iter().map(|t| t.position).collect();
+            transform.validate_inverse_points(&vals)?;
+        }
+    }
+
+    // Hidden secondary axes retain full validation above, but emit no geometry.
+    if !opts.visible {
+        return Ok(());
+    }
+
+    let perp_ref = if horiz {
+        safe_axis_reference(projection.y_range(), projection.y_breaks())
+    } else {
+        safe_axis_reference(projection.x_range(), projection.x_breaks())
+    };
     let map_sec_to_pixel = |val: f64| -> Option<f64> {
         match sec.kind() {
             SecondaryAxisKind::Converted(transform) => {
                 let primary = transform.inverse(val).ok()?;
                 let (px, py) = if horiz {
-                    projection.project(primary, projection.y_range().0)
+                    projection.project(primary, perp_ref)
                 } else {
-                    projection.project(projection.x_range().0, primary)
+                    projection.project(perp_ref, primary)
                 };
                 let coord = if horiz { px } else { py };
                 let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
@@ -766,14 +1613,18 @@ fn emit_secondary_axis(
                 if opts.breaks.iter().any(|b| b.contains_open(val)) {
                     return None;
                 }
-                let s_lo = scale_used.forward(sec_range.0).ok()?;
-                let s_hi = scale_used.forward(sec_range.1).ok()?;
                 let s = scale_used.forward(val).ok()?;
-                let span = s_hi - s_lo;
-                if span == 0.0 || !span.is_finite() {
-                    return None;
-                }
-                let mut frac = (s - s_lo) / span;
+                let mut frac = if let Some(map) = &break_map {
+                    map.project_scaled(s)?
+                } else {
+                    let s_lo = scale_used.forward(sec_range.0).ok()?;
+                    let s_hi = scale_used.forward(sec_range.1).ok()?;
+                    let span = s_hi - s_lo;
+                    if span == 0.0 || !span.is_finite() {
+                        return None;
+                    }
+                    (s - s_lo) / span
+                };
                 if opts.reversed {
                     frac = 1.0 - frac;
                 }
@@ -797,48 +1648,99 @@ fn emit_secondary_axis(
         AxisSide::Bottom => y0 - (SECONDARY_AXIS_STRIDE_PX + offset),
         AxisSide::Left => x0 - (SECONDARY_AXIS_STRIDE_PX + offset),
     };
-    let spine_seg = if horiz {
-        vec![Point2D::new(x0, spine_pos), Point2D::new(x1, spine_pos)]
-    } else {
-        vec![Point2D::new(spine_pos, y0), Point2D::new(spine_pos, y1)]
-    };
-    snap.unclipped_lines.push((spine_seg, spine_style.clone()));
 
-    let (positions, labels): (Vec<f64>, Vec<String>) = if let Some(exact) = &opts.exact_ticks {
-        (
-            exact.iter().map(|t| t.position).collect(),
-            exact.iter().map(|t| t.label.clone()).collect(),
-        )
-    } else {
-        let eff_span = shared_sec.and_then(|(_, span)| span).unwrap_or_else(|| {
-            if horiz {
-                (x1 - x0).abs()
+    // Emit spine split across any Independent axis break gaps, plus visible break slash marks.
+    let gap_fracs: Vec<(f64, f64)> = break_map.as_ref().map_or_else(Vec::new, |map| {
+        let mut g: Vec<(f64, f64)> = map
+            .gaps()
+            .iter()
+            .map(|&(a, b)| {
+                if opts.reversed {
+                    (1.0 - b, 1.0 - a)
+                } else {
+                    (a, b)
+                }
+            })
+            .collect();
+        g.sort_by(|a, b| a.0.total_cmp(&b.0));
+        g
+    });
+    let (edge_lo, edge_hi) = if horiz { (x0, x1) } else { (y0, y1) };
+    let mut cursor = 0.0_f64;
+    for &(ga, gb) in &gap_fracs {
+        if ga > cursor {
+            let a = edge_lo + cursor * (edge_hi - edge_lo);
+            let b = edge_lo + ga * (edge_hi - edge_lo);
+            let seg = if horiz {
+                vec![Point2D::new(a, spine_pos), Point2D::new(b, spine_pos)]
             } else {
-                (y1 - y0).abs()
-            }
-        });
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            reason = "bounded positive tick hint from CSS pixel span"
-        )]
-        let max_ticks = if shared_sec.and_then(|(_, s)| s).is_some() {
-            ((eff_span.max(0.0) / 80.0).floor() as usize).clamp(2, 8)
+                vec![Point2D::new(spine_pos, a), Point2D::new(spine_pos, b)]
+            };
+            snap.unclipped_lines.push((seg, spine_style.clone()));
+        }
+        // Diagonal break marks on both sides of the compressed gap.
+        for gf in [ga, gb] {
+            let c = edge_lo + gf * (edge_hi - edge_lo);
+            let slash = if horiz {
+                vec![
+                    Point2D::new(c - 2.5, spine_pos - 4.0),
+                    Point2D::new(c + 2.5, spine_pos + 4.0),
+                ]
+            } else {
+                vec![
+                    Point2D::new(spine_pos - 4.0, c - 2.5),
+                    Point2D::new(spine_pos + 4.0, c + 2.5),
+                ]
+            };
+            snap.unclipped_lines.push((slash, spine_style.clone()));
+        }
+        cursor = cursor.max(gb);
+    }
+    if cursor < 1.0 || gap_fracs.is_empty() {
+        let a = edge_lo + cursor * (edge_hi - edge_lo);
+        let seg = if horiz {
+            vec![Point2D::new(a, spine_pos), Point2D::new(edge_hi, spine_pos)]
         } else {
-            5
+            vec![Point2D::new(spine_pos, a), Point2D::new(spine_pos, edge_hi)]
         };
-        let mut pos = scale_used.automatic_ticks(sec_range, max_ticks)?;
-        pos.retain(|&v| !opts.breaks.iter().any(|b| b.contains_open(v)));
-        let labs = format_axis_values(
-            binding,
-            &sec_axis_ref,
-            sec_range,
-            &scale_used,
-            opts.format.as_deref(),
-            &pos,
-        )?;
-        (pos, labs)
-    };
+        snap.unclipped_lines.push((seg, spine_style.clone()));
+    }
+
+    let eff_span = shared_sec.and_then(|(_, span)| span).unwrap_or_else(|| {
+        if horiz {
+            (x1 - x0).abs()
+        } else {
+            (y1 - y0).abs()
+        }
+    });
+    let (positions, labels, explanation): (Vec<f64>, Vec<String>, Option<crate::Text>) =
+        if let Some(exact) = &opts.exact_ticks {
+            (
+                exact.iter().map(|t| t.position).collect(),
+                exact.iter().map(|t| t.label.clone()).collect(),
+                None,
+            )
+        } else {
+            let generated = generate_major_ticks_for_axis(
+                &sec_axis_ref,
+                NumericRole::SecondaryAxis,
+                sec_range,
+                &scale_used,
+                &opts.generation,
+                opts.format.as_deref(),
+                &opts.breaks,
+                provenance,
+                eff_span,
+                horiz,
+                request,
+                scope,
+                binding,
+            )?;
+            if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+                transform.validate_inverse_points(&generated.0)?;
+            }
+            generated
+        };
 
     let tick_len = 4.5;
     for (&val, label) in positions.iter().zip(&labels) {
@@ -879,20 +1781,35 @@ fn emit_secondary_axis(
         }
     }
 
-    // Optional minor ticks & formatted labels on secondary axis.
+    // Optional minor ticks & formatted labels on secondary axis (exact owner = `sec_axis_ref`!).
     if opts.minor_ticks.is_enabled() {
         let mpos = opts
             .minor_ticks
             .generate(&positions, sec_range, &scale_used, &opts.breaks)?;
+        if let SecondaryAxisKind::Converted(transform) = sec.kind() {
+            transform.validate_inverse_points(&mpos)?;
+        }
+        let origin = match provenance {
+            RangeProvenance::Automatic => NumericRangeOrigin::Automatic,
+            RangeProvenance::Configured => NumericRangeOrigin::Explicit,
+            RangeProvenance::Shared => NumericRangeOrigin::ParentResolved,
+        };
         let mlabs = if opts.minor_ticks.labels_visible() {
-            format_axis_values(
-                binding,
-                if horiz { &AxisRef::X } else { &AxisRef::Y },
-                sec_range,
-                &scale_used,
-                opts.minor_ticks.get_format(),
-                &mpos,
-            )?
+            if let Some(mfmt) = opts.minor_ticks.get_format() {
+                format_minor_axis_ticks(
+                    binding,
+                    &sec_axis_ref,
+                    sec_range,
+                    &scale_used,
+                    origin,
+                    mfmt,
+                    &mpos,
+                )?
+            } else {
+                mpos.iter()
+                    .map(|&v| crate::layout::panel::format_label(v, false, false, 0))
+                    .collect::<Result<Vec<_>>>()?
+            }
         } else {
             vec![String::new(); mpos.len()]
         };
@@ -938,13 +1855,23 @@ fn emit_secondary_axis(
         }
     }
 
-    // Optional axis title (or result_unit fallback if label omitted? No, only render explicit label).
-    let title_text = opts
-        .label
-        .as_ref()
-        .map(crate::Text::as_str)
-        .filter(|s| !s.is_empty());
-    if let Some(title) = title_text {
+    // Explicit axis title, appending shared numeric explanation when produced.
+    let title_owned: Option<String> = match (
+        opts.label
+            .as_ref()
+            .map(crate::Text::as_str)
+            .filter(|s| !s.is_empty()),
+        explanation
+            .as_ref()
+            .map(crate::Text::as_str)
+            .filter(|s| !s.is_empty()),
+    ) {
+        (Some(t), Some(e)) => Some(format!("{t} ({e})")),
+        (Some(t), None) => Some(t.to_owned()),
+        (None, Some(e)) => Some(e.to_owned()),
+        (None, None) => None,
+    };
+    if let Some(title) = title_owned.as_deref() {
         let (pos, rot) = if horiz {
             (
                 Point2D::new(f64::midpoint(x0, x1), spine_pos + sign * 34.0),
@@ -1020,11 +1947,10 @@ fn emit_channel_guides(
                 cursor_y -= 16.0;
             }
             let reps = crate::scales::channels::representative_values(domain);
-            let labs = format_axis_values(
+            let labs = format_guide_values(
                 binding,
-                &AxisRef::Y,
+                NumericRole::PointSizeLabels,
                 domain,
-                &AxisScale::Linear,
                 source.point_size_label_format_spec(),
                 &reps,
             )?;
@@ -1092,11 +2018,10 @@ fn emit_channel_guides(
                 cursor_y -= 16.0;
             }
             let reps = crate::scales::channels::representative_values(domain);
-            let labs = format_axis_values(
+            let labs = format_guide_values(
                 binding,
-                &AxisRef::Y,
+                NumericRole::LineWidthLabels,
                 domain,
-                &AxisScale::Linear,
                 source.line_width_label_format_spec(),
                 &reps,
             )?;
@@ -1209,11 +2134,10 @@ fn emit_channel_guides(
         }
         let mid_v = resolved_color.invert_or_linear(0.5)?;
         let reps = vec![domain.0, mid_v, domain.1];
-        let labs = format_axis_values(
+        let labs = format_guide_values(
             binding,
-            &AxisRef::Y,
+            NumericRole::ContinuousColor,
             domain,
-            &AxisScale::Linear,
             source.color_label_format_spec().map(std::sync::Arc::as_ref),
             &reps,
         )?;
@@ -1428,20 +2352,18 @@ fn emit_channel_guides(
             }
             // Independent axis 0 (horizontal) & axis 1 (vertical) formatting!
             let x_vals = [domains[0].0, domains[0].1];
-            let x_labs = format_axis_values(
+            let x_labs = format_guide_values(
                 binding,
-                &AxisRef::X,
+                NumericRole::ContinuousColor,
                 domains[0],
-                &AxisScale::Linear,
                 source.component_color_format_spec(0),
                 &x_vals,
             )?;
             let y_vals = [domains[1].0, domains[1].1];
-            let y_labs = format_axis_values(
+            let y_labs = format_guide_values(
                 binding,
-                &AxisRef::Y,
+                NumericRole::ContinuousColor,
                 domains[1],
-                &AxisScale::Linear,
                 source.component_color_format_spec(1),
                 &y_vals,
             )?;
@@ -1557,11 +2479,10 @@ fn emit_channel_guides(
                         FillStyle::new(c, c, 0.0),
                     ));
                 }
-                let labs = format_axis_values(
+                let labs = format_guide_values(
                     binding,
-                    &AxisRef::X,
+                    NumericRole::ContinuousColor,
                     dom,
-                    &AxisScale::Linear,
                     source.component_color_format_spec(k),
                     &[dom.0, dom.1],
                 )?;
@@ -1622,16 +2543,26 @@ pub(crate) fn resolve_scatter_color_domain(
     finite_numeric_domain(values).unwrap_or((0.0, 1.0))
 }
 
-fn format_axis_values(
+fn format_guide_values(
     binding: NumericBinding<'_>,
-    axis: &AxisRef,
+    role: NumericRole,
     range: (f64, f64),
-    scale: &AxisScale,
     format: Option<&crate::NumericFormat>,
     values: &[f64],
 ) -> Result<Vec<String>> {
     if let Some(fmt) = format {
-        format_minor_axis_ticks(binding, axis, range, scale, fmt, values)
+        Ok(format_axis_tick_set(
+            binding,
+            role,
+            None,
+            range,
+            &AxisScale::Linear,
+            NumericRangeOrigin::Automatic,
+            fmt,
+            values,
+            false,
+        )?
+        .labels)
     } else {
         values
             .iter()

@@ -2688,6 +2688,21 @@ impl AuthoredLayer {
         reason = "gathers numeric data extents across layer columns and element geometries"
     )]
     pub(crate) fn axis_numeric_bounds(&self, horizontal: bool, acc: &mut Option<(f64, f64)>) {
+        self.axis_numeric_bounds_masked(horizontal, None, acc);
+    }
+
+    /// Compute numeric bounds contributed along one axis, optionally restricted to a facet row mask.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "gathers numeric data extents across layer columns and element geometries"
+    )]
+    pub(crate) fn axis_numeric_bounds_masked(
+        &self,
+        horizontal: bool,
+        row_mask: Option<&[bool]>,
+        acc: &mut Option<(f64, f64)>,
+    ) {
+        let keep = |idx: usize| row_mask.is_none_or(|m| m.get(idx).copied().unwrap_or(false));
         let extend = |acc: &mut Option<(f64, f64)>, v: f64| {
             if v.is_finite() {
                 *acc = Some(match *acc {
@@ -2698,8 +2713,12 @@ impl AuthoredLayer {
         };
         let extend_axis = |acc: &mut Option<(f64, f64)>, vals: &AxisValues| {
             if let Some(num) = vals.as_numeric() {
-                for v in num.iter().flatten() {
-                    extend(acc, v);
+                for (idx, opt) in num.iter().enumerate() {
+                    if keep(idx) {
+                        if let Some(v) = opt {
+                            extend(acc, v);
+                        }
+                    }
                 }
             }
         };
@@ -2724,17 +2743,31 @@ impl AuthoredLayer {
                 extend_axis(acc, y1);
             }
             if let Some(lo) = &self.lower {
-                for v in lo.iter().flatten() {
-                    extend(acc, v);
+                for (idx, opt) in lo.iter().enumerate() {
+                    if keep(idx) {
+                        if let Some(v) = opt {
+                            extend(acc, v);
+                        }
+                    }
                 }
             }
             if let Some(hi) = &self.upper {
-                for v in hi.iter().flatten() {
-                    extend(acc, v);
+                for (idx, opt) in hi.iter().enumerate() {
+                    if keep(idx) {
+                        if let Some(v) = opt {
+                            extend(acc, v);
+                        }
+                    }
                 }
             }
         }
-        // Inline element coordinates in Data space (unless explicitly excluded or frozen).
+        // Inline element coordinates in Data space (unless explicitly excluded, frozen,
+        // or a split row mask matches zero rows in this facet cell).
+        if let Some(mask) = row_mask {
+            if !mask.iter().any(|&b| b) {
+                return;
+            }
+        }
         for el in &self.elements {
             if el.visible == Some(false) || el.range_effect == Some(GuideRangeEffect::Exclude) {
                 continue;

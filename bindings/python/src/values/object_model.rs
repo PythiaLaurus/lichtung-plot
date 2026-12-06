@@ -1472,6 +1472,9 @@ impl PyDrawnElement {
 /// Extract a literal `FacetCell` (where a 2-tuple `(row, col)` is ONE crossed 2D grid cell,
 /// and `"all"` is STRICTLY the literal raw key `"all"`, never broadcast).
 pub(crate) fn extract_facet_cell(value: &Bound<'_, PyAny>) -> PyResult<core::layout::FacetCell> {
+    if let Ok(fc) = value.extract::<PyRef<'_, crate::values::data::access::PyFacetCell>>() {
+        return Ok(fc.native.clone());
+    }
     if let Ok(tup) = value.cast::<PyTuple>() {
         if tup.len() == 2 {
             let row = capture_key(&tup.get_item(0)?)?;
@@ -1549,6 +1552,7 @@ pub(crate) fn extract_overlay_axis_ref(value: &Bound<'_, PyAny>) -> PyResult<Axi
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "decodes the complete DF16 Overlay keyword bundle in one place"
 )]
 pub(crate) fn build_overlay_options(
@@ -1607,10 +1611,42 @@ pub(crate) fn build_overlay_options(
         overlay = overlay.source_view(extract_facet_cell(sv)?);
     }
     if let Some(ax) = x_axis {
-        overlay = overlay.x_axis(extract_overlay_axis_ref(ax)?);
+        if let Ok(s) = ax.extract::<&str>() {
+            overlay = match s {
+                "x" => overlay.x_axis(AxisRef::X),
+                "y" => overlay.x_axis(AxisRef::Y),
+                "top" => overlay.x_axis(core::coordinates::AxisSide::Top),
+                "bottom" => overlay.x_axis(core::coordinates::AxisSide::Bottom),
+                "left" => overlay.x_axis(core::coordinates::AxisSide::Left),
+                "right" => overlay.x_axis(core::coordinates::AxisSide::Right),
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "axis must be 'x', 'y', 'top', 'bottom', 'left', 'right', or AxisRef; got {other:?}"
+                    )));
+                }
+            };
+        } else {
+            overlay = overlay.x_axis(super::numeric::coords::extract_axis_ref(ax)?);
+        }
     }
     if let Some(ay) = y_axis {
-        overlay = overlay.y_axis(extract_overlay_axis_ref(ay)?);
+        if let Ok(s) = ay.extract::<&str>() {
+            overlay = match s {
+                "x" => overlay.y_axis(AxisRef::X),
+                "y" => overlay.y_axis(AxisRef::Y),
+                "top" => overlay.y_axis(core::coordinates::AxisSide::Top),
+                "bottom" => overlay.y_axis(core::coordinates::AxisSide::Bottom),
+                "left" => overlay.y_axis(core::coordinates::AxisSide::Left),
+                "right" => overlay.y_axis(core::coordinates::AxisSide::Right),
+                other => {
+                    return Err(PyValueError::new_err(format!(
+                        "axis must be 'x', 'y', 'top', 'bottom', 'left', 'right', or AxisRef; got {other:?}"
+                    )));
+                }
+            };
+        } else {
+            overlay = overlay.y_axis(super::numeric::coords::extract_axis_ref(ay)?);
+        }
     }
     if before.is_some() || after.is_some() || order.is_some() {
         let ord = extract_layer_order(before, after, order)?;
@@ -1664,13 +1700,60 @@ pub(crate) fn build_overlay_options(
     Ok(overlay)
 }
 
+pub(crate) fn extract_breaks_seq(
+    breaks: &Bound<'_, PyAny>,
+) -> PyResult<Vec<core::coordinates::AxisInterval>> {
+    if breaks.is_instance_of::<pyo3::types::PyString>()
+        || breaks.is_instance_of::<pyo3::types::PyBytes>()
+    {
+        return Err(PyTypeError::new_err("axis breaks must not be str or bytes"));
+    }
+    let iter = breaks.try_iter()?;
+    let mut out = Vec::new();
+    for item in iter {
+        let item = item?;
+        if let Ok(iv) = item.extract::<PyRef<'_, super::numeric::scale::PyAxisInterval>>() {
+            out.push(iv.native);
+        } else if let Ok(tup) = item.cast::<PyTuple>() {
+            if tup.len() != 2 {
+                return Err(PyValueError::new_err(
+                    "each axis break tuple must have 2 elements (lower, upper)",
+                ));
+            }
+            let lo = numeric_argument(&tup.get_item(0)?)?;
+            let hi = numeric_argument(&tup.get_item(1)?)?;
+            out.push(core::coordinates::AxisInterval::open(lo, hi).map_err(native_error)?);
+        } else {
+            return Err(PyTypeError::new_err(
+                "each axis break must be an AxisInterval or (lower, upper) 2-tuple",
+            ));
+        }
+    }
+    Ok(out)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "decodes the complete DF16 Plot.axis_in option patch with typed temporal values and explicit clear flags"
+)]
 pub(crate) fn extract_axis_in_options(
     window: Option<&Bound<'_, PyAny>>,
     scale: Option<&Bound<'_, PyAny>>,
     reversed: Option<bool>,
+    major: Option<&Bound<'_, PyAny>>,
+    ticks: Option<&Bound<'_, PyAny>>,
+    minor: Option<&Bound<'_, PyAny>>,
+    minor_ticks: Option<&Bound<'_, PyAny>>,
+    breaks: Option<&Bound<'_, PyAny>>,
+    format: Option<&Bound<'_, PyAny>>,
+    clear_format: bool,
+    minor_format: Option<&Bound<'_, PyAny>>,
+    clear_minor_format: bool,
     title: Option<&Bound<'_, PyAny>>,
     visible: Option<bool>,
     result_unit: Option<String>,
+    clear_result_unit: bool,
 ) -> PyResult<(core::coordinates::AxisOptions, callbacks::CallbackRoots)> {
     let mut opts = core::coordinates::AxisOptions::default();
     let mut roots = Vec::new();
@@ -1681,7 +1764,7 @@ pub(crate) fn extract_axis_in_options(
                     "window string must be 'auto'; got {s:?}"
                 )));
             }
-            opts.window = None;
+            opts = opts.window_auto();
         } else {
             let tup = w.cast::<PyTuple>()?;
             if tup.len() != 2 {
@@ -1689,33 +1772,93 @@ pub(crate) fn extract_axis_in_options(
                     "window must be a (min, max) 2-tuple or 'auto'",
                 ));
             }
-            let lo: f64 = numeric_argument(&tup.get_item(0)?)?;
-            let hi: f64 = numeric_argument(&tup.get_item(1)?)?;
-            opts.window = Some((lo, hi));
+            let lo = super::data::capture_axis_value(&tup.get_item(0)?)?;
+            let hi = super::data::capture_axis_value(&tup.get_item(1)?)?;
+            opts = opts.axis_limits(lo, hi).map_err(native_error)?;
         }
     }
     if let Some(sc) = scale {
         let (parsed, sc_roots) = super::numeric::scale::extract_axis_scale(sc.py(), sc)?;
-        opts.scale = parsed;
+        opts = opts.scale(parsed);
         roots.extend(sc_roots);
     }
     if let Some(rev) = reversed {
-        opts.reversed = rev;
+        opts = opts.reversed(rev);
+    }
+    if major.is_some() && ticks.is_some() {
+        return Err(PyValueError::new_err(
+            "axis_in: pass at most one of `major` or `ticks`",
+        ));
+    }
+    if let Some(m) = major.or(ticks) {
+        let py = m.py();
+        if let Ok(s) = m.extract::<&str>() {
+            if s != "auto" {
+                return Err(PyValueError::new_err(format!(
+                    "major/ticks string must be 'auto'; got {s:?}"
+                )));
+            }
+            opts = opts.clear_ticks();
+        } else if let Ok(gen) = m.extract::<PyRef<'_, crate::values::numeric::PyTickGeneration>>() {
+            let (gnative, groots) = gen.snapshot(py)?;
+            opts = opts.clear_ticks().generation(gnative);
+            roots.extend(groots);
+        } else if let Ok(tgen) = m.extract::<PyRef<'_, super::numeric::time::PyTimeTicks>>() {
+            let (tnative, troots) = tgen.snapshot(py)?;
+            opts = opts.clear_ticks().time_generation(tnative);
+            roots.extend(troots);
+        } else {
+            let exact = crate::input::ticks(m)?;
+            opts = opts.axis_ticks(exact).map_err(native_error)?;
+        }
+    }
+    if minor.is_some() && minor_ticks.is_some() {
+        return Err(PyValueError::new_err(
+            "axis_in: pass at most one of `minor` or `minor_ticks`",
+        ));
+    }
+    if let Some(mn) = minor.or(minor_ticks) {
+        let py_minor = mn.extract::<PyRef<'_, super::numeric::scale::PyMinorTicks>>()?;
+        let (mnative, mroots) = py_minor.snapshot(mn.py())?;
+        opts = opts.minor_ticks(mnative);
+        roots.extend(mroots);
+    }
+    if let Some(br) = breaks {
+        let list = extract_breaks_seq(br)?;
+        opts = opts.breaks(list).map_err(native_error)?;
+    }
+    if clear_format {
+        opts = opts.format(None);
+    } else if let Some(fmt_obj) = format {
+        let py_fmt = fmt_obj.extract::<PyRef<'_, crate::values::numeric::PyNumericFormat>>()?;
+        let (fnative, froots) = py_fmt.snapshot(fmt_obj.py())?;
+        opts = opts.format(Some(fnative));
+        roots.extend(froots);
+    }
+    if clear_minor_format {
+        opts = opts.minor_format(None);
+    } else if let Some(mfmt_obj) = minor_format {
+        let py_fmt = mfmt_obj.extract::<PyRef<'_, crate::values::numeric::PyNumericFormat>>()?;
+        let (fnative, froots) = py_fmt.snapshot(mfmt_obj.py())?;
+        opts = opts.minor_format(Some(fnative));
+        roots.extend(froots);
     }
     if let Some(t) = title {
         if let Ok(pt) = t.extract::<PyRef<'_, PyText>>() {
-            opts.label = Some(pt.native.clone());
+            opts = opts.label(pt.native.clone());
         } else if let Ok(s) = t.extract::<String>() {
-            opts.label = Some(core::Text::new(s));
+            opts = opts.label(core::Text::new(s));
         } else {
             return Err(PyTypeError::new_err("title must be str or Text"));
         }
     }
     if let Some(vis) = visible {
-        opts.visible = vis;
+        opts = opts.visible(vis);
     }
-    if let Some(ru) = result_unit {
-        opts.result_unit = Some(ru);
+    if clear_result_unit {
+        opts = opts.clear_result_unit();
+    } else if let Some(ru) = result_unit {
+        opts = opts.result_unit(ru);
     }
     Ok((opts, roots))
 }

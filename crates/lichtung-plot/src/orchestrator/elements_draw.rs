@@ -105,24 +105,40 @@ impl AuthoredElementsSnapshot {
         if added.is_empty() {
             return Ok(None);
         }
+        let default_panel_path = crate::layout::PanelPath::root();
+        let active_panel_path = pick_ref.map_or(&default_panel_path, |(_, _, _, p)| p);
         let sec_mapper = |axis: &AxisRef, value: f64, horiz: bool| -> Option<f64> {
             let AxisRef::Secondary { side, index } = axis else {
                 return None;
             };
-            let sec = source
+            let base_sec = source
                 .secondary_axes_spec()
                 .iter()
                 .filter(|s| s.side() == *side)
                 .nth(*index)?;
+            let sec = source
+                .effective_secondary_axis(base_sec, *index, facet_cell, active_panel_path)
+                .ok()?;
             let (x0, x1, y0, y1) = projection.pixel_box();
             let (lo, hi) = if horiz { (x0, x1) } else { (y0, y1) };
             match sec.kind() {
                 SecondaryAxisKind::Converted(tf) => {
                     let primary = tf.inverse(value).ok()?;
-                    let (px, py) = if horiz {
-                        projection.project(primary, projection.y_range().0)
+                    let perp = if horiz {
+                        crate::orchestrator::coordinates_extras::safe_axis_reference(
+                            projection.y_range(),
+                            projection.y_breaks(),
+                        )
                     } else {
-                        projection.project(projection.x_range().0, primary)
+                        crate::orchestrator::coordinates_extras::safe_axis_reference(
+                            projection.x_range(),
+                            projection.x_breaks(),
+                        )
+                    };
+                    let (px, py) = if horiz {
+                        projection.project(primary, perp)
+                    } else {
+                        projection.project(perp, primary)
                     };
                     Some(if horiz { px } else { py })
                 }
@@ -138,7 +154,12 @@ impl AuthoredElementsSnapshot {
                         .or(opts.window)
                         .or_else(|| {
                             crate::elements::overlay::independent_secondary_auto_bounds(
-                                source, *side, *index, horiz,
+                                source,
+                                *side,
+                                *index,
+                                horiz,
+                                facet_cell,
+                                Some(active_panel_path),
                             )
                         })
                         .unwrap_or_else(|| {
@@ -148,14 +169,23 @@ impl AuthoredElementsSnapshot {
                                 projection.y_range()
                             }
                         });
-                    let s0 = opts.scale.forward(range.0).ok()?;
-                    let s1 = opts.scale.forward(range.1).ok()?;
                     let s = opts.scale.forward(value).ok()?;
-                    let span = s1 - s0;
-                    if span == 0.0 || !span.is_finite() {
-                        return None;
-                    }
-                    let mut frac = (s - s0) / span;
+                    let mut frac = if let Ok(Some(map)) =
+                        crate::coordinates::scale::PiecewiseBreakMap::build(
+                            range,
+                            &opts.scale,
+                            &opts.breaks,
+                        ) {
+                        map.project_scaled(s)?
+                    } else {
+                        let s0 = opts.scale.forward(range.0).ok()?;
+                        let s1 = opts.scale.forward(range.1).ok()?;
+                        let span = s1 - s0;
+                        if span == 0.0 || !span.is_finite() {
+                            return None;
+                        }
+                        (s - s0) / span
+                    };
                     if opts.reversed {
                         frac = 1.0 - frac;
                     }
@@ -1094,7 +1124,7 @@ fn emit_authored_layer_captured(
             ops,
         )?;
     }
-    if clipped {
+    for _ in 0..clipped {
         ops.push(DrawOp::EndClip);
     }
     if let (Some(op), Some((root_id, placement_id, decl_panel, panel_path))) = (operation, pick_ref)
@@ -1198,7 +1228,7 @@ fn emit_element_captured(
         let clip_start = ops.len();
         let local_clipped = match &el.clip {
             Some(c) => push_clip(c, &eff_tf, &child_frame, panel_clip, ops),
-            None => false,
+            None => 0,
         };
         for op in &ops[clip_start..] {
             next_clip_ops.push(op.clone());
@@ -1254,7 +1284,7 @@ fn emit_element_captured(
             let child_blend = child.blend.unwrap_or(BlendMode::Normal);
             child_spans.push((span_start..span_end, child_ink, child_blend));
         }
-        if local_clipped {
+        for _ in 0..local_clipped {
             ops.push(DrawOp::EndClip);
         }
         if need_group {
@@ -1762,15 +1792,26 @@ fn push_clip(
     frame: &FrameContext<'_>,
     panel_clip: PixelRect,
     ops: &mut Vec<DrawOp>,
-) -> bool {
+) -> usize {
     match clip {
-        DataClip::Visible => false,
+        DataClip::Visible => 0,
         DataClip::Panel => {
-            if frame.projection.is_some() {
+            if let Some(proj) = frame.projection {
                 ops.push(DrawOp::BeginRectClip(panel_clip));
-                true
+                if let Some(svg_d) = crate::orchestrator::coordinates_extras::host_domain_clip_svg_d(
+                    proj,
+                    frame.figure_height,
+                ) {
+                    ops.push(DrawOp::BeginPathClip {
+                        svg_d,
+                        fill_rule: FillRule::EvenOdd,
+                    });
+                    2
+                } else {
+                    1
+                }
             } else {
-                false
+                0
             }
         }
         DataClip::Path { shape, transform } => {
@@ -1786,7 +1827,7 @@ fn push_clip(
                 svg_d,
                 fill_rule: shape.fill_rule(),
             });
-            true
+            1
         }
     }
 }
@@ -1842,7 +1883,7 @@ fn emit_authored_layer(
             ops,
         )?;
     }
-    if clipped {
+    for _ in 0..clipped {
         ops.push(DrawOp::EndClip);
     }
     Ok(())
@@ -1934,7 +1975,7 @@ fn emit_element(
     // Apply element-level visual clip (in element's space unless clip has explicit transform).
     let local_clipped = match &el.clip {
         Some(clip) => push_clip(clip, &eff_tf, frame, panel_clip, ops),
-        None => false,
+        None => 0,
     };
 
     let default_fill_color = Color::rgb(49, 104, 142);
@@ -2691,7 +2732,7 @@ fn emit_element(
         emit_shapes_pass_major(&shapes, &el.path_effects, &eff_tf, frame, theme, ops)?;
     }
 
-    if local_clipped {
+    for _ in 0..local_clipped {
         ops.push(DrawOp::EndClip);
     }
     if need_group {

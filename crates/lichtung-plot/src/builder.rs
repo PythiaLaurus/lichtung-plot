@@ -1025,18 +1025,50 @@ impl<K: crate::kind::Marker> Plot<K> {
             options.source_view.as_ref(),
             ordinal,
         )?;
-        let inherited_x = other_desc.x_label_provided().map(str::to_owned);
-        let inherited_y = other_desc.y_label_provided().map(str::to_owned);
+        let inherited_x = if matches!(
+            options.x_axis,
+            Some(crate::coordinates::AxisRef::Secondary { .. })
+        ) {
+            if other_desc.temporal_axis_kind(true).is_some() {
+                return Err(crate::Error::Data(
+                    "overlay auto-created secondary x-axis does not support temporal source axis"
+                        .into(),
+                ));
+            }
+            Some(crate::coordinates::AxisOptions::from_authored_spec(
+                other_desc.x_axis_spec(),
+                other_desc.x_label_text_provided().cloned(),
+            )?)
+        } else {
+            None
+        };
+        let inherited_y = if matches!(
+            options.y_axis,
+            Some(crate::coordinates::AxisRef::Secondary { .. })
+        ) {
+            if other_desc.temporal_axis_kind(false).is_some() {
+                return Err(crate::Error::Data(
+                    "overlay auto-created secondary y-axis does not support temporal source axis"
+                        .into(),
+                ));
+            }
+            Some(crate::coordinates::AxisOptions::from_authored_spec(
+                other_desc.y_axis_spec(),
+                other_desc.y_label_text_provided().cloned(),
+            )?)
+        } else {
+            None
+        };
         self.description.apply_overlay_and_push(
             layer,
             options,
-            inherited_x.as_deref(),
-            inherited_y.as_deref(),
+            inherited_x.as_ref(),
+            inherited_y.as_ref(),
         )?;
         Ok(self)
     }
 
-    /// Configure local axis overrides on selected facet panel(s) (`B04` / `B08`).
+    /// Configure local axis overrides on selected panel(s) (`B04` / `B08`).
     ///
     /// Literal `ViewTarget::facet("all")` targets an actual facet key named `"all"` and
     /// fails with `UnknownKey` when absent; use `ViewTarget::each()` to target every panel.
@@ -1046,33 +1078,7 @@ impl<K: crate::kind::Marker> Plot<K> {
         axis: crate::coordinates::AxisRef,
         edit: crate::coordinates::AxisOptions,
     ) -> crate::Result<Self> {
-        crate::elements::overlay::validate_view_target_against_host(
-            self.description.facet_spec(),
-            &target,
-            "axis_in",
-        )?;
-        if let Some((lo, hi)) = edit.window {
-            if !lo.is_finite() || !hi.is_finite() || lo >= hi {
-                return Err(crate::Error::Data(
-                    format!("axis_in window requires finite lo < hi; got ({lo}, {hi})").into(),
-                ));
-            }
-        }
-        if let crate::coordinates::AxisRef::Secondary { side, index } = &axis {
-            let exists = self
-                .description
-                .secondary_axes_spec()
-                .iter()
-                .filter(|s| s.side() == *side)
-                .nth(*index)
-                .is_some();
-            if !exists {
-                return Err(crate::Error::Data(
-                    format!("axis_in references undeclared secondary axis {side:?}[{index}]")
-                        .into(),
-                ));
-            }
-        }
+        validate_axis_in_entry(&self.description, &target, &axis, &edit)?;
         self.description
             .payload_mut()
             .local_axis_overrides
@@ -1093,9 +1099,13 @@ impl<K: crate::kind::Marker> Plot<K> {
                 crate::Error::Data(format!("undeclared secondary axis {axis:?}").into())
             })?
             .clone();
+        let orig_facet = panel.steps().iter().rev().find_map(|step| match step {
+            crate::layout::PanelStep::Facet(cell) => Some(cell),
+            _ => None,
+        });
         let mut opts = base.get_options().clone();
         for (target, ov_axis, edit) in self.description.local_axis_overrides_spec() {
-            if ov_axis == axis && target.matches_panel(None, panel) {
+            if ov_axis == axis && target.matches_panel(orig_facet, panel) {
                 merge_axis_options(&mut opts, edit);
             }
         }
@@ -1159,38 +1169,334 @@ impl<K: crate::kind::Marker> Plot<K> {
     }
 }
 
+/// Validate one `axis_in` entry against `description` (shared by `Plot::axis_in` and recipe decode).
+#[expect(
+    clippy::too_many_lines,
+    reason = "validates target panel, axis existence, converted restrictions, scale/breaks/ticks, and temporal kind parity"
+)]
+pub(crate) fn validate_axis_in_entry(
+    description: &PlotDescription,
+    target: &crate::elements::ViewTarget,
+    axis: &crate::coordinates::AxisRef,
+    edit: &crate::coordinates::AxisOptions,
+) -> crate::Result<()> {
+    crate::elements::overlay::validate_view_target_against_host(
+        description.facet_spec(),
+        target,
+        "axis_in",
+    )?;
+    if let Some((lo, hi)) = edit.window {
+        if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+            return Err(crate::Error::Data(
+                format!("axis_in window requires finite lo < hi; got ({lo}, {hi})").into(),
+            ));
+        }
+    }
+    if let Some(tw) = &edit.temporal_window {
+        tw.validate("axis_in")?;
+    }
+    edit.scale.validate()?;
+    if !edit.breaks.is_empty() {
+        let _ = crate::coordinates::scale::normalize_breaks(&edit.breaks, "axis_in")?;
+    }
+    if let Some(win) = edit.window {
+        if edit.patch.scale || edit.scale.is_nonlinear() {
+            let _ = edit.scale.validate_range(win, "axis_in")?;
+        }
+    }
+    if let Some(ticks) = &edit.exact_ticks {
+        if ticks.is_empty() {
+            return Err(crate::Error::Data(
+                "axis_in: explicit ticks must not be empty".into(),
+            ));
+        }
+        let mut prev: Option<f64> = None;
+        for (idx, t) in ticks.iter().enumerate() {
+            if !t.position.is_finite() {
+                return Err(crate::Error::Data(
+                    format!("axis_in: explicit tick {idx} position must be finite").into(),
+                ));
+            }
+            if let Some(p) = prev {
+                if t.position <= p {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in: explicit ticks must be strictly ascending ({} after {p})",
+                            t.position
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            if let Some((lo, hi)) = edit.window {
+                let tol = 1e-12 * (hi - lo).abs().max(1.0);
+                if t.position < lo - tol || t.position > hi + tol {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in: explicit tick {idx} position {} lies outside window [{lo}, {hi}]",
+                            t.position
+                        )
+                        .into(),
+                    ));
+                }
+            }
+            prev = Some(t.position);
+        }
+    }
+    match axis {
+        crate::coordinates::AxisRef::X | crate::coordinates::AxisRef::Y => {
+            let is_x = matches!(axis, crate::coordinates::AxisRef::X);
+            let axis_name = if is_x { "x-axis" } else { "y-axis" };
+            if let Some(temp_kind) = description.temporal_axis_kind(is_x) {
+                if edit.has_numeric_only_fields() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in on temporal {axis_name} ({}) cannot set numeric window, exact ticks, NumericFormat, nonlinear scale, breaks, or numeric TickGeneration",
+                            temp_kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+                if let Some(tw) = &edit.temporal_window {
+                    if tw.kind() != temp_kind {
+                        return Err(crate::Error::Data(
+                            format!(
+                                "axis_in on {axis_name}: window type {} does not match axis type {}",
+                                tw.kind().label(),
+                                temp_kind.label()
+                            )
+                            .into(),
+                        ));
+                    }
+                }
+                if let Some(tt) = &edit.temporal_exact_ticks {
+                    if tt.is_empty() {
+                        return Err(crate::Error::Data(
+                            format!(
+                                "axis_in on {axis_name}: explicit temporal ticks must not be empty"
+                            )
+                            .into(),
+                        ));
+                    }
+                    let mut prev: Option<i128> = None;
+                    for (idx, t) in tt.iter().enumerate() {
+                        let got_kind = t.position.temporal_kind();
+                        if got_kind != Some(temp_kind) {
+                            return Err(crate::Error::Data(
+                                format!(
+                                    "axis_in on {axis_name}: exact tick {idx} kind {:?} does not match axis type {}",
+                                    got_kind.map(crate::coordinates::time::TemporalKind::label),
+                                    temp_kind.label()
+                                )
+                                .into(),
+                            ));
+                        }
+                        let raw = t.position.exact_temporal().ok_or_else(|| {
+                            crate::Error::Data(
+                                format!("axis_in on {axis_name}: tick {idx} is not temporal")
+                                    .into(),
+                            )
+                        })?;
+                        if let Some(p) = prev {
+                            if raw <= p {
+                                return Err(crate::Error::Data(
+                                    format!(
+                                        "axis_in on {axis_name}: explicit temporal ticks must be strictly ascending"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        }
+                        if let Some(tw) = &edit.temporal_window {
+                            let (lo, hi) = tw.exact_pair();
+                            if raw < lo || raw > hi {
+                                return Err(crate::Error::Data(
+                                    format!(
+                                        "axis_in on {axis_name}: explicit temporal tick {idx} lies outside window"
+                                    )
+                                    .into(),
+                                ));
+                            }
+                        }
+                        prev = Some(raw);
+                    }
+                }
+            } else if edit.has_temporal_fields() {
+                return Err(crate::Error::Data(
+                    format!(
+                        "axis_in on numeric {axis_name}: temporal window, temporal ticks, or TimeTicks require a temporal axis"
+                    )
+                    .into(),
+                ));
+            }
+        }
+        crate::coordinates::AxisRef::Secondary { side, index } => {
+            if edit.has_temporal_fields() {
+                return Err(crate::Error::Data(
+                    format!(
+                        "axis_in on secondary axis {side:?}[{index}]: temporal overrides are not valid on numeric secondary axes"
+                    )
+                    .into(),
+                ));
+            }
+            let found = description
+                .secondary_axes_spec()
+                .iter()
+                .filter(|s| s.side() == *side)
+                .nth(*index)
+                .ok_or_else(|| {
+                    crate::Error::Data(
+                        format!("axis_in references undeclared secondary axis {side:?}[{index}]")
+                            .into(),
+                    )
+                })?;
+            if found.is_converted() {
+                if edit.window.is_some() || edit.patch.window_auto {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in: converted secondary axis {side:?}[{index}] cannot override window/limits"
+                        )
+                        .into(),
+                    ));
+                }
+                if edit.scale.is_nonlinear() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in: converted secondary axis {side:?}[{index}] cannot set a nonlinear scale"
+                        )
+                        .into(),
+                    ));
+                }
+                if edit.reversed {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in: converted secondary axis {side:?}[{index}] cannot reverse direction"
+                        )
+                        .into(),
+                    ));
+                }
+                if !edit.breaks.is_empty() {
+                    return Err(crate::Error::Data(
+                        format!(
+                            "axis_in: converted secondary axis {side:?}[{index}] cannot set independent breaks"
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+        crate::coordinates::AxisRef::Floating(name) => {
+            if edit.has_temporal_fields() {
+                return Err(crate::Error::Data(
+                    format!(
+                        "axis_in on floating axis {name:?}: temporal overrides are not valid on numeric floating axes"
+                    )
+                    .into(),
+                ));
+            }
+            let exists = description
+                .floating_axes_spec()
+                .iter()
+                .any(|f| f.name.as_deref() == Some(name.as_str()));
+            if !exists {
+                return Err(crate::Error::Data(
+                    format!("axis_in references undeclared floating axis {name:?}").into(),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn merge_axis_options(
     dst: &mut crate::coordinates::AxisOptions,
     src: &crate::coordinates::AxisOptions,
 ) {
-    if src.label.is_some() {
+    if src.patch.label || src.label.is_some() {
         dst.label.clone_from(&src.label);
+        dst.patch.label = true;
     }
-    if src.window.is_some() {
+    if src.patch.window_auto {
+        dst.window = None;
+        dst.temporal_window = None;
+        dst.patch.window_auto = true;
+    } else if src.window.is_some() {
         dst.window = src.window;
+        dst.temporal_window = None;
+        dst.patch.window_auto = false;
+    } else if src.temporal_window.is_some() {
+        dst.temporal_window.clone_from(&src.temporal_window);
+        dst.window = None;
+        dst.patch.window_auto = false;
     }
-    if src.scale != crate::coordinates::AxisScale::Linear {
+    if src.patch.scale || src.scale != crate::coordinates::AxisScale::Linear {
         dst.scale = src.scale.clone();
+        dst.patch.scale = true;
     }
-    if src.reversed {
-        dst.reversed = true;
+    if src.patch.reversed || src.reversed {
+        dst.reversed = src.reversed;
+        dst.patch.reversed = true;
     }
-    if !src.breaks.is_empty() {
+    if src.patch.breaks || !src.breaks.is_empty() {
         dst.breaks.clone_from(&src.breaks);
+        dst.patch.breaks = true;
     }
-    if src.exact_ticks.is_some() {
+    if src.patch.exact_ticks_clear {
+        dst.exact_ticks = None;
+        dst.temporal_exact_ticks = None;
+        dst.patch.exact_ticks_clear = true;
+    } else if src.exact_ticks.is_some() {
         dst.exact_ticks.clone_from(&src.exact_ticks);
+        dst.temporal_exact_ticks = None;
+        dst.patch.exact_ticks_clear = false;
+    } else if src.temporal_exact_ticks.is_some() {
+        dst.temporal_exact_ticks
+            .clone_from(&src.temporal_exact_ticks);
+        dst.exact_ticks = None;
+        dst.patch.exact_ticks_clear = false;
     }
-    if src.format.is_some() {
+    if src.patch.generation || !src.generation.is_automatic() {
+        dst.generation = src.generation.clone();
+        dst.patch.generation = true;
+    }
+    if src.patch.time_generation_clear {
+        dst.time_generation = None;
+        dst.patch.time_generation_clear = true;
+    } else if src.time_generation.is_some() {
+        dst.time_generation.clone_from(&src.time_generation);
+        dst.patch.time_generation_clear = false;
+    }
+    if src.patch.format_clear {
+        dst.format = None;
+        dst.patch.format_clear = true;
+    } else if src.format.is_some() {
         dst.format.clone_from(&src.format);
+        dst.patch.format_clear = false;
     }
-    if src.minor_ticks != crate::coordinates::MinorTicks::none() {
+    if src.patch.minor_ticks || src.minor_ticks != crate::coordinates::MinorTicks::none() {
+        let prev_fmt = dst.minor_ticks.format.clone();
         dst.minor_ticks = src.minor_ticks.clone();
+        if dst.minor_ticks.format.is_none() && !src.patch.minor_format_clear {
+            dst.minor_ticks.format = prev_fmt;
+        }
+        dst.patch.minor_ticks = true;
     }
-    if !src.visible {
-        dst.visible = false;
+    if src.patch.minor_format_clear {
+        dst.minor_ticks.format = None;
+        dst.patch.minor_format_clear = true;
+    } else if let Some(mf) = &src.minor_ticks.format {
+        dst.minor_ticks.format = Some(std::sync::Arc::clone(mf));
+        dst.patch.minor_format_clear = false;
     }
-    if src.result_unit.is_some() {
+    if src.patch.visible || !src.visible {
+        dst.visible = src.visible;
+        dst.patch.visible = true;
+    }
+    if src.patch.result_unit_clear {
+        dst.result_unit = None;
+        dst.patch.result_unit_clear = true;
+    } else if src.result_unit.is_some() {
         dst.result_unit.clone_from(&src.result_unit);
+        dst.patch.result_unit_clear = false;
     }
 }

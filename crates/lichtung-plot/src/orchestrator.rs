@@ -127,30 +127,45 @@ pub(crate) fn measure_probe(
                 context.axis_range(crate::layout::AxisSide::Left)?,
             ]
         };
+        let panel_path_pre = factory.registered.scope.panel_path();
+        let orig_facet_pre = factory
+            .registered
+            .scope
+            .numeric_owner
+            .original_facet
+            .as_ref();
+        let (eff_x, _, _, _) =
+            source.effective_primary_axis_spec(0, orig_facet_pre, &panel_path_pre);
+        let (eff_y, _, _, _) =
+            source.effective_primary_axis_spec(1, orig_facet_pre, &panel_path_pre);
         let is_forest_log10 = source.kind() == crate::plots::PlotKind::Forest
             && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
         let x_scale = if is_forest_log10 {
             crate::coordinates::AxisScale::Linear
         } else {
-            source.x_axis_spec().scale.clone()
+            eff_x.scale
         };
-        let y_scale = source.y_axis_spec().scale.clone();
+        let y_scale = eff_y.scale;
         frame.projection = crate::layout::Projection::new(
             x,
             y,
-            coordinates_extras::inset_panel_box(entry.body.as_tuple(), source),
+            coordinates_extras::inset_panel_box_for_panel(
+                entry.body.as_tuple(),
+                source,
+                orig_facet_pre,
+                Some(&panel_path_pre),
+            ),
         )
         .with_axis_transforms(
             x_scale,
             y_scale,
-            source.x_axis_spec().reversed,
-            source.y_axis_spec().reversed,
-            source.x_axis_spec().breaks.clone(),
-            source.y_axis_spec().breaks.clone(),
+            eff_x.reversed,
+            eff_y.reversed,
+            eff_x.breaks,
+            eff_y.breaks,
             source.aspect_spec(),
-        )
-        .and_then(|proj| proj.with_coordinates(source.coordinates_spec()))
-        .unwrap_or_else(|_| crate::layout::Projection::new(x, y, entry.body.as_tuple()));
+        )?
+        .with_coordinates(source.coordinates_spec())?;
     }
     let appearance = factory.registered.appearance.clone();
     let request = crate::text::TextRequestContext::new(&appearance, factory.text);
@@ -214,24 +229,27 @@ fn finish_selected_interior(
             }
         }
     }
-    let guides = layers::GuideSnapshot::measure(
-        source,
-        &result,
-        &context.registered.appearance,
-        &mut geometry,
-        context
-            .registered
-            .scope
-            .numeric_owner
-            .original_facet
-            .as_ref(),
-    )?;
     let (root_w, root_h) = context
         .assignment
         .local
         .dimensions
         .canvas_size()
         .layout_dimensions()?;
+    let panel_path = context.registered.scope.panel_path();
+    let orig_facet = context
+        .registered
+        .scope
+        .numeric_owner
+        .original_facet
+        .as_ref();
+    let guides = layers::GuideSnapshot::measure(
+        source,
+        &result,
+        &context.registered.appearance,
+        &mut geometry,
+        orig_facet,
+        root_h,
+    )?;
     let shared_secondary = &context.assignment.local.shared_secondary_ranges;
     let extras = coordinates_extras::CoordinateExtrasSnapshot::measure(
         source,
@@ -242,11 +260,12 @@ fn finish_selected_interior(
         context.fit_scope,
         context.registered.axis_numeric_binding(context.operation)?,
         shared_secondary,
+        orig_facet,
+        &panel_path,
         &mut geometry,
     )?
     .map(crate::data::source::source_arc)
     .transpose()?;
-    let panel_path = context.registered.scope.panel_path();
     let ref_ctx = context
         .canvas
         .zip(context.registered.scope.numeric_owner.canvas)

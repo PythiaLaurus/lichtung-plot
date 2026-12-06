@@ -222,26 +222,51 @@ pub(crate) fn measure(
     } else {
         PixelRect::new(0.0, canvas_w, 0.0, canvas_h)
     };
-    let inset_box =
-        crate::orchestrator::coordinates_extras::inset_panel_box(raw_panel.as_tuple(), source);
+    let panel_path = context.registered.scope.panel_path();
+    let orig_facet = context
+        .registered
+        .scope
+        .numeric_owner
+        .original_facet
+        .as_ref();
+    let (horiz_spec, horiz_label, horiz_visible, _) =
+        source.effective_primary_axis_spec(0, orig_facet, &panel_path);
+    let (vert_spec, vert_label, vert_visible, _) =
+        source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+    let show_x = show_x && horiz_visible;
+    let show_y = show_y && vert_visible;
+    let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
+        raw_panel.as_tuple(),
+        source,
+        orig_facet,
+        Some(&panel_path),
+    );
     let pw = (inset_box.1 - inset_box.0).max(1.0);
     let ph = (inset_box.3 - inset_box.2).max(1.0);
     // When no domain was supplied and the axis is hidden, map 1:1 to panel CSS pixels
     // without fabricating any visible axis or `[0, 1]` placeholder observations.
-    let x_range = prepared.x_range.unwrap_or((0.0, pw));
-    let y_range = prepared.y_range.unwrap_or((0.0, ph));
+    let x_range = horiz_spec
+        .window
+        .map(|w| (w.lower, w.upper))
+        .or(prepared.x_range)
+        .unwrap_or((0.0, pw));
+    let y_range = vert_spec
+        .window
+        .map(|w| (w.lower, w.upper))
+        .or(prepared.y_range)
+        .unwrap_or((0.0, ph));
     let projection = Projection::new(x_range, y_range, inset_box)
         .with_categories([
             prepared.x_categories.as_ref().map(Vec::len),
             prepared.y_categories.as_ref().map(Vec::len),
         ])
         .with_axis_transforms(
-            source.x_axis_spec().scale.clone(),
-            source.y_axis_spec().scale.clone(),
-            source.x_axis_spec().reversed,
-            source.y_axis_spec().reversed,
-            source.x_axis_spec().breaks.clone(),
-            source.y_axis_spec().breaks.clone(),
+            horiz_spec.scale,
+            vert_spec.scale,
+            horiz_spec.reversed,
+            vert_spec.reversed,
+            horiz_spec.breaks,
+            vert_spec.breaks,
             source.aspect_spec(),
         )?
         .with_coordinates(source.coordinates_spec())?;
@@ -286,7 +311,7 @@ pub(crate) fn measure(
                     )?
                     .ticks;
             }
-            layout.x_axis.label = source.x_label_provided().map(crate::Text::new);
+            layout.x_axis.label = horiz_label;
         } else {
             layout.x_axis.ticks.clear();
             layout.x_axis.label = None;
@@ -312,7 +337,7 @@ pub(crate) fn measure(
                     )?
                     .ticks;
             }
-            layout.y_axis.label = source.y_label_provided().map(crate::Text::new);
+            layout.y_axis.label = vert_label;
         } else {
             layout.y_axis.ticks.clear();
             layout.y_axis.label = None;

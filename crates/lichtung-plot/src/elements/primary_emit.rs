@@ -310,6 +310,8 @@ pub(crate) struct PrimaryOverrideBackend<'a> {
     child_ops: HashMap<(ElementRole, Option<ElementSide>, PanelPath), Vec<DrawOp>>,
     aux_ops: HashMap<(LayerSlot, InstanceId), Vec<DrawOp>>,
     pending_picks: Vec<(PanelPath, PickedElement, Vec<PickHitShape>)>,
+    domain_clip_d: Option<String>,
+    paint_batch_depth: usize,
     pass_counter: usize,
     /// Active primary root clip/composite wrappers for `PrimaryRoot`-level `opacity`/`blend`/`clip`.
     root_composite_open: bool,
@@ -340,10 +342,17 @@ impl<'a> PrimaryOverrideBackend<'a> {
             child_ops: HashMap::new(),
             aux_ops: HashMap::new(),
             pending_picks: Vec::new(),
+            domain_clip_d: None,
+            paint_batch_depth: 0,
             pass_counter: 0,
             root_composite_open: false,
             root_clip_open: false,
         }
+    }
+
+    pub(crate) fn with_domain_clip(mut self, svg_d: Option<&str>) -> Self {
+        self.domain_clip_d = svg_d.map(str::to_owned);
+        self
     }
 
     pub(crate) fn begin_primary_root_effects(&mut self) -> Result<()> {
@@ -1239,11 +1248,26 @@ impl Backend for PrimaryOverrideBackend<'_> {
     }
 
     fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<()> {
-        self.inner.begin_paint_batch(reference)
+        self.inner.begin_paint_batch(reference)?;
+        if self.paint_batch_depth == 0 {
+            if let Some(svg_d) = &self.domain_clip_d {
+                self.inner.begin_path_clip(svg_d, FillRule::EvenOdd)?;
+            }
+        }
+        self.paint_batch_depth += 1;
+        Ok(())
     }
 
     fn end_paint_batch(&mut self) -> Result<()> {
-        self.inner.end_paint_batch()
+        self.paint_batch_depth = self.paint_batch_depth.saturating_sub(1);
+        let clip_res = if self.paint_batch_depth == 0 && self.domain_clip_d.is_some() {
+            self.inner.end_clip()
+        } else {
+            Ok(())
+        };
+        let end_res = self.inner.end_paint_batch();
+        clip_res?;
+        end_res
     }
 
     fn draw_canonical_text(&mut self, text: &CanonicalPlannedText) -> Result<()> {

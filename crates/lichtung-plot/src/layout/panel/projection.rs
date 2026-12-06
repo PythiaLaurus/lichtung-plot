@@ -35,6 +35,11 @@ impl Projection {
         } else {
             (x0, x1, y0, y0 + clamped)
         };
+        if let Some(t) = &cloned.transforms {
+            let mut updated = (**t).clone();
+            updated.base_pixel_box = cloned.pixel_box;
+            cloned.transforms = Some(std::sync::Arc::new(updated));
+        }
         cloned
     }
 
@@ -92,8 +97,9 @@ impl Projection {
             crate::coordinates::scale::PiecewiseBreakMap::build(self.x_range, &x_scale, &x_breaks)?;
         let y_break_map =
             crate::coordinates::scale::PiecewiseBreakMap::build(self.y_range, &y_scale, &y_breaks)?;
+        let base_pixel_box = self.pixel_box;
         self.pixel_box = aspect.apply_to_box(
-            self.pixel_box,
+            base_pixel_box,
             x_scaled_range.1 - x_scaled_range.0,
             y_scaled_range.1 - y_scaled_range.0,
         );
@@ -109,6 +115,7 @@ impl Projection {
             x_break_map,
             y_break_map,
             aspect,
+            base_pixel_box,
             coordinates: None,
             coord_projected_ranges: None,
         }));
@@ -138,13 +145,14 @@ impl Projection {
                 x_break_map: None,
                 y_break_map: None,
                 aspect: crate::coordinates::Aspect::Auto,
+                base_pixel_box: self.pixel_box,
                 coordinates: None,
                 coord_projected_ranges: None,
             }
         };
         let proj_bounds = coords.projected_bounds((t.x_scaled_range, t.y_scaled_range))?;
         self.pixel_box = t.aspect.apply_to_box(
-            self.pixel_box,
+            t.base_pixel_box,
             proj_bounds.0 .1 - proj_bounds.0 .0,
             proj_bounds.1 .1 - proj_bounds.1 .0,
         );
@@ -152,6 +160,44 @@ impl Projection {
         t.coord_projected_ranges = Some(proj_bounds);
         self.transforms = Some(std::sync::Arc::new(t));
         Ok(self)
+    }
+
+    /// Borrow any attached joint 2D coordinate projection.
+    #[must_use]
+    pub(crate) fn coordinates(&self) -> Option<&crate::coordinates::Coordinates> {
+        self.transforms
+            .as_ref()
+            .and_then(|t| t.coordinates.as_deref())
+    }
+
+    /// Projected plane ranges `((xmin, xmax), (ymin, ymax))` when custom 2D coordinates are active.
+    #[must_use]
+    pub(crate) fn coord_projected_ranges(&self) -> Option<((f64, f64), (f64, f64))> {
+        self.transforms
+            .as_ref()
+            .and_then(|t| t.coord_projected_ranges)
+    }
+
+    /// Map a point already in the joint 2D coordinate projected plane into canvas math-style pixels.
+    #[must_use]
+    pub(crate) fn project_plane_point(&self, cx: f64, cy: f64) -> Option<(f64, f64)> {
+        let tr = self.transforms.as_ref()?;
+        let (prx, pry) = tr.coord_projected_ranges?;
+        let span_x = prx.1 - prx.0;
+        let span_y = pry.1 - pry.0;
+        if !cx.is_finite() || !cy.is_finite() || span_x <= 0.0 || span_y <= 0.0 {
+            return None;
+        }
+        let mut fx = (cx - prx.0) / span_x;
+        let mut fy = (cy - pry.0) / span_y;
+        if tr.x_reversed {
+            fx = 1.0 - fx;
+        }
+        if tr.y_reversed {
+            fy = 1.0 - fy;
+        }
+        let (x0, x1, y0, y1) = self.pixel_box;
+        Some((x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)))
     }
 
     /// Whether a non-Cartesian joint 2D coordinate system is attached.
@@ -285,6 +331,12 @@ impl Projection {
     pub fn unproject(&self, px: f64, py: f64) -> Option<(f64, f64)> {
         if !px.is_finite() || !py.is_finite() {
             return None;
+        }
+        if self.has_custom_coordinates() {
+            return match self.unproject_2d(px, py).ok()? {
+                crate::coordinates::Inverse2D::Unique([u, v]) => Some((u, v)),
+                _ => None,
+            };
         }
         let (x0, x1, y0, y1) = self.pixel_box;
         let w = x1 - x0;
@@ -658,5 +710,43 @@ mod unproject_tests {
         let mid_gap_frac = 1.0 - f64::midpoint(gap.0, gap.1);
         let mid_gap_py = 20.0 + 100.0 * mid_gap_frac;
         assert!(proj.unproject(px, mid_gap_py).is_none());
+    }
+
+    #[test]
+    fn non_cartesian_coordinates_with_fixed_aspect_apply_aspect_once() {
+        use crate::coordinates::{Coordinates, Domain2D};
+        // Source is 10:1 ([0,10] x [0,1]); affine swaps axes so projected is 1:10 ([0,1] x [0,10]).
+        // On a 400x400 box with Aspect::Equal, applying aspect ONCE produces 40x400 (NOT 4x40!).
+        let coords = Coordinates::affine(
+            [[0.0, 1.0], [1.0, 0.0]],
+            [0.0, 0.0],
+            Some(Domain2D::rect((0.0, 10.0), (0.0, 1.0)).expect("rect")),
+        )
+        .expect("affine");
+        let base = Projection::new((0.0, 10.0), (0.0, 1.0), (0.0, 400.0, 0.0, 400.0));
+        let proj = base
+            .with_axis_transforms(
+                AxisScale::Linear,
+                AxisScale::Linear,
+                false,
+                false,
+                Vec::new(),
+                Vec::new(),
+                Aspect::Equal,
+            )
+            .expect("axis transforms")
+            .with_coordinates(&coords)
+            .expect("coords");
+        let (x0, x1, y0, y1) = proj.pixel_box();
+        let w = x1 - x0;
+        let h = y1 - y0;
+        assert!(
+            (w - 40.0).abs() < 1e-6 && (h - 400.0).abs() < 1e-6,
+            "expected 40x400 after single aspect application, got {w}x{h}"
+        );
+        // Public Projection::unproject delegates through joint Coordinates.
+        let (px, py) = proj.project(5.0, 0.5);
+        let (ux, uy) = proj.unproject(px, py).expect("unique affine inverse");
+        assert!((ux - 5.0).abs() < 1e-6 && (uy - 0.5).abs() < 1e-6);
     }
 }

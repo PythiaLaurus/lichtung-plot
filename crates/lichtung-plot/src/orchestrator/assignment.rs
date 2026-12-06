@@ -488,7 +488,66 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
         if let Some(window) = authored.window {
             domain.extent = self.window_extent(side, window.pair())?;
         }
+        self.apply_local_axis_window_to_side(side, source, &mut domain)?;
         Ok(domain)
+    }
+
+    fn apply_local_axis_window_to_side(
+        &self,
+        side: usize,
+        source: &crate::orchestrator::registration::PreparedAxisSource,
+        domain: &mut AxisDomainAssignment,
+    ) -> Result<(), Error> {
+        let overrides = self.registered.source.local_axis_overrides_spec();
+        if overrides.is_empty() {
+            return Ok(());
+        }
+        let target_axis = if side == 0 {
+            crate::coordinates::AxisRef::X
+        } else {
+            crate::coordinates::AxisRef::Y
+        };
+        let panel_path = self.registered.scope.panel_path();
+        let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
+        for (target, axis, edit) in overrides {
+            if *axis != target_axis || !target.matches_panel(orig_facet, &panel_path) {
+                continue;
+            }
+            if edit.patch.window_auto {
+                let base = seed_domain(source);
+                domain.extent = base.extent;
+                domain.provenance = RangeProvenance::Automatic;
+            } else if let Some(win) = edit.window {
+                domain.extent = self.window_extent(side, win)?;
+                domain.provenance = RangeProvenance::Configured;
+            } else if let Some(tw) = &edit.temporal_window {
+                let temp = source.temporal.as_ref().ok_or_else(|| {
+                    Error::Data("axis_in temporal window requires a temporal axis".into())
+                })?;
+                if tw.kind() != temp.kind {
+                    return Err(Error::Data(
+                        format!(
+                            "axis_in temporal window kind {} does not match axis kind {}",
+                            tw.kind().label(),
+                            temp.kind.label()
+                        )
+                        .into(),
+                    ));
+                }
+                let (lo_raw, hi_raw) = tw.exact_pair();
+                let lower = temp.to_display(lo_raw)?;
+                let upper = temp.to_display(hi_raw)?;
+                if !lower.is_finite() || !upper.is_finite() || lower >= upper {
+                    return Err(Error::Data(
+                        "axis_in temporal window must map to finite ascending display bounds"
+                            .into(),
+                    ));
+                }
+                domain.extent = DisplayExtent { lower, upper };
+                domain.provenance = RangeProvenance::Configured;
+            }
+        }
+        Ok(())
     }
 
     fn window_extent(&self, side: usize, range: (f64, f64)) -> Result<DisplayExtent, Error> {
@@ -661,24 +720,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             }
         }
         // Apply explicit per-panel `axis_in` local window overrides (`B04` / `B08`).
-        let overrides = self.registered.source.local_axis_overrides_spec();
-        if !overrides.is_empty() {
-            let panel_path = self.registered.scope.panel_path();
-            let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
-            for (target, axis, edit) in overrides {
-                if !target.matches_panel(orig_facet, &panel_path) {
-                    continue;
-                }
-                let side = match axis {
-                    crate::coordinates::AxisRef::X => 0,
-                    crate::coordinates::AxisRef::Y => 1,
-                    _ => continue,
-                };
-                if let Some(win) = edit.window {
-                    domains[side].extent = self.window_extent(side, win)?;
-                }
-            }
-        }
+        let sources = self.registered.axes.sources();
+        self.apply_local_axis_window_to_side(0, &sources[0], &mut domains[0])?;
+        self.apply_local_axis_window_to_side(1, &sources[1], &mut domains[1])?;
         Ok(())
     }
 
@@ -782,24 +826,9 @@ impl<'r, 'src: 'r> PlotMeasureAssignmentFactory<'r, 'src> {
             }
         }
         // Preserve explicit per-panel `axis_in` window overrides across trial branches.
-        let overrides = self.registered.source.local_axis_overrides_spec();
-        if !overrides.is_empty() {
-            let panel_path = self.registered.scope.panel_path();
-            let orig_facet = self.registered.scope.numeric_owner.original_facet.as_ref();
-            for (target, axis, edit) in overrides {
-                if !target.matches_panel(orig_facet, &panel_path) {
-                    continue;
-                }
-                let side = match axis {
-                    crate::coordinates::AxisRef::X => 0,
-                    crate::coordinates::AxisRef::Y => 1,
-                    _ => continue,
-                };
-                if let Some(win) = edit.window {
-                    pair[side].extent = self.window_extent(side, win)?;
-                }
-            }
-        }
+        let sources = self.registered.axes.sources();
+        self.apply_local_axis_window_to_side(0, &sources[0], &mut pair[0])?;
+        self.apply_local_axis_window_to_side(1, &sources[1], &mut pair[1])?;
         Ok(())
     }
 

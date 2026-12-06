@@ -2097,16 +2097,192 @@ fn encode_view_target(vt: &ViewTarget) -> Result<Value> {
 }
 
 fn decode_view_target(item: &Item) -> Result<ViewTarget> {
-    let t = table(item, &["kind", "cell", "panels"])?;
-    match str_field(t, "kind")? {
-        "each" => Ok(ViewTarget::Each),
-        "facet" => Ok(ViewTarget::Facet(decode_facet_cell(
-            t.get("cell")
-                .ok_or_else(|| invalid("view target missing cell"))?,
-        )?)),
-        "members" => Ok(ViewTarget::Members(field(t, "panels", None)?)),
+    let raw = item
+        .as_table_like()
+        .ok_or_else(|| invalid("view target must be a table"))?;
+    match str_field(raw, "kind")? {
+        "each" => {
+            let _ = table(item, &["kind"])?;
+            Ok(ViewTarget::Each)
+        }
+        "facet" => {
+            let t = table(item, &["kind", "cell"])?;
+            Ok(ViewTarget::Facet(decode_facet_cell(
+                t.get("cell")
+                    .ok_or_else(|| invalid("view target missing cell"))?,
+            )?))
+        }
+        "members" => {
+            let t = table(item, &["kind", "panels"])?;
+            ViewTarget::members(field::<Vec<PanelPath>>(t, "panels", None)?)
+        }
         other => Err(invalid(format!("unknown view target kind {other:?}"))),
     }
+}
+
+fn view_target_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+    serde_json::json!({
+        "oneOf": [
+            {
+                "type": "object",
+                "properties": { "kind": { "const": "each" } },
+                "required": ["kind"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "kind": { "const": "facet" },
+                    "cell": { "type": "object" }
+                },
+                "required": ["kind", "cell"],
+                "additionalProperties": false
+            },
+            {
+                "type": "object",
+                "properties": {
+                    "kind": { "const": "members" },
+                    "panels": { "type": "array", "minItems": 1, "items": ctx.reference::<PanelPath>() }
+                },
+                "required": ["kind", "panels"],
+                "additionalProperties": false
+            }
+        ]
+    })
+}
+
+fn axis_options_portable_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+    let pair = crate::recipe::schema::pair(ctx.reference::<f64>());
+    let axis_val = serde_json::json!({
+        "oneOf": [
+            ctx.reference::<f64>(),
+            { "type": "object" }
+        ]
+    });
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "label": ctx.reference::<Text>(),
+            "window": {
+                "oneOf": [
+                    { "const": "auto" },
+                    pair,
+                    { "type": "array", "prefixItems": [axis_val, axis_val], "minItems": 2, "maxItems": 2, "items": false }
+                ]
+            },
+            "scale": AxisScale::schema(),
+            "reversed": { "type": "boolean" },
+            "breaks": { "type": "array", "items": pair },
+            "exact_ticks": {
+                "oneOf": [
+                    { "const": false },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "position": axis_val,
+                                "label": { "type": "string" }
+                            },
+                            "required": ["position", "label"],
+                            "additionalProperties": false
+                        }
+                    }
+                ]
+            },
+            "generation": crate::coordinates::TickGeneration::schema(ctx),
+            "time_generation": {
+                "oneOf": [
+                    { "const": false },
+                    crate::coordinates::TimeTicks::schema(ctx)
+                ]
+            },
+            "format": {
+                "oneOf": [
+                    { "const": false },
+                    NumericFormat::schema(ctx)
+                ]
+            },
+            "minor_ticks": crate::coordinates::MinorTicks::schema(),
+            "minor_format": {
+                "oneOf": [
+                    { "const": false },
+                    NumericFormat::schema(ctx)
+                ]
+            },
+            "visible": { "type": "boolean" },
+            "result_unit": {
+                "oneOf": [
+                    { "const": false },
+                    { "type": "string" }
+                ]
+            }
+        },
+        "additionalProperties": false
+    })
+}
+
+pub(super) fn coordinate_grids_schema(
+    ctx: &mut crate::recipe::schema::Schema,
+) -> serde_json::Value {
+    serde_json::json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "coordinates": Coordinates::schema(ctx),
+                "name": { "type": "string" },
+                "frame": { "type": "string", "enum": ["panel", "domain"] },
+                "u_count": { "type": "integer", "minimum": 0 },
+                "v_count": { "type": "integer", "minimum": 0 },
+                "color": ctx.reference::<Color>(),
+                "width": { "type": "number", "exclusiveMinimum": 0.0 },
+                "visible": { "type": "boolean" }
+            },
+            "required": ["coordinates"],
+            "additionalProperties": false
+        }
+    })
+}
+
+pub(super) fn floating_axes_schema(ctx: &mut crate::recipe::schema::Schema) -> serde_json::Value {
+    let pair = crate::recipe::schema::pair(ctx.reference::<f64>());
+    serde_json::json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "fixed": ctx.reference::<AxisRef>(),
+                "at": ctx.reference::<f64>(),
+                "name": { "type": "string" },
+                "grid": { "type": "string" },
+                "extent": pair,
+                "tick_side": { "type": "string", "enum": ["positive", "negative"] },
+                "label_side": { "type": "string", "enum": ["positive", "negative"] },
+                "options": axis_options_portable_schema(ctx)
+            },
+            "required": ["fixed", "at"],
+            "additionalProperties": false
+        }
+    })
+}
+
+pub(super) fn local_axis_overrides_schema(
+    ctx: &mut crate::recipe::schema::Schema,
+) -> serde_json::Value {
+    serde_json::json!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "target": view_target_schema(ctx),
+                "axis": ctx.reference::<AxisRef>(),
+                "options": axis_options_portable_schema(ctx)
+            },
+            "required": ["target", "axis"],
+            "additionalProperties": false
+        }
+    })
 }
 
 fn encode_inline_color_channel(ch: &ColorChannel) -> Result<Value> {
@@ -3895,34 +4071,94 @@ fn encode_axis_options_portable(opts: &AxisOptions) -> Result<Value> {
     if let Some(l) = &opts.label {
         t.insert("label", l.encode());
     }
-    if let Some(w) = opts.window {
+    if opts.patch.window_auto {
+        t.insert("window", Value::from("auto"));
+    } else if let Some(w) = opts.window {
         t.insert("window", pair_f64_encode(w));
+    } else if let Some(tw) = &opts.temporal_window {
+        let mut arr = Array::new();
+        let (a, b) = match tw {
+            crate::coordinates::time::TemporalWindow::Date(lo, hi) => (
+                crate::coordinates::AxisValue::Date(*lo),
+                crate::coordinates::AxisValue::Date(*hi),
+            ),
+            crate::coordinates::time::TemporalWindow::Instant(lo, hi) => (
+                crate::coordinates::AxisValue::Instant(lo.clone()),
+                crate::coordinates::AxisValue::Instant(hi.clone()),
+            ),
+            crate::coordinates::time::TemporalWindow::Duration(lo, hi) => (
+                crate::coordinates::AxisValue::Duration(*lo),
+                crate::coordinates::AxisValue::Duration(*hi),
+            ),
+        };
+        arr.push(super::encode_axis_value(&a)?);
+        arr.push(super::encode_axis_value(&b)?);
+        t.insert("window", Value::from(arr));
     }
-    if opts.scale != AxisScale::Linear {
+    if opts.patch.scale || opts.scale != AxisScale::Linear {
         t.insert("scale", opts.scale.recipe_value()?);
     }
-    if opts.reversed {
-        t.insert("reversed", Value::from(true));
+    if opts.patch.reversed || opts.reversed {
+        t.insert("reversed", Value::from(opts.reversed));
     }
-    if !opts.breaks.is_empty() {
+    if opts.patch.breaks || !opts.breaks.is_empty() {
         let mut arr = Array::new();
         for b in &opts.breaks {
             arr.push(pair_f64_encode((b.lower(), b.upper())));
         }
         t.insert("breaks", Value::from(arr));
     }
-    if let Some(fmt) = &opts.format {
+    if opts.patch.exact_ticks_clear {
+        t.insert("exact_ticks", Value::from(false));
+    } else if let Some(ticks) = &opts.exact_ticks {
+        t.insert("exact_ticks", AxisOptions::encode_exact_ticks(ticks));
+    } else if let Some(tt) = &opts.temporal_exact_ticks {
+        let mut arr = Array::new();
+        for tick in tt {
+            let mut row = InlineTable::new();
+            row.insert("position", super::encode_axis_value(&tick.position)?);
+            row.insert("label", Value::from(tick.label.as_str()));
+            arr.push(Value::from(row));
+        }
+        t.insert("exact_ticks", Value::from(arr));
+    }
+    if opts.patch.generation || !opts.generation.is_automatic() {
+        t.insert("generation", opts.generation.recipe_value()?);
+    }
+    if opts.patch.time_generation_clear {
+        t.insert("time_generation", Value::from(false));
+    } else if let Some(tg) = &opts.time_generation {
+        t.insert("time_generation", tg.recipe_value()?);
+    }
+    if opts.patch.format_clear {
+        t.insert("format", Value::from(false));
+    } else if let Some(fmt) = &opts.format {
         t.insert("format", fmt.recipe_value()?);
     }
-    if !opts.visible {
-        t.insert("visible", Value::from(false));
+    if opts.patch.minor_ticks || opts.minor_ticks.is_enabled() || opts.minor_ticks.labels_visible()
+    {
+        t.insert("minor_ticks", opts.minor_ticks.recipe_value());
     }
-    if let Some(u) = &opts.result_unit {
+    if opts.patch.minor_format_clear {
+        t.insert("minor_format", Value::from(false));
+    } else if let Some(mfmt) = &opts.minor_ticks.format {
+        t.insert("minor_format", mfmt.recipe_value()?);
+    }
+    if opts.patch.visible || !opts.visible {
+        t.insert("visible", Value::from(opts.visible));
+    }
+    if opts.patch.result_unit_clear {
+        t.insert("result_unit", Value::from(false));
+    } else if let Some(u) = &opts.result_unit {
         t.insert("result_unit", Value::from(u.as_str()));
     }
     Ok(Value::from(t))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "decodes full AxisOptions patch including temporal values, ticks, minor ticks, and explicit clear markers"
+)]
 fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
     let t = table(
         item,
@@ -3932,23 +4168,76 @@ fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
             "scale",
             "reversed",
             "breaks",
+            "exact_ticks",
+            "generation",
+            "time_generation",
             "format",
+            "minor_ticks",
+            "minor_format",
             "visible",
             "result_unit",
         ],
     )?;
     let mut opts = AxisOptions::default();
     if let Some(l) = t.get("label") {
-        opts.label = Some(Text::decode(l, None)?);
+        opts = opts.label(Text::decode(l, None)?);
     }
     if let Some(w) = t.get("window") {
-        opts.window = Some(pair_f64_decode(w, "window")?);
+        if w.as_str() == Some("auto") {
+            opts = opts.window_auto();
+        } else if let Some(arr) = w.as_array() {
+            if arr.len() != 2 {
+                return Err(invalid("window requires a 2-element array or \"auto\""));
+            }
+            let a = super::decode_axis_value(&Item::Value(arr.get(0).expect("0").clone()))?;
+            let b = super::decode_axis_value(&Item::Value(arr.get(1).expect("1").clone()))?;
+            match (a, b) {
+                (
+                    crate::coordinates::AxisValue::Numeric(lo),
+                    crate::coordinates::AxisValue::Numeric(hi),
+                ) => {
+                    opts = opts.limits(lo, hi)?;
+                }
+                (
+                    crate::coordinates::AxisValue::Date(lo),
+                    crate::coordinates::AxisValue::Date(hi),
+                ) => {
+                    opts = opts
+                        .temporal_limits(crate::coordinates::time::TemporalWindow::Date(lo, hi))?;
+                }
+                (
+                    crate::coordinates::AxisValue::Instant(lo),
+                    crate::coordinates::AxisValue::Instant(hi),
+                ) => {
+                    opts = opts.temporal_limits(
+                        crate::coordinates::time::TemporalWindow::Instant(lo, hi),
+                    )?;
+                }
+                (
+                    crate::coordinates::AxisValue::Duration(lo),
+                    crate::coordinates::AxisValue::Duration(hi),
+                ) => {
+                    opts = opts.temporal_limits(
+                        crate::coordinates::time::TemporalWindow::Duration(lo, hi),
+                    )?;
+                }
+                (lo, hi) => {
+                    return Err(invalid(format!(
+                        "axis window endpoints must have matching types; got {} and {}",
+                        lo.type_name(),
+                        hi.type_name()
+                    )));
+                }
+            }
+        } else {
+            return Err(invalid("window must be [min, max] or \"auto\""));
+        }
     }
     if let Some(sc) = t.get("scale") {
-        opts.scale = AxisScale::from_recipe_item(sc)?;
+        opts = opts.scale(AxisScale::from_recipe_item(sc)?);
     }
     if let Some(r) = t.get("reversed") {
-        opts.reversed = bool::decode(r, None)?;
+        opts = opts.reversed(bool::decode(r, None)?);
     }
     if let Some(br) = t.get("breaks") {
         let mut vec = Vec::new();
@@ -3956,16 +4245,97 @@ fn decode_axis_options_portable(item: &Item) -> Result<AxisOptions> {
             let (lo, hi) = pair_f64_decode(b, "break")?;
             vec.push(crate::coordinates::AxisInterval::open(lo, hi)?);
         }
-        opts.breaks = vec;
+        opts = opts.breaks(vec)?;
+    }
+    if let Some(et) = t.get("exact_ticks") {
+        if et.as_bool() == Some(false) {
+            opts = opts.clear_ticks();
+        } else {
+            let arr = et
+                .as_array()
+                .ok_or_else(|| invalid("exact_ticks must be an array or false"))?;
+            let mut decoded = Vec::with_capacity(arr.len());
+            for entry in arr {
+                let it = Item::Value(entry.clone());
+                let row = table(&it, &["position", "label"])?;
+                let pos = super::decode_axis_value(
+                    row.get("position")
+                        .ok_or_else(|| invalid("exact tick missing position"))?,
+                )?;
+                let lbl: String = field(row, "label", None)?;
+                decoded.push((pos, lbl));
+            }
+            if decoded
+                .iter()
+                .all(|(p, _)| matches!(p, crate::coordinates::AxisValue::Numeric(_)))
+            {
+                let num_ticks = decoded
+                    .into_iter()
+                    .map(|(p, l)| {
+                        crate::coordinates::AxisTick::new(p.as_numeric().expect("numeric"), l)
+                    })
+                    .collect();
+                opts = opts.ticks(num_ticks);
+            } else {
+                let first_disc = std::mem::discriminant(&decoded[0].0);
+                if decoded
+                    .iter()
+                    .any(|(p, _)| std::mem::discriminant(p) != first_disc)
+                {
+                    return Err(invalid(
+                        "exact_ticks cannot mix numeric and different temporal value kinds",
+                    ));
+                }
+                let temp_ticks = decoded
+                    .into_iter()
+                    .map(
+                        |(position, label)| crate::coordinates::time::TemporalExactTick {
+                            position,
+                            label,
+                        },
+                    )
+                    .collect();
+                opts = opts.temporal_ticks(temp_ticks);
+            }
+        }
+    }
+    if let Some(gen) = t.get("generation") {
+        opts = opts.generation(crate::coordinates::TickGeneration::from_recipe_value(gen)?);
+    }
+    if let Some(tg) = t.get("time_generation") {
+        if tg.as_bool() == Some(false) {
+            opts.time_generation = None;
+            opts.patch.time_generation_clear = true;
+        } else {
+            opts = opts.time_generation(crate::coordinates::TimeTicks::from_recipe_value(tg)?);
+        }
     }
     if let Some(fmt) = t.get("format") {
-        opts.format = Some(Arc::new(NumericFormat::from_recipe_value(fmt)?));
+        if fmt.as_bool() == Some(false) {
+            opts = opts.format(None);
+        } else {
+            opts = opts.format(Some(NumericFormat::from_recipe_value(fmt)?));
+        }
+    }
+    if let Some(mt) = t.get("minor_ticks") {
+        opts = opts.minor_ticks(crate::coordinates::MinorTicks::from_recipe_item(mt)?);
+    }
+    if let Some(mf) = t.get("minor_format") {
+        if mf.as_bool() == Some(false) {
+            opts = opts.minor_format(None);
+        } else {
+            opts = opts.minor_format(Some(NumericFormat::from_recipe_value(mf)?));
+        }
     }
     if let Some(v) = t.get("visible") {
-        opts.visible = bool::decode(v, None)?;
+        opts = opts.visible(bool::decode(v, None)?);
     }
     if let Some(u) = t.get("result_unit") {
-        opts.result_unit = Some(String::decode(u, None)?);
+        if u.as_bool() == Some(false) {
+            opts = opts.clear_result_unit();
+        } else {
+            opts = opts.result_unit(String::decode(u, None)?);
+        }
     }
     Ok(opts)
 }
@@ -4105,6 +4475,12 @@ pub(crate) fn capture_plot_v04(
             );
             gt.insert("u_count", g.u_count.encode());
             gt.insert("v_count", g.v_count.encode());
+            if let Some(c) = g.color {
+                gt.insert("color", c.encode());
+            }
+            if let Some(w) = g.width {
+                gt.insert("width", f64::from(w).encode());
+            }
             if !g.visible {
                 gt.insert("visible", Value::from(false));
             }
@@ -4126,6 +4502,12 @@ pub(crate) fn capture_plot_v04(
             }
             if let Some(ext) = fa.extent {
                 ft.insert("extent", pair_f64_encode(ext));
+            }
+            if fa.tick_side < 0 {
+                ft.insert("tick_side", Value::from("negative"));
+            }
+            if fa.label_side < 0 {
+                ft.insert("label_side", Value::from("negative"));
             }
             ft.insert("options", encode_axis_options_portable(&fa.options)?);
             arr.push(Value::from(ft));
@@ -4281,6 +4663,8 @@ pub(crate) fn read_plot_v04(
                             "frame",
                             "u_count",
                             "v_count",
+                            "color",
+                            "width",
                             "visible",
                         ],
                     )?;
@@ -4292,8 +4676,9 @@ pub(crate) fn read_plot_v04(
                     if let Some(n) = gt.get("name") {
                         grid.name = Some(String::decode(n, None)?);
                     }
-                    if let Some(f) = gt.get("frame").and_then(Item::as_str) {
-                        grid.frame = match f {
+                    if let Some(f_item) = gt.get("frame") {
+                        let f = String::decode(f_item, None)?;
+                        grid.frame = match f.as_str() {
                             "panel" => CoordinateFrame::Panel,
                             "domain" => CoordinateFrame::Domain,
                             other => return Err(invalid(format!("unknown grid frame {other:?}"))),
@@ -4304,6 +4689,14 @@ pub(crate) fn read_plot_v04(
                     }
                     if let Some(v) = gt.get("v_count") {
                         grid.v_count = usize::decode(v, None)?;
+                    }
+                    if let Some(c) = gt.get("color") {
+                        grid.color = Some(Color::decode(c, None)?);
+                    }
+                    if let Some(w) = gt.get("width") {
+                        #[expect(clippy::cast_possible_truncation, reason = "CSS px grid width")]
+                        let wf = num(w, "width")? as f32;
+                        grid = grid.width(wf)?;
                     }
                     if let Some(vis) = gt.get("visible") {
                         grid.visible = bool::decode(vis, None)?;
@@ -4319,7 +4712,19 @@ pub(crate) fn read_plot_v04(
         .map(|it| {
             array_items(it)?
                 .map(|row| {
-                    let ft = table(row, &["fixed", "at", "name", "grid", "extent", "options"])?;
+                    let ft = table(
+                        row,
+                        &[
+                            "fixed",
+                            "at",
+                            "name",
+                            "grid",
+                            "extent",
+                            "tick_side",
+                            "label_side",
+                            "options",
+                        ],
+                    )?;
                     let fixed: AxisRef = field(ft, "fixed", None)?;
                     let at = num(
                         ft.get("at")
@@ -4334,7 +4739,22 @@ pub(crate) fn read_plot_v04(
                         fa.grid = Some(String::decode(g, None)?);
                     }
                     if let Some(ext) = ft.get("extent") {
-                        fa.extent = Some(pair_f64_decode(ext, "extent")?);
+                        let (lo, hi) = pair_f64_decode(ext, "extent")?;
+                        fa = fa.extent(lo, hi)?;
+                    }
+                    if let Some(ts) = ft.get("tick_side") {
+                        fa.tick_side = match String::decode(ts, None)?.as_str() {
+                            "positive" => 1,
+                            "negative" => -1,
+                            other => return Err(invalid(format!("unknown tick_side {other:?}"))),
+                        };
+                    }
+                    if let Some(ls) = ft.get("label_side") {
+                        fa.label_side = match String::decode(ls, None)?.as_str() {
+                            "positive" => 1,
+                            "negative" => -1,
+                            other => return Err(invalid(format!("unknown label_side {other:?}"))),
+                        };
                     }
                     if let Some(o) = ft.get("options") {
                         fa.options = decode_axis_options_portable(o)?;
@@ -4418,11 +4838,44 @@ pub(crate) fn read_plot_v04(
             for (sr, fmt) in scale_color_formats {
                 p.scale_color_formats.insert(sr, fmt);
             }
+            {
+                let mut seen_grids = std::collections::HashSet::new();
+                for g in &coordinate_grids {
+                    if let Some(name) = &g.name {
+                        if !seen_grids.insert(name.as_str()) {
+                            return Err(invalid(format!(
+                                "duplicate coordinate grid name {name:?}"
+                            )));
+                        }
+                    }
+                }
+                let mut seen_float = std::collections::HashSet::new();
+                for fa in &floating_axes {
+                    if let Some(name) = &fa.name {
+                        if !seen_float.insert(name.as_str()) {
+                            return Err(invalid(format!("duplicate floating axis name {name:?}")));
+                        }
+                    }
+                    if let Some(grid_name) = &fa.grid {
+                        if !coordinate_grids
+                            .iter()
+                            .any(|g| g.name.as_deref() == Some(grid_name.as_str()))
+                        {
+                            return Err(invalid(format!(
+                                "floating axis references unknown coordinate grid {grid_name:?}"
+                            )));
+                        }
+                    }
+                }
+            }
             p.coordinate_grids = coordinate_grids;
             p.floating_axes = floating_axes;
-            p.local_axis_overrides = local_axis_overrides;
             p.scale_groups = scale_groups;
         }
+        for (target, axis, opts) in &local_axis_overrides {
+            crate::builder::validate_axis_in_entry(desc, target, axis, opts)?;
+        }
+        desc.payload_mut().local_axis_overrides = local_axis_overrides;
         crate::scales::resolve::refresh_plot_scale_groups(desc)?;
         apply_element_overrides(desc, overrides)?;
         Ok(())

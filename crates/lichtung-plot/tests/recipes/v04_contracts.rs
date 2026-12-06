@@ -208,3 +208,585 @@ scale = { kind = "log", base = 10.0, linear_width = 1.0 }
         "full share of Area and Radius must fail"
     );
 }
+
+#[test]
+fn domain_frame_hole_clip_isoline_split_mesh_boundary_and_grid_order() {
+    use lichtung_plot::coordinates::{CoordinateFrame, CoordinateGrid, Coordinates, Domain2D};
+    let dom = Domain2D::polygon(
+        vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+        vec![vec![[3.0, 3.0], [7.0, 3.0], [7.0, 7.0], [3.0, 7.0]]],
+    )
+    .expect("polygon with hole");
+    // Hole boundary stays in closed domain; strictly interior point is excluded.
+    assert!(dom.contains([3.0, 5.0]));
+    assert!(!dom.contains([5.0, 5.0]));
+
+    let coords = Coordinates::affine([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], Some(dom.clone()))
+        .expect("affine")
+        .frame(CoordinateFrame::Domain);
+    assert!(coords.forward([5.0, 5.0]).is_err());
+
+    let overlay_dom =
+        Domain2D::polygon(vec![[1.0, 1.0], [9.0, 1.0], [5.0, 9.0]], Vec::new()).expect("tri");
+    let overlay_grid = CoordinateGrid::new(
+        Coordinates::affine([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], Some(overlay_dom))
+            .expect("ov affine"),
+    )
+    .name("tri")
+    .frame(CoordinateFrame::Domain)
+    .color(Color::rgb(20, 120, 40))
+    .width(1.25)
+    .expect("width");
+
+    let plot = Plot::scatter(
+        NumericValues::new("x", [1.0, 2.0, 8.0, 9.0]),
+        NumericValues::new("y", [1.0, 8.0, 2.0, 9.0]),
+    )
+    .coordinates(coords)
+    .coordinate_grid(overlay_grid)
+    .expect("grid")
+    .size(500, 400);
+    let svg = String::from_utf8(
+        plot.encode(Format::svg().preserve_text(true))
+            .expect("svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(
+        svg.contains("fill-rule=\"evenodd\""),
+        "expected non-rectangular evenodd domain clipPath in SVG"
+    );
+    // Overlay grid roundtrips color & width in recipe.
+    let toml = recipe_toml(&plot.get_recipe().expect("recipe"));
+    assert!(toml.contains("width = 1.25"), "grid width missing:\n{toml}");
+    let rebuilt_b = Bindings::new()
+        .bind("x", NumericValues::new("x", [1.0, 2.0, 8.0, 9.0]))
+        .expect("bx")
+        .bind("y", NumericValues::new("y", [1.0, 8.0, 2.0, 9.0]))
+        .expect("by");
+    let rebuilt = read_toml(&toml)
+        .expect("read")
+        .build_with(&rebuilt_b)
+        .expect("rebuild");
+    assert!(matches!(rebuilt, RecipeFigure::Scatter(_)));
+
+    // L-shaped triangulated mesh keeps real 6-vertex boundary loop (not 4-vertex bbox).
+    let l_mesh = Coordinates::triangulated(
+        vec![0.0, 2.0, 2.0, 1.0, 1.0, 0.0],
+        vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0],
+        vec![[0, 1, 2], [0, 2, 3], [0, 3, 4], [0, 4, 5]],
+        vec![0.0, 2.0, 2.0, 1.0, 1.0, 0.0],
+        vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0],
+    )
+    .expect("L-mesh");
+    let l_dom = l_mesh.domain().expect("domain");
+    assert!(
+        !l_dom.contains([1.75, 1.75]),
+        "L-mesh concave cutout must be excluded"
+    );
+    assert!(l_dom.contains([0.5, 1.5]), "L-mesh arm must be included");
+
+    // Multi-branch Domain2D roundtrips cleanly in recipe.
+    let branches = Domain2D::branches(vec![
+        Domain2D::rect((0.0, 1.0), (0.0, 1.0)).expect("b0"),
+        Domain2D::rect((2.0, 3.0), (0.0, 1.0)).expect("b1"),
+    ])
+    .expect("branches");
+    let b_coords = Coordinates::affine([[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], Some(branches))
+        .expect("b_coords");
+    let bp = Plot::scatter(
+        NumericValues::new("x", [0.5, 2.5]),
+        NumericValues::new("y", [0.5, 0.5]),
+    )
+    .coordinates(b_coords);
+    let b_toml = recipe_toml(&bp.get_recipe().expect("b recipe"));
+    assert!(
+        b_toml.contains("kind = \"branches\""),
+        "missing branches:\n{b_toml}"
+    );
+    let bb = Bindings::new()
+        .bind("x", NumericValues::new("x", [0.5, 2.5]))
+        .expect("bx")
+        .bind("y", NumericValues::new("y", [0.5, 0.5]))
+        .expect("by");
+    assert!(read_toml(&b_toml).and_then(|r| r.build_with(&bb)).is_ok());
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end integration test covering secondary, floating, breaks, roles, and axis_in"
+)]
+fn secondary_converted_validation_hidden_offset_roles_breaks_and_floating_options() {
+    use lichtung_plot::coordinates::{
+        AxisInterval, AxisOptions, AxisRef, AxisSide, AxisTick, FloatingAxis, MinorTicks,
+        SecondaryAxis, TickGeneration, UnitTransform,
+    };
+    use lichtung_plot::formatting::{NumericOperand, NumericRole};
+    use lichtung_plot::NumericFormat;
+    use std::sync::{Arc, Mutex};
+
+    // Reciprocal pole at 0 inside [-1, 1] must fail on render (even if axis is hidden!).
+    let hidden_pole = Plot::line(
+        NumericValues::new("x", [-1.0, 1.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .secondary_axis(
+        SecondaryAxis::converted(
+            AxisSide::Top,
+            UnitTransform::reciprocal(1.0).expect("recip"),
+        )
+        .expect("sec")
+        .visible(false),
+    )
+    .expect("attach");
+    assert!(
+        hidden_pole.encode(Format::svg()).is_err(),
+        "reciprocal pole at 0 must fail even when secondary axis is hidden"
+    );
+
+    // Non-monotonic custom UnitTransform (x^2 on [-1, 1]) must fail.
+    let non_mono = Plot::line(
+        NumericValues::new("x", [-1.0, 1.0]),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .secondary_axis(
+        SecondaryAxis::converted(
+            AxisSide::Top,
+            UnitTransform::function(|x| Ok(x * x), |y| Ok(y.sqrt())),
+        )
+        .expect("sec"),
+    )
+    .expect("attach");
+    assert!(
+        non_mono.encode(Format::svg()).is_err(),
+        "non-monotonic x^2 converted transform must fail"
+    );
+
+    // Hidden first right axis must NOT shift second visible right axis out of slot 0.
+    let with_hidden = Plot::line(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 10.0]),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .limits(0.0, 10.0)
+            .expect("lim")
+            .visible(false),
+    )
+    .expect("s0")
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .limits(0.0, 20.0)
+            .expect("lim")
+            .label("VisibleRight"),
+    )
+    .expect("s1")
+    .size(520, 360)
+    .encode(Format::svg())
+    .expect("svg hidden");
+    let only_visible = Plot::line(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 10.0]),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .limits(0.0, 20.0)
+            .expect("lim")
+            .label("VisibleRight"),
+    )
+    .expect("s0")
+    .size(520, 360)
+    .encode(Format::svg())
+    .expect("svg only");
+    assert_eq!(
+        with_hidden, only_visible,
+        "hidden secondary axis must not shift visible secondary axis position"
+    );
+
+    // Exact NumericRole, distinct AxisRef identity, Log10 PowerOfTen operands, and Independent breaks.
+    let seen: Arc<Mutex<Vec<(NumericRole, String, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_cb = Arc::clone(&seen);
+    let spy = NumericFormat::default().set_function(move |ctx| {
+        let role = ctx.role();
+        let mut labels = Vec::new();
+        for v in ctx.values() {
+            let is_pow10 = matches!(v.operand(), NumericOperand::PowerOfTen { .. });
+            let id = format!("{:?}", v.identity());
+            seen_cb.lock().expect("lock").push((role, id, is_pow10));
+            labels.push(format!("{:?}:{}", role, labels.len()));
+        }
+        Ok(lichtung_plot::formatting::NumericLabels::new(labels))
+    });
+    let sec_log = SecondaryAxis::independent(AxisSide::Right)
+        .limits(1.0, 1000.0)
+        .expect("lim")
+        .scale(AxisScale::Log10)
+        .expect("log10")
+        .format(Some(spy.clone()))
+        .minor_ticks(
+            MinorTicks::log_subdivisions()
+                .show_labels(true)
+                .format(Some(spy.clone())),
+        );
+    let flt = FloatingAxis::at(AxisRef::Y, 5.0)
+        .expect("flt")
+        .name("mid")
+        .generation(TickGeneration::exact_count(
+            3,
+            lichtung_plot::coordinates::TickSpace::Data,
+        ))
+        .format(Some(spy.clone()))
+        .minor_ticks(
+            MinorTicks::subdivisions(2)
+                .expect("sub")
+                .show_labels(true)
+                .format(Some(spy)),
+        )
+        .tick_side_positive(false)
+        .label_side_positive(false);
+    let p_roles = Plot::line(
+        NumericValues::new("x", [0.0, 10.0]),
+        NumericValues::new("y", [0.0, 10.0]),
+    )
+    .secondary_axis(sec_log)
+    .expect("sec")
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Left)
+            .limits(0.0, 100.0)
+            .expect("l")
+            .breaks([AxisInterval::open(30.0, 70.0).expect("br")])
+            .expect("breaks")
+            .ticks(vec![
+                AxisTick::new(0.0, "LOW"),
+                AxisTick::new(100.0, "HIGH"),
+            ]),
+    )
+    .expect("sec2")
+    .floating_axis(flt)
+    .expect("flt")
+    .size(640, 420);
+    let _ = p_roles.encode(Format::svg()).expect("render roles");
+    let log = seen.lock().expect("lock");
+    assert!(log
+        .iter()
+        .any(|(r, id, p10)| *r == NumericRole::SecondaryAxis && id.contains("Right") && *p10));
+    assert!(log
+        .iter()
+        .any(|(r, id, _)| *r == NumericRole::SecondaryMinorAxis && id.contains("Right")));
+    assert!(log
+        .iter()
+        .any(|(r, id, _)| *r == NumericRole::FloatingAxis && id.contains("mid")));
+    assert!(log
+        .iter()
+        .any(|(r, id, _)| *r == NumericRole::FloatingMinorAxis && id.contains("mid")));
+
+    // SecondaryAxis exact_ticks survive recipe roundtrip, and AxisOptions portable cross-variant fails.
+    let p_exact = Plot::line(
+        NumericValues::new("x", [0.0, 1.0]),
+        NumericValues::new("y", [0.0, 1.0]),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .limits(0.0, 10.0)
+            .expect("lim")
+            .ticks(vec![AxisTick::new(2.0, "TWO"), AxisTick::new(8.0, "EIGHT")]),
+    )
+    .expect("sec")
+    .axis_in(
+        lichtung_plot::elements::ViewTarget::each(),
+        AxisRef::X,
+        AxisOptions::new()
+            .limits(0.2, 0.8)
+            .expect("w")
+            .ticks(vec![AxisTick::new(0.2, "S"), AxisTick::new(0.8, "E")])
+            .reversed(true),
+    )
+    .expect("axis_in");
+    let ex_toml = recipe_toml(&p_exact.get_recipe().expect("rec"));
+    assert!(
+        ex_toml.contains("TWO") && ex_toml.contains("EIGHT"),
+        "sec exact_ticks missing:\n{ex_toml}"
+    );
+    assert!(
+        ex_toml.contains("reversed = true"),
+        "axis_in reversed missing:\n{ex_toml}"
+    );
+    let ex_b = Bindings::new()
+        .bind("x", NumericValues::new("x", [0.0, 1.0]))
+        .expect("bx")
+        .bind("y", NumericValues::new("y", [0.0, 1.0]))
+        .expect("by");
+    let RecipeFigure::Line(rebuilt_line) = read_toml(&ex_toml)
+        .expect("read")
+        .build_with(&ex_b)
+        .expect("build")
+    else {
+        panic!("expected Line");
+    };
+    let s_svg = String::from_utf8(
+        rebuilt_line
+            .encode(Format::svg().preserve_text(true))
+            .expect("svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(
+        s_svg.contains("TWO")
+            && s_svg.contains("EIGHT")
+            && s_svg.contains(">S<")
+            && s_svg.contains(">E<")
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end integration test covering overlay inheritance, bare-side ambiguity, temporal axis_in, logit FreeY, and projected guides"
+)]
+fn overlay_inherits_full_axis_options_checks_bare_side_ambiguity_and_axis_in_temporal() {
+    use lichtung_plot::coordinates::{
+        AxisOptions, AxisRef, AxisSide, AxisTick, AxisValue, SecondaryAxis,
+    };
+    use lichtung_plot::data::{Date, DateValues};
+    use lichtung_plot::elements::{Overlay, ViewTarget};
+    use lichtung_plot::layout::FacetSpec;
+    use lichtung_plot::CategoryValues;
+
+    let temp = Plot::line(
+        NumericValues::new("h", [0.0, 1.0, 2.0]),
+        NumericValues::new("temp", [20.0, 23.0, 21.0]),
+    )
+    .y_limits(15.0, 25.0);
+    let rain = Plot::line(
+        NumericValues::new("h", [0.0, 1.0, 2.0]),
+        NumericValues::new("rain", [0.0, 12.0, 5.0]),
+    )
+    .y_limits(0.0, 20.0)
+    .y_reversed(true)
+    .y_label("Rain (mm)")
+    .y_ticks(vec![AxisTick::new(0.0, "DRY"), AxisTick::new(20.0, "WET")]);
+    let combined = temp
+        .overlay_with(rain, Overlay::default().y_axis(AxisSide::Right))
+        .expect("overlay");
+    let right0 = combined
+        .get_secondary_axis(&AxisRef::secondary(AxisSide::Right, 0))
+        .expect("auto-created right axis");
+    assert_eq!(right0.get_options().window, Some((0.0, 20.0)));
+    assert!(right0.get_options().reversed);
+    assert_eq!(
+        right0
+            .get_options()
+            .label
+            .as_ref()
+            .map(lichtung_plot::Text::as_str),
+        Some("Rain (mm)")
+    );
+    assert_eq!(
+        right0.get_options().exact_ticks.as_ref().map(Vec::len),
+        Some(2)
+    );
+
+    // Second right axis makes bare AxisSide::Right ambiguous!
+    let two_right = combined
+        .secondary_axis(SecondaryAxis::independent(AxisSide::Right))
+        .expect("second right");
+    let extra = Plot::line(
+        NumericValues::new("h", [0.0, 1.0]),
+        NumericValues::new("z", [1.0, 2.0]),
+    );
+    assert!(
+        two_right
+            .clone()
+            .overlay_with(extra.clone(), Overlay::default().y_axis(AxisSide::Right))
+            .is_err(),
+        "bare AxisSide::Right must error when 2 right secondary axes exist"
+    );
+    assert!(
+        two_right
+            .overlay_with(
+                extra,
+                Overlay::default().y_axis(AxisRef::secondary(AxisSide::Right, 1)),
+            )
+            .is_ok(),
+        "explicit AxisRef::secondary(Right, 1) must succeed"
+    );
+
+    // get_secondary_axis_in resolves facet-targeted axis_in overrides.
+    let faceted = Plot::scatter(
+        NumericValues::new("x", [0.0, 1.0, 0.0, 1.0]),
+        NumericValues::new("y", [1.0, 2.0, 3.0, 4.0]),
+    )
+    .facet(
+        FacetSpec::wrap(
+            CategoryValues::new("site", ["A", "A", "B", "B"]).expect("cat"),
+            2,
+        )
+        .expect("wrap"),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .limits(0.0, 10.0)
+            .expect("lim"),
+    )
+    .expect("sec")
+    .axis_in(
+        ViewTarget::facet("B"),
+        AxisRef::secondary(AxisSide::Right, 0),
+        AxisOptions::new().limits(0.0, 50.0).expect("limB"),
+    )
+    .expect("axis_in B");
+    let in_b = faceted
+        .get_secondary_axis_in(
+            &PanelPath::root().facet("B"),
+            &AxisRef::secondary(AxisSide::Right, 0),
+        )
+        .expect("get B");
+    assert_eq!(in_b.get_options().window, Some((0.0, 50.0)));
+    let in_a = faceted
+        .get_secondary_axis_in(
+            &PanelPath::root().facet("A"),
+            &AxisRef::secondary(AxisSide::Right, 0),
+        )
+        .expect("get A");
+    assert_eq!(in_a.get_options().window, Some((0.0, 10.0)));
+
+    // Temporal axis_in rejects numeric window & accepts Date window + roundtrips cleanly.
+    let d0 = Date::new(2025, 1, 1).expect("d0");
+    let d1 = Date::new(2025, 1, 10).expect("d1");
+    let d2 = Date::new(2025, 1, 20).expect("d2");
+    let dates = DateValues::new("day", [d0, d1, d2]).expect("dates");
+    let tp = Plot::line(dates, NumericValues::new("y", [1.0, 2.0, 3.0]));
+    assert!(
+        tp.clone()
+            .axis_in(
+                ViewTarget::each(),
+                AxisRef::X,
+                AxisOptions::new().limits(0.0, 10.0).expect("num"),
+            )
+            .is_err(),
+        "numeric axis_in window on Date axis must fail"
+    );
+    let tp_ok = tp
+        .axis_in(
+            ViewTarget::each(),
+            AxisRef::X,
+            AxisOptions::new()
+                .axis_limits(AxisValue::Date(d0), AxisValue::Date(d1))
+                .expect("date win")
+                .axis_ticks(vec![
+                    AxisTick::new(AxisValue::Date(d0), "JAN1"),
+                    AxisTick::new(AxisValue::Date(d1), "JAN10"),
+                ])
+                .expect("date ticks"),
+        )
+        .expect("date axis_in");
+    let t_svg = String::from_utf8(
+        tp_ok
+            .encode(Format::svg().preserve_text(true))
+            .expect("svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(t_svg.contains("JAN1") && t_svg.contains("JAN10"));
+    let t_toml = recipe_toml(&tp_ok.get_recipe().expect("t recipe"));
+    let t_b = Bindings::new()
+        .bind("x", DateValues::new("day", [d0, d1, d2]).expect("dates"))
+        .expect("bd")
+        .bind("y", NumericValues::new("y", [1.0, 2.0, 3.0]))
+        .expect("by");
+    let RecipeFigure::Line(tp_rebuilt) = read_toml(&t_toml)
+        .expect("read")
+        .build_with(&t_b)
+        .expect("build")
+    else {
+        panic!("expected Line");
+    };
+    let t_svg2 = String::from_utf8(
+        tp_rebuilt
+            .encode(Format::svg().preserve_text(true))
+            .expect("svg")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(t_svg2.contains("JAN1") && t_svg2.contains("JAN10"));
+
+    // Raw f64 guide rejected on temporal x-axis.
+    let bad_guide = Plot::line(
+        DateValues::new("day", [d0, d1]).expect("d"),
+        NumericValues::new("y", [1.0, 2.0]),
+    )
+    .guide(lichtung_plot::elements::GuideSpec::vertical(1.0));
+    assert!(bad_guide.encode(Format::svg()).is_err());
+
+    // Independent secondary axis with Logit scale auto-pads strictly inside (0, 1),
+    // and FreeY facets scope independent secondary bounds per facet cell.
+    let prob_overlay = Plot::scatter(
+        NumericValues::new("x", [10.0, 20.0, 10.0, 20.0]),
+        NumericValues::new("p", [0.1, 0.2, 0.8, 0.9]),
+    );
+    let free_sec = Plot::scatter(
+        NumericValues::new("x", [10.0, 20.0, 10.0, 20.0]),
+        NumericValues::new("y", [10.0, 20.0, 10.0, 20.0]),
+    )
+    .facet(
+        FacetSpec::wrap(
+            CategoryValues::new("site", ["A", "A", "B", "B"]).expect("cat"),
+            2,
+        )
+        .expect("wrap")
+        .scales(lichtung_plot::layout::FacetScales::FreeY),
+    )
+    .secondary_axis(
+        SecondaryAxis::independent(AxisSide::Right)
+            .scale(lichtung_plot::coordinates::AxisScale::logit())
+            .expect("logit scale"),
+    )
+    .expect("logit sec")
+    .overlay_with(
+        prob_overlay,
+        Overlay::split(CategoryValues::new("site", ["A", "A", "B", "B"]).expect("split"))
+            .y_axis(AxisRef::secondary(AxisSide::Right, 0)),
+    )
+    .expect("overlay logit");
+    let free_svg = String::from_utf8(
+        free_sec
+            .encode(Format::svg().preserve_text(true))
+            .expect("logit free_y secondary must render without domain error")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(
+        free_svg.contains("0.1") && free_svg.contains("0.8"),
+        "expected facet-scoped logit ticks in:\n{free_svg}"
+    );
+    assert!(
+        !free_svg.contains(">0.5<"),
+        "FreeY facets should scope [0.1,0.2] and [0.8,0.9] independently without spanning 0.5"
+    );
+
+    // LineSpace::Projected guide renders under custom curvilinear coordinates.
+    let curved_guide = Plot::scatter(
+        NumericValues::new("u", [-1.0, 0.0, 1.0]),
+        NumericValues::new("v", [0.0, 0.5, 1.0]),
+    )
+    .coordinates(
+        lichtung_plot::coordinates::Coordinates::curvilinear_forward_only(
+            lichtung_plot::coordinates::Domain2D::rect((-1.0, 1.0), (0.0, 1.0)).expect("rect"),
+            |[u, v]| Ok([u, v + u * u]),
+        )
+        .expect("coords"),
+    )
+    .guide(
+        lichtung_plot::elements::GuideSpec::segment(-0.5, 0.5, 0.5, 0.5)
+            .space(lichtung_plot::elements::LineSpace::Projected),
+    );
+    let cg_svg = String::from_utf8(
+        curved_guide
+            .encode(Format::svg())
+            .expect("projected guide under custom coordinates must render")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(cg_svg.contains("<svg"));
+}

@@ -697,8 +697,13 @@ class Plot(_Handle):
         self._owner.secondary_axis(axis)
         return self
 
-    def get_secondary_axis(self, axis: AxisRef) -> SecondaryAxis | None:
-        return self._owner.get_secondary_axis(axis)
+    def get_secondary_axis(
+        self,
+        axis: AxisRef,
+        *,
+        panel: PanelPath | None = None,
+    ) -> SecondaryAxis | None:
+        return self._owner.get_secondary_axis(axis, panel)
 
     def secondary_tick_format(self: _P, axis: AxisRef, format: NumericFormat | None) -> _P:
         self._owner.numeric_format(format, target="secondary_tick", owner=axis)
@@ -741,8 +746,33 @@ class Plot(_Handle):
         label: str | None = None,
         format: NumericFormat | None = None,
         visible: bool = True,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
+        reversed: bool | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        ticks: Sequence[tuple[float, str]] | None = None,
+        generation: TickGeneration | None = None,
+        minor_ticks: MinorTicks | None = None,
+        tick_side: Literal["positive", "negative"] | None = None,
+        label_side: Literal["positive", "negative"] | None = None,
     ) -> _P:
-        self._owner.floating_axis(fixed, at, name, grid, extent, label, format, visible)
+        self._owner.floating_axis(
+            fixed,
+            at,
+            name,
+            grid,
+            extent,
+            label,
+            format,
+            visible,
+            scale=scale,
+            reversed=reversed,
+            breaks=breaks,
+            ticks=ticks,
+            generation=generation,
+            minor_ticks=minor_ticks,
+            tick_side=tick_side,
+            label_side=label_side,
+        )
         return self
 
     def floating_tick_format(self: _P, name: str | AxisRef, format: NumericFormat | None) -> _P:
@@ -1104,14 +1134,31 @@ class Plot(_Handle):
         *,
         facet: object | None = None,
         target: Literal["all"] | PanelPath | Sequence[PanelPath] | None = None,
-        window: tuple[float, float] | Literal["auto"] | None = None,
-        scale: AxisScale | None = None,
+        window: tuple[object, object] | Literal["auto"] | None = None,
+        scale: AxisScale | Literal["linear", "log10", "logit"] | None = None,
         reversed: bool | None = None,
+        major: TickGeneration | TimeTicks | Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        ticks: Sequence[tuple[object, str]] | Literal["auto"] | None = None,
+        minor: MinorTicks | None = None,
+        minor_ticks: MinorTicks | None = None,
+        breaks: Sequence[AxisInterval | tuple[float, float]] | None = None,
+        format: NumericFormat | None | object = _UNSET,
+        minor_format: NumericFormat | None | object = _UNSET,
         title: TextInput | None = None,
         visible: bool | None = None,
-        result_unit: str | None = None,
+        result_unit: str | None | object = _UNSET,
     ) -> _H:
-        """Apply local axis overrides to selected facet panel(s)."""
+        """Apply local axis overrides to selected panel(s)."""
+        clear_format = format is None
+        fmt_val = None if (format is _UNSET or format is None) else cast(NumericFormat, format)
+        clear_minor_format = minor_format is None
+        mfmt_val = (
+            None
+            if (minor_format is _UNSET or minor_format is None)
+            else cast(NumericFormat, minor_format)
+        )
+        clear_result_unit = result_unit is None
+        ru_val = None if (result_unit is _UNSET or result_unit is None) else cast(str, result_unit)
         self._owner.axis_in(
             axis,
             facet=facet,
@@ -1119,9 +1166,19 @@ class Plot(_Handle):
             window=window,
             scale=scale,
             reversed=reversed,
+            major=major,
+            ticks=ticks,
+            minor=minor,
+            minor_ticks=minor_ticks,
+            breaks=breaks,
+            format=fmt_val,
+            clear_format=clear_format,
+            minor_format=mfmt_val,
+            clear_minor_format=clear_minor_format,
             title=title,
             visible=visible,
-            result_unit=result_unit,
+            result_unit=ru_val,
+            clear_result_unit=clear_result_unit,
         )
         return self
 

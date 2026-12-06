@@ -1157,9 +1157,26 @@ fn plan_plot_attempt(
             }
             _ => [None; 2],
         });
+    let configured_axes = match &selected.domains {
+        crate::orchestrator::assignment::AxisDomainAssignments::Pair(pair)
+        | crate::orchestrator::assignment::AxisDomainAssignments::Marginal {
+            central: pair, ..
+        } => [
+            pair[0].provenance == crate::layout::RangeProvenance::Configured,
+            pair[1].provenance == crate::layout::RangeProvenance::Configured,
+        ],
+        crate::orchestrator::assignment::AxisDomainAssignments::Matrix { .. } => [false, false],
+    };
     let mut mark_requests = [None; 2];
     let mut count = 0;
     for expansion in mark_expansions.into_iter().flatten() {
+        let axis_configured = match expansion.axis {
+            ClearanceAxis::X => configured_axes[0],
+            ClearanceAxis::Y => configured_axes[1],
+        };
+        if axis_configured {
+            continue;
+        }
         mark_requests[count] = expansion.submit(round, address, address)?;
         count += 1;
         match expansion.axis {

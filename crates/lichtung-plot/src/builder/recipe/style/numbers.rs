@@ -36,6 +36,7 @@ fn numeric_axis(source: &PlotDescription, index: usize) -> bool {
         && source
             .automatic_axis_category_values(source.kind(), index == 0)
             .is_none()
+        && source.temporal_axis_kind(index == 0).is_none()
 }
 
 pub(super) fn capture(source: &PlotDescription, fields: &mut InlineTable) -> Result<()> {

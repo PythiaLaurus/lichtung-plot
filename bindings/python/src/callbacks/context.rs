@@ -80,7 +80,7 @@ pub(super) enum OwnedOperand {
 
 pub(super) struct OwnedIdentity {
     kind: &'static str,
-    axis: Option<&'static str>,
+    axis: Option<String>,
     source_index: Option<usize>,
     row: Option<String>,
     column: Option<String>,
@@ -113,12 +113,16 @@ pub(super) enum OwnedReply {
     Locale(core::formatting::NumericLocale),
 }
 
-fn axis(value: &core::coordinates::AxisRef) -> core::Result<&'static str> {
-    Ok(match value {
-        core::coordinates::AxisRef::X => "x",
-        core::coordinates::AxisRef::Y => "y",
-        _ => return Err(unsupported_view("coordinate axis")),
-    })
+fn axis(value: &core::coordinates::AxisRef) -> String {
+    match value {
+        core::coordinates::AxisRef::X => "x".to_owned(),
+        core::coordinates::AxisRef::Y => "y".to_owned(),
+        core::coordinates::AxisRef::Secondary { side, index } => {
+            format!("{}:{index}", side.as_str())
+        }
+        core::coordinates::AxisRef::Floating(name) => format!("floating:{name}"),
+        _ => "unknown".to_owned(),
+    }
 }
 
 fn plot_kind(value: core::plots::PlotKind) -> core::Result<&'static str> {
@@ -222,7 +226,7 @@ fn identity(value: &core::formatting::NumericIdentity<'_>) -> core::Result<Owned
             source_index,
         } => {
             owned.kind = "tick";
-            owned.axis = Some(axis(coordinate)?);
+            owned.axis = Some(axis(coordinate));
             owned.source_index = Some(*source_index);
         }
         core::formatting::NumericIdentity::GuideTick { source_index } => {
@@ -303,6 +307,14 @@ pub(super) fn read_set(
             core::formatting::NumericRole::PointAlphaLabels => "point_alpha_labels",
             core::formatting::NumericRole::LineAlphaLabels => "line_alpha_labels",
             core::formatting::NumericRole::FillAlphaLabels => "fill_alpha_labels",
+            core::formatting::NumericRole::XMinorAxis => "x_minor_axis",
+            core::formatting::NumericRole::YMinorAxis => "y_minor_axis",
+            core::formatting::NumericRole::SecondaryAxis => "secondary_axis",
+            core::formatting::NumericRole::SecondaryMinorAxis => "secondary_minor_axis",
+            core::formatting::NumericRole::FloatingAxis => "floating_axis",
+            core::formatting::NumericRole::FloatingMinorAxis => "floating_minor_axis",
+            core::formatting::NumericRole::PointSizeLabels => "point_size_labels",
+            core::formatting::NumericRole::LineWidthLabels => "line_width_labels",
             _ => return Err(unsupported_view("numeric role")),
         })),
         Request::SetPurpose => Ok(OwnedReply::Name(match context.purpose() {
@@ -343,7 +355,7 @@ pub(super) fn read_tick(
     request: Request,
 ) -> core::Result<OwnedReply> {
     match request {
-        Request::TickAxis => Ok(OwnedReply::Name(axis(&context.axis())?)),
+        Request::TickAxis => Ok(OwnedReply::Text(axis(&context.axis()))),
         Request::TickSpan => Ok(OwnedReply::Number(context.span())),
         Request::Owner(OwnerSource::Tick) => Ok(OwnedReply::Owner(owner(&context.owner())?)),
         Request::Domain(DomainSource::Tick) => {
@@ -523,8 +535,8 @@ impl PyTickContext {
 #[pymethods]
 impl PyTickContext {
     #[getter]
-    fn axis(&self, py: Python<'_>) -> PyResult<&'static str> {
-        Ok(reply!(self.key, py, Request::TickAxis, Name))
+    fn axis(&self, py: Python<'_>) -> PyResult<String> {
+        Ok(reply!(self.key, py, Request::TickAxis, Text))
     }
 
     #[getter]
@@ -751,7 +763,7 @@ impl PyNumericIdentity {
     }
 
     #[getter]
-    fn axis(&self, py: Python<'_>) -> PyResult<Option<&'static str>> {
+    fn axis(&self, py: Python<'_>) -> PyResult<Option<String>> {
         Ok(self.snapshot(py)?.axis)
     }
 

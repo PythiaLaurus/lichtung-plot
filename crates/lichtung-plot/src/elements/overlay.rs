@@ -158,6 +158,8 @@ pub struct Overlay {
     pub(crate) source_view: Option<FacetCell>,
     pub(crate) x_axis: Option<AxisRef>,
     pub(crate) y_axis: Option<AxisRef>,
+    pub(crate) x_axis_bare_side: bool,
+    pub(crate) y_axis_bare_side: bool,
     pub(crate) order: Option<LayerOrder>,
     pub(crate) domain: DomainUse,
     pub(crate) key: LayerKey,
@@ -205,14 +207,24 @@ impl Overlay {
     }
 
     /// Assign the horizontal axis (e.g. `AxisRef::X`, `AxisSide::Top`, or `AxisRef::secondary(...)`).
-    pub fn x_axis(mut self, axis: impl Into<AxisRef>) -> Self {
-        self.x_axis = Some(axis.into());
+    ///
+    /// Passing a bare [`AxisSide`] succeeds only when zero or one secondary axis exists on that
+    /// side; when multiple secondary axes share a side, pass an explicit `AxisRef::secondary(side, index)`.
+    pub fn x_axis(mut self, axis: impl OverlayAxisTarget) -> Self {
+        let (ax, bare) = axis.into_overlay_axis_target();
+        self.x_axis = Some(ax);
+        self.x_axis_bare_side = bare;
         self
     }
 
     /// Assign the vertical axis (e.g. `AxisRef::Y`, `AxisSide::Right`, or `AxisRef::secondary(...)`).
-    pub fn y_axis(mut self, axis: impl Into<AxisRef>) -> Self {
-        self.y_axis = Some(axis.into());
+    ///
+    /// Passing a bare [`AxisSide`] succeeds only when zero or one secondary axis exists on that
+    /// side; when multiple secondary axes share a side, pass an explicit `AxisRef::secondary(side, index)`.
+    pub fn y_axis(mut self, axis: impl OverlayAxisTarget) -> Self {
+        let (ax, bare) = axis.into_overlay_axis_target();
+        self.y_axis = Some(ax);
+        self.y_axis_bare_side = bare;
         self
     }
 
@@ -264,6 +276,32 @@ impl Overlay {
             }
         }
         Ok(())
+    }
+}
+
+/// Axis selection accepted by [`Overlay::x_axis`] and [`Overlay::y_axis`], distinguishing
+/// bare [`AxisSide`] selection (ambiguous when multiple secondary axes exist on that side)
+/// from explicit [`AxisRef::secondary`].
+pub trait OverlayAxisTarget {
+    /// Convert into `(AxisRef, is_bare_side)`.
+    fn into_overlay_axis_target(self) -> (AxisRef, bool);
+}
+
+impl OverlayAxisTarget for AxisRef {
+    fn into_overlay_axis_target(self) -> (AxisRef, bool) {
+        (self, false)
+    }
+}
+
+impl OverlayAxisTarget for AxisSide {
+    fn into_overlay_axis_target(self) -> (AxisRef, bool) {
+        (
+            AxisRef::Secondary {
+                side: self,
+                index: 0,
+            },
+            true,
+        )
     }
 }
 
@@ -441,8 +479,9 @@ pub(crate) fn validate_split_against_host(
 pub(crate) fn plan_secondary_axis_for_overlay(
     existing: &[SecondaryAxis],
     axis: Option<&AxisRef>,
+    bare_side: bool,
     horizontal: bool,
-    inherited_label: Option<&str>,
+    inherited_options: Option<&crate::coordinates::AxisOptions>,
 ) -> Result<Option<SecondaryAxis>> {
     let Some(ax) = axis else {
         return Ok(None);
@@ -477,6 +516,16 @@ pub(crate) fn plan_secondary_axis_for_overlay(
             }
             let matching: Vec<&SecondaryAxis> =
                 existing.iter().filter(|s| s.side() == *side).collect();
+            if bare_side && matching.len() > 1 {
+                return Err(Error::Data(
+                    format!(
+                        "ambiguous bare axis side {side:?}: {} secondary axes exist on {side:?} (indices 0..{}); specify AxisRef::secondary({side:?}, index) explicitly",
+                        matching.len(),
+                        matching.len()
+                    )
+                    .into(),
+                ));
+            }
             if let Some(found) = matching.get(*index) {
                 match found.kind() {
                     SecondaryAxisKind::Independent => Ok(None),
@@ -489,8 +538,8 @@ pub(crate) fn plan_secondary_axis_for_overlay(
                 }
             } else if *index == matching.len() {
                 let mut created = SecondaryAxis::independent(*side);
-                if let Some(lbl) = inherited_label {
-                    created = created.label(Text::new(lbl));
+                if let Some(opts) = inherited_options {
+                    created = created.options(opts.clone())?;
                 }
                 Ok(Some(created))
             } else {
@@ -833,19 +882,43 @@ fn filter_axis_values(values: &AxisValues, mask: Option<&[bool]>) -> Result<Axis
 }
 
 /// Compute combined automatic numeric bounds `(min, max)` contributed by all
-/// visible added layers targeting a specific independent secondary axis `(side, index)`.
+/// visible added layers targeting a specific independent secondary axis `(side, index)`,
+/// scoped to `facet_cell` / `panel_path` when computing per-panel bounds on a faceted plot.
 pub(crate) fn independent_secondary_auto_bounds(
     source: &PlotDescription,
     side: AxisSide,
     index: usize,
     horizontal: bool,
+    facet_cell: Option<&FacetCell>,
+    panel_path: Option<&PanelPath>,
 ) -> Option<(f64, f64)> {
     let target = AxisRef::Secondary { side, index };
     let mut acc: Option<(f64, f64)> = None;
+    let default_path = PanelPath::root();
+    let effective_path = panel_path.unwrap_or(&default_path);
+    // Respect host FacetScales: when the axis is Fixed across facets, pool all facet panels;
+    // when Free (or explicit per-panel query with free axis), scope to the current facet cell.
+    let filter_by_facet = facet_cell.is_some()
+        && source.facet_spec().is_some_and(|spec| {
+            use crate::spec::FacetScales;
+            match spec.scale_policy() {
+                FacetScales::Fixed => false,
+                FacetScales::Free => true,
+                FacetScales::FreeX => horizontal,
+                FacetScales::FreeY => !horizontal,
+            }
+        });
     for entry in source.added_layers_spec() {
         let layer = &entry.layer;
         if !layer.visible {
             continue;
+        }
+        if filter_by_facet {
+            if let Some(ft) = &layer.facet_target {
+                if !ft.matches_panel(facet_cell, effective_path) {
+                    continue;
+                }
+            }
         }
         let assigned = if horizontal {
             layer.x_axis.as_ref()
@@ -863,27 +936,33 @@ pub(crate) fn independent_secondary_auto_bounds(
         if !use_axis {
             continue;
         }
-        layer.axis_numeric_bounds(horizontal, &mut acc);
+        let row_mask = if filter_by_facet {
+            facet_cell.and_then(|cell| layer_split_mask(layer, cell))
+        } else {
+            None
+        };
+        layer.axis_numeric_bounds_masked(horizontal, row_mask.as_deref(), &mut acc);
     }
-    let is_log = source
+    let scale = source
         .secondary_axes_spec()
         .iter()
         .filter(|s| s.side() == side)
         .nth(index)
-        .is_some_and(|s| {
-            matches!(
-                s.get_options().scale,
-                crate::coordinates::AxisScale::Log10 | crate::coordinates::AxisScale::Log { .. }
-            )
+        .map_or(crate::coordinates::AxisScale::Linear, |s| {
+            s.get_options().scale.clone()
         });
     acc.map(|(lo, hi)| {
-        if is_log && lo > 0.0 && hi > 0.0 {
-            if (hi - lo).abs() <= 0.0 {
-                (lo / 1.5, hi * 1.5)
-            } else {
-                let ratio = (hi / lo).powf(0.05);
-                (lo / ratio, hi * ratio)
-            }
+        if scale.is_nonlinear() {
+            scale
+                .auto_range((lo, hi), "secondary axis")
+                .unwrap_or_else(|_| {
+                    if (hi - lo).abs() <= 0.0 {
+                        (lo - 0.5, hi + 0.5)
+                    } else {
+                        let pad = (hi - lo) * 0.05;
+                        (lo - pad, hi + pad)
+                    }
+                })
         } else if (hi - lo).abs() <= 0.0 {
             (lo - 0.5, hi + 0.5)
         } else {
@@ -891,4 +970,32 @@ pub(crate) fn independent_secondary_auto_bounds(
             (lo - pad, hi + pad)
         }
     })
+}
+
+fn layer_split_mask(layer: &AuthoredLayer, cell: &FacetCell) -> Option<Vec<bool>> {
+    match (&layer.split, &layer.split_col) {
+        (Some(row_col), Some(col_col)) => {
+            let (rk, ck) = cell.get_grid()?;
+            let rkv = row_col.key_values();
+            let ckv = col_col.key_values();
+            Some(
+                (0..rkv.len().min(ckv.len()))
+                    .map(|i| {
+                        rkv.key_at(i).is_some_and(|r| r == *rk)
+                            && ckv.key_at(i).is_some_and(|c| c == *ck)
+                    })
+                    .collect(),
+            )
+        }
+        (Some(single), None) => {
+            let k = cell.get_single()?;
+            let kv = single.key_values();
+            Some(
+                (0..kv.len())
+                    .map(|i| kv.key_at(i).is_some_and(|v| v == *k))
+                    .collect(),
+            )
+        }
+        _ => None,
+    }
 }

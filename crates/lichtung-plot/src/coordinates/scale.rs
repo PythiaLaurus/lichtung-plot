@@ -486,25 +486,45 @@ impl AxisScale {
             ));
         }
         if matches!(self, Self::Function(_)) && lo < hi {
-            let mid = 0.5 * (lo + hi);
-            let fmid = self.forward(mid)?;
-            if !(flo < fmid && fmid < fhi) {
-                return Err(Error::Data(
-                    format!("{axis}: custom scale is not strictly increasing at midpoint {mid}")
-                        .into(),
-                ));
-            }
-            for &(raw, mapped) in &[(lo, flo), (mid, fmid), (hi, fhi)] {
-                let back = self.inverse(mapped)?;
-                let tol = 1e-4 * raw.abs().max(1.0);
-                if (back - raw).abs() > tol {
+            let mut prev_x = lo;
+            let mut prev_y = flo;
+            for k in 1..=8_u8 {
+                let x = if k == 8 {
+                    hi
+                } else {
+                    lo + (f64::from(k) / 8.0) * (hi - lo)
+                };
+                let y = if k == 8 { fhi } else { self.forward(x)? };
+                if prev_y >= y || !y.is_finite() {
                     return Err(Error::Data(
                         format!(
-                            "{axis}: custom scale inverse({mapped}) returned {back}, inconsistent with {raw}"
+                            "{axis}: custom scale is not strictly increasing between {prev_x} ({prev_y}) and {x} ({y})"
                         )
                         .into(),
                     ));
                 }
+                let back = self.inverse(y)?;
+                let tol = 1e-4 * x.abs().max(1.0);
+                if (back - x).abs() > tol {
+                    return Err(Error::Data(
+                        format!(
+                            "{axis}: custom scale inverse({y}) returned {back}, inconsistent with {x}"
+                        )
+                        .into(),
+                    ));
+                }
+                prev_x = x;
+                prev_y = y;
+            }
+            let back_lo = self.inverse(flo)?;
+            let tol_lo = 1e-4 * lo.abs().max(1.0);
+            if (back_lo - lo).abs() > tol_lo {
+                return Err(Error::Data(
+                    format!(
+                        "{axis}: custom scale inverse({flo}) returned {back_lo}, inconsistent with {lo}"
+                    )
+                    .into(),
+                ));
             }
         }
         Ok((flo, fhi))
@@ -680,7 +700,7 @@ impl AxisScale {
                     "required": ["kind", "base"],
                     "properties": {
                         "kind": { "const": "log" },
-                        "base": { "type": "number", "exclusiveMinimum": 0.0 }
+                        "base": { "type": "number", "exclusiveMinimum": 1.0 }
                     }
                 },
                 {
@@ -691,7 +711,7 @@ impl AxisScale {
                         "kind": { "const": "symlog" },
                         "linthresh": { "type": "number", "exclusiveMinimum": 0.0 },
                         "linscale": { "type": "number", "exclusiveMinimum": 0.0 },
-                        "base": { "type": "number", "exclusiveMinimum": 0.0 }
+                        "base": { "type": "number", "exclusiveMinimum": 1.0 }
                     }
                 },
                 {
@@ -1406,10 +1426,29 @@ impl MinorTicks {
         let table = item
             .as_table_like()
             .ok_or_else(|| Error::Data("minor_ticks must be a table".into()))?;
-        let kind = table
+        let kind_item = table
             .get("kind")
-            .and_then(toml_edit::Item::as_str)
-            .unwrap_or("automatic");
+            .ok_or_else(|| Error::Data("minor_ticks requires string `kind`".into()))?;
+        let kind = kind_item
+            .as_str()
+            .ok_or_else(|| Error::Data("minor_ticks `kind` must be a string".into()))?;
+        let allowed: &[&str] = match kind {
+            "none" | "automatic" | "log_subdivisions" => &["kind", "show_labels"],
+            "subdivisions" => &["kind", "count", "show_labels"],
+            "positions" => &["kind", "positions", "show_labels"],
+            other => {
+                return Err(Error::Data(
+                    format!("unknown minor_ticks kind {other:?}").into(),
+                ));
+            }
+        };
+        for (k, _) in table.iter() {
+            if !allowed.contains(&k) {
+                return Err(Error::Data(
+                    format!("unknown field {k:?} for minor_ticks kind {kind:?}").into(),
+                ));
+            }
+        }
         let mut out = match kind {
             "none" => Self::none(),
             "automatic" => Self::automatic(),
@@ -1445,13 +1484,12 @@ impl MinorTicks {
                 }
                 Self::positions(vals)?
             }
-            other => {
-                return Err(Error::Data(
-                    format!("unknown minor_ticks kind {other:?}").into(),
-                ));
-            }
+            _ => unreachable!("checked above"),
         };
-        if let Some(show) = table.get("show_labels").and_then(toml_edit::Item::as_bool) {
+        if let Some(show_item) = table.get("show_labels") {
+            let show = show_item
+                .as_bool()
+                .ok_or_else(|| Error::Data("minor_ticks `show_labels` must be a boolean".into()))?;
             out.show_labels = show;
         }
         Ok(out)

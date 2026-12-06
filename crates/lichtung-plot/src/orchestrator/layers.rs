@@ -46,13 +46,27 @@ impl PlotDescription {
         }
         let x_scale = self.x_axis_spec().scale.clone();
         let y_scale = self.y_axis_spec().scale.clone();
-        let nonlinear = x_scale.is_nonlinear() || y_scale.is_nonlinear();
+        let nonlinear = x_scale.is_nonlinear()
+            || y_scale.is_nonlinear()
+            || !self.coordinates_spec().is_cartesian();
         for (index, guide) in self.guides().iter().enumerate() {
             if let Some(key) = guide.get_facet() {
                 if let Some(spec) = self.facet_spec() {
+                    let cell = if let crate::data::RawKey::Tuple(parts) = key {
+                        if parts.len() == 2
+                            && spec.row_values().is_some()
+                            && spec.column_values().is_some()
+                        {
+                            crate::layout::FacetCell::grid(parts[0].clone(), parts[1].clone())
+                        } else {
+                            crate::layout::FacetCell::single(key.clone())
+                        }
+                    } else {
+                        crate::layout::FacetCell::single(key.clone())
+                    };
                     crate::elements::overlay::validate_facet_cell_exists(
                         spec,
-                        &crate::layout::FacetCell::single(key.clone()),
+                        &cell,
                         &format!("guide {index}"),
                     )?;
                 } else {
@@ -95,13 +109,15 @@ impl PlotDescription {
                             format!("guide {index}: infinite line anchor must be finite").into(),
                         ));
                     }
-                    if matches!(definition, InfiniteLineSpec::Slope(_))
-                        && space.is_none()
+                    if matches!(
+                        definition,
+                        InfiniteLineSpec::Slope(_) | InfiniteLineSpec::Direction(_)
+                    ) && space.is_none()
                         && nonlinear
                     {
                         return Err(Error::Data(
                             format!(
-                                "guide {index}: bare slope on a nonlinear axis is ambiguous; specify space='data' or space='projected'"
+                                "guide {index}: bare slope/direction on a nonlinear coordinate system is ambiguous; specify space='data' or space='projected'"
                             )
                             .into(),
                         ));
@@ -150,6 +166,7 @@ impl PlotDescription {
 #[derive(Debug)]
 pub(crate) struct GuideSnapshot {
     clip: crate::layout::PixelRect,
+    domain_clip_d: Option<String>,
     bands: Vec<([Point2D; 4], FillStyle)>,
     polylines: Vec<(Vec<Point2D>, LineStyle)>,
 }
@@ -190,6 +207,7 @@ impl GuideSnapshot {
         theme: &crate::Theme,
         geometry: &mut crate::render::geometry::GeometrySnapshot,
         facet: Option<&FacetCell>,
+        root_height: f64,
     ) -> Result<Self, Error> {
         let projection = &result.layout.projection;
         if chart.explicit_x_ticks().is_some() {
@@ -230,8 +248,13 @@ impl GuideSnapshot {
         for (points, style) in &polylines {
             geometry.line(points, style, Some(canonical_clip))?;
         }
+        let domain_clip_d = crate::orchestrator::coordinates_extras::host_domain_clip_svg_d(
+            projection,
+            root_height,
+        );
         Ok(Self {
             clip,
+            domain_clip_d,
             bands,
             polylines,
         })
@@ -242,11 +265,24 @@ impl GuideSnapshot {
             return Ok(());
         }
         with_clip(backend, self.clip, |backend| {
-            for (quad, style) in &self.bands {
-                backend.draw_polygon(quad, style)?;
+            if let Some(svg_d) = &self.domain_clip_d {
+                backend.begin_path_clip(svg_d, crate::style::FillRule::EvenOdd)?;
             }
-            for (points, style) in &self.polylines {
-                backend.draw_line(points, style)?;
+            let drawn: Result<(), Error> = (|| {
+                for (quad, style) in &self.bands {
+                    backend.draw_polygon(quad, style)?;
+                }
+                for (points, style) in &self.polylines {
+                    backend.draw_line(points, style)?;
+                }
+                Ok(())
+            })();
+            if self.domain_clip_d.is_some() {
+                let end = backend.end_clip();
+                drawn?;
+                end?;
+            } else {
+                drawn?;
             }
             Ok(())
         })
@@ -444,36 +480,6 @@ fn resolved_band_style(guide: &GuideSpec, theme: &crate::Theme) -> FillStyle {
     FillStyle::new(fill, stroke, stroke_width)
 }
 
-fn subdivide_data_segment(
-    p0: (f64, f64),
-    p1: (f64, f64),
-    projection: &Projection,
-    depth: u8,
-    out: &mut Vec<Point2D>,
-) {
-    let q0 = projection.project(p0.0, p0.1);
-    let q1 = projection.project(p1.0, p1.1);
-    if depth >= 9 {
-        if q1.0.is_finite() && q1.1.is_finite() {
-            out.push(Point2D::new(q1.0, q1.1));
-        }
-        return;
-    }
-    let mid = (0.5 * (p0.0 + p1.0), 0.5 * (p0.1 + p1.1));
-    let qm = projection.project(mid.0, mid.1);
-    if !qm.0.is_finite() || !qm.1.is_finite() {
-        return;
-    }
-    let lin_m = (0.5 * (q0.0 + q1.0), 0.5 * (q0.1 + q1.1));
-    let err = (qm.0 - lin_m.0).hypot(qm.1 - lin_m.1);
-    if err <= 0.2 {
-        out.push(Point2D::new(q1.0, q1.1));
-    } else {
-        subdivide_data_segment(p0, mid, projection, depth + 1, out);
-        subdivide_data_segment(mid, p1, projection, depth + 1, out);
-    }
-}
-
 fn emit_data_segment(
     seg: Segment,
     projection: &Projection,
@@ -484,23 +490,36 @@ fn emit_data_segment(
     for piece in
         split_segment_by_breaks(seg[0], seg[1], projection.x_breaks(), projection.y_breaks())
     {
-        let start = projection.project(piece[0].0, piece[0].1);
-        let end = projection.project(piece[1].0, piece[1].1);
-        if !start.0.is_finite() || !start.1.is_finite() || !end.0.is_finite() || !end.1.is_finite()
-        {
-            continue;
-        }
-        if same_coordinate(start.0, end.0) && same_coordinate(start.1, end.1) {
-            continue;
-        }
         if nonlinear {
-            let mut pts = Vec::with_capacity(17);
-            pts.push(Point2D::new(start.0, start.1));
-            subdivide_data_segment(piece[0], piece[1], projection, 0, &mut pts);
-            if pts.len() >= 2 {
-                polylines.push((pts, style.clone()));
+            let (x0, y0) = piece[0];
+            let (x1, y1) = piece[1];
+            let chunks = crate::orchestrator::coordinates_extras::sample_curve_split(
+                0.0,
+                1.0,
+                |t| {
+                    let (px, py) = projection.project(x0 + t * (x1 - x0), y0 + t * (y1 - y0));
+                    (px.is_finite() && py.is_finite()).then_some(Point2D::new(px, py))
+                },
+                0.2,
+            );
+            for pts in chunks {
+                if pts.len() >= 2 {
+                    polylines.push((pts, style.clone()));
+                }
             }
         } else {
+            let start = projection.project(piece[0].0, piece[0].1);
+            let end = projection.project(piece[1].0, piece[1].1);
+            if !start.0.is_finite()
+                || !start.1.is_finite()
+                || !end.0.is_finite()
+                || !end.1.is_finite()
+            {
+                continue;
+            }
+            if same_coordinate(start.0, end.0) && same_coordinate(start.1, end.1) {
+                continue;
+            }
             polylines.push((
                 vec![Point2D::new(start.0, start.1), Point2D::new(end.0, end.1)],
                 style.clone(),
@@ -719,14 +738,51 @@ fn project_guide(
                     emit_data_segment(clipped, projection, &style, nonlinear_any, polylines);
                 }
                 LineSpace::Projected => {
-                    let x_scaled_range = (x_scale.forward(x_range.0)?, x_scale.forward(x_range.1)?);
-                    let y_scaled_range = (y_scale.forward(y_range.0)?, y_scale.forward(y_range.1)?);
                     let ax = if forest_prelogged {
                         forest_x_transform(chart, anchor.0, index)?
                     } else {
                         x_scale.forward(forest_x_transform(chart, anchor.0, index)?)?
                     };
                     let ay = y_scale.forward(anchor.1)?;
+                    if let (Some(coords), Some((prx, pry))) = (
+                        projection.coordinates(),
+                        projection.coord_projected_ranges(),
+                    ) {
+                        let [pax, pay] = coords.forward([ax, ay])?;
+                        let plane_def = match definition {
+                            InfiniteLineSpec::Through(other) => {
+                                let bx = if forest_prelogged {
+                                    forest_x_transform(chart, other.0, index)?
+                                } else {
+                                    x_scale.forward(forest_x_transform(chart, other.0, index)?)?
+                                };
+                                let by = y_scale.forward(other.1)?;
+                                let [pbx, pby] = coords.forward([bx, by])?;
+                                InfiniteLineSpec::Through((pbx, pby))
+                            }
+                            InfiniteLineSpec::Slope(m) => InfiniteLineSpec::Slope(m),
+                            InfiniteLineSpec::Direction(d) => InfiniteLineSpec::Direction(d),
+                        };
+                        let Some(clipped_p) =
+                            clip_infinite_line((pax, pay), plane_def, [prx, pry])?
+                        else {
+                            return Ok(());
+                        };
+                        if let (Some(p0), Some(p1)) = (
+                            projection.project_plane_point(clipped_p[0].0, clipped_p[0].1),
+                            projection.project_plane_point(clipped_p[1].0, clipped_p[1].1),
+                        ) {
+                            if !(same_coordinate(p0.0, p1.0) && same_coordinate(p0.1, p1.1)) {
+                                polylines.push((
+                                    vec![Point2D::new(p0.0, p0.1), Point2D::new(p1.0, p1.1)],
+                                    style.clone(),
+                                ));
+                            }
+                        }
+                        return Ok(());
+                    }
+                    let x_scaled_range = (x_scale.forward(x_range.0)?, x_scale.forward(x_range.1)?);
+                    let y_scaled_range = (y_scale.forward(y_range.0)?, y_scale.forward(y_range.1)?);
                     let proj_def = match definition {
                         InfiniteLineSpec::Through(other) => {
                             let bx = if forest_prelogged {
@@ -946,7 +1002,7 @@ fn same_coordinate(left: f64, right: f64) -> bool {
 }
 
 fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> (bool, bool) {
-    match kind {
+    let (base_x, base_y) = match kind {
         PlotKind::Scatter
         | PlotKind::Histogram
         | PlotKind::Density
@@ -978,7 +1034,11 @@ fn numeric_axes(chart: &PlotDescription, kind: PlotKind) -> (bool, bool) {
         | PlotKind::Violin
         | PlotKind::Raincloud => (false, true),
         PlotKind::Heatmap | PlotKind::Matrix => (false, false),
-    }
+    };
+    (
+        base_x && chart.temporal_axis_kind(true).is_none(),
+        base_y && chart.temporal_axis_kind(false).is_none(),
+    )
 }
 
 #[cfg(test)]

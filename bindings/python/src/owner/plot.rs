@@ -1527,7 +1527,28 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (axis, *, facet=None, target=None, window=None, scale=None, reversed=None, title=None, visible=None, result_unit=None))]
+    #[pyo3(signature = (
+        axis,
+        *,
+        facet=None,
+        target=None,
+        window=None,
+        scale=None,
+        reversed=None,
+        major=None,
+        ticks=None,
+        minor=None,
+        minor_ticks=None,
+        breaks=None,
+        format=None,
+        clear_format=false,
+        minor_format=None,
+        clear_minor_format=false,
+        title=None,
+        visible=None,
+        result_unit=None,
+        clear_result_unit=false,
+    ))]
     #[expect(
         clippy::too_many_arguments,
         reason = "DF16 public Plot.axis_in local axis override keywords"
@@ -1540,20 +1561,55 @@ owner_api! {
         window: Option<&Bound<'_, PyAny>>,
         scale: Option<&Bound<'_, PyAny>>,
         reversed: Option<bool>,
+        major: Option<&Bound<'_, PyAny>>,
+        ticks: Option<&Bound<'_, PyAny>>,
+        minor: Option<&Bound<'_, PyAny>>,
+        minor_ticks: Option<&Bound<'_, PyAny>>,
+        breaks: Option<&Bound<'_, PyAny>>,
+        format: Option<&Bound<'_, PyAny>>,
+        clear_format: bool,
+        minor_format: Option<&Bound<'_, PyAny>>,
+        clear_minor_format: bool,
         title: Option<&Bound<'_, PyAny>>,
         visible: Option<bool>,
         result_unit: Option<String>,
+        clear_result_unit: bool,
     ) -> PyResult<()> {
         let axis_ref = values::object_model::extract_overlay_axis_ref(axis)?;
+        let bare_side = axis
+            .extract::<&str>()
+            .ok()
+            .and_then(|s| core::coordinates::AxisSide::parse(s).ok());
+        if let Some(side) = bare_side {
+            let native = native_snapshot(slf.try_borrow()?.native.as_ref())?;
+            let count = all_families!(call_configs, native.as_ref(), config =>
+                config.native.secondary_axes().iter().filter(|s| s.1.side() == side).count());
+            if count > 1 {
+                return Err(PyValueError::new_err(format!(
+                    "ambiguous bare axis side {side:?} in axis_in: {count} secondary axes exist; specify AxisRef.secondary({:?}, index)",
+                    side.as_str()
+                )));
+            }
+        }
         let view_target = values::object_model::extract_view_target(facet, target)?
             .unwrap_or_else(core::elements::ViewTarget::each);
         let (edit, scale_roots) = values::object_model::extract_axis_in_options(
             window,
             scale,
             reversed,
+            major,
+            ticks,
+            minor,
+            minor_ticks,
+            breaks,
+            format,
+            clear_format,
+            minor_format,
+            clear_minor_format,
             title,
             visible,
             result_unit,
+            clear_result_unit,
         )?;
         Self::update_callback(slf, CallbackSlot::AppendExtra, scale_roots, |native| {
             macro_rules! edit_axis {
@@ -2600,15 +2656,31 @@ owner_api! {
         })
     }
 
+    #[pyo3(signature = (axis, panel=None))]
     fn get_secondary_axis(
         &self,
         py: Python<'_>,
         axis: &Bound<'_, PyAny>,
+        panel: Option<&crate::values::data::access::PyPanelPath>,
     ) -> PyResult<Option<crate::values::numeric::coords::PySecondaryAxis>> {
         let axis_ref = crate::values::numeric::coords::extract_axis_ref(axis)?;
         let native = native_snapshot(self.native.as_ref())?;
-        let found = all_families!(call_configs, native.as_ref(), config =>
-            config.native.get_secondary_axis(&axis_ref).cloned());
+        let found = if let Some(p) = panel {
+            let exists = all_families!(call_configs, native.as_ref(), config =>
+                config.native.get_secondary_axis(&axis_ref).is_some());
+            if exists {
+                Some(
+                    all_families!(call_configs, native.as_ref(), config =>
+                        config.native.get_secondary_axis_in(&p.native, &axis_ref))
+                    .map_err(crate::native_error)?,
+                )
+            } else {
+                None
+            }
+        } else {
+            all_families!(call_configs, native.as_ref(), config =>
+                config.native.get_secondary_axis(&axis_ref).cloned())
+        };
         found
             .map(|sec| {
                 Ok(crate::values::numeric::coords::PySecondaryAxis::from_parts(
@@ -2675,6 +2747,24 @@ owner_api! {
     }
 
     #[allow(clippy::too_many_arguments, reason = "floating axis parameters")]
+    #[pyo3(signature = (
+        fixed,
+        at,
+        name=None,
+        grid=None,
+        extent=None,
+        label=None,
+        format=None,
+        visible=true,
+        scale=None,
+        reversed=None,
+        breaks=None,
+        ticks=None,
+        generation=None,
+        minor_ticks=None,
+        tick_side=None,
+        label_side=None,
+    ))]
     fn floating_axis(
         slf: &Bound<'_, Self>,
         fixed: &str,
@@ -2685,6 +2775,14 @@ owner_api! {
         label: Option<String>,
         format: Option<&PyNumericFormat>,
         visible: bool,
+        scale: Option<&Bound<'_, PyAny>>,
+        reversed: Option<bool>,
+        breaks: Option<&Bound<'_, PyAny>>,
+        ticks: Option<&Bound<'_, PyAny>>,
+        generation: Option<&crate::values::numeric::PyTickGeneration>,
+        minor_ticks: Option<&crate::values::numeric::scale::PyMinorTicks>,
+        tick_side: Option<&str>,
+        label_side: Option<&str>,
     ) -> PyResult<()> {
         let (axis, roots) = crate::values::numeric::coords::build_floating_axis(
             slf.py(),
@@ -2696,6 +2794,14 @@ owner_api! {
             label,
             format,
             visible,
+            scale,
+            reversed,
+            breaks,
+            ticks,
+            generation,
+            minor_ticks,
+            tick_side,
+            label_side,
         )?;
         Self::update_callback(slf, CallbackSlot::AppendExtra, roots, |native| {
             Ok(all_families!(map_configs, native, config => {

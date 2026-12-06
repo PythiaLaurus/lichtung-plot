@@ -27,7 +27,7 @@ pub use model::{
     ElementSelection, ElementSide, GeometryKind, LayerAnchor, LayerOrder, MemberKey,
     MemberKeyValue, MemberKind,
 };
-pub use overlay::{DomainUse, LayerKey, Overlay, ViewTarget};
+pub use overlay::{DomainUse, LayerKey, Overlay, OverlayAxisTarget, ViewTarget};
 pub use path::{
     AngleUnit, ArcEnd, ArcSegment, CurveShape, Geometry2D, MultiPolygon, Path2D, PathCommand,
     Polygon,

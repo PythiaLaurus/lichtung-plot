@@ -7,7 +7,7 @@ use pyo3::types::{PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
 
 use super::scale::extract_axis_scale;
-use super::{cleared, PyAxisInterval, PyMinorTicks, PyNumericFormat};
+use super::{cleared, PyMinorTicks, PyNumericFormat, PyTickGeneration};
 use crate::callbacks::{self, CallbackRoots};
 use crate::native_error;
 use crate::values::PyColor;
@@ -320,16 +320,55 @@ impl PySecondaryAxis {
         Ok(Self::from_parts(native.minor_ticks(mnative), roots))
     }
 
-    fn breaks(&self, py: Python<'_>, breaks: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot(py)?;
-        let items = callbacks::sequence_with_messages::<Py<PyAxisInterval>>(
-            breaks,
-            "axis breaks must not be str",
-            "axis breaks must be an indexable sequence of AxisInterval",
-        )?;
-        let list: Vec<_> = items.iter().map(|i| i.get().native).collect();
+    fn breaks(slf: &Bound<'_, Self>, breaks: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let py = slf.py();
+        let (native, roots) = slf.try_borrow()?.snapshot(py)?;
+        let list = crate::values::object_model::extract_breaks_seq(breaks)?;
         let updated = native.breaks(list).map_err(native_error)?;
         Ok(Self::from_parts(updated, roots))
+    }
+
+    fn ticks(slf: &Bound<'_, Self>, ticks: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let py = slf.py();
+        let (native, roots) = slf.try_borrow()?.snapshot(py)?;
+        let raw = crate::input::ticks(ticks)?;
+        let mut out = Vec::with_capacity(raw.len());
+        for t in raw {
+            let pos = t.position.as_numeric().ok_or_else(|| {
+                PyTypeError::new_err("secondary axis exact ticks must have numeric positions")
+            })?;
+            out.push(core::coordinates::AxisTick::new(pos, t.label));
+        }
+        Ok(Self::from_parts(native.ticks(out), roots))
+    }
+
+    fn generation(&self, py: Python<'_>, generation: &PyTickGeneration) -> PyResult<Self> {
+        let (native, mut roots) = self.snapshot(py)?;
+        let (gnative, groots) = generation.snapshot(py)?;
+        roots.extend(groots);
+        Ok(Self::from_parts(native.generation(gnative), roots))
+    }
+
+    #[getter]
+    fn label(&self, py: Python<'_>) -> PyResult<Option<String>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native
+            .get_options()
+            .label
+            .as_ref()
+            .map(|t| t.as_str().to_owned()))
+    }
+
+    #[getter]
+    fn window(&self, py: Python<'_>) -> PyResult<Option<(f64, f64)>> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_options().window)
+    }
+
+    #[getter]
+    fn is_reversed(&self, py: Python<'_>) -> PyResult<bool> {
+        let (native, _) = self.snapshot(py)?;
+        Ok(native.get_options().reversed)
     }
 
     #[getter]
@@ -836,6 +875,14 @@ pub(crate) fn build_floating_axis(
     label: Option<String>,
     format: Option<&PyNumericFormat>,
     visible: bool,
+    scale: Option<&Bound<'_, PyAny>>,
+    reversed: Option<bool>,
+    breaks: Option<&Bound<'_, PyAny>>,
+    ticks: Option<&Bound<'_, PyAny>>,
+    generation: Option<&PyTickGeneration>,
+    minor_ticks: Option<&PyMinorTicks>,
+    tick_side: Option<&str>,
+    label_side: Option<&str>,
 ) -> PyResult<(core::coordinates::FloatingAxis, CallbackRoots)> {
     let axis_ref = match fixed {
         "x" => core::coordinates::AxisRef::X,
@@ -865,7 +912,62 @@ pub(crate) fn build_floating_axis(
     if let Some(fmt) = format {
         let (fnative, froots) = fmt.snapshot(py)?;
         axis = axis.format(Some(fnative));
-        roots = froots;
+        roots.extend(froots);
+    }
+    if let Some(sc) = scale {
+        let (snative, sroots) = super::scale::extract_axis_scale(py, sc)?;
+        axis = axis.scale(snative).map_err(native_error)?;
+        roots.extend(sroots);
+    }
+    if let Some(rev) = reversed {
+        axis = axis.reversed(rev);
+    }
+    if let Some(br) = breaks {
+        let list = crate::values::object_model::extract_breaks_seq(br)?;
+        axis = axis.breaks(list).map_err(native_error)?;
+    }
+    if let Some(tk) = ticks {
+        let raw = crate::input::ticks(tk)?;
+        let mut out = Vec::with_capacity(raw.len());
+        for t in raw {
+            let pos = t.position.as_numeric().ok_or_else(|| {
+                PyTypeError::new_err("floating axis exact ticks must have numeric positions")
+            })?;
+            out.push(core::coordinates::AxisTick::new(pos, t.label));
+        }
+        axis = axis.ticks(out);
+    }
+    if let Some(gen) = generation {
+        let (gnative, groots) = gen.snapshot(py)?;
+        axis = axis.generation(gnative);
+        roots.extend(groots);
+    }
+    if let Some(mn) = minor_ticks {
+        let (mnative, mroots) = mn.snapshot(py)?;
+        axis = axis.minor_ticks(mnative);
+        roots.extend(mroots);
+    }
+    if let Some(ts) = tick_side {
+        axis = match ts {
+            "positive" => axis.tick_side_positive(true),
+            "negative" => axis.tick_side_positive(false),
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "floating axis `tick_side` must be 'positive' or 'negative'; got {other:?}"
+                )));
+            }
+        };
+    }
+    if let Some(ls) = label_side {
+        axis = match ls {
+            "positive" => axis.label_side_positive(true),
+            "negative" => axis.label_side_positive(false),
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "floating axis `label_side` must be 'positive' or 'negative'; got {other:?}"
+                )));
+            }
+        };
     }
     Ok((axis, roots))
 }

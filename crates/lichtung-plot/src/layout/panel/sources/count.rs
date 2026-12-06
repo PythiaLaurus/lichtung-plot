@@ -172,7 +172,7 @@ pub(crate) fn plan(
                 ))
             }),
     )?;
-    let selected = if let Some(format) = format {
+    let selected = if let Some(format) = format.filter(|req| req.format.is_some()) {
         NumericTickPlan::formatted(
             &positions.coordinates,
             &operands,

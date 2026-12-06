@@ -286,8 +286,8 @@ impl PlotDescription {
         &mut self,
         mut layer: crate::elements::AuthoredLayer,
         options: crate::elements::Overlay,
-        inherited_horiz_label: Option<&str>,
-        inherited_vert_label: Option<&str>,
+        inherited_horiz: Option<&crate::coordinates::AxisOptions>,
+        inherited_vert: Option<&crate::coordinates::AxisOptions>,
     ) -> crate::Result<usize> {
         options.validate()?;
         if let Some(target) = &options.target {
@@ -307,8 +307,9 @@ impl PlotDescription {
         let new_horiz_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
             self.secondary_axes_spec(),
             options.x_axis.as_ref(),
+            options.x_axis_bare_side,
             true,
-            inherited_horiz_label,
+            inherited_horiz,
         )?;
         let mut provisional_sec = self.secondary_axes_spec().to_vec();
         if let Some(ref created) = new_horiz_sec {
@@ -317,8 +318,9 @@ impl PlotDescription {
         let new_vert_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
             &provisional_sec,
             options.y_axis.as_ref(),
+            options.y_axis_bare_side,
             false,
-            inherited_vert_label,
+            inherited_vert,
         )?;
 
         if let Some(name) = options.name {
@@ -559,20 +561,92 @@ impl PlotDescription {
         &self.payload.drawing_axes
     }
 
-    pub(crate) fn x_label_provided(&self) -> Option<&str> {
-        self.payload
-            .x_label
-            .provided()
-            .map(crate::Text::as_str)
-            .filter(|s| !s.is_empty())
+    pub(crate) fn x_label_text_provided(&self) -> Option<&crate::Text> {
+        self.payload.x_label.provided()
     }
 
-    pub(crate) fn y_label_provided(&self) -> Option<&str> {
-        self.payload
-            .y_label
-            .provided()
-            .map(crate::Text::as_str)
-            .filter(|s| !s.is_empty())
+    pub(crate) fn y_label_text_provided(&self) -> Option<&crate::Text> {
+        self.payload.y_label.provided()
+    }
+
+    /// Whether any `axis_in` override targets primary axis `side` (`0 = X`, `1 = Y`) on this panel.
+    pub(crate) fn effective_primary_axis_spec(
+        &self,
+        side: usize,
+        original_facet: Option<&crate::layout::FacetCell>,
+        panel_path: &crate::layout::PanelPath,
+    ) -> (
+        crate::layout::panel::AuthoredAxisSpec,
+        Option<crate::Text>,
+        bool,
+        bool,
+    ) {
+        let target_axis = if side == 0 {
+            crate::coordinates::AxisRef::X
+        } else {
+            crate::coordinates::AxisRef::Y
+        };
+        let mut spec = if side == 0 {
+            self.x_axis_spec().clone()
+        } else {
+            self.y_axis_spec().clone()
+        };
+        let mut label_override: Option<crate::Text> = None;
+        let mut visible = true;
+        let mut touched = false;
+        for (target, axis, edit) in self.local_axis_overrides_spec() {
+            if *axis == target_axis && target.matches_panel(original_facet, panel_path) {
+                edit.apply_to_authored(&mut spec, &mut label_override, &mut visible);
+                touched = true;
+            }
+        }
+        (spec, label_override, visible, touched)
+    }
+
+    /// Resolve a declared secondary axis with panel-local `axis_in` overrides merged.
+    pub(crate) fn effective_secondary_axis(
+        &self,
+        sec: &crate::coordinates::SecondaryAxis,
+        index: usize,
+        original_facet: Option<&crate::layout::FacetCell>,
+        panel_path: &crate::layout::PanelPath,
+    ) -> crate::Result<crate::coordinates::SecondaryAxis> {
+        let target_axis = crate::coordinates::AxisRef::Secondary {
+            side: sec.side(),
+            index,
+        };
+        let mut opts = sec.get_options().clone();
+        let mut touched = false;
+        for (target, axis, edit) in self.local_axis_overrides_spec() {
+            if *axis == target_axis && target.matches_panel(original_facet, panel_path) {
+                crate::builder::merge_axis_options(&mut opts, edit);
+                touched = true;
+            }
+        }
+        if !touched {
+            return Ok(sec.clone());
+        }
+        sec.clone().options(opts)
+    }
+
+    /// Resolve a declared floating axis with panel-local `axis_in` overrides merged.
+    pub(crate) fn effective_floating_axis(
+        &self,
+        floating: &crate::coordinates::FloatingAxis,
+        original_facet: Option<&crate::layout::FacetCell>,
+        panel_path: &crate::layout::PanelPath,
+    ) -> crate::coordinates::FloatingAxis {
+        let Some(name) = floating.name.as_deref() else {
+            return floating.clone();
+        };
+        let target_axis = crate::coordinates::AxisRef::Floating(name.to_owned());
+        let mut out = floating.clone();
+        for (target, axis, edit) in self.local_axis_overrides_spec() {
+            if *axis == target_axis && target.matches_panel(original_facet, panel_path) {
+                crate::builder::merge_axis_options(&mut out.options, edit);
+            }
+        }
+        out
     }
 
     pub(crate) fn point_shape_override_spec(&self) -> Option<&crate::style::PointShape> {

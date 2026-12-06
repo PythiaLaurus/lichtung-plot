@@ -44,18 +44,46 @@ impl NumericBinding<'_> {
         purpose: NumericPurpose,
         domain: Option<DomainInfo>,
     ) -> Result<ContextInfo> {
+        self.indexed_for_axis(values, role, None, purpose, domain)
+    }
+
+    pub(crate) fn indexed_for_axis(
+        self,
+        values: &[super::operand::Operand],
+        role: NumericRole,
+        axis: Option<&AxisRef>,
+        purpose: NumericPurpose,
+        domain: Option<DomainInfo>,
+    ) -> Result<ContextInfo> {
         let values = crate::data::source::collect_source(values.iter().enumerate().map(
             |(index, value)| {
                 let identity = if purpose == NumericPurpose::IntrinsicProbe {
                     Identity::Probe(index)
                 } else {
                     match role {
-                        NumericRole::XAxis => Identity::Tick(AxisRef::X, index),
-                        NumericRole::YAxis => Identity::Tick(AxisRef::Y, index),
+                        NumericRole::XAxis | NumericRole::XMinorAxis => {
+                            Identity::Tick(axis.cloned().unwrap_or(AxisRef::X), index)
+                        }
+                        NumericRole::YAxis | NumericRole::YMinorAxis => {
+                            Identity::Tick(axis.cloned().unwrap_or(AxisRef::Y), index)
+                        }
+                        NumericRole::SecondaryAxis
+                        | NumericRole::SecondaryMinorAxis
+                        | NumericRole::FloatingAxis
+                        | NumericRole::FloatingMinorAxis => {
+                            let target = axis.cloned().ok_or_else(|| {
+                                Error::Render(
+                                    "secondary/floating tick requires exact AxisRef".into(),
+                                )
+                            })?;
+                            Identity::Tick(target, index)
+                        }
                         NumericRole::ContinuousColor
                         | NumericRole::PointAlphaLabels
                         | NumericRole::LineAlphaLabels
-                        | NumericRole::FillAlphaLabels => Identity::GuideTick(index),
+                        | NumericRole::FillAlphaLabels
+                        | NumericRole::PointSizeLabels
+                        | NumericRole::LineWidthLabels => Identity::GuideTick(index),
                         _ => {
                             return Err(Error::Render(
                                 "numeric indexed source has no occurrence identity".into(),
@@ -281,6 +309,35 @@ impl<'v> AxisRequest<'v> {
         }))
     }
 
+    /// Build an explicit actual-phase request for a secondary, floating, or panel-local axis.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "constructs an AxisRequest with explicit semantic axis ref, format, generation, domain, and CSS span"
+    )]
+    pub(crate) fn for_axis(
+        binding: NumericBinding<'v>,
+        axis: AxisRef,
+        format: Option<&'v crate::NumericFormat>,
+        generation: &'v crate::coordinates::TickGeneration,
+        range: (f64, f64),
+        scale: crate::coordinates::AxisScale,
+        provenance: crate::layout::RangeProvenance,
+        raw: Option<(f64, f64)>,
+        parallel_span: f64,
+    ) -> Self {
+        Self {
+            binding,
+            format,
+            generation,
+            axis,
+            domain: DomainInfo::axis(range, scale, provenance, raw),
+            phase: AxisNumericPhase::Actual {
+                parallel_span: parallel_span.max(1.0),
+            },
+            matrix_variable: None,
+        }
+    }
+
     pub(crate) fn empty_fixed_source(&self) -> Result<bool> {
         empty_fixed_source(
             self.generation,
@@ -318,12 +375,17 @@ impl<'v> AxisRequest<'v> {
     ) -> Result<ContextInfo> {
         let role = match self.axis {
             AxisRef::X => NumericRole::XAxis,
-            AxisRef::Secondary { side, .. } if side.is_horizontal() => NumericRole::XAxis,
-            AxisRef::Y | AxisRef::Secondary { .. } | AxisRef::Floating(_) => NumericRole::YAxis,
+            AxisRef::Y => NumericRole::YAxis,
+            AxisRef::Secondary { .. } => NumericRole::SecondaryAxis,
+            AxisRef::Floating(_) => NumericRole::FloatingAxis,
         };
-        let mut info = self
-            .binding
-            .indexed(operands, role, purpose, Some(self.domain.clone()))?;
+        let mut info = self.binding.indexed_for_axis(
+            operands,
+            role,
+            Some(&self.axis),
+            purpose,
+            Some(self.domain.clone()),
+        )?;
         info.owner.matrix_variable = self.matrix_variable.cloned();
         if let Some(indices) = source_indices {
             if indices.len() != info.values.len() {
@@ -388,48 +450,101 @@ pub(crate) fn empty_fixed_source(
     Ok(false)
 }
 
-/// Format nonlinear major or minor axis tick values through the full `NumericFormat` engine.
+/// Construct exact numeric operands for axis ticks, preserving `PowerOfTen` for
+/// integer powers of ten on `Log10` scales instead of downgrading all values to plain `Binary64`.
+#[expect(
+    clippy::float_cmp,
+    reason = "exact IEEE-754 identity test for integer power-of-ten tick positions"
+)]
+pub(crate) fn operands_for_axis_scale(
+    scale: &crate::coordinates::AxisScale,
+    values: &[f64],
+) -> Result<Vec<super::operand::Operand>> {
+    let is_log10 = scale.is_log10();
+    crate::data::source::collect_source(values.iter().map(|&v| {
+        if is_log10 && v > 0.0 && v.is_finite() {
+            let exp = v.log10().round();
+            if (-308.0..=308.0).contains(&exp) {
+                #[expect(clippy::cast_possible_truncation, reason = "clamped exponent fits i32")]
+                let k = exp as i32;
+                if 10.0_f64.powi(k) == v {
+                    return Ok(super::operand::Operand::number(exp, true));
+                }
+            }
+        }
+        Ok(super::operand::Operand::number(v, false))
+    }))
+}
+
+/// Format an axis or channel guide value set through the full `NumericFormat` engine,
+/// retaining its exact [`NumericRole`], [`AxisRef`], [`NumericRangeOrigin`], exact operands,
+/// distinctness policy, and optional shared unit/factor explanation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit semantic owner, role, origin, operands, and distinctness contract"
+)]
+pub(crate) fn format_axis_tick_set(
+    binding: NumericBinding<'_>,
+    role: NumericRole,
+    axis: Option<&AxisRef>,
+    range: (f64, f64),
+    scale: &crate::coordinates::AxisScale,
+    origin: NumericRangeOrigin,
+    format: &super::format::NumericFormat,
+    values: &[f64],
+    require_distinct: bool,
+) -> Result<super::set::FormattedSet> {
+    if values.is_empty() {
+        return Ok(super::set::FormattedSet::default());
+    }
+    let operands = operands_for_axis_scale(scale, values)?;
+    let domain = DomainInfo {
+        limits: (range.0.to_bits(), range.1.to_bits()),
+        data: Some((range.0.to_bits(), range.1.to_bits())),
+        scale: scale.clone(),
+        origin,
+    };
+    let info = binding.indexed_for_axis(
+        &operands,
+        role,
+        axis,
+        crate::formatting::NumericPurpose::ActualSet,
+        Some(domain),
+    )?;
+    format
+        .materialize(binding.operation, info, require_distinct)?
+        .ok_or_else(|| Error::Data("axis tick labels could not be formatted".into()))
+}
+
+/// Format minor axis tick values through the full `NumericFormat` engine with exact minor role
+/// and exact axis owner identity.
 pub(crate) fn format_minor_axis_ticks(
     binding: NumericBinding<'_>,
     axis: &AxisRef,
     range: (f64, f64),
     scale: &crate::coordinates::AxisScale,
+    origin: NumericRangeOrigin,
     format: &super::format::NumericFormat,
     values: &[f64],
 ) -> Result<Vec<String>> {
-    if values.is_empty() {
-        return Ok(Vec::new());
-    }
-    let operands = crate::data::source::collect_source(
-        values
-            .iter()
-            .map(|&v| Ok(super::operand::Operand::number(v, false))),
-    )?;
     let role = match axis {
-        AxisRef::X => crate::formatting::NumericRole::XAxis,
-        AxisRef::Secondary { side, .. } if side.is_horizontal() => {
-            crate::formatting::NumericRole::XAxis
-        }
-        AxisRef::Y | AxisRef::Secondary { .. } | AxisRef::Floating(_) => {
-            crate::formatting::NumericRole::YAxis
-        }
+        AxisRef::X => NumericRole::XMinorAxis,
+        AxisRef::Y => NumericRole::YMinorAxis,
+        AxisRef::Secondary { .. } => NumericRole::SecondaryMinorAxis,
+        AxisRef::Floating(_) => NumericRole::FloatingMinorAxis,
     };
-    let domain = DomainInfo {
-        limits: (range.0.to_bits(), range.1.to_bits()),
-        data: Some((range.0.to_bits(), range.1.to_bits())),
-        scale: scale.clone(),
-        origin: crate::formatting::NumericRangeOrigin::Automatic,
-    };
-    let info = binding.indexed(
-        &operands,
+    Ok(format_axis_tick_set(
+        binding,
         role,
-        crate::formatting::NumericPurpose::ActualSet,
-        Some(domain),
-    )?;
-    let resolved = format
-        .materialize(binding.operation, info, false)?
-        .ok_or_else(|| Error::Data("axis tick labels could not be formatted".into()))?;
-    Ok(resolved.labels)
+        Some(axis),
+        range,
+        scale,
+        origin,
+        format,
+        values,
+        false,
+    )?
+    .labels)
 }
 
 pub(crate) fn collect_values(

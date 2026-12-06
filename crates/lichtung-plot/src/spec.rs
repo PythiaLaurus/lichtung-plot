@@ -879,6 +879,17 @@ impl PlotRenderResult {
             .annotations
             .as_ref()
             .ok_or_else(|| Error::Render("selected annotation payload is missing".into()))?;
+        if let Some(extras) = &annotations.extras {
+            if extras.has_grids() {
+                crate::render::backend::with_paint(
+                    backend,
+                    owner,
+                    crate::layout::PaintRole::Annotation,
+                    None,
+                    |backend| extras.draw_grids(backend),
+                )?;
+            }
+        }
         if let Some(authored) = &annotations.authored {
             if !authored.before_primary.is_empty() {
                 crate::render::backend::with_paint(
@@ -895,10 +906,15 @@ impl PlotRenderResult {
                 .marks
                 .as_ref()
                 .ok_or_else(|| Error::Render("selected mark payload is missing".into()))?;
+            let domain_clip = annotations
+                .extras
+                .as_ref()
+                .and_then(|extras| extras.host_domain_clip());
             if let Some(pctx) = &self.primary_context {
                 let mut wrapped = crate::elements::primary_emit::PrimaryOverrideBackend::new(
                     backend, source, pctx,
-                );
+                )
+                .with_domain_clip(domain_clip);
                 wrapped.begin_primary_root_effects()?;
                 let drawn = marks.draw(owner, source, &mut wrapped);
                 let finished = wrapped.finish();

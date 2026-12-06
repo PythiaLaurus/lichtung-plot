@@ -383,16 +383,35 @@ impl InteriorRoute {
             }
         });
         let source = context.registered.source;
+        let panel_path = context.registered.scope.panel_path();
+        let orig_facet = context
+            .registered
+            .scope
+            .numeric_owner
+            .original_facet
+            .as_ref();
+        let (horiz_spec, horiz_label, horiz_visible, horiz_touched) =
+            source.effective_primary_axis_spec(0, orig_facet, &panel_path);
+        let (vert_spec, vert_label, vert_visible, vert_touched) =
+            source.effective_primary_axis_spec(1, orig_facet, &panel_path);
+        let eff_specs = [horiz_spec, vert_spec];
+        let eff_labels = [horiz_label, vert_label];
+        let eff_visible = [horiz_visible, vert_visible];
+        let eff_touched = [horiz_touched, vert_touched];
         let forest_log10 = source.kind() == crate::plots::PlotKind::Forest
             && source.axis_scale_spec() == crate::coordinates::AxisScale::Log10;
         let x_scale = if forest_log10 {
             crate::coordinates::AxisScale::Linear
         } else {
-            source.x_axis_spec().scale.clone()
+            eff_specs[0].scale.clone()
         };
-        let y_scale = source.y_axis_spec().scale.clone();
-        let inset_box =
-            crate::orchestrator::coordinates_extras::inset_panel_box(panel.as_tuple(), source);
+        let y_scale = eff_specs[1].scale.clone();
+        let inset_box = crate::orchestrator::coordinates_extras::inset_panel_box_for_panel(
+            panel.as_tuple(),
+            source,
+            orig_facet,
+            Some(&panel_path),
+        );
         let projection = Projection::new(x_range?, y_range?, inset_box)
             .with_categories(
                 [inputs.categories(0), inputs.categories(1)]
@@ -401,10 +420,10 @@ impl InteriorRoute {
             .with_axis_transforms(
                 x_scale,
                 y_scale,
-                source.x_axis_spec().reversed,
-                source.y_axis_spec().reversed,
-                source.x_axis_spec().breaks.clone(),
-                source.y_axis_spec().breaks.clone(),
+                eff_specs[0].reversed,
+                eff_specs[1].reversed,
+                eff_specs[0].breaks.clone(),
+                eff_specs[1].breaks.clone(),
                 source.aspect_spec(),
             )?
             .with_coordinates(source.coordinates_spec())?;
@@ -448,7 +467,17 @@ impl InteriorRoute {
                     Vec::new()
                 };
                 let assigned = assigned[side];
-                let ticks = if side == 0 && inputs.logarithmic() && base.exact_ticks()?.is_none() {
+                let authored_override = eff_touched[side].then_some(&eff_specs[side]);
+                let has_exact_ticks = if let Some(ov) = authored_override {
+                    ov.exact_ticks.is_some()
+                } else {
+                    base.exact_ticks()?.is_some()
+                };
+                let ticks = if side == 0
+                    && inputs.logarithmic()
+                    && !has_exact_ticks
+                    && authored_override.is_none()
+                {
                     crate::plots::interval_estimate::log_tick_plan(
                         projection.x_range(),
                         assigned,
@@ -458,7 +487,7 @@ impl InteriorRoute {
                         context.registered.axis_numeric_binding(context.operation)?,
                     )?
                 } else {
-                    assigned.layout_ticks(
+                    assigned.layout_ticks_with_override(
                         supplied,
                         &projection,
                         if side == 0 {
@@ -469,10 +498,24 @@ impl InteriorRoute {
                         request,
                         context.fit_scope(),
                         context.registered.axis_numeric_binding(context.operation)?,
+                        authored_override,
                     )?
                 };
-                let authored = base.authored().expect("coordinate authored intent");
-                let minor_ticks = if inputs.categories(side).is_none()
+                let authored = authored_override
+                    .unwrap_or_else(|| base.authored().expect("coordinate authored intent"));
+                let minor_origin = match assigned.domain.provenance {
+                    crate::layout::RangeProvenance::Automatic => {
+                        crate::formatting::NumericRangeOrigin::Automatic
+                    }
+                    crate::layout::RangeProvenance::Configured => {
+                        crate::formatting::NumericRangeOrigin::Explicit
+                    }
+                    crate::layout::RangeProvenance::Shared => {
+                        crate::formatting::NumericRangeOrigin::ParentResolved
+                    }
+                };
+                let minor_ticks = if eff_visible[side]
+                    && inputs.categories(side).is_none()
                     && authored.minor_ticks.is_enabled()
                     && base.source.temporal.is_none()
                 {
@@ -511,6 +554,7 @@ impl InteriorRoute {
                                 },
                                 axis_range,
                                 &axis_scale,
+                                minor_origin,
                                 fmt,
                                 &positions,
                             )?
@@ -531,17 +575,30 @@ impl InteriorRoute {
                 } else {
                     Vec::new()
                 };
+                let axis_label = if !eff_visible[side] {
+                    None
+                } else if let Some(ov_lbl) = &eff_labels[side] {
+                    Some(ov_lbl.clone())
+                } else {
+                    inputs.copy_label(context.registered, side)?
+                };
+                let axis_ticks = if eff_visible[side] {
+                    ticks.ticks
+                } else {
+                    Vec::new()
+                };
                 Ok(Axis {
-                    label: inputs.copy_label(context.registered, side)?,
-                    ticks: ticks.ticks,
+                    label: axis_label,
+                    ticks: axis_ticks,
                     minor_ticks,
-                    tick_labels_visible: side == 0
-                        || crate::orchestrator::registration::axis_tick_labels_visible(
-                            Some(context.registered),
-                            1,
-                        ),
+                    tick_labels_visible: eff_visible[side]
+                        && (side == 0
+                            || crate::orchestrator::registration::axis_tick_labels_visible(
+                                Some(context.registered),
+                                1,
+                            )),
                     category_labels: authored.category_labels.clone(),
-                    explicit_ticks: base.exact_ticks()?.is_some(),
+                    explicit_ticks: has_exact_ticks,
                     assigned_tick_width: None,
                     assigned_cells: None,
                     source: ticks.source,
