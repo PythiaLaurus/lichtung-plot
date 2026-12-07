@@ -337,6 +337,7 @@ pub(crate) struct DensityCurvePayload {
     segments: Vec<Vec<Point2D>>,
     pub(crate) fill_style: FillStyle,
     line_style: LineStyle,
+    group_key: Option<crate::data::GroupKey>,
 }
 
 impl DensityPayload {
@@ -348,13 +349,15 @@ impl DensityPayload {
                 if curve.fill.len() >= 3 {
                     with_mark_tag(
                         backend,
-                        &PrimaryMarkTag::role(ElementRole::DensityFill),
+                        &PrimaryMarkTag::role(ElementRole::DensityFill)
+                            .with_group(curve.group_key.clone()),
                         |b| b.draw_polygon(&curve.fill, &curve.fill_style),
                     )?;
                 }
                 with_mark_tag(
                     backend,
-                    &PrimaryMarkTag::role(ElementRole::DensityCurve),
+                    &PrimaryMarkTag::role(ElementRole::DensityCurve)
+                        .with_group(curve.group_key.clone()),
                     |b| {
                         for segment in &curve.segments {
                             b.draw_line(segment, &curve.line_style)?;
@@ -465,6 +468,12 @@ pub(crate) fn project(
         fill.extend(visible.iter().copied());
         fill.push((visible[visible.len() - 1].0, 0.0));
         let fill = clip_polygon_y(fill, layout.projection.y_range())?;
+        let group_key = curve
+            .identity
+            .hue
+            .as_deref()
+            .or(curve.identity.group.as_deref())
+            .map(|label| crate::data::GroupKey::single(crate::data::RawKey::from(label)));
         let mut projected = DensityCurvePayload {
             fill: if fill.len() >= 3 {
                 project_points(&fill, layout, true)?
@@ -489,6 +498,7 @@ pub(crate) fn project(
                     .get_density_line()
                     .backend_style(color),
             ),
+            group_key,
         };
         crate::data::source::reserve_source(&mut projected.segments, visible.len() - 1)?;
         for pair in visible.windows(2) {

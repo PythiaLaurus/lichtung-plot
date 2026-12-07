@@ -2043,4 +2043,175 @@ mod tests {
             "expected #1188cc / rgb(17,136,204) stroke from applied style recipe"
         );
     }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers Heatmap cell, Histogram bin, Dumbbell/PointInterval row_id, multi-BarPointLayer, and Waterfall width"
+    )]
+    fn primary_mark_tags_preserve_cell_bin_row_id_group_and_multi_bar_points() {
+        use crate::elements::{BarPointLayer, MemberKey};
+
+        // 1. Heatmap MemberKey::cell matches exact cell in draw & edit.
+        let hm = Plot::heatmap(
+            CategoryValues::new("x", ["c1", "c2", "c1", "c2"]).expect("x"),
+            CategoryValues::new("y", ["r1", "r1", "r2", "r2"]).expect("y"),
+            NumericValues::new("v", [1.0, 2.0, 3.0, 4.0]),
+        )
+        .size(280, 220);
+        let hm_root = hm.element_ref(ElementQuery::root()).expect("hm root");
+        let cell_ref = hm
+            .element_ref(
+                ElementQuery::default()
+                    .parent(hm_root)
+                    .role(ElementRole::Cell),
+            )
+            .expect("cell ref")
+            .member(MemberKey::cell("r2", "c1").expect("cell key"));
+        let hm_edited = hm
+            .edit_elements(
+                [cell_ref],
+                [ElementEdit::fill(Paint::solid(Color::rgb(250, 10, 120)))],
+            )
+            .expect("edit heatmap cell");
+        let hm_svg = svg_str(&hm_edited.render().expect("render edited heatmap"));
+        assert!(
+            svg_contains_rgb(&hm_svg, 250, 10, 120),
+            "expected Heatmap MemberKey::cell edit to tint rendered cell"
+        );
+
+        // 2. Histogram MemberKey::bin matches exact bin in draw & edit.
+        let hist = Plot::histogram(HistogramInput::geometry(
+            crate::plots::HistogramGeometry::bins(
+                NumericValues::new("lo", [0.0, 1.0]),
+                NumericValues::new("hi", [1.0, 2.0]),
+                NumericValues::new("count", [2.0, 4.0]),
+                crate::stats::HistogramStat::Count,
+            ),
+        ))
+        .size(280, 220);
+        let hist_root = hist.element_ref(ElementQuery::root()).expect("hist root");
+        let bin_ref = hist
+            .element_ref(
+                ElementQuery::default()
+                    .parent(hist_root)
+                    .role(ElementRole::Bin),
+            )
+            .expect("bin ref")
+            .member(MemberKey::bin(1.0_f64, 2.0_f64).expect("bin key"));
+        let hist_edited = hist
+            .edit_elements(
+                [bin_ref],
+                [ElementEdit::fill(Paint::solid(Color::rgb(20, 210, 90)))],
+            )
+            .expect("edit histogram bin");
+        let hist_svg = svg_str(&hist_edited.render().expect("render edited histogram"));
+        assert!(
+            svg_contains_rgb(&hist_svg, 20, 210, 90),
+            "expected Histogram MemberKey::bin edit to tint rendered bin"
+        );
+
+        // 3. Dumbbell & PointInterval preserve explicit SourceRows row_id.
+        let sr = crate::data::SourceRows::new(vec![501, 502]).expect("source rows");
+        let db = Plot::dumbbell(
+            CategoryValues::new("g", ["A", "B"]).expect("g"),
+            NumericValues::new("l", [1.0, 2.0]),
+            NumericValues::new("r", [4.0, 5.0]),
+            DumbbellEndpoints::new(
+                "pre",
+                Color::rgb(40, 100, 180),
+                "post",
+                Color::rgb(200, 80, 40),
+            )
+            .expect("endpoints"),
+        )
+        .source_rows(sr.clone())
+        .size(280, 200);
+        let db_out = db.render().expect("render dumbbell");
+        assert!(
+            db_out
+                .select_drawn(
+                    &DrawnSelector::new()
+                        .role(ElementRole::Connector)
+                        .row_id(502)
+                )
+                .expect("dumbbell row_id 502")
+                .ink_bounds()
+                .is_some(),
+            "expected Dumbbell connector to preserve explicit SourceRows row_id 502"
+        );
+
+        let pi = Plot::point_interval(
+            CategoryValues::new("g", ["A", "B"]).expect("g"),
+            NumericValues::new("est", [2.0, 4.0]),
+            Bounds::new(
+                NumericValues::new("lo", [1.0, 3.0]),
+                NumericValues::new("hi", [3.0, 5.0]),
+            ),
+        )
+        .source_rows(sr)
+        .size(280, 200);
+        let pi_out = pi.render().expect("render point_interval");
+        assert!(
+            pi_out
+                .select_drawn(&DrawnSelector::new().role(ElementRole::Point).row_id(502))
+                .expect("point_interval row_id 502")
+                .ink_bounds()
+                .is_some(),
+            "expected PointInterval point to preserve explicit SourceRows row_id 502"
+        );
+
+        // 4. Multi-BarPointLayer attributes points to their respective Added slots, not only slot 0.
+        let bar = Plot::bar(
+            CategoryValues::new("c", ["A", "B"]).expect("c"),
+            BarInput::estimates(NumericValues::new("v", [2.0, 3.0])),
+        )
+        .point_layer(BarPointLayer::new(
+            CategoryValues::new("c", ["A"]).expect("c"),
+            NumericValues::new("v", [1.5]),
+        ))
+        .point_layer(BarPointLayer::new(
+            CategoryValues::new("c", ["B"]).expect("c"),
+            NumericValues::new("v", [2.5]),
+        ))
+        .size(280, 200);
+        let bar_out = bar.render().expect("render bar");
+        let slot0 = bar_out
+            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(0)))
+            .expect("first bar point layer slot")
+            .ink_bounds()
+            .expect("first bar point layer bounds");
+        let slot1 = bar_out
+            .select_drawn(&DrawnSelector::new().slot(LayerSlot::Added(1)))
+            .expect("second bar point layer slot")
+            .ink_bounds()
+            .expect("second bar point layer bounds");
+        assert!(
+            (slot0.left() - slot1.left()).abs() > 5.0,
+            "two BarPointLayers on distinct categories should have distinct LayerSlot captures"
+        );
+
+        // 5. Waterfall rejects bar_width > 1.0 explicitly rather than silently clamping.
+        let wf = Plot::waterfall(
+            CategoryValues::new("s", ["Start", "Gain"]).expect("s"),
+            NumericValues::new("d", [10.0, 5.0]),
+            0.0,
+        )
+        .size(280, 200);
+        let wf_root = wf.element_ref(ElementQuery::root()).expect("wf root");
+        let wf_bar = wf
+            .element_ref(
+                ElementQuery::default()
+                    .parent(wf_root)
+                    .role(ElementRole::Bar),
+            )
+            .expect("wf bar ref");
+        let wf_invalid = wf
+            .edit_elements([wf_bar], [ElementEdit::bar_width(1.5).expect("bw")])
+            .expect("stage wf edit");
+        assert!(
+            wf_invalid.render().is_err(),
+            "waterfall bar_width > 1.0 should fail explicitly rather than clamp"
+        );
+    }
 }

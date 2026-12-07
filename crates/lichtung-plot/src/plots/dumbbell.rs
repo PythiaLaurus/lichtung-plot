@@ -200,6 +200,7 @@ pub(crate) struct DumbbellPayload {
     pub(crate) pairs: Vec<[Point2D; 2]>,
     connectors: Vec<LineStyle>,
     points: Vec<[crate::render::backend::PointStyle; 2]>,
+    row_identities: Vec<(usize, Option<usize>)>,
     pub(crate) domain_expansions: [Option<crate::layout::interior::DomainExpansion>; 2],
 }
 
@@ -215,23 +216,25 @@ impl DumbbellPayload {
                 .zip(&self.connectors)
                 .enumerate()
             {
+                let (row_slot, row_id) =
+                    self.row_identities.get(idx).copied().unwrap_or((idx, None));
                 with_mark_tag(
                     backend,
-                    &PrimaryMarkTag::role(ElementRole::Connector).with_row(idx, None),
+                    &PrimaryMarkTag::role(ElementRole::Connector).with_row(row_slot, row_id),
                     |b| b.draw_line(pair, connector),
                 )?;
                 with_mark_tag(
                     backend,
                     &PrimaryMarkTag::role(ElementRole::Endpoint)
                         .with_side(ElementSide::Left)
-                        .with_row(idx, None),
+                        .with_row(row_slot, row_id),
                     |b| b.draw_scatter(&pair[..1], &points[0]),
                 )?;
                 with_mark_tag(
                     backend,
                     &PrimaryMarkTag::role(ElementRole::Endpoint)
                         .with_side(ElementSide::Right)
-                        .with_row(idx, None),
+                        .with_row(row_slot, row_id),
                     |b| b.draw_scatter(&pair[1..], &points[1]),
                 )?;
             }
@@ -323,11 +326,14 @@ fn project(
         pairs: Vec::new(),
         connectors: Vec::new(),
         points: Vec::new(),
+        row_identities: Vec::new(),
         domain_expansions: [None; 2],
     };
     crate::data::source::reserve_source(&mut payload.pairs, prepared.rows.len())?;
     crate::data::source::reserve_source(&mut payload.points, prepared.rows.len())?;
     crate::data::source::reserve_source(&mut payload.connectors, prepared.rows.len())?;
+    crate::data::source::reserve_source(&mut payload.row_identities, prepared.rows.len())?;
+    let source_rows = chart.payload.source_rows.as_ref();
 
     for row in &prepared.rows {
         let y = replicate_y(
@@ -357,6 +363,10 @@ fn project(
         payload
             .connectors
             .push(line_style(row.line_alpha.value, connector.clone()));
+        let row_id = source_rows
+            .and_then(|sr| sr.get(row.alpha.slot))
+            .or_else(|| (row.alpha.source_row != row.alpha.slot).then_some(row.alpha.source_row));
+        payload.row_identities.push((row.alpha.slot, row_id));
     }
     let mut geometry = crate::render::geometry::GeometrySnapshot::new();
     let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();

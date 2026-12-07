@@ -229,6 +229,19 @@ impl BodyGeometry {
             connector_room: free,
         }
     }
+
+    fn apply_bar_width_override(&mut self, width: f64) -> Result<(), Error> {
+        if !width.is_finite() || width <= 0.0 || width > 1.0 {
+            return Err(Error::Data(
+                format!("waterfall bar_width must be finite and in (0, 1], got {width}").into(),
+            ));
+        }
+        let free = 1.0 - width;
+        self.breadth = width;
+        self.low = free * 0.5;
+        self.high = 1.0 - self.low;
+        Ok(())
+    }
 }
 
 fn mark_intrinsic_body_minimum(
@@ -258,11 +271,7 @@ fn mark_intrinsic_body_minimum(
     if let Some(bw) =
         registered.and_then(|r| crate::elements::primary_emit::resolve_bar_width_override(r.source))
     {
-        let clamped = bw.clamp(0.05, 1.0);
-        let free = 1.0 - clamped;
-        geometry.breadth = clamped;
-        geometry.low = free * 0.5;
-        geometry.high = 1.0 - geometry.low;
+        geometry.apply_bar_width_override(bw)?;
     }
     let mut pitch = 1.0_f64 / 1024.0;
     let mut numeric = 0.0_f64;
@@ -782,11 +791,7 @@ pub(crate) fn measure(
     if let Some(bw) =
         crate::elements::primary_emit::resolve_bar_width_override(context.registered.source)
     {
-        let clamped = bw.clamp(0.05, 1.0);
-        let free = 1.0 - clamped;
-        geometry.breadth = clamped;
-        geometry.low = free * 0.5;
-        geometry.high = 1.0 - geometry.low;
+        geometry.apply_bar_width_override(bw)?;
     }
     for (index, span) in spans.iter().enumerate() {
         let (start, end, delta) = (&span.start, &span.end, &span.delta);
@@ -1065,11 +1070,7 @@ pub(crate) fn measure_overlay_marks(
     crate::data::source::reserve_source(&mut connectors, spans.len().saturating_sub(1))?;
     let mut body = BodyGeometry::new(theme);
     if let Some(bw) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
-        let clamped = bw.clamp(0.05, 1.0);
-        let free = 1.0 - clamped;
-        body.breadth = clamped;
-        body.low = free * 0.5;
-        body.high = 1.0 - body.low;
+        body.apply_bar_width_override(bw)?;
     }
     let y_span = |index: usize| -> (f64, f64) {
         #[expect(clippy::cast_precision_loss, reason = "bounded category index")]

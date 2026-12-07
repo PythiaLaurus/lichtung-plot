@@ -1479,7 +1479,15 @@ pub(crate) fn measure(
     let mut payload = HeatmapPayload {
         clip: panel,
         cross_style: theme.marks.get_cells().get_missing_cross().backend_style(),
-        cells: select_cells(prepared, levels, columns, rows, theme, &annotations)?,
+        cells: select_cells(
+            context.registered.source,
+            prepared,
+            levels,
+            columns,
+            rows,
+            theme,
+            &annotations,
+        )?,
         colorbar: colorbar
             .as_ref()
             .map(|guide| guide::select(guide, panel))
@@ -2076,6 +2084,7 @@ struct CellPayload {
     text: Option<PlacedText>,
     text_owner: Option<(bool, usize)>,
     cross: Option<[[Point2D; 2]; 2]>,
+    member_key: crate::elements::MemberKey,
 }
 
 impl CellPayload {
@@ -2086,7 +2095,7 @@ impl CellPayload {
         cross_style: &LineStyle,
     ) -> Result<(), Error> {
         use crate::elements::primary_emit::{with_mark_tag, PrimaryMarkTag};
-        use crate::elements::{ElementRole, MemberKey};
+        use crate::elements::ElementRole;
         let is_merged_row = self.text_owner.is_some_and(|(row, _)| row);
         let poly_role = if is_merged_row {
             ElementRole::MissingRow
@@ -2097,7 +2106,7 @@ impl CellPayload {
             backend,
             &PrimaryMarkTag::role(poly_role)
                 .with_row(index, None)
-                .with_member(MemberKey::index(vec![index])?),
+                .with_member(self.member_key.clone()),
             |b| b.draw_polygon(&self.corners, &self.fill),
         )?;
         if let Some(text) = &self.text {
@@ -2108,14 +2117,18 @@ impl CellPayload {
             };
             with_mark_tag(
                 backend,
-                &PrimaryMarkTag::role(text_role).with_row(index, None),
+                &PrimaryMarkTag::role(text_role)
+                    .with_row(index, None)
+                    .with_member(self.member_key.clone()),
                 |b| text.draw(b),
             )?;
         }
         if let Some(cross) = &self.cross {
             with_mark_tag(
                 backend,
-                &PrimaryMarkTag::role(ElementRole::MissingMark).with_row(index, None),
+                &PrimaryMarkTag::role(ElementRole::MissingMark)
+                    .with_row(index, None)
+                    .with_member(self.member_key.clone()),
                 |b| {
                     for line in cross {
                         b.draw_line(line, cross_style)?;
@@ -2370,6 +2383,7 @@ pub(crate) fn measure_overlay_marks(
             .get_missing_cross()
             .backend_style(),
         cells: select_cells_spans(
+            chart,
             prepared,
             levels,
             &col_spans,
@@ -2390,6 +2404,7 @@ pub(crate) fn measure_overlay_marks(
 }
 
 fn select_cells(
+    source: &PlotDescription,
     prepared: &HeatmapData,
     levels: [&[String]; 2],
     columns: &[f64],
@@ -2402,6 +2417,7 @@ fn select_cells(
     let col_spans: Vec<(f64, f64)> = (0..x_count).map(|i| (columns[i], columns[i + 1])).collect();
     let row_spans: Vec<(f64, f64)> = (0..y_count).map(|i| (rows[i + 1], rows[i])).collect();
     select_cells_spans(
+        source,
         prepared,
         levels,
         &col_spans,
@@ -2412,7 +2428,12 @@ fn select_cells(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "cell projection preserves original row/column RawKeys alongside track spans and annotation plans"
+)]
 fn select_cells_spans(
+    source: &PlotDescription,
     prepared: &HeatmapData,
     levels: [&[String]; 2],
     col_spans: &[(f64, f64)],
@@ -2421,6 +2442,26 @@ fn select_cells_spans(
     theme: &crate::text::TextRequestContext<'_, '_>,
     annotations: &AnnotationPlans,
 ) -> Result<Vec<CellPayload>, Error> {
+    let (x_col, y_col) = match source.payload.input.as_ref() {
+        crate::input::PlotInput::Heatmap { x, y, .. } => (Some(x), Some(y)),
+        _ => (None, None),
+    };
+    let col_keys: Vec<crate::data::RawKey> = levels[0]
+        .iter()
+        .map(|label| {
+            x_col
+                .and_then(|col| col.key_for_level(label))
+                .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()))
+        })
+        .collect();
+    let row_keys: Vec<crate::data::RawKey> = levels[1]
+        .iter()
+        .map(|label| {
+            y_col
+                .and_then(|col| col.key_for_level(label))
+                .unwrap_or_else(|| crate::data::RawKey::from(label.as_str()))
+        })
+        .collect();
     let x_count = levels[0].len();
     let y_count = levels[1].len();
     let mut cross_width = None;
@@ -2449,6 +2490,7 @@ fn select_cells_spans(
                 cross: None,
                 text_owner: Some((true, y_index)),
                 text: Some(cell_text(annotation, content)?),
+                member_key: crate::elements::MemberKey::level(row_keys[y_index].clone())?,
             });
             continue;
         }
@@ -2489,6 +2531,10 @@ fn select_cells_spans(
                 text: None,
                 text_owner: None,
                 cross: None,
+                member_key: crate::elements::MemberKey::cell(
+                    row_keys[y_index].clone(),
+                    col_keys[x_index].clone(),
+                )?,
             };
             if value.is_some() {
                 if let Some(plan) = &annotations.values[y_index * x_count + x_index] {

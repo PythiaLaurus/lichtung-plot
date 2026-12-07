@@ -431,6 +431,8 @@ struct AdjacentTextPlan {
 
 #[derive(Debug)]
 struct EstimateRowPayload {
+    row_slot: usize,
+    row_id: Option<usize>,
     interval: Option<[Point2D; 2]>,
     caps: [Option<[Point2D; 2]>; 2],
     point: Option<Point2D>,
@@ -480,25 +482,28 @@ impl EstimatePayload {
                     |b| b.draw_line(line, &self.reference_style),
                 )?;
             }
-            for (idx, row) in self.rows.iter().enumerate() {
+            for row in &self.rows {
                 if let Some(line) = &row.interval {
                     with_mark_tag(
                         backend,
-                        &PrimaryMarkTag::role(ElementRole::ErrorBar).with_row(idx, None),
+                        &PrimaryMarkTag::role(ElementRole::ErrorBar)
+                            .with_row(row.row_slot, row.row_id),
                         |b| b.draw_line(line, &row.interval_style),
                     )?;
                 }
                 for cap in row.caps.iter().flatten() {
                     with_mark_tag(
                         backend,
-                        &PrimaryMarkTag::role(ElementRole::ErrorCap).with_row(idx, None),
+                        &PrimaryMarkTag::role(ElementRole::ErrorCap)
+                            .with_row(row.row_slot, row.row_id),
                         |b| b.draw_line(cap, &row.interval_style),
                     )?;
                 }
                 if let Some(point) = &row.point {
                     with_mark_tag(
                         backend,
-                        &PrimaryMarkTag::role(ElementRole::Point).with_row(idx, None),
+                        &PrimaryMarkTag::role(ElementRole::Point)
+                            .with_row(row.row_slot, row.row_id),
                         |b| b.draw_scatter(std::slice::from_ref(point), &row.point_style),
                     )?;
                 }
@@ -510,7 +515,7 @@ impl EstimatePayload {
                     };
                     with_mark_tag(
                         backend,
-                        &PrimaryMarkTag::role(text_role).with_row(idx, None),
+                        &PrimaryMarkTag::role(text_role).with_row(row.row_slot, row.row_id),
                         |b| text.draw(b),
                     )?;
                 }
@@ -1222,14 +1227,21 @@ fn project(
     crate::alpha::marks::require_aligned_points(estimates.len(), prepared.alphas.len())?;
     crate::alpha::marks::require_aligned_points(estimates.len(), prepared.line_alphas.len())?;
     crate::data::source::reserve_source(&mut payload.rows, estimates.len())?;
+    let source_rows = chart.payload.source_rows.as_ref();
     let mut deferred_annotation_text = Vec::new();
     for (index, adjacent) in adjacent_label_plans.into_iter().enumerate() {
         let y = row_count - index as f64 - 0.5;
+        let alpha = prepared.alphas[index];
+        let row_id = source_rows
+            .and_then(|sr| sr.get(alpha.slot))
+            .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row));
         let mut row = EstimateRowPayload {
+            row_slot: alpha.slot,
+            row_id,
             interval: None,
             caps: [None, None],
             point: None,
-            point_style: prepared.alphas[index].point(point_style.clone()),
+            point_style: alpha.point(point_style.clone()),
             interval_style: line_style(
                 prepared.line_alphas[index].value,
                 theme

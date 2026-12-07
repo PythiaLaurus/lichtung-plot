@@ -124,7 +124,7 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
             .marks
             .iter()
             .filter_map(|mark| match mark {
-                LineMark::Points(_, style) => Some(style.color),
+                LineMark::Points(_, style, _, _) => Some(style.color),
                 _ => None,
             })
             .collect::<Vec<_>>(),
@@ -135,4 +135,39 @@ fn trajectory_row_hue_identity_survives_parent_palette_order_and_condition_sort(
             paint(second, 11.0 / 255.0)
         ]
     );
+}
+
+#[test]
+fn adaptive_custom_segment_refines_curvature_and_splits_non_finite_gaps() {
+    // Semi-circle of radius 200 px requires well over 16 segments to keep chord error <= 0.25 px.
+    let arc = subdivide_custom_segment((0.0, 1.0), (std::f64::consts::PI, 1.0), &|theta, r| {
+        crate::render::backend::Point2D::new(200.0 * r * theta.cos(), 200.0 * r * theta.sin())
+    });
+    assert_eq!(arc.len(), 1);
+    assert!(
+        arc[0].len() > 25,
+        "expected adaptive subdivision to exceed legacy 16 steps on r=200px semicircle, got {}",
+        arc[0].len()
+    );
+    for pair in arc[0].windows(2) {
+        let mid_x = 0.5 * (pair[0].x + pair[1].x);
+        let mid_y = 0.5 * (pair[0].y + pair[1].y);
+        let sagitta = (200.0 - mid_x.hypot(mid_y)).abs();
+        assert!(
+            sagitta <= 0.3,
+            "chord deviation {sagitta} exceeded tolerance"
+        );
+    }
+
+    // Singularity gap in the middle must split into two separate finite runs instead of bridging.
+    let split = subdivide_custom_segment((0.0, 0.0), (1.0, 0.0), &|t, _| {
+        if (0.4..=0.6).contains(&t) {
+            crate::render::backend::Point2D::new(f64::NAN, f64::NAN)
+        } else {
+            crate::render::backend::Point2D::new(t * 100.0, 0.0)
+        }
+    });
+    assert_eq!(split.len(), 2, "expected gap to split into two finite runs");
+    assert!(split[0].last().unwrap().x < 40.1);
+    assert!(split[1].first().unwrap().x > 59.9);
 }

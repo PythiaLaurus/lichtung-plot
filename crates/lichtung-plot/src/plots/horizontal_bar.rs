@@ -245,9 +245,12 @@ pub(crate) fn measure_marks(
             theme.marks.get_extents().get_categories().group_span(true),
         );
         let projected = layout.projection.project(point.value, y_center);
-        payload
-            .points
-            .push((Point2D::new(projected.0, projected.1), point.style.clone()));
+        payload.points.push(bar_data::BarPointPayload {
+            point: Point2D::new(projected.0, projected.1),
+            style: point.style.clone(),
+            layer_index: point.layer_index,
+            row_index: point.row_index,
+        });
     }
     payload.domain_expansion = bar_data::automatic_numeric_ink_expansion(
         context.registered,

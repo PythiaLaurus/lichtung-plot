@@ -466,6 +466,7 @@ pub(crate) struct InteractionPayload {
 
 #[derive(Debug)]
 struct TracePayload {
+    group_key: Option<crate::data::GroupKey>,
     intervals: Vec<[Point2D; 2]>,
     points: Vec<Point2D>,
     interval: LineStyle,
@@ -540,19 +541,28 @@ impl InteractionPayload {
         crate::render::backend::with_clip(backend, self.clip, |backend| {
             for trace in &self.traces {
                 for interval in &trace.intervals {
-                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::ErrorBar), |b| {
-                        b.draw_line(interval, &trace.interval)
-                    })?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::ErrorBar)
+                            .with_group(trace.group_key.clone()),
+                        |b| b.draw_line(interval, &trace.interval),
+                    )?;
                 }
                 if let Some(style) = &trace.connector {
-                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Line), |b| {
-                        b.draw_line(&trace.points, style)
-                    })?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::Line)
+                            .with_group(trace.group_key.clone()),
+                        |b| b.draw_line(&trace.points, style),
+                    )?;
                 }
                 for (points, style) in &trace.markers {
-                    with_mark_tag(backend, &PrimaryMarkTag::role(ElementRole::Point), |b| {
-                        b.draw_scatter(points, style)
-                    })?;
+                    with_mark_tag(
+                        backend,
+                        &PrimaryMarkTag::role(ElementRole::Point)
+                            .with_group(trace.group_key.clone()),
+                        |b| b.draw_scatter(points, style),
+                    )?;
                 }
             }
             Ok(())
@@ -620,6 +630,9 @@ pub(crate) fn measure_marks(
         line.pattern = trace.style.line_pattern.clone();
         let line = line_style(trace.line_alpha, line);
         let mut selected = TracePayload {
+            group_key: Some(crate::data::GroupKey::single(crate::data::RawKey::from(
+                key,
+            ))),
             intervals: Vec::new(),
             points: Vec::new(),
             interval: line_style(

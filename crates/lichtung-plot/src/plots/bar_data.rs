@@ -358,6 +358,8 @@ pub(crate) struct PreparedBarSignificance {
 /// One strict supplemental point resolved to an ordinary bar anchor.
 #[derive(Debug, Clone)]
 pub(crate) struct PreparedBarPoint {
+    pub(crate) layer_index: usize,
+    pub(crate) row_index: usize,
     pub(crate) category_index: usize,
     pub(crate) series_index: Option<usize>,
     pub(crate) value: f64,
@@ -518,6 +520,14 @@ pub(crate) struct BarShape {
 }
 
 #[derive(Debug)]
+pub(crate) struct BarPointPayload {
+    pub(crate) point: crate::render::backend::Point2D,
+    pub(crate) style: PointStyle,
+    pub(crate) layer_index: usize,
+    pub(crate) row_index: usize,
+}
+
+#[derive(Debug)]
 pub(crate) struct BarPayload {
     pub(crate) clip: crate::layout::PixelRect,
     pub(crate) domain_expansion: Option<crate::layout::interior::DomainExpansion>,
@@ -525,7 +535,7 @@ pub(crate) struct BarPayload {
     pub(crate) zero_style: crate::render::backend::LineStyle,
     pub(crate) bars: Vec<BarShape>,
     pub(crate) text: Vec<crate::render::backend::PlacedText>,
-    pub(crate) points: Vec<(crate::render::backend::Point2D, PointStyle)>,
+    pub(crate) points: Vec<BarPointPayload>,
 }
 
 /// One numeric-axis request from the selected complete bar, interval and
@@ -562,8 +572,8 @@ pub(crate) fn automatic_numeric_ink_expansion(
         }
     }
 
-    for (point, style) in &payload.points {
-        ink.scatter_with_clip(std::slice::from_ref(point), style, None)?;
+    for entry in &payload.points {
+        ink.scatter_with_clip(std::slice::from_ref(&entry.point), &entry.style, None)?;
     }
     let Some(bounds) = ink
         .bounds()
@@ -652,20 +662,23 @@ impl BarPayload {
                 )?;
             }
             if !self.points.is_empty() {
-                let first_aux = source
-                    .payload
-                    .bar_point_layers
-                    .first()
-                    .zip(source.payload.bar_point_layer_slots.first())
-                    .map(|(l, &s)| (LayerSlot::Added(s), l.identity.clone()));
-                let aux_tag = match first_aux {
-                    Some((slot, id)) => PrimaryMarkTag::auxiliary(slot, id, ElementRole::Point),
-                    None => PrimaryMarkTag::chrome(),
-                };
-                for (p_idx, (point, style)) in self.points.iter().enumerate() {
-                    let tag = aux_tag.clone().with_row(p_idx, None);
+                for entry in &self.points {
+                    let aux_tag = match source
+                        .payload
+                        .bar_point_layers
+                        .get(entry.layer_index)
+                        .zip(source.payload.bar_point_layer_slots.get(entry.layer_index))
+                    {
+                        Some((layer, &slot)) => PrimaryMarkTag::auxiliary(
+                            LayerSlot::Added(slot),
+                            layer.identity.clone(),
+                            ElementRole::Point,
+                        ),
+                        None => PrimaryMarkTag::chrome(),
+                    };
+                    let tag = aux_tag.with_row(entry.row_index, None);
                     with_mark_tag(backend, &tag, |b| {
-                        b.draw_scatter(std::slice::from_ref(point), style)
+                        b.draw_scatter(std::slice::from_ref(&entry.point), &entry.style)
                     })?;
                 }
             }
@@ -813,8 +826,8 @@ impl BarPayload {
         for text in &self.text {
             geometry.text(text.placement, &text.plan, Some(clip))?;
         }
-        for (point, style) in &self.points {
-            geometry.scatter(std::slice::from_ref(point), style, clip)?;
+        for entry in &self.points {
+            geometry.scatter(std::slice::from_ref(&entry.point), &entry.style, clip)?;
         }
         for bracket in &significance.brackets {
             geometry.bracket(crate::render::backend::PlannedSignificanceCall {
@@ -1489,6 +1502,8 @@ fn prepare_point_layers(
             }
             crate::data::source::reserve_source(&mut points, 1)?;
             points.push(PreparedBarPoint {
+                layer_index,
+                row_index: row,
                 category_index,
                 series_index,
                 value: values[row],

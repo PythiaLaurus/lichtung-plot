@@ -162,9 +162,98 @@ pub(crate) fn intrinsic_body_minimum(
 
 #[derive(Debug)]
 pub(crate) enum LineMark {
-    Ribbon(Vec<Point2D>, FillStyle),
-    Line(Vec<Point2D>, LineStyle),
-    Points(Vec<Point2D>, PointStyle),
+    Ribbon(Vec<Point2D>, FillStyle, Option<crate::data::GroupKey>),
+    Line(Vec<Point2D>, LineStyle, Option<crate::data::GroupKey>),
+    Points(
+        Vec<Point2D>,
+        PointStyle,
+        Option<crate::data::GroupKey>,
+        Vec<crate::elements::drawn_store::ScatterPointMeta>,
+    ),
+}
+
+fn subdivide_custom_segment(
+    a: (f64, f64),
+    b: (f64, f64),
+    project: &impl Fn(f64, f64) -> Point2D,
+) -> Vec<Vec<Point2D>> {
+    const TOL_SQ: f64 = 0.25 * 0.25;
+    const MAX_DEPTH: u8 = 10;
+    fn is_finite(p: Point2D) -> bool {
+        p.x.is_finite() && p.y.is_finite()
+    }
+    fn point_seg_dist_sq(p: Point2D, a: Point2D, b: Point2D) -> f64 {
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len_sq = dx * dx + dy * dy;
+        if len_sq == 0.0 {
+            let ex = p.x - a.x;
+            let ey = p.y - a.y;
+            return ex * ex + ey * ey;
+        }
+        let t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq).clamp(0.0, 1.0);
+        let cx = a.x + t * dx;
+        let cy = a.y + t * dy;
+        let ex = p.x - cx;
+        let ey = p.y - cy;
+        ex * ex + ey * ey
+    }
+    fn rec(
+        a: (f64, f64),
+        pa: Point2D,
+        b: (f64, f64),
+        pb: Point2D,
+        depth: u8,
+        project: &impl Fn(f64, f64) -> Point2D,
+        out: &mut Vec<Option<Point2D>>,
+    ) {
+        let mid = (0.5 * (a.0 + b.0), 0.5 * (a.1 + b.1));
+        let pm = project(mid.0, mid.1);
+        let finite_all = is_finite(pa) && is_finite(pb) && is_finite(pm);
+        let need_split = if depth >= MAX_DEPTH {
+            false
+        } else if !finite_all {
+            depth < 6
+        } else if depth < 2 {
+            true
+        } else {
+            point_seg_dist_sq(pm, pa, pb) > TOL_SQ
+        };
+        if need_split {
+            rec(a, pa, mid, pm, depth + 1, project, out);
+            rec(mid, pm, b, pb, depth + 1, project, out);
+        } else {
+            out.push(is_finite(pb).then_some(pb));
+        }
+    }
+    let pa = project(a.0, a.1);
+    let pb = project(b.0, b.1);
+    let mut samples = vec![is_finite(pa).then_some(pa)];
+    rec(a, pa, b, pb, 0, project, &mut samples);
+    let mut runs = Vec::new();
+    let mut cur = Vec::new();
+    for sample in samples {
+        match sample {
+            Some(pt) => {
+                if cur.last().is_none_or(|prev: &Point2D| {
+                    prev.x.to_bits() != pt.x.to_bits() || prev.y.to_bits() != pt.y.to_bits()
+                }) {
+                    cur.push(pt);
+                }
+            }
+            None => {
+                if cur.len() >= 2 {
+                    runs.push(std::mem::take(&mut cur));
+                } else {
+                    cur.clear();
+                }
+            }
+        }
+    }
+    if cur.len() >= 2 {
+        runs.push(cur);
+    }
+    runs
 }
 
 impl PreparedLine {
@@ -936,8 +1025,23 @@ fn project(
         data.source_resources(),
     )?;
 
+    let source_rows = chart.payload.source_rows.as_ref();
+    let point_meta = |alpha: crate::alpha::marks::ObservationAlpha| {
+        crate::elements::drawn_store::ScatterPointMeta::row(
+            alpha.slot,
+            source_rows
+                .and_then(|sr| sr.get(alpha.slot))
+                .or_else(|| (alpha.source_row != alpha.slot).then_some(alpha.source_row)),
+        )
+    };
+    let custom_coords = layout.projection.has_custom_coordinates();
     for &index in &order {
         let group = &prepared.groups[index];
+        let group_key = group
+            .identity
+            .as_ref()
+            .and_then(|id| id.hue.as_deref().or(id.group.as_deref()))
+            .map(|label| crate::data::GroupKey::single(crate::data::RawKey::from(label)));
         let color = PreparedLine::group_color(chart, group, theme, &map, &accent)?;
         let fill = fill_style(
             group.fill_alpha,
@@ -987,7 +1091,9 @@ fn project(
                 polygon.push(projected);
             }
             crate::data::source::reserve_source(&mut payload.marks, 1)?;
-            payload.marks.push(LineMark::Ribbon(polygon, fill.clone()));
+            payload
+                .marks
+                .push(LineMark::Ribbon(polygon, fill.clone(), group_key.clone()));
         }
         let has_breaks =
             !layout.projection.x_breaks().is_empty() || !layout.projection.y_breaks().is_empty();
@@ -1028,7 +1134,6 @@ fn project(
                     .unwrap_or((0.0, 1.0));
                 (vals, scale, dom)
             });
-            let custom_coords = layout.projection.has_custom_coordinates();
             for pair in group.points.windows(2) {
                 let mut seg_style = line.clone();
                 if let Some((vals, scale, dom)) = line_width_spec {
@@ -1052,20 +1157,14 @@ fn project(
                 );
                 for seg in pieces {
                     if custom_coords {
-                        let mut curve = Vec::with_capacity(17);
-                        for k in 0..=16_usize {
-                            #[expect(clippy::cast_precision_loss, reason = "16 fixed curve steps")]
-                            let t = k as f64 / 16.0;
-                            let ux = seg[0].0 + t * (seg[1].0 - seg[0].0);
-                            let vy = seg[0].1 + t * (seg[1].1 - seg[0].1);
-                            let pt = project(ux, vy);
-                            if pt.x.is_finite() && pt.y.is_finite() {
-                                curve.push(pt);
-                            }
-                        }
-                        if curve.len() >= 2 {
-                            crate::data::source::reserve_source(&mut payload.marks, 1)?;
-                            payload.marks.push(LineMark::Line(curve, seg_style.clone()));
+                        let runs = subdivide_custom_segment(seg[0], seg[1], &project);
+                        crate::data::source::reserve_source(&mut payload.marks, runs.len())?;
+                        for curve in runs {
+                            payload.marks.push(LineMark::Line(
+                                curve,
+                                seg_style.clone(),
+                                group_key.clone(),
+                            ));
                         }
                     } else {
                         let p0 = project(seg[0].0, seg[0].1);
@@ -1076,15 +1175,19 @@ fn project(
                             && p1.y.is_finite()
                         {
                             crate::data::source::reserve_source(&mut payload.marks, 1)?;
-                            payload
-                                .marks
-                                .push(LineMark::Line(vec![p0, p1], seg_style.clone()));
+                            payload.marks.push(LineMark::Line(
+                                vec![p0, p1],
+                                seg_style.clone(),
+                                group_key.clone(),
+                            ));
                         }
                     }
                 }
             }
             if chart.kind() == PlotKind::Line && chart.markers_visible() {
                 let mut markers = Vec::new();
+                let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
+                    Vec::new();
                 for source in &group.points {
                     if layout
                         .projection
@@ -1101,15 +1204,27 @@ fn project(
                     }
                     let pt = project(source.x, source.y);
                     if pt.x.is_finite() && pt.y.is_finite() {
+                        let prev = markers.len();
                         push_point(&mut markers, pt, source.alpha.point(point_style.clone()))?;
+                        let meta = point_meta(source.alpha);
+                        if markers.len() > prev {
+                            marker_metas.push(vec![meta]);
+                        } else if let Some(last) = marker_metas.last_mut() {
+                            last.push(meta);
+                        }
                     }
                 }
                 crate::data::source::reserve_source(&mut payload.marks, markers.len())?;
-                payload.marks.extend(
-                    markers
-                        .into_iter()
-                        .map(|(pts, style)| LineMark::Points(pts, style)),
-                );
+                payload
+                    .marks
+                    .extend(
+                        markers
+                            .into_iter()
+                            .zip(marker_metas)
+                            .map(|((pts, style), metas)| {
+                                LineMark::Points(pts, style, group_key.clone(), metas)
+                            }),
+                    );
             }
             continue;
         }
@@ -1180,6 +1295,34 @@ fn project(
         });
         let push_line_marks =
             |marks: &mut Vec<LineMark>, pts: Vec<Point2D>, base: &LineStyle| -> Result<(), Error> {
+                if custom_coords && group.points.len() >= 2 {
+                    for src_pair in group.points.windows(2) {
+                        let mut seg_style = base.clone();
+                        if let Some((vals, scale, dom)) = line_width_spec {
+                            if let Some(Some(wv)) = vals.get(src_pair[0].alpha.source_row) {
+                                if wv.is_finite() {
+                                    #[expect(
+                                        clippy::cast_possible_truncation,
+                                        reason = "CSS pixel stroke width"
+                                    )]
+                                    {
+                                        seg_style.width = scale.map(wv, dom) as f32;
+                                    }
+                                }
+                            }
+                        }
+                        let runs = subdivide_custom_segment(
+                            (src_pair[0].x, src_pair[0].y),
+                            (src_pair[1].x, src_pair[1].y),
+                            &project,
+                        );
+                        crate::data::source::reserve_source(marks, runs.len())?;
+                        for curve in runs {
+                            marks.push(LineMark::Line(curve, seg_style.clone(), group_key.clone()));
+                        }
+                    }
+                    return Ok(());
+                }
                 if let Some((vals, scale, dom)) = line_width_spec {
                     if pts.len() >= 2 {
                         crate::data::source::reserve_source(marks, pts.len() - 1)?;
@@ -1196,31 +1339,49 @@ fn project(
                                     }
                                 }
                             }
-                            marks.push(LineMark::Line(vec![seg_pts[0], seg_pts[1]], seg_style));
+                            marks.push(LineMark::Line(
+                                vec![seg_pts[0], seg_pts[1]],
+                                seg_style,
+                                group_key.clone(),
+                            ));
                         }
                         return Ok(());
                     }
                 }
                 crate::data::source::reserve_source(marks, 1)?;
-                marks.push(LineMark::Line(pts, base.clone()));
+                marks.push(LineMark::Line(pts, base.clone(), group_key.clone()));
                 Ok(())
             };
         if chart.kind() == PlotKind::Line && chart.markers_visible() {
             let mut markers = Vec::new();
+            let mut marker_metas: Vec<Vec<crate::elements::drawn_store::ScatterPointMeta>> =
+                Vec::new();
             for (point, source) in points.iter().zip(&group.points) {
+                let prev = markers.len();
                 push_point(
                     &mut markers,
                     *point,
                     source.alpha.point(point_style.clone()),
                 )?;
+                let meta = point_meta(source.alpha);
+                if markers.len() > prev {
+                    marker_metas.push(vec![meta]);
+                } else if let Some(last) = marker_metas.last_mut() {
+                    last.push(meta);
+                }
             }
             push_line_marks(&mut payload.marks, points, &line)?;
             crate::data::source::reserve_source(&mut payload.marks, markers.len())?;
-            payload.marks.extend(
-                markers
-                    .into_iter()
-                    .map(|(points, style)| LineMark::Points(points, style)),
-            );
+            payload
+                .marks
+                .extend(
+                    markers
+                        .into_iter()
+                        .zip(marker_metas)
+                        .map(|((points, style), metas)| {
+                            LineMark::Points(points, style, group_key.clone(), metas)
+                        }),
+                );
         } else {
             push_line_marks(&mut payload.marks, points, &line)?;
         }
@@ -1231,6 +1392,11 @@ fn project(
     {
         for &index in &order {
             let group = &prepared.groups[index];
+            let group_key = group
+                .identity
+                .as_ref()
+                .and_then(|id| id.hue.as_deref().or(id.group.as_deref()))
+                .map(|label| crate::data::GroupKey::single(crate::data::RawKey::from(label)));
             for point in &group.points {
                 let color = if hue_paths {
                     let hue = group
@@ -1244,6 +1410,13 @@ fn project(
                 } else {
                     accent.color(0)?
                 };
+                let pt_group = point
+                    .hue_key
+                    .as_ref()
+                    .map(|key| {
+                        crate::data::GroupKey::single(crate::data::RawKey::from(key.as_ref().value))
+                    })
+                    .or_else(|| group_key.clone());
                 crate::data::source::reserve_source(&mut payload.marks, 1)?;
                 payload.marks.push(LineMark::Points(
                     crate::data::source::collect_source(std::iter::once(Ok(project(
@@ -1254,6 +1427,8 @@ fn project(
                         color,
                         theme.marks.get_points().get_radii().get_trajectory(),
                     )),
+                    pt_group,
+                    vec![point_meta(point.alpha)],
                 ));
             }
         }
@@ -1379,9 +1554,9 @@ fn project(
     let mut label_ink = crate::render::geometry::GeometrySnapshot::new();
     for mark in &payload.marks {
         match mark {
-            LineMark::Ribbon(points, style) => geometry.polygon(points, style, Some(clip))?,
-            LineMark::Line(points, style) => geometry.line(points, style, Some(clip))?,
-            LineMark::Points(points, style) => geometry.scatter(points, style, clip)?,
+            LineMark::Ribbon(points, style, _) => geometry.polygon(points, style, Some(clip))?,
+            LineMark::Line(points, style, _) => geometry.line(points, style, Some(clip))?,
+            LineMark::Points(points, style, _, _) => geometry.scatter(points, style, clip)?,
         }
     }
     for layer in &payload.layers {
@@ -1438,9 +1613,11 @@ fn project(
 
     for mark in &payload.marks {
         match mark {
-            LineMark::Ribbon(points, style) => mark_ink.polygon(points, style, None)?,
-            LineMark::Line(points, style) => mark_ink.line(points, style, None)?,
-            LineMark::Points(points, style) => mark_ink.scatter_with_clip(points, style, None)?,
+            LineMark::Ribbon(points, style, _) => mark_ink.polygon(points, style, None)?,
+            LineMark::Line(points, style, _) => mark_ink.line(points, style, None)?,
+            LineMark::Points(points, style, _, _) => {
+                mark_ink.scatter_with_clip(points, style, None)?;
+            }
         }
     }
     for LineOverlayPayload { points, style, .. } in &payload.layers {
@@ -1476,6 +1653,10 @@ fn project(
 }
 
 impl LinePayload {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "emits primary line ribbons, connectors, tagged markers, and attached overlay point layers under shared clip"
+    )]
     pub(crate) fn draw(
         &self,
         owner: &crate::layout::PanelPath,
@@ -1497,25 +1678,28 @@ impl LinePayload {
                 with_clip(backend, self.clip, |backend| {
                     for mark in &self.marks {
                         match mark {
-                            LineMark::Ribbon(points, style) => {
+                            LineMark::Ribbon(points, style, group_key) => {
                                 with_mark_tag(
                                     backend,
-                                    &PrimaryMarkTag::role(ElementRole::Band),
+                                    &PrimaryMarkTag::role(ElementRole::Band)
+                                        .with_group(group_key.clone()),
                                     |b| b.draw_polygon(points, style),
                                 )?;
                             }
-                            LineMark::Line(points, style) => {
+                            LineMark::Line(points, style, group_key) => {
                                 with_mark_tag(
                                     backend,
-                                    &PrimaryMarkTag::role(ElementRole::Line),
+                                    &PrimaryMarkTag::role(ElementRole::Line)
+                                        .with_group(group_key.clone()),
                                     |b| b.draw_line(points, style),
                                 )?;
                             }
-                            LineMark::Points(points, style) => {
+                            LineMark::Points(points, style, group_key, metas) => {
                                 with_mark_tag(
                                     backend,
-                                    &PrimaryMarkTag::role(ElementRole::Point),
-                                    |b| b.draw_scatter(points, style),
+                                    &PrimaryMarkTag::role(ElementRole::Point)
+                                        .with_group(group_key.clone()),
+                                    |b| b.draw_scatter_tagged(points, style, metas),
                                 )?;
                             }
                         }

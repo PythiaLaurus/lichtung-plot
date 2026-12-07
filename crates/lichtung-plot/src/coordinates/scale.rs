@@ -554,6 +554,10 @@ impl AxisScale {
     }
 
     /// Generate clean automatic tick positions in raw scientific units for a nonlinear axis.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles linear, log, symlog, and inverse-spaced fallback tick generation together"
+    )]
     pub(crate) fn automatic_ticks(&self, range: (f64, f64), max_ticks: usize) -> Result<Vec<f64>> {
         let max_ticks = max_ticks.clamp(2, 10);
         let (lo, hi) = range;
@@ -626,12 +630,44 @@ impl AxisScale {
             if lo <= 0.0 && hi >= 0.0 {
                 ticks.push(0.0);
             }
+            let max_abs = lo.abs().max(hi.abs());
+            let exp_step = if max_abs > linthresh && base > 1.0 {
+                let est = (max_abs / linthresh).ln() / base.ln();
+                if est.is_finite() && est > 4_096.0 {
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        reason = "bounded positive exponent stride for extreme symlog spans"
+                    )]
+                    let step = (est / 1_024.0).ceil().min(f64::from(i32::MAX)) as i32;
+                    step.max(1)
+                } else {
+                    1
+                }
+            } else {
+                1
+            };
             for sign in [-1.0_f64, 1.0_f64] {
-                for exp in 0..=16 {
-                    let v = sign * linthresh * base.powi(exp);
-                    if v.is_finite() && v >= lo && v <= hi {
+                let mut exp = 0_i32;
+                loop {
+                    let power = base.powi(exp);
+                    if !power.is_finite() {
+                        break;
+                    }
+                    let mag = linthresh * power;
+                    if !mag.is_finite() {
+                        break;
+                    }
+                    let v = sign * mag;
+                    if v >= lo && v <= hi {
                         ticks.push(v);
                     }
+                    if mag > max_abs {
+                        break;
+                    }
+                    let Some(next) = exp.checked_add(exp_step) else {
+                        break;
+                    };
+                    exp = next;
                 }
             }
             ticks.sort_by(f64::total_cmp);
@@ -1263,39 +1299,73 @@ impl MinorTicks {
                 }
             }
             MinorTickKind::LogSubdivisions => {
+                const MINOR_TICK_LIMIT: usize = 4_096;
+                let raw_limit = MINOR_TICK_LIMIT * 2;
                 let base = scale.log_base().ok_or_else(|| {
                     Error::Data(
                         "MinorTicks::log_subdivisions requires a logarithmic axis scale".into(),
                     )
                 })?;
+                if !base.is_finite() || base <= 1.0 {
+                    return Err(Error::Data(
+                        "MinorTicks::log_subdivisions requires a finite log base > 1".into(),
+                    ));
+                }
                 let flo = scale.forward(lo)?;
                 let fhi = scale.forward(hi)?;
                 #[expect(clippy::cast_possible_truncation, reason = "bounded log exponent")]
                 let k_min = flo.floor() as i32;
                 #[expect(clippy::cast_possible_truncation, reason = "bounded log exponent")]
                 let k_max = fhi.ceil() as i32;
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_sign_loss,
-                    reason = "clamped integer minor subdivision base"
-                )]
-                let max_sub = (base.floor() as usize).clamp(2, 16);
-                for k in k_min..=k_max {
-                    let power = base.powi(k);
-                    for m in 2..max_sub {
-                        #[expect(clippy::cast_precision_loss, reason = "m < 16")]
-                        let v = (m as f64) * power;
-                        if v.is_finite()
-                            && v > lo
-                            && v < hi
-                            && !breaks.iter().any(|b| b.contains_open(v))
-                        {
-                            raw.push(v);
+                let max_sub = base.floor();
+                if max_sub > 2.0 {
+                    for k in k_min..=k_max {
+                        let power = base.powi(k);
+                        if !power.is_finite() {
+                            continue;
+                        }
+                        let mut m = 2_u64;
+                        loop {
+                            #[expect(
+                                clippy::cast_precision_loss,
+                                reason = "guarded by raw_limit early exit before precision matters"
+                            )]
+                            let mf = m as f64;
+                            if mf >= max_sub {
+                                break;
+                            }
+                            let v = mf * power;
+                            if v.is_finite()
+                                && v > lo
+                                && v < hi
+                                && !breaks.iter().any(|b| b.contains_open(v))
+                            {
+                                if raw.len() >= raw_limit {
+                                    return Err(Error::Data(
+                                        format!(
+                                            "minor tick generation exceeded limit {MINOR_TICK_LIMIT}"
+                                        )
+                                        .into(),
+                                    ));
+                                }
+                                raw.push(v);
+                            }
+                            if v >= hi {
+                                break;
+                            }
+                            let Some(next_m) = m.checked_add(1) else {
+                                break;
+                            };
+                            m = next_m;
                         }
                     }
                 }
             }
             MinorTickKind::Subdivisions(count) => {
+                const MINOR_TICK_LIMIT: usize = 4_096;
+                let raw_limit = MINOR_TICK_LIMIT * 2;
+                let flo = scale.forward(lo)?;
+                let fhi = scale.forward(hi)?;
                 let mut sorted: Vec<f64> =
                     majors.iter().copied().filter(|v| v.is_finite()).collect();
                 sorted.sort_by(f64::total_cmp);
@@ -1313,6 +1383,8 @@ impl MinorTicks {
                             anchors.push(next);
                         }
                     }
+                    let f_min = flo.min(fhi);
+                    let f_max = flo.max(fhi);
                     for pair in anchors.windows(2) {
                         let Ok(a) = scale.forward(pair[0]) else {
                             continue;
@@ -1320,13 +1392,40 @@ impl MinorTicks {
                         let Ok(b) = scale.forward(pair[1]) else {
                             continue;
                         };
-                        for i in 1..count {
-                            let f = a + (b - a) * (f64::from(i) / f64::from(count));
+                        let span = b - a;
+                        if span.abs() == 0.0 || !span.is_finite() {
+                            continue;
+                        }
+                        let t0 = ((f_min - a) / span).min((f_max - a) / span).clamp(0.0, 1.0);
+                        let t1 = ((f_min - a) / span).max((f_max - a) / span).clamp(0.0, 1.0);
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "t0/t1 clamped to [0, 1] scaled by u32 count"
+                        )]
+                        let i_start = ((t0 * f64::from(count)).floor() as u32).max(1);
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_sign_loss,
+                            reason = "t0/t1 clamped to [0, 1] scaled by u32 count"
+                        )]
+                        let i_end =
+                            ((t1 * f64::from(count)).ceil() as u32).min(count.saturating_sub(1));
+                        for i in i_start..=i_end {
+                            let f = a + span * (f64::from(i) / f64::from(count));
                             if let Ok(v) = scale.inverse(f) {
                                 if v >= lo
                                     && v <= hi
                                     && !breaks.iter().any(|brk| brk.contains_open(v))
                                 {
+                                    if raw.len() >= raw_limit {
+                                        return Err(Error::Data(
+                                            format!(
+                                                "minor tick generation exceeded limit {MINOR_TICK_LIMIT}"
+                                            )
+                                            .into(),
+                                        ));
+                                    }
                                     raw.push(v);
                                 }
                             }
@@ -1335,18 +1434,27 @@ impl MinorTicks {
                 }
             }
         }
-        let tol = (hi - lo).abs() * 1e-9;
-        raw.retain(|v| {
-            !majors
-                .iter()
-                .any(|m| (*v - *m).abs() <= tol.max(1e-12 * m.abs()))
-        });
+        let raw_tol = (hi - lo).abs() * 1e-9;
+        let forward_tol = scale
+            .forward(lo)
+            .ok()
+            .zip(scale.forward(hi).ok())
+            .map(|(a, b)| (b - a).abs() * 1e-9);
+        let close = |a: f64, b: f64| -> bool {
+            if let Some(ftol) = forward_tol {
+                if let (Ok(fa), Ok(fb)) = (scale.forward(a), scale.forward(b)) {
+                    return (fa - fb).abs() <= ftol.max(1e-12 * fb.abs());
+                }
+            }
+            (a - b).abs() <= raw_tol.max(1e-12 * b.abs())
+        };
+        raw.retain(|v| !majors.iter().any(|m| close(*v, *m)));
         raw.sort_by(f64::total_cmp);
-        raw.dedup_by(|a, b| (*a - *b).abs() <= tol.max(1e-12 * b.abs()));
-        if raw.len() > 256 {
+        raw.dedup_by(|a, b| close(*a, *b));
+        if raw.len() > 4_096 {
             return Err(Error::Data(
                 format!(
-                    "minor tick generation produced {} ticks, exceeding limit 256",
+                    "minor tick generation produced {} ticks, exceeding limit 4096",
                     raw.len()
                 )
                 .into(),
@@ -1683,5 +1791,53 @@ mod tests {
         assert!((constrained.1 - 150.0).abs() < 1e-12);
         assert!((constrained.2 - 0.0).abs() < 1e-12);
         assert!((constrained.3 - 100.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn symlog_auto_ticks_span_beyond_1e16_without_fixed_cap() {
+        let scale = AxisScale::symlog(1.0, 1.0, 10.0).unwrap();
+        let ticks = scale.automatic_ticks((-1e24, 1e24), 7).unwrap();
+        assert!(
+            ticks.iter().any(|v| v.abs() >= 1e20),
+            "expected symlog ticks beyond legacy 1e16 cap, got {ticks:?}"
+        );
+        assert!(ticks.iter().any(|&v| v < -1e18));
+        assert!(ticks.iter().any(|&v| v > 1e18));
+    }
+
+    #[test]
+    fn minor_log_subdivisions_preserve_base_above_16_and_reject_runaway_counts_early() {
+        let base20 = AxisScale::log(20.0).unwrap();
+        let minor = MinorTicks::log_subdivisions()
+            .generate(&[1.0, 20.0], (1.0, 20.0), &base20, &[])
+            .unwrap();
+        assert_eq!(minor.len(), 18, "base-20 decade should yield 2..=19");
+        assert!((minor.last().copied().unwrap() - 19.0).abs() < 1e-12);
+
+        let base10 = AxisScale::log(10.0).unwrap();
+        let ok_wide = MinorTicks::log_subdivisions()
+            .generate(&[1.0, 1e40], (1.0, 1e40), &base10, &[])
+            .unwrap();
+        assert!(
+            ok_wide.len() > 256,
+            "40 decades of base-10 log minor ticks should not fail legacy 256 cap"
+        );
+
+        let huge_base = AxisScale::log(100_000.0).unwrap();
+        let err = MinorTicks::log_subdivisions()
+            .generate(&[1.0, 100_000.0], (1.0, 100_000.0), &huge_base, &[])
+            .unwrap_err();
+        assert!(err.to_string().contains("4096"), "unexpected error: {err}");
+
+        let lin = AxisScale::linear();
+        let dense_majors: Vec<f64> = (0..500).map(f64::from).collect();
+        let sub_err = MinorTicks::subdivisions(20)
+            .unwrap()
+            .generate(&dense_majors, (0.0, 499.0), &lin, &[])
+            .unwrap_err();
+        assert!(
+            sub_err.to_string().contains("4096"),
+            "unexpected error: {sub_err}"
+        );
     }
 }

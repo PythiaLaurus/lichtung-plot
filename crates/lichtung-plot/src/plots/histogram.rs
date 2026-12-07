@@ -307,6 +307,7 @@ impl HistogramSemantics {
 pub(crate) struct HistogramPayload {
     clip: crate::layout::PixelRect,
     pub(crate) bins: Vec<([Point2D; 4], FillStyle)>,
+    bin_bounds: Vec<(f64, f64)>,
     curve: Option<Vec<Point2D>>,
     rugs: Vec<[Point2D; 2]>,
     curve_style: LineStyle,
@@ -337,9 +338,13 @@ impl HistogramPayload {
         use crate::elements::{ElementRole, MemberKey};
         with_clip(backend, self.clip, |backend| {
             for (idx, (bin, fill)) in self.bins.iter().enumerate() {
+                let member = match self.bin_bounds.get(idx) {
+                    Some(&(lower, upper)) => MemberKey::bin(lower, upper)?,
+                    None => MemberKey::index(vec![idx])?,
+                };
                 let tag = PrimaryMarkTag::role(ElementRole::Bin)
                     .with_row(idx, None)
-                    .with_member(MemberKey::index(vec![idx])?);
+                    .with_member(member);
                 with_mark_tag(backend, &tag, |b| b.draw_polygon(bin, fill))?;
             }
             if let Some(curve) = &self.curve {
@@ -455,6 +460,9 @@ pub(crate) fn project(
                         fill_style(alpha, fill.clone()),
                     ))
                 }),
+        )?,
+        bin_bounds: crate::data::source::collect_source(
+            prepared.bins.iter().map(|bin| Ok((bin.lower, bin.upper))),
         )?,
         curve: prepared
             .curve
