@@ -238,7 +238,7 @@ def test_scale_channels_sharing_and_guides():
     # Line width scale + formatted guide.
     ln = (
         lp.line(x=[0.0, 1.0, 2.0], y=[1.0, 3.0, 2.0])
-        .line_width([2.0, 8.0], WidthScale.linear(1.0, 6.0), name="Flow")
+        .line_width([2.0, 5.0, 8.0], WidthScale.linear(1.0, 6.0), name="Flow")
         .line_width_label_format(lp.NumericFormat(suffix="L"))
         .size(580, 360)
     )

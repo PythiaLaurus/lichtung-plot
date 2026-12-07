@@ -1,6 +1,6 @@
 //! Owned native opacity bindings, without source lookups or retained callbacks.
 
-use super::data::{key_object, key_values_object, PyBounds, PyKeyColumns, PyNumericValues};
+use super::data::{index, key_object, key_values_object, PyBounds, PyKeyColumns, PyNumericValues};
 use lichtung_plot::scales::{AlphaEncoding, AlphaMapping, AlphaSemantics, AlphaValues};
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -40,6 +40,18 @@ impl PyAlphaValues {
 
     fn __len__(&self) -> usize {
         self.native.len()
+    }
+
+    fn __getitem__(&self, value: &Bound<'_, PyAny>) -> PyResult<f64> {
+        let at = index(value, self.native.len())?;
+        Ok(self.native.get(at).expect("checked alpha index"))
+    }
+
+    fn __iter__(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(PyTuple::new(py, self.native.values().iter().copied())?
+            .try_iter()?
+            .into_any()
+            .unbind())
     }
 
     #[getter]

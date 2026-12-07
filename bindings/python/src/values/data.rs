@@ -18,7 +18,7 @@ use pyo3::{
 pub(crate) mod access;
 pub(crate) mod source;
 
-fn index(value: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
+pub(super) fn index(value: &Bound<'_, PyAny>, length: usize) -> PyResult<usize> {
     if !value.is_instance_of::<PyInt>() || value.is_instance_of::<PyBool>() {
         return Err(PyTypeError::new_err("value index must be an integer"));
     }

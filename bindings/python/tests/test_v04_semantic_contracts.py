@@ -1740,7 +1740,7 @@ def test_multiscale_guides_owner_layer_slot_forwarding_clear_style_and_gc() -> N
         lp.scatter(x=[1.0, 2.0], y=[1.0, 2.0]).size(320, 220).overlay(bad_reg).render()
 
 
-def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
+def test_unified_whole_owner_declarations_alpha_gc_and_stubs(tmp_path: Path) -> None:
     """Whole-owner edits and normal setters share one authoritative state with GC-safe callbacks."""
     import gc
     import re
@@ -1756,11 +1756,14 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     p = lp.scatter(x=[0.0, 1.0, 2.0], y=[1.0, 2.0, 3.0]).size(320, 220)
     r = _pt_ref(p)
     p.edit_elements(r, point_alpha=Alpha.observations([0.1, 0.5, 0.9]))
-    assert p.get_point_alpha().get_observations() is not None
+    obs = p.get_point_alpha().get_observations()
+    assert obs is not None
+    assert list(obs) == [0.1, 0.5, 0.9]
+    assert obs[-1] == pytest.approx(0.9)
     props = p.element_properties(r)
     assert isinstance(props.point_alpha, Alpha)
     assert props.point_alpha.get_observations() is not None
-    svg = p.render().svg_bytes().decode("utf-8")
+    svg = p.encode("svg").decode("utf-8")
     assert 'fill-opacity="0.1"' in svg and 'fill-opacity="0.5"' in svg and 'fill-opacity="0.9"' in svg
 
     # 2. Fixed whole-owner alpha replaces binding; clear resets to Theme without resurrecting.
@@ -1775,7 +1778,7 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     p2 = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(320, 220)
     p2.edit_elements(_pt_ref(p2), point_color=lp.Color(255, 0, 0))
     p2.point_color(lp.Color(0, 0, 255))
-    svg2 = p2.render().svg_bytes().decode("utf-8")
+    svg2 = p2.encode("svg").decode("utf-8")
     assert "#0000FF" in svg2.upper() or "rgb(0,0,255)" in svg2
     assert "#FF0000" not in svg2.upper()
 
@@ -1796,28 +1799,28 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     rm = _pt_ref(pm)
     pm.edit_elements(rm.row_id(42), point_alpha=0.7)
     pm.point_alpha(Alpha.observations([0.2, 0.4, 0.8]))
-    op_mid = sorted(re.findall(r'fill-opacity="([0-9.]+)"', pm.render().svg_bytes().decode("utf-8")))
+    op_mid = sorted(re.findall(r'fill-opacity="([0-9.]+)"', pm.encode("svg").decode("utf-8")))
     assert all(x in op_mid for x in ("0.2", "0.7", "0.8"))
     pm.edit_elements(rm.row_id(42), point_alpha=None)
-    op_after = sorted(re.findall(r'fill-opacity="([0-9.]+)"', pm.render().svg_bytes().decode("utf-8")))
+    op_after = sorted(re.findall(r'fill-opacity="([0-9.]+)"', pm.encode("svg").decode("utf-8")))
     assert all(x in op_after for x in ("0.2", "0.4", "0.8"))
 
     # 6. Alpha.keyed and Alpha.bins materialize in edit_elements and validate against actual keys/edges.
-    bp = lp.boxplot(x=["A", "A", "B", "B"], y=[1.0, 2.0, 3.0, 4.0]).size(320, 220)
+    bp = lp.boxplot(category=["A", "A", "B", "B"], value=[1.0, 2.0, 3.0, 4.0]).size(320, 220)
     bp_root = bp.element_ref()
     bp_box = bp.element_ref(parent=bp_root, role=ElementRole.BOX_BODY)
     bp_med = bp.element_ref(parent=bp_root, role=ElementRole.MEDIAN)
-    bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3, 0.9], keys={"x": ["A", "B"]}))
+    bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3, 0.9], keys={"category": ["A", "B"]}))
     assert bp.get_fill_alpha().get_keyed() is not None
     # Joint-root line_alpha on Boxplot: child rejects mapped, root accepts mapped.
     with pytest.raises(lp.DataError):
-        bp.edit_elements(bp_med, line_alpha=Alpha.keyed([0.4, 0.8], keys={"x": ["A", "B"]}))
-    bp.edit_elements(bp_root, line_alpha=Alpha.keyed([0.4, 0.8], keys={"x": ["A", "B"]}))
+        bp.edit_elements(bp_med, line_alpha=Alpha.keyed([0.4, 0.8], keys={"category": ["A", "B"]}))
+    bp.edit_elements(bp_root, line_alpha=Alpha.keyed([0.4, 0.8], keys={"category": ["A", "B"]}))
     assert bp.get_line_alpha().get_keyed() is not None
     with pytest.raises(lp.DataError):
-        bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3], keys={"x": ["MISSING"]}))
+        bp.edit_elements(bp_box, fill_alpha=Alpha.keyed([0.3], keys={"category": ["MISSING"]}))
 
-    hist = lp.histogram(x=[0.5, 1.5], bins=[0.0, 1.0, 2.0]).size(320, 220)
+    hist = lp.histogram(bin_lower=[0.0, 1.0], bin_upper=[1.0, 2.0], bin_height=[3.0, 5.0]).size(320, 220)
     h_bin = hist.element_ref(parent=hist.element_ref(), role=ElementRole.BIN)
     hist.edit_elements(h_bin, fill_alpha=Alpha.bins([0.25, 0.75], lower=[0.0, 1.0], upper=[1.0, 2.0]))
     assert hist.get_fill_alpha().get_bins() is not None
@@ -1844,28 +1847,30 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     assert db.get_point_alpha().get_observations() is not None
 
     # 8. Callback GC roots retained across edit_elements, ElementProperties readback, Canvas, and retired on replace/clear.
-    class _Fn:
-        def __init__(self, r_val: int) -> None:
-            self.r_val = r_val
+    from lichtung_plot.scales import Normalization
 
-        def __call__(self, u: float | None, v: float | None) -> lp.Color:
-            return lp.Color(self.r_val, 64, 128)
+    class _NormFn:
+        def __call__(self, v: float) -> float:
+            return float(v)
 
-    cb1 = _Fn(200)
+    lut = [
+        [lp.Color(200, 20, 20), lp.Color(20, 200, 20)],
+        [lp.Color(20, 20, 200), lp.Color(200, 200, 20)],
+    ]
+    cb1 = _NormFn()
     wr1 = weakref.ref(cb1)
-    ch1 = ColorChannel.components(
-        ([0.0, 1.0], [1.0, 0.0]),
-        ComponentColorScale.from_function(2, cb1),
-    )
+    cs1 = ComponentColorScale.table(lut, normalizations=(Normalization.function(cb1, lambda x: x), None))
+    ch1 = ColorChannel.components([[0.0, 1.0], [1.0, 0.0]], cs1)
+    del cs1
     pg = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
     rg = _pt_ref(pg)
     pg.edit_elements(rg, point_color=ch1)
     del ch1, cb1
     gc.collect()
     assert wr1() is not None
-    assert pg.render().svg_bytes()
+    assert pg.encode("svg")
 
-    # Read back via ElementProperties, delete plot, verify readback ColorChannel still keeps cb1 alive!
+    # Read back via ElementProperties, clear plot, verify readback ColorChannel still keeps cb1 alive!
     held_props = pg.element_properties(rg)
     held_ch = held_props.point_color
     assert held_ch is not None
@@ -1877,27 +1882,41 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     pg2.edit_elements(_pt_ref(pg2), point_color=held_ch)
     del held_ch
     gc.collect()
-    assert pg2.render().svg_bytes()
+    assert pg2.encode("svg")
     # Replace via ordinary setter and verify cb1 is collected.
     pg2.point_color(lp.Color(10, 20, 30))
     gc.collect()
     assert wr1() is None
 
     # Canvas.edit_elements retains callback roots after GC.
-    cb_c = _Fn(180)
+    cb_c = _NormFn()
     wrc = weakref.ref(cb_c)
-    ch_c = ColorChannel.components(
-        ([0.0, 1.0], [0.5, 0.5]),
-        ComponentColorScale.from_function(2, cb_c),
-    )
-    cv = lp.Canvas(1, 1, size=(240, 180))
-    cv.place(0, 0, lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]))
+    cs_c = ComponentColorScale.table(lut, normalizations=(Normalization.function(cb_c, lambda x: x), None))
+    ch_c = ColorChannel.components([[0.0, 1.0], [0.5, 0.5]], cs_c)
+    del cs_c
+    cv = lp.Canvas.grid(1, 1).panel(0, 0, lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0])).size(240, 180)
     cv_pt = cv.element_ref(parent=cv.element_ref(), role=ElementRole.POINT)
     cv.edit_elements(cv_pt, point_color=ch_c)
     del ch_c, cb_c
     gc.collect()
     assert wrc() is not None
-    assert cv.render().svg_bytes()
+    assert cv.encode("svg")
+
+    # replace_element retires old added-layer callback roots cleanly.
+    cb_l = _NormFn()
+    wrl = weakref.ref(cb_l)
+    cs_l = ComponentColorScale.table(lut, normalizations=(Normalization.function(cb_l, lambda x: x), None))
+    ch_l = ColorChannel.components([[0.0, 1.0], [0.0, 1.0]], cs_l)
+    del cs_l
+    pr = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
+    pr.add(lp.Layer([lp.Element.point()]).x([0.0, 1.0]).y([0.5, 1.5]).point_color(ch_l))
+    del ch_l, cb_l
+    gc.collect()
+    assert wrl() is not None
+    layer_ref = pr.elements()[1]
+    pr.replace_element(layer_ref, lp.Layer([lp.Element.point()]).x([0.0, 1.0]).y([0.5, 1.5]))
+    gc.collect()
+    assert wrl() is None
 
     # 9. Anchor.local round-trips cleanly, NumericValues.name preserved, str path_effects rejected, invalid literals raise DataError.
     dr = lp.drawing().size(240, 180)
@@ -1929,4 +1948,6 @@ def test_unified_whole_owner_declarations_alpha_gc_and_stubs() -> None:
     # 10. Style recipe captures fixed point_color/point_size and matches Full->Style projection.
     ps_src = lp.scatter(x=[0.0, 1.0], y=[1.0, 2.0]).size(240, 180)
     ps_src.edit_elements(_pt_ref(ps_src), point_color=lp.Color(200, 10, 20), point_size=7.5)
-    assert ps_src.get_recipe(scope="style").to_toml() == ps_src.get_recipe().style().to_toml()
+    assert _recipe_toml(ps_src.get_recipe(scope="style"), tmp_path, "s1.toml") == _recipe_toml(
+        ps_src.get_recipe().style(), tmp_path, "s2.toml"
+    )
