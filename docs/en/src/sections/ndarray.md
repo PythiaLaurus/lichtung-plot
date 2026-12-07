@@ -90,6 +90,10 @@ broadcast; other inputs agree on result count independently of observation count
 Reusable root functions return native annotation collections. No tests or p-value
 adjustments are calculated. Independent `PointLayerAdapter` and
 `BarPointLayerAdapter` likewise bind only their own source and record count.
+Authored vector/raster declarations use `elements::LayerAdapter` and
+`elements::pixel_data_components` (`[height, width]` row-major grids), while
+`PlotAdapter` binds channel inputs via `point_size`, `line_width`,
+`point_color_numeric`, `point_color_categorical`, and `point_color_components`.
 
 Validity pairs require identical shape in every dimension, but may have different
 strides. False validity and Option absence retain null slots; present NaN/infinity

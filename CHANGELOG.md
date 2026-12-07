@@ -75,11 +75,14 @@
   auto-creation/reuse and atomic rejection of converted secondary axes), direct
   placement of `Element`, `Layer`, geometry, `DrawnElement`, and adapter
   `LayerAdapter` values across `add`, `Canvas::panel`, and `Output::compose`,
-  frozen `DrawnElement` extraction (`output.drawn_element(...)` with exact
-  clipped ink bounds, known-empty zero-size fragments that do not expand the
-  canvas, and isolated blended-group single-child fidelity checks), and acyclic
-  composition recipe DAGs (`[sources.<name>]`, `drawn = { source, selector }`,
-  and direct `frozen = { binding }` bindings).
+  frozen `DrawnElement` extraction (`output.drawn_element(...)` including
+  `row_id`/`row_slot`/`group`/`member` sub-member selection, and
+  `select_drawn(DrawnSelector)` forwarded on `Output`, `Composite`, and Python
+  `lichtung_plot.elements.DrawnSelector` with `side`/`axis`/`element_path`/
+  selection narrowing, exact clipped ink bounds, known-empty zero-size fragments
+  that do not expand the canvas, and isolated blended-group single-child
+  fidelity checks), and acyclic composition recipe DAGs (`[sources.<name>]`,
+  `drawn = { source, selector }`, and direct `frozen = { binding }` bindings).
 - Add color spaces (`ColorSpace` covering `srgb`, `srgb_linear`, `hsl`, `hsv`,
   `hsluv`, `oklab`, `oklch`, D50 Bradford `cielab`/`cielch`, and `display_p3`),
   `HueDirection`, `GamutPolicy` (`reduce_chroma`, `clip_rgb`, `error`), vetted
@@ -95,12 +98,20 @@
   `control_points`, `cyclic`, `binned`, and non-portable `function`),
   `ColorExtremes` (`under`/`over`/`missing`), and multi-component
   `ComponentColorScale` (`table` with `[ny, nx, 3|4]` row-major LUTs,
-  `cells`/`bilinear` sampling, and square/circular radial clamping without
-  prior square clamping; `combine` with `srgb_add`/`srgb_sub` and exact float
-  alpha products), wired across `ColorChannel::components`,
+  `cells` and single-pass working-space `bilinear` sampling without intermediate
+  RGB8 rounding, and square/circular radial clamping without prior square
+  clamping; `combine` with `srgb_add`/`srgb_sub` and exact float alpha
+  products), adaptive SVG `<linearGradient>` stop subdivision (`<= 0.5/255`
+  RGB8 error) for non-sRGB and composite (`truncated`/`concat`) gradients,
+  discrete `binned` colorbar quads with full boundary ticks and `under`/`over`
+  caps across `Heatmap`, `Beeswarm`, and `Scatter`, wired across
+  `ColorChannel::components` (portable recipe inline table `values = { c0, ... }`),
   `PixelData::components` (rejecting transposed/mismatched grid shapes), joint
-  valid-tuple auto-domain training, both Rust adapters, Python bindings/stubs,
-  portable `0.4.0` recipes/schema, and 2D square/circle + 3+ component
+  valid-tuple auto-domain training, both Rust adapters (`elements::LayerAdapter`,
+  `elements::pixel_data_components`, `PlotAdapter` channel forwarding), Python
+  bindings/stubs (with GC-safe projection-only frozen roots, `Normalization`/
+  `ComponentColorScale` parameter readback, and `DataValue::axis` temporal
+  readback), portable `0.4.0` recipes/schema, and 2D square/circle + 3+ component
   multi-bar guides with independent `ScaleRef::component(i)` formatting.
 
 ### Breaking changes

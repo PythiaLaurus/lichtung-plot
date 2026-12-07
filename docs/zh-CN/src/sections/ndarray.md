@@ -73,7 +73,10 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 目标对可以嵌套 `(values, present)`。分面／网格形式保留精确归属，原生目标／标记标量明确
 广播，其余输入按结果数量对齐，不受观测行数限制。根级复用函数返回原生标注集合，不计算
 检验或校正 p 值。独立 `PointLayerAdapter` 和 `BarPointLayerAdapter` 同样只绑定自身的
-源和记录数量。
+源和记录数量。手写矢量与光栅图层通过 `elements::LayerAdapter` 与
+`elements::pixel_data_components`（`[height, width]` 行主序网格）绑定，`PlotAdapter`
+提供 `point_size`、`line_width`、`point_color_numeric`、`point_color_categorical`
+与 `point_color_components` 通道绑定。
 
 有效性对的每一维形状都必须相同，但步长可以不同。假值和 `Option` 缺失均保留空槽位；
 有效的 `NaN`／无穷大不改为空值。转置、反向、Fortran 存储和调用方已创建的广播都按逻辑

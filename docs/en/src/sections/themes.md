@@ -88,10 +88,14 @@ helpers (`light`, `dark`, `blend`, `cubehelix`, `from_hues`, `at`, `reversed`,
 `truncated` preserving interior stops, `concat`) support `srgb`, `srgb_linear`,
 `hsl`, `hsv`, `hsluv`, `oklab`, `oklch`, D50 `cielab`/`cielch`, and
 `display_p3` with `reduce_chroma`, `clip_rgb`, or `error` gamut policies.
+Non-sRGB and composite (`truncated`/`concat`) gradients emit adaptive SVG stops
+within `0.5/255` RGB8 error; `binned` scales render discrete filled blocks with
+boundary ticks and `under`/`over` caps across `Heatmap`, `Beeswarm`, and `Scatter`.
 Multi-component `ComponentColorScale` (`table` for `[ny, nx, 3|4]` LUTs with
-`cells`/`bilinear` sampling and square/circular radial clamping; `combine` for
+`cells` or single-pass working-space `bilinear` sampling and square/circular radial clamping; `combine` for
 `srgb_add`/`srgb_sub` and exact float alpha products) drives
-`ColorChannel::components` and `PixelData::components` with joint valid-tuple
+`ColorChannel::components` (serialized in portable `0.4.0` recipes via inline-table
+`values = { c0 = ..., c1 = ... }` column references) and `PixelData::components` with joint valid-tuple
 auto-domains and 2D or multi-bar guides.
 
 Exact element styles override only their own fields. PointLayer color, radius and

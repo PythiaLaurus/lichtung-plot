@@ -155,8 +155,10 @@ Composite 的 PNG 出版按链首类型选择默认值：扁平成品底图为 1
 与 `Output::compose`。`Plot::overlay` 支持按原始键定向 `facet`、`target="all"` 广播、
 仅在被叠加图自身数据表内解析的 `split`、`axis_in` 局部轴覆写及独立次轴（`y_axis="right"`）。
 通过 `element_ref`、`read_element`、`element_properties`、`edit_elements` 与同帧
-`render_for_picking()`（`PickFrame`）可读取、原子批改并拾取已声明对象。通过
-`output.drawn_element(ref)` 提取冻结裁剪片段（`DrawnElement`）不会重跑回调；合成配方
+`render_for_picking()`（`PickFrame`）可读取、原子批改并拾取已声明对象。通过 `output.drawn_element(ref)`（含 `row_id`、`row_slot`、`group`、`member` 子成员引用）
+或 `select_drawn(selector)`（`DrawnSelector`，在 `Output` 与 `Composite` 上均转发，支持
+`panel`、`slot`、`name`、`role`、`side`、`axis`、`element_path` 以及互斥的 `row_id`／`row_slot`／`group`／`member`
+筛选）提取冻结裁剪片段（`DrawnElement`）不会重跑回调；合成配方
 支持无环 `[sources.<name>]` 依赖图、`drawn = { source, selector }` 与直接
 `frozen = { binding }` 片段绑定，导出时拒绝不可移植回调。
 

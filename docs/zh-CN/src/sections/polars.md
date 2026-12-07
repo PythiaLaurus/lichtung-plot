@@ -94,7 +94,10 @@ Raincloud 的 `geometry` 绑定摘要（category／q1／median／q3）、
 目标可为类别绑定、类别／系列对或原生目标；标记可为已提供的 p 值、原生标记或显式分类
 映射。原生标量明确广播，其余输入按结果数量对齐，不受观测行数限制；单维／网格分面形式
 保留精确归属。根级准备函数返回可复用的原生标注，普通 `.significance(...)` 原样追加。
-不执行假设检验或 p 值校正。
+不执行假设检验或 p 值校正。手写图层与多分量像素网格使用 `elements::LayerAdapter` 与
+`elements::pixel_data_components`（`[height, width]` 行主序网格）；`PlotAdapter`
+支持通过 `point_size`、`line_width`、`point_color_numeric`、`point_color_categorical`
+与 `point_color_components` 绑定 DataFrame 列。
 
 原生 Canvas 组合先显式标准转换为精确原生 Plot。解析到同一个兼容核心包时，本适配器和
 ndarray 适配器的原生类型完全相同，两个适配器互不依赖。绑定错误使用 `AdapterError`，

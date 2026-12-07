@@ -120,7 +120,11 @@ mapped categories. Native scalars explicitly broadcast; non-scalars agree on res
 count, not observation count. Single/grid-facet variants preserve exact ownership.
 Root preparation functions return reusable native annotations; ordinary
 `.significance(...)` appends them unchanged. No hypothesis tests or p-value
-adjustments are performed.
+adjustments are performed. Authored layers and multi-component pixel grids use
+`elements::LayerAdapter` and `elements::pixel_data_components` (`[height, width]`
+row-major grids); `PlotAdapter` binds DataFrame columns across `point_size`,
+`line_width`, `point_color_numeric`, `point_color_categorical`, and
+`point_color_components`.
 
 Native Canvas composition uses explicit standard conversion into an exact native
 Plot. With one compatible resolved core, native types from this adapter and the

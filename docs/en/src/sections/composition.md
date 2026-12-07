@@ -185,7 +185,11 @@ Use `Plot::overlay` with raw-key `facet`, `target="all"` broadcast, `split`
 independent secondary axes (`y_axis="right"`). Inspect and atomically edit
 declared elements via `element_ref`, `read_element`, `element_properties`,
 `edit_elements`, and same-frame `render_for_picking()` (`PickFrame`). Extract
-frozen clipped fragments via `output.drawn_element(ref)` (`DrawnElement`) without
+frozen clipped fragments via `output.drawn_element(ref)` (including sub-member
+`row_id`, `row_slot`, `group`, and `member` references) or `select_drawn(selector)`
+(`DrawnSelector`, forwarded on both `Output` and `Composite` with `panel`, `slot`,
+`name`, `role`, `side`, `axis`, `element_path`, and mutually exclusive `row_id`/
+`row_slot`/`group`/`member` filters) (`DrawnElement`) without
 re-running callbacks; composition recipes support acyclic `[sources.<name>]`
 graphs, `drawn = { source, selector }`, and direct `frozen = { binding }`
 fragment bindings while rejecting non-portable callbacks on export.
