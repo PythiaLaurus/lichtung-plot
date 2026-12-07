@@ -33,6 +33,43 @@ pub fn recipe_column<'a>(column: &Column) -> Result<BindingObject<'a>> {
             .map(BindingObject::category)
             .map_err(native_error);
     }
+    match dtype {
+        DataType::Date => {
+            let dates =
+                crate::input::bind_polars_date(column, "recipe values").map_err(native_error)?;
+            let raw = RawKeyValues::nullable(
+                dates.name(),
+                dates.iter().map(|value| value.map(RawKey::Date)),
+            )?;
+            return Ok(BindingObject::keys(raw, false));
+        }
+        DataType::Datetime(unit, tz) => {
+            let times = crate::input::bind_polars_datetime(
+                column,
+                *unit,
+                tz.as_ref().map(|zone| zone.as_str()),
+                "recipe values",
+            )
+            .map_err(native_error)?;
+            let raw = RawKeyValues::nullable(
+                times.name(),
+                times
+                    .iter()
+                    .map(|value| value.cloned().map(RawKey::Instant)),
+            )?;
+            return Ok(BindingObject::keys(raw, false));
+        }
+        DataType::Duration(unit) => {
+            let durations = crate::input::bind_polars_duration(column, *unit, "recipe values")
+                .map_err(native_error)?;
+            let raw = RawKeyValues::nullable(
+                durations.name(),
+                durations.iter().map(|value| value.map(RawKey::Duration)),
+            )?;
+            return Ok(BindingObject::keys(raw, false));
+        }
+        _ => {}
+    }
     let logical = if dtype.is_primitive_numeric() {
         BindingColumnType::Numeric
     } else if *dtype == DataType::Boolean {

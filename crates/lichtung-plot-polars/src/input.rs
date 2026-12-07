@@ -794,7 +794,7 @@ impl AxisInput for lichtung_plot::data::DurationValues {
     }
 }
 
-fn bind_polars_date(
+pub(crate) fn bind_polars_date(
     column: &Column,
     role: &'static str,
 ) -> BindingResult<lichtung_plot::data::DateValues> {
@@ -841,7 +841,7 @@ fn parse_polars_tz(raw: &str, role: &'static str) -> BindingResult<lichtung_plot
     lichtung_plot::data::TimeZone::iana(raw).map_err(|error| binding(role, error.to_string()))
 }
 
-fn bind_polars_datetime(
+pub(crate) fn bind_polars_datetime(
     column: &Column,
     unit: polars_core::prelude::TimeUnit,
     tz: Option<&str>,
@@ -883,7 +883,7 @@ fn bind_polars_datetime(
         .map_err(|error| binding(role, error.to_string()))
 }
 
-fn bind_polars_duration(
+pub(crate) fn bind_polars_duration(
     column: &Column,
     unit: polars_core::prelude::TimeUnit,
     role: &'static str,
