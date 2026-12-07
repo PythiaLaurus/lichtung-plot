@@ -13,7 +13,8 @@ from typing import Literal
 import pandas as pd
 import polars as pl
 
-from lichtung_plot import Canvas, Color, DrawnElement, Element, ElementRef, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
+from lichtung_plot import Canvas, Color, Element, NumericFormat, bar, beeswarm, col, cols, heatmap, line, line_path, matrix, scatter
+from lichtung_plot.elements import DrawnElement, ElementRef
 from lichtung_plot.plots import Beeswarm, Heatmap, LinePath, Matrix
 from lichtung_plot.data import Wide
 from lichtung_plot.recipe import BindingRequirement
@@ -137,14 +138,17 @@ def round7_contracts(
     plot.replace_element(ref, unrelated)  # type: ignore[arg-type]
     _vt: Literal[
         "numeric",
+        "category",
         "key",
+        "column_index",
         "boolean",
-        "source_rows",
+        "record_id",
         "numeric_variables",
-        "date",
-        "instant",
-        "duration",
         "rgba8",
+        "estimate_status",
+        "significance_targets",
+        "significance_marks",
+        "facet_cells",
         "asset",
         "frozen",
         "native",
