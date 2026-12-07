@@ -1591,6 +1591,10 @@ enum PendingElement {
     },
     Markers(Box<PendingMarkersElement>),
     PixelImage(Box<PendingPixelImage>),
+    Frozen {
+        template: Box<Element>,
+        requirement: Box<BindingRequirement>,
+    },
 }
 
 impl PendingElement {
@@ -1697,6 +1701,27 @@ impl PendingElement {
                 pixels = pixels.origin(origin).sampling(sampling);
                 template.kind = ElementKind::PixelImage { pixels };
                 Ok(template)
+            }
+            Self::Frozen {
+                mut template,
+                requirement,
+            } => {
+                let content = requirement.content(resolver)?;
+                let mut fragment = match content.0 {
+                    crate::composition::DeclaredContent::Drawn(piece) => piece,
+                    crate::composition::DeclaredContent::Fixed(
+                        crate::composition::FixedSource::Frozen(_)
+                        | crate::composition::FixedSource::Empty,
+                    ) => {
+                        return Err(requirement.context(invalid(
+                            "frozen element binding requires a DrawnElement fragment, not a full Output or Composite",
+                        )));
+                    }
+                    _ => unreachable!("Resolver::content validated BindingValueType::Frozen"),
+                };
+                fragment.set_source_info(content.1);
+                template.kind = ElementKind::Frozen { fragment };
+                Ok(*template)
             }
         }
     }
@@ -2046,10 +2071,19 @@ fn capture_element(el: &Element, mut capture: Option<&mut Capture>, path: &str) 
                 }
             }
         }
-        ElementKind::Frozen { .. } => {
-            return Err(invalid(
-                "non-portable embedded pixel/frozen element inside added_layers cannot be exported inline in a portable recipe",
-            ));
+        ElementKind::Frozen { fragment } => {
+            let Some(cap) = capture else {
+                return Err(invalid(
+                    "frozen element cannot be encoded inside a decorative tile paint",
+                ));
+            };
+            t.insert("kind", Value::from("frozen"));
+            let reference = if let Some(origin_info) = fragment.source_info() {
+                cap.content_reference(origin_info, "frozen", &format!("{path}.frozen"))?
+            } else {
+                cap.independent("frozen")
+            };
+            t.insert("frozen", reference);
         }
     }
     if let Some(name) = &el.name {
@@ -2262,6 +2296,23 @@ const PIXEL_COMPONENTS_FIELDS: &[&str] = &[
     "viewport",
 ];
 
+const FROZEN_ELEMENT_FIELDS: &[&str] = &[
+    "kind",
+    "frozen",
+    "name",
+    "visible",
+    "opacity",
+    "blend",
+    "isolation",
+    "transform",
+    "clip",
+    "at",
+    "anchor",
+    "offset",
+    "rotation",
+    "viewport",
+];
+
 fn decode_pixel_extent(item: &Item) -> Result<(f64, f64, f64, f64)> {
     let items: Vec<&Item> = array_items(item)?.collect();
     if items.len() != 4 {
@@ -2323,6 +2374,9 @@ fn unwrap_static_element(pending: PendingElement) -> Result<Element> {
         PendingElement::PixelImage(_) => Err(invalid(
             "data-bound pixel_image element cannot appear inside a decorative tile paint",
         )),
+        PendingElement::Frozen { .. } => Err(invalid(
+            "frozen element cannot appear inside a decorative tile paint",
+        )),
     }
 }
 
@@ -2360,6 +2414,13 @@ fn read_element(
                 )));
             }
         }
+    } else if kind_str == "frozen" {
+        if !allow_data_bindings {
+            return Err(invalid(
+                "frozen element cannot appear inside a decorative tile paint",
+            ));
+        }
+        table(item, FROZEN_ELEMENT_FIELDS)?
     } else {
         table_checked(item, |k| {
             matches!(
@@ -2429,6 +2490,7 @@ fn read_element(
         ImageSampling,
         PendingPixelSource,
     )> = None;
+    let mut pending_frozen: Option<BindingRequirement> = None;
     let mut el = match kind_str {
         "point" => {
             let mut e = Element::point();
@@ -2736,6 +2798,20 @@ fn read_element(
             pending_pixel = Some((extent, origin, sampling, source));
             Element::point()
         }
+        "frozen" => {
+            let frozen_item = t
+                .get("frozen")
+                .ok_or_else(|| invalid("frozen element missing frozen binding"))?;
+            let req = BindingRequirement::content_role(
+                frozen_item,
+                format!("{path}.frozen"),
+                BindingValueType::Frozen,
+                fallback,
+            )?;
+            requirements.push(req.clone());
+            pending_frozen = Some(req);
+            Element::point()
+        }
         other => return Err(invalid(format!("unknown element kind {other:?}"))),
     };
     if let Some(n) = t.get("name") {
@@ -2838,6 +2914,12 @@ fn read_element(
             sampling,
             source,
         })));
+    }
+    if let Some(requirement) = pending_frozen {
+        return Ok(PendingElement::Frozen {
+            template: Box::new(el),
+            requirement: Box::new(requirement),
+        });
     }
     if let Some(children) = pending_group_kids {
         return Ok(PendingElement::Group {
@@ -3498,7 +3580,7 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 "pixel_image",
                 vec![
                     ("mode", serde_json::json!({ "const": "rgba8" })),
-                    ("pixels", content_ref),
+                    ("pixels", content_ref.clone()),
                     ("extent", extent_schema.clone()),
                     ("origin", origin_schema.clone()),
                     ("sampling", sampling_schema.clone()),
@@ -3530,6 +3612,35 @@ fn element_schema(ctx: &mut Schema) -> serde_json::Value {
                 ],
                 &["mode", "components", "scale"],
             ),
+            serde_json::json!({
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "frozen"],
+                "properties": {
+                    "kind": { "const": "frozen" },
+                    "frozen": content_ref,
+                    "name": { "type": "string" },
+                    "visible": { "type": "boolean" },
+                    "opacity": ctx.reference::<f64>(),
+                    "blend": { "type": "string" },
+                    "isolation": { "type": "string" },
+                    "transform": {},
+                    "clip": {},
+                    "at": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["point"],
+                        "properties": {
+                            "point": grammar::pair(ctx.reference::<f64>()),
+                            "transform": {}
+                        }
+                    },
+                    "anchor": ctx.reference::<Anchor>(),
+                    "offset": grammar::pair(ctx.reference::<f64>()),
+                    "rotation": ctx.reference::<f64>(),
+                    "viewport": ctx.reference::<crate::layout::Rect>()
+                }
+            }),
         ])
     })
 }

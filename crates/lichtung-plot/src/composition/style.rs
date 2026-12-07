@@ -237,11 +237,12 @@ pub(crate) fn project_placement(item: &Item) -> Result<Value> {
             "text",
             TextPanelStyle::capture(&crate::layout::TextPanel::decode(text, None)?),
         );
-    } else if let Some(kind) = ["asset", "frozen"]
+    } else if let Some(kind) = ["asset", "frozen", "drawn"]
         .into_iter()
         .find(|name| source.contains_key(name))
     {
-        style.insert(kind, InlineTable::new().into());
+        let style_key = if kind == "drawn" { "frozen" } else { kind };
+        style.insert(style_key, InlineTable::new().into());
     } else {
         return Err(invalid(
             "a bound native placement has no visual declaration without its supplied content",

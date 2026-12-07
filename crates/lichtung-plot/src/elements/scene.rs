@@ -2512,6 +2512,10 @@ impl Element {
                 let (x0, x1, y0, y1) = pixels.resolved_extent();
                 Some((x0, y0, x1, y1))
             }
+            ElementKind::Frozen { fragment } => (!fragment.is_empty()).then(|| {
+                let (ox, oy) = fragment.origin();
+                (ox, oy, ox + fragment.width(), oy + fragment.height())
+            }),
             ElementKind::Group { children } => {
                 let mut acc = None;
                 for child in children {

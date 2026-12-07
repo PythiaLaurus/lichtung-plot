@@ -574,11 +574,24 @@ fn figure_requirements(
     let sources = SourceGraphBlueprint::read(fields, fallback, &mut requirements)?;
     let base = BaseBlueprint::read(fields, native_root(fields), fallback, &mut requirements)?;
     let steps = StepBlueprint::read(fields, fallback, &mut requirements)?;
-    let ext: Vec<String> = steps
+    let mut ext: Vec<String> = steps
         .iter()
         .flat_map(StepBlueprint::drawn_dependencies)
         .map(str::to_owned)
         .collect();
+    if let Some(dep) = base.as_ref().and_then(BaseBlueprint::drawn_dependency) {
+        if dep == "base" {
+            return Err(invalid(
+                "drawn source dependency cycle detected: base -> base",
+            ));
+        }
+        if sources.depends_on_base() {
+            return Err(invalid(format!(
+                "drawn source dependency cycle detected: base -> {dep} -> ... -> base"
+            )));
+        }
+        ext.push(dep.to_owned());
+    }
     let ext_refs: Vec<&str> = ext.iter().map(String::as_str).collect();
     let _ = sources.validate_acyclic(&ext_refs)?;
     if base.is_none()

@@ -84,9 +84,21 @@ fixed_content!(
     &crate::Output,
     crate::composition::Composite,
     &crate::composition::Composite,
-    crate::elements::DrawnElement,
-    &crate::elements::DrawnElement,
 );
+
+impl TryFrom<crate::elements::DrawnElement> for PanelContent {
+    type Error = Error;
+    fn try_from(value: crate::elements::DrawnElement) -> crate::Result<Self> {
+        crate::composition::PanelImage::try_from_drawn(&value)?.try_into()
+    }
+}
+
+impl TryFrom<&crate::elements::DrawnElement> for PanelContent {
+    type Error = Error;
+    fn try_from(value: &crate::elements::DrawnElement) -> crate::Result<Self> {
+        crate::composition::PanelImage::try_from_drawn(value)?.try_into()
+    }
+}
 
 fn element_uses_data_space(el: &crate::elements::Element) -> bool {
     if el

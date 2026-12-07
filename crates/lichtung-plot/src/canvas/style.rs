@@ -639,13 +639,14 @@ fn project_contents(source: &dyn TableLike, style: &mut InlineTable) -> Result<(
                     "text",
                     TextPanelStyle::capture(&TextPanel::decode(text, None)?),
                 );
-            } else if let Some(kind) = ["asset", "frozen"]
+            } else if let Some(kind) = ["asset", "frozen", "drawn"]
                 .into_iter()
                 .find(|name| source.contains_key(name))
             {
                 let mut fixed = InlineTable::new();
                 copy_fields(source, &mut fixed, &["fit", "position", "image_rendering"])?;
-                style.insert(kind, fixed.into());
+                let style_key = if kind == "drawn" { "frozen" } else { kind };
+                style.insert(style_key, fixed.into());
             } else {
                 return Err(invalid(format!("canvas.panels[{index}]: bound native content requires its actual configuration to extract style")));
             }

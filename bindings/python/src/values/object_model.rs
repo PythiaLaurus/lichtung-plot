@@ -2047,8 +2047,11 @@ pub(crate) fn extract_replacement_snapshot(
         let (native, r) = el.snapshot(py)?;
         return Ok((ElementSnapshot::Element(native), r));
     }
+    if let Ok(drawn) = value.extract::<PyRef<'_, PyDrawnElement>>() {
+        return Ok((drawn.native.clone().into(), Vec::new()));
+    }
     Err(PyTypeError::new_err(
-        "replace_element() expects a Layer or Element replacement",
+        "replace_element() expects a Layer, Element, or DrawnElement replacement",
     ))
 }
 

@@ -574,7 +574,7 @@ class Plot(_Handle):
         self._owner.edit_elements_dict(targets, packed)
         return self
 
-    def replace_element(self: _Self, reference: _native.ElementRef, replacement: Layer | Element, /) -> _Self:
+    def replace_element(self: _Self, reference: _native.ElementRef, replacement: Layer | Element | DrawnElement, /) -> _Self:
         """Atomically replace one declaration root or child element, invalidating its old reference."""
         self._owner.replace_element(reference, replacement)
         return self
@@ -3547,7 +3547,7 @@ class Canvas:
         self._owner.edit_elements_dict(targets, packed)
         return self
 
-    def replace_element(self: _Self, reference: _native.ElementRef, replacement: Layer | Element, /) -> _Self:
+    def replace_element(self: _Self, reference: _native.ElementRef, replacement: Layer | Element | DrawnElement, /) -> _Self:
         """Atomically replace one declaration root or child element, invalidating its old reference."""
         self._owner.replace_element(reference, replacement)
         return self

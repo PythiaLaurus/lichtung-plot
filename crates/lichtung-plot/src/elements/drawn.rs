@@ -164,6 +164,7 @@ pub struct DrawnElement {
     pub(crate) source_root_height: f64,
     fonts: Option<Arc<FrozenFontRegistry>>,
     cached_output: Arc<OnceLock<Output>>,
+    source: Option<crate::data::DataSourceInfo>,
 }
 
 impl fmt::Debug for DrawnElement {
@@ -205,6 +206,7 @@ impl DrawnElement {
             source_root_height,
             fonts: None,
             cached_output: Arc::new(OnceLock::new()),
+            source: None,
         }
     }
 
@@ -243,6 +245,7 @@ impl DrawnElement {
             source_root_height,
             fonts,
             cached_output: Arc::new(OnceLock::new()),
+            source: None,
         }
     }
 
@@ -308,6 +311,15 @@ impl DrawnElement {
     #[must_use]
     pub const fn is_empty(&self) -> bool {
         self.is_empty
+    }
+
+    /// Retained recipe binding provenance when constructed through `Resolver::content`.
+    pub(crate) fn source_info(&self) -> Option<&crate::data::DataSourceInfo> {
+        self.source.as_ref()
+    }
+
+    pub(crate) fn set_source_info(&mut self, info: Option<crate::data::DataSourceInfo>) {
+        self.source = info;
     }
 
     /// Semantic structural comparison (for element equality).

@@ -260,6 +260,16 @@ impl From<&Output> for PanelImage {
     }
 }
 
+impl PanelImage {
+    pub(crate) fn try_from_drawn(piece: &crate::elements::DrawnElement) -> crate::Result<Self> {
+        let source = match piece.to_output()? {
+            Some(output) => FixedSource::Frozen(output),
+            None => FixedSource::Empty,
+        };
+        Ok(Self::from_source(PanelSource::Ready(source)))
+    }
+}
+
 impl From<crate::elements::DrawnElement> for PanelImage {
     fn from(piece: crate::elements::DrawnElement) -> Self {
         match piece.to_output() {

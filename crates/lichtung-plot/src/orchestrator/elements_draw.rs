@@ -3384,81 +3384,108 @@ fn emit_element(
         }
         ElementKind::Frozen { fragment } => {
             if !fragment.is_empty() {
-                let (dx, dy) = if let Some((pt, at_tf)) = &el.at {
+                let shift = if let Some((pt, at_tf)) = &el.at {
                     if let Some((ax, ay)) = at_tf.resolve_css(*pt, frame) {
                         let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
                         let (fx, fy) = fragment.origin();
-                        (ax + ox - fx, ay + oy - fy)
+                        let local_rect = crate::layout::Rect::new(
+                            0.0,
+                            0.0,
+                            fragment.width(),
+                            fragment.height(),
+                        )?;
+                        let (anc_x, anc_y) =
+                            el.anchor.unwrap_or(Anchor::TopLeft).point(local_rect)?;
+                        Some((ax + ox - anc_x - fx, ay + oy - anc_y - fy))
                     } else {
-                        (0.0, 0.0)
+                        None
                     }
                 } else {
-                    el.offset.unwrap_or((0.0, 0.0))
+                    let (ox, oy) = el.offset.unwrap_or((0.0, 0.0));
+                    let (lx, ly) = frame.local_origin;
+                    if lx != 0.0 || ly != 0.0 {
+                        let (fx, fy) = fragment.origin();
+                        let local_rect = crate::layout::Rect::new(
+                            0.0,
+                            0.0,
+                            fragment.width(),
+                            fragment.height(),
+                        )?;
+                        let (anc_x, anc_y) =
+                            el.anchor.unwrap_or(Anchor::TopLeft).point(local_rect)?;
+                        Some((lx + ox - anc_x - fx, ly + oy - anc_y - fy))
+                    } else {
+                        Some((ox, oy))
+                    }
                 };
-                let y_shift = frame.figure_height - fragment.source_root_height;
-                for fop in fragment.ops.iter() {
-                    match fop {
-                        DrawOp::BeginRectClip(r) => {
-                            ops.push(DrawOp::BeginRectClip(PixelRect::new(
-                                r.x0 + dx,
-                                r.x1 + dx,
-                                r.y0 + y_shift - dy,
-                                r.y1 + y_shift - dy,
-                            )));
-                        }
-                        DrawOp::BeginPathClip { svg_d, fill_rule } => {
-                            let shifted = if dx == 0.0 && dy == 0.0 {
-                                svg_d.clone()
-                            } else {
-                                Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
-                                    || svg_d.clone(),
-                                    |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
-                                )
-                            };
-                            ops.push(DrawOp::BeginPathClip {
-                                svg_d: shifted,
-                                fill_rule: *fill_rule,
-                            });
-                        }
-                        DrawOp::Path(vp) => {
-                            let mut next = vp.clone();
-                            if dx != 0.0 || dy != 0.0 {
-                                if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) {
-                                    next.svg_d = p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
-                                }
-                                if let Some(ref mut f) = next.fill {
-                                    translate_canonical_paint(f, dx, dy);
-                                }
-                                if let Some(ref mut st) = next.stroke {
-                                    translate_canonical_paint(&mut st.paint, dx, dy);
-                                    if let Some(ref mut gp) = st.gap_paint {
-                                        translate_canonical_paint(gp, dx, dy);
+                if let Some((dx, dy)) = shift {
+                    let y_shift = frame.figure_height - fragment.source_root_height;
+                    for fop in fragment.ops.iter() {
+                        match fop {
+                            DrawOp::BeginRectClip(r) => {
+                                ops.push(DrawOp::BeginRectClip(PixelRect::new(
+                                    r.x0 + dx,
+                                    r.x1 + dx,
+                                    r.y0 + y_shift - dy,
+                                    r.y1 + y_shift - dy,
+                                )));
+                            }
+                            DrawOp::BeginPathClip { svg_d, fill_rule } => {
+                                let shifted = if dx == 0.0 && dy == 0.0 {
+                                    svg_d.clone()
+                                } else {
+                                    Path2D::from_svg_d(svg_d, *fill_rule).map_or_else(
+                                        || svg_d.clone(),
+                                        |p| p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d(),
+                                    )
+                                };
+                                ops.push(DrawOp::BeginPathClip {
+                                    svg_d: shifted,
+                                    fill_rule: *fill_rule,
+                                });
+                            }
+                            DrawOp::Path(vp) => {
+                                let mut next = vp.clone();
+                                if dx != 0.0 || dy != 0.0 {
+                                    if let Some(p) = Path2D::from_svg_d(&vp.svg_d, vp.fill_rule) {
+                                        next.svg_d =
+                                            p.map_affine(|(x, y)| (x + dx, y + dy)).to_svg_d();
+                                    }
+                                    if let Some(ref mut f) = next.fill {
+                                        translate_canonical_paint(f, dx, dy);
+                                    }
+                                    if let Some(ref mut st) = next.stroke {
+                                        translate_canonical_paint(&mut st.paint, dx, dy);
+                                        if let Some(ref mut gp) = st.gap_paint {
+                                            translate_canonical_paint(gp, dx, dy);
+                                        }
                                     }
                                 }
+                                ops.push(DrawOp::Path(next));
                             }
-                            ops.push(DrawOp::Path(next));
-                        }
-                        DrawOp::Image(img) => {
-                            let mut next = img.clone();
-                            if let Some(mat) = next.transform {
-                                if let Ok(tr) = crate::coordinates::Affine2D::translate(dx, dy) {
-                                    if let Ok(shifted) = mat.then(tr) {
-                                        next.transform = Some(shifted);
+                            DrawOp::Image(img) => {
+                                let mut next = img.clone();
+                                if let Some(mat) = next.transform {
+                                    if let Ok(tr) = crate::coordinates::Affine2D::translate(dx, dy)
+                                    {
+                                        if let Ok(shifted) = mat.then(tr) {
+                                            next.transform = Some(shifted);
+                                        }
                                     }
+                                } else {
+                                    next.x += dx;
+                                    next.y += dy;
                                 }
-                            } else {
-                                next.x += dx;
-                                next.y += dy;
+                                ops.push(DrawOp::Image(next));
                             }
-                            ops.push(DrawOp::Image(next));
+                            DrawOp::Text(placed) => {
+                                let mut next = placed.clone();
+                                next.placement.position.x += dx;
+                                next.placement.position.y += y_shift - dy;
+                                ops.push(DrawOp::Text(next));
+                            }
+                            other => ops.push(other.clone()),
                         }
-                        DrawOp::Text(placed) => {
-                            let mut next = placed.clone();
-                            next.placement.position.x += dx;
-                            next.placement.position.y += y_shift - dy;
-                            ops.push(DrawOp::Text(next));
-                        }
-                        other => ops.push(other.clone()),
                     }
                 }
             }

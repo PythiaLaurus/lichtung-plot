@@ -2668,6 +2668,11 @@ impl PyElement {
     }
 
     #[staticmethod]
+    fn frozen(fragment: &super::object_model::PyDrawnElement) -> Self {
+        Self::plain(Element::frozen(fragment.native.clone()))
+    }
+
+    #[staticmethod]
     fn group(py: Python<'_>, children: &Bound<'_, PyAny>) -> PyResult<Self> {
         let mut native_children = Vec::new();
         let mut roots = Vec::new();
