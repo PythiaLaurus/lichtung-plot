@@ -1851,12 +1851,24 @@ fn emit_element_captured(
                                     let oid = if let Some(&existing) = row_owner.get(&row_idx) {
                                         existing
                                     } else {
-                                        let resolved_id = rid.or_else(|| {
-                                            layer
-                                                .source_rows
-                                                .as_ref()
-                                                .and_then(|sr| sr.get(row_idx))
-                                        });
+                                        let resolved_id = rid
+                                            .or_else(|| {
+                                                if let ElementKind::Markers {
+                                                    source_rows: Some(sr),
+                                                    ..
+                                                } = &el.kind
+                                                {
+                                                    sr.get(row_idx)
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                            .or_else(|| {
+                                                layer
+                                                    .source_rows
+                                                    .as_ref()
+                                                    .and_then(|sr| sr.get(row_idx))
+                                            });
                                         let coord_at = |vals: &crate::data::AxisValues| {
                                             use crate::coordinates::DataCoordinate;
                                             match vals {
@@ -1891,11 +1903,13 @@ fn emit_element_captured(
                                                 }
                                             }
                                         };
-                                        let data_pos = layer
-                                            .x
-                                            .as_ref()
+                                        let (x_src, y_src) = match &el.kind {
+                                            ElementKind::Markers { x, y, .. } => (Some(x), Some(y)),
+                                            _ => (layer.x.as_ref(), layer.y.as_ref()),
+                                        };
+                                        let data_pos = x_src
                                             .and_then(coord_at)
-                                            .zip(layer.y.as_ref().and_then(coord_at))
+                                            .zip(y_src.and_then(coord_at))
                                             .map(|(x, y)| {
                                                 crate::coordinates::DataPosition::new(x, y)
                                             });
@@ -3232,7 +3246,12 @@ fn emit_element(
                 )?;
             }
         }
-        ElementKind::Markers { x, y, symbol, .. } => {
+        ElementKind::Markers {
+            x,
+            y,
+            source_rows,
+            symbol,
+        } => {
             let n = x.len().min(y.len());
             for i in 0..n {
                 if !row_allowed(i) {
@@ -3279,9 +3298,13 @@ fn emit_element(
                 )?;
                 let m_end = ops.len();
                 if let Some(rec) = member_recorder.as_deref_mut() {
-                    let meta = authored_row_meta(layer, i).unwrap_or_else(|| {
-                        crate::elements::drawn_store::ScatterPointMeta::row(i, None)
+                    let marker_row_id = source_rows.as_ref().and_then(|sr| sr.get(i));
+                    let mut meta = authored_row_meta(layer, i).unwrap_or_else(|| {
+                        crate::elements::drawn_store::ScatterPointMeta::row(i, marker_row_id)
                     });
+                    if marker_row_id.is_some() {
+                        meta.row_id = marker_row_id;
+                    }
                     rec.push_range(m_start, m_end, &meta)?;
                 }
             }

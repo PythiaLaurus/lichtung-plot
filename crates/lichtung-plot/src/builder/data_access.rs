@@ -165,12 +165,24 @@ pub(crate) fn authored_layer_data(
     owner: &ElementRef,
 ) -> Vec<DataValue> {
     let mut roles = RoleInventory::added(owner, layer.row_count().unwrap_or(0));
-    roles.explicit_rows.clone_from(&layer.source_rows);
+    let marker_fallback = layer.single_markers();
+    roles.explicit_rows = layer
+        .source_rows
+        .clone()
+        .or_else(|| marker_fallback.and_then(|(_, _, sr)| sr.cloned()));
     roles.authored_revisions = Some(&layer.binding_revisions);
-    if let Some(x) = &layer.x {
+    if let Some(x) = layer
+        .x
+        .as_ref()
+        .or_else(|| marker_fallback.map(|(x, _, _)| x))
+    {
         roles.axis(Role::X, x);
     }
-    if let Some(y) = &layer.y {
+    if let Some(y) = layer
+        .y
+        .as_ref()
+        .or_else(|| marker_fallback.map(|(_, y, _)| y))
+    {
         roles.axis(Role::Y, y);
     }
     if let Some(x0) = &layer.x0 {

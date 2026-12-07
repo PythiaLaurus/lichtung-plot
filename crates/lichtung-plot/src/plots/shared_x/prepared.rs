@@ -2164,7 +2164,11 @@ fn prepare(
                         reason = "category counts are admitted source rows"
                     )]
                     {
-                        ranges[side] = (0.0, levels.len() as f64);
+                        ranges[side] = if chart.kind() == PlotKind::Drawing {
+                            (-0.5, (levels.len().saturating_sub(1)) as f64 + 0.5)
+                        } else {
+                            (0.0, levels.len() as f64)
+                        };
                     }
                 }
             } else {
@@ -2572,12 +2576,17 @@ fn collect_added_layer_categories(
         });
         match content {
             crate::builder::AddedLayerContent::Authored(layer) => {
-                let vals = if is_x {
-                    layer.x.as_ref()
+                let target_axis = if is_x {
+                    crate::coordinates::AxisRef::X
                 } else {
-                    layer.y.as_ref()
+                    crate::coordinates::AxisRef::Y
                 };
-                push_authored_axis_categories(chart, vals, row_mask.as_deref(), out);
+                let _ = layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
+                    if include_bounds {
+                        push_authored_axis_categories(chart, Some(col), row_mask.as_deref(), out);
+                    }
+                    Ok(())
+                });
             }
             crate::builder::AddedLayerContent::Scientific(_) => {
                 if let Some(src_cats) =

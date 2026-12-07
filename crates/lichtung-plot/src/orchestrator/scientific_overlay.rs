@@ -338,42 +338,35 @@ pub(crate) fn collect_primary_temporal_domain(
     let default_path = PanelPath::root();
     let active_path = panel_path.unwrap_or(&default_path);
     let is_composite_host = matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix);
-    if collector.kind.is_some() || source.kind() == PlotKind::Drawing {
-        for entry in source.added_layers_spec() {
-            if !entry.visible() {
-                continue;
-            }
-            if !is_composite_host && (facet_cell.is_some() || panel_path.is_some()) {
-                if let Some(target) = entry.content.facet_target() {
-                    if !target.matches_panel(facet_cell, active_path) {
-                        continue;
-                    }
+    let target_axis = if is_x { AxisRef::X } else { AxisRef::Y };
+    let host_accepts_temporal = collector.kind.is_some() || source.kind() == PlotKind::Drawing;
+    for entry in source.added_layers_spec() {
+        if !entry.visible() {
+            continue;
+        }
+        if !is_composite_host && (facet_cell.is_some() || panel_path.is_some()) {
+            if let Some(target) = entry.content.facet_target() {
+                if !target.matches_panel(facet_cell, active_path) {
+                    continue;
                 }
             }
-            let assigned = if is_x {
-                entry.content.x_axis()
-            } else {
-                entry.content.y_axis()
-            };
-            if matches!(assigned, Some(AxisRef::Secondary { .. })) {
-                continue;
-            }
-            let include_bounds = if is_x {
-                entry.content.domain_use().includes_x()
-            } else {
-                entry.content.domain_use().includes_y()
-            };
-            match &entry.content {
-                AddedLayerContent::Authored(layer) => {
-                    let row_mask = facet_cell.and_then(|cell| {
-                        split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
-                    });
-                    let cols = if is_x {
-                        [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
-                    } else {
-                        [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
-                    };
-                    for col in cols.into_iter().flatten() {
+        }
+        match &entry.content {
+            AddedLayerContent::Authored(layer) => {
+                let row_mask = facet_cell.and_then(|cell| {
+                    split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
+                });
+                layer.visit_axis_values(is_x, &target_axis, |col, include_bounds| {
+                    if let Some(tk) = col.temporal_kind() {
+                        if !host_accepts_temporal {
+                            return Err(Error::Data(
+                                format!(
+                                    "{axis_name}: cannot add {} authored data onto a non-temporal host axis (assign an independent secondary axis instead)",
+                                    tk.label()
+                                )
+                                .into(),
+                            ));
+                        }
                         let _ = collector.observe_axis_values(
                             col,
                             None,
@@ -382,22 +375,37 @@ pub(crate) fn collect_primary_temporal_domain(
                             axis_name,
                         )?;
                     }
+                    Ok(())
+                })?;
+            }
+            AddedLayerContent::Scientific(sci) if host_accepts_temporal => {
+                let assigned = if is_x {
+                    entry.content.x_axis()
+                } else {
+                    entry.content.y_axis()
+                };
+                if matches!(assigned, Some(AxisRef::Secondary { .. })) {
+                    continue;
                 }
-                AddedLayerContent::Scientific(sci) => {
-                    if let Some(values) = sci.source.temporal_axis_values(is_x) {
-                        if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
-                            let selected = ov_rows.selected().map(|(s, _)| s);
-                            let _ = collector.observe_axis_values(
-                                values,
-                                selected,
-                                None,
-                                include_bounds,
-                                axis_name,
-                            )?;
-                        }
+                let include_bounds = if is_x {
+                    entry.content.domain_use().includes_x()
+                } else {
+                    entry.content.domain_use().includes_y()
+                };
+                if let Some(values) = sci.source.temporal_axis_values(is_x) {
+                    if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
+                        let selected = ov_rows.selected().map(|(s, _)| s);
+                        let _ = collector.observe_axis_values(
+                            values,
+                            selected,
+                            None,
+                            include_bounds,
+                            axis_name,
+                        )?;
                     }
                 }
             }
+            AddedLayerContent::Scientific(_) => {}
         }
     }
     let mut explicit_window = source.validate_primary_temporal_spec(side, collector.kind)?;
@@ -435,10 +443,6 @@ type CollectedTemporal = (
     Option<(i128, i128)>,
 );
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "collects secondary axis window, authored columns, and scientific overlays cohesively"
-)]
 fn collect_secondary_temporal_domain(
     source: &PlotDescription,
     sec: &crate::coordinates::SecondaryAxis,
@@ -480,30 +484,12 @@ fn collect_secondary_temporal_domain(
                 }
             }
         }
-        let assigned = if horiz {
-            entry.content.x_axis()
-        } else {
-            entry.content.y_axis()
-        };
-        if assigned != Some(&axis_ref) {
-            continue;
-        }
-        let include_bounds = if horiz {
-            entry.content.domain_use().includes_x()
-        } else {
-            entry.content.domain_use().includes_y()
-        };
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
                 let row_mask = facet_cell.and_then(|cell| {
                     split_mask_for_cols(layer.split.as_ref(), layer.split_col.as_ref(), cell)
                 });
-                let cols = if horiz {
-                    [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
-                } else {
-                    [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
-                };
-                for col in cols.into_iter().flatten() {
+                layer.visit_axis_values(horiz, &axis_ref, |col, include_bounds| {
                     let _ = collector.observe_axis_values(
                         col,
                         None,
@@ -511,9 +497,23 @@ fn collect_secondary_temporal_domain(
                         include_bounds,
                         &axis_name,
                     )?;
-                }
+                    Ok(())
+                })?;
             }
             AddedLayerContent::Scientific(sci) => {
+                let assigned = if horiz {
+                    entry.content.x_axis()
+                } else {
+                    entry.content.y_axis()
+                };
+                if assigned != Some(&axis_ref) {
+                    continue;
+                }
+                let include_bounds = if horiz {
+                    entry.content.domain_use().includes_x()
+                } else {
+                    entry.content.domain_use().includes_y()
+                };
                 if let Some(values) = sci.source.temporal_axis_values(horiz) {
                     if let Some(ov_rows) = build_row_selection(sci, facet_cell, None)? {
                         let selected = ov_rows.selected().map(|(s, _)| s);

@@ -2350,15 +2350,41 @@ fn validate_selection(
                 vec![MemberKind::Index],
             )
         }
-        ResolvedTarget::AuthoredRoot { vec_index, .. }
-        | ResolvedTarget::AuthoredElement { vec_index, .. } => {
+        ResolvedTarget::AuthoredRoot { vec_index, .. } => {
             let l = desc.payload.added_layers[*vec_index]
                 .as_authored()
                 .expect("authored layer entry");
             let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
+            let sr = l
+                .source_rows
+                .as_ref()
+                .or_else(|| l.single_markers().and_then(|(_, _, msr)| msr));
             (
-                l.source_rows.as_ref(),
+                sr,
                 l.row_count().unwrap_or(0),
+                l.id.clone(),
+                gk,
+                vec![MemberKind::Index, MemberKind::Path, MemberKind::Segment],
+            )
+        }
+        ResolvedTarget::AuthoredElement {
+            vec_index, path, ..
+        } => {
+            let l = desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry");
+            let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
+            let marker = l.markers_at_path(path);
+            let sr = marker
+                .and_then(|(_, _, msr)| msr)
+                .or(l.source_rows.as_ref());
+            let count = marker
+                .map(|(x, _, _)| x.len())
+                .or_else(|| l.row_count())
+                .unwrap_or(0);
+            (
+                sr,
+                count,
                 l.id.clone(),
                 gk,
                 vec![MemberKind::Index, MemberKind::Path, MemberKind::Segment],

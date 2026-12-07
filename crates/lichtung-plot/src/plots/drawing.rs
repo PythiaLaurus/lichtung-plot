@@ -62,38 +62,38 @@ pub(crate) fn prepare(
         match &entry.content {
             crate::builder::AddedLayerContent::Authored(layer) => {
                 layer.data_bounds(&mut x_acc, &mut y_acc);
-                if layer.visible
-                    && layer.domain_use.includes_x()
-                    && matches!(
-                        layer.x.as_ref(),
-                        Some(
+                let _ = layer.visit_axis_values(true, &AxisRef::X, |col, include_bounds| {
+                    if include_bounds
+                        && matches!(
+                            col,
                             crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
                         )
-                    )
-                {
-                    push_authored_axis_categories(
-                        source,
-                        layer.x.as_ref(),
-                        None,
-                        x_cats.get_or_insert_with(Vec::new),
-                    );
-                }
-                if layer.visible
-                    && layer.domain_use.includes_y()
-                    && matches!(
-                        layer.y.as_ref(),
-                        Some(
+                    {
+                        push_authored_axis_categories(
+                            source,
+                            Some(col),
+                            None,
+                            x_cats.get_or_insert_with(Vec::new),
+                        );
+                    }
+                    Ok(())
+                });
+                let _ = layer.visit_axis_values(false, &AxisRef::Y, |col, include_bounds| {
+                    if include_bounds
+                        && matches!(
+                            col,
                             crate::data::AxisValues::Category(_) | crate::data::AxisValues::Keys(_)
                         )
-                    )
-                {
-                    push_authored_axis_categories(
-                        source,
-                        layer.y.as_ref(),
-                        None,
-                        y_cats.get_or_insert_with(Vec::new),
-                    );
-                }
+                    {
+                        push_authored_axis_categories(
+                            source,
+                            Some(col),
+                            None,
+                            y_cats.get_or_insert_with(Vec::new),
+                        );
+                    }
+                    Ok(())
+                });
             }
             crate::builder::AddedLayerContent::Scientific(sci) => {
                 if !sci.visible {

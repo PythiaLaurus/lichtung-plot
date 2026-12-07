@@ -815,27 +815,38 @@ fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) -> AxisDoma
     if let Some(tw) = &spec.temporal_window {
         return AxisDomainKind::Temporal(tw.kind());
     }
+    if let Some(ticks) = &spec.temporal_exact_ticks {
+        if let Some(k) = ticks.first().and_then(|t| t.position.temporal_kind()) {
+            return AxisDomainKind::Temporal(k);
+        }
+    }
+    let target_axis = if horizontal { AxisRef::X } else { AxisRef::Y };
     for entry in desc.added_layers_spec() {
-        let assigned = if horizontal {
-            entry.content.x_axis()
-        } else {
-            entry.content.y_axis()
-        };
-        if matches!(assigned, Some(AxisRef::Secondary { .. })) {
+        if !entry.visible() {
             continue;
         }
         match &entry.content {
             AddedLayerContent::Authored(layer) => {
-                let vals = if horizontal {
-                    layer.x.as_ref()
-                } else {
-                    layer.y.as_ref()
-                };
-                if let Some(v) = vals {
-                    return AxisDomainKind::from_axis_values(v);
+                let mut found = None;
+                let _ = layer.visit_axis_values(horizontal, &target_axis, |col, _| {
+                    if found.is_none() {
+                        found = Some(AxisDomainKind::from_axis_values(col));
+                    }
+                    Ok(())
+                });
+                if let Some(k) = found {
+                    return k;
                 }
             }
             AddedLayerContent::Scientific(sci) => {
+                let assigned = if horizontal {
+                    entry.content.x_axis()
+                } else {
+                    entry.content.y_axis()
+                };
+                if matches!(assigned, Some(AxisRef::Secondary { .. })) {
+                    continue;
+                }
                 let kinds = plot_axis_domain_kinds(&sci.source);
                 let k = kinds[usize::from(!horizontal)];
                 if !matches!(k, AxisDomainKind::Any | AxisDomainKind::None) {
@@ -1380,14 +1391,6 @@ pub(crate) fn independent_secondary_auto_bounds(
                 }
             }
         }
-        let assigned = if horizontal {
-            content.x_axis()
-        } else {
-            content.y_axis()
-        };
-        if assigned != Some(&target) {
-            continue;
-        }
         let use_axis = if horizontal {
             content.domain_use().includes_x()
         } else {
@@ -1404,9 +1407,22 @@ pub(crate) fn independent_secondary_auto_bounds(
         };
         match content {
             AddedLayerContent::Authored(layer) => {
-                layer.axis_numeric_bounds_masked(horizontal, row_mask.as_deref(), &mut acc);
+                layer.axis_numeric_bounds_for_axis(
+                    horizontal,
+                    Some(&target),
+                    row_mask.as_deref(),
+                    &mut acc,
+                );
             }
             AddedLayerContent::Scientific(_) => {
+                let assigned = if horizontal {
+                    content.x_axis()
+                } else {
+                    content.y_axis()
+                };
+                if assigned != Some(&target) {
+                    continue;
+                }
                 for overlays in scientific_overlay_sets {
                     if let Some(ov) = crate::orchestrator::scientific_overlay::find_prepared_overlay(
                         overlays, entry.slot,

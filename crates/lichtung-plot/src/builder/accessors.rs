@@ -139,35 +139,40 @@ impl PlotDescription {
                     return Some(kind);
                 }
             }
+            let target_axis = if x {
+                crate::coordinates::AxisRef::X
+            } else {
+                crate::coordinates::AxisRef::Y
+            };
             for entry in self.added_layers_spec() {
                 if !entry.visible() {
                     continue;
                 }
-                let assigned = if x {
-                    entry.content.x_axis()
-                } else {
-                    entry.content.y_axis()
-                };
-                if matches!(
-                    assigned,
-                    Some(crate::coordinates::AxisRef::Secondary { .. })
-                ) {
-                    continue;
-                }
                 match &entry.content {
                     crate::builder::AddedLayerContent::Authored(layer) => {
-                        let cols = if x {
-                            [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
-                        } else {
-                            [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
-                        };
-                        for col in cols.into_iter().flatten() {
-                            if let Some(k) = col.temporal_kind() {
-                                return Some(k);
+                        let mut found = None;
+                        let _ = layer.visit_axis_values(x, &target_axis, |col, _| {
+                            if found.is_none() {
+                                found = col.temporal_kind();
                             }
+                            Ok(())
+                        });
+                        if let Some(k) = found {
+                            return Some(k);
                         }
                     }
                     crate::builder::AddedLayerContent::Scientific(sci) => {
+                        let assigned = if x {
+                            entry.content.x_axis()
+                        } else {
+                            entry.content.y_axis()
+                        };
+                        if matches!(
+                            assigned,
+                            Some(crate::coordinates::AxisRef::Secondary { .. })
+                        ) {
+                            continue;
+                        }
                         if let Some(k) = sci.source.temporal_axis_kind(x) {
                             return Some(k);
                         }
@@ -206,28 +211,28 @@ impl PlotDescription {
             if !entry.visible() {
                 continue;
             }
-            let assigned = if horiz {
-                entry.content.x_axis()
-            } else {
-                entry.content.y_axis()
-            };
-            if assigned != Some(&target) {
-                continue;
-            }
             match &entry.content {
                 crate::builder::AddedLayerContent::Authored(layer) => {
-                    let cols = if horiz {
-                        [layer.x.as_ref(), layer.x0.as_ref(), layer.x1.as_ref()]
-                    } else {
-                        [layer.y.as_ref(), layer.y0.as_ref(), layer.y1.as_ref()]
-                    };
-                    for col in cols.into_iter().flatten() {
-                        if let Some(k) = col.temporal_kind() {
-                            return Some(k);
+                    let mut found = None;
+                    let _ = layer.visit_axis_values(horiz, &target, |col, _| {
+                        if found.is_none() {
+                            found = col.temporal_kind();
                         }
+                        Ok(())
+                    });
+                    if let Some(k) = found {
+                        return Some(k);
                     }
                 }
                 crate::builder::AddedLayerContent::Scientific(sci) => {
+                    let assigned = if horiz {
+                        entry.content.x_axis()
+                    } else {
+                        entry.content.y_axis()
+                    };
+                    if assigned != Some(&target) {
+                        continue;
+                    }
                     if let Some(k) = sci.source.temporal_axis_kind(horiz) {
                         return Some(k);
                     }
