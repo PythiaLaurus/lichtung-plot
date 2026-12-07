@@ -64,10 +64,6 @@ pub(crate) struct RootAssignment {
 
 #[derive(Clone, Copy)]
 pub(crate) struct RootPlotAssignmentRef<'a> {
-    #[expect(
-        dead_code,
-        reason = "retains root lineage for the plot view; drawing dimensions belong to the local assignment"
-    )]
     pub(crate) root: &'a RootAssignment,
     pub(crate) local: &'a PlotMeasureAssignment,
 }

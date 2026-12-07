@@ -288,6 +288,25 @@ pub(crate) struct PrimaryRenderContext {
     pub(crate) projection: Projection,
     pub(crate) pick_collector: Option<Arc<Mutex<PickCollector>>>,
     pub(crate) drawn_collector: Arc<Mutex<DrawnCollector>>,
+    /// Layer slot owned by this emission (`LayerSlot::Primary` for host primary;
+    /// `LayerSlot::Added(slot)` for overlaid/added native scientific layers).
+    pub(crate) layer_slot: LayerSlot,
+    /// Declaration instance identity of this layer root (`placement_id` for host primary;
+    /// `sci.source.identity` for overlaid/added native scientific layers).
+    pub(crate) layer_identity: InstanceId,
+    /// Optional explicit sibling declaration name for added scientific layers.
+    pub(crate) layer_name: Option<Arc<str>>,
+    /// Optional assigned axis metadata for `DrawnElement` extraction.
+    pub(crate) layer_axis: Option<crate::coordinates::AxisRef>,
+    /// Optional clip override (`DataClip::Visible` suppresses default panel clip on overlays).
+    pub(crate) clip_override: Option<DataClip>,
+}
+
+impl PrimaryRenderContext {
+    #[must_use]
+    pub(crate) fn is_overlay(&self) -> bool {
+        self.layer_slot != LayerSlot::Primary
+    }
 }
 
 impl std::fmt::Debug for PrimaryRenderContext {
@@ -425,7 +444,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
             || !source.payload.element_overrides.is_empty();
         let primary_visible = source.primary_visible_spec();
         let capture_picks = ctx.pick_collector.is_some();
-        if capture_picks {
+        if capture_picks && !ctx.is_overlay() {
             if let Some(pick_arc) = &ctx.pick_collector {
                 if let Ok(mut guard) = pick_arc.lock() {
                     guard.reset_panel_primary(
@@ -468,16 +487,21 @@ impl<'a> PrimaryOverrideBackend<'a> {
     }
 
     pub(crate) fn begin_primary_root_effects(&mut self) -> Result<()> {
-        if !self.has_overrides {
-            return Ok(());
-        }
-        let rec = self.primary_root_record();
-        if let Some(clip) = &rec.clip {
+        let rec = if self.has_overrides {
+            self.primary_root_record()
+        } else {
+            LocalEditRecord::default()
+        };
+        let eff_clip = rec.clip.as_ref().or(self.ctx.clip_override.as_ref());
+        if let Some(clip) = eff_clip {
             if let Some((svg_d, rule)) = self.clip_to_svg_path(clip) {
                 self.inner.begin_path_clip(&svg_d, rule)?;
                 self.scope_table.push_path_clip(&svg_d, rule);
                 self.root_clip_open = true;
             }
+        }
+        if !self.has_overrides {
+            return Ok(());
         }
         let needs_group = rec.opacity.is_some()
             || rec.blend.is_some_and(|b| b != BlendMode::Normal)
@@ -537,13 +561,15 @@ impl<'a> PrimaryOverrideBackend<'a> {
             };
 
         if let Ok(mut guard) = self.ctx.drawn_collector.lock() {
-            guard.reset_panel_primary(&self.ctx.panel_path);
+            if !self.ctx.is_overlay() {
+                guard.reset_panel_primary(&self.ctx.panel_path);
+            }
             if !self.primary_root_capture.is_empty() {
                 let root_ref = ElementRef::layer(
                     &self.ctx.root_id,
                     &self.ctx.placement_id,
-                    &self.ctx.placement_id,
-                    LayerSlot::Primary,
+                    &self.ctx.layer_identity,
+                    self.ctx.layer_slot,
                     &self.ctx.panel_path,
                     &self.ctx.declaring_panel,
                 )
@@ -552,9 +578,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 if !indexed.is_unpopulated() || hidden.is_some() {
                     guard.push(DrawnEntry::indexed(
                         root_ref,
-                        None,
+                        self.ctx.layer_name.clone(),
                         self.ctx.panel_path.clone(),
-                        None,
+                        self.ctx.layer_axis.clone(),
                         Vec::new(),
                         indexed,
                         root_h,
@@ -573,9 +599,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
                 let child_ref = ElementRef::child(
                     &self.ctx.root_id,
                     &self.ctx.placement_id,
-                    &self.ctx.placement_id,
+                    &self.ctx.layer_identity,
                     cid,
-                    LayerSlot::Primary,
+                    self.ctx.layer_slot,
                     role,
                     side,
                     &panel,
@@ -587,7 +613,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     child_ref,
                     None,
                     panel,
-                    None,
+                    self.ctx.layer_axis.clone(),
                     Vec::new(),
                     indexed,
                     root_h,
@@ -664,7 +690,8 @@ impl<'a> PrimaryOverrideBackend<'a> {
     fn is_suppressed_by_visibility(&self) -> bool {
         if let Some(tag) = self.current_tag() {
             if tag.is_chrome {
-                return false;
+                // Suppress inline family chrome (e.g. Beeswarm/Heatmap colorbars) when overlaid.
+                return self.ctx.is_overlay();
             }
             if let Some((_, id)) = &tag.auxiliary_layer {
                 return !resolve_aux_layer_visible(self.source, id);
@@ -899,9 +926,9 @@ impl<'a> PrimaryOverrideBackend<'a> {
                     ElementRef::child(
                         &self.ctx.root_id,
                         &self.ctx.placement_id,
-                        &self.ctx.placement_id,
+                        &self.ctx.layer_identity,
                         cid,
-                        LayerSlot::Primary,
+                        self.ctx.layer_slot,
                         tag.role,
                         tag.side,
                         &panel,
@@ -909,7 +936,7 @@ impl<'a> PrimaryOverrideBackend<'a> {
                         Some(obs_rev),
                     )
                 });
-            (Some(LayerSlot::Primary), r)
+            (Some(self.ctx.layer_slot), r)
         };
         let selected_ref = decl_ref.as_ref().map(|d| {
             if let Some(id) = tag.row_id {
@@ -941,7 +968,11 @@ impl<'a> PrimaryOverrideBackend<'a> {
             visible_bounds: None,
             parts: Vec::new(),
         };
-        let owner_id = pick_arc.lock().ok()?.register_primary_owner(&panel, el)?;
+        let owner_id = if self.ctx.is_overlay() {
+            pick_arc.lock().ok()?.register_authored_owner(&panel, el)?
+        } else {
+            pick_arc.lock().ok()?.register_primary_owner(&panel, el)?
+        };
         self.pick_owner_cache.insert(key, owner_id);
         Some(owner_id)
     }
@@ -1558,7 +1589,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
     }
 
     fn begin_paint_batch(&mut self, reference: &crate::layout::PaintBatchRef) -> Result<()> {
-        self.inner.begin_paint_batch(reference)?;
+        if !self.ctx.is_overlay() {
+            self.inner.begin_paint_batch(reference)?;
+        }
         if self.paint_batch_depth == 0 {
             if let Some(svg_d) = &self.domain_clip_d {
                 self.inner.begin_path_clip(svg_d, FillRule::EvenOdd)?;
@@ -1577,7 +1610,11 @@ impl Backend for PrimaryOverrideBackend<'_> {
         } else {
             Ok(())
         };
-        let end_res = self.inner.end_paint_batch();
+        let end_res = if self.ctx.is_overlay() {
+            Ok(())
+        } else {
+            self.inner.end_paint_batch()
+        };
         clip_res?;
         end_res
     }
@@ -1648,6 +1685,10 @@ impl Backend for PrimaryOverrideBackend<'_> {
     }
 
     fn begin_clip(&mut self, region: PixelRect) -> Result<()> {
+        if matches!(self.ctx.clip_override, Some(DataClip::Visible)) && self.clip_stack.is_empty() {
+            self.clip_stack.push(region);
+            return Ok(());
+        }
         self.clip_stack.push(region);
         self.scope_table.push_rect_clip(region);
         self.inner.begin_clip(region)
@@ -1655,6 +1696,9 @@ impl Backend for PrimaryOverrideBackend<'_> {
 
     fn end_clip(&mut self) -> Result<()> {
         let _ = self.clip_stack.pop();
+        if matches!(self.ctx.clip_override, Some(DataClip::Visible)) && self.clip_stack.is_empty() {
+            return Ok(());
+        }
         self.scope_table.pop();
         self.inner.end_clip()
     }

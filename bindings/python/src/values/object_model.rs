@@ -1450,9 +1450,22 @@ pub(crate) fn snapshot_to_py_with_roots(
     snapshot: ElementSnapshot,
     roots: callbacks::CallbackRoots,
 ) -> PyResult<Py<PyAny>> {
+    snapshot_to_py_with_roots_and_inputs(py, snapshot, roots, None)
+}
+
+pub(crate) fn snapshot_to_py_with_roots_and_inputs(
+    py: Python<'_>,
+    snapshot: ElementSnapshot,
+    roots: callbacks::CallbackRoots,
+    inputs: Option<crate::input::InputRoots>,
+) -> PyResult<Py<PyAny>> {
     match snapshot {
         ElementSnapshot::Layer(layer) => {
-            Ok(Py::new(py, PyLayer::from_native_with_roots(layer, roots))?.into_any())
+            let py_layer = match inputs {
+                Some(inp) => PyLayer::from_native_with_roots_and_inputs(layer, roots, inp),
+                None => PyLayer::from_native_with_roots(layer, roots),
+            };
+            Ok(Py::new(py, py_layer)?.into_any())
         }
         ElementSnapshot::Element(el) => {
             Ok(Py::new(py, PyElement::with_roots(el, roots))?.into_any())
@@ -1672,7 +1685,11 @@ pub(crate) fn build_overlay_options(
         }
     };
     if let Some(sv) = source_view {
-        overlay = overlay.source_view(extract_facet_cell(sv)?);
+        if let Ok(pp) = sv.extract::<PyRef<'_, PyPanelPath>>() {
+            overlay = overlay.source_panel(pp.native.clone());
+        } else {
+            overlay = overlay.source_view(extract_facet_cell(sv)?);
+        }
     }
     if let Some(ax) = x_axis {
         if let Ok(s) = ax.extract::<&str>() {

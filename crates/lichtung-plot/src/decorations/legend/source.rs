@@ -332,6 +332,11 @@ impl GuideSourceKey {
         Ok(key)
     }
 
+    pub(crate) const fn with_layer_slot(mut self, slot: crate::elements::LayerSlot) -> Self {
+        self.layer_slot = slot;
+        self
+    }
+
     fn rgb(&self, role: MarkPaintRole) -> RgbBinding {
         match &self.identity {
             GuideEntryIdentity::Category { field, value } => RgbBinding::Mapped {

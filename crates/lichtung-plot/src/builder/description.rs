@@ -8,11 +8,248 @@ use super::{
     SourceRows, Theme, WaterfallLabels,
 };
 
-/// One monotonically addressed attached authored layer (`LayerSlot::Added(slot)`).
+/// Host-assigned native scientific primary layer preserving its complete exact
+/// [`PlotDescription`] (native input mode, stat preparation, intervals, roles, explicit
+/// sub-theme, `element_overrides`, `source_rows`, and child identities) without flattening
+/// into ad-hoc authored shapes (`B04` / `02` / `01a`).
+#[derive(Clone)]
+pub(crate) struct ScientificLayer {
+    pub(crate) source: PlotDescription,
+    pub(crate) name: Option<String>,
+    pub(crate) visible: bool,
+    pub(crate) facet_target: Option<crate::elements::ViewTarget>,
+    pub(crate) split: Option<CategoryValues>,
+    pub(crate) split_col: Option<CategoryValues>,
+    /// Selected original facet cell when extracted from a faceted source plot.
+    pub(crate) source_view: Option<crate::layout::FacetCell>,
+    /// Selected composite panel path when extracted from a composite source (`Marginal`/`Matrix`).
+    pub(crate) source_region: Option<crate::layout::PanelPath>,
+    pub(crate) x_axis: Option<crate::coordinates::AxisRef>,
+    pub(crate) y_axis: Option<crate::coordinates::AxisRef>,
+    pub(crate) clip: Option<crate::coordinates::DataClip>,
+    pub(crate) domain_use: crate::elements::DomainUse,
+    pub(crate) layer_key: crate::elements::LayerKey,
+    /// Accent rotation offset applied only when the source carries no explicit theme/color override
+    /// and no categorical/continuous color mapping so overlaid single-series stay distinguishable.
+    pub(crate) color_offset: usize,
+    pub(crate) from_read_element: bool,
+}
+
+impl ScientificLayer {
+    pub(crate) fn from_description(mut source: PlotDescription, color_offset: usize) -> Self {
+        let visible = source.primary_visible_spec();
+        // Constructor/context `default_theme` inherits host theme; explicit `theme` stays intact.
+        {
+            let p = source.payload_mut();
+            p.default_theme = None;
+            p.added_layers.clear();
+            p.layer_draw_order.retain(|s| {
+                *s == crate::elements::LayerSlot::Primary
+                    || matches!(s, crate::elements::LayerSlot::Added(id)
+                        if p.point_layer_slots.contains(id) || p.bar_point_layer_slots.contains(id))
+            });
+            p.primary_present = true;
+            p.primary_visible = true;
+        }
+        let source = source.with_fresh_scientific_identity();
+        Self {
+            source,
+            name: None,
+            visible,
+            facet_target: None,
+            split: None,
+            split_col: None,
+            source_view: None,
+            source_region: None,
+            x_axis: None,
+            y_axis: None,
+            clip: None,
+            domain_use: crate::elements::DomainUse::Include,
+            layer_key: crate::elements::LayerKey::Auto,
+            color_offset,
+            from_read_element: false,
+        }
+    }
+
+    pub(crate) fn with_fresh_identity(mut self) -> Self {
+        self.source = self.source.with_fresh_scientific_identity();
+        self
+    }
+
+    pub(crate) fn row_count(&self) -> Option<usize> {
+        let n = self.source.input_ref().len();
+        (n > 0).then_some(n)
+    }
+
+    pub(crate) fn strip_attachment_metadata(&mut self) {
+        self.name = None;
+        self.facet_target = None;
+        self.split = None;
+        self.split_col = None;
+    }
+}
+
+/// Content stored in an attached `LayerSlot::Added(slot)` entry.
+#[derive(Clone)]
+pub(crate) enum AddedLayerContent {
+    Authored(Box<crate::elements::AuthoredLayer>),
+    Scientific(Box<ScientificLayer>),
+}
+
+impl AddedLayerContent {
+    pub(crate) fn with_fresh_identity(self) -> Self {
+        match self {
+            Self::Authored(a) => Self::Authored(Box::new(a.with_fresh_identity())),
+            Self::Scientific(s) => Self::Scientific(Box::new(s.with_fresh_identity())),
+        }
+    }
+
+    pub(crate) fn id(&self) -> &crate::data::InstanceId {
+        match self {
+            Self::Authored(a) => &a.id,
+            Self::Scientific(s) => &s.source.identity,
+        }
+    }
+
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Self::Authored(a) => a.name.as_deref(),
+            Self::Scientific(s) => s.name.as_deref(),
+        }
+    }
+
+    pub(crate) fn set_name(&mut self, name: Option<String>) {
+        match self {
+            Self::Authored(a) => a.name = name,
+            Self::Scientific(s) => s.name = name,
+        }
+    }
+
+    pub(crate) fn visible(&self) -> bool {
+        match self {
+            Self::Authored(a) => a.visible,
+            Self::Scientific(s) => s.visible,
+        }
+    }
+
+    pub(crate) fn row_count(&self) -> Option<usize> {
+        match self {
+            Self::Authored(a) => a.row_count(),
+            Self::Scientific(s) => s.row_count(),
+        }
+    }
+
+    pub(crate) fn x_axis(&self) -> Option<&crate::coordinates::AxisRef> {
+        match self {
+            Self::Authored(a) => a.x_axis.as_ref(),
+            Self::Scientific(s) => s.x_axis.as_ref(),
+        }
+    }
+
+    pub(crate) fn y_axis(&self) -> Option<&crate::coordinates::AxisRef> {
+        match self {
+            Self::Authored(a) => a.y_axis.as_ref(),
+            Self::Scientific(s) => s.y_axis.as_ref(),
+        }
+    }
+
+    pub(crate) fn facet_target(&self) -> Option<&crate::elements::ViewTarget> {
+        match self {
+            Self::Authored(a) => a.facet_target.as_ref(),
+            Self::Scientific(s) => s.facet_target.as_ref(),
+        }
+    }
+
+    pub(crate) fn split(&self) -> Option<&CategoryValues> {
+        match self {
+            Self::Authored(a) => a.split.as_ref(),
+            Self::Scientific(s) => s.split.as_ref(),
+        }
+    }
+
+    pub(crate) fn split_col(&self) -> Option<&CategoryValues> {
+        match self {
+            Self::Authored(a) => a.split_col.as_ref(),
+            Self::Scientific(s) => s.split_col.as_ref(),
+        }
+    }
+
+    pub(crate) fn domain_use(&self) -> crate::elements::DomainUse {
+        match self {
+            Self::Authored(a) => a.domain_use,
+            Self::Scientific(s) => s.domain_use,
+        }
+    }
+
+    pub(crate) fn layer_key(&self) -> &crate::elements::LayerKey {
+        match self {
+            Self::Authored(a) => &a.layer_key,
+            Self::Scientific(s) => &s.layer_key,
+        }
+    }
+}
+
+/// One monotonically addressed attached layer (`LayerSlot::Added(slot)`).
 #[derive(Clone)]
 pub(crate) struct AddedLayerEntry {
     pub(crate) slot: usize,
-    pub(crate) layer: crate::elements::AuthoredLayer,
+    pub(crate) content: AddedLayerContent,
+}
+
+impl AddedLayerEntry {
+    pub(crate) fn authored(slot: usize, layer: crate::elements::AuthoredLayer) -> Self {
+        Self {
+            slot,
+            content: AddedLayerContent::Authored(Box::new(layer)),
+        }
+    }
+
+    pub(crate) fn scientific(slot: usize, layer: ScientificLayer) -> Self {
+        Self {
+            slot,
+            content: AddedLayerContent::Scientific(Box::new(layer)),
+        }
+    }
+
+    pub(crate) fn id(&self) -> &crate::data::InstanceId {
+        self.content.id()
+    }
+
+    pub(crate) fn name(&self) -> Option<&str> {
+        self.content.name()
+    }
+
+    pub(crate) fn visible(&self) -> bool {
+        self.content.visible()
+    }
+
+    pub(crate) fn as_authored(&self) -> Option<&crate::elements::AuthoredLayer> {
+        match &self.content {
+            AddedLayerContent::Authored(a) => Some(a),
+            AddedLayerContent::Scientific(_) => None,
+        }
+    }
+
+    pub(crate) fn as_authored_mut(&mut self) -> Option<&mut crate::elements::AuthoredLayer> {
+        match &mut self.content {
+            AddedLayerContent::Authored(a) => Some(a),
+            AddedLayerContent::Scientific(_) => None,
+        }
+    }
+
+    pub(crate) fn as_scientific(&self) -> Option<&ScientificLayer> {
+        match &self.content {
+            AddedLayerContent::Scientific(s) => Some(s),
+            AddedLayerContent::Authored(_) => None,
+        }
+    }
+
+    pub(crate) fn as_scientific_mut(&mut self) -> Option<&mut ScientificLayer> {
+        match &mut self.content {
+            AddedLayerContent::Scientific(s) => Some(s),
+            AddedLayerContent::Authored(_) => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -54,10 +291,10 @@ pub(crate) struct SharedPayload {
     pub(super) x_label: crate::Text,
     pub(super) y_label: crate::Text,
     pub(super) labels: Labels,
-    pub(super) axes: [AuthoredAxisSpec; 2],
+    pub(crate) axes: [AuthoredAxisSpec; 2],
     pub(super) text_layouts: crate::text::roles::TextRoles,
     pub(super) theme: Option<Arc<Theme>>,
-    pub(super) default_theme: Option<Arc<Theme>>,
+    pub(crate) default_theme: Option<Arc<Theme>>,
     pub(crate) significance: Vec<crate::significance::SignificanceAnnotation>,
     pub(super) bar_spacing: BarSpacing,
     pub(super) histogram_bins: HistogramBins,
@@ -278,32 +515,73 @@ impl PlotDescription {
         &self.payload.local_axis_overrides
     }
 
+    pub(crate) fn with_fresh_scientific_identity(mut self) -> Self {
+        let old_root = self.identity.clone();
+        let new_root = crate::data::InstanceId::new();
+        self.identity = new_root.clone();
+        let (new_children, mut id_map) = self.payload.primary_child_ids.remap_fresh();
+        id_map.insert(old_root, new_root);
+        let p = self.payload_mut();
+        for pl in &mut p.point_layers {
+            let new_id = crate::data::InstanceId::new();
+            id_map.insert(pl.identity.clone(), new_id.clone());
+            pl.identity = new_id;
+        }
+        for bpl in &mut p.bar_point_layers {
+            let new_id = crate::data::InstanceId::new();
+            id_map.insert(bpl.identity.clone(), new_id.clone());
+            bpl.identity = new_id;
+        }
+        p.primary_child_ids = new_children;
+        let old_overrides = std::mem::take(&mut p.element_overrides);
+        let mut new_overrides = std::collections::HashMap::with_capacity(old_overrides.len());
+        for (mut key, val) in old_overrides {
+            if let Some(mapped) = id_map.get(&key.instance) {
+                key.instance = mapped.clone();
+            }
+            new_overrides.insert(key, val);
+        }
+        p.element_overrides = new_overrides;
+        self
+    }
+
     #[expect(
         clippy::too_many_lines,
-        reason = "atomically validates overlay target, split, secondary axes, name, and draw order before mutating"
+        reason = "atomically validates overlay target, split, compatibility, secondary axes, sibling names, and draw order before mutating"
     )]
-    pub(crate) fn apply_overlay_and_push(
+    pub(crate) fn apply_overlay_and_push_contents(
         &mut self,
-        mut layer: crate::elements::AuthoredLayer,
-        options: crate::elements::Overlay,
+        mut items: Vec<(AddedLayerContent, bool)>,
+        options: &crate::elements::Overlay,
         inherited_horiz: Option<&crate::coordinates::AxisOptions>,
         inherited_vert: Option<&crate::coordinates::AxisOptions>,
-    ) -> crate::Result<usize> {
+    ) -> crate::Result<Vec<usize>> {
         options.validate()?;
         if let Some(target) = &options.target {
-            crate::elements::overlay::validate_view_target_against_host(
-                self.facet_spec(),
+            crate::elements::overlay::validate_view_target_against_host_plot(
+                self,
                 target,
                 "overlay/add_with",
             )?;
         }
-        crate::elements::overlay::validate_split_against_host(
-            self.facet_spec(),
-            layer.row_count(),
-            options.split.as_ref(),
-            options.split_grid.as_ref(),
-            "overlay/add_with",
-        )?;
+        for (content, is_primary_item) in &items {
+            if *is_primary_item {
+                if let AddedLayerContent::Scientific(sci) = content {
+                    crate::elements::overlay::validate_scientific_overlay_compatibility(
+                        self,
+                        &sci.source,
+                        options,
+                    )?;
+                }
+                crate::elements::overlay::validate_split_against_host(
+                    self.facet_spec(),
+                    content.row_count(),
+                    options.split.as_ref(),
+                    options.split_grid.as_ref(),
+                    "overlay/add_with",
+                )?;
+            }
+        }
         let new_horiz_sec = crate::elements::overlay::plan_secondary_axis_for_overlay(
             self.secondary_axes_spec(),
             options.x_axis.as_ref(),
@@ -323,45 +601,94 @@ impl PlotDescription {
             inherited_vert,
         )?;
 
-        if let Some(name) = options.name {
-            layer.name = Some(name);
-        }
-        if let Some(name) = &layer.name {
-            if self
-                .payload
-                .added_layers
-                .iter()
-                .any(|e| e.layer.name.as_deref() == Some(name.as_str()))
-            {
-                return Err(crate::Error::Data(
-                    format!("duplicate sibling layer name {name:?}").into(),
-                ));
+        let mut pending_names: std::collections::HashSet<String> = self
+            .payload
+            .added_layers
+            .iter()
+            .filter_map(|e| e.name().map(str::to_owned))
+            .collect();
+        for (content, is_primary_item) in &mut items {
+            if *is_primary_item {
+                if let Some(name) = &options.name {
+                    content.set_name(Some(name.clone()));
+                }
+            }
+            if let Some(name) = content.name().map(str::to_owned) {
+                if !pending_names.insert(name.clone()) {
+                    if *is_primary_item {
+                        return Err(crate::Error::Data(
+                            format!("duplicate sibling layer name {name:?}").into(),
+                        ));
+                    }
+                    // Clear colliding inherited child-layer sibling name rather than blocking valid overlay.
+                    content.set_name(None);
+                }
+            }
+            match content {
+                AddedLayerContent::Authored(layer) => {
+                    if let Some(target) = &options.target {
+                        layer.facet_target = Some(target.clone());
+                    }
+                    if *is_primary_item {
+                        if let Some(split) = &options.split {
+                            layer.split = Some(split.clone());
+                            layer.split_col = None;
+                        }
+                        if let Some((sr, sc)) = &options.split_grid {
+                            layer.split = Some(sr.clone());
+                            layer.split_col = Some(sc.clone());
+                        }
+                        layer.layer_key = options.key.clone();
+                    }
+                    if let Some(ax) = &options.x_axis {
+                        if layer.x_axis.is_none() || *is_primary_item {
+                            layer.x_axis = Some(ax.clone());
+                        }
+                    }
+                    if let Some(ay) = &options.y_axis {
+                        if layer.y_axis.is_none() || *is_primary_item {
+                            layer.y_axis = Some(ay.clone());
+                        }
+                    }
+                    if let Some(clip) = &options.clip {
+                        layer.clip = clip.clone();
+                    }
+                    layer.domain_use = options.domain;
+                }
+                AddedLayerContent::Scientific(sci) => {
+                    if let Some(target) = &options.target {
+                        sci.facet_target = Some(target.clone());
+                    }
+                    if *is_primary_item {
+                        if let Some(split) = &options.split {
+                            sci.split = Some(split.clone());
+                            sci.split_col = None;
+                        }
+                        if let Some((sr, sc)) = &options.split_grid {
+                            sci.split = Some(sr.clone());
+                            sci.split_col = Some(sc.clone());
+                        }
+                        sci.layer_key = options.key.clone();
+                    }
+                    if let Some(ax) = &options.x_axis {
+                        if sci.x_axis.is_none() || *is_primary_item {
+                            sci.x_axis = Some(ax.clone());
+                        }
+                    }
+                    if let Some(ay) = &options.y_axis {
+                        if sci.y_axis.is_none() || *is_primary_item {
+                            sci.y_axis = Some(ay.clone());
+                        }
+                    }
+                    if let Some(clip) = &options.clip {
+                        sci.clip = Some(clip.clone());
+                    }
+                    sci.domain_use = options.domain;
+                }
             }
         }
-        if let Some(target) = options.target {
-            layer.facet_target = Some(target);
-        }
-        if let Some(split) = options.split {
-            layer.split = Some(split);
-            layer.split_col = None;
-        }
-        if let Some((sr, sc)) = options.split_grid {
-            layer.split = Some(sr);
-            layer.split_col = Some(sc);
-        }
-        if let Some(ax) = options.x_axis {
-            layer.x_axis = Some(ax);
-        }
-        if let Some(ay) = options.y_axis {
-            layer.y_axis = Some(ay);
-        }
-        if let Some(clip) = options.clip {
-            layer.clip = clip;
-        }
-        layer.domain_use = options.domain;
-        layer.layer_key = options.key;
 
-        // Pre-validate anchor order BEFORE committing any secondary axes or layer slot!
+        // Pre-validate anchor order BEFORE committing any secondary axes or layer slots!
         let insert_pos = if let Some(order) = &options.order {
             let draw_order = &self.payload.layer_draw_order;
             match order {
@@ -402,28 +729,55 @@ impl PlotDescription {
         if let Some(created) = new_vert_sec {
             payload.secondary_axes.push(created);
         }
-        let slot = payload.next_added_slot;
-        payload.next_added_slot = slot
-            .checked_add(1)
-            .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
-        payload.added_layers.push(AddedLayerEntry { slot, layer });
-        let clamped = insert_pos.min(payload.layer_draw_order.len());
-        payload
-            .layer_draw_order
-            .insert(clamped, crate::elements::LayerSlot::Added(slot));
-        Ok(slot)
+        let mut slots = Vec::with_capacity(items.len());
+        let start = insert_pos.min(payload.layer_draw_order.len());
+        for (cursor, (content, _)) in (start..).zip(items) {
+            let slot = payload.next_added_slot;
+            payload.next_added_slot = slot
+                .checked_add(1)
+                .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
+            payload.added_layers.push(AddedLayerEntry { slot, content });
+            payload
+                .layer_draw_order
+                .insert(cursor, crate::elements::LayerSlot::Added(slot));
+            slots.push(slot);
+        }
+        Ok(slots)
     }
 
-    pub(crate) fn push_added_layer(
+    pub(crate) fn apply_overlay_and_push_content(
         &mut self,
-        layer: crate::elements::AuthoredLayer,
+        content: AddedLayerContent,
+        options: &crate::elements::Overlay,
+        inherited_horiz: Option<&crate::coordinates::AxisOptions>,
+        inherited_vert: Option<&crate::coordinates::AxisOptions>,
     ) -> crate::Result<usize> {
-        if let Some(name) = &layer.name {
+        let slots = self.apply_overlay_and_push_contents(
+            vec![(content, true)],
+            options,
+            inherited_horiz,
+            inherited_vert,
+        )?;
+        Ok(slots[0])
+    }
+
+    pub(crate) fn push_added_content(
+        &mut self,
+        content: AddedLayerContent,
+    ) -> crate::Result<usize> {
+        if let AddedLayerContent::Scientific(sci) = &content {
+            crate::elements::overlay::validate_scientific_overlay_compatibility(
+                self,
+                &sci.source,
+                &crate::elements::Overlay::default(),
+            )?;
+        }
+        if let Some(name) = content.name() {
             if self
                 .payload
                 .added_layers
                 .iter()
-                .any(|e| e.layer.name.as_deref() == Some(name.as_str()))
+                .any(|e| e.name() == Some(name))
             {
                 return Err(crate::Error::Data(
                     format!("duplicate sibling layer name {name:?}").into(),
@@ -435,7 +789,7 @@ impl PlotDescription {
         payload.next_added_slot = slot
             .checked_add(1)
             .ok_or_else(|| crate::Error::Data("added layer slot counter overflow".into()))?;
-        payload.added_layers.push(AddedLayerEntry { slot, layer });
+        payload.added_layers.push(AddedLayerEntry { slot, content });
         payload
             .layer_draw_order
             .push(crate::elements::LayerSlot::Added(slot));
@@ -545,9 +899,23 @@ impl PlotDescription {
             out.insert(bpl.identity.clone());
         }
         for entry in &payload.added_layers {
-            out.insert(entry.layer.id.clone());
-            for el in &entry.layer.elements {
-                visit_el(el, &mut out);
+            match &entry.content {
+                AddedLayerContent::Authored(layer) => {
+                    out.insert(layer.id.clone());
+                    for el in &layer.elements {
+                        visit_el(el, &mut out);
+                    }
+                }
+                AddedLayerContent::Scientific(sci) => {
+                    out.insert(sci.source.identity.clone());
+                    out.extend(sci.source.payload.primary_child_ids.all_ids());
+                    for pl in &sci.source.payload.point_layers {
+                        out.insert(pl.identity.clone());
+                    }
+                    for bpl in &sci.source.payload.bar_point_layers {
+                        out.insert(bpl.identity.clone());
+                    }
+                }
             }
         }
         out
@@ -661,22 +1029,6 @@ impl PlotDescription {
 
     pub(crate) fn input_ref(&self) -> &PlotInput {
         &self.payload.input
-    }
-
-    pub(crate) fn overlay_series_values(&self) -> Option<&CategoryValues> {
-        self.payload.series.as_ref()
-    }
-
-    pub(crate) fn overlay_hue_values(&self) -> Option<&CategoryValues> {
-        self.payload.hue.as_ref()
-    }
-
-    pub(crate) fn overlay_group_values(&self) -> Option<&CategoryValues> {
-        self.payload.group.as_ref()
-    }
-
-    pub(crate) fn overlay_source_rows_values(&self) -> Option<&crate::data::SourceRows> {
-        self.payload.source_rows.as_ref()
     }
 }
 

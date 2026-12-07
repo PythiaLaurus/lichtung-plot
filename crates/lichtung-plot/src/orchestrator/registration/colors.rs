@@ -108,6 +108,12 @@ impl CategoricalBinding {
         Ok(())
     }
 
+    pub(crate) fn has_source_level(&self, level: &str) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|s| s.key_for_level(level).is_some())
+    }
+
     fn domain(
         &self,
         levels: impl IntoIterator<Item = impl AsRef<str>>,

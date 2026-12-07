@@ -6199,6 +6199,7 @@ class _PlotOwner:
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
+        source_view: object | None = None,
         x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
         y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
         order: Literal["above", "below"] | None = None,

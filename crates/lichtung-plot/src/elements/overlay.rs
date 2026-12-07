@@ -1,14 +1,17 @@
 //! Targeted plot overlays, original-key facet routing, broadcast, split, and axis targeting (`B04` / `B08`).
 
-use crate::builder::PlotDescription;
-use crate::coordinates::{AxisRef, AxisSide, DataClip, SecondaryAxis, SecondaryAxisKind};
+use crate::builder::{AddedLayerContent, PlotDescription, ScientificLayer};
+use crate::coordinates::time::TemporalKind;
+use crate::coordinates::{
+    AxisRef, AxisScale, AxisSide, DataClip, SecondaryAxis, SecondaryAxisKind,
+};
 use crate::data::{AxisValues, RawKey};
 use crate::elements::model::LayerOrder;
-use crate::elements::scene::{AuthoredLayer, Element};
+use crate::elements::LayerSlot;
 use crate::input::PlotInput;
-use crate::layout::{FacetCell, PanelPath};
-use crate::spec::FacetSpec;
-use crate::{CategoryValues, Color, Error, NumericValues, Result, Text};
+use crate::layout::{FacetCell, MarginalRegion, PanelPath, PanelStep};
+use crate::spec::{FacetSpec, PlotKind};
+use crate::{CategoryValues, Error, Result, Text};
 
 /// How an overlaid or added layer contributes finite numeric coordinates to
 /// automatic host-axis domains (`B04`).
@@ -156,6 +159,7 @@ pub struct Overlay {
     pub(crate) split: Option<CategoryValues>,
     pub(crate) split_grid: Option<(CategoryValues, CategoryValues)>,
     pub(crate) source_view: Option<FacetCell>,
+    pub(crate) source_region: Option<PanelPath>,
     pub(crate) x_axis: Option<AxisRef>,
     pub(crate) y_axis: Option<AxisRef>,
     pub(crate) x_axis_bare_side: bool,
@@ -203,6 +207,13 @@ impl Overlay {
     /// Select one original facet panel from a faceted overlaid source plot.
     pub fn source_view(mut self, cell: impl Into<FacetCell>) -> Self {
         self.source_view = Some(cell.into());
+        self
+    }
+
+    /// Select one explicit sub-panel from a composite overlaid source plot
+    /// (`Marginal` region or `Matrix` variable pair).
+    pub fn source_panel(mut self, path: PanelPath) -> Self {
+        self.source_region = Some(path);
         self
     }
 
@@ -555,271 +566,737 @@ pub(crate) fn plan_secondary_axis_for_overlay(
     }
 }
 
-/// Convert a source [`PlotDescription`] into a standalone [`AuthoredLayer`] for `Plot::overlay` (`B04`).
-///
-/// Preserves the source's primary scientific bindings (`x`, `y`, `hue`, `group`, `source_rows`,
-/// aesthetic channels, point shape) and optionally slices by `source_view` when `other` is faceted.
+/// Validate a [`ViewTarget`] against a host plot's facets or composite regions
+/// (`Marginal` / `Matrix`).
+pub(crate) fn validate_view_target_against_host_plot(
+    host: &PlotDescription,
+    target: &ViewTarget,
+    context: &str,
+) -> Result<()> {
+    validate_view_target_against_host(host.facet_spec(), target, context)?;
+    if let ViewTarget::Members(paths) = target {
+        for path in paths {
+            validate_host_panel_path(host, path, context)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_host_panel_path(host: &PlotDescription, path: &PanelPath, context: &str) -> Result<()> {
+    let steps = path.steps();
+    if steps.is_empty() {
+        return Ok(());
+    }
+    let rest = if let Some(spec) = host.facet_spec() {
+        if let Some(PanelStep::Facet(cell)) = steps.first() {
+            validate_facet_cell_exists(spec, cell, context)?;
+            &steps[1..]
+        } else {
+            return Err(Error::Data(
+                format!(
+                    "{context}: panel path {path:?} on faceted host must begin with a facet cell"
+                )
+                .into(),
+            ));
+        }
+    } else {
+        steps
+    };
+    if rest.is_empty() {
+        return Ok(());
+    }
+    match host.kind() {
+        PlotKind::Marginal => match rest {
+            [PanelStep::Marginal(_)] => Ok(()),
+            _ => Err(Error::Data(
+                format!(
+                    "{context}: Marginal host expects a single MarginalRegion step (Joint, Top, or Right), got {path:?}"
+                )
+                .into(),
+            )),
+        },
+        PlotKind::Matrix => match rest {
+            [PanelStep::Matrix(x_key, y_key)] => {
+                let vars = host.matrix_variables().ok_or_else(|| {
+                    Error::Data(format!("{context}: Matrix host is missing variables").into())
+                })?;
+                let has_x = vars.variables().iter().any(|v| v.key == *x_key);
+                let has_y = vars.variables().iter().any(|v| v.key == *y_key);
+                if !has_x {
+                    return Err(unknown_panel_key_error(context, x_key, "Matrix x variable"));
+                }
+                if !has_y {
+                    return Err(unknown_panel_key_error(context, y_key, "Matrix y variable"));
+                }
+                Ok(())
+            }
+            _ => Err(Error::Data(
+                format!(
+                    "{context}: Matrix host expects a single Matrix(x, y) step, got {path:?}"
+                )
+                .into(),
+            )),
+        },
+        _ => Err(Error::Data(
+            format!(
+                "{context}: panel path {path:?} targets a sub-region that does not exist on {} host",
+                host.kind().name()
+            )
+            .into(),
+        )),
+    }
+}
+
+fn unknown_panel_key_error(context: &str, key: &RawKey, label: &str) -> Error {
+    use crate::errors::{Diagnostic, DiagnosticKind};
+    Error::Data(Diagnostic::new(
+        DiagnosticKind::UnknownKey {
+            key: Some(key.clone()),
+        },
+        format!("{context}: unknown {label} key {key:?}"),
+    ))
+}
+
+/// Semantic domain family of one plot axis (`B04` compatibility checking).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AxisDomainKind {
+    Numeric,
+    Temporal(TemporalKind),
+    Categorical {
+        reversed: bool,
+    },
+    /// Untrained host axis (`Drawing` with declared visible axis and no data/limits yet).
+    Any,
+    /// Host does not declare this axis at all (e.g. axisless `Drawing` or composite without target).
+    None,
+}
+
+impl AxisDomainKind {
+    fn from_axis_values(values: &AxisValues) -> Self {
+        match values {
+            AxisValues::Numeric(_) => Self::Numeric,
+            AxisValues::Category(_) | AxisValues::Keys(_) => Self::Categorical { reversed: false },
+            AxisValues::Date(_) => Self::Temporal(TemporalKind::Date),
+            AxisValues::Instant(_) => Self::Temporal(TemporalKind::Instant),
+            AxisValues::Duration(_) => Self::Temporal(TemporalKind::Duration),
+        }
+    }
+
+    pub(crate) fn is_categorical(self) -> bool {
+        matches!(self, Self::Categorical { .. })
+    }
+
+    pub(crate) fn is_reversed_categorical(self) -> bool {
+        matches!(self, Self::Categorical { reversed: true })
+    }
+
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Numeric => "numeric",
+            Self::Temporal(TemporalKind::Date) => "temporal(date)",
+            Self::Temporal(TemporalKind::Instant) => "temporal(instant)",
+            Self::Temporal(TemporalKind::Duration) => "temporal(duration)",
+            Self::Categorical { .. } => "categorical",
+            Self::Any => "untrained",
+            Self::None => "absent",
+        }
+    }
+
+    fn compatible_with_host(self, host: Self) -> bool {
+        if matches!(self, Self::None) || matches!(host, Self::None) {
+            return false;
+        }
+        match (self, host) {
+            (Self::Any, _)
+            | (_, Self::Any)
+            | (Self::Numeric, Self::Numeric)
+            | (Self::Categorical { .. }, Self::Categorical { .. }) => true,
+            (Self::Temporal(a), Self::Temporal(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// Determine `[x_domain, y_domain]` for any [`PlotDescription`] across all 26 `PlotKind`s.
+pub(crate) fn plot_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
+    match desc.input_ref() {
+        PlotInput::Scatter { x, y }
+        | PlotInput::Line { x, y }
+        | PlotInput::Trajectory { x, y, .. }
+        | PlotInput::LinePath { x, y, .. } => [
+            AxisDomainKind::from_axis_values(x),
+            AxisDomainKind::from_axis_values(y),
+        ],
+        PlotInput::Histogram { .. }
+        | PlotInput::Density { .. }
+        | PlotInput::Qq { .. }
+        | PlotInput::Regression { .. }
+        | PlotInput::Marginal { .. }
+        | PlotInput::Matrix { .. } => [AxisDomainKind::Numeric, AxisDomainKind::Numeric],
+        PlotInput::Bar { .. }
+        | PlotInput::StackedBar { .. }
+        | PlotInput::Boxplot { .. }
+        | PlotInput::Violin { .. }
+        | PlotInput::Raincloud { .. }
+        | PlotInput::Interaction { .. } => [
+            AxisDomainKind::Categorical { reversed: false },
+            AxisDomainKind::Numeric,
+        ],
+        PlotInput::HorizontalBar { .. }
+        | PlotInput::StackedHorizontalBar { .. }
+        | PlotInput::Beeswarm { .. }
+        | PlotInput::Waterfall { .. } => [
+            AxisDomainKind::Numeric,
+            AxisDomainKind::Categorical { reversed: false },
+        ],
+        PlotInput::PointInterval { .. }
+        | PlotInput::Coefficient { .. }
+        | PlotInput::Forest { .. }
+        | PlotInput::Dumbbell { .. } => [
+            AxisDomainKind::Numeric,
+            AxisDomainKind::Categorical { reversed: true },
+        ],
+        PlotInput::Heatmap { .. } => [
+            AxisDomainKind::Categorical { reversed: false },
+            AxisDomainKind::Categorical { reversed: true },
+        ],
+        PlotInput::Drawing => drawing_axis_domain_kinds(desc),
+    }
+}
+
+fn drawing_axis_domain_kinds(desc: &PlotDescription) -> [AxisDomainKind; 2] {
+    let declared = desc.drawing_axes_spec();
+    if declared.is_empty() {
+        return [AxisDomainKind::None, AxisDomainKind::None];
+    }
+    let has_x = declared.contains(&AxisRef::X);
+    let has_y = declared.contains(&AxisRef::Y);
+    let mut x_kind = if has_x {
+        infer_drawing_axis_kind(desc, true)
+    } else {
+        AxisDomainKind::None
+    };
+    let mut y_kind = if has_y {
+        infer_drawing_axis_kind(desc, false)
+    } else {
+        AxisDomainKind::None
+    };
+    if has_x && matches!(x_kind, AxisDomainKind::Any) && desc.x_axis_spec().window.is_some() {
+        x_kind = AxisDomainKind::Numeric;
+    }
+    if has_y && matches!(y_kind, AxisDomainKind::Any) && desc.y_axis_spec().window.is_some() {
+        y_kind = AxisDomainKind::Numeric;
+    }
+    [x_kind, y_kind]
+}
+
+fn infer_drawing_axis_kind(desc: &PlotDescription, horizontal: bool) -> AxisDomainKind {
+    let spec = if horizontal {
+        desc.x_axis_spec()
+    } else {
+        desc.y_axis_spec()
+    };
+    if let Some(tw) = &spec.temporal_window {
+        return AxisDomainKind::Temporal(tw.kind());
+    }
+    for entry in desc.added_layers_spec() {
+        let assigned = if horizontal {
+            entry.content.x_axis()
+        } else {
+            entry.content.y_axis()
+        };
+        if matches!(assigned, Some(AxisRef::Secondary { .. })) {
+            continue;
+        }
+        match &entry.content {
+            AddedLayerContent::Authored(layer) => {
+                let vals = if horizontal {
+                    layer.x.as_ref()
+                } else {
+                    layer.y.as_ref()
+                };
+                if let Some(v) = vals {
+                    return AxisDomainKind::from_axis_values(v);
+                }
+            }
+            AddedLayerContent::Scientific(sci) => {
+                let kinds = plot_axis_domain_kinds(&sci.source);
+                let k = kinds[usize::from(!horizontal)];
+                if !matches!(k, AxisDomainKind::Any | AxisDomainKind::None) {
+                    return k;
+                }
+            }
+        }
+    }
+    AxisDomainKind::Any
+}
+
+/// Extract a single-panel native [`PlotDescription`] from a composite `Marginal` or `Matrix`
+/// source plot at `region`, preserving `source_rows`, `hue`, `alpha`, explicit `theme`, and
+/// `element_overrides`.
+pub(crate) fn extract_composite_source_view(
+    other: &PlotDescription,
+    region: &PanelPath,
+) -> Result<PlotDescription> {
+    let steps = region.steps();
+    match other.input_ref() {
+        PlotInput::Marginal { x, y } => {
+            let [PanelStep::Marginal(part)] = steps else {
+                return Err(Error::Data(
+                    format!(
+                        "extracting a Marginal source view requires a single MarginalRegion step (Joint, Top, or Right), got {region:?}"
+                    )
+                    .into(),
+                ));
+            };
+            let mut extracted = other.clone();
+            let (new_kind, new_input) = match part {
+                MarginalRegion::Joint => (
+                    PlotKind::Scatter,
+                    PlotInput::Scatter {
+                        x: AxisValues::Numeric(x.clone()),
+                        y: AxisValues::Numeric(y.clone()),
+                    },
+                ),
+                MarginalRegion::Top => (PlotKind::Density, PlotInput::Density { values: x.clone() }),
+                MarginalRegion::Right => {
+                    (PlotKind::Density, PlotInput::Density { values: y.clone() })
+                }
+            };
+            extracted.kind = new_kind;
+            let p = extracted.payload_mut();
+            p.input = std::sync::Arc::new(new_input);
+            p.default_theme = None;
+            p.added_layers.clear();
+            p.layer_draw_order = vec![LayerSlot::Primary];
+            p.primary_present = true;
+            p.primary_visible = other.primary_visible_spec();
+            if !matches!(part, MarginalRegion::Joint) {
+                p.axes[0].window = None;
+                p.axes[1].window = None;
+                p.axes[0].exact_ticks = None;
+                p.axes[1].exact_ticks = None;
+            }
+            Ok(extracted)
+        }
+        PlotInput::Matrix { variables } => {
+            let [PanelStep::Matrix(x_key, y_key)] = steps else {
+                return Err(Error::Data(
+                    format!(
+                        "extracting a Matrix source view requires a single Matrix(x, y) step, got {region:?}"
+                    )
+                    .into(),
+                ));
+            };
+            let x_var = variables
+                .variables()
+                .iter()
+                .find(|v| v.key == *x_key)
+                .ok_or_else(|| unknown_panel_key_error("overlay source_view", x_key, "Matrix x variable"))?;
+            let y_var = variables
+                .variables()
+                .iter()
+                .find(|v| v.key == *y_key)
+                .ok_or_else(|| unknown_panel_key_error("overlay source_view", y_key, "Matrix y variable"))?;
+            let mut extracted = other.clone();
+            let (new_kind, new_input) = if x_key == y_key {
+                (
+                    PlotKind::Density,
+                    PlotInput::Density {
+                        values: x_var.values.clone(),
+                    },
+                )
+            } else {
+                (
+                    PlotKind::Scatter,
+                    PlotInput::Scatter {
+                        x: AxisValues::Numeric(x_var.values.clone()),
+                        y: AxisValues::Numeric(y_var.values.clone()),
+                    },
+                )
+            };
+            extracted.kind = new_kind;
+            let p = extracted.payload_mut();
+            p.input = std::sync::Arc::new(new_input);
+            p.default_theme = None;
+            p.added_layers.clear();
+            p.layer_draw_order = vec![LayerSlot::Primary];
+            p.primary_present = true;
+            p.primary_visible = other.primary_visible_spec();
+            p.axes[0].window = None;
+            p.axes[1].window = None;
+            p.axes[0].exact_ticks = None;
+            p.axes[1].exact_ticks = None;
+            Ok(extracted)
+        }
+        _ => Err(Error::Data(
+            format!(
+                "source_panel {region:?} requires a composite Marginal or Matrix source plot, got {}",
+                other.kind().name()
+            )
+            .into(),
+        )),
+    }
+}
+
+/// Validate genuine semantic/coordinate compatibility before attaching a native
+/// [`ScientificLayer`] onto `host` (`B04` / `B08`).
 #[expect(
     clippy::too_many_lines,
-    reason = "handles primary scientific plot families uniformly for Plot::overlay"
+    reason = "checks domain, temporal subtype, Forest log10, coordinate, aspect, scale, direction, and secondary-axis compatibility atomically"
 )]
-pub(crate) fn plot_to_authored_layer(
+pub(crate) fn validate_scientific_overlay_compatibility(
+    host: &PlotDescription,
+    source: &PlotDescription,
+    options: &Overlay,
+) -> Result<()> {
+    if source.kind() == PlotKind::Drawing {
+        return Ok(());
+    }
+    if matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix) {
+        return Err(Error::Data(
+            format!(
+                "cannot overlay composite {} plot directly; select one sub-panel via source_panel / source_view",
+                source.kind().name()
+            )
+            .into(),
+        ));
+    }
+    // Composite host requires an explicit panel target naming a single sub-panel (or Members list).
+    if matches!(host.kind(), PlotKind::Marginal | PlotKind::Matrix) {
+        let Some(target) = &options.target else {
+            return Err(Error::Data(
+                format!(
+                    "overlaying onto composite {} host requires explicit target panel path naming the destination sub-panel",
+                    host.kind().name()
+                )
+                .into(),
+            ));
+        };
+        if matches!(target, ViewTarget::Facet(_)) {
+            return Err(Error::Data(
+                format!(
+                    "overlaying onto composite {} host requires a PanelPath target naming the sub-panel",
+                    host.kind().name()
+                )
+                .into(),
+            ));
+        }
+    }
+    // Axisless Drawing host cannot host data-space scientific layers without axes.
+    if host.kind() == PlotKind::Drawing && host.drawing_axes_spec().is_empty() {
+        return Err(Error::Data(
+            format!(
+                "cannot attach scientific {} layer to an axisless Drawing host; declare visible axes via .axes([AxisRef::X, AxisRef::Y]) first",
+                source.kind().name()
+            )
+            .into(),
+        ));
+    }
+
+    let host_kinds = plot_axis_domain_kinds(host);
+    let src_kinds = plot_axis_domain_kinds(source);
+    let shares_x = !matches!(options.x_axis, Some(AxisRef::Secondary { .. }));
+    let shares_y = !matches!(options.y_axis, Some(AxisRef::Secondary { .. }));
+
+    // Check domain compatibility on each shared primary axis.
+    if shares_x && !src_kinds[0].compatible_with_host(host_kinds[0]) {
+        return Err(Error::Data(
+            format!(
+                "incompatible x-axis domain: {} source has {} x-axis, but {} host has {} x-axis (assign an independent secondary x_axis or match domain kinds)",
+                source.kind().name(),
+                src_kinds[0].describe(),
+                host.kind().name(),
+                host_kinds[0].describe(),
+            )
+            .into(),
+        ));
+    }
+    if shares_y && !src_kinds[1].compatible_with_host(host_kinds[1]) {
+        return Err(Error::Data(
+            format!(
+                "incompatible y-axis domain: {} source has {} y-axis, but {} host has {} y-axis (assign an independent secondary y_axis or match domain kinds)",
+                source.kind().name(),
+                src_kinds[1].describe(),
+                host.kind().name(),
+                host_kinds[1].describe(),
+            )
+            .into(),
+        ));
+    }
+
+    // Forest with Log10 pre-logs its x data directly in prepare(); refuse mixing with linear host x.
+    let src_forest_log =
+        source.kind() == PlotKind::Forest && source.axis_scale_spec() == AxisScale::Log10;
+    let host_forest_log =
+        host.kind() == PlotKind::Forest && host.axis_scale_spec() == AxisScale::Log10;
+    if shares_x && src_forest_log != host_forest_log {
+        return Err(Error::Data(
+            "incompatible Forest log10 x-axis representation: pre-logged Forest layer cannot share a primary x-axis with a non-logged host (match scales or use an independent secondary x_axis)".into(),
+        ));
+    }
+
+    // Explicit non-default coordinate system or aspect conflict.
+    if source.coordinates_spec() != &crate::coordinates::Coordinates::default()
+        && source.coordinates_spec() != host.coordinates_spec()
+    {
+        return Err(Error::Data(
+            format!(
+                "incompatible coordinate system: {} source specifies non-default coordinates differing from {} host",
+                source.kind().name(),
+                host.kind().name(),
+            )
+            .into(),
+        ));
+    }
+    if source.aspect_spec() != crate::coordinates::Aspect::default()
+        && source.aspect_spec() != host.aspect_spec()
+    {
+        return Err(Error::Data(
+            format!(
+                "incompatible aspect ratio: {} source specifies an explicit aspect ratio differing from {} host",
+                source.kind().name(),
+                host.kind().name(),
+            )
+            .into(),
+        ));
+    }
+
+    // Explicit non-default axis scale or reversal conflict when sharing host primary axis.
+    let src_x = source.x_axis_spec();
+    let host_x = host.x_axis_spec();
+    if shares_x && !src_kinds[0].is_categorical() {
+        if src_x.scale != AxisScale::Linear && src_x.scale != host_x.scale {
+            return Err(Error::Data(
+                format!(
+                    "incompatible x-axis scale: {} source specifies {:?} scale while {} host uses {:?} (assign an independent secondary x_axis or match scales)",
+                    source.kind().name(),
+                    src_x.scale,
+                    host.kind().name(),
+                    host_x.scale,
+                )
+                .into(),
+            ));
+        }
+        if src_x.reversed && !host_x.reversed {
+            return Err(Error::Data(
+                format!(
+                    "incompatible x-axis direction: {} source specifies reversed x-axis while {} host is not reversed",
+                    source.kind().name(),
+                    host.kind().name(),
+                )
+                .into(),
+            ));
+        }
+    }
+    let src_y = source.y_axis_spec();
+    let host_y = host.y_axis_spec();
+    if shares_y && !src_kinds[1].is_categorical() {
+        if src_y.scale != AxisScale::Linear && src_y.scale != host_y.scale {
+            return Err(Error::Data(
+                format!(
+                    "incompatible y-axis scale: {} source specifies {:?} scale while {} host uses {:?} (assign an independent secondary y_axis or match scales)",
+                    source.kind().name(),
+                    src_y.scale,
+                    host.kind().name(),
+                    host_y.scale,
+                )
+                .into(),
+            ));
+        }
+        if src_y.reversed && !host_y.reversed {
+            return Err(Error::Data(
+                format!(
+                    "incompatible y-axis direction: {} source specifies reversed y-axis while {} host is not reversed",
+                    source.kind().name(),
+                    host.kind().name(),
+                )
+                .into(),
+            ));
+        }
+    }
+
+    // Independent secondary axis cannot host categorical scientific axes (SecondaryAxis is quantitative).
+    if !shares_x && src_kinds[0].is_categorical() {
+        return Err(Error::Data(
+            format!(
+                "cannot assign categorical x-axis of {} source to a numeric/temporal secondary x-axis",
+                source.kind().name()
+            )
+            .into(),
+        ));
+    }
+    if !shares_y && src_kinds[1].is_categorical() {
+        return Err(Error::Data(
+            format!(
+                "cannot assign categorical y-axis of {} source to a numeric/temporal secondary y-axis",
+                source.kind().name()
+            )
+            .into(),
+        ));
+    }
+
+    // Complementary/matching Heatmap triangle layouts are both valid; non-square/invalid data
+    // is rejected directly during native heatmap::prepare().
+    Ok(())
+}
+
+/// Build the exact ordered list of `(AddedLayerContent, is_primary_source)` entries to attach
+/// for `Plot::overlay_with`, preserving the source plot's native primary scientific layer AND
+/// all of its already-attached layers in their TRUE relative `layer_draw_order` (`B04`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "preserves source plot primary and attached layers in exact layer_draw_order across faceted and composite sources"
+)]
+pub(crate) fn build_overlay_entries(
+    host: &PlotDescription,
     other: &PlotDescription,
-    source_view: Option<&FacetCell>,
-    overlay_ordinal: usize,
-) -> Result<AuthoredLayer> {
-    let row_mask = if let Some(spec) = other.facet_spec() {
-        let Some(cell) = source_view else {
+    options: &Overlay,
+    base_ordinal: usize,
+) -> Result<Vec<(AddedLayerContent, bool)>> {
+    // 1. Validate source_view for faceted source plots.
+    if let Some(spec) = other.facet_spec() {
+        let Some(cell) = &options.source_view else {
             return Err(Error::Data(
                 "overlaying a faceted source plot requires explicit source_view specifying one original facet cell".into(),
             ));
         };
         validate_facet_cell_exists(spec, cell, "overlay source_view")?;
-        Some(facet_mask_for_spec(spec, cell))
-    } else {
-        if source_view.is_some() {
-            return Err(Error::Data(
-                "overlay source_view requires a faceted source plot".into(),
-            ));
-        }
-        None
-    };
+    } else if options.source_view.is_some() {
+        return Err(Error::Data(
+            "overlay source_view requires a faceted source plot".into(),
+        ));
+    }
 
-    // Choose a distinct default color from the publication Okabe-Ito-inspired cycle so
-    // overlaid series remain visually distinguishable from the primary series when unstyled.
-    let cycle = [
-        Color::rgb(213, 94, 0),
-        Color::rgb(0, 158, 115),
-        Color::rgb(204, 121, 167),
-        Color::rgb(0, 114, 178),
-        Color::rgb(230, 159, 0),
-    ];
-    let default_color = cycle[overlay_ordinal % cycle.len()];
-
-    let mut layer = match other.input_ref() {
-        PlotInput::Scatter { x, y } => {
-            let mut pt = if other.point_color_spec().is_none() && other.hue_col().is_none() {
-                Element::point().fill(crate::style::Paint::solid(default_color))
-            } else {
-                Element::point()
-            };
-            if let Some(shape) = other.point_shape_override_spec() {
-                pt = pt.point_shape(shape.clone());
-            }
-            let mut l = AuthoredLayer::new(vec![pt]);
-            l.x = Some(filter_axis_values(x, row_mask.as_deref())?);
-            l.y = Some(filter_axis_values(y, row_mask.as_deref())?);
-            l
-        }
-        PlotInput::Line { x, y } => {
-            let mut elements =
-                vec![Element::line().stroke(crate::style::Stroke::new(default_color, 2.0)?)];
-            if other.markers_visible() {
-                elements.push(
-                    Element::point()
-                        .fill(crate::style::Paint::solid(default_color))
-                        .point_radius(2.8)?,
-                );
-            }
-            let mut l = AuthoredLayer::new(elements);
-            l.x = Some(filter_axis_values(x, row_mask.as_deref())?);
-            l.y = Some(filter_axis_values(y, row_mask.as_deref())?);
-            if let Some(series) = other.overlay_series_values() {
-                l.group = Some(filter_category_values(series, row_mask.as_deref())?);
-            }
-            l
-        }
-        PlotInput::Trajectory { x, y, group } => {
-            let line = Element::line().stroke(crate::style::Stroke::new(default_color, 2.0)?);
-            let mut l = AuthoredLayer::new(vec![line]);
-            l.x = Some(filter_axis_values(x, row_mask.as_deref())?);
-            l.y = Some(filter_axis_values(y, row_mask.as_deref())?);
-            l.group = Some(filter_category_values(group, row_mask.as_deref())?);
-            l
-        }
-        PlotInput::LinePath { x, y, group } => {
-            let line = Element::line().stroke(crate::style::Stroke::new(default_color, 2.0)?);
-            let mut l = AuthoredLayer::new(vec![line]);
-            l.x = Some(filter_axis_values(x, row_mask.as_deref())?);
-            l.y = Some(filter_axis_values(y, row_mask.as_deref())?);
-            if let Some(g) = group {
-                l.group = Some(filter_category_values(g, row_mask.as_deref())?);
-            }
-            l
-        }
-        PlotInput::PointInterval {
-            estimate,
-            category,
-            bounds,
-        } => {
-            let mut l = AuthoredLayer::new(Vec::new());
-            l.x = Some(AxisValues::Category(filter_category_values(
-                category,
-                row_mask.as_deref(),
-            )?));
-            l.y = Some(AxisValues::Numeric(filter_numeric_values(
-                estimate,
-                row_mask.as_deref(),
-            )));
-            l.lower = Some(filter_numeric_values(bounds.lower(), row_mask.as_deref()));
-            l.upper = Some(filter_numeric_values(bounds.upper(), row_mask.as_deref()));
-            let band_color = Color::rgba(
-                default_color.red(),
-                default_color.green(),
-                default_color.blue(),
-                0.25,
-            )?;
-            l.elements = vec![
-                Element::ribbon_template().fill(crate::style::Paint::solid(band_color)),
-                Element::point().fill(crate::style::Paint::solid(default_color)),
-            ];
-            l
-        }
-        PlotInput::Bar { category, input } => {
-            let values = input.values();
-            let cats = filter_category_values(category, row_mask.as_deref())?;
-            let vals = filter_numeric_values(values, row_mask.as_deref());
-            let mut rects = Vec::new();
-            let half_w = 0.35;
-            let bar_color = Color::rgba(
-                default_color.red(),
-                default_color.green(),
-                default_color.blue(),
-                0.75,
-            )?;
-            for (idx, val_opt) in vals.iter().enumerate() {
-                let Some(v) = val_opt else { continue };
-                if !v.is_finite() {
-                    continue;
-                }
-                #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
-                let cx = idx as f64;
-                let (y0, h) = if v >= 0.0 { (0.0, v) } else { (v, -v) };
-                if h > 0.0 {
-                    rects.push(
-                        Element::rect(cx - half_w, y0, half_w * 2.0, h)?
-                            .fill(crate::style::Paint::solid(bar_color)),
-                    );
-                }
-            }
-            let mut l = AuthoredLayer::new(rects);
-            l.x = Some(AxisValues::Category(cats));
-            l.y = Some(AxisValues::Numeric(vals));
-            l
-        }
-        PlotInput::Drawing => {
-            let mut elems = Vec::new();
-            for entry in other.added_layers_spec() {
-                elems.extend(entry.layer.elements.iter().cloned());
-            }
-            AuthoredLayer::new(elems)
-        }
-        _ => {
+    // 2. Validate / extract composite source_region (`Marginal` / `Matrix`).
+    let primary_source_desc = if matches!(other.kind(), PlotKind::Marginal | PlotKind::Matrix) {
+        let Some(region) = &options.source_region else {
             return Err(Error::Data(
                 format!(
-                    "Plot::overlay does not yet support overlaying {:?} primary declarations directly; compose frozen Output or pass a Layer",
-                    other.kind()
+                    "overlaying a composite {} plot requires explicit source_panel / source_view selecting one sub-panel",
+                    other.kind().name()
+                )
+                .into(),
+            ));
+        };
+        Some(extract_composite_source_view(other, region)?)
+    } else {
+        if options.source_region.is_some() {
+            return Err(Error::Data(
+                format!(
+                    "overlay source_panel requires a composite Marginal or Matrix source plot, got {}",
+                    other.kind().name()
                 )
                 .into(),
             ));
         }
+        (other.kind() != PlotKind::Drawing && other.primary_present_spec()).then(|| other.clone())
     };
 
-    if layer.hue.is_none() {
-        if let Some(hue) = other.overlay_hue_values() {
-            layer.hue = Some(filter_category_values(hue, row_mask.as_deref())?);
-        }
+    if let Some(ref primary_desc) = primary_source_desc {
+        validate_scientific_overlay_compatibility(host, primary_desc, options)?;
     }
-    if layer.group.is_none() {
-        if let Some(group) = other.overlay_group_values() {
-            layer.group = Some(filter_category_values(group, row_mask.as_deref())?);
-        }
-    }
-    if let Some(sr) = other.overlay_source_rows_values() {
-        let filtered_ids: Vec<usize> = sr
-            .as_slice()
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| {
-                row_mask
-                    .as_deref()
-                    .is_none_or(|m| m.get(*i).copied().unwrap_or(false))
-            })
-            .map(|(_, &id)| id)
-            .collect();
-        if !filtered_ids.is_empty() {
-            layer.source_rows = Some(crate::data::SourceRows::new(filtered_ids)?);
-        }
-    }
-    if let Some(pc) = other.point_color_spec() {
-        layer.point_color = Some(match pc {
-            crate::scales::ColorChannel::Fixed(c) => crate::scales::ColorChannel::Fixed(*c),
-            crate::scales::ColorChannel::Literal(cols) => {
-                let filtered: Vec<crate::Color> = cols
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, _)| {
-                        row_mask
-                            .as_deref()
-                            .is_none_or(|m| m.get(*i).copied().unwrap_or(false))
-                    })
-                    .map(|(_, &c)| c)
-                    .collect();
-                crate::scales::ColorChannel::Literal(filtered)
-            }
-            crate::scales::ColorChannel::Numeric { values, unit } => {
-                crate::scales::ColorChannel::Numeric {
-                    values: filter_numeric_values(values, row_mask.as_deref()),
-                    unit: unit.clone(),
+
+    // 3. Emit attached layers and primary layer in `other`'s exact `layer_draw_order`.
+    let added = other.added_layers_spec();
+    let draw_order = other.layer_draw_order_spec();
+    let mut result: Vec<(AddedLayerContent, bool)> = Vec::new();
+    let mut emitted_slots: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut emitted_primary = false;
+
+    let make_primary = |desc: PlotDescription| -> (AddedLayerContent, bool) {
+        // Use base_ordinal + 1 so the very first overlaid unstyled single-series gets a
+        // distinct accent color offset from the host primary (which uses accent 0).
+        let mut sci = ScientificLayer::from_description(desc, base_ordinal.saturating_add(1));
+        sci.source_view.clone_from(&options.source_view);
+        sci.source_region.clone_from(&options.source_region);
+        (AddedLayerContent::Scientific(Box::new(sci)), true)
+    };
+
+    let push_child = |entry: &crate::builder::AddedLayerEntry,
+                      out: &mut Vec<(AddedLayerContent, bool)>| {
+        let mut content = entry.content.clone().with_fresh_identity();
+        // If the source plot was faceted and a source_view was chosen, filter child layers
+        // scoped to a different facet out, and propagate source_view to child Scientific layers.
+        if let Some(cell) = &options.source_view {
+            let src_panel = PanelPath::root().facet(cell.clone());
+            if let Some(ft) = content.facet_target() {
+                if !ft.matches_panel(Some(cell), &src_panel) {
+                    return;
                 }
             }
-            crate::scales::ColorChannel::Categorical(cats) => {
-                crate::scales::ColorChannel::Categorical(filter_category_values(
-                    cats,
-                    row_mask.as_deref(),
-                )?)
+            match &mut content {
+                AddedLayerContent::Authored(a) => a.facet_target = None,
+                AddedLayerContent::Scientific(s) => s.facet_target = None,
             }
-            crate::scales::ColorChannel::Components {
-                values,
-                scale,
-                units,
-            } => crate::scales::ColorChannel::Components {
-                values: values
-                    .iter()
-                    .map(|col| filter_numeric_values(col, row_mask.as_deref()))
-                    .collect(),
-                scale: scale.clone(),
-                units: units.clone(),
-            },
-        });
-    }
-    if let Some(cs) = other.continuous_color_scale_spec() {
-        layer.continuous_color_scale = Some(cs.clone());
-    }
-    if let Some(cat_cs) = other.categorical_color_scale_spec() {
-        layer.categorical_color_scale = Some(cat_cs.clone());
-    }
-    if let Some((ps_vals, ps_scale)) = other.point_size_spec() {
-        layer.point_size = Some((
-            filter_numeric_values(ps_vals, row_mask.as_deref()),
-            ps_scale.clone(),
-        ));
-    }
-    if let Some((lw_vals, lw_scale)) = other.line_width_spec() {
-        layer.line_width = Some((
-            filter_numeric_values(lw_vals, row_mask.as_deref()),
-            lw_scale.clone(),
-        ));
-    }
-    if !matches!(other.input_ref(), PlotInput::Drawing) {
-        for entry in other.added_layers_spec() {
-            layer.elements.extend(entry.layer.elements.iter().cloned());
+        }
+        if let Some(region) = &options.source_region {
+            if let Some(ft) = content.facet_target() {
+                if !ft.matches_panel(None, region) {
+                    return;
+                }
+            }
+            match &mut content {
+                AddedLayerContent::Authored(a) => a.facet_target = None,
+                AddedLayerContent::Scientific(s) => s.facet_target = None,
+            }
+        }
+        out.push((content, false));
+    };
+
+    if draw_order.is_empty() {
+        if let Some(desc) = primary_source_desc {
+            result.push(make_primary(desc));
+        }
+        for entry in added {
+            push_child(entry, &mut result);
+        }
+    } else {
+        let mut primary_opt = primary_source_desc;
+        for &slot in draw_order {
+            match slot {
+                LayerSlot::Primary => {
+                    if let Some(desc) = primary_opt.take() {
+                        result.push(make_primary(desc));
+                        emitted_primary = true;
+                    }
+                }
+                LayerSlot::Added(slot_id) => {
+                    if let Some(entry) = added.iter().find(|e| e.slot == slot_id) {
+                        emitted_slots.insert(slot_id);
+                        push_child(entry, &mut result);
+                    }
+                }
+            }
+        }
+        if !emitted_primary {
+            if let Some(desc) = primary_opt.take() {
+                result.push(make_primary(desc));
+            }
+        }
+        for entry in added {
+            if !emitted_slots.contains(&entry.slot) {
+                push_child(entry, &mut result);
+            }
         }
     }
-    Ok(layer.with_fresh_identity())
+
+    if result.is_empty() && other.kind() == PlotKind::Drawing {
+        // Overlaying an empty Drawing is a valid no-op layer attachment (preserves slot semantics).
+        result.push((
+            AddedLayerContent::Authored(Box::new(crate::elements::AuthoredLayer::new(Vec::new()))),
+            true,
+        ));
+    } else if !result.iter().any(|(_, is_primary)| *is_primary) {
+        if let Some(first) = result.first_mut() {
+            first.1 = true;
+        }
+    }
+
+    Ok(result)
 }
 
-fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<bool> {
+pub(crate) fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<bool> {
     match (spec.row_values(), spec.column_values(), spec.wrap_values()) {
         (Some(row_col), Some(col_col), None) => {
             let Some((rk, ck)) = cell.get_grid() else {
@@ -844,83 +1321,6 @@ fn facet_mask_for_spec(spec: &FacetSpec, cell: &FacetCell) -> Vec<bool> {
                 .collect()
         }
         _ => Vec::new(),
-    }
-}
-
-fn filter_numeric_values(values: &NumericValues, mask: Option<&[bool]>) -> NumericValues {
-    let Some(mask) = mask else {
-        return values.clone();
-    };
-    let kept: Vec<Option<f64>> = values
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| mask.get(*i).copied().unwrap_or(false))
-        .map(|(_, v)| v)
-        .collect();
-    NumericValues::nullable(values.name().to_owned(), kept)
-}
-
-fn filter_category_values(
-    values: &CategoryValues,
-    mask: Option<&[bool]>,
-) -> Result<CategoryValues> {
-    let Some(mask) = mask else {
-        return Ok(values.clone());
-    };
-    let kept: Vec<Option<String>> = values
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| mask.get(*i).copied().unwrap_or(false))
-        .map(|(_, v)| v.map(str::to_owned))
-        .collect();
-    CategoryValues::nullable(values.name().to_owned(), kept)
-}
-
-fn filter_axis_values(values: &AxisValues, mask: Option<&[bool]>) -> Result<AxisValues> {
-    let Some(mask) = mask else {
-        return Ok(values.clone());
-    };
-    let keep = |i: usize| mask.get(i).copied().unwrap_or(false);
-    match values {
-        AxisValues::Numeric(n) => Ok(AxisValues::Numeric(filter_numeric_values(n, Some(mask)))),
-        AxisValues::Category(c) => Ok(AxisValues::Category(filter_category_values(c, Some(mask))?)),
-        AxisValues::Date(d) => {
-            let kept = (0..d.len())
-                .filter(|&i| keep(i))
-                .map(|i| d.get(i).flatten());
-            Ok(AxisValues::Date(crate::data::DateValues::nullable(
-                d.name().to_owned(),
-                kept,
-            )?))
-        }
-        AxisValues::Instant(t) => {
-            let kept = (0..t.len())
-                .filter(|&i| keep(i))
-                .map(|i| t.get(i).flatten().cloned());
-            Ok(AxisValues::Instant(crate::data::TimeValues::nullable(
-                t.name().to_owned(),
-                kept,
-            )?))
-        }
-        AxisValues::Duration(dur) => {
-            let kept = (0..dur.len())
-                .filter(|&i| keep(i))
-                .map(|i| dur.get(i).flatten());
-            Ok(AxisValues::Duration(crate::data::DurationValues::nullable(
-                dur.name().to_owned(),
-                dur.unit(),
-                kept,
-            )?))
-        }
-        AxisValues::Keys(rk) => {
-            let kept = (0..rk.len())
-                .filter(|&i| keep(i))
-                .map(|i| rk.get(i).flatten().cloned());
-            Ok(AxisValues::Keys(crate::data::RawKeyValues::nullable(
-                rk.name().to_owned(),
-                kept,
-            )?))
-        }
     }
 }
 
@@ -952,48 +1352,59 @@ pub(crate) fn independent_secondary_auto_bounds(
             }
         });
     for entry in source.added_layers_spec() {
-        let layer = &entry.layer;
-        if !layer.visible {
+        let content = &entry.content;
+        if !content.visible() {
             continue;
         }
         if filter_by_facet {
-            if let Some(ft) = &layer.facet_target {
+            if let Some(ft) = content.facet_target() {
                 if !ft.matches_panel(facet_cell, effective_path) {
                     continue;
                 }
             }
         }
         let assigned = if horizontal {
-            layer.x_axis.as_ref()
+            content.x_axis()
         } else {
-            layer.y_axis.as_ref()
+            content.y_axis()
         };
         if assigned != Some(&target) {
             continue;
         }
         let use_axis = if horizontal {
-            layer.domain_use.includes_x()
+            content.domain_use().includes_x()
         } else {
-            layer.domain_use.includes_y()
+            content.domain_use().includes_y()
         };
         if !use_axis {
             continue;
         }
         let row_mask = if filter_by_facet {
-            facet_cell.and_then(|cell| layer_split_mask(layer, cell))
+            facet_cell
+                .and_then(|cell| split_mask_for_cols(content.split(), content.split_col(), cell))
         } else {
             None
         };
-        layer.axis_numeric_bounds_masked(horizontal, row_mask.as_deref(), &mut acc);
+        match content {
+            AddedLayerContent::Authored(layer) => {
+                layer.axis_numeric_bounds_masked(horizontal, row_mask.as_deref(), &mut acc);
+            }
+            AddedLayerContent::Scientific(sci) => {
+                crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
+                    sci,
+                    horizontal,
+                    row_mask.as_deref(),
+                    &mut acc,
+                );
+            }
+        }
     }
     let scale = source
         .secondary_axes_spec()
         .iter()
         .filter(|s| s.side() == side)
         .nth(index)
-        .map_or(crate::coordinates::AxisScale::Linear, |s| {
-            s.get_options().scale.clone()
-        });
+        .map_or(AxisScale::Linear, |s| s.get_options().scale.clone());
     acc.map(|(lo, hi)| {
         if scale.is_nonlinear() {
             scale
@@ -1015,8 +1426,12 @@ pub(crate) fn independent_secondary_auto_bounds(
     })
 }
 
-fn layer_split_mask(layer: &AuthoredLayer, cell: &FacetCell) -> Option<Vec<bool>> {
-    match (&layer.split, &layer.split_col) {
+pub(crate) fn split_mask_for_cols(
+    split: Option<&CategoryValues>,
+    split_col: Option<&CategoryValues>,
+    cell: &FacetCell,
+) -> Option<Vec<bool>> {
+    match (split, split_col) {
         (Some(row_col), Some(col_col)) => {
             let (rk, ck) = cell.get_grid()?;
             let rkv = row_col.key_values();

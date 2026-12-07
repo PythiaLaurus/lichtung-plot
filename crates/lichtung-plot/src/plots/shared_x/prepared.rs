@@ -1801,6 +1801,71 @@ fn prepare(
     {
         provenance[0] = crate::layout::RangeProvenance::Shared;
     }
+    // Extend automatic numeric ranges and union unseen automatic category levels from
+    // attached Authored and Scientific layers across ALL compatible single-panel families.
+    if !chart.added_layers_spec().is_empty() {
+        let already_extended_numeric = matches!(
+            chart.kind(),
+            PlotKind::Scatter | PlotKind::Line | PlotKind::Trajectory | PlotKind::LinePath
+        );
+        for side in 0..2 {
+            if provenance[side] != crate::layout::RangeProvenance::Automatic {
+                continue;
+            }
+            let is_x = side == 0;
+            if let Some(levels) = categories[side].as_mut() {
+                let before = levels.len();
+                collect_added_layer_categories(chart, is_x, None, levels);
+                if levels.len() > before {
+                    #[expect(
+                        clippy::cast_precision_loss,
+                        reason = "category counts are admitted source rows"
+                    )]
+                    {
+                        ranges[side] = (0.0, levels.len() as f64);
+                    }
+                }
+            } else {
+                let is_temporal = prepared_axes
+                    .as_ref()
+                    .and_then(PreparedAxesOwner::coordinate)
+                    .is_some_and(|c| c.sources()[side].temporal.is_some());
+                if already_extended_numeric && !is_temporal {
+                    continue;
+                }
+                let mut acc = None;
+                collect_added_layer_numeric_bounds(chart, is_x, None, &mut acc);
+                if let Some((lo, hi)) = acc {
+                    let prev = ranges[side];
+                    let new_lo = prev.0.min(lo);
+                    let new_hi = prev.1.max(hi);
+                    if new_lo < prev.0 || new_hi > prev.1 {
+                        let span = (new_hi - new_lo).abs();
+                        let pad = if span > 0.0 { span * 0.05 } else { 0.5 };
+                        let final_lo = if new_lo < prev.0 {
+                            if specs[side].scale.is_nonlinear() {
+                                new_lo
+                            } else {
+                                new_lo - pad
+                            }
+                        } else {
+                            prev.0
+                        };
+                        let final_hi = if new_hi > prev.1 {
+                            if specs[side].scale.is_nonlinear() {
+                                new_hi
+                            } else {
+                                new_hi + pad
+                            }
+                        } else {
+                            prev.1
+                        };
+                        ranges[side] = (final_lo, final_hi);
+                    }
+                }
+            }
+        }
+    }
     let mut projected_exact_positions = [
         if logarithmic {
             chart.projected_explicit_x_ticks()?
@@ -2009,20 +2074,164 @@ pub(crate) fn extend_range_with_guides(
             _ => {}
         }
     }
-    // Also include finite numeric coordinates contributed by overlaid/added authored layers
-    // assigned to the primary axis (`DomainUse::Include` / `XOnly` / `YOnly`, `B04`).
-    let mut x_acc = None;
-    let mut y_acc = None;
-    for entry in chart.added_layers_spec() {
-        entry.layer.data_bounds(&mut x_acc, &mut y_acc);
-    }
-    if is_x {
-        if let Some((lo, hi)) = x_acc {
-            include(lo);
-            include(hi);
-        }
-    } else if let Some((lo, hi)) = y_acc {
+    // Also include finite numeric coordinates contributed by overlaid/added authored and
+    // native scientific layers assigned to the primary axis (`DomainUse::Include` / `XOnly` / `YOnly`, `B04`).
+    let mut acc = None;
+    collect_added_layer_numeric_bounds(chart, is_x, None, &mut acc);
+    if let Some((lo, hi)) = acc {
         include(lo);
         include(hi);
+    }
+}
+
+fn collect_added_layer_numeric_bounds(
+    chart: &PlotDescription,
+    is_x: bool,
+    facet_cell: Option<&crate::layout::FacetCell>,
+    acc: &mut Option<(f64, f64)>,
+) {
+    let default_path = crate::layout::PanelPath::root();
+    let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
+    let path_ref = active_path.as_ref().unwrap_or(&default_path);
+    for entry in chart.added_layers_spec() {
+        let content = &entry.content;
+        if !content.visible() {
+            continue;
+        }
+        if let Some(cell) = facet_cell {
+            if let Some(ft) = content.facet_target() {
+                if !ft.matches_panel(Some(cell), path_ref) {
+                    continue;
+                }
+            }
+        }
+        let assigned = if is_x {
+            content.x_axis()
+        } else {
+            content.y_axis()
+        };
+        if matches!(
+            assigned,
+            Some(crate::coordinates::AxisRef::Secondary { .. })
+        ) {
+            continue;
+        }
+        let use_axis = if is_x {
+            content.domain_use().includes_x()
+        } else {
+            content.domain_use().includes_y()
+        };
+        if !use_axis {
+            continue;
+        }
+        let row_mask = facet_cell.and_then(|cell| {
+            crate::elements::overlay::split_mask_for_cols(
+                content.split(),
+                content.split_col(),
+                cell,
+            )
+        });
+        match content {
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                layer.axis_numeric_bounds_masked(is_x, row_mask.as_deref(), acc);
+            }
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
+                    sci,
+                    is_x,
+                    row_mask.as_deref(),
+                    acc,
+                );
+            }
+        }
+    }
+}
+
+fn collect_added_layer_categories(
+    chart: &PlotDescription,
+    is_x: bool,
+    facet_cell: Option<&crate::layout::FacetCell>,
+    out: &mut Vec<String>,
+) {
+    let default_path = crate::layout::PanelPath::root();
+    let active_path = facet_cell.map(|c| crate::layout::PanelPath::root().facet(c.clone()));
+    let path_ref = active_path.as_ref().unwrap_or(&default_path);
+    for entry in chart.added_layers_spec() {
+        let content = &entry.content;
+        if !content.visible() {
+            continue;
+        }
+        if let Some(cell) = facet_cell {
+            if let Some(ft) = content.facet_target() {
+                if !ft.matches_panel(Some(cell), path_ref) {
+                    continue;
+                }
+            }
+        }
+        let assigned = if is_x {
+            content.x_axis()
+        } else {
+            content.y_axis()
+        };
+        if matches!(
+            assigned,
+            Some(crate::coordinates::AxisRef::Secondary { .. })
+        ) {
+            continue;
+        }
+        let use_axis = if is_x {
+            content.domain_use().includes_x()
+        } else {
+            content.domain_use().includes_y()
+        };
+        if !use_axis {
+            continue;
+        }
+        let row_mask = facet_cell.and_then(|cell| {
+            crate::elements::overlay::split_mask_for_cols(
+                content.split(),
+                content.split_col(),
+                cell,
+            )
+        });
+        match content {
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                let vals = if is_x {
+                    layer.x.as_ref()
+                } else {
+                    layer.y.as_ref()
+                };
+                if let Some(cat) = vals.and_then(crate::data::AxisValues::as_category) {
+                    for (i, v) in cat.iter().enumerate() {
+                        if row_mask
+                            .as_deref()
+                            .is_some_and(|m| !m.get(i).copied().unwrap_or(false))
+                        {
+                            continue;
+                        }
+                        if let Some(s) = v {
+                            if !out.iter().any(|existing| existing == s) {
+                                out.push(s.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                if let Some(levels) =
+                    crate::orchestrator::scientific_overlay::scientific_layer_categories(
+                        sci,
+                        is_x,
+                        row_mask.as_deref(),
+                    )
+                {
+                    for s in levels {
+                        if !out.iter().any(|existing| existing == &s) {
+                            out.push(s);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

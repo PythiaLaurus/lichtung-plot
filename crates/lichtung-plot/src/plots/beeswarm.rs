@@ -802,6 +802,105 @@ pub(crate) fn measure(
     Ok(result)
 }
 
+/// Measure native `Beeswarm` marks directly on an already-assigned host `Projection`
+/// (with optional category `slot_remap`) for native scientific overlays (`B04`).
+/// Suppresses inline colorbar layout so the host figure owns guides.
+pub(crate) fn measure_overlay_marks(
+    chart: &PlotDescription,
+    prepared: &PreparedBeeswarm,
+    levels: &[String],
+    projection: &crate::layout::Projection,
+    request: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
+{
+    let theme = request;
+    let panel = projection.panel_box();
+    let radius = packing_radius(chart, theme)?;
+    let packed = packing::pack(
+        prepared
+            .rows
+            .iter()
+            .map(|&(category, value, _, alpha)| (category, value, alpha.source_row)),
+        projection,
+        radius,
+    )?;
+    let x_range = projection.x_range();
+    let zero = if chart.zero_line_visible() && x_range.0 <= 0.0 && x_range.1 >= 0.0 {
+        let (x, _) = projection.project(0.0, 0.5);
+        Some((
+            [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
+            theme
+                .marks
+                .get_strokes()
+                .get_references()
+                .get_beeswarm_reference()
+                .backend_style(),
+        ))
+    } else {
+        None
+    };
+    let default_rgb = if prepared.mapped.is_none() && chart.beeswarm_fixed_color().is_none() {
+        crate::theme::AccentColors::resolve(theme.marks.get_accents(), 1)?.color(0)?
+    } else {
+        (0, 0, 0)
+    };
+    let ref_x = x_range.0;
+    let centers: Vec<f64> = (0..levels.len())
+        .map(|k| {
+            #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+            let slot_mid = k as f64 + 0.5;
+            projection.project(ref_x, slot_mid).1
+        })
+        .collect();
+    let points = crate::data::source::collect_source(
+        packed
+            .points
+            .iter()
+            .zip(&prepared.rows)
+            .enumerate()
+            .map(|(index, (point, row))| {
+                let mapped_color = prepared.mapped.as_ref().map(|mapped| mapped.colors[index]);
+                let rgb = mapped_color.map_or(default_rgb, |c| (c.red(), c.green(), c.blue()));
+                let center_y = centers.get(point.category).copied().unwrap_or(panel.y0);
+                let middle = crate::layout::kernel::nearest_spatial_quanta(center_y)?;
+                let y = middle
+                    .checked_add(point.offset)
+                    .ok_or_else(|| Error::Render("Beeswarm arranged point overflow".into()))?;
+                let mut style = row.3.point(point_style(chart, theme, rgb));
+                if let Some(rgba) = mapped_color {
+                    if row.3.value.is_none() && (rgba.get_alpha() - 1.0).abs() > 0.0 {
+                        let next = (style.color.get_alpha() * rgba.get_alpha()).clamp(0.0, 1.0);
+                        style.color = style.color.with_alpha(next);
+                    }
+                }
+                Ok((
+                    Point2D::new(quanta_pixels(point.x), quanta_pixels(y)),
+                    style,
+                ))
+            }),
+    )?;
+    let payload = BeeswarmPayload {
+        clip: panel,
+        zero,
+        points,
+        source_rows: crate::data::source::collect_source(
+            packed
+                .points
+                .iter()
+                .map(|point| Ok((point.category, point.source_row))),
+        )?,
+        domain_expansions: [None; 2],
+        colorbar: None,
+    };
+    let geometry = payload.geometry()?;
+    Ok(crate::data::source::source_arc(
+        crate::layout::interior::SelectedMarkPlan {
+            payload: crate::layout::interior::MarkPayload::Beeswarm(payload),
+            geometry,
+        },
+    )?)
+}
+
 #[derive(Debug)]
 pub(crate) struct BeeswarmPayload {
     clip: PixelRect,

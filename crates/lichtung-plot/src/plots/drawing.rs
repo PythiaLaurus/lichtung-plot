@@ -51,33 +51,76 @@ pub(crate) fn prepare(source: &PlotDescription) -> Result<PreparedDrawing> {
     let mut y_cats: Option<Vec<String>> = None;
 
     for entry in source.added_layers_spec() {
-        entry.layer.data_bounds(&mut x_acc, &mut y_acc);
-        if entry.layer.visible && entry.layer.domain_use.includes_x() {
-            if let Some(cat) = entry
-                .layer
-                .x
-                .as_ref()
-                .and_then(crate::data::AxisValues::as_category)
-            {
-                let target = x_cats.get_or_insert_with(Vec::new);
-                for s in cat.iter().flatten() {
-                    if !target.iter().any(|e| e == s) {
-                        target.push(s.to_owned());
+        match &entry.content {
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                layer.data_bounds(&mut x_acc, &mut y_acc);
+                if layer.visible && layer.domain_use.includes_x() {
+                    if let Some(cat) = layer
+                        .x
+                        .as_ref()
+                        .and_then(crate::data::AxisValues::as_category)
+                    {
+                        let target = x_cats.get_or_insert_with(Vec::new);
+                        for s in cat.iter().flatten() {
+                            if !target.iter().any(|e| e == s) {
+                                target.push(s.to_owned());
+                            }
+                        }
+                    }
+                }
+                if layer.visible && layer.domain_use.includes_y() {
+                    if let Some(cat) = layer
+                        .y
+                        .as_ref()
+                        .and_then(crate::data::AxisValues::as_category)
+                    {
+                        let target = y_cats.get_or_insert_with(Vec::new);
+                        for s in cat.iter().flatten() {
+                            if !target.iter().any(|e| e == s) {
+                                target.push(s.to_owned());
+                            }
+                        }
                     }
                 }
             }
-        }
-        if entry.layer.visible && entry.layer.domain_use.includes_y() {
-            if let Some(cat) = entry
-                .layer
-                .y
-                .as_ref()
-                .and_then(crate::data::AxisValues::as_category)
-            {
-                let target = y_cats.get_or_insert_with(Vec::new);
-                for s in cat.iter().flatten() {
-                    if !target.iter().any(|e| e == s) {
-                        target.push(s.to_owned());
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                if !sci.visible {
+                    continue;
+                }
+                let on_primary_x = !matches!(sci.x_axis, Some(AxisRef::Secondary { .. }));
+                let on_primary_y = !matches!(sci.y_axis, Some(AxisRef::Secondary { .. }));
+                if on_primary_x && sci.domain_use.includes_x() {
+                    crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
+                        sci, true, None, &mut x_acc,
+                    );
+                    if let Some(levels) =
+                        crate::orchestrator::scientific_overlay::scientific_layer_categories(
+                            sci, true, None,
+                        )
+                    {
+                        let target = x_cats.get_or_insert_with(Vec::new);
+                        for s in levels {
+                            if !target.iter().any(|e| e == &s) {
+                                target.push(s);
+                            }
+                        }
+                    }
+                }
+                if on_primary_y && sci.domain_use.includes_y() {
+                    crate::orchestrator::scientific_overlay::scientific_layer_axis_bounds(
+                        sci, false, None, &mut y_acc,
+                    );
+                    if let Some(levels) =
+                        crate::orchestrator::scientific_overlay::scientific_layer_categories(
+                            sci, false, None,
+                        )
+                    {
+                        let target = y_cats.get_or_insert_with(Vec::new);
+                        for s in levels {
+                            if !target.iter().any(|e| e == &s) {
+                                target.push(s);
+                            }
+                        }
                     }
                 }
             }

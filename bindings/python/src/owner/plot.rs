@@ -1375,10 +1375,10 @@ owner_api! {
         })
     }
 
-    #[pyo3(signature = (content, *, facet=None, target=None, split=None, split_row=None, split_column=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=None, clip=None, name=None))]
+    #[pyo3(signature = (content, *, facet=None, target=None, split=None, split_row=None, split_column=None, source_view=None, x_axis=None, y_axis=None, order=None, before=None, after=None, domain=None, key=None, clip=None, name=None))]
     #[expect(
         clippy::too_many_arguments,
-        reason = "DF16 public Plot.add targeting and overlay keyword bundle"
+        reason = "public Plot.add targeting and overlay keyword bundle"
     )]
     fn add_content(
         slf: &Bound<'_, Self>,
@@ -1388,6 +1388,7 @@ owner_api! {
         split: Option<&Bound<'_, PyAny>>,
         split_row: Option<&Bound<'_, PyAny>>,
         split_column: Option<&Bound<'_, PyAny>>,
+        source_view: Option<&Bound<'_, PyAny>>,
         x_axis: Option<&Bound<'_, PyAny>>,
         y_axis: Option<&Bound<'_, PyAny>>,
         order: Option<&str>,
@@ -1399,12 +1400,14 @@ owner_api! {
         name: Option<String>,
     ) -> PyResult<()> {
         let py = slf.py();
+        let mut layer_inputs: Option<crate::input::InputRoots> = None;
         let (snapshot, roots): (core::elements::ElementSnapshot, CallbackRoots) = if let Ok(drawn) =
             content.extract::<PyRef<'_, values::object_model::PyDrawnElement>>()
         {
             (drawn.native.clone().into(), Vec::new())
         } else if let Ok(layer) = content.extract::<PyRef<'_, values::data::access::PyLayer>>() {
-            let (native, r) = layer.snapshot_parts(py)?;
+            let (native, r, inp) = layer.snapshot_parts_with_inputs(py)?;
+            layer_inputs = Some(inp);
             (native.into(), r)
         } else if let Ok(el) = content.extract::<PyRef<'_, values::elements::PyElement>>() {
             let (native, r) = el.snapshot(py)?;
@@ -1421,6 +1424,7 @@ owner_api! {
             || split.is_some()
             || split_row.is_some()
             || split_column.is_some()
+            || source_view.is_some()
             || x_axis.is_some()
             || y_axis.is_some()
             || order.is_some()
@@ -1436,8 +1440,8 @@ owner_api! {
                 split,
                 split_row,
                 split_column,
-                None,
-                None,
+                layer_inputs.as_ref(),
+                source_view,
                 x_axis,
                 y_axis,
                 order,
@@ -1844,7 +1848,8 @@ owner_api! {
         let native = native_snapshot(self.native.as_ref())?;
         let snap = all_families!(call_configs, native.as_ref(), config => config.native.read_element(&reference.native)).map_err(crate::native_error)?;
         let roots = self.roots.pins(py)?;
-        values::object_model::snapshot_to_py_with_roots(py, snap, roots)
+        let inputs = self.inputs.clone_ref(py);
+        values::object_model::snapshot_to_py_with_roots_and_inputs(py, snap, roots, Some(inputs))
     }
 
     fn edit_elements_dict(

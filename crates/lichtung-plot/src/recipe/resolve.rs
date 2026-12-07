@@ -496,6 +496,20 @@ impl<'a> Resolver<'a> {
         self.rectangle = None;
     }
 
+    /// Execute `f` for a nested plot (e.g. an attached scientific overlay layer) without
+    /// clobbering the enclosing plot's active rectangle binding or captured label projection.
+    pub(crate) fn with_nested_plot<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let saved_rect = self.rectangle.take();
+        let saved_proj = std::mem::take(&mut self.projection);
+        let out = f(self);
+        self.rectangle = saved_rect;
+        self.projection = saved_proj;
+        out
+    }
+
     fn selected_rectangle(
         &mut self,
         reference: &DataReference,

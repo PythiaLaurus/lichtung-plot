@@ -461,61 +461,75 @@ fn collect_slot_candidates(
         }
         LayerSlot::Added(slot_id) => {
             if let Some(entry) = desc.payload.added_layers.iter().find(|e| e.slot == slot_id) {
-                let layer = &entry.layer;
-                if let Some(ch) = layer.point_color.as_ref() {
-                    if let Some(d) = color_channel_to_descriptor(
-                        ch,
-                        component,
-                        desc.continuous_color_scale_spec(),
-                        desc.categorical_color_scale_spec(),
-                    )? {
-                        out.push((ScaleChannel::PointColor, d));
+                match &entry.content {
+                    crate::builder::AddedLayerContent::Scientific(sci) => {
+                        return collect_slot_candidates(&sci.source, LayerSlot::Primary, component);
                     }
-                } else if let Some(hue) = layer.hue.as_ref() {
-                    if component.is_none() {
-                        let categories =
-                            first_seen_categories((0..hue.len()).map(|i| hue.get(i).flatten()));
-                        out.push((
-                            ScaleChannel::PointColor,
-                            ScaleDescriptor::CategoricalColor {
-                                categories,
-                                scale: desc.categorical_color_scale_spec().cloned(),
-                            },
-                        ));
-                    }
-                }
-                if let Some((vals, scale)) = layer.point_size.as_ref() {
-                    if component.is_none() {
-                        let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
-                            (Some(explicit_dom), true)
-                        } else {
-                            (finite_numeric_domain(vals), false)
-                        };
-                        out.push((
-                            ScaleChannel::PointSize,
-                            ScaleDescriptor::Size {
-                                domain,
-                                explicit,
-                                scale: scale.clone(),
-                            },
-                        ));
-                    }
-                }
-                if let Some((vals, scale)) = layer.line_width.as_ref() {
-                    if component.is_none() {
-                        let (domain, explicit) = if let Some(explicit_dom) = scale.get_domain() {
-                            (Some(explicit_dom), true)
-                        } else {
-                            (finite_numeric_domain(vals), false)
-                        };
-                        out.push((
-                            ScaleChannel::LineWidth,
-                            ScaleDescriptor::Width {
-                                domain,
-                                explicit,
-                                scale: scale.clone(),
-                            },
-                        ));
+                    crate::builder::AddedLayerContent::Authored(layer) => {
+                        let cont_scale = layer
+                            .continuous_color_scale
+                            .as_ref()
+                            .or_else(|| desc.continuous_color_scale_spec());
+                        let cat_scale = layer
+                            .categorical_color_scale
+                            .as_ref()
+                            .or_else(|| desc.categorical_color_scale_spec());
+                        if let Some(ch) = layer.point_color.as_ref() {
+                            if let Some(d) =
+                                color_channel_to_descriptor(ch, component, cont_scale, cat_scale)?
+                            {
+                                out.push((ScaleChannel::PointColor, d));
+                            }
+                        } else if let Some(hue) = layer.hue.as_ref() {
+                            if component.is_none() {
+                                let categories = first_seen_categories(
+                                    (0..hue.len()).map(|i| hue.get(i).flatten()),
+                                );
+                                out.push((
+                                    ScaleChannel::PointColor,
+                                    ScaleDescriptor::CategoricalColor {
+                                        categories,
+                                        scale: cat_scale.cloned(),
+                                    },
+                                ));
+                            }
+                        }
+                        if let Some((vals, scale)) = layer.point_size.as_ref() {
+                            if component.is_none() {
+                                let (domain, explicit) =
+                                    if let Some(explicit_dom) = scale.get_domain() {
+                                        (Some(explicit_dom), true)
+                                    } else {
+                                        (finite_numeric_domain(vals), false)
+                                    };
+                                out.push((
+                                    ScaleChannel::PointSize,
+                                    ScaleDescriptor::Size {
+                                        domain,
+                                        explicit,
+                                        scale: scale.clone(),
+                                    },
+                                ));
+                            }
+                        }
+                        if let Some((vals, scale)) = layer.line_width.as_ref() {
+                            if component.is_none() {
+                                let (domain, explicit) =
+                                    if let Some(explicit_dom) = scale.get_domain() {
+                                        (Some(explicit_dom), true)
+                                    } else {
+                                        (finite_numeric_domain(vals), false)
+                                    };
+                                out.push((
+                                    ScaleChannel::LineWidth,
+                                    ScaleDescriptor::Width {
+                                        domain,
+                                        explicit,
+                                        scale: scale.clone(),
+                                    },
+                                ));
+                            }
+                        }
                     }
                 }
             } else if desc

@@ -107,10 +107,38 @@ pub(crate) fn category_keys(
     x_axis: bool,
     levels: &[String],
 ) -> Result<Vec<RawKey>, Error> {
-    level_keys(
-        chart.automatic_axis_category_values(chart.kind(), x_axis),
-        levels,
-    )
+    let primary = chart.automatic_axis_category_values(chart.kind(), x_axis);
+    if chart.added_layers_spec().is_empty() {
+        return level_keys(primary, levels);
+    }
+    crate::data::source::collect_source(levels.iter().map(|level| {
+        if let Some(key) = primary.and_then(|values| values.key_for_level(level)) {
+            return Ok(key);
+        }
+        for entry in chart.added_layers_spec() {
+            let found = match &entry.content {
+                crate::builder::AddedLayerContent::Authored(layer) => {
+                    let vals = if x_axis {
+                        layer.x.as_ref()
+                    } else {
+                        layer.y.as_ref()
+                    };
+                    vals.and_then(crate::data::AxisValues::as_category)
+                        .and_then(|c| c.key_for_level(level))
+                }
+                crate::builder::AddedLayerContent::Scientific(sci) => sci
+                    .source
+                    .automatic_axis_category_values(sci.source.kind(), x_axis)
+                    .and_then(|c| c.key_for_level(level)),
+            };
+            if let Some(key) = found {
+                return Ok(key);
+            }
+        }
+        Err(Error::Render(
+            format!("categorical level {level:?} has no original key").into(),
+        ))
+    }))
 }
 
 pub(crate) fn series_keys(

@@ -440,6 +440,9 @@ struct MatrixCellPayload {
     address: layout::ComponentAddress,
     clip: PixelRect,
     plot_area: PixelRect,
+    x_key: crate::data::RawKey,
+    y_key: crate::data::RawKey,
+    projection: layout::Projection,
     frame: [Option<[Point2D; 2]>; 4],
     marks: Vec<MatrixPrimitive>,
     axes: layout::AxisSystemPlan,
@@ -456,6 +459,20 @@ impl MatrixPayload {
     pub(crate) fn legend_draw(&self) -> Option<&crate::decorations::legend::LegendDrawPlan> {
         self.legend.as_ref()
     }
+    pub(crate) fn region_projections(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &crate::data::RawKey,
+            &crate::data::RawKey,
+            &layout::Projection,
+        ),
+    > + '_ {
+        self.cells
+            .iter()
+            .map(|cell| (&cell.x_key, &cell.y_key, &cell.projection))
+    }
+
     pub(crate) fn layout_regions(
         &self,
     ) -> impl Iterator<Item = (usize, PixelRect, PixelRect)> + '_ {
@@ -985,10 +1002,42 @@ pub(crate) fn measure(
                 semantic.text_layout.clone_from(tick_layout);
             }
             let cell_axes = cell_layout.measure_axes(&axis_theme, &scope, semantics)?;
+            let overlay_proj = if row == col {
+                let diag_y = context
+                    .axis_pair(
+                        crate::orchestrator::assignment::AxisPairScope::MatrixDiagonalDensity {
+                            variable: row,
+                        },
+                    )?
+                    .axes[1]
+                    .domain
+                    .extent
+                    .pair();
+                layout::Projection::new(
+                    cell_layout.projection.x_range(),
+                    diag_y,
+                    cell_layout.projection.pixel_box(),
+                )
+            } else {
+                cell_layout.projection.clone()
+            };
             let mut cell = MatrixCellPayload {
                 address: scope.address,
                 clip: cell_panel,
                 plot_area: mark_panel,
+                x_key: chart
+                    .matrix_variables()
+                    .expect("actual Matrix variables")
+                    .variables()[col]
+                    .key
+                    .clone(),
+                y_key: chart
+                    .matrix_variables()
+                    .expect("actual Matrix variables")
+                    .variables()[row]
+                    .key
+                    .clone(),
+                projection: overlay_proj,
                 frame: {
                     let sides = theme.axes.get_cell_frame().map(|frame| frame.get_sides());
                     [

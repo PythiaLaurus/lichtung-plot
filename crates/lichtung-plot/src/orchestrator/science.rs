@@ -40,10 +40,6 @@ fn primary(source: RootSource<'_>, panel: &PanelPath) -> Result<ElementRef> {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "actual prepared family dispatch retains each producer result"
-)]
 pub(crate) fn collect(
     source: RootSource<'_>,
     plots: &[PlotRegistration<'_>],
@@ -64,129 +60,6 @@ pub(crate) fn collect(
             panel = panel.facet(facet.clone());
         }
         match &registered.family {
-            PreparedFamily::Histogram(marks) => {
-                let layer = primary(source, &panel)?;
-                let data = registered.data(operation)?;
-                let value = marks.scientific_result(registered.source, data, &layer)?;
-                push_result(
-                    &mut results,
-                    layer,
-                    None,
-                    ScientificResult::Histogram(value),
-                )?;
-            }
-            PreparedFamily::Density(marks) => {
-                let layer = primary(source, &panel)?;
-                for value in marks.scientific_results(registered.source, &layer)? {
-                    let group = value.domains()[0].reference().group_key().cloned();
-                    push_result(
-                        &mut results,
-                        layer.clone(),
-                        group,
-                        ScientificResult::Density(value),
-                    )?;
-                }
-            }
-            PreparedFamily::Qq(marks) => {
-                let layer = primary(source, &panel)?;
-                let value = marks.scientific_result(registered.source, &layer)?;
-                push_result(
-                    &mut results,
-                    layer,
-                    None,
-                    ScientificResult::ProbabilityPlot(value),
-                )?;
-            }
-            PreparedFamily::Regression(marks) => {
-                let layer = primary(source, &panel)?;
-                let value = marks.scientific_result(
-                    registered.source,
-                    registered.data(operation)?,
-                    &layer,
-                )?;
-                push_result(&mut results, layer, None, ScientificResult::Fit(value))?;
-            }
-            PreparedFamily::Bars { kind, marks, .. } => {
-                let layer = primary(source, &panel)?;
-                let axis = usize::from(matches!(
-                    kind,
-                    crate::plots::PlotKind::HorizontalBar
-                        | crate::plots::PlotKind::StackedHorizontalBar
-                ));
-                let categories = &registered
-                    .axes
-                    .categories(axis)
-                    .expect("actual bar categories")
-                    .raw;
-                let value = marks.scientific_result(
-                    registered.source,
-                    registered.data(operation)?,
-                    &layer,
-                    categories,
-                    &marks.series,
-                )?;
-                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
-            }
-            PreparedFamily::Interaction(marks) => {
-                let layer = primary(source, &panel)?;
-                let conditions = &registered
-                    .axes
-                    .categories(0)
-                    .expect("actual interaction conditions")
-                    .raw;
-                let value = marks.scientific_result(registered.source, &layer, conditions)?;
-                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
-            }
-            PreparedFamily::Waterfall(marks) => {
-                let layer = primary(source, &panel)?;
-                let value = marks.scientific_result(registered.source, &layer)?;
-                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
-            }
-            PreparedFamily::Distribution {
-                marks: crate::plots::categorical_distribution::PreparedDistribution::Boxplot(marks),
-                ..
-            } => {
-                let layer = primary(source, &panel)?;
-                let value = marks.scientific_result(registered.source, &layer)?;
-                push_result(&mut results, layer, None, ScientificResult::Box(value))?;
-            }
-            PreparedFamily::Distribution {
-                marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
-                ..
-            } if registered.source.kind() == crate::plots::PlotKind::Violin => {
-                let layer = primary(source, &panel)?;
-                let value = marks.scientific_result(registered.source, &layer)?;
-                push_result(&mut results, layer, None, ScientificResult::Profiles(value))?;
-            }
-            PreparedFamily::Distribution {
-                marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
-                ..
-            } => {
-                let layer = primary(source, &panel)?;
-                let value = marks.raincloud_result(registered.source, &layer)?;
-                push_result(
-                    &mut results,
-                    layer,
-                    None,
-                    ScientificResult::Raincloud(value),
-                )?;
-            }
-            PreparedFamily::Distribution {
-                marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(_),
-                ..
-            } => {
-                let layer = primary(source, &panel)?;
-                let value = crate::plots::violin::raincloud_result::supplied_result(
-                    registered.source,
-                    &layer,
-                )?;
-                push_result(
-                    &mut results,
-                    layer,
-                    None,
-                    ScientificResult::Raincloud(value),
-                )?;
-            }
             PreparedFamily::Marginal(marks) => {
                 for (side, region) in [
                     crate::layout::MarginalRegion::Top,
@@ -233,15 +106,172 @@ pub(crate) fn collect(
                     }
                 }
             }
-            PreparedFamily::Estimate { marks, .. } => {
-                let layer = primary(source, &panel)?;
-                let value = marks.scientific_result(registered.source, &layer)?;
-                push_result(&mut results, layer, None, ScientificResult::Stat(value))?;
+            _ => {
+                if registered.source.primary_present_spec()
+                    && family_produces_result(&registered.family)
+                {
+                    let layer = primary(source, &panel)?;
+                    collect_family_results(registered, &layer, operation, &mut results)?;
+                }
             }
-            _ => {}
         }
     }
+    super::scientific_overlay::collect_scientific_overlay_results(
+        source,
+        plots,
+        operation,
+        &mut results,
+    )?;
     Ok(results.into())
+}
+
+const fn family_produces_result(family: &super::registration::PreparedFamily) -> bool {
+    use super::registration::PreparedFamily;
+    matches!(
+        family,
+        PreparedFamily::Histogram(_)
+            | PreparedFamily::Density(_)
+            | PreparedFamily::Qq(_)
+            | PreparedFamily::Regression(_)
+            | PreparedFamily::Bars { .. }
+            | PreparedFamily::Interaction(_)
+            | PreparedFamily::Waterfall(_)
+            | PreparedFamily::Distribution { .. }
+            | PreparedFamily::Estimate { .. }
+    )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "closed prepared scientific family result dispatch shared by primary and overlay layers"
+)]
+pub(crate) fn collect_family_results(
+    registered: &PlotRegistration<'_>,
+    layer: &ElementRef,
+    operation: &crate::font::canonical::OperationContext,
+    results: &mut Vec<ScientificResultEntry>,
+) -> Result<()> {
+    use super::registration::PreparedFamily;
+    match &registered.family {
+        PreparedFamily::Histogram(marks) => {
+            let data = registered.data(operation)?;
+            let value = marks.scientific_result(registered.source, data, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Histogram(value),
+            )?;
+        }
+        PreparedFamily::Density(marks) => {
+            for value in marks.scientific_results(registered.source, layer)? {
+                let group = value.domains()[0].reference().group_key().cloned();
+                push_result(
+                    results,
+                    layer.clone(),
+                    group,
+                    ScientificResult::Density(value),
+                )?;
+            }
+        }
+        PreparedFamily::Qq(marks) => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::ProbabilityPlot(value),
+            )?;
+        }
+        PreparedFamily::Regression(marks) => {
+            let value =
+                marks.scientific_result(registered.source, registered.data(operation)?, layer)?;
+            push_result(results, layer.clone(), None, ScientificResult::Fit(value))?;
+        }
+        PreparedFamily::Bars { kind, marks, .. } => {
+            let axis = usize::from(matches!(
+                kind,
+                crate::plots::PlotKind::HorizontalBar
+                    | crate::plots::PlotKind::StackedHorizontalBar
+            ));
+            let categories = &registered
+                .axes
+                .categories(axis)
+                .expect("actual bar categories")
+                .raw;
+            let value = marks.scientific_result(
+                registered.source,
+                registered.data(operation)?,
+                layer,
+                categories,
+                &marks.series,
+            )?;
+            push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        PreparedFamily::Interaction(marks) => {
+            let conditions = &registered
+                .axes
+                .categories(0)
+                .expect("actual interaction conditions")
+                .raw;
+            let value = marks.scientific_result(registered.source, layer, conditions)?;
+            push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        PreparedFamily::Waterfall(marks) => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        PreparedFamily::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Boxplot(marks),
+            ..
+        } => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(results, layer.clone(), None, ScientificResult::Box(value))?;
+        }
+        PreparedFamily::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
+            ..
+        } if registered.source.kind() == crate::plots::PlotKind::Violin => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Profiles(value),
+            )?;
+        }
+        PreparedFamily::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Violin(marks),
+            ..
+        } => {
+            let value = marks.raincloud_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Raincloud(value),
+            )?;
+        }
+        PreparedFamily::Distribution {
+            marks: crate::plots::categorical_distribution::PreparedDistribution::Supplied(_),
+            ..
+        } => {
+            let value =
+                crate::plots::violin::raincloud_result::supplied_result(registered.source, layer)?;
+            push_result(
+                results,
+                layer.clone(),
+                None,
+                ScientificResult::Raincloud(value),
+            )?;
+        }
+        PreparedFamily::Estimate { marks, .. } => {
+            let value = marks.scientific_result(registered.source, layer)?;
+            push_result(results, layer.clone(), None, ScientificResult::Stat(value))?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn push_result(

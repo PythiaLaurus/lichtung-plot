@@ -59,10 +59,50 @@ impl Projection {
                         updated = with_c;
                     }
                 }
+                if t.slot_remap[0].is_some() || t.slot_remap[1].is_some() {
+                    updated = updated.with_category_slot_remap(t.slot_remap.clone());
+                }
                 return updated;
             }
             self.transforms = Some(std::sync::Arc::clone(t));
         }
+        self
+    }
+
+    /// Attach exact category slot-center remapping for overlaid categorical scientific layers
+    /// so every local category bin `[k, k + 1)` aligns to its host category's exact tick center
+    /// while preserving bar widths, dodges, violin curves, and jitter offsets.
+    #[must_use]
+    pub(crate) fn with_category_slot_remap(
+        mut self,
+        remap: [Option<std::sync::Arc<[f64]>>; 2],
+    ) -> Self {
+        if remap[0].is_none() && remap[1].is_none() {
+            return self;
+        }
+        let mut t = if let Some(existing) = self.transforms.as_deref() {
+            existing.clone()
+        } else {
+            super::ProjectionTransforms {
+                x_scale: crate::coordinates::AxisScale::Linear,
+                y_scale: crate::coordinates::AxisScale::Linear,
+                x_scaled_range: self.x_range,
+                y_scaled_range: self.y_range,
+                x_reversed: false,
+                y_reversed: false,
+                x_breaks: Vec::new(),
+                y_breaks: Vec::new(),
+                x_break_map: None,
+                y_break_map: None,
+                aspect: crate::coordinates::Aspect::Auto,
+                base_pixel_box: self.pixel_box,
+                coordinates: None,
+                coord_projected_ranges: None,
+                slot_remap: [None, None],
+            }
+        };
+        t.slot_remap = remap;
+        self.transforms = Some(std::sync::Arc::new(t));
         self
     }
 
@@ -118,6 +158,7 @@ impl Projection {
             base_pixel_box,
             coordinates: None,
             coord_projected_ranges: None,
+            slot_remap: [None, None],
         }));
         Ok(self)
     }
@@ -148,6 +189,7 @@ impl Projection {
                 base_pixel_box: self.pixel_box,
                 coordinates: None,
                 coord_projected_ranges: None,
+                slot_remap: [None, None],
             }
         };
         let proj_bounds = coords.projected_bounds((t.x_scaled_range, t.y_scaled_range))?;
@@ -411,6 +453,8 @@ impl Projection {
         let (y_min, y_max) = self.y_range;
         let (x0, x1, y0, y1) = self.pixel_box;
         if let Some(t) = &self.transforms {
+            let x = remap_category_slot(x, t.slot_remap[0].as_deref());
+            let y = remap_category_slot(y, t.slot_remap[1].as_deref());
             if let (Some(coords), Some((prx, pry))) = (&t.coordinates, t.coord_projected_ranges) {
                 if !x.is_finite()
                     || !y.is_finite()
@@ -536,6 +580,31 @@ impl Projection {
             && y >= self.y_range.0
             && y <= self.y_range.1
     }
+}
+
+fn remap_category_slot(value: f64, centers: Option<&[f64]>) -> f64 {
+    let Some(centers) = centers else {
+        return value;
+    };
+    if centers.is_empty() || !value.is_finite() {
+        return value;
+    }
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "category counts fit safely within f64 exact integer range"
+    )]
+    let max_idx_f = (centers.len() - 1) as f64;
+    let floored = value.floor();
+    // Exact upper boundary `k` of the final bin `[n-1, n]` stays attached to bin `n-1`.
+    let clamped = floored.clamp(0.0, max_idx_f);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped is in [0, centers.len() - 1]"
+    )]
+    let idx = clamped as usize;
+    let delta = value - (clamped + 0.5);
+    centers[idx] + delta
 }
 
 #[allow(clippy::float_cmp, reason = "exact domain endpoint identity")]

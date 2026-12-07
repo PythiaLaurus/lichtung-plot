@@ -2104,6 +2104,19 @@ impl PrimaryChildIds {
         self.ids.values().cloned()
     }
 
+    /// Generate fresh birth identities for every child role, returning the mapping from old to new IDs
+    /// so `element_overrides` entries travel intact across `overlay` and `read_element -> add`.
+    pub(crate) fn remap_fresh(&self) -> (Self, HashMap<InstanceId, InstanceId>) {
+        let mut fresh = HashMap::with_capacity(self.ids.len());
+        let mut map = HashMap::with_capacity(self.ids.len());
+        for (&key, old_id) in &self.ids {
+            let new_id = InstanceId::new();
+            map.insert(old_id.clone(), new_id.clone());
+            fresh.insert(key, new_id);
+        }
+        (Self { ids: fresh }, map)
+    }
+
     pub(crate) fn seed_for_kind(kind: crate::spec::PlotKind) -> Self {
         let mut table = Self::new();
         for &(role, side, ordinal) in primary_role_slots_for_kind(kind) {

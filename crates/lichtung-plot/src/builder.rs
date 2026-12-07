@@ -465,7 +465,9 @@ pub struct Plot<K: crate::kind::Marker = crate::kind::Any> {
 pub(crate) mod data_access;
 mod description;
 pub(crate) mod recipe;
-pub(crate) use description::{AddedLayerEntry, PlotDescription};
+pub(crate) use description::{
+    AddedLayerContent, AddedLayerEntry, PlotDescription, ScientificLayer,
+};
 
 #[derive(Clone, Default)]
 struct CategoryOrders {
@@ -961,8 +963,12 @@ impl<K: crate::kind::Marker> Plot<K> {
         mut self,
         content: impl Into<crate::elements::ElementSnapshot>,
     ) -> crate::Result<Self> {
-        let layer = content.into().into_authored_layer()?.with_fresh_identity();
-        self.description.push_added_layer(layer)?;
+        let ordinal = self.description.added_layers_spec().len();
+        let item = content
+            .into()
+            .into_added_layer_content(ordinal)?
+            .with_fresh_identity();
+        self.description.push_added_content(item)?;
         Ok(self)
     }
 
@@ -978,23 +984,72 @@ impl<K: crate::kind::Marker> Plot<K> {
                 "layer name must be nonempty and contain no control characters".into(),
             ));
         }
-        let mut layer = content.into().into_authored_layer()?.with_fresh_identity();
-        layer.name = Some(name);
-        self.description.push_added_layer(layer)?;
+        let ordinal = self.description.added_layers_spec().len();
+        let mut item = content
+            .into()
+            .into_added_layer_content(ordinal)?
+            .with_fresh_identity();
+        item.set_name(Some(name));
+        self.description.push_added_content(item)?;
         Ok(self)
     }
 
     /// Attach a native [`crate::Element`], [`crate::Layer`], geometry primitive, or frozen
     /// [`crate::elements::DrawnElement`] with full [`crate::elements::Overlay`] targeting,
     /// splitting, axis assignment, ordering, domain, key, clip, and name options (`B04` / `01a`).
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "public consuming Plot::add_with builder signature takes Overlay by value"
+    )]
     pub fn add_with(
         mut self,
         content: impl Into<crate::elements::ElementSnapshot>,
         options: crate::elements::Overlay,
     ) -> crate::Result<Self> {
-        let layer = content.into().into_authored_layer()?.with_fresh_identity();
+        let ordinal = self.description.added_layers_spec().len();
+        let mut item = content
+            .into()
+            .into_added_layer_content(ordinal)?
+            .with_fresh_identity();
+        if let crate::builder::AddedLayerContent::Scientific(sci) = &mut item {
+            if let Some(cell) = &options.source_view {
+                if let Some(spec) = sci.source.facet_spec() {
+                    crate::elements::overlay::validate_facet_cell_exists(
+                        spec,
+                        cell,
+                        "add_with source_view",
+                    )?;
+                    sci.source_view = Some(cell.clone());
+                } else {
+                    return Err(crate::Error::Data(
+                        "source_view requires a faceted source layer".into(),
+                    ));
+                }
+            } else if sci.source.facet_spec().is_some() {
+                return Err(crate::Error::Data(
+                    "adding a faceted primary layer requires explicit source_view specifying one original facet cell".into(),
+                ));
+            }
+            if let Some(region) = &options.source_region {
+                let extracted =
+                    crate::elements::overlay::extract_composite_source_view(&sci.source, region)?;
+                sci.source = extracted.with_fresh_scientific_identity();
+                sci.source_region = Some(region.clone());
+            } else if matches!(
+                sci.source.kind(),
+                crate::spec::PlotKind::Marginal | crate::spec::PlotKind::Matrix
+            ) {
+                return Err(crate::Error::Data(
+                    format!(
+                        "adding a composite {} primary layer requires explicit source_view selecting one sub-panel",
+                        sci.source.kind().name()
+                    )
+                    .into(),
+                ));
+            }
+        }
         self.description
-            .apply_overlay_and_push(layer, options, None, None)?;
+            .apply_overlay_and_push_content(item, &options, None, None)?;
         Ok(self)
     }
 
@@ -1006,12 +1061,15 @@ impl<K: crate::kind::Marker> Plot<K> {
     /// Overlay another exact scientific plot with explicit [`crate::elements::Overlay`]
     /// facet/target/split/source_view/axis/order/domain/key/clip/name options (`B04` / `B08`).
     ///
-    /// Assigning a missing secondary axis side automatically creates an independent
-    /// secondary axis inheriting the overlaid plot's axis title. Assigning an existing
-    /// *converted* secondary axis fails atomically without modifying `self`.
+    /// Preserves the source plot's actual native scientific preparation, roles, intervals,
+    /// styling/explicit sub-theme, source member identities, and existing attached layers in
+    /// true declaration order. Assigning a missing secondary axis side automatically creates
+    /// an independent secondary axis inheriting the overlaid plot's axis options and title
+    /// (including temporal specifications). Assigning an existing *converted* secondary axis
+    /// fails atomically without modifying `self`.
     #[expect(
         clippy::needless_pass_by_value,
-        reason = "DF16 public consuming Plot::overlay_with signature takes Plot<L> by value"
+        reason = "public consuming Plot::overlay_with signature takes Plot<L> and Overlay by value"
     )]
     pub fn overlay_with<L: crate::kind::ExactFamily>(
         mut self,
@@ -1020,21 +1078,16 @@ impl<K: crate::kind::Marker> Plot<K> {
     ) -> crate::Result<Self> {
         let ordinal = self.description.added_layers_spec().len();
         let other_desc = other.description();
-        let layer = crate::elements::overlay::plot_to_authored_layer(
+        let entries = crate::elements::overlay::build_overlay_entries(
+            &self.description,
             other_desc,
-            options.source_view.as_ref(),
+            &options,
             ordinal,
         )?;
         let inherited_x = if matches!(
             options.x_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })
         ) {
-            if other_desc.temporal_axis_kind(true).is_some() {
-                return Err(crate::Error::Data(
-                    "overlay auto-created secondary x-axis does not support temporal source axis"
-                        .into(),
-                ));
-            }
             Some(crate::coordinates::AxisOptions::from_authored_spec(
                 other_desc.x_axis_spec(),
                 other_desc.x_label_text_provided().cloned(),
@@ -1046,12 +1099,6 @@ impl<K: crate::kind::Marker> Plot<K> {
             options.y_axis,
             Some(crate::coordinates::AxisRef::Secondary { .. })
         ) {
-            if other_desc.temporal_axis_kind(false).is_some() {
-                return Err(crate::Error::Data(
-                    "overlay auto-created secondary y-axis does not support temporal source axis"
-                        .into(),
-                ));
-            }
             Some(crate::coordinates::AxisOptions::from_authored_spec(
                 other_desc.y_axis_spec(),
                 other_desc.y_label_text_provided().cloned(),
@@ -1059,9 +1106,9 @@ impl<K: crate::kind::Marker> Plot<K> {
         } else {
             None
         };
-        self.description.apply_overlay_and_push(
-            layer,
-            options,
+        self.description.apply_overlay_and_push_contents(
+            entries,
+            &options,
             inherited_x.as_ref(),
             inherited_y.as_ref(),
         )?;

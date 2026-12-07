@@ -156,6 +156,9 @@ pub(crate) struct ProjectionTransforms {
     pub(crate) base_pixel_box: (f64, f64, f64, f64),
     pub(crate) coordinates: Option<std::sync::Arc<crate::coordinates::Coordinates>>,
     pub(crate) coord_projected_ranges: Option<((f64, f64), (f64, f64))>,
+    /// Optional per-axis category slot-center remapping for overlaid categorical scientific layers
+    /// (`local slot k` in `[k, k+1)` maps `u -> centers[k] + (u - (k + 0.5))`).
+    pub(crate) slot_remap: [Option<std::sync::Arc<[f64]>>; 2],
 }
 
 /// A 2D data-to-pixel projection.

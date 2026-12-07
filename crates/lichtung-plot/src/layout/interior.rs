@@ -746,11 +746,11 @@ impl SelectedAnnotationPlan {
         backend: &mut dyn crate::render::backend::Backend,
     ) -> Result<(), Error> {
         self.guides.draw(backend)?;
-        if let Some(extras) = &self.extras {
-            extras.draw_decorations(backend)?;
-        }
         if let Some(authored) = &self.authored {
             authored.draw_after(backend)?;
+        }
+        if let Some(extras) = &self.extras {
+            extras.draw_decorations(backend)?;
         }
         if let Some(explanation) = &self.explanation {
             explanation.draw(backend)?;

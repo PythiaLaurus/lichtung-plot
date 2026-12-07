@@ -803,20 +803,21 @@ impl AxisOptions {
         spec: &crate::layout::panel::AuthoredAxisSpec,
         label: Option<Text>,
     ) -> Result<Self> {
-        if spec.temporal_window.is_some()
-            || spec.temporal_exact_ticks.is_some()
-            || spec.time_generation.is_some()
-        {
-            return Err(Error::Data(
-                "auto-created independent secondary axis does not yet support inheriting a temporal source axis".into(),
-            ));
-        }
         let mut opts = Self::default();
         if let Some(lbl) = label {
             opts = opts.label(lbl);
         }
         if let Some(win) = spec.window {
             opts = opts.limits(win.lower, win.upper)?;
+        }
+        if let Some(twin) = &spec.temporal_window {
+            opts.temporal_window = Some(twin.clone());
+        }
+        if let Some(tticks) = &spec.temporal_exact_ticks {
+            opts.temporal_exact_ticks = Some(tticks.clone());
+        }
+        if let Some(tgen) = &spec.time_generation {
+            opts.time_generation = Some(tgen.clone());
         }
         if spec.scale.is_nonlinear() {
             opts = opts.scale(spec.scale.clone());

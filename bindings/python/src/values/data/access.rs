@@ -85,6 +85,7 @@ reference!(
 pub(crate) struct PyLayer {
     native: Option<Layer>,
     roots: crate::callbacks::CallbackRoots,
+    inputs: crate::input::InputRoots,
 }
 record!(
     PyDataRoleInfo,
@@ -663,6 +664,18 @@ impl PyLayer {
         ))
     }
 
+    pub(crate) fn snapshot_parts_with_inputs(
+        &self,
+        py: Python<'_>,
+    ) -> PyResult<(
+        Layer,
+        crate::callbacks::CallbackRoots,
+        crate::input::InputRoots,
+    )> {
+        let (native, roots) = self.snapshot_parts(py)?;
+        Ok((native, roots, self.inputs.clone_ref(py)))
+    }
+
     pub(crate) fn from_native_with_roots(
         native: Layer,
         roots: crate::callbacks::CallbackRoots,
@@ -670,6 +683,19 @@ impl PyLayer {
         Self {
             native: Some(native),
             roots,
+            inputs: crate::input::InputRoots::default(),
+        }
+    }
+
+    pub(crate) fn from_native_with_roots_and_inputs(
+        native: Layer,
+        roots: crate::callbacks::CallbackRoots,
+        inputs: crate::input::InputRoots,
+    ) -> Self {
+        Self {
+            native: Some(native),
+            roots,
+            inputs,
         }
     }
 
@@ -678,6 +704,7 @@ impl PyLayer {
             ElementSnapshot::Layer(native) => Ok(Self {
                 native: Some(native),
                 roots: Vec::new(),
+                inputs: crate::input::InputRoots::default(),
             }),
             _ => Err(PyTypeError::new_err(
                 "unsupported native declaration snapshot",
@@ -972,14 +999,16 @@ impl PyLayer {
         Ok(Self {
             native: Some(layer),
             roots,
+            inputs: crate::input::InputRoots::from_source_opt(data),
         })
     }
 
     fn copy(&self, py: Python<'_>) -> PyResult<Self> {
-        let (native, roots) = self.snapshot_parts(py)?;
+        let (native, roots, inputs) = self.snapshot_parts_with_inputs(py)?;
         Ok(Self {
             native: Some(native),
             roots,
+            inputs,
         })
     }
 
@@ -1116,12 +1145,17 @@ impl PyLayer {
         for root in &self.roots {
             visit.call(root)?;
         }
+        self.inputs.traverse(&visit)?;
         Ok(())
     }
 
     fn __clear__(slf: &Bound<'_, Self>) {
         let dropped = if let Ok(mut inner) = slf.try_borrow_mut() {
-            Some((inner.native.take(), std::mem::take(&mut inner.roots)))
+            Some((
+                inner.native.take(),
+                std::mem::take(&mut inner.roots),
+                std::mem::take(&mut inner.inputs),
+            ))
         } else {
             None
         };

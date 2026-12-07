@@ -108,7 +108,14 @@ impl PreparedDistribution {
                 .expect("prepared distribution categories")
                 .raw
         });
-        binding.resolve(keys.iter().map(String::as_str), theme, resources)
+        let has_added = !chart.added_layers_spec().is_empty();
+        binding.resolve(
+            keys.iter()
+                .map(String::as_str)
+                .filter(|c| !has_added || binding.has_source_level(c)),
+            theme,
+            resources,
+        )
     }
 
     pub(crate) fn primary_mark_count(&self) -> u128 {

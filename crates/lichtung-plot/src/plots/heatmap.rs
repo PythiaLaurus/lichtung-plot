@@ -2281,6 +2281,114 @@ fn cell_text(
     })
 }
 
+/// Measure native `Heatmap` cells and optional annotations directly on an already-assigned
+/// host `Projection` (with category `slot_remap` supporting subsets/permutations/orientation)
+/// for native scientific overlays (`B04`). Inline colorbar is suppressed.
+pub(crate) fn measure_overlay_marks(
+    chart: &PlotDescription,
+    prepared: &HeatmapData,
+    levels: [&[String]; 2],
+    projection: &crate::layout::Projection,
+    request: &crate::text::TextRequestContext<'_, '_>,
+    fit_scope: &crate::layout::fit::FitScope,
+) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
+{
+    let panel = projection.panel_box();
+    let x_count = levels[0].len();
+    let y_count = levels[1].len();
+    let col_spans: Vec<(f64, f64)> = (0..x_count)
+        .map(|xi| {
+            #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+            let (a, b) = (xi as f64, (xi + 1) as f64);
+            let x0 = projection.project(a, 0.5).0;
+            let x1 = projection.project(b, 0.5).0;
+            (x0.min(x1), x0.max(x1))
+        })
+        .collect();
+    let row_spans: Vec<(f64, f64)> = (0..y_count)
+        .map(|yi| {
+            // Heatmap y_index 0 corresponds to the top reversed-Y slot `(y_count - 1)..y_count`.
+            #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+            let (a, b) = ((y_count - yi - 1) as f64, (y_count - yi) as f64);
+            let y0 = projection.project(0.5, a).1;
+            let y1 = projection.project(0.5, b).1;
+            (y0.min(y1), y0.max(y1))
+        })
+        .collect();
+    // Build synthetic cumulative edges carrying exact per-column widths for annotation sizing.
+    let mut synthetic_cols = Vec::with_capacity(x_count + 1);
+    synthetic_cols.push(panel.x0);
+    let mut cursor = panel.x0;
+    for &(lo, hi) in &col_spans {
+        cursor += (hi - lo).max(1.0 / 1024.0);
+        synthetic_cols.push(cursor);
+    }
+    let mut annotations =
+        if chart.heatmap_annotations_spec() || !prepared.null_row_annotations.is_empty() {
+            measure_annotations(chart, prepared, levels, &synthetic_cols, request, fit_scope)?
+        } else {
+            AnnotationPlans {
+                values: vec![None; prepared.cells.len()],
+                rows: vec![None; prepared.null_row_annotations.len()],
+            }
+        };
+    for (index, plan) in annotations.values.iter_mut().enumerate() {
+        if let Some(text) = plan {
+            let row = index / x_count.max(1);
+            let (bottom, top) = row_spans.get(row).copied().unwrap_or((panel.y0, panel.y1));
+            *text = crate::layout::text::font_fit::assign_height(
+                request,
+                text,
+                (top - bottom).max(1.0 / 1024.0),
+                &fit_scope.child(crate::layout::AddressRole::HeatmapValueLabel, index)?,
+            )?;
+        }
+    }
+    for (row, plan) in annotations.rows.iter_mut().enumerate() {
+        if let Some(text) = plan {
+            let (bottom, top) = row_spans.get(row).copied().unwrap_or((panel.y0, panel.y1));
+            *text = crate::layout::text::font_fit::assign_height(
+                request,
+                text,
+                (top - bottom).max(1.0 / 1024.0),
+                &fit_scope.child(crate::layout::AddressRole::HeatmapMergedRow, row)?,
+            )?;
+        }
+    }
+    crate::layout::text::font_fit::uniform_options(request, &mut annotations.values, fit_scope)?;
+    crate::layout::text::font_fit::uniform_options(request, &mut annotations.rows, fit_scope)?;
+    let full_x_span = col_spans
+        .iter()
+        .copied()
+        .reduce(|(a0, a1), (b0, b1)| (a0.min(b0), a1.max(b1)))
+        .unwrap_or((panel.x0, panel.x1));
+    let payload = HeatmapPayload {
+        clip: panel,
+        cross_style: request
+            .marks
+            .get_cells()
+            .get_missing_cross()
+            .backend_style(),
+        cells: select_cells_spans(
+            prepared,
+            levels,
+            &col_spans,
+            &row_spans,
+            full_x_span,
+            request,
+            &annotations,
+        )?,
+        colorbar: None,
+    };
+    let geometry = payload.geometry()?;
+    Ok(crate::data::source::source_arc(
+        crate::layout::interior::SelectedMarkPlan {
+            payload: crate::layout::interior::MarkPayload::Heatmap(payload),
+            geometry,
+        },
+    )?)
+}
+
 fn select_cells(
     prepared: &HeatmapData,
     levels: [&[String]; 2],
@@ -2291,13 +2399,36 @@ fn select_cells(
 ) -> Result<Vec<CellPayload>, Error> {
     let x_count = levels[0].len();
     let y_count = levels[1].len();
+    let col_spans: Vec<(f64, f64)> = (0..x_count).map(|i| (columns[i], columns[i + 1])).collect();
+    let row_spans: Vec<(f64, f64)> = (0..y_count).map(|i| (rows[i + 1], rows[i])).collect();
+    select_cells_spans(
+        prepared,
+        levels,
+        &col_spans,
+        &row_spans,
+        (columns[0], columns[x_count]),
+        theme,
+        annotations,
+    )
+}
+
+fn select_cells_spans(
+    prepared: &HeatmapData,
+    levels: [&[String]; 2],
+    col_spans: &[(f64, f64)],
+    row_spans: &[(f64, f64)],
+    full_x_span: (f64, f64),
+    theme: &crate::text::TextRequestContext<'_, '_>,
+    annotations: &AnnotationPlans,
+) -> Result<Vec<CellPayload>, Error> {
+    let x_count = levels[0].len();
+    let y_count = levels[1].len();
     let mut cross_width = None;
     let mut cells = Vec::new();
     crate::data::source::reserve_source(&mut cells, prepared.cells.len())?;
-    for y_index in 0..y_count {
-        let (bottom, top) = (rows[y_index + 1], rows[y_index]);
+    for (y_index, &(bottom, top)) in row_spans.iter().enumerate().take(y_count) {
         if let Some(annotation) = &annotations.rows[y_index] {
-            let (left, right) = (columns[0], columns[x_count]);
+            let (left, right) = full_x_span;
             let content = theme
                 .annotations
                 .get_cells()
@@ -2321,11 +2452,10 @@ fn select_cells(
             });
             continue;
         }
-        for x_index in 0..x_count {
+        for (x_index, &(left, right)) in col_spans.iter().enumerate().take(x_count) {
             if !active_cell(prepared.layout, x_index, y_index) {
                 continue;
             }
-            let (left, right) = (columns[x_index], columns[x_index + 1]);
             let value = prepared.cells[y_index * x_count + x_index];
             let highlighted = prepared.highlighted[y_index * x_count + x_index];
             let color = prepared

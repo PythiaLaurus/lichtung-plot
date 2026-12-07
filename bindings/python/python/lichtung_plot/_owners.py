@@ -1055,6 +1055,7 @@ class Plot(_Handle):
         split: object | None = None,
         split_row: object | None = None,
         split_column: object | None = None,
+        source_view: object | None = None,
         x_axis: Literal["x", "top", "bottom"] | AxisRef | None = None,
         y_axis: Literal["y", "left", "right"] | AxisRef | None = None,
         order: LayerMoveTarget | None = None,
@@ -1065,7 +1066,7 @@ class Plot(_Handle):
         clip: Literal["panel", "visible"] | DataClip | None = None,
         name: str | None = None,
     ) -> _H:
-        """Append an authored Layer, Element, vector geometry, or frozen DrawnElement."""
+        """Append an authored or native scientific Layer, Element, vector geometry, or frozen DrawnElement."""
         self._owner.add_content(
             content,
             facet=facet,
@@ -1073,6 +1074,7 @@ class Plot(_Handle):
             split=split,
             split_row=split_row,
             split_column=split_column,
+            source_view=source_view,
             x_axis=x_axis,
             y_axis=y_axis,
             order=order,

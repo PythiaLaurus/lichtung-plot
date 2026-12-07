@@ -2549,8 +2549,170 @@ fn decode_inline_color_channel(item: &Item) -> Result<ColorChannel> {
     }
 }
 
-fn encode_added_layer(entry: &AddedLayerEntry) -> Result<Value> {
-    let l = &entry.layer;
+fn encode_layer_key(key: &crate::elements::LayerKey) -> Value {
+    let mut t = InlineTable::new();
+    match key {
+        crate::elements::LayerKey::Auto => {
+            t.insert("kind", Value::from("auto"));
+        }
+        crate::elements::LayerKey::Hidden => {
+            t.insert("kind", Value::from("hidden"));
+        }
+        crate::elements::LayerKey::Label(text) => {
+            t.insert("kind", Value::from("label"));
+            t.insert("text", text.encode());
+        }
+    }
+    Value::from(t)
+}
+
+fn decode_layer_key(item: &Item) -> Result<crate::elements::LayerKey> {
+    let raw = item
+        .as_table_like()
+        .ok_or_else(|| invalid("layer_key must be a table"))?;
+    match str_field(raw, "kind")? {
+        "auto" => {
+            let _ = table(item, &["kind"])?;
+            Ok(crate::elements::LayerKey::Auto)
+        }
+        "hidden" => {
+            let _ = table(item, &["kind"])?;
+            Ok(crate::elements::LayerKey::Hidden)
+        }
+        "label" => {
+            let t = table(item, &["kind", "text"])?;
+            let text: Text = field(t, "text", None)?;
+            Ok(crate::elements::LayerKey::Label(text))
+        }
+        other => Err(invalid(format!("unknown layer_key kind {other:?}"))),
+    }
+}
+
+struct PendingScientificLayer {
+    slot: usize,
+    plot: Box<super::Blueprint>,
+    name: Option<String>,
+    visible: bool,
+    facet_target: Option<ViewTarget>,
+    split: Option<CategoryValues>,
+    split_col: Option<CategoryValues>,
+    source_view: Option<crate::layout::FacetCell>,
+    source_region: Option<PanelPath>,
+    x_axis: Option<AxisRef>,
+    y_axis: Option<AxisRef>,
+    clip: Option<DataClip>,
+    domain_use: DomainUse,
+    layer_key: crate::elements::LayerKey,
+    color_offset: usize,
+    from_read_element: bool,
+}
+
+enum PendingAddedLayer {
+    Authored(AddedLayerEntry),
+    Scientific(Box<PendingScientificLayer>),
+}
+
+impl PendingAddedLayer {
+    fn build(self, resolver: &mut Resolver<'_>) -> Result<AddedLayerEntry> {
+        match self {
+            Self::Authored(entry) => Ok(entry),
+            Self::Scientific(boxed) => {
+                let PendingScientificLayer {
+                    slot,
+                    plot,
+                    name,
+                    visible,
+                    facet_target,
+                    split,
+                    split_col,
+                    source_view,
+                    source_region,
+                    x_axis,
+                    y_axis,
+                    clip,
+                    domain_use,
+                    layer_key,
+                    color_offset,
+                    from_read_element,
+                } = *boxed;
+                let source = resolver.with_nested_plot(|res| plot.build_description(res))?;
+                let mut sci = crate::builder::ScientificLayer {
+                    source,
+                    name,
+                    visible,
+                    facet_target,
+                    split,
+                    split_col,
+                    source_view,
+                    source_region,
+                    x_axis,
+                    y_axis,
+                    clip,
+                    domain_use,
+                    layer_key,
+                    color_offset,
+                    from_read_element,
+                };
+                sci.source.payload_mut().primary_visible = sci.visible;
+                Ok(AddedLayerEntry::scientific(slot, sci))
+            }
+        }
+    }
+}
+
+fn encode_added_layer(entry: &AddedLayerEntry, capture: &mut Capture, path: &str) -> Result<Value> {
+    if let Some(sci) = entry.as_scientific() {
+        let mut t = InlineTable::new();
+        t.insert("kind", Value::from("scientific"));
+        t.insert("slot", entry.slot.encode());
+        if let Some(n) = &sci.name {
+            t.insert("name", Value::from(n.as_str()));
+        }
+        let plot_val = capture
+            .with_nested_plot(|cap| sci.source.capture_recipe(cap, &format!("{path}.plot")))?;
+        t.insert("plot", plot_val);
+        if !sci.visible {
+            t.insert("visible", Value::from(false));
+        }
+        if let Some(ft) = &sci.facet_target {
+            t.insert("facet_target", encode_view_target(ft)?);
+        }
+        if let Some(sp) = &sci.split {
+            t.insert("split", encode_inline_category(sp)?);
+        }
+        if let Some(spc) = &sci.split_col {
+            t.insert("split_col", encode_inline_category(spc)?);
+        }
+        if let Some(sv) = &sci.source_view {
+            t.insert("source_view", encode_facet_cell(sv)?);
+        }
+        if let Some(sr) = &sci.source_region {
+            t.insert("source_region", sr.encode());
+        }
+        if let Some(xa) = &sci.x_axis {
+            t.insert("x_axis", xa.encode());
+        }
+        if let Some(ya) = &sci.y_axis {
+            t.insert("y_axis", ya.encode());
+        }
+        if let Some(cl) = &sci.clip {
+            t.insert("clip", encode_clip(cl));
+        }
+        if sci.domain_use != DomainUse::Include {
+            t.insert("domain_use", Value::from(sci.domain_use.as_str()));
+        }
+        if sci.layer_key != crate::elements::LayerKey::Auto {
+            t.insert("layer_key", encode_layer_key(&sci.layer_key));
+        }
+        if sci.color_offset > 0 {
+            t.insert("color_offset", sci.color_offset.encode());
+        }
+        if sci.from_read_element {
+            t.insert("from_read_element", Value::from(true));
+        }
+        return Ok(Value::from(t));
+    }
+    let l = entry.as_authored().expect("authored added layer");
     let mut t = InlineTable::new();
     t.insert("slot", entry.slot.encode());
     if let Some(n) = &l.name {
@@ -2673,14 +2835,106 @@ fn encode_added_layer(entry: &AddedLayerEntry) -> Result<Value> {
             }),
         );
     }
+    if l.layer_key != crate::elements::LayerKey::Auto {
+        t.insert("layer_key", encode_layer_key(&l.layer_key));
+    }
     Ok(Value::from(t))
 }
 
-fn decode_added_layer(item: &Item) -> Result<AddedLayerEntry> {
+fn decode_added_layer(
+    item: &Item,
+    path: &str,
+    fallback: Option<&str>,
+    requirements: &mut Vec<BindingRequirement>,
+) -> Result<PendingAddedLayer> {
+    if let Some(raw) = item.as_table_like() {
+        if raw.get("kind").and_then(Item::as_str) == Some("scientific") {
+            let t = table_checked(item, |k| {
+                matches!(
+                    k,
+                    "kind"
+                        | "slot"
+                        | "name"
+                        | "plot"
+                        | "visible"
+                        | "facet_target"
+                        | "split"
+                        | "split_col"
+                        | "source_view"
+                        | "source_region"
+                        | "x_axis"
+                        | "y_axis"
+                        | "clip"
+                        | "domain_use"
+                        | "layer_key"
+                        | "color_offset"
+                        | "from_read_element"
+                )
+            })?;
+            let slot: usize = field(t, "slot", None)?;
+            let name: Option<String> =
+                t.get("name").map(|v| String::decode(v, None)).transpose()?;
+            let plot_item = t
+                .get("plot")
+                .ok_or_else(|| invalid("scientific added_layer missing 'plot'"))?;
+            let plot =
+                super::Blueprint::read(plot_item, &format!("{path}.plot"), fallback, requirements)?;
+            let visible = field(t, "visible", Some(true))?;
+            let facet_target = t.get("facet_target").map(decode_view_target).transpose()?;
+            let split = t.get("split").map(decode_inline_category).transpose()?;
+            let split_col = t.get("split_col").map(decode_inline_category).transpose()?;
+            let source_view = t.get("source_view").map(decode_facet_cell).transpose()?;
+            let source_region = t
+                .get("source_region")
+                .map(|v| PanelPath::decode(v, None))
+                .transpose()?;
+            let x_axis = t
+                .get("x_axis")
+                .map(|v| AxisRef::decode(v, None))
+                .transpose()?;
+            let y_axis = t
+                .get("y_axis")
+                .map(|v| AxisRef::decode(v, None))
+                .transpose()?;
+            let clip = t.get("clip").map(decode_clip).transpose()?;
+            let domain_use = match t.get("domain_use").and_then(Item::as_str) {
+                Some(s) => DomainUse::parse_str(s)?,
+                None => DomainUse::Include,
+            };
+            let layer_key = t
+                .get("layer_key")
+                .map(decode_layer_key)
+                .transpose()?
+                .unwrap_or(crate::elements::LayerKey::Auto);
+            let color_offset = field(t, "color_offset", Some(0_usize))?;
+            let from_read_element = field(t, "from_read_element", Some(false))?;
+            return Ok(PendingAddedLayer::Scientific(Box::new(
+                PendingScientificLayer {
+                    slot,
+                    plot: Box::new(plot),
+                    name,
+                    visible,
+                    facet_target,
+                    split,
+                    split_col,
+                    source_view,
+                    source_region,
+                    x_axis,
+                    y_axis,
+                    clip,
+                    domain_use,
+                    layer_key,
+                    color_offset,
+                    from_read_element,
+                },
+            )));
+        }
+    }
     let t = table_checked(item, |k| {
         matches!(
             k,
-            "slot"
+            "kind"
+                | "slot"
                 | "name"
                 | "elements"
                 | "x"
@@ -2714,6 +2968,7 @@ fn decode_added_layer(item: &Item) -> Result<AddedLayerEntry> {
                 | "split"
                 | "split_col"
                 | "domain_use"
+                | "layer_key"
         )
     })?;
     let slot: usize = field(t, "slot", None)?;
@@ -2849,7 +3104,12 @@ fn decode_added_layer(item: &Item) -> Result<AddedLayerEntry> {
             other => return Err(invalid(format!("unknown domain_use {other:?}"))),
         };
     }
-    Ok(AddedLayerEntry { slot, layer })
+    if let Some(v) = t.get("layer_key") {
+        layer.layer_key = decode_layer_key(v)?;
+    }
+    Ok(PendingAddedLayer::Authored(AddedLayerEntry::authored(
+        slot, layer,
+    )))
 }
 
 // ── Portable `element_overrides` (NEVER persists InstanceId birth tokens) ────
@@ -2929,12 +3189,39 @@ fn instance_to_portable_target(
         }
     }
     for entry in &desc.payload.added_layers {
-        if &entry.layer.id == instance {
-            return Some((LayerAddress::AddedSlot(entry.slot), None, None, Vec::new()));
-        }
-        let mut path = Vec::new();
-        if find_element_path(&entry.layer.elements, instance, &mut path) {
-            return Some((LayerAddress::AddedSlot(entry.slot), None, None, path));
+        match &entry.content {
+            crate::builder::AddedLayerContent::Authored(layer) => {
+                if &layer.id == instance {
+                    return Some((LayerAddress::AddedSlot(entry.slot), None, None, Vec::new()));
+                }
+                let mut path = Vec::new();
+                if find_element_path(&layer.elements, instance, &mut path) {
+                    return Some((LayerAddress::AddedSlot(entry.slot), None, None, path));
+                }
+            }
+            crate::builder::AddedLayerContent::Scientific(sci) => {
+                if &sci.source.identity == instance {
+                    return Some((LayerAddress::AddedSlot(entry.slot), None, None, Vec::new()));
+                }
+                for (role, side, ordinal) in
+                    crate::elements::ops::active_primary_children(&sci.source)
+                {
+                    if sci
+                        .source
+                        .payload
+                        .primary_child_ids
+                        .get(role, side, ordinal)
+                        == Some(instance)
+                    {
+                        return Some((
+                            LayerAddress::AddedSlot(entry.slot),
+                            Some(role),
+                            side,
+                            Vec::new(),
+                        ));
+                    }
+                }
+            }
         }
     }
     None
@@ -3620,10 +3907,65 @@ pub(crate) fn capture_element_overrides(
     desc: &PlotDescription,
     style_only: bool,
 ) -> Result<Option<Value>> {
-    if desc.payload.element_overrides.is_empty() {
+    let has_sci_style_overrides = style_only
+        && desc.payload.added_layers.iter().any(|e| {
+            e.as_scientific()
+                .is_some_and(|s| !s.source.payload.element_overrides.is_empty())
+        });
+    if desc.payload.element_overrides.is_empty() && !has_sci_style_overrides {
         return Ok(None);
     }
     let mut rows: Vec<(String, Value)> = Vec::new();
+    if has_sci_style_overrides {
+        for entry in &desc.payload.added_layers {
+            let Some(sci) = entry.as_scientific() else {
+                continue;
+            };
+            for (key, rec) in &sci.source.payload.element_overrides {
+                if rec.is_empty() || key.selection.is_some() || key.occurrence.is_some() {
+                    continue;
+                }
+                let (role, side) = if key.instance == sci.source.identity {
+                    (None, None)
+                } else {
+                    let Some((r, s)) = crate::elements::ops::active_primary_children(&sci.source)
+                        .into_iter()
+                        .find_map(|(r, s, ord)| {
+                            (sci.source.payload.primary_child_ids.get(r, s, ord)
+                                == Some(&key.instance))
+                            .then_some((r, s))
+                        })
+                    else {
+                        continue;
+                    };
+                    (Some(r), s)
+                };
+                let props = encode_local_record(rec, true)?;
+                if props.is_empty() {
+                    continue;
+                }
+                let mut sel = InlineTable::new();
+                if let Some(name) = &sci.name {
+                    let mut nt = InlineTable::new();
+                    nt.insert("name", Value::from(name.as_str()));
+                    sel.insert("layer", Value::from(nt));
+                } else {
+                    sel.insert("layer", entry.slot.encode());
+                }
+                if let Some(r) = role {
+                    sel.insert("role", Value::from(r.as_str()));
+                }
+                if let Some(s) = side {
+                    sel.insert("side", Value::from(s.as_str()));
+                }
+                let mut row = InlineTable::new();
+                row.insert("selector", Value::from(sel));
+                row.insert("properties", Value::from(props));
+                let v = Value::from(row);
+                rows.push((v.to_string(), v));
+            }
+        }
+    }
     for (key, rec) in &desc.payload.element_overrides {
         if rec.is_empty() {
             continue;
@@ -3848,6 +4190,10 @@ pub(crate) fn apply_element_overrides(
         return Ok(());
     }
     let mut staged = desc.payload.element_overrides.clone();
+    let mut sci_staged: std::collections::HashMap<
+        usize,
+        Vec<(OverrideKey, LocalEditRecord, Option<bool>)>,
+    > = std::collections::HashMap::new();
     let mut sync_sig_style = None;
     for entry in entries {
         let sel = &entry.selector;
@@ -3917,31 +4263,45 @@ pub(crate) fn apply_element_overrides(
                 }
                 LayerAddress::AddedSlot(slot) => {
                     if let Some(ae) = desc.payload.added_layers.iter().find(|e| e.slot == *slot) {
-                        let layer = &ae.layer;
-                        let rc = layer.row_count().unwrap_or(0);
-                        let sr = layer.source_rows.as_ref();
-                        let (_, gkeys) = crate::elements::ops::collect_group_keys(
-                            layer.hue.as_ref(),
-                            layer.group.as_ref(),
-                            None,
-                        );
-                        if sel.element_path.is_empty() {
-                            let allowed =
-                                crate::elements::ops::editable_fields_for_role(ElementRole::Layer);
-                            (layer.id.clone(), allowed, rc, sr, gkeys, None)
-                        } else {
-                            let el = resolve_element_at_path(&layer.elements, &sel.element_path)
-                                .ok_or_else(|| {
-                                    Error::Data(
-                                        format!(
-                                            "element_overrides selector element_path {:?} does not exist in layer slot {slot}",
-                                            sel.element_path
-                                        )
-                                        .into(),
-                                    )
-                                })?;
-                            let allowed = crate::elements::ops::editable_fields_for_role(el.role());
-                            (el.id.clone(), allowed, rc, sr, gkeys, None)
+                        match &ae.content {
+                            crate::builder::AddedLayerContent::Authored(layer) => {
+                                let rc = layer.row_count().unwrap_or(0);
+                                let sr = layer.source_rows.as_ref();
+                                let (_, gkeys) = crate::elements::ops::collect_group_keys(
+                                    layer.hue.as_ref(),
+                                    layer.group.as_ref(),
+                                    None,
+                                );
+                                if sel.element_path.is_empty() {
+                                    let allowed = crate::elements::ops::editable_fields_for_role(
+                                        ElementRole::Layer,
+                                    );
+                                    (layer.id.clone(), allowed, rc, sr, gkeys, None)
+                                } else {
+                                    let el =
+                                        resolve_element_at_path(&layer.elements, &sel.element_path)
+                                            .ok_or_else(|| {
+                                                Error::Data(
+                                                    format!(
+                                                        "element_overrides selector element_path {:?} does not exist in layer slot {slot}",
+                                                        sel.element_path
+                                                    )
+                                                    .into(),
+                                                )
+                                            })?;
+                                    let allowed =
+                                        crate::elements::ops::editable_fields_for_role(el.role());
+                                    (el.id.clone(), allowed, rc, sr, gkeys, None)
+                                }
+                            }
+                            crate::builder::AddedLayerContent::Scientific(sci) => {
+                                resolve_scientific_override_target(
+                                    &sci.source,
+                                    sel,
+                                    is_selected,
+                                    &format!("layer slot {slot}"),
+                                )?
+                            }
                         }
                     } else if let Some(pos) = desc
                         .payload
@@ -4007,7 +4367,7 @@ pub(crate) fn apply_element_overrides(
                         .payload
                         .added_layers
                         .iter()
-                        .find(|e| e.layer.name.as_deref() == Some(name.as_str()))
+                        .find(|e| e.name() == Some(name.as_str()))
                         .ok_or_else(|| {
                             Error::Data(
                                 format!(
@@ -4016,31 +4376,45 @@ pub(crate) fn apply_element_overrides(
                                 .into(),
                             )
                         })?;
-                    let layer = &ae.layer;
-                    let rc = layer.row_count().unwrap_or(0);
-                    let sr = layer.source_rows.as_ref();
-                    let (_, gkeys) = crate::elements::ops::collect_group_keys(
-                        layer.hue.as_ref(),
-                        layer.group.as_ref(),
-                        None,
-                    );
-                    if sel.element_path.is_empty() {
-                        let allowed =
-                            crate::elements::ops::editable_fields_for_role(ElementRole::Layer);
-                        (layer.id.clone(), allowed, rc, sr, gkeys, None)
-                    } else {
-                        let el = resolve_element_at_path(&layer.elements, &sel.element_path)
-                            .ok_or_else(|| {
-                                Error::Data(
-                                    format!(
-                                        "element_overrides selector element_path {:?} does not exist in layer {name:?}",
-                                        sel.element_path
-                                    )
-                                    .into(),
-                                )
-                            })?;
-                        let allowed = crate::elements::ops::editable_fields_for_role(el.role());
-                        (el.id.clone(), allowed, rc, sr, gkeys, None)
+                    match &ae.content {
+                        crate::builder::AddedLayerContent::Authored(layer) => {
+                            let rc = layer.row_count().unwrap_or(0);
+                            let sr = layer.source_rows.as_ref();
+                            let (_, gkeys) = crate::elements::ops::collect_group_keys(
+                                layer.hue.as_ref(),
+                                layer.group.as_ref(),
+                                None,
+                            );
+                            if sel.element_path.is_empty() {
+                                let allowed = crate::elements::ops::editable_fields_for_role(
+                                    ElementRole::Layer,
+                                );
+                                (layer.id.clone(), allowed, rc, sr, gkeys, None)
+                            } else {
+                                let el =
+                                    resolve_element_at_path(&layer.elements, &sel.element_path)
+                                        .ok_or_else(|| {
+                                            Error::Data(
+                                                format!(
+                                                    "element_overrides selector element_path {:?} does not exist in layer {name:?}",
+                                                    sel.element_path
+                                                )
+                                                .into(),
+                                            )
+                                        })?;
+                                let allowed =
+                                    crate::elements::ops::editable_fields_for_role(el.role());
+                                (el.id.clone(), allowed, rc, sr, gkeys, None)
+                            }
+                        }
+                        crate::builder::AddedLayerContent::Scientific(sci) => {
+                            resolve_scientific_override_target(
+                                &sci.source,
+                                sel,
+                                is_selected,
+                                &format!("layer {name:?}"),
+                            )?
+                        }
                     }
                 }
             };
@@ -4140,14 +4514,107 @@ pub(crate) fn apply_element_overrides(
             occurrence: sel.panel.clone(),
             selection: sel.selection.clone(),
         };
-        staged.entry(okey).or_default().merge_from(&entry.record);
+        let sci_slot = match &sel.layer {
+            LayerAddress::AddedSlot(slot) => desc
+                .payload
+                .added_layers
+                .iter()
+                .position(|e| e.slot == *slot && e.as_scientific().is_some()),
+            LayerAddress::AddedName(name) => desc
+                .payload
+                .added_layers
+                .iter()
+                .position(|e| e.name() == Some(name.as_str()) && e.as_scientific().is_some()),
+            LayerAddress::Primary => None,
+        };
+        if let Some(vec_idx) = sci_slot {
+            let root_vis = (sel.role.is_none() && sel.selection.is_none() && sel.panel.is_none())
+                .then_some(entry.record.visible)
+                .flatten();
+            sci_staged
+                .entry(vec_idx)
+                .or_default()
+                .push((okey, entry.record.clone(), root_vis));
+        } else {
+            staged.entry(okey).or_default().merge_from(&entry.record);
+        }
     }
 
     desc.payload_mut().element_overrides = staged;
+    for (vec_idx, items) in sci_staged {
+        let sci = desc.payload_mut().added_layers[vec_idx]
+            .as_scientific_mut()
+            .expect("scientific layer");
+        for (okey, rec, root_vis) in items {
+            if let Some(vis) = root_vis {
+                sci.visible = vis;
+                sci.source.payload_mut().primary_visible = vis;
+            }
+            sci.source
+                .payload_mut()
+                .element_overrides
+                .entry(okey)
+                .or_default()
+                .merge_from(&rec);
+        }
+    }
     if let Some(sms) = sync_sig_style {
         desc.significance_mark_style = Some(sms);
     }
     Ok(())
+}
+
+type OverrideTargetInfo<'a> = (
+    InstanceId,
+    Vec<ElementEditField>,
+    usize,
+    Option<&'a crate::data::SourceRows>,
+    Vec<GroupKey>,
+    Option<ElementRole>,
+);
+
+fn resolve_scientific_override_target<'a>(
+    src: &'a PlotDescription,
+    sel: &PortableSelector,
+    is_selected: bool,
+    label: &str,
+) -> Result<OverrideTargetInfo<'a>> {
+    let rc = src.row_count();
+    let sr = src.payload.source_rows.as_ref();
+    let (_, gkeys) = crate::elements::ops::primary_group_keys(src);
+    if let Some(role) = sel.role {
+        let id = crate::elements::ops::active_primary_children(src)
+            .into_iter()
+            .find_map(|(r, s, ord)| {
+                (r == role && s == sel.side)
+                    .then(|| src.payload.primary_child_ids.get(r, s, ord).cloned())
+                    .flatten()
+            })
+            .ok_or_else(|| {
+                Error::Data(
+                    format!(
+                        "element_overrides selector role '{}' does not exist in scientific {label}",
+                        role.as_str()
+                    )
+                    .into(),
+                )
+            })?;
+        let allowed =
+            crate::elements::ops::editable_fields_for_primary_role(src, role, is_selected);
+        Ok((id, allowed, rc, sr, gkeys, Some(role)))
+    } else {
+        if sel.side.is_some() {
+            return Err(Error::Data(
+                "element_overrides selector 'side' requires a child 'role'".into(),
+            ));
+        }
+        let allowed = crate::elements::ops::editable_fields_for_primary_role(
+            src,
+            ElementRole::Layer,
+            is_selected,
+        );
+        Ok((src.identity.clone(), allowed, rc, sr, gkeys, None))
+    }
 }
 
 pub(crate) fn element_overrides_schema(_ctx: &mut Schema) -> serde_json::Value {
@@ -4534,8 +5001,9 @@ pub(crate) fn capture_plot_v04(
     if !p.added_layers.is_empty() {
         let mut arr = Array::new();
         for entry in &p.added_layers {
+            let layer_path = format!("{path}.added_layers[{}]", entry.slot);
             arr.push(
-                encode_added_layer(entry)
+                encode_added_layer(entry, capture, &layer_path)
                     .map_err(|e| e.with_prefix(&format!("added_layers[{}]", entry.slot)))?,
             );
         }
@@ -4722,7 +5190,17 @@ pub(crate) fn read_plot_v04(
         .get("added_layers")
         .map(|it| {
             array_items(it)?
-                .map(decode_added_layer)
+                .enumerate()
+                .map(|(idx, item)| {
+                    let item_slot = item
+                        .as_table_like()
+                        .and_then(|t| t.get("slot"))
+                        .and_then(Item::as_integer)
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(idx);
+                    let layer_path = format!("{path}.added_layers[{item_slot}]");
+                    decode_added_layer(item, &layer_path, fallback, requirements)
+                })
                 .collect::<Result<Vec<_>>>()
         })
         .transpose()?
@@ -4979,13 +5457,17 @@ pub(crate) fn read_plot_v04(
         let lw = line_width
             .map(|(req, sc)| Ok::<_, Error>((req.numeric(resolver)?, sc)))
             .transpose()?;
+        let built_added_layers: Vec<AddedLayerEntry> = added_layers
+            .into_iter()
+            .map(|pending| pending.build(resolver))
+            .collect::<Result<Vec<_>>>()?;
         {
             let p = desc.payload_mut();
             p.primary_present = primary_present;
             p.primary_visible = primary_visible;
             p.drawing_editable = drawing_editable;
             let mut max_slot = p.next_added_slot;
-            for ae in added_layers {
+            for ae in built_added_layers {
                 max_slot = max_slot.max(ae.slot + 1);
                 if !p.layer_draw_order.contains(&LayerSlot::Added(ae.slot)) {
                     p.layer_draw_order.push(LayerSlot::Added(ae.slot));

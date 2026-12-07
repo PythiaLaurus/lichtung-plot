@@ -910,8 +910,16 @@ pub(crate) fn validate_member_key_payload(
             }
         }
         V::Cell(row_key, col_key) => {
-            if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
-                if let PlotInput::Heatmap { x, y, .. } = desc.payload.input.as_ref() {
+            let src_desc = match target {
+                ResolvedTarget::PrimaryChild { .. } => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some(src) = src_desc {
+                if let PlotInput::Heatmap { x, y, .. } = src.payload.input.as_ref() {
                     let len = x.len().min(y.len());
                     let found = (0..len).any(|i| {
                         y.key_at(i).as_ref() == Some(row_key)
@@ -926,8 +934,16 @@ pub(crate) fn validate_member_key_payload(
             }
         }
         V::Stage(stage_key) => {
-            if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
-                if let PlotInput::Waterfall { labels, .. } = desc.payload.input.as_ref() {
+            let src_desc = match target {
+                ResolvedTarget::PrimaryChild { .. } => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some(src) = src_desc {
+                if let PlotInput::Waterfall { labels, .. } = src.payload.input.as_ref() {
                     let found =
                         (0..labels.len()).any(|i| labels.key_at(i).as_ref() == Some(stage_key));
                     if !found {
@@ -946,8 +962,16 @@ pub(crate) fn validate_member_key_payload(
             }
         }
         V::Bin(lo, hi) => {
-            if matches!(target, ResolvedTarget::PrimaryChild { .. }) {
-                if let PlotInput::Histogram { input } = desc.payload.input.as_ref() {
+            let src_desc = match target {
+                ResolvedTarget::PrimaryChild { .. } => Some(desc),
+                ResolvedTarget::ScientificChild { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()
+                    .map(|s| &s.source),
+                _ => None,
+            };
+            if let Some(src) = src_desc {
+                if let PlotInput::Histogram { input } = src.payload.input.as_ref() {
                     if let Some(geom) = input.get_geometry() {
                         let bins = geom.get_bins();
                         let found = (0..bins.bin_lower().len()).any(|i| {
@@ -1014,6 +1038,18 @@ pub(crate) enum ResolvedTarget {
         path: Vec<usize>,
         order: usize,
     },
+    ScientificRoot {
+        vec_index: usize,
+        slot: usize,
+        order: usize,
+    },
+    ScientificChild {
+        vec_index: usize,
+        slot: usize,
+        role: ElementRole,
+        instance: InstanceId,
+        order: usize,
+    },
 }
 
 fn find_point_layer_by_slot(desc: &PlotDescription, slot: usize) -> Option<usize> {
@@ -1077,6 +1113,19 @@ fn collect_layer_subtree_ids(layer: &AuthoredLayer, out: &mut HashSet<InstanceId
     out.insert(layer.id.clone());
     for el in &layer.elements {
         collect_element_subtree_ids(el, out);
+    }
+}
+
+fn collect_added_content_subtree_ids(
+    content: &crate::builder::AddedLayerContent,
+    out: &mut HashSet<InstanceId>,
+) {
+    match content {
+        crate::builder::AddedLayerContent::Authored(layer) => collect_layer_subtree_ids(layer, out),
+        crate::builder::AddedLayerContent::Scientific(sci) => {
+            out.insert(sci.source.identity.clone());
+            out.extend(sci.source.payload.primary_child_ids.all_ids());
+        }
     }
 }
 
@@ -1147,16 +1196,16 @@ pub(crate) fn root_layer_refs(
                     out.push((r, None));
                 } else if let Some(i) = find_authored_layer_by_slot(desc, s) {
                     let entry = &desc.payload.added_layers[i];
-                    let r = ElementRef::layer(
-                        root,
-                        placement,
-                        &entry.layer.id,
-                        slot,
-                        panel,
-                        declaring_panel,
-                    )
-                    .with_domain_revision(Some(entry.layer.id.clone()));
-                    out.push((r, entry.layer.name.clone()));
+                    let id = entry.id();
+                    let rev = match &entry.content {
+                        crate::builder::AddedLayerContent::Authored(a) => a.id.clone(),
+                        crate::builder::AddedLayerContent::Scientific(sci) => {
+                            primary_obs_revision(&sci.source, &sci.source.identity)
+                        }
+                    };
+                    let r = ElementRef::layer(root, placement, id, slot, panel, declaring_panel)
+                        .with_domain_revision(Some(rev));
+                    out.push((r, entry.name().map(str::to_owned)));
                 }
             }
             _ => {}
@@ -1329,66 +1378,138 @@ pub(crate) fn resolve_ref(
             }
             if let Some(vec_index) = find_authored_layer_by_slot(desc, s) {
                 let entry = &desc.payload.added_layers[vec_index];
-                if reference.parent_id().is_none() {
-                    if reference.instance() == &entry.layer.id
-                        && reference.role() == ElementRole::Layer
-                    {
-                        let canonical = ElementRef::layer(
-                            root,
-                            placement,
-                            &entry.layer.id,
-                            slot,
-                            reference.panel(),
-                            declaring_panel,
-                        )
-                        .with_domain_revision(Some(entry.layer.id.clone()));
-                        return Ok((
-                            ResolvedTarget::AuthoredRoot {
-                                vec_index,
-                                slot: s,
-                                order: root_order,
-                            },
-                            canonical,
-                        ));
+                match &entry.content {
+                    crate::builder::AddedLayerContent::Authored(layer) => {
+                        if reference.parent_id().is_none() {
+                            if reference.instance() == &layer.id
+                                && reference.role() == ElementRole::Layer
+                            {
+                                let canonical = ElementRef::layer(
+                                    root,
+                                    placement,
+                                    &layer.id,
+                                    slot,
+                                    reference.panel(),
+                                    declaring_panel,
+                                )
+                                .with_domain_revision(Some(layer.id.clone()));
+                                return Ok((
+                                    ResolvedTarget::AuthoredRoot {
+                                        vec_index,
+                                        slot: s,
+                                        order: root_order,
+                                    },
+                                    canonical,
+                                ));
+                            }
+                            return Err(stale_ref_error(reference));
+                        }
+                        let mut path = Vec::new();
+                        if find_element_path_by_id(&layer.elements, reference.instance(), &mut path)
+                        {
+                            let expected_parent = if path.len() == 1 {
+                                &layer.id
+                            } else {
+                                &element_at_path(layer, &path[..path.len() - 1])
+                                    .expect("parent element")
+                                    .id
+                            };
+                            let el = element_at_path(layer, &path).expect("resolved element");
+                            if reference.parent_id() == Some(expected_parent)
+                                && reference.role() == el.role()
+                                && reference.side().is_none()
+                            {
+                                let order = *path.last().expect("non-empty path");
+                                let canonical = ElementRef::child(
+                                    root,
+                                    placement,
+                                    expected_parent,
+                                    &el.id,
+                                    slot,
+                                    el.role(),
+                                    None,
+                                    reference.panel(),
+                                    declaring_panel,
+                                    Some(layer.id.clone()),
+                                );
+                                return Ok((
+                                    ResolvedTarget::AuthoredElement {
+                                        vec_index,
+                                        slot: s,
+                                        path,
+                                        order,
+                                    },
+                                    canonical,
+                                ));
+                            }
+                        }
                     }
-                    return Err(stale_ref_error(reference));
-                }
-                let mut path = Vec::new();
-                if find_element_path_by_id(&entry.layer.elements, reference.instance(), &mut path) {
-                    let expected_parent = if path.len() == 1 {
-                        &entry.layer.id
-                    } else {
-                        &element_at_path(&entry.layer, &path[..path.len() - 1])
-                            .expect("parent element")
-                            .id
-                    };
-                    let el = element_at_path(&entry.layer, &path).expect("resolved element");
-                    if reference.parent_id() == Some(expected_parent)
-                        && reference.role() == el.role()
-                        && reference.side().is_none()
-                    {
-                        let order = *path.last().expect("non-empty path");
-                        let canonical = ElementRef::child(
-                            root,
-                            placement,
-                            expected_parent,
-                            &el.id,
-                            slot,
-                            el.role(),
-                            None,
-                            reference.panel(),
-                            declaring_panel,
-                            Some(entry.layer.id.clone()),
-                        );
-                        return Ok((
-                            ResolvedTarget::AuthoredElement {
-                                vec_index,
-                                slot: s,
-                                path,
-                                order,
-                            },
-                            canonical,
-                        ));
+                    crate::builder::AddedLayerContent::Scientific(sci) => {
+                        let sid = &sci.source.identity;
+                        let obs_rev = Some(primary_obs_revision(&sci.source, sid));
+                        if reference.parent_id().is_none() {
+                            if reference.instance() == sid && reference.role() == ElementRole::Layer
+                            {
+                                let canonical = ElementRef::layer(
+                                    root,
+                                    placement,
+                                    sid,
+                                    slot,
+                                    reference.panel(),
+                                    declaring_panel,
+                                )
+                                .with_domain_revision(obs_rev);
+                                return Ok((
+                                    ResolvedTarget::ScientificRoot {
+                                        vec_index,
+                                        slot: s,
+                                        order: root_order,
+                                    },
+                                    canonical,
+                                ));
+                            }
+                            return Err(stale_ref_error(reference));
+                        }
+                        if reference.parent_id() != Some(sid) {
+                            return Err(stale_ref_error(reference));
+                        }
+                        let children = active_primary_children(&sci.source);
+                        for (order, (role, side, ordinal)) in children.into_iter().enumerate() {
+                            if let Some(id) = sci
+                                .source
+                                .payload
+                                .primary_child_ids
+                                .get(role, side, ordinal)
+                            {
+                                if id == reference.instance()
+                                    && role == reference.role()
+                                    && side == reference.side()
+                                {
+                                    let canonical = ElementRef::child(
+                                        root,
+                                        placement,
+                                        sid,
+                                        id,
+                                        slot,
+                                        role,
+                                        side,
+                                        reference.panel(),
+                                        declaring_panel,
+                                        obs_rev,
+                                    );
+                                    return Ok((
+                                        ResolvedTarget::ScientificChild {
+                                            vec_index,
+                                            slot: s,
+                                            role,
+                                            instance: id.clone(),
+                                            order,
+                                        },
+                                        canonical,
+                                    ));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1447,7 +1568,9 @@ pub(crate) fn query_elements(
             ResolvedTarget::AuthoredRoot {
                 vec_index, slot, ..
             } => {
-                let layer = &desc.payload.added_layers[vec_index].layer;
+                let layer = desc.payload.added_layers[vec_index]
+                    .as_authored()
+                    .expect("authored layer entry");
                 layer
                     .elements
                     .iter()
@@ -1470,13 +1593,49 @@ pub(crate) fn query_elements(
                     })
                     .collect()
             }
+            ResolvedTarget::ScientificRoot {
+                vec_index, slot, ..
+            } => {
+                let sci = desc.payload.added_layers[vec_index]
+                    .as_scientific()
+                    .expect("scientific layer entry");
+                let sid = &sci.source.identity;
+                let srev = Some(primary_obs_revision(&sci.source, sid));
+                active_primary_children(&sci.source)
+                    .into_iter()
+                    .filter_map(|(role, side, ordinal)| {
+                        let id = sci
+                            .source
+                            .payload
+                            .primary_child_ids
+                            .get(role, side, ordinal)?;
+                        Some((
+                            ElementRef::child(
+                                root,
+                                placement,
+                                sid,
+                                id,
+                                LayerSlot::Added(slot),
+                                role,
+                                side,
+                                child_panel,
+                                declaring_panel,
+                                srev.clone(),
+                            ),
+                            None,
+                        ))
+                    })
+                    .collect()
+            }
             ResolvedTarget::AuthoredElement {
                 vec_index,
                 slot,
                 path,
                 ..
             } => {
-                let layer = &desc.payload.added_layers[vec_index].layer;
+                let layer = desc.payload.added_layers[vec_index]
+                    .as_authored()
+                    .expect("authored layer entry");
                 let el = element_at_path(layer, &path).expect("resolved element");
                 match &el.kind {
                     ElementKind::Group { children } => children
@@ -1503,6 +1662,7 @@ pub(crate) fn query_elements(
                 }
             }
             ResolvedTarget::PrimaryChild { .. }
+            | ResolvedTarget::ScientificChild { .. }
             | ResolvedTarget::PointLayer { .. }
             | ResolvedTarget::BarPointLayer { .. } => Vec::new(),
         }
@@ -1950,7 +2110,9 @@ fn validate_selection(
         }
         ResolvedTarget::AuthoredRoot { vec_index, .. }
         | ResolvedTarget::AuthoredElement { vec_index, .. } => {
-            let l = &desc.payload.added_layers[*vec_index].layer;
+            let l = desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry");
             let (_, gk) = collect_group_keys(l.hue.as_ref(), l.group.as_ref(), None);
             (
                 l.source_rows.as_ref(),
@@ -1958,6 +2120,32 @@ fn validate_selection(
                 l.id.clone(),
                 gk,
                 vec![MemberKind::Index, MemberKind::Path, MemberKind::Segment],
+            )
+        }
+        ResolvedTarget::ScientificRoot { vec_index, .. } => {
+            let sci = desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            (
+                sci.source.payload.source_rows.as_ref(),
+                sci.source.row_count(),
+                primary_obs_revision(&sci.source, &sci.source.identity),
+                primary_group_keys(&sci.source).1,
+                vec![MemberKind::Index],
+            )
+        }
+        ResolvedTarget::ScientificChild {
+            vec_index, role, ..
+        } => {
+            let sci = desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            (
+                sci.source.payload.source_rows.as_ref(),
+                sci.source.row_count(),
+                primary_obs_revision(&sci.source, &sci.source.identity),
+                primary_group_keys(&sci.source).1,
+                member_kinds_for_primary(sci.source.kind, *role),
             )
         }
     };
@@ -2200,7 +2388,9 @@ pub(crate) fn element_info(
         ResolvedTarget::AuthoredRoot {
             vec_index, order, ..
         } => {
-            let layer = &desc.payload.added_layers[*vec_index].layer;
+            let layer = desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry");
             let (dims, keys) = collect_group_keys(layer.hue.as_ref(), layer.group.as_ref(), None);
             let mut gkinds = Vec::new();
             for el in &layer.elements {
@@ -2226,13 +2416,109 @@ pub(crate) fn element_info(
                 roles,
             )
         }
+        ResolvedTarget::ScientificRoot {
+            vec_index, order, ..
+        } => {
+            let sci = desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            let (dims, keys) = primary_group_keys(&sci.source);
+            let mut gkinds = Vec::new();
+            for (r, _, _) in active_primary_children(&sci.source) {
+                for g in geometry_kinds_for_role(r) {
+                    if !gkinds.contains(&g) {
+                        gkinds.push(g);
+                    }
+                }
+            }
+            let roles = sci
+                .source
+                .primary_layer_data(&decl_ref)
+                .into_iter()
+                .map(|v| v.info().clone())
+                .collect();
+            (
+                None,
+                sci.name.clone(),
+                *order,
+                gkinds,
+                sci.visible,
+                dims,
+                keys,
+                vec![MemberKind::Index],
+                roles,
+            )
+        }
+        ResolvedTarget::ScientificChild {
+            vec_index,
+            slot,
+            role,
+            instance,
+            order,
+        } => {
+            let sci = desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            let sid = &sci.source.identity;
+            let parent_ref = ElementRef::layer(
+                root,
+                placement,
+                sid,
+                LayerSlot::Added(*slot),
+                reference.panel(),
+                declaring_panel,
+            )
+            .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)));
+            let (dims, keys) = primary_group_keys(&sci.source);
+            let child_vis = sci
+                .source
+                .payload
+                .element_overrides
+                .get(&OverrideKey {
+                    instance: instance.clone(),
+                    occurrence: occurrence.clone(),
+                    selection: reference.selection().cloned(),
+                })
+                .and_then(|r| r.visible)
+                .or_else(|| {
+                    sci.source
+                        .payload
+                        .element_overrides
+                        .get(&OverrideKey {
+                            instance: instance.clone(),
+                            occurrence: None,
+                            selection: None,
+                        })
+                        .and_then(|r| r.visible)
+                })
+                .unwrap_or(sci.visible);
+            let roles = sci
+                .source
+                .primary_layer_data(&parent_ref.declaration())
+                .into_iter()
+                .map(|v| v.info().clone())
+                .collect();
+            (
+                Some(parent_ref),
+                None,
+                *order,
+                geometry_kinds_for_role(*role),
+                child_vis,
+                dims,
+                keys,
+                member_kinds_for_primary(sci.source.kind, *role),
+                roles,
+            )
+        }
         ResolvedTarget::AuthoredElement {
             vec_index,
             slot,
             path,
             order,
         } => {
-            let layer = &desc.payload.added_layers[*vec_index].layer;
+            let layer = desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry");
             let el = element_at_path(layer, path).expect("resolved element");
             let parent_ref = if path.len() == 1 {
                 ElementRef::layer(
@@ -2349,17 +2635,45 @@ fn element_properties_resolved(
             ResolvedTarget::BarPointLayer { vec_index, .. } => {
                 bar_point_layer_properties(&desc.payload.bar_point_layers[*vec_index], None)
             }
-            ResolvedTarget::AuthoredRoot { vec_index, .. } => {
-                authored_root_properties(&desc.payload.added_layers[*vec_index].layer, None)
-            }
+            ResolvedTarget::AuthoredRoot { vec_index, .. } => authored_root_properties(
+                desc.payload.added_layers[*vec_index]
+                    .as_authored()
+                    .expect("authored layer entry"),
+                None,
+            ),
             ResolvedTarget::AuthoredElement {
                 vec_index, path, ..
             } => {
-                let el = element_at_path(&desc.payload.added_layers[*vec_index].layer, path)
-                    .expect("resolved element");
+                let layer = desc.payload.added_layers[*vec_index]
+                    .as_authored()
+                    .expect("authored layer entry");
+                let el = element_at_path(layer, path).expect("resolved element");
                 ElementProperties {
                     label: format!("element role '{}'", el.role().as_str()),
                     supported: editable_fields_for_role(el.role()),
+                    ambiguous: HashMap::new(),
+                    record: LocalEditRecord::default(),
+                }
+            }
+            ResolvedTarget::ScientificRoot { vec_index, .. } => {
+                let sci = desc.payload.added_layers[*vec_index]
+                    .as_scientific()
+                    .expect("scientific layer entry");
+                primary_root_properties(&sci.source, &sci.source.identity)
+            }
+            ResolvedTarget::ScientificChild {
+                vec_index, role, ..
+            } => {
+                let sci = desc.payload.added_layers[*vec_index]
+                    .as_scientific()
+                    .expect("scientific layer entry");
+                ElementProperties {
+                    label: format!("element role '{}'", role.as_str()),
+                    supported: editable_fields_for_primary_role(
+                        &sci.source,
+                        *role,
+                        reference.selection().is_some(),
+                    ),
                     ambiguous: HashMap::new(),
                     record: LocalEditRecord::default(),
                 }
@@ -2370,12 +2684,19 @@ fn element_properties_resolved(
             occurrence,
             selection: reference.selection().cloned(),
         };
-        let record = desc
-            .payload
-            .element_overrides
-            .get(&key)
-            .cloned()
-            .unwrap_or_default();
+        let overrides_map = match target {
+            ResolvedTarget::ScientificRoot { vec_index, .. }
+            | ResolvedTarget::ScientificChild { vec_index, .. } => {
+                &desc.payload.added_layers[*vec_index]
+                    .as_scientific()
+                    .expect("scientific layer entry")
+                    .source
+                    .payload
+                    .element_overrides
+            }
+            _ => &desc.payload.element_overrides,
+        };
+        let record = overrides_map.get(&key).cloned().unwrap_or_default();
         return ElementProperties {
             label: base_meta.label,
             supported: base_meta.supported,
@@ -2411,20 +2732,48 @@ fn element_properties_resolved(
             bar_point_layer_properties(l, ov)
         }
         ResolvedTarget::AuthoredRoot { vec_index, .. } => authored_root_properties(
-            &desc.payload.added_layers[*vec_index].layer,
+            desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry"),
             Some(&desc.payload.element_overrides),
         ),
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
         } => {
-            let el = element_at_path(&desc.payload.added_layers[*vec_index].layer, path)
-                .expect("resolved element");
+            let layer = desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry");
+            let el = element_at_path(layer, path).expect("resolved element");
             let ov = desc.payload.element_overrides.get(&OverrideKey {
                 instance: el.id.clone(),
                 occurrence: None,
                 selection: None,
             });
             element_own_properties(el, ov)
+        }
+        ResolvedTarget::ScientificRoot { vec_index, .. } => {
+            let sci = desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            let mut props = primary_root_properties(&sci.source, &sci.source.identity);
+            props.record.visible = Some(sci.visible);
+            props
+        }
+        ResolvedTarget::ScientificChild {
+            vec_index,
+            role,
+            instance,
+            ..
+        } => {
+            let sci = desc.payload.added_layers[*vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            ElementProperties {
+                label: format!("element role '{}'", role.as_str()),
+                supported: editable_fields_for_primary_role(&sci.source, *role, false),
+                ambiguous: HashMap::new(),
+                record: primary_child_record(&sci.source, *role, instance),
+            }
         }
     }
 }
@@ -2885,7 +3234,10 @@ pub(crate) fn read_element(
             reference: canonical,
         })),
         ResolvedTarget::AuthoredRoot { vec_index, .. } => {
-            let mut cloned = desc.payload.added_layers[vec_index].layer.clone();
+            let mut cloned = desc.payload.added_layers[vec_index]
+                .as_authored()
+                .expect("authored layer entry")
+                .clone();
             if let Some(rec) = desc.payload.element_overrides.get(&OverrideKey {
                 instance: cloned.id.clone(),
                 occurrence: None,
@@ -2971,13 +3323,90 @@ pub(crate) fn read_element(
             }));
             Ok(ElementSnapshot::Element(el))
         }
+        ResolvedTarget::ScientificRoot { vec_index, .. } => {
+            let sci = desc.payload.added_layers[vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            let mut cloned = sci.source.clone();
+            cloned.payload_mut().primary_visible = sci.visible;
+            Ok(ElementSnapshot::Layer(Layer {
+                declaration: LayerDeclaration::Primary(cloned),
+                reference: canonical,
+            }))
+        }
+        ResolvedTarget::ScientificChild {
+            vec_index,
+            slot,
+            role,
+            ref instance,
+            ..
+        } => {
+            let sci = desc.payload.added_layers[vec_index]
+                .as_scientific()
+                .expect("scientific layer entry");
+            let side = canonical.side();
+            let sid = &sci.source.identity;
+            let owner = ElementRef::layer(
+                root,
+                placement,
+                sid,
+                LayerSlot::Added(slot),
+                declaring_panel,
+                declaring_panel,
+            )
+            .with_domain_revision(Some(primary_obs_revision(&sci.source, sid)));
+            let data_values = scope_primary_child_data(
+                sci.source.kind,
+                role,
+                side,
+                sci.source.primary_layer_data(&owner),
+            );
+            let props = element_properties_resolved(desc, placement, &target, &canonical);
+            let rec = primary_child_record(&sci.source, role, instance);
+            let (mut el, authored_layer, dependency_error) =
+                match build_closed_primary_child(&sci.source, role, side) {
+                    Ok((el, layer)) => (el, Some(layer), None),
+                    Err(dep_msg) => {
+                        let placeholder = match role {
+                            ElementRole::Line
+                            | ElementRole::FitLine
+                            | ElementRole::DensityCurve => Element::line(),
+                            ElementRole::Segment
+                            | ElementRole::Connector
+                            | ElementRole::Whisker
+                            | ElementRole::WhiskerCap
+                            | ElementRole::Median
+                            | ElementRole::ErrorBar
+                            | ElementRole::ErrorCap
+                            | ElementRole::ReferenceLine
+                            | ElementRole::Rug => Element::segment_template(),
+                            ElementRole::Band | ElementRole::DensityFill => {
+                                Element::ribbon_template()
+                            }
+                            _ => Element::point(),
+                        };
+                        (placeholder, None, Some(dep_msg))
+                    }
+                };
+            apply_local_record_to_snapshot_element(&mut el, &rec);
+            el.closed_env = Some(Arc::new(ClosedElementEnv {
+                data_values,
+                properties: props,
+                authored_layer,
+                role_override: Some(role),
+                dependency_error,
+            }));
+            Ok(ElementSnapshot::Element(el))
+        }
         ResolvedTarget::AuthoredElement {
             vec_index,
             slot,
             ref path,
             ..
         } => {
-            let layer = &desc.payload.added_layers[vec_index].layer;
+            let layer = desc.payload.added_layers[vec_index]
+                .as_authored()
+                .expect("authored layer entry");
             let mut el = element_at_path(layer, path)
                 .expect("resolved element")
                 .clone();
@@ -3161,13 +3590,26 @@ fn ancestry_ids(
         ResolvedTarget::BarPointLayer { vec_index, .. } => {
             vec![desc.payload.bar_point_layers[*vec_index].identity.clone()]
         }
-        ResolvedTarget::AuthoredRoot { vec_index, .. } => {
-            vec![desc.payload.added_layers[*vec_index].layer.id.clone()]
+        ResolvedTarget::AuthoredRoot { vec_index, .. }
+        | ResolvedTarget::ScientificRoot { vec_index, .. } => {
+            vec![desc.payload.added_layers[*vec_index].id().clone()]
+        }
+        ResolvedTarget::ScientificChild {
+            vec_index,
+            instance,
+            ..
+        } => {
+            vec![
+                desc.payload.added_layers[*vec_index].id().clone(),
+                instance.clone(),
+            ]
         }
         ResolvedTarget::AuthoredElement {
             vec_index, path, ..
         } => {
-            let layer = &desc.payload.added_layers[*vec_index].layer;
+            let layer = desc.payload.added_layers[*vec_index]
+                .as_authored()
+                .expect("authored layer entry");
             let mut ids = vec![layer.id.clone()];
             for len in 1..=path.len() {
                 ids.push(
@@ -3368,8 +3810,10 @@ pub(crate) fn edit_elements(
                         Some(staged.row_count())
                     }
                     ResolvedTarget::AuthoredRoot { vec_index, .. }
-                    | ResolvedTarget::AuthoredElement { vec_index, .. } => {
-                        staged.payload.added_layers[*vec_index].layer.row_count()
+                    | ResolvedTarget::AuthoredElement { vec_index, .. }
+                    | ResolvedTarget::ScientificRoot { vec_index, .. }
+                    | ResolvedTarget::ScientificChild { vec_index, .. } => {
+                        staged.payload.added_layers[*vec_index].content.row_count()
                     }
                     _ => None,
                 };
@@ -3412,11 +3856,24 @@ pub(crate) fn edit_elements(
                 occurrence,
                 selection,
             };
-            let entry = staged
-                .payload_mut()
-                .element_overrides
-                .entry(key)
-                .or_default();
+            let entry = match target {
+                ResolvedTarget::ScientificRoot { vec_index, .. }
+                | ResolvedTarget::ScientificChild { vec_index, .. } => {
+                    staged.payload_mut().added_layers[vec_index]
+                        .as_scientific_mut()
+                        .expect("scientific layer entry")
+                        .source
+                        .payload_mut()
+                        .element_overrides
+                        .entry(key)
+                        .or_default()
+                }
+                _ => staged
+                    .payload_mut()
+                    .element_overrides
+                    .entry(key)
+                    .or_default(),
+            };
             for edit in edits {
                 entry.apply(edit);
             }
@@ -3575,23 +4032,127 @@ pub(crate) fn edit_elements(
                         .apply(edit);
                 }
             }
+            ResolvedTarget::ScientificRoot { vec_index, .. } => {
+                let sci = staged.payload_mut().added_layers[vec_index]
+                    .as_scientific_mut()
+                    .expect("scientific layer entry");
+                let sid = sci.source.identity.clone();
+                let own = editable_fields_for_role(ElementRole::Layer);
+                let children_meta = active_primary_children(&sci.source);
+                let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> = children_meta
+                    .iter()
+                    .map(|&(role, _, _)| {
+                        (
+                            role,
+                            editable_fields_for_primary_role(&sci.source, role, false),
+                        )
+                    })
+                    .collect();
+                let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
+                for edit in edits {
+                    if let Some(&child_idx) = delegates.get(&edit.field) {
+                        let (c_role, c_side, c_ord) = children_meta[child_idx];
+                        let cid = sci
+                            .source
+                            .payload
+                            .primary_child_ids
+                            .get(c_role, c_side, c_ord)
+                            .expect("seeded child id")
+                            .clone();
+                        sci.source
+                            .payload_mut()
+                            .element_overrides
+                            .entry(OverrideKey {
+                                instance: cid,
+                                occurrence: None,
+                                selection: None,
+                            })
+                            .or_default()
+                            .apply(edit);
+                        sync_primary_direct_edit(&mut sci.source, c_role, edit);
+                    } else {
+                        if edit.field == ElementEditField::Visible {
+                            let vis = match edit.value {
+                                ElementEditValue::Bool(b) => b,
+                                _ => true,
+                            };
+                            sci.visible = vis;
+                            sci.source.payload_mut().primary_visible = vis;
+                        } else if edit.field == ElementEditField::Clip {
+                            sci.clip = match &edit.value {
+                                ElementEditValue::Clip(c) => Some(c.clone()),
+                                _ => None,
+                            };
+                        } else if edit.field == ElementEditField::PathEffects {
+                            match &edit.value {
+                                ElementEditValue::Clear => {
+                                    sci.source.payload_mut().primary_path_effects.clear();
+                                }
+                                ElementEditValue::PathEffects(pe) => {
+                                    sci.source.payload_mut().primary_path_effects.clone_from(pe);
+                                }
+                                _ => {}
+                            }
+                        }
+                        sci.source
+                            .payload_mut()
+                            .element_overrides
+                            .entry(OverrideKey {
+                                instance: sid.clone(),
+                                occurrence: None,
+                                selection: None,
+                            })
+                            .or_default()
+                            .apply(edit);
+                    }
+                }
+            }
+            ResolvedTarget::ScientificChild {
+                vec_index,
+                role,
+                ref instance,
+                ..
+            } => {
+                let sci = staged.payload_mut().added_layers[vec_index]
+                    .as_scientific_mut()
+                    .expect("scientific layer entry");
+                for edit in edits {
+                    sci.source
+                        .payload_mut()
+                        .element_overrides
+                        .entry(OverrideKey {
+                            instance: instance.clone(),
+                            occurrence: None,
+                            selection: None,
+                        })
+                        .or_default()
+                        .apply(edit);
+                    sync_primary_direct_edit(&mut sci.source, role, edit);
+                }
+            }
             ResolvedTarget::AuthoredRoot { vec_index, .. } => {
                 let own = editable_fields_for_role(ElementRole::Layer);
                 let child_fields: Vec<(ElementRole, Vec<ElementEditField>)> =
                     staged.payload.added_layers[vec_index]
-                        .layer
+                        .as_authored()
+                        .expect("authored layer entry")
                         .elements
                         .iter()
                         .map(|el| (el.role(), editable_fields_for_role(el.role())))
                         .collect();
                 let (_, _, delegates) = aggregate_container_fields(&own, &child_fields);
-                let layer_id = staged.payload.added_layers[vec_index].layer.id.clone();
+                let layer_id = staged.payload.added_layers[vec_index].id().clone();
                 for edit in edits {
                     if let Some(&child_idx) = delegates.get(&edit.field) {
-                        let cid = staged.payload.added_layers[vec_index].layer.elements[child_idx]
+                        let cid = staged.payload.added_layers[vec_index]
+                            .as_authored()
+                            .expect("authored layer entry")
+                            .elements[child_idx]
                             .id
                             .clone();
-                        let layer_mut = &mut staged.payload_mut().added_layers[vec_index].layer;
+                        let layer_mut = staged.payload_mut().added_layers[vec_index]
+                            .as_authored_mut()
+                            .expect("authored layer entry");
                         sync_element_direct_edit(&mut layer_mut.elements[child_idx], edit);
                         if edit.field == ElementEditField::PointColor {
                             layer_mut.point_color = match &edit.value {
@@ -3620,7 +4181,9 @@ pub(crate) fn edit_elements(
                             .or_default()
                             .apply(edit);
                     } else {
-                        let layer_mut = &mut staged.payload_mut().added_layers[vec_index].layer;
+                        let layer_mut = staged.payload_mut().added_layers[vec_index]
+                            .as_authored_mut()
+                            .expect("authored layer entry");
                         match (edit.field, &edit.value) {
                             (ElementEditField::Visible, ElementEditValue::Bool(b)) => {
                                 layer_mut.visible = *b;
@@ -3658,12 +4221,19 @@ pub(crate) fn edit_elements(
             ResolvedTarget::AuthoredElement {
                 vec_index, path, ..
             } => {
-                let eid = element_at_path(&staged.payload.added_layers[vec_index].layer, &path)
-                    .expect("resolved element")
-                    .id
-                    .clone();
+                let eid = element_at_path(
+                    staged.payload.added_layers[vec_index]
+                        .as_authored()
+                        .expect("authored layer entry"),
+                    &path,
+                )
+                .expect("resolved element")
+                .id
+                .clone();
                 for edit in edits {
-                    let layer_mut = &mut staged.payload_mut().added_layers[vec_index].layer;
+                    let layer_mut = staged.payload_mut().added_layers[vec_index]
+                        .as_authored_mut()
+                        .expect("authored layer entry");
                     let el_mut = element_at_path_mut(layer_mut, &path).expect("resolved element");
                     sync_element_direct_edit(el_mut, edit);
                     if edit.field == ElementEditField::PointColor {
@@ -3708,6 +4278,14 @@ pub(crate) fn edit_elements(
         .payload_mut()
         .element_overrides
         .retain(|_, rec| !rec.is_empty());
+    for entry in &mut staged.payload_mut().added_layers {
+        if let Some(sci) = entry.as_scientific_mut() {
+            sci.source
+                .payload_mut()
+                .element_overrides
+                .retain(|_, rec| !rec.is_empty());
+        }
+    }
     *desc = staged;
     Ok(())
 }
@@ -3727,7 +4305,15 @@ fn selection_row_slot(
                 ResolvedTarget::AuthoredRoot { vec_index, .. }
                 | ResolvedTarget::AuthoredElement { vec_index, .. } => desc.payload.added_layers
                     [*vec_index]
-                    .layer
+                    .as_authored()?
+                    .source_rows
+                    .as_ref()?,
+                ResolvedTarget::ScientificRoot { vec_index, .. }
+                | ResolvedTarget::ScientificChild { vec_index, .. } => desc.payload.added_layers
+                    [*vec_index]
+                    .as_scientific()?
+                    .source
+                    .payload
                     .source_rows
                     .as_ref()?,
                 ResolvedTarget::PointLayer { .. } | ResolvedTarget::BarPointLayer { .. } => {
@@ -3751,7 +4337,7 @@ fn selection_row_group(
         }
         ResolvedTarget::AuthoredRoot { vec_index, .. }
         | ResolvedTarget::AuthoredElement { vec_index, .. } => {
-            let l = &desc.payload.added_layers[*vec_index].layer;
+            let l = desc.payload.added_layers[*vec_index].as_authored()?;
             let mut keys = Vec::new();
             if let Some(h) = &l.hue {
                 keys.push(h.key_at(row_slot)?);
@@ -3764,6 +4350,11 @@ fn selection_row_group(
                 1 => Some(GroupKey::single(keys.pop().expect("one key"))),
                 _ => Some(GroupKey::tuple(keys)),
             }
+        }
+        ResolvedTarget::ScientificRoot { vec_index, .. }
+        | ResolvedTarget::ScientificChild { vec_index, .. } => {
+            let sci = desc.payload.added_layers[*vec_index].as_scientific()?;
+            primary_row_group_key(&sci.source, row_slot)
         }
         ResolvedTarget::BarPointLayer { vec_index, .. } => desc.payload.bar_point_layers
             [*vec_index]
@@ -3837,8 +4428,15 @@ pub(crate) fn replace_element(
                     "replacing a layer declaration requires a Layer value".into(),
                 ));
             };
-            let fresh = new_layer.into_authored()?.with_fresh_identity();
-            let new_id = fresh.id.clone();
+            let fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
+                crate::elements::overlay::validate_scientific_overlay_compatibility(
+                    &staged,
+                    &sci.source,
+                    &crate::elements::Overlay::default(),
+                )?;
+            }
+            let new_id = fresh.id().clone();
             dead_ids.insert(placement.clone());
             dead_ids.extend(staged.payload.primary_child_ids.all_ids());
             let slot = staged.payload.next_added_slot;
@@ -3846,10 +4444,10 @@ pub(crate) fn replace_element(
                 .checked_add(1)
                 .ok_or_else(|| Error::Data("added layer slot counter overflow".into()))?;
             staged.payload_mut().primary_present = false;
-            staged
-                .payload_mut()
-                .added_layers
-                .push(AddedLayerEntry { slot, layer: fresh });
+            staged.payload_mut().added_layers.push(AddedLayerEntry {
+                slot,
+                content: fresh,
+            });
             for entry in &mut staged.payload_mut().layer_draw_order {
                 if *entry == LayerSlot::Primary {
                     *entry = LayerSlot::Added(slot);
@@ -3865,9 +4463,9 @@ pub(crate) fn replace_element(
             )
             .with_domain_revision(Some(new_id))
         }
-        ResolvedTarget::PrimaryChild { .. } => {
+        ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::ScientificChild { .. } => {
             return Err(Error::Data(
-                "cannot structurally replace an individual role child of an exact scientific family; edit its properties or replace the whole layer in a Drawing"
+                "cannot structurally replace an individual role child of an exact scientific family; edit its properties or replace the whole layer"
                     .into(),
             ));
         }
@@ -3894,14 +4492,21 @@ pub(crate) fn replace_element(
                 )
                 .with_domain_revision(Some(new_id))
             } else {
-                let fresh = new_layer.into_authored()?.with_fresh_identity();
-                let new_id = fresh.id.clone();
+                let fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+                if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
+                    crate::elements::overlay::validate_scientific_overlay_compatibility(
+                        &staged,
+                        &sci.source,
+                        &crate::elements::Overlay::default(),
+                    )?;
+                }
+                let new_id = fresh.id().clone();
                 staged.payload_mut().point_layers.remove(vec_index);
                 staged.payload_mut().point_layer_slots.remove(vec_index);
-                staged
-                    .payload_mut()
-                    .added_layers
-                    .push(AddedLayerEntry { slot, layer: fresh });
+                staged.payload_mut().added_layers.push(AddedLayerEntry {
+                    slot,
+                    content: fresh,
+                });
                 ElementRef::layer(
                     root,
                     placement,
@@ -3946,29 +4551,42 @@ pub(crate) fn replace_element(
         }
         ResolvedTarget::AuthoredRoot {
             vec_index, slot, ..
+        }
+        | ResolvedTarget::ScientificRoot {
+            vec_index, slot, ..
         } => {
             let ElementSnapshot::Layer(new_layer) = replacement else {
                 return Err(Error::Data(
                     "replacing a layer declaration requires a Layer value".into(),
                 ));
             };
-            let fresh = new_layer.into_authored()?.with_fresh_identity();
-            if let Some(name) = &fresh.name {
+            let fresh = new_layer.into_added_content(0)?.with_fresh_identity();
+            if let crate::builder::AddedLayerContent::Scientific(ref sci) = fresh {
+                crate::elements::overlay::validate_scientific_overlay_compatibility(
+                    &staged,
+                    &sci.source,
+                    &crate::elements::Overlay::default(),
+                )?;
+            }
+            if let Some(name) = fresh.name() {
                 if staged
                     .payload
                     .added_layers
                     .iter()
                     .enumerate()
-                    .any(|(i, e)| i != vec_index && e.layer.name.as_deref() == Some(name.as_str()))
+                    .any(|(i, e)| i != vec_index && e.name() == Some(name))
                 {
                     return Err(Error::Data(
                         format!("duplicate sibling layer name {name:?}").into(),
                     ));
                 }
             }
-            collect_layer_subtree_ids(&staged.payload.added_layers[vec_index].layer, &mut dead_ids);
-            let new_id = fresh.id.clone();
-            staged.payload_mut().added_layers[vec_index].layer = fresh;
+            collect_added_content_subtree_ids(
+                &staged.payload.added_layers[vec_index].content,
+                &mut dead_ids,
+            );
+            let new_id = fresh.id().clone();
+            staged.payload_mut().added_layers[vec_index].content = fresh;
             ElementRef::layer(
                 root,
                 placement,
@@ -4001,23 +4619,24 @@ pub(crate) fn replace_element(
             fresh.closed_env = None;
             let new_id = fresh.id.clone();
             let new_role = fresh.role();
-            let layer_id = staged.payload.added_layers[vec_index].layer.id.clone();
+            let layer_ref = staged.payload.added_layers[vec_index]
+                .as_authored()
+                .expect("authored layer entry");
+            let layer_id = layer_ref.id.clone();
             let parent_id = if path.len() == 1 {
                 layer_id.clone()
             } else {
-                element_at_path(
-                    &staged.payload.added_layers[vec_index].layer,
-                    &path[..path.len() - 1],
-                )
-                .expect("parent element")
-                .id
-                .clone()
+                element_at_path(layer_ref, &path[..path.len() - 1])
+                    .expect("parent element")
+                    .id
+                    .clone()
             };
-            let old_el = element_at_path(&staged.payload.added_layers[vec_index].layer, &path)
-                .expect("old element");
+            let old_el = element_at_path(layer_ref, &path).expect("old element");
             collect_element_subtree_ids(old_el, &mut dead_ids);
             let slot_mut = element_at_path_mut(
-                &mut staged.payload_mut().added_layers[vec_index].layer,
+                staged.payload_mut().added_layers[vec_index]
+                    .as_authored_mut()
+                    .expect("authored layer entry"),
                 &path,
             )
             .expect("element slot");
@@ -4154,7 +4773,8 @@ pub(crate) fn move_elements(
         ResolvedTarget::PrimaryRoot
         | ResolvedTarget::PointLayer { .. }
         | ResolvedTarget::BarPointLayer { .. }
-        | ResolvedTarget::AuthoredRoot { .. } => {
+        | ResolvedTarget::AuthoredRoot { .. }
+        | ResolvedTarget::ScientificRoot { .. } => {
             let draw_order = &staged.payload.layer_draw_order;
             let mut selected_idx = HashSet::new();
             for (_, r) in &resolved {
@@ -4213,9 +4833,9 @@ pub(crate) fn move_elements(
             let next: Vec<LayerSlot> = perm.into_iter().map(|i| draw_order[i]).collect();
             staged.payload_mut().layer_draw_order = next;
         }
-        ResolvedTarget::PrimaryChild { .. } => {
+        ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::ScientificChild { .. } => {
             return Err(Error::Data(
-                "cannot reorder fixed role children inside a primary scientific plot layer".into(),
+                "cannot reorder fixed role children inside a scientific plot layer".into(),
             ));
         }
         ResolvedTarget::AuthoredElement {
@@ -4266,7 +4886,9 @@ pub(crate) fn move_elements(
                     }
                 }
             };
-            let layer_mut = &mut staged.payload_mut().added_layers[parent_vec_index].layer;
+            let layer_mut = staged.payload_mut().added_layers[parent_vec_index]
+                .as_authored_mut()
+                .expect("authored layer entry");
             let siblings: &mut Vec<Element> = if parent_path.is_empty() {
                 &mut layer_mut.elements
             } else {
@@ -4341,9 +4963,9 @@ pub(crate) fn remove_elements(
                 dead_ids.insert(placement.clone());
                 dead_ids.extend(staged.payload.primary_child_ids.all_ids());
             }
-            ResolvedTarget::PrimaryChild { .. } => {
+            ResolvedTarget::PrimaryChild { .. } | ResolvedTarget::ScientificChild { .. } => {
                 return Err(Error::Data(
-                    "cannot remove a fixed role child from a primary scientific plot layer; hide it with visible=False instead"
+                    "cannot remove a fixed role child from a scientific plot layer; hide it with visible=False instead"
                         .into(),
                 ));
             }
@@ -4361,18 +4983,23 @@ pub(crate) fn remove_elements(
             }
             ResolvedTarget::AuthoredRoot {
                 vec_index, slot, ..
+            }
+            | ResolvedTarget::ScientificRoot {
+                vec_index, slot, ..
             } => {
                 remove_slots.insert(*slot);
-                collect_layer_subtree_ids(
-                    &staged.payload.added_layers[*vec_index].layer,
+                collect_added_content_subtree_ids(
+                    &staged.payload.added_layers[*vec_index].content,
                     &mut dead_ids,
                 );
             }
             ResolvedTarget::AuthoredElement {
                 vec_index, path, ..
             } => {
-                let el = element_at_path(&staged.payload.added_layers[*vec_index].layer, path)
-                    .expect("resolved element");
+                let layer = staged.payload.added_layers[*vec_index]
+                    .as_authored()
+                    .expect("authored layer entry");
+                let el = element_at_path(layer, path).expect("resolved element");
                 remove_element_ids.insert(el.id.clone());
                 collect_element_subtree_ids(el, &mut dead_ids);
             }
@@ -4424,9 +5051,12 @@ pub(crate) fn remove_elements(
 
     if !remove_element_ids.is_empty() {
         for entry in &mut staged.payload_mut().added_layers {
-            let had_any = !entry.layer.elements.is_empty();
-            prune_elements_by_id(&mut entry.layer.elements, &remove_element_ids);
-            if had_any && entry.layer.elements.is_empty() {
+            let Some(layer) = entry.as_authored_mut() else {
+                continue;
+            };
+            let had_any = !layer.elements.is_empty();
+            prune_elements_by_id(&mut layer.elements, &remove_element_ids);
+            if had_any && layer.elements.is_empty() {
                 return Err(Error::Data(
                     "cannot remove the last element from an authored Layer; remove the Layer itself instead"
                         .into(),
@@ -4601,7 +5231,7 @@ fn is_known_child_or_added(desc: &PlotDescription, id: &InstanceId) -> bool {
             .any(|l| &l.identity == id)
         || desc.payload.added_layers.iter().any(|e| {
             let mut ids = HashSet::new();
-            collect_layer_subtree_ids(&e.layer, &mut ids);
+            collect_added_content_subtree_ids(&e.content, &mut ids);
             ids.contains(id)
         })
 }
@@ -4629,7 +5259,7 @@ pub(crate) fn has_any_primary_overrides(desc: &PlotDescription) -> bool {
                     .any(|l| l.identity == k.instance)
                 && !desc.payload.added_layers.iter().any(|e| {
                     let mut ids = HashSet::new();
-                    collect_layer_subtree_ids(&e.layer, &mut ids);
+                    collect_added_content_subtree_ids(&e.content, &mut ids);
                     ids.contains(&k.instance)
                 })
     })

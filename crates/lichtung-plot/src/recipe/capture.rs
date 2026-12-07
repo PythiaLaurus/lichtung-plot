@@ -360,6 +360,18 @@ impl Capture {
         self.collection = None;
     }
 
+    /// Execute `f` for a nested plot (e.g. an attached scientific overlay layer) without
+    /// clobbering the enclosing plot's active table/collection binding context.
+    pub(crate) fn with_nested_plot<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let saved = self.collection.take();
+        let out = f(self);
+        self.collection = saved;
+        out
+    }
+
     pub(crate) fn primary_rectangle(
         &mut self,
         values: &NumericValues,

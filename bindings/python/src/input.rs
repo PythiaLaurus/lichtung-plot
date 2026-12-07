@@ -152,6 +152,15 @@ pub(crate) struct InputRoots {
 }
 
 impl InputRoots {
+    pub(crate) fn from_source_opt(data: Option<&Bound<'_, PyAny>>) -> Self {
+        Self {
+            source: data.map(|d| d.clone().unbind()),
+            keys: None,
+            source_ref: None,
+            field_keys: std::collections::BTreeMap::new(),
+        }
+    }
+
     fn retain_field_label(&mut self, raw: &str, key: Option<&RawKey>, display: &str) {
         if raw != display {
             if let Some(key) = key {

@@ -610,6 +610,31 @@ impl Layer {
         Ok(self)
     }
 
+    /// Convert this owning layer declaration into a host-attachable [`crate::builder::AddedLayerContent`]
+    /// without flattening native scientific [`LayerDeclaration::Primary`] layers into ad-hoc shapes.
+    pub(crate) fn into_added_content(
+        self,
+        color_offset: usize,
+    ) -> Result<crate::builder::AddedLayerContent> {
+        match self.declaration {
+            LayerDeclaration::Primary(desc) => {
+                let mut sci = crate::builder::ScientificLayer::from_description(desc, color_offset);
+                sci.from_read_element = true;
+                sci.strip_attachment_metadata();
+                Ok(crate::builder::AddedLayerContent::Scientific(Box::new(sci)))
+            }
+            other => {
+                let wrapped = Self {
+                    declaration: other,
+                    reference: self.reference,
+                };
+                Ok(crate::builder::AddedLayerContent::Authored(Box::new(
+                    wrapped.into_authored()?,
+                )))
+            }
+        }
+    }
+
     pub(crate) fn into_authored(self) -> Result<super::AuthoredLayer> {
         match self.declaration {
             LayerDeclaration::Authored(mut a) => {
@@ -621,22 +646,13 @@ impl Layer {
                 }
                 Ok(*a)
             }
-            LayerDeclaration::Primary(desc) => {
-                let mut layer = crate::elements::overlay::plot_to_authored_layer(&desc, None, 0)
-                    .map_err(|err| {
-                        crate::Error::Data(
-                            format!(
-                                "primary {} layer cannot be attached directly as an overlay layer ({err}); place it on a Canvas panel, use overlay_with(..., source_view) for faceted plots, or extract frozen output.drawn_element(ref)",
-                                desc.kind().name()
-                            )
-                            .into(),
-                        )
-                    })?;
-                layer.visible = desc.payload.primary_visible;
-                layer.name = None;
-                layer.from_read_element = true;
-                Ok(layer)
-            }
+            LayerDeclaration::Primary(desc) => Err(crate::Error::Data(
+                format!(
+                    "primary {} layer requires native scientific layer attachment rather than authored-only conversion",
+                    desc.kind().name()
+                )
+                .into(),
+            )),
             LayerDeclaration::Points(pl) => {
                 let mut pt = super::Element::point();
                 if let Some(col) = pl.color {
@@ -804,6 +820,18 @@ impl ElementSnapshot {
         match self {
             Self::Element(el) => Some(el),
             Self::Layer(_) => None,
+        }
+    }
+
+    pub(crate) fn into_added_layer_content(
+        self,
+        color_offset: usize,
+    ) -> Result<crate::builder::AddedLayerContent> {
+        match self {
+            Self::Layer(layer) => layer.into_added_content(color_offset),
+            Self::Element(_) => Ok(crate::builder::AddedLayerContent::Authored(Box::new(
+                self.into_authored_layer()?,
+            ))),
         }
     }
 

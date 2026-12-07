@@ -24,6 +24,7 @@ pub(crate) mod plan;
 pub(crate) mod registration;
 pub(crate) mod root;
 pub(crate) mod science;
+pub(crate) mod scientific_overlay;
 mod validation;
 
 pub(crate) use artifacts::write_atomic;
@@ -310,6 +311,11 @@ fn finish_selected_interior(
         projection: result.layout.projection.clone(),
         pick_collector: context.operation.pick_collector.clone(),
         drawn_collector: context.operation.drawn_collector.clone(),
+        layer_slot: crate::elements::LayerSlot::Primary,
+        layer_identity: ref_ctx.1.clone(),
+        layer_name: None,
+        layer_axis: None,
+        clip_override: None,
     });
     let mut host_cat_vecs: [Option<Vec<(crate::data::RawKey, f64)>>; 2] = [None, None];
     let mut host_temporal: [Option<&crate::coordinates::time::PreparedTemporalAxis>; 2] =
@@ -340,28 +346,89 @@ fn finish_selected_interior(
         }
     }
     let host_categories = [host_cat_vecs[0].as_deref(), host_cat_vecs[1].as_deref()];
-    let authored = elements_draw::AuthoredElementsSnapshot::measure(
-        source,
-        &result.layout.projection,
-        (root_w, root_h),
-        &context.registered.appearance,
-        request,
-        context.fit_scope,
-        context
-            .registered
-            .scope
-            .numeric_owner
-            .original_facet
-            .as_ref(),
-        Some(context.operation),
-        Some((&ref_ctx.0, &ref_ctx.1, &ref_ctx.2, &panel_path)),
-        shared_secondary,
-        host_categories,
-        host_temporal,
-        &mut geometry,
-    )?
-    .map(crate::data::source::source_arc)
-    .transpose()?;
+    let authored = if !source.added_layers_spec().is_empty()
+        && matches!(source.kind(), PlotKind::Marginal | PlotKind::Matrix)
+    {
+        let mut combined_before = Vec::new();
+        let mut combined_after = Vec::new();
+        let sub_panels: Vec<(crate::layout::PanelPath, crate::layout::Projection)> =
+            match result.marks.as_deref().map(|m| &m.payload) {
+                Some(crate::layout::interior::MarkPayload::Marginal(mp)) => mp
+                    .region_projections()
+                    .map(|(reg, proj)| (panel_path.clone().marginal(reg), proj.clone()))
+                    .collect(),
+                Some(crate::layout::interior::MarkPayload::Matrix(mp)) => mp
+                    .region_projections()
+                    .map(|(xk, yk, proj)| {
+                        (
+                            panel_path.clone().matrix(xk.clone(), yk.clone()),
+                            proj.clone(),
+                        )
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
+        for (sub_path, sub_proj) in sub_panels {
+            if let Some(part) = elements_draw::AuthoredElementsSnapshot::measure(
+                source,
+                Some(context),
+                &sub_proj,
+                (root_w, root_h),
+                &context.registered.appearance,
+                request,
+                context.fit_scope,
+                context
+                    .registered
+                    .scope
+                    .numeric_owner
+                    .original_facet
+                    .as_ref(),
+                Some(context.operation),
+                Some((&ref_ctx.0, &ref_ctx.1, &ref_ctx.2, &sub_path)),
+                shared_secondary,
+                [None, None],
+                [None, None],
+                &mut geometry,
+            )? {
+                combined_before.extend(part.before_primary);
+                combined_after.extend(part.after_primary);
+            }
+        }
+        if combined_before.is_empty() && combined_after.is_empty() {
+            None
+        } else {
+            Some(crate::data::source::source_arc(
+                elements_draw::AuthoredElementsSnapshot {
+                    before_primary: combined_before,
+                    after_primary: combined_after,
+                },
+            )?)
+        }
+    } else {
+        elements_draw::AuthoredElementsSnapshot::measure(
+            source,
+            Some(context),
+            &result.layout.projection,
+            (root_w, root_h),
+            &context.registered.appearance,
+            request,
+            context.fit_scope,
+            context
+                .registered
+                .scope
+                .numeric_owner
+                .original_facet
+                .as_ref(),
+            Some(context.operation),
+            Some((&ref_ctx.0, &ref_ctx.1, &ref_ctx.2, &panel_path)),
+            shared_secondary,
+            host_categories,
+            host_temporal,
+            &mut geometry,
+        )?
+        .map(crate::data::source::source_arc)
+        .transpose()?
+    };
     validate_frozen_axes_and_guides(Some(context.registered), &mut result)?;
     result.panel_text = crate::decorations::panel_text::measure_plans(
         context.registered,

@@ -61,12 +61,20 @@ pub(crate) enum DrawOp {
     EndPickOwner,
 }
 
-/// Frozen authored vector content ready for deterministic replay (`01`–`04`),
-/// partitioned around `LayerSlot::Primary` according to `layer_draw_order` (`02`).
+/// One measured added layer item replayed inside [`AuthoredElementsSnapshot`] in exact
+/// interleaved `layer_draw_order`.
+#[derive(Debug, Clone)]
+pub(crate) enum MeasuredAddedOp {
+    Authored(Vec<DrawOp>),
+    Scientific(Box<crate::orchestrator::scientific_overlay::MeasuredScientificDraw>),
+}
+
+/// Frozen authored and native scientific attached-layer content ready for deterministic replay
+/// (`01`–`04` / `B04`), partitioned around `LayerSlot::Primary` according to `layer_draw_order` (`02`).
 #[derive(Debug, Clone)]
 pub(crate) struct AuthoredElementsSnapshot {
-    pub(crate) before_primary: Vec<DrawOp>,
-    pub(crate) after_primary: Vec<DrawOp>,
+    pub(crate) before_primary: Vec<MeasuredAddedOp>,
+    pub(crate) after_primary: Vec<MeasuredAddedOp>,
 }
 
 /// Owned reference-identity context used when emitting exact `PickFrame` entries.
@@ -86,6 +94,7 @@ impl AuthoredElementsSnapshot {
     )]
     pub(crate) fn measure(
         source: &PlotDescription,
+        host_context: Option<&crate::spec::PlotMeasureContext<'_, '_>>,
         projection: &Projection,
         root_size: (f64, f64),
         theme: &ResolvedTheme,
@@ -230,21 +239,56 @@ impl AuthoredElementsSnapshot {
                 }
                 list
             };
-        let mut before_primary = Vec::new();
-        let mut after_primary = Vec::new();
+        let mut before_primary: Vec<MeasuredAddedOp> = Vec::new();
+        let mut after_primary: Vec<MeasuredAddedOp> = Vec::new();
         let capturing_picks = operation.is_some_and(|o| o.pick_collector.is_some());
         let capturing_drawn = operation.is_some() && pick_ref.is_some();
         let default_panel = crate::layout::PanelPath::root();
         let active_panel = pick_ref.map_or(&default_panel, |(_, _, _, p)| p);
         for (entry, is_before) in ordered_entries {
+            let target_items = if is_before {
+                &mut before_primary
+            } else {
+                &mut after_primary
+            };
+            let raw_layer = match &entry.content {
+                crate::builder::AddedLayerContent::Scientific(sci) => {
+                    let Some(ctx) = host_context else {
+                        return Err(Error::Render(
+                            "measuring an overlaid native scientific layer requires host PlotMeasureContext"
+                                .into(),
+                        ));
+                    };
+                    if let Some(measured) =
+                        crate::orchestrator::scientific_overlay::measure_scientific_layer(
+                            source,
+                            ctx,
+                            entry.slot,
+                            sci,
+                            projection,
+                            root_size,
+                            theme,
+                            facet_cell,
+                            pick_ref,
+                            shared_secondary,
+                            host_categories,
+                            geometry,
+                        )?
+                    {
+                        target_items.push(MeasuredAddedOp::Scientific(Box::new(measured)));
+                    }
+                    continue;
+                }
+                crate::builder::AddedLayerContent::Authored(layer) => layer.as_ref(),
+            };
             let owned_layer;
             let mut layer_group: Option<(f64, BlendMode, Isolation)> = None;
             let layer = if source.payload.element_overrides.is_empty() {
-                &entry.layer
+                raw_layer
             } else {
                 let occ = facet_cell.is_some().then_some(active_panel);
                 let (patched, grp) = apply_authored_layer_overrides(
-                    &entry.layer,
+                    raw_layer,
                     &source.payload.element_overrides,
                     occ,
                     theme,
@@ -261,11 +305,8 @@ impl AuthoredElementsSnapshot {
                     continue;
                 }
             }
-            let target_ops = if is_before {
-                &mut before_primary
-            } else {
-                &mut after_primary
-            };
+            let mut layer_ops: Vec<DrawOp> = Vec::new();
+            let target_ops = &mut layer_ops;
             if let Some((opacity, blend, isolation)) = layer_group {
                 target_ops.push(DrawOp::BeginGroup {
                     opacity,
@@ -375,13 +416,20 @@ impl AuthoredElementsSnapshot {
                 target_ops.push(DrawOp::EndGroup);
             }
             emit_res?;
+            if !layer_ops.is_empty() {
+                target_items.push(MeasuredAddedOp::Authored(layer_ops));
+            }
         }
         if before_primary.is_empty() && after_primary.is_empty() {
             return Ok(None);
         }
-        for op in before_primary.iter().chain(after_primary.iter()) {
-            if let DrawOp::Text(placed) = op {
-                geometry.text(placed.placement, &placed.plan, Some(root_clip))?;
+        for item in before_primary.iter().chain(after_primary.iter()) {
+            if let MeasuredAddedOp::Authored(ops) = item {
+                for op in ops {
+                    if let DrawOp::Text(placed) = op {
+                        geometry.text(placed.placement, &placed.plan, Some(root_clip))?;
+                    }
+                }
             }
         }
         Ok(Some(Self {
@@ -421,7 +469,11 @@ impl AuthoredElementsSnapshot {
         }
         Ok(Self {
             before_primary: Vec::new(),
-            after_primary,
+            after_primary: if after_primary.is_empty() {
+                Vec::new()
+            } else {
+                vec![MeasuredAddedOp::Authored(after_primary)]
+            },
         })
     }
 
@@ -450,6 +502,112 @@ impl AuthoredElementsSnapshot {
         parent_theme: Option<&crate::Theme>,
     ) -> Result<crate::composition::FixedSource> {
         use crate::composition::FixedSource;
+        if let crate::elements::ElementSnapshot::Layer(ref layer) = snapshot {
+            if let crate::elements::LayerDeclaration::Primary(desc) = &layer.declaration {
+                if !desc.primary_visible_spec() {
+                    return Ok(FixedSource::Empty);
+                }
+                let mut owned = desc.clone();
+                if owned.theme_spec().is_none() {
+                    if let Some(t) = parent_theme {
+                        owned.payload_mut().default_theme = Some(Arc::new(t.clone()));
+                    }
+                }
+                let resolved_panel = if let Some(path) = projection_from {
+                    let reg = base_registry.ok_or_else(|| {
+                        Error::Data(
+                            "projection_from requires a native Output base with captured panel projections"
+                                .into(),
+                        )
+                    })?;
+                    Some(reg.panel_projection(path)?)
+                } else if constraint.is_none() {
+                    if let Some(reg) = base_registry {
+                        if let Some(unique) = reg.unique_panel() {
+                            Some(unique)
+                        } else if reg.panels().len() > 1 {
+                            return Err(Error::Data(
+                                "read_element primary layer needs explicit projection_from on a multi-panel Output base"
+                                    .into(),
+                            ));
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(captured) = resolved_panel {
+                    let proj = &captured.projection.0;
+                    let pbox = proj.panel_box();
+                    let panel_w = (pbox.x1 - pbox.x0).max(0.0);
+                    let panel_h = (pbox.y1 - pbox.y0).max(0.0);
+                    if panel_w <= 0.0 || panel_h <= 0.0 {
+                        return Ok(FixedSource::Empty);
+                    }
+                    let (xr, yr) = (proj.x_range(), proj.y_range());
+                    let kinds = crate::elements::overlay::plot_axis_domain_kinds(&owned);
+                    if !kinds[0].is_categorical()
+                        && xr.0.is_finite()
+                        && xr.1.is_finite()
+                        && xr.0 < xr.1
+                    {
+                        owned.payload_mut().axes[0].window =
+                            Some(crate::layout::RawWindow::from_pair(xr));
+                    }
+                    if !kinds[1].is_categorical()
+                        && yr.0.is_finite()
+                        && yr.1.is_finite()
+                        && yr.0 < yr.1
+                    {
+                        owned.payload_mut().axes[1].window =
+                            Some(crate::layout::RawWindow::from_pair(yr));
+                    }
+                    if let Some(req) = constraint {
+                        owned.set_sizing_request(req);
+                    } else {
+                        owned.set_sizing_request(crate::layout::RootRequest::ExactSize(
+                            crate::layout::RootSize::css(
+                                captured.root_size.0,
+                                captured.root_size.1,
+                            ),
+                        ));
+                    }
+                    let scene = crate::orchestrator::render_scene(
+                        crate::orchestrator::root::RootSource::Plot(&owned),
+                    )?;
+                    let rendered = crate::Output::new(scene);
+                    if let Ok(mut refs) = crate::elements::ops::query_elements(
+                        &owned,
+                        &owned.identity,
+                        &owned.identity,
+                        &crate::layout::PanelPath::root(),
+                        &crate::layout::PanelPath::root(),
+                        &crate::elements::ElementQuery::root()
+                            .slot(crate::elements::LayerSlot::Primary),
+                    ) {
+                        if let Some(primary_ref) = refs.pop() {
+                            if let Ok(drawn) = rendered.drawn_element(&primary_ref) {
+                                return Ok(match drawn.to_output()? {
+                                    Some(out) => FixedSource::Frozen(out),
+                                    None => FixedSource::Empty,
+                                });
+                            }
+                        }
+                    }
+                    return Ok(FixedSource::Frozen(rendered));
+                }
+                if let Some(req) = constraint {
+                    owned.set_sizing_request(req);
+                }
+                let scene = crate::orchestrator::render_scene(
+                    crate::orchestrator::root::RootSource::Plot(&owned),
+                )?;
+                return Ok(FixedSource::Frozen(crate::Output::new(scene)));
+            }
+        }
         let is_read_elem = match &snapshot {
             crate::elements::ElementSnapshot::Element(el) => el.closed_env.is_some(),
             crate::elements::ElementSnapshot::Layer(layer) => matches!(
@@ -628,15 +786,25 @@ impl AuthoredElementsSnapshot {
         Ok(FixedSource::Frozen(out))
     }
 
-    /// Replay authored layers ordered behind `LayerSlot::Primary`.
+    /// Replay added layers ordered behind `LayerSlot::Primary`.
     pub(crate) fn draw_before(&self, backend: &mut dyn Backend) -> Result<()> {
-        replay_draw_ops(&self.before_primary, backend)
+        replay_added_ops(&self.before_primary, backend)
     }
 
-    /// Replay authored layers ordered after `LayerSlot::Primary` (or all in a `Drawing`).
+    /// Replay added layers ordered after `LayerSlot::Primary` (or all in a `Drawing`).
     pub(crate) fn draw_after(&self, backend: &mut dyn Backend) -> Result<()> {
-        replay_draw_ops(&self.after_primary, backend)
+        replay_added_ops(&self.after_primary, backend)
     }
+}
+
+fn replay_added_ops(items: &[MeasuredAddedOp], backend: &mut dyn Backend) -> Result<()> {
+    for item in items {
+        match item {
+            MeasuredAddedOp::Authored(ops) => replay_draw_ops(ops, backend)?,
+            MeasuredAddedOp::Scientific(sci) => sci.draw(backend)?,
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn replay_draw_ops(ops: &[DrawOp], backend: &mut dyn Backend) -> Result<()> {

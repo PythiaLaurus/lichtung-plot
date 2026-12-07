@@ -1603,15 +1603,17 @@ impl PlotDescription {
             fields.insert("drawing_axes", payload.drawing_axes.encode());
         }
         for entry in &payload.added_layers {
-            if entry.layer.has_custom_callback() {
-                let label = entry.layer.name.as_deref().unwrap_or("unnamed");
-                return Err(Error::Data(
-                    format!(
-                        "added_layers[{}] ({label}).custom: non-portable Element.custom callback cannot be exported in a portable recipe",
-                        entry.slot
-                    )
-                    .into(),
-                ));
+            if let Some(layer) = entry.as_authored() {
+                if layer.has_custom_callback() {
+                    let label = layer.name.as_deref().unwrap_or("unnamed");
+                    return Err(Error::Data(
+                        format!(
+                            "added_layers[{}] ({label}).custom: non-portable Element.custom callback cannot be exported in a portable recipe",
+                            entry.slot
+                        )
+                        .into(),
+                    ));
+                }
             }
         }
         if !payload.secondary_axes.is_empty() {

@@ -1041,6 +1041,123 @@ pub(crate) fn measure(
     Ok(result)
 }
 
+/// Measure native `Waterfall` bars, connectors, and base/terminal references directly
+/// on an already-assigned host `Projection` (with optional category `slot_remap`) for
+/// native scientific overlays (`B04`).
+pub(crate) fn measure_overlay_marks(
+    chart: &PlotDescription,
+    prepared: &PreparedWaterfall,
+    projection: &crate::layout::Projection,
+    request: &crate::text::TextRequestContext<'_, '_>,
+) -> Result<std::sync::Arc<crate::layout::interior::SelectedMarkPlan>, crate::layout::fit::PlanError>
+{
+    let theme = request;
+    let panel = projection.panel_box();
+    let spans = &prepared.spans;
+    let base = prepared.total_candidates[0].0;
+    let terminal = prepared.total_candidates[1].0;
+    let mut bars = Vec::new();
+    let mut source_rows = Vec::new();
+    let mut connectors = Vec::new();
+    let accents = crate::theme::AccentColors::resolve(theme.marks.get_accents(), 2)?;
+    crate::data::source::reserve_source(&mut bars, spans.len())?;
+    crate::data::source::reserve_source(&mut source_rows, spans.len())?;
+    crate::data::source::reserve_source(&mut connectors, spans.len().saturating_sub(1))?;
+    let mut body = BodyGeometry::new(theme);
+    if let Some(bw) = crate::elements::primary_emit::resolve_bar_width_override(chart) {
+        let clamped = bw.clamp(0.05, 1.0);
+        let free = 1.0 - clamped;
+        body.breadth = clamped;
+        body.low = free * 0.5;
+        body.high = 1.0 - body.low;
+    }
+    let y_span = |index: usize| -> (f64, f64) {
+        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+        let base_y = index as f64;
+        let py0 = projection.project(base, base_y + body.low).1;
+        let py1 = projection.project(base, base_y + body.high).1;
+        (py0.min(py1), py0.max(py1))
+    };
+    for (index, span) in spans.iter().enumerate() {
+        let (start, end, delta) = (&span.start, &span.end, &span.delta);
+        #[expect(clippy::cast_precision_loss, reason = "bounded category index")]
+        let mid_y = index as f64 + 0.5;
+        let left = projection.project(*start, mid_y).0;
+        let right = projection.project(*end, mid_y).0;
+        let (bottom, top) = y_span(index);
+        let color = accents.color(usize::from(*delta < 0.0))?;
+        bars.push((
+            [
+                Point2D::new(left, bottom),
+                Point2D::new(right, bottom),
+                Point2D::new(right, top),
+                Point2D::new(left, top),
+            ],
+            fill_style(
+                span.alpha.value,
+                theme
+                    .marks
+                    .get_fills()
+                    .get_bodies()
+                    .get_waterfall_bar()
+                    .backend_style(color),
+            ),
+        ));
+        source_rows.push(span.alpha.source_row);
+        if index + 1 < spans.len() {
+            let (next_bottom, _) = y_span(index + 1);
+            connectors.push((
+                [Point2D::new(right, top), Point2D::new(right, next_bottom)],
+                theme
+                    .marks
+                    .get_strokes()
+                    .get_connectors()
+                    .get_waterfall_connector()
+                    .backend_style(),
+            ));
+        }
+    }
+    let references = [base, terminal].map(|value| {
+        let (x, _) = projection.project(value, 0.5);
+        (
+            [Point2D::new(x, panel.y0), Point2D::new(x, panel.y1)],
+            theme
+                .marks
+                .get_strokes()
+                .get_references()
+                .get_waterfall_reference()
+                .backend_style(),
+        )
+    });
+    let payload = WaterfallPayload {
+        clip: panel,
+        bars,
+        source_rows,
+        connectors,
+        references,
+        text: Vec::new(),
+        text_targets: Vec::new(),
+        domain_expansions: [None; 2],
+    };
+    let mut geometry = crate::render::geometry::GeometrySnapshot::new();
+    let clip = crate::render::backend::validate_clip_region(payload.clip)?.panel();
+    for (index, (points, style)) in payload.bars.iter().enumerate() {
+        geometry.polygon(points, style, Some(clip))?;
+        if let Some((points, style)) = payload.connectors.get(index) {
+            geometry.line(points, style, Some(clip))?;
+        }
+    }
+    for (points, style) in &payload.references {
+        geometry.line(points, style, Some(clip))?;
+    }
+    Ok(crate::data::source::source_arc(
+        crate::layout::interior::SelectedMarkPlan {
+            payload: crate::layout::interior::MarkPayload::Waterfall(payload),
+            geometry,
+        },
+    )?)
+}
+
 #[derive(Debug)]
 pub(crate) struct WaterfallPayload {
     clip: PixelRect,

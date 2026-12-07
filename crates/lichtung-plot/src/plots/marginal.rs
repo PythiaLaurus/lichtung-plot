@@ -383,6 +383,19 @@ impl MarginalPayload {
         .zip(self.panels.iter().map(|panel| panel.projection.panel_box()))
     }
 
+    pub(crate) fn region_projections(
+        &self,
+    ) -> impl Iterator<Item = (crate::layout::MarginalRegion, &crate::layout::Projection)> + '_
+    {
+        [
+            crate::layout::MarginalRegion::Joint,
+            crate::layout::MarginalRegion::Top,
+            crate::layout::MarginalRegion::Right,
+        ]
+        .into_iter()
+        .zip(self.panels.iter().map(|panel| &panel.projection))
+    }
+
     fn clips(&self) -> [PixelRect; 3] {
         self.panels
             .each_ref()

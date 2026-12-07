@@ -485,7 +485,7 @@ pub(crate) fn prepare_guide_contribution(
     {
         None
     } else {
-        let keys = if source.kind() == PlotKind::Matrix {
+        let mut keys = if source.kind() == PlotKind::Matrix {
             match family {
                 F::Matrix(marks) => Some(marks),
                 _ => None,
@@ -509,6 +509,7 @@ pub(crate) fn prepare_guide_contribution(
                 operation,
             )?
         };
+        append_added_layer_guide_keys(source, scope, appearance, operation, &mut keys)?;
         let continuous = continuous_source(source, scope, family, appearance)?;
         PreparedGuide::prepare(
             source,
@@ -533,6 +534,156 @@ pub(crate) fn prepare_guide_contribution(
         )?
     };
     Ok(GuideContribution { descriptor, alpha })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "dispatches LayerKey::Hidden, explicit LayerKey::Label glyphs, and LayerKey::Auto scientific mapping entries"
+)]
+fn append_added_layer_guide_keys(
+    host: &crate::builder::PlotDescription,
+    scope: &Scope,
+    host_appearance: &crate::theme::ResolvedTheme,
+    operation: &crate::font::canonical::OperationContext,
+    keys: &mut Vec<GuideSourceKey>,
+) -> Result<(), Error> {
+    use crate::builder::AddedLayerContent;
+    use crate::decorations::legend::source::{LayerLabelContext, LineRole, PointRole};
+    use crate::elements::{LayerKey, LayerSlot};
+    let added = host.added_layers_spec();
+    if added.is_empty() {
+        return Ok(());
+    }
+    let facet_cell = scope.numeric_owner.original_facet.as_ref();
+    let label_ctx = LayerLabelContext::for_plot(host);
+    for entry in added {
+        if !entry.visible() {
+            continue;
+        }
+        match entry.content.layer_key() {
+            LayerKey::Hidden => {}
+            LayerKey::Label(text) => {
+                if text.as_str().trim().is_empty() {
+                    continue;
+                }
+                let rgb = match &entry.content {
+                    AddedLayerContent::Scientific(sci) => {
+                        let app =
+                            crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                                sci,
+                                host_appearance,
+                            )?;
+                        crate::theme::AccentColors::resolve(app.marks.get_accents(), 1)?.color(0)?
+                    }
+                    AddedLayerContent::Authored(layer) => layer
+                        .elements
+                        .iter()
+                        .find_map(|el| {
+                            if let crate::style::StyleOverride::Set(ref stroke) = el.stroke {
+                                if let crate::style::Paint::Solid(c) = stroke.get_paint() {
+                                    return Some((c.red(), c.green(), c.blue()));
+                                }
+                            }
+                            if let crate::style::StyleOverride::Set(crate::style::Paint::Solid(c)) =
+                                el.fill
+                            {
+                                return Some((c.red(), c.green(), c.blue()));
+                            }
+                            None
+                        })
+                        .unwrap_or(
+                            crate::theme::AccentColors::resolve(
+                                host_appearance.marks.get_accents(),
+                                1,
+                            )?
+                            .color(0)?,
+                        ),
+                };
+                let is_line_like = match &entry.content {
+                    AddedLayerContent::Scientific(sci) => matches!(
+                        sci.source.kind(),
+                        PlotKind::Line
+                            | PlotKind::Trajectory
+                            | PlotKind::LinePath
+                            | PlotKind::Regression
+                            | PlotKind::Density
+                    ),
+                    AddedLayerContent::Authored(layer) => layer.elements.iter().any(|el| {
+                        matches!(
+                            el.role(),
+                            crate::elements::ElementRole::Line
+                                | crate::elements::ElementRole::FitLine
+                                | crate::elements::ElementRole::Segment
+                                | crate::elements::ElementRole::Path
+                        )
+                    }),
+                };
+                let gkey = GuideSourceKey::supplemental(text, label_ctx, entry.slot)?;
+                let gkey = if is_line_like {
+                    let style = crate::render::backend::LineStyle {
+                        color: crate::Color::rgb(rgb.0, rgb.1, rgb.2),
+                        width: 2.0,
+                        pattern: crate::style::LinePattern::Solid,
+                    };
+                    gkey.with_role_line(style, LineRole::SeriesLine)
+                } else {
+                    let style = host.point_style(
+                        host_appearance,
+                        rgb,
+                        host_appearance.marks.get_points().get_radii().get_scatter(),
+                    );
+                    gkey.with_exact_point(style, PointRole::Supplemental)
+                };
+                keys.push(gkey);
+            }
+            LayerKey::Auto => {
+                let AddedLayerContent::Scientific(sci) = &entry.content else {
+                    continue;
+                };
+                let has_explicit_mapping = sci.source.hue_col().is_some()
+                    || sci.source.payload.series.is_some()
+                    || sci.source.input_ref().required_series().is_some()
+                    || sci.source.kind() == PlotKind::Interaction;
+                if !has_explicit_mapping {
+                    continue;
+                }
+                let Ok(Some(rows)) = crate::orchestrator::scientific_overlay::build_row_selection(
+                    sci, facet_cell, None,
+                ) else {
+                    continue;
+                };
+                let app = crate::orchestrator::scientific_overlay::resolve_overlay_appearance(
+                    sci,
+                    host_appearance,
+                )?;
+                let reg = crate::orchestrator::scientific_overlay::prepare_scientific_registration(
+                    &sci.source,
+                    app,
+                    rows,
+                    operation,
+                )?;
+                let extra = guide_sources(
+                    &sci.source,
+                    &reg.scope,
+                    reg.family.as_ref(),
+                    &reg.axes,
+                    reg.categorical.as_ref(),
+                    &reg.parent_orders,
+                    &reg.appearance,
+                    operation,
+                )?;
+                for item in extra {
+                    if !keys
+                        .iter()
+                        .any(|existing| existing.identity == item.identity)
+                    {
+                        keys.push(item.with_layer_slot(LayerSlot::Added(entry.slot)));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn prepare_discrete_guides(
